@@ -7,6 +7,7 @@
 
 #include "engine/engine.h"
 #include "engine/midifile/smf.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -30,7 +31,7 @@ namespace
 {
 	struct Window
 	{
-		Window()
+		explicit Window(bool pseudoLocalized = false) : app{{1200, 700}, pseudoLocalized}
 		{
 			app.appUi().showProject();
 			app.setDpRatio(0.5F);
@@ -124,7 +125,7 @@ namespace
 
 		static std::string pad(int index) { return ".chord-pad[pad=\"" + std::to_string(index) + "\"]"; }
 
-		test::UiApp app{{1200, 700}};
+		test::UiApp app;
 	};
 
 	// The notes of the track's MIDI parts, by pitch.
@@ -250,6 +251,8 @@ TEST_CASE("the chord assistant suggests chords after the selected pad's and assi
 	window.click("#chord-pads-assistant");
 	window.click(Window::pad(0));
 	REQUIRE(window.app.waitUntil([&] { return window.elements(".chord-suggestion").size() == 24; }));
+	CHECK(window.elements("#chord-pads-page-editor").at(0).at("attributes").at("title") == "Chord Editor");
+	CHECK(window.text("#chord-pads-page-editor") == "Editor");
 	CHECK(window.text(".chord-suggestion[chord=\"F\"] .chord-suggestion-degree") == "IV");
 	CHECK(window.hasClass(".chord-suggestion[chord=\"F\"]", "level-0"));
 
@@ -622,6 +625,10 @@ TEST_CASE("the toolbar and the settings panes change output mode, players, playe
 	// Player Remote Control (p. 1389) and the sections mode's settings.
 	window.click("#chord-pads-pane-playerRemote-button");
 	REQUIRE(window.visible("#chord-pads-sectionKeys-0"));
+	for (int i = 0; i < 5; ++i)
+		CHECK(
+			window.elements("#chord-pads-subsectionOffsets-" + std::to_string(i)).at(0).at("attributes").at("title") ==
+			"Subsection Offset " + std::to_string(i + 1));
 	window.click("#chord-pads-sectionKeys-1", 2);
 	window.app.ui().key(std::nullopt, "Mod+A");
 	window.app.ui().text(std::nullopt, "61");
@@ -1204,4 +1211,36 @@ TEST_CASE("keys pressed outside the chord pads' zone leave the pads alone", "[ui
 	window.step();
 	CHECK(window.pads() == before);                        // no assignment removed, nothing selected all
 	CHECK(!window.hasClass("#chord-pads-field", "shown")); // no chord field opened
+}
+
+TEST_CASE("the chord pads, their panes and the chord assistant have no untranslated text in pseudo mode", "[ui]")
+{
+	Window window(true);
+	window.call("track.add", {{"type", "midi"}, {"name", "Keys"}});
+	window.open();
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = window.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit(".chord-pads");
+	for (const char* pane : {"player", "mode", "remote", "playerRemote", "display"})
+	{
+		window.click(std::string("#chord-pads-pane-") + pane + "-button");
+		window.step();
+		REQUIRE(window.app.waitUntil([&] { return window.visible(std::string("#chord-pads-pane-") + pane); }));
+		audit(std::string("#chord-pads-pane-") + pane);
+	}
+	window.click(Window::pad(0));
+	window.click("#chord-pads-assistant");
+	REQUIRE(window.app.waitUntil([&] { return window.visible("#chord-pads-assistant-pane"); }));
+	window.click("#chord-pads-page-list");
+	REQUIRE(window.app.waitUntil([&] { return !window.elements(".chord-suggestion").empty(); }));
+	audit("#chord-pads-assistant-pane");
+	window.click("#chord-pads-page-editor");
+	REQUIRE(window.app.waitUntil([&] { return !window.elements(".chord-editor-button").empty(); }));
+	audit("#chord-pads-assistant-pane");
 }

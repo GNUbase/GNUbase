@@ -78,7 +78,7 @@ namespace gnubase::engine::midi
 			return event;
 		}
 
-		// False for SysEx, articulations and meta events, which the rules don't see.
+		// False for SysEx, articulations, dynamics and meta events, which the rules don't see.
 		bool controllerEvent(const Controller& controller, Ticks start, LogicalEvent& event)
 		{
 			LogicalType type = LogicalType::Controller;
@@ -109,6 +109,7 @@ namespace gnubase::engine::midi
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics:
 				return false;
 			}
 			event = LogicalEvent{};

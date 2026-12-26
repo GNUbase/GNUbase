@@ -2,11 +2,11 @@
 #include "ui/helppanel.h"
 
 #include "ui/localization.h"
+#include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
@@ -28,40 +28,6 @@ namespace gnubase::ui
 		std::string attribute(const Rml::Element& element, const char* name)
 		{
 			return element.GetAttribute<Rml::String>(name, "");
-		}
-
-		// The text of the element's descendants, one space for any white space, without the keys that a menu item
-		// shows (ui/mainmenu.h).
-		void collectText(const Rml::Element& element, std::string& text)
-		{
-			if (const auto* node = rmlui_dynamic_cast<const Rml::ElementText*>(&element))
-				text += node->GetText();
-			// Not the menu of a submenu's item, which has items of its own.
-			if (element.IsClassSet("menu-keys") || element.GetTagName() == "menu")
-				return;
-			for (int i = 0; i < element.GetNumChildren(); ++i)
-				collectText(*element.GetChild(i), text);
-		}
-
-		std::string label(const Rml::Element& element)
-		{
-			std::string text;
-			collectText(element, text);
-			std::string result;
-			bool space = false;
-			for (const char c : text)
-			{
-				if (c == ' ' || c == '\n' || c == '\t' || c == '\r')
-				{
-					space = !result.empty();
-					continue;
-				}
-				if (space)
-					result += ' ';
-				space = false;
-				result += c;
-			}
-			return result;
 		}
 
 		bool inPanel(const Rml::Element* element)
@@ -90,7 +56,7 @@ namespace gnubase::ui
 				help.name = attribute(*up, "title");
 			if (help.name.empty() &&
 				std::find(g_labelled.begin(), g_labelled.end(), std::string_view(up->GetTagName())) != g_labelled.end())
-				help.name = label(*up);
+				help.name = labelOf(*up);
 			if (help.command.empty())
 			{
 				const bool helpCommand = up->HasAttribute("help-command");

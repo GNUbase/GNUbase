@@ -86,7 +86,7 @@ key editor's tools edit; lane presets, the line tool's modes and Auto Select Con
 
 | View field | What it is | Reference |
 |---|---|---|
-| `lanes` | From the top, each `{type, number}`: `velocity`, `offVelocity`, `probability`, `velocityVariance`, or controller events: `controller` (number: the controller), `pitchBend`, `channelPressure`, `polyPressure` (number: the pitch), `program`; or `articulations`, the Articulations lane ([articulation-maps.md](articulation-maps.md)). Default: a velocity lane | pp. 1157-1163 |
+| `lanes` | From the top, each `{type, number}`: `velocity`, `offVelocity`, `probability`, `velocityVariance`, or controller events: `controller` (number: the controller), `pitchBend`, `channelPressure`, `polyPressure` (number: the pitch), `program`, `sysEx`, `dynamics` (below); or `articulations`, the Articulations lane ([articulation-maps.md](articulation-maps.md)). Default: a velocity lane | pp. 1157-1163 |
 | `showLanes` | Whether the controller display shows the lanes (Show/Hide Controller Lanes) | p. 1162 |
 | `lanesHeight` | The lane list's height in dp that a drag of the divider between the note display and the lanes set, 0-4000; 0, the default, for the stylesheet's | p. 1158 |
 | `soundSlotsLane`, `collapsedGroups` | The Articulations lane's: whether it shows its sound slots lane, and the groups of its map, by index, collapsed into one row each ([articulation-maps.md](articulation-maps.md)) | pp. 1287-1288 |
@@ -107,6 +107,21 @@ pitchbend event's new value to the nearest semitone line of its grid, in `contro
 an event it makes a pitchbend one, not one a change of position or channel keeps (`midi::pitchbendSemitones`,
 `midi::pitchbendValueAtSemitone`, `midi::pitchbendSnap`); `controller.transform` doesn't, as Snap Pitchbend Events is
 not effective in the controller event editor (p. 1174), and `controller.paste` keeps the values it copied.
+
+**Dynamics** (#737, reference manual pp. 1177-1179) are controller events of the type `dynamics`, whose `dynamics` is
+a symbol from `pppp` over `ppp`, `pp`, `p`, `mp`, `mf`, `f`, `ff` and `fff` to `ffff`; they have no channel and no
+value. A symbol holds until the part's next one, and plays as the track's `dynamicsMapping` says, which `track.set` takes and
+`project.get` lists, saved with the project: `active` (off by default: the symbols then play nothing),
+`changeVelocities`, `sendVolume` (`off`, `cc11`, `cc7` or `noteVolume`), `sendController` (0-127, or -1 for none) and
+`levels`, by symbol its `velocity` in percent (1-200), `volume` and `controller` (0-127). `midi::playedDynamics`
+(`src/engine/midi/dynamics.h`) makes the part that plays: the notes from a symbol on with its share of their
+velocities, control changes at the symbols' positions on the channels of the part's notes, and with `noteVolume`, which
+only an instrument hears, the volume expression of the notes that have none of their own (127 is unity gain), also where
+a symbol comes while a note sounds. The render snapshot, Merge MIDI in Loop, MIDI file export and splitting a layered
+instrument into tracks use it, so all four have the same events; Freeze MIDI Modifiers leaves the dynamics in the part,
+as its track goes on mapping them. A muted symbol plays nothing. Like directions, symbols hold within their part, not
+into the track's next one. `dynamics.levels` gives the levels that Initialize Dynamic Mapping sets: even steps from
+`pppp` to `ffff`, or with the range `pp-ff` from `pp` to `ff`, the extremes as `pp` and `ff`. `mf` is 100 %.
 
 **The MIDI Controller Setup** (#737, p. 1165) hides controllers: the user setting `ui.hiddenControllers` lists the
 controllers, 0 to 127, that the lane menus (named and in Continuous Controllers, a group of sixteen with none left is
@@ -163,9 +178,16 @@ track, the lanes keep their height.
         .controller-lane-value        the lane's value at the project cursor
         button.poly-pressure-pitch    on a poly pressure lane its pitch, opens #controller-pitch-menu: the pitches
                                       with poly pressure events and those of the lanes (p. 1180)
+        .pitchbend-controls           on a pitchbend lane Snap and Grid, on the Dynamics lane Map (.on while the
+                                      track's mapping is active) and Set (dynamics-mapping.rml)
       .controller-lane-area[lane]     .controller-bar[part][note] per note (note lanes), .controller-step[part]
                                       [controller] per event, as wide as until the next one; .selected, .inactive,
-                                      .muted for an event the mute tool muted, which playback skips
+                                      .muted for an event the mute tool muted, which playback skips; .symbol on the
+                                      SysEx and Dynamics lanes, a block as high as the lane with the bytes or the
+                                      symbol, and in its corner .articulation-menu-arrow, which opens
+                                      #controller-dynamics-menu or the MIDI SysEx Editor; behind them the
+                                      note display's lines, .editor-grid (key-editor.md), and the marker lines
+  .controller-lanes-cursor            over the lanes' areas, with the .project-cursor (not in the in-place editor)
   .controller-lanes-footer            in an in-place editor a double click on the strip, not on its buttons,
                                       closes the editor (p. 1261, in-place-editor.md); its buttons are as high
                                       as it, 22 dp (#1774)
@@ -174,7 +196,8 @@ track, the lanes keep their height.
                                       Controllers, Show Velocity Lane Only, Show/Hide Controller Lanes
     #controller-lane-setup            Controller Lane Setup, menu #controller-setup-menu: the presets, Add
                                       Preset... (controller-lane-preset.rml), Set up Available
-                                      Controllers... (midi.controllerSetup), Organize Presets...,
+                                      Controllers... (midi.controllerSetup), Set up Dynamic Mapping...,
+                                      Organize Presets...,
                                       Remove Preset
 ```
 
@@ -301,13 +324,25 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   sends.
 - **Rendering**: `show` keeps the view and the parts it shows, not the whole project, and indexes the parts and the
   selection once, so each lane's items take a pass over the parts' notes or events.
+- **SysEx and Dynamics lanes** (#737, pp. 1158, 1177-1178): their events have no value, so they are blocks as high as
+  the lane, a SysEx message's with its bytes in hexadecimal and a dynamics event's with its symbol. The draw tool adds one
+  at the quantize grid's position, a `mf` or an empty message, also inside the block of the event before; the object
+  selection tool selects without dragging a value, its rectangle selects what starts in it and opens no controller
+  event editor (p. 1187); erase and mute work as on the other lanes, the line tool does nothing. The triangle in a
+  block's upper left corner opens the menu of symbols, or the MIDI SysEx Editor ([list-editor.md](list-editor.md)).
+  The symbol chosen, the mouse wheel over an event, and the Up and Down keys with the lane focused, move an event
+  through the list of symbols, with a selected one all selected ones by as many steps, each from its own symbol
+  (`ControllerLanes::moveDynamics`). They go to the engine as steps (`controller.set`'s `dynamicsSteps`), so that quick
+  turns of the wheel and a held key, which come faster than the project read, all count. Paste on these lanes takes only events of their type. The lane's Map button
+  switches the track's mapping on and off; Set and Controller Lane Setup's Set up Dynamic Mapping open the Dynamics
+  Mapping Setup (`dynamics-mapping.rml`), whose OK sends `track.set` in one undo step. The buttons are for the track of
+  the active part, as the pitchbend lane's are.
 
 ## Not yet
 
-SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a channel per lane (the reference manual pp.
-1157-1188 has none: its lanes show the events of every channel, as ours do). Recording stays plain control changes (p. 1159). The drum editor
-([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
-editor's lanes.
+A channel per lane (the reference manual pp. 1157-1188 has none: its lanes show the events of every channel, as ours
+do). Recording stays plain control changes (p. 1159). The drum editor ([drum-editor.md](drum-editor.md)) and the
+in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
 
 ## Checks
 
@@ -411,3 +446,9 @@ editor's lanes.
   parameter controller ramps, and leaving poly pressure ramp values in the gap between notes of its pitch out (#2550).
   `tests/midirecording_tests.cpp`: recorded controllers taking Type of New Controller Events, with CC 0, 32, 64, 98 to
   101 and 120 to 122 kept as steps. `tests/settings_tests.cpp`: the range of `midi.newControllerEvents`.
+- Dynamics and SysEx (#737): `tests/controllerlanes_tests.cpp` checks the symbols as controller events, saved with the
+  project and refused when unknown; the mapping's fields, undo and ranges and `dynamics.levels`; what a mapping plays,
+  off and on: velocities, control changes on the notes' channels, a muted symbol and the notes' volume expression;
+  Merge MIDI in Loop and MIDI file export writing the same; and pasting on the two lanes.
+  `tests/controllerlanes_ui_tests.cpp` draws symbols and messages, changes symbols with the menu, the keys and the wheel, and drives the Dynamics Mapping
+  Setup and the MIDI SysEx Editor from the lanes.

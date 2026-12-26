@@ -476,6 +476,13 @@ namespace gnubase::ui
 		return names;
 	}
 
+	std::optional<KeyPress> KeyCommands::keyFor(const std::string& command, const Json& parameters) const
+	{
+		const auto found = std::find_if(m_effective.begin(), m_effective.end(),
+			[&](const Bound& bound) { return bound.command == command && bound.parameters == parameters; });
+		return found == m_effective.end() ? std::nullopt : std::optional(found->keys);
+	}
+
 	std::string impliedCommand(const Rml::Element& element)
 	{
 		const auto attribute = [&element](const char* name) { return element.GetAttribute<Rml::String>(name, ""); };

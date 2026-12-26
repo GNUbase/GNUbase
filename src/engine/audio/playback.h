@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -135,6 +136,8 @@ namespace gnubase::engine
 		{
 			ObjectId channel = 0;
 			std::shared_ptr<const Playlist> playlist;
+			// Opens what its playlist plays instead of the media file, such as an audio CD's track.
+			std::function<std::unique_ptr<AudioFileReader>()> source = nullptr;
 		};
 
 		// Voices per track, and the disk stream buffer of each. Where events crossfade, two entries play at once.
@@ -147,12 +150,12 @@ namespace gnubase::engine
 		struct Warp
 		{
 			std::vector<dsp::WarpPoint> map;
-			dsp::StretchPreset preset = dsp::StretchPreset::Quality;
+			dsp::StretchAlgorithm algorithm;
 			std::vector<dsp::PitchPoint> pitch; // global transposition (#1368)
 
 			bool operator==(const Warp& other) const
 			{
-				return map == other.map && preset == other.preset && pitch == other.pitch;
+				return map == other.map && algorithm == other.algorithm && pitch == other.pitch;
 			}
 		};
 
@@ -229,7 +232,7 @@ namespace gnubase::engine
 		std::vector<Point> points(const Playlist& playlist, const Cue& cue) const;
 		// The position frames of playback after the cursor.
 		static time::Samples ahead(const Cue& cue, time::Samples frames);
-		std::shared_ptr<Voice> open(ObjectId channel, ObjectId media, time::Samples frame);
+		std::shared_ptr<Voice> open(const Track& track, ObjectId media, time::Samples frame);
 		void retire(const std::shared_ptr<Voice>& voice);
 		// Takes the voice from the audio thread to reposition or retire it, unless its state is no longer seen.
 		static bool claim(Voice& voice, uint64_t seen);

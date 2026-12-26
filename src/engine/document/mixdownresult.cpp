@@ -87,10 +87,10 @@ namespace gnubase::engine
 					ObjectId& track = tracks[{file.at("channel").get<ObjectId>(), speaker}];
 					if (track == 0)
 					{
-						Json added = {{"type", "audio"},
-							{"name", file.at("name").get<std::string>() + (speaker.empty() ? "" : "-" + speaker)}};
-						if (media.at("channels").get<int>() <= g_maxFormatChannels)
-							added["channels"] = media.at("channels");
+						// By name: several formats have as many channels.
+						const Json added = {{"type", "audio"},
+							{"name", file.at("name").get<std::string>() + (speaker.empty() ? "" : "-" + speaker)},
+							{"format", file.at("format")}};
 						track = run("track.add", added).at("track").at("id").get<ObjectId>();
 						result["tracks"].push_back(track);
 					}

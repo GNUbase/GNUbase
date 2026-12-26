@@ -619,14 +619,14 @@ def flat_rules(theme: dict, skin, on_accent: str) -> list:
         (".mixer-channel.selected", {"decorator": skin("list-item-selected"), "border-right-color": c["background"]},
          {}),
         # The strip's Edit Channel Settings button in the toggles' look, beside the mute and solo buttons, and its
-        # meter scale's marks muted (#1317)
+        # fader's and meter's marks muted (#1317)
         (".mixer-channel button.mixer-edit", {"decorator": skin("toggle-off"), "color": c["textMuted"]}, {},
          (skin("toggle-off"), skin("button-normal"))),
         (".mixer-channel button.mixer-edit:hover", {"decorator": skin("toggle-hover"), "color": c["text"]}, {},
          (skin("toggle-hover"), skin("button-hover"))),
         (".mixer-channel button.mixer-edit:active", {"decorator": skin("button-pressed")}, {},
          (skin("button-pressed"), skin("button-pressed"))),
-        (".mixer-meter-scale span", {"color": c["textMuted"]}, {}),
+        (".mixer-fader-scale span, .mixer-meter-scale span", {"color": c["textMuted"]}, {}),
         # The info line's values as plain bright text after their muted labels, and thin lines between the info line's
         # and the status line's fields, before each field after a shown one (#1316). Each line in the middle of the
         # space between two fields, which stays about as wide as without the lines: wider, the info line's last fields
@@ -693,6 +693,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
             "selected": {"color": c["text"] + alpha(events["selected"]), "stroke-color": c["text"]},
         }
 
+    # The key and drum editors' locators: as they are, while cycle mode is on, and with the right one before the left
+    locator_looks = (("", c["textMuted"]), (".cycle", c["accent"]), (".reversed", c["danger"]))
+
     def skin(asset: str) -> str:
         item = assets[asset]
         if "slice" not in item:
@@ -738,6 +741,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-item:hover, listitem:hover, listview tbody tr:hover", {"decorator": skin("list-item-hover")}),
         (".list-item.selected, listitem.selected, listview tr.selected, select selectbox option:checked",
          {"decorator": skin("list-item-selected")}),
+        # Where a drop goes in a list: before or after a row, or into a folder's (docs/features/plugin-manager.md)
+        ("listitem.drop-before", {"border-top-color": c["accent"]}),
+        ("listitem.drop-after", {"border-bottom-color": c["accent"]}),
+        ("listitem.drop-into", {"background-color": mix(c["surface"], c["accent"], .4)}),
         # What the settings window's search found (docs/features/settings-window.md), and where, in its results
         (".search-match", {"background-color": mix(c["surface"], c["accent"], .35)}),
         ("#settings-results .result-place", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
@@ -927,7 +934,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display event-lanes.folder-data", {"color": mix(c["surface"], c["accent"], .3),
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
-        (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor",
+        (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, "
+         ".key-editor .project-cursor",
          {"background-color": c["text"]}),
         # The punch points' handles in the ruler, in the record color (reference manual p. 319)
         (".event-display .punch-handle", {"background-color": c["danger"]}),
@@ -1138,12 +1146,26 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
         # it takes the border's color, or that dimmed toward the background where the border stands out from the
         # background more than the red does (high contrast's white), so that the unlit indicator never looks lit
-        (".mixer-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
+        (".mixer-clip, .track-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
                          < abs(luminance(c["danger"]) - luminance(c["background"]))
                          else mix(c["border"], c["background"], .75)}),
-        (".mixer-clip.clipped", {"background-color": c["danger"]}),
-        # The meter scales' marks, small enough that each fits between its neighbors
-        (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": f"{sizes['micro']}dp"}),
+        (".mixer-clip.clipped, .track-clip.clipped", {"background-color": c["danger"]}),
+        # The strip modules' gain reduction bars, and the equalizer's curve display (docs/features/widgets.md): what
+        # sounds in the accent, a bypassed equalizer's curve and points in the muted color
+        (".mixer-reduction", {"background-color": c["background"]}),
+        (".mixer-reduction-bar", {"background-color": c["warning"]}),
+        ("eqdisplay", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
+        ("eqdisplay curve.bypassed", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("eqdisplay .eq-point", {"color": c["background"], "background-color": c["accent2"], "border-radius": "6dp",
+                                 "font-size": f"{sizes['tiny']}dp"}),
+        ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
+        ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
+        ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
+        # The faders' and the meter scales' marks, small enough that each fits between its neighbors
+        (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
+         {"font-size": f"{sizes['micro']}dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part
         # and track lit, and the Visibility tab's checks: a check mark, or a rectangle while some parts show
         (".midi-editor .editor-part, .in-place-editor .editor-part",
@@ -1176,6 +1198,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-row.black", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
                        "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
+        # Show Part Borders grays out the other parts' notes (reference manual p. 1143), but not the selected ones
+        (".key-note.other-part", {"background-color": mix(c["surface"], c["textMuted"], .3),
+                                  "border-color": c["textMuted"]}),
         (".key-note.selected", {"background-color": c["accent2"], "border-color": c["text"]}),
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),
@@ -1196,6 +1221,21 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # window's color
         (".key-editor-marker-line, .lane-marker-line", {"width": f"{widths['hairline']}dp",
                                                         "background-color": mix(c["background"], c["accent2"], .5)}),
+        # The lines of bars, beats and the grid in the note display and the lanes, each kind fainter than the one before
+        *[(f".editor-grid .grid-{kind}", {"color": mix(c["surface"], c["textMuted"], amount),
+                                          "stroke-color": "transparent"})
+          for kind, amount in (("bars", .6), ("beats", .32), ("steps", .16))],
+        # The ruler's locators (reference manual pp. 313-315) and their range across the note display: muted, in the
+        # accent while cycle mode is on, and in the record color while the right one is before the left one
+        (".key-editor-ruler ruler", {"background-color": c["surface"]}),
+        *[(f".ruler-locator{state}", {"background-color": color}) for state, color in locator_looks],
+        *[(f".ruler-locator-range{state}, .key-editor-locators{state}", {"background-color": color + alpha})
+          for (state, color), alpha in zip(locator_looks, ("40", "4d", "4d"))],
+        # Show Part Borders: the active part's borders, and the time outside it dimmed
+        (".part-border", {"color": c["background"], "background-color": c["accent"],
+                          "font-size": f"{sizes['micro']}dp"}),
+        (".part-border-line", {"width": f"{widths['hairline']}dp", "background-color": c["accent"]}),
+        (".part-outside", {"background-color": c["background"] + "99"}),
         # Per-note expression (docs/features/note-expression.md): its steps as lines over the notes and in the
         # expression editor, which lies over the note display. A line is the step's background, so that an
         # expression's Parameter Color, which code sets as its background-color, replaces the theme's (#2120)
@@ -1229,6 +1269,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
+        # The SysEx and Dynamics lanes' events are blocks that lie side by side, with a line between them
+        (".controller-step.symbol", {"font-size": f"{sizes['micro']}dp", "border-left-width": f"{widths['hairline']}px",
+                                     "border-left-color": c["border"]}),
         # The curve type handle between two controller events (#737, p. 1181), in the selected events' color
         (".controller-curve-handle", {"background-color": c["accent2"], "border-color": c["text"]}),
         # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
@@ -1394,6 +1437,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".ds-section", {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
         (".ds-peak", {"background-color": c["text"]}),
         (".ds-handle", {"background-color": c["accent2"]}),
+        # Tempo Detection's beats (docs/features/tempo-detection.md), those kept by a correction in the second accent
+        (".td-beat-line", {"background-color": c["accent"]}),
+        (".td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line", {"background-color": c["accent2"]}),
         (".sa-bar", {"background-color": c["accent"]}),
         *[(f".sa-graph.all .sa-bar.channel-{i + 1}", {"background-color": color})
           for i, color in enumerate(c["trackPalette"])],
@@ -1418,6 +1464,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-editor-rows .list-row", {"border-bottom-width": f"{widths['hairline']}px",
                                          "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".list-editor-body", {"background-color": c["surface"]}),
+        # The independent track loop in an editor's ruler (reference manual p. 1142), in the second accent, apart from
+        # the project's cycle
+        (".ruler-track-loop", {"background-color": c["accent2"] + "80"}),
         (".list-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         (".list-row.inactive", {"color": c["textMuted"]}),
         (".list-event", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
@@ -1468,6 +1517,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector .midi-divider.at .midi-divider-line", {"background-color": c["accent"]}),
         # The pool's message line (docs/features/pool.md): why a pool command failed stands out
         (".pool-message.error", {"color": c["danger"]}),
+        # The media rack (docs/features/media-rack.md): lengths, tempos and vendors dimmed, folders that the library
+        # scans in the accent color, and errors
+        (".media-list span.detail", {"color": c["textMuted"]}),
+        (".media-list listitem.folder.scanned span.name", {"color": c["accent"]}),
+        (".media-message.error", {"color": c["danger"]}),
         # The edit history (docs/features/edit-history.md): undone steps dimmed, and the separator after the done ones
         (".history tr.undone, .history tr.undone input.text", {"color": c["textMuted"]}),
         (".history .history-separator", {"background-color": c["accent"]}),

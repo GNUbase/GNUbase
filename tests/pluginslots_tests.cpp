@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -133,7 +134,7 @@ namespace
 	};
 
 	// A plugin with parameters 0 to count - 1 that keeps the last value each got in a block; one that doesn't
-	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block.
+	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block, then those of played.
 	class CountingPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
 	{
 	public:
@@ -147,7 +148,8 @@ namespace
 		std::array<gnubase::plugin::TransportSegment, 4> transport{}; // of the last block
 		uint32_t transportCount = 0;
 		std::atomic<uint32_t> flood{0};
-		uint16_t floodFlags = 0;                                                    // Event::Flags of the played events
+		uint16_t floodFlags = 0; // Event::Flags of the played events
+		std::vector<gnubase::plugin::Event> played;
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -168,11 +170,13 @@ namespace
 					values[event.param] = event.value;
 					++changes;
 				}
-			gnubase::plugin::Event played;
-			played.type = gnubase::plugin::EventType::ParamValue;
-			played.flags = floodFlags;
+			gnubase::plugin::Event flooded;
+			flooded.type = gnubase::plugin::EventType::ParamValue;
+			flooded.flags = floodFlags;
 			for (uint32_t i = 0; i < flood; ++i)
-				process.eventsOut.push(played);
+				process.eventsOut.push(flooded);
+			for (const gnubase::plugin::Event& event : played)
+				process.eventsOut.push(event);
 			return gnubase::plugin::ProcessStatus::Continue;
 		}
 		void* extension(std::string_view id) override
@@ -213,6 +217,42 @@ namespace
 	private:
 		gnubase::plugin::Descriptor m_descriptor;
 		bool m_initializes = true;
+	};
+
+	// A plugin whose state is set by the test; saving it fails while there is none.
+	class StatePlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::State
+	{
+	public:
+		std::optional<std::vector<uint8_t>> state;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::State>(this, id);
+		}
+		bool saveState(std::vector<uint8_t>& data, gnubase::plugin::StateContext /*context*/) override
+		{
+			data = state.value_or(std::vector<uint8_t>());
+			return state.has_value();
+		}
+		bool loadState(const uint8_t* /*data*/, size_t /*size*/, gnubase::plugin::StateContext /*context*/) override
+		{
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:state", "test", "org.gnubase.test.state", "GNUbase State", "GNUbase", "1", {"audio-effect"}};
 	};
 
 	// A plugin with a fake editor that counts every Gui call it gets; once failProcess is set, its blocks fail.
@@ -890,10 +930,12 @@ namespace
 		static constexpr uint32_t g_played = 200;
 
 		std::atomic<Play> play{Play::Nothing};
+		std::atomic<uint16_t> playFlags{0}; // Event::Flags of the played events
 		std::atomic<size_t> blocks{0};
 		std::atomic<size_t> changes{0};
 		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
 		std::array<double, 1300> values{}; // audio thread: the last value each id got
+		std::function<void()> whileLoading;
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -916,12 +958,13 @@ namespace
 				++changes;
 			}
 			const Play wanted = play;
-			const auto push = [&process](EventType type)
+			const auto push = [this, &process](EventType type)
 			{
 				gnubase::plugin::Event event;
 				event.type = type;
 				event.param = g_played;
 				event.value = g_played;
+				event.flags = playFlags;
 				process.eventsOut.push(event);
 			};
 			if (wanted == Play::Begin || wanted == Play::Gesture)
@@ -973,6 +1016,8 @@ namespace
 		{
 			if (preset.key == "short" || preset.key == "long")
 				m_long = preset.key == "long";
+			if (whileLoading)
+				whileLoading();
 			return true;
 		}
 
@@ -998,6 +1043,184 @@ namespace
 			values[id] = id + fraction;
 		return values;
 	}
+}
+
+TEST_CASE("a slot tells when its plugin's parameters may have other values than the events gave them", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(2, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	CHECK(serial != 0);
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	const auto process = [&](std::optional<double> value)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		if (value)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameterValue = *value;
+			in.add(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	};
+
+	// The plugin's own changes of a parameter without events, such as a meter's, don't count.
+	plugin.flood = 1;
+	process({});
+	plugins::ParameterChange change;
+	CHECK(changes.tryPop(change));
+	CHECK(!changed());
+	plugin.flood = 0;
+	process(0.5);
+	CHECK(!changed());
+	// It plays 0, not the value it got.
+	plugin.flood = 1;
+	process({});
+	CHECK(changes.tryPop(change));
+	CHECK(changed());
+	// A processor's report of the value it just got is no change of its own.
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	process(0.0);
+	CHECK(!changes.tryPop(change));
+	CHECK(!changed());
+	plugin.floodFlags = 0;
+	process({});
+	CHECK(changes.tryPop(change)); // but one of its editor's knob is
+	CHECK(changed());
+	plugin.flood = 0;
+
+	slot.setParameters({{1, 0.25}});
+	CHECK(changed());
+	process({});
+	CHECK(changed());
+	slot.setParameters({{1, 0.25}});
+	process({});
+	CHECK(!changed());
+	// Asked again for its values: only if they are others.
+	slot.deactivate();
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(changed());
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(!changed());
+
+	auto listed = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& list = *listed;
+	plugins::PluginSlot presets(std::move(listed), 7, &changes);
+	const uint64_t before = presets.settingsSerial();
+	CHECK(before != slot.settingsSerial());
+	uint64_t during = before;
+	list.whileLoading = [&] { during = presets.settingsSerial(); };
+	REQUIRE(presets.loadPreset(presetKey("same")));
+	CHECK(during == 0); // no modulator sends values that would replace the preset's
+	CHECK(presets.settingsSerial() != before);
+	CHECK(presets.settingsSerial() != 0);
+}
+
+TEST_CASE("a plugin's reports of the values it got are told apart from its own changes back to them", "[unit]")
+{
+	using Points = std::vector<std::pair<uint32_t, double>>; // offsets and values of parameter 0
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(1, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	// Plays a block with the events, in which the plugin reports the values, and returns what reached the queue.
+	const auto process = [&](const Points& events, const Points& reports)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		for (const auto& [offset, value] : events)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.offset = offset;
+			event.parameterValue = value;
+			in.add(event);
+		}
+		plugin.played.clear();
+		for (const auto& [offset, value] : reports)
+		{
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.flags = gnubase::plugin::Event::DontRecord;
+			event.offset = offset;
+			event.value = value;
+			plugin.played.push_back(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+		std::vector<double> queued;
+		for (plugins::ParameterChange change; changes.tryPop(change);)
+			queued.push_back(change.value);
+		return queued;
+	};
+	using Values = std::vector<double>;
+
+	// The mod wheel, mapped to the parameter, goes up and back to the value that the event gave.
+	CHECK(process({{0, 0.0}}, {}).empty());
+	CHECK(process({}, {{0, 0.5}}) == Values{0.5});
+	CHECK(changed());
+	CHECK(process({}, {{0, 0.0}}) == Values{0.0});
+	CHECK(changed());
+	// Also within the event's block.
+	CHECK(process({{0, 0.0}}, {{10, 0.5}, {20, 0.0}}) == Values{0.5, 0.0});
+	CHECK(changed());
+	// A value told again is no change.
+	CHECK(process({}, {{0, 0.0}}).empty());
+	CHECK(!changed());
+
+	// A processor that tells every value it got in the block.
+	CHECK(process({{0, 0.25}, {64, 0.75}}, {{0, 0.25}, {64, 0.75}}).empty());
+	CHECK(!changed());
+	// All of them at the block's start, or one of them after a change of its own before the event.
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{0, 0.5}, {0, 0.25}, {0, 0.75}}).empty());
+	CHECK(!changed());
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{10, 1.0}, {64, 0.25}, {100, 0.75}}) == Values{1.0});
+	CHECK(changed());
+
+	// A value that was set replaces the one of the events.
+	slot.setParameters({{0, 0.5}});
+	CHECK(process({}, {{0, 0.5}}).empty());
+	CHECK(process({}, {{0, 0.75}}) == Values{0.75});
+}
+
+TEST_CASE("a plugin's change back to the value it had before a preset loaded reaches the document", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	graph::EventBuffer in{4};
+	graph::EventBuffer out{4};
+	graph::ProcessEvent event;
+	event.type = graph::ProcessEvent::Type::Parameter;
+	event.parameter = PresetListPlugin::g_played;
+	event.parameterValue = PresetListPlugin::g_played;
+	in.add(event);
+	plugin.playFlags = gnubase::plugin::Event::DontRecord;
+	plugin.play = PresetListPlugin::Play::Value;
+	slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	plugins::ParameterChange change;
+	CHECK(!changes.tryPop(change));
+	REQUIRE(slot.loadPreset(presetKey("same")));
+	processBlock(slot, left, right);
+	CHECK(changes.tryPop(change));
 }
 
 TEST_CASE("presets load into a slot while the audio thread processes it", "[unit]")
@@ -1232,6 +1455,58 @@ TEST_CASE("an audio plugin slot that names a built-in MIDI effect is unavailable
 	CHECK(slots.status(2) == "active");
 }
 
+TEST_CASE("the states saved for one caller stay as they are, and equal ones are kept once (#3055)", "[unit]")
+{
+	using Bytes = std::vector<uint8_t>;
+	plugins::HostManager jobs;
+	StatePlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<StatePlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:state";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	REQUIRE(made != nullptr);
+	// The plugin job thread has nothing to do between the saves, so the test can change the plugin there.
+	const auto save = [&](std::optional<Bytes> state)
+	{
+		made->state = std::move(state);
+		const plugins::SlotInstances::PendingStates pending = slots.saveStates();
+		REQUIRE(pending.wait(gnubase::test::g_waitTimeout));
+		return pending;
+	};
+	const auto stateOf = [](const plugins::SlotInstances::PendingStates& pending)
+	{
+		const plugins::SlotInstances::LiveStates states = pending.get();
+		return states.count(1) != 0 ? states.at(1).state : nullptr;
+	};
+
+	const plugins::SlotInstances::PendingStates none = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates first = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates same = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates failed = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates second = save(Bytes{4});
+	CHECK(stateOf(none) == nullptr);
+	REQUIRE(stateOf(first) != nullptr);
+	CHECK(*stateOf(first) == Bytes{1, 2, 3});
+	CHECK(stateOf(same) == stateOf(first)); // the same buffer: many renders of one command hold it
+	// A plugin that doesn't save has what it saved last by then, not what it saves later.
+	CHECK(stateOf(failed) == stateOf(first));
+	std::vector<uint64_t> outdated;
+	static_cast<void>(failed.get(&outdated));
+	CHECK(outdated == std::vector<uint64_t>{1});
+	REQUIRE(stateOf(second) != nullptr);
+	CHECK(*stateOf(second) == Bytes{4});
+}
+
 TEST_CASE("the slots' plugins get offline blocks while the engine renders offline, e.g. an export", "[unit]")
 {
 	plugins::HostManager jobs;
@@ -1350,6 +1625,88 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	const plugins::SlotInstances::EditorResult failed = failedResize.result.get();
 	CHECK(!failed.ok);
 	CHECK(failed.error == "the plugin failed");
+	CHECK(made->guiCalls == callsAfterFailure);
+}
+
+TEST_CASE("showing and hiding a slot's editor updates its tracked shown state", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(slots.status(1) == "active");
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(opening.result.get().ok);
+	const uint32_t callsAfterOpen = made->guiCalls;
+
+	plugins::SlotInstances::PendingEditor hiding = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hidden = hiding.result.get();
+	REQUIRE(hidden.ok);
+	CHECK(hidden.changed);
+	CHECK(!hidden.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	// Hiding it again changes nothing and calls the plugin not at all.
+	plugins::SlotInstances::PendingEditor hidingAgain = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hiddenAgain = hidingAgain.result.get();
+	REQUIRE(hiddenAgain.ok);
+	CHECK(!hiddenAgain.changed);
+	CHECK(!hiddenAgain.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	plugins::SlotInstances::PendingEditor showing = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult shown = showing.result.get();
+	REQUIRE(shown.ok);
+	CHECK(shown.changed);
+	CHECK(shown.shown);
+	CHECK(made->guiCalls == callsAfterOpen + 2);
+
+	plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	REQUIRE(closing.result.get().changed);
+	const uint32_t callsAfterClose = made->guiCalls;
+	plugins::SlotInstances::PendingEditor refused = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult rejected = refused.result.get();
+	CHECK(!rejected.ok);
+	CHECK(rejected.error == "the slot's editor isn't open");
+	CHECK(made->guiCalls == callsAfterClose);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(reopening.result.get().ok);
+	made->failProcess = true;
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::shared_ptr<plugins::PluginSlot> processor = slots.processor(1);
+	REQUIRE(processor != nullptr);
+	processBlock(*processor, left, right);
+	const uint32_t callsAfterFailure = made->guiCalls;
+	plugins::SlotInstances::PendingEditor failed = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult error = failed.result.get();
+	CHECK(!error.ok);
+	CHECK(error.error == "the plugin failed");
 	CHECK(made->guiCalls == callsAfterFailure);
 }
 

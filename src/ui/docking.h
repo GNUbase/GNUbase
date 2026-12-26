@@ -152,6 +152,10 @@ namespace gnubase::ui
 		// The UI commands that show and hide zones and strips and go through tabs, with the reference's keys.
 		void addKeyCommands(KeyCommands& keys);
 
+		// Hides the menu bars of all docking windows, and of those opened later, with the toggles that show them, as
+		// the OS's menu bar has the menus (macOS, reference manual p. 55).
+		void hideMenuBars();
+
 		// Gives the keyboard focus to the zone of the docking window as Tab does: to the control that had it last in
 		// the zone, or else its main control. False if the zone isn't shown.
 		bool focus(const std::string& window, const std::string& name);
@@ -393,6 +397,7 @@ namespace gnubase::ui
 		const StringTable& m_strings;
 		std::filesystem::path m_panelWindow;
 		bool m_hiddenWindows = false;
+		bool m_menuBarsHidden = false; // hideMenuBars
 		// g_documentReloadEvent, made once: the destructor removes listeners without allocating
 		Rml::String m_reloadEvent;
 		Rml::String m_closeEvent;            // g_dialogCloseEvent, made once, as m_reloadEvent

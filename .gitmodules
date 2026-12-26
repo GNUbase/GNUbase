@@ -80,6 +80,33 @@
 [submodule "ext/ara/ARA_Library"]
 	path = ext/ara/ARA_Library
 	url = https://github.com/Celemony/ARA_Library.git
+[submodule "ext/lilv"]
+	path = ext/lilv
+	url = https://github.com/lv2/lilv.git
+	shallow = true
+[submodule "ext/zix"]
+	path = ext/zix
+	url = https://github.com/drobilla/zix.git
+	shallow = true
+[submodule "ext/serd"]
+	path = ext/serd
+	url = https://github.com/drobilla/serd.git
+	shallow = true
+[submodule "ext/sord"]
+	path = ext/sord
+	url = https://github.com/drobilla/sord.git
+	shallow = true
+[submodule "ext/sratom"]
+	path = ext/sratom
+	url = https://github.com/lv2/sratom.git
+	shallow = true
+[submodule "ext/lv2"]
+	path = ext/lv2
+	url = https://github.com/lv2/lv2.git
+	shallow = true
+[submodule "ext/velociloops"]
+	path = ext/velociloops
+	url = https://github.com/kunitoki/VelociLoops.git
 [submodule "ext/fst"]
 	path = ext/fst
 	url = https://git.iem.at/zmoelnig/FST.git

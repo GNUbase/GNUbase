@@ -248,6 +248,22 @@ TEST_CASE("a clip gets an extension, plays through it and loses it again", "[int
 	CHECK(song.item("clips", song.clip).at("processes") == processes);
 }
 
+TEST_CASE("an extension edits the whole clip after a length-changing process", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("clip.addProcess", {{"clip", song.clip}, {"type", "resample"}, {"settings", {{"difference", 100}}}});
+	const test::Audio resampled = song.played(song.clip);
+	REQUIRE(resampled.samples.size() == 2 * song.audio.samples.size());
+
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	CHECK(same(song.played(song.clip), resampled));
+	song.edit(song.clip);
+	CHECK(same(song.played(song.clip), times(resampled, 0.5F)));
+	song.run("extension.remove", {{"clip", song.clip}});
+	CHECK(same(song.played(song.clip), resampled));
+}
+
 TEST_CASE("only a known plugin with ARA is an extension, and a shared clip asks which events get it", "[integration]")
 {
 	Song song;

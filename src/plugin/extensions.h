@@ -851,14 +851,17 @@ namespace gnubase::plugin
 
 	// A low-latency mode for playing live: the plugin turns off look-ahead and similar features, so its latency
 	// drops. The engine turns it on for plugins on live paths while latency is constrained (reference manual p. 994).
+	// It is the host's switch on top of the plugin's own setting, if it has one: turned off, the plugin is as the user
+	// had it, and so is an instance that loads a state saved while it was on.
 	class LowLatency
 	{
 	public:
 		static constexpr std::string_view extensionId() { return "gnubase.low-latency"; }
 
-		// [main, inactive] Turns the mode on or off. The latency is read again on activation.
+		// [main, inactive] Turns the mode on or off; false if the plugin refuses and stays in the mode it is in. The
+		// latency is read again on activation.
 		virtual bool setLowLatency(bool enabled) = 0;
-		// [main] Whether the mode is on.
+		// [main] Whether the host turned the mode on.
 		virtual bool lowLatency() const = 0;
 
 	protected:

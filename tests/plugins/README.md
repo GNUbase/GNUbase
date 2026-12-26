@@ -7,7 +7,7 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | analyzer | `org.gnubase.test.analyzer` | Analyzer: passes its stereo input through unchanged; its CLAP features are only `analyzer`. | none |
 | gain | `org.gnubase.test.gain` | Multiplies its stereo input by a gain, from the event's sample offset on, without smoothing. | Gain (-60 to +12 dB) |
 | synth | `org.gnubase.test.synth` | Instrument: 16 sine voices with a 2 ms attack and a linear release of up to 2 s, its tail. Sends a note end event when a voice has faded out or was taken for a new note because all 16 were busy (CLAP only). Plays CLAP notes, MIDI note on/off and VST3 note events. | Volume (dB), Release (ms) |
-| latency | `org.gnubase.test.latency` | Reports a latency and delays its input by exactly that many samples. Changing the latency while active asks the host for a restart; the new latency applies on the next activate. | Latency (0 to 48000 samples, default 64) |
+| latency | `org.gnubase.test.latency` | Reports a latency and delays its input by exactly that many samples. Changing the latency while active asks the host for a restart; the new latency applies on the next activate. Has a low-latency mode, which delays by a quarter of the parameter (CLAP only, `org.gnubase.low-latency/1`). | Latency (0 to 48000 samples, default 64) |
 | paramstress | `org.gnubase.test.paramstress` | 1024 parameters with ids that are not contiguous: continuous, integer, list and switch parameters. While "Emit automation" is on, each block changes eight parameters itself, each with gesture begin, value and gesture end, like a user turning knobs in an editor. Audio passes through. | Emit automation, Parameter 1 to 1023 |
 | crash | `org.gnubase.test.crash` | Crashes with an access violation as soon as Crash is set to On, on whichever thread sets it, or when it loads a state saved with Crash on load On (see below). | Crash, Crash on load (Off, On) |
 | hang | `org.gnubase.test.hang` | Stops responding forever as soon as Hang is set to On, on whichever thread sets it, or when it loads a state saved with Hang on load On. | Hang, Hang on load (Off, On) |
@@ -42,12 +42,16 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 - `clap/wrapper.cpp`: turns a test plugin into a CLAP plugin: `clap_entry`, a factory with one plugin, a preset
   discovery provider for its factory presets, and the audio-ports, configurable-audio-ports, audio-ports-activation,
   note-ports, note-name (instruments only), remote-controls, context-menu, params, state, preset-load, latency, tail,
-  render, voice-info (16 of 32 voices) and gui extensions (the synth's longest release, 0 for the others; none of them
-  requires hard real time; the side-chain test plugins get a side-chain input port; the layouts are mono or stereo; the
-  fake editor reports sizes, resizing and host requests such as resize and close without an OS window).
+  render, voice-info (16 of 32 voices), gui and, for the latency plugin, GNUbase's low-latency extensions (the synth's
+  longest release, 0 for the others; none of them requires hard real time; the side-chain test plugins get a side-chain
+  input port; the layouts are mono or stereo; the fake editor reports sizes, resizing and host requests such as resize and close without an OS window).
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `fst/wrapper.cpp`: turns a test plugin into an FST plugin: `VSTPluginMain` and the dispatcher with parameters (0 to 1, mapped linearly onto each range), the presets as programs, notes from MIDI, automation output and the state as a chunk. Only gain, synth, paramstress and stateblob are built as FST plugins (`GNUBASE_FST_TEST_PLUGINS`).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of all formats.
+- `au/wrapper.mm`, `au/Info.plist.in`: turn a test plugin into a version 2 Audio Unit on macOS, with a Cocoa view that
+  edits the first parameter when it is clicked. Its initialization posts changes of the latency, the parameters and the
+  tail that didn't happen, and an instrument sends the MIDI it gets to its MIDI output. Built for gain, latency,
+  paramstress, sidechain, stateblob and synth, into `<build>/plugins/<config>/au/gnubase-test-<name>.component`.
 
 Each plugin is built from its own file plus the shared code into a plugin of its own per format, so a test can load, scan or blocklist one without the others. Another format only needs another wrapper; the plugins themselves stay the same.
 

@@ -27,10 +27,14 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		void process(
+			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
 
 		// The gain applied to the last sample, linear: for tests and meters.
 		double gain() const { return m_gain; }
+		// The lowest gain that the last process call applied from its frame measureFrom on, linear: for the gain
+		// reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -49,6 +53,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_holdFrames = 0;
 
 		double m_gain = 0.0; // starts closed
+		double m_lowestGain = 1.0;
 		uint64_t m_holding = 0;
 	};
 
@@ -81,10 +86,14 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		void process(
+			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
 
 		// The gain reduction applied to the last sample, in dB (0 or less): for tests and meters.
 		double gainReduction() const { return m_reduction; }
+		// The strongest that the last process call applied from its frame measureFrom on, in dB (0 or less), without
+		// the makeup gain: for the gain reduction meters.
+		double strongestReduction() const { return m_strongestReduction; }
 
 	private:
 		void update() noexcept;
@@ -104,8 +113,9 @@ namespace gnubase::engine::dsp
 
 		double m_meanSquare = 0.0;
 		double m_reduction = 0.0; // dB
-		Smoothed m_makeup;        // dB
-		bool m_fresh = true;      // nothing processed since the last reset: parameters apply at once
+		double m_strongestReduction = 0.0;
+		Smoothed m_makeup;   // dB
+		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 	};
 
 	// A look-ahead peak limiter: no sample leaves it above the ceiling. It delays the signal by 1 ms and lowers the
@@ -133,7 +143,8 @@ namespace gnubase::engine::dsp
 		void prepare(double sampleRate, uint32_t maxFrames);
 		void reset() noexcept;
 		void setParameter(uint32_t id, double value) noexcept;
-		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
+		void process(
+			float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom = 0) noexcept;
 		// Bypassed, it only delays: the output skips the gain and the clamp, but the detector and its gain keep
 		// running, so when the bypass ends during a loud passage the gain is ready from the first frame and nothing
 		// is hard-clipped. Its delay stays, so it can be switched on and off while it plays.
@@ -144,6 +155,8 @@ namespace gnubase::engine::dsp
 		// The gain computed for the last frame, before the final clamp: for tests and meters. While bypassed it is
 		// not applied to the output, but it keeps following the input.
 		double gain() const { return m_gain; }
+		// The lowest of the last process call from its frame measureFrom on: for the gain reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -173,6 +186,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_frame = 0;
 		double m_released = 1.0;
 		double m_gain = 1.0;
+		double m_lowestGain = 1.0;
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 		bool m_bypass = false;
 	};

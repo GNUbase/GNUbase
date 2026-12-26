@@ -19,6 +19,7 @@ add_library(gnubase-app-ui STATIC
 	appaudioprocesses.cpp
 	appextensions.cpp
 	applocalization.cpp
+	appmedia.cpp
 	appmidifunctions.cpp
 	appomf.cpp
 	appquantize.cpp

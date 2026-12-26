@@ -46,7 +46,9 @@ and a lost audio device. The [info line](inspector.md) shows the selected event 
 States are classes for the themes: zones, their splitters and strips get `.hidden`, and the zone with the keyboard
 focus gets `.focused`, whose `.zone-frame` (an element the docking system adds over each zone) the theme draws as a
 frame (p. 99). Code only sets the zones' sizes, which come from data. A zone that hides with the focus in it, e.g. with
-Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply.
+Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply; so does one that a menu's item
+hides with the focus in it before the menu opened (#3048). A tab that a menu's item puts behind another one leaves the
+focus to the zone.
 
 ## Panels and tab groups
 
@@ -54,7 +56,7 @@ A panel (`ui::Panel`) has an id, a title, the docking window and the zone it doc
 element it shows in, wherever that is; what the function returns lives as long as the panel shows there. `add`
 registers panels; the project window has the Inspector ([inspector.md](inspector.md)), Visibility and the Editor
 inspector of the lower zone editor ([midi-editors.md](midi-editors.md)) on the left, Editor and Mixer in the lower zone,
-and Media and Meter on the right (pp. 75–98), the others empty until their tickets
+and Media ([media-rack.md](media-rack.md)) and Meter on the right (pp. 75–98), the others empty until their tickets
 fill them (the Meter panel is the meter display, [metering.md](metering.md); the Editor panel is the lower zone
 editor's, [midi-editors.md](midi-editors.md), the Visibility panel has the track visibility and the lower zone editor's,
 [track-visibility.md](track-visibility.md)), the Pool in the lower zone
@@ -185,8 +187,8 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
 
 The transport bar and the transport panel (a docking window `transportPanel` of its own) have the sections of the set
 `transport`, with a setup pane as their context menu ([transport-bar.md](transport-bar.md)). The project window's
-toolbar has the sections of the set `toolbar` (`.toolbar-section`: Tool Buttons, Automation Mode, Auto-Scroll, Zoom
-Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key
+toolbar has the sections of the set `toolbar` (`.toolbar-section`: Constrain Delay Compensation, Tool Buttons,
+Automation Mode, Auto-Scroll, Zoom Presets, Snap, Grid Type, Quantize, Color Menu, Nudge, Track Visibility Configurations, State Buttons, Project Root Key
 and Window Zone Controls, pp. 57–65) with the setup pane `#toolbar-setup` as its context menu (p. 57), and the info line has its fields as the
 sections of the set `infoLine`, with `#info-line-setup` ([inspector.md](inspector.md)), whose buttons name the fields as
 the info line does: Description and Position for its name and start with markers selected (p. 430), Name and Start

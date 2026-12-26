@@ -141,6 +141,18 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	listitem.drop-before
+	{
+		border-top-color: #0969da;
+	}
+	listitem.drop-after
+	{
+		border-bottom-color: #0969da;
+	}
+	listitem.drop-into
+	{
+		background-color: #9dc3f0;
+	}
 	.search-match
 	{
 		background-color: #a9caf2;
@@ -656,7 +668,7 @@
 	{
 		background-color: #ffffff;
 	}
-	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor
 	{
 		background-color: #17202d;
 	}
@@ -1212,15 +1224,62 @@
 	{
 		color: #000000;
 	}
-	.mixer-clip
+	.mixer-clip, .track-clip
 	{
 		background-color: #b9c1cc;
 	}
-	.mixer-clip.clipped
+	.mixer-clip.clipped, .track-clip.clipped
 	{
 		background-color: #c92d42;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-reduction
+	{
+		background-color: #eef1f5;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #9a6500;
+	}
+	eqdisplay
+	{
+		background-color: #eef1f5;
+		border-radius: 3dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #b9c1cc;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #0969da;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #566273;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #eef1f5;
+		background-color: #6554c0;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #17202d;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #566273;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #566273;
+		font-size: 8dp;
+	}
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -1305,6 +1364,11 @@
 		border-width: 1px;
 		border-color: #0969da;
 	}
+	.key-note.other-part
+	{
+		background-color: #ccd0d5;
+		border-color: #566273;
+	}
 	.key-note.selected
 	{
 		background-color: #6554c0;
@@ -1363,6 +1427,64 @@
 	{
 		width: 1dp;
 		background-color: #aaa2da;
+	}
+	.editor-grid .grid-bars
+	{
+		color: #9aa1ab;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-beats
+	{
+		color: #c9cdd2;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-steps
+	{
+		color: #e4e6e9;
+		stroke-color: transparent;
+	}
+	.key-editor-ruler ruler
+	{
+		background-color: #ffffff;
+	}
+	.ruler-locator
+	{
+		background-color: #566273;
+	}
+	.ruler-locator.cycle
+	{
+		background-color: #0969da;
+	}
+	.ruler-locator.reversed
+	{
+		background-color: #c92d42;
+	}
+	.ruler-locator-range, .key-editor-locators
+	{
+		background-color: #56627340;
+	}
+	.ruler-locator-range.cycle, .key-editor-locators.cycle
+	{
+		background-color: #0969da4d;
+	}
+	.ruler-locator-range.reversed, .key-editor-locators.reversed
+	{
+		background-color: #c92d424d;
+	}
+	.part-border
+	{
+		color: #eef1f5;
+		background-color: #0969da;
+		font-size: 8dp;
+	}
+	.part-border-line
+	{
+		width: 1dp;
+		background-color: #0969da;
+	}
+	.part-outside
+	{
+		background-color: #eef1f599;
 	}
 	.key-expression-step
 	{
@@ -1438,6 +1560,12 @@
 	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
 		background-color: #ccd0d5;
+	}
+	.controller-step.symbol
+	{
+		font-size: 8dp;
+		border-left-width: 1px;
+		border-left-color: #b9c1cc;
 	}
 	.controller-curve-handle
 	{
@@ -1879,6 +2007,14 @@
 	{
 		background-color: #6554c0;
 	}
+	.td-beat-line
+	{
+		background-color: #0969da;
+	}
+	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
+	{
+		background-color: #6554c0;
+	}
 	.sa-bar
 	{
 		background-color: #0969da;
@@ -1973,6 +2109,10 @@
 	.list-editor-body
 	{
 		background-color: #ffffff;
+	}
+	.ruler-track-loop
+	{
+		background-color: #6554c080;
 	}
 	.list-row.selected
 	{
@@ -2109,6 +2249,18 @@
 		background-color: #0969da;
 	}
 	.pool-message.error
+	{
+		color: #c92d42;
+	}
+	.media-list span.detail
+	{
+		color: #566273;
+	}
+	.media-list listitem.folder.scanned span.name
+	{
+		color: #0969da;
+	}
+	.media-message.error
 	{
 		color: #c92d42;
 	}
@@ -2575,7 +2727,7 @@
 	.mixer-channel button.mixer-edit:active
 	{
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 	}
 	.info-line .info-field textdisplay

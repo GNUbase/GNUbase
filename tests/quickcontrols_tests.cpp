@@ -36,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1784,4 +1785,61 @@ TEST_CASE(
 	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(0.25, 1e-9));
 	send(0, 7, 32); // where 0.25 lies
 	CHECK_THAT(levelOf(synth.track), Catch::Matchers::WithinAbs(32.0 / 127.0, 1e-9));
+}
+
+TEST_CASE("a quick control remote's MIDI output shows the slots' values on the device", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const Json controls = Json::array({Json{{"channel", 0}, {"controller", 7}}, Json{{"channel", 1}, {"controller", 8}},
+		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr});
+	{
+		auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+		gnubase::midi::DummyBackend& backend = *dummy;
+		backend.addLoopback("Lights");
+		std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+		midi.push_back(std::move(dummy));
+		Engine engine(gnubase::audio::makeBackends(), dir.path(), std::move(midi));
+		Client client(engine);
+		// Sent on the command thread before a command answers, so each is there once it has.
+		std::vector<std::vector<int>> received;
+		const auto lights = backend.openInput("Lights",
+			[&received](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+			{ received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size); });
+		const auto sent = [&received] { return std::exchange(received, {}); };
+		using Sent = std::vector<std::vector<int>>;
+
+		const TestTrack track = addTrack(client, "audio");
+		const TestTrack other = addTrack(client, "audio");
+		run(client, "quickControl.assign", {{"track", track.track}, {"slot", 0}, {"target", {{"type", "pan"}}}});
+		run(client, "quickControl.remoteFocus", {{"track", track.track}});
+		run(client, "quickControl.setRemote", {{"controls", controls}});
+		CHECK(sent().empty());
+		CHECK(
+			run(client, "quickControl.setRemote", {{"output", "dummy/out/Lights"}}).at("output") == "dummy/out/Lights");
+		CHECK(sent() == Sent{{0xB0, 7, 64}, {0xB1, 8, 0}});
+
+		// The value changed elsewhere, another track's slots, and what the device sent itself.
+		run(client, "quickControl.set", {{"track", track.track}, {"slot", 0}, {"value", 1.0}});
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+		run(client, "quickControl.remoteFocus", {{"track", other.track}});
+		CHECK(sent() == Sent{{0xB0, 7, 0}});
+		run(client, "quickControl.remoteFocus", {{"track", track.track}});
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+		run(client, "quickControl.remoteInput", {{"events", {{{"channel", 0}, {"controller", 7}, {"value", 20}}}}});
+		CHECK(sent().empty());
+		run(client, "history.undo");
+		CHECK(sent() == Sent{{0xB0, 7, 127}});
+
+		// The global quick controls have an output of their own.
+		const TestTrack synth = addSynth(client);
+		run(client, "quickControl.setRemote", {{"output", ""}});
+		run(client, "quickControl.setGlobalRemote", {{"controls", controls}, {"output", "dummy/out/Lights"}});
+		sent();
+		run(client, "quickControl.globalRemoteFocus", {{"track", synth.track}});
+		CHECK(sent().front() == std::vector<int>{0xB0, 7, 32}); // the test synth's Level, 0.25
+	}
+	Engine again(gnubase::audio::makeBackends(), dir.path());
+	Client client(again);
+	CHECK(run(client, "quickControl.remote").at("output") == "");
+	CHECK(run(client, "quickControl.globalRemote").at("output") == "dummy/out/Lights");
 }

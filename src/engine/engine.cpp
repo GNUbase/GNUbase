@@ -10,6 +10,7 @@
 #include "engine/media/audiocd.h"
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
+#include "engine/media/medialibrary.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
@@ -19,6 +20,7 @@
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/plugins/systemcomponents.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/profiles.h"
 #include "engine/settings/usersettings.h"
@@ -33,6 +35,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace gnubase::engine
@@ -125,6 +129,23 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The ids of the plugins that the project has in slots and as instruments.
+		std::set<std::string> pluginsIn(const Project& project)
+		{
+			std::set<std::string> plugins;
+			for (const auto& [id, slot] : project.slots)
+				plugins.insert(slot.plugin);
+			// A built-in instrument goes by its bare id there.
+			for (const auto& [id, channel] : project.channels)
+				if (!channel.instrument.empty())
+					plugins.insert(channel.instrument.find(':') == std::string::npos ? "builtin:" + channel.instrument
+																					 : channel.instrument);
+			return plugins;
+		}
+	}
+
 	const char* version()
 	{
 		return GNUBASE_VERSION;
@@ -192,8 +213,11 @@ namespace gnubase::engine
 		// The first project gets the last used bus configuration, as project.new gives it (#2218).
 		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
 		m_project->registerCommands(*this, *m_jobs);
+		registerSystemComponentCommands(*this, *m_project);
+		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
+		registerMediaLibraryCommands(*this, *m_jobs);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);
@@ -204,6 +228,8 @@ namespace gnubase::engine
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
 		m_project->setQuickControlGlobalRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
+		m_project->setMidiOutput([this](const std::string& key, const audio::MidiMessage& message)
+			{ return m_audio->playMidiOutput(key, message); });
 		midi::registerGenericRemoteCommands(
 			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
@@ -243,8 +269,9 @@ namespace gnubase::engine
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
-			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
-			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
+			{ return m_audio->openSlotEditor(slot, floating, scale); },
+			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
+			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
@@ -271,6 +298,7 @@ namespace gnubase::engine
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
 			{
+				followCycle(status);
 				m_project->transportCommandRan(context, command, before, status);
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
@@ -279,6 +307,7 @@ namespace gnubase::engine
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
+		m_project->setRecords([this] { return m_audio->records(); });
 		const auto recordSetup = [this]
 		{
 			// Into the project's media folder, or for a project without a project folder one of the user's.
@@ -315,10 +344,10 @@ namespace gnubase::engine
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
 				if (notes && channel->second.noteExpression.latchBuffer)
 					setup.latchBuffers.insert(track.channel);
-				const bool locked = channel->second.recordEnable && track.lock; // nothing is added to it (#2929)
+				const bool locked = channel->second.armed() && track.lock; // nothing is added to it (#2929)
 				if (locked)
 					setup.locked.push_back(track.name);
-				if (!channel->second.recordEnable || locked)
+				if (!channel->second.armed() || locked)
 				{
 					if (notes && chords && (locked || channel->second.monitor))
 						setup.midiTracks.push_back({id, track.channel, true, {}, false});
@@ -402,8 +431,15 @@ namespace gnubase::engine
 				"files so far with the temporary media id media.peaks answers under while the file grows (media), "
 				"path, "
 				"channels, sampleRate and takes (position in project samples, offset and length in the file's frames, "
-				"continues when a take goes on in the next file). The engine announces recording.changed as the takes "
-				"grow and on new takes; recording.added or recording.failed ends them.",
+				"continues when a take goes on in the next file). Each MIDI and instrument track that records a part "
+				"lists its takes (position and length in project samples) and what they hold so far, as recording.add "
+				"takes "
+				"it: notes, those still held with held true and the length they have now, and controllers; recording "
+				"is whether its last take goes on. The engine announces recording.changed as the takes grow, as MIDI "
+				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
+				"they go on to where the transport plays. recording.added or recording.failed ends them, or "
+				"recording.changed without tracks if a MIDI recording recorded nothing or Re-Record threw the "
+				"recording away.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
 					"type": "object", "properties": {
@@ -417,8 +453,15 @@ namespace gnubase::engine
 										"position": {"type": "integer"}, "offset": {"type": "integer"},
 										"length": {"type": "integer"}, "continues": {"type": "boolean"}},
 									"required": ["position", "offset", "length"]}}},
-							"required": ["media", "path", "channels", "sampleRate", "takes"]}}},
-					"required": ["track", "files"]}}},
+							"required": ["media", "path", "channels", "sampleRate", "takes"]}},
+						"recording": {"type": "boolean"},
+						"takes": {"type": "array", "items": {
+							"type": "object", "properties": {
+								"position": {"type": "integer"}, "length": {"type": "integer"}},
+							"required": ["position", "length"]}},
+						"notes": {"type": "array", "items": {"type": "object"}},
+						"controllers": {"type": "array", "items": {"type": "object"}}},
+					"required": ["track"]}}},
 					"required": ["tracks"]})"),
 				true},
 			[this](CommandContext&) { return m_audio->recordingState(); });
@@ -508,7 +551,8 @@ namespace gnubase::engine
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
-		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
+		m_audio->portSettingsChanged(
+			context, changed("audio.portSettings"), changed("midi.portSettings"), changed("midi.windowsMidiServices"));
 	}
 
 	const Json& Engine::setting(std::string_view key) const
@@ -773,6 +817,15 @@ namespace gnubase::engine
 		return m_engine->runInside(command, parameters, *this);
 	}
 
+	void Engine::followCycle(const Json& transport)
+	{
+		const auto left = transport.at("left").get<time::Samples>();
+		const auto right = transport.at("right").get<time::Samples>();
+		m_project->setCycle(transport.at("cycle").get<bool>() && left < right
+				? std::make_optional(std::make_pair(left, right))
+				: std::nullopt);
+	}
+
 	void Engine::execute(Request& request)
 	{
 		CommandContext context(request.parameters);
@@ -791,7 +844,11 @@ namespace gnubase::engine
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
 			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
+			{
+				followCycle(transport); // another project's cycle, or the same one at another tempo or sample rate
+				m_audio->sync();        // a loop that plays has a new render snapshot then
 				context.emit("transport.changed", std::move(transport));
+			}
 			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
 			{
 				switch (event.kind)
@@ -819,6 +876,9 @@ namespace gnubase::engine
 			m_project->extensionEditors().announceClosed(context);
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
+			// What a control shows changes with an event, so a command without one has no feedback to send.
+			if (!context.m_events.empty())
+				sendRemoteFeedback(context);
 			result.value = std::move(value);
 			if (!query)
 				m_project->announceTitle(context);
@@ -870,6 +930,19 @@ namespace gnubase::engine
 			request.done(std::move(result));
 		else if (!result.ok() && !context.m_quietFailure)
 			logging::error("{} failed: {}", request.command, result.error);
+	}
+
+	void Engine::sendRemoteFeedback(CommandContext& context)
+	{
+		try
+		{
+			m_project->sendRemoteFeedback(context);
+		}
+		catch (const std::exception& error)
+		{
+			// The command did what it should, whatever its remote control shows.
+			logging::error("The remote controls got no feedback: {}", error.what());
+		}
 	}
 
 	Client::Client(Engine& engine, std::string name, std::function<void()> arrived)

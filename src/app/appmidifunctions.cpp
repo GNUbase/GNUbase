@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -410,24 +411,25 @@ namespace gnubase::app
 					dialog.location = "SysEx.syx";
 				else
 					dialog.filters.push_back({"All files", "*"});
-				dialog.parent = callingWindow().id();
-				m_shell.showFileDialog(dialog,
-					[this, save, id = dialog.parent](const ui::FileDialogResult& result)
-					{
-						if (!result.error.empty())
-							logging::warning("The file dialog failed: {}", result.error);
-						const ui::Window* window = m_shell.find(id);
-						Rml::ElementDocument* editor = window != nullptr && !result.files.empty()
-							? window->context().GetDocument("sysex-editor")
-							: nullptr;
-						if (editor == nullptr)
-							return;
-						std::filesystem::path file = result.files.front();
-						if (save && file.extension().empty())
-							file += ".syx";
-						editor->SetAttribute("file", file.u8string());
-						editor->DispatchEvent(save ? "sysexsave" : "sysexopen", Rml::Dictionary());
-					});
+				chooseDocumentFile(std::move(dialog), "sysex-editor", save ? "sysexsave" : "sysexopen");
+				return Json::object();
+			});
+		// The generic remote's Import and Export (p. 1092, docs/features/generic-remote.md): the same for the studio
+		// setup dialog, with the events remotesetupopen and remotesetupsave.
+		m_lua.addFunction("ui.chooseRemoteSetup",
+			[this](const Json& parameters)
+			{
+				const bool save = parameters.is_object() && parameters.value("save", false);
+				ui::FileDialog dialog;
+				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
+				dialog.title = save ? "Export Remote Setup" : "Import Remote Setup";
+				dialog.filters = {{"Remote setups", "xml"}};
+				if (save)
+					dialog.location = "Generic Remote.xml";
+				else
+					dialog.filters.push_back({"All files", "*"});
+				chooseDocumentFile(
+					std::move(dialog), "studio-setup-document", save ? "remotesetupsave" : "remotesetupopen");
 				return Json::object();
 			});
 		// The MIDI device manager's Export Setup and Import Setup (pp. 1110, 1115, docs/features/midi-devices.md): the
@@ -488,14 +490,14 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
-		// The manager's Open Device (p. 1115): the device's panels over the calling document.
+		// The manager's Open Device (p. 1115): the device's panels in a window of their own.
 		m_lua.addFunction("ui.openDevicePanel",
 			[this](const Json& parameters)
 			{
 				const auto device = parameters.find("device");
 				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
 					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
-				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
+				m_shell.post([this, name = device->get<std::string>()] { openDevicePanel(name); });
 				return Json::object();
 			});
 		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
@@ -630,28 +632,35 @@ namespace gnubase::app
 			int semitones; // 0: delete
 			const char* keys;
 		};
-		for (const NoteKeys& command :
-			{NoteKeys{"keyEditor.transposeUp", "Transposes the key editor's selected notes up by a semitone.", 1, "Up"},
-				NoteKeys{"keyEditor.transposeDown", "Transposes the key editor's selected notes down by a semitone.",
-					-1, "Down"},
-				NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
-					12, "Shift+Up"},
-				NoteKeys{"keyEditor.transposeOctaveDown",
-					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
-				NoteKeys{"keyEditor.delete",
-					"Deletes the key editor's selected notes, or with a controller lane focused the selected "
-					"controller "
-					"events, or the Articulations lane's selected directions and attributes.",
-					0, "Delete"}})
+		for (const NoteKeys& command : {NoteKeys{"keyEditor.transposeUp",
+											"Transposes the key editor's selected notes up by a semitone, or with the "
+											"Dynamics lane focused makes the "
+											"selected dynamics a symbol louder.",
+											1, "Up"},
+				 NoteKeys{"keyEditor.transposeDown",
+					 "Transposes the key editor's selected notes down by a semitone, or with the Dynamics lane focused "
+					 "makes the selected dynamics a symbol softer.",
+					 -1, "Down"},
+				 NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
+					 12, "Shift+Up"},
+				 NoteKeys{"keyEditor.transposeOctaveDown",
+					 "Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
+				 NoteKeys{"keyEditor.delete",
+					 "Deletes the key editor's selected notes, or with a controller lane focused the selected "
+					 "controller "
+					 "events, or the Articulations lane's selected directions and attributes.",
+					 0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
 				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
-					if (keys != nullptr && semitones != 0)
-						keys->transpose(semitones);
-					else if (keys != nullptr)
+					if (keys == nullptr)
+						return;
+					if (semitones == 0)
 						keys->removeSelected(zone);
+					else if (std::abs(semitones) != 1 || !keys->stepDynamics(zone, semitones))
+						keys->transpose(semitones);
 				});
 			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
 			m_keys.add(std::move(added));
@@ -660,6 +669,8 @@ namespace gnubase::app
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
 		// In the controller lanes' zone too, so that it gets that zone and acts on the focused lane (#3004).
 		m_keys.bind({"Delete", "keyEditor.delete", Json::object(), "controllerLanes"});
+		m_keys.bind({"Up", "keyEditor.transposeUp", Json::object(), "controllerLanes"});
+		m_keys.bind({"Down", "keyEditor.transposeDown", Json::object(), "controllerLanes"});
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "controllerLanes"});
 		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
 		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a
@@ -866,5 +877,24 @@ namespace gnubase::app
 				audio != nullptr && zone != nullptr && audio->zone() == zone)
 				return audio;
 		return nullptr;
+	}
+
+	void AppUi::openDevicePanel(const std::string& device)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(m_devicePanel.get());
+		if (m_shell.find(m_devicePanelWindow) != nullptr && document != nullptr)
+		{
+			document->SetAttribute("device", device);
+			document->Show(); // its show event loads the device
+			m_shell.raise(m_devicePanelWindow);
+			return;
+		}
+		// Large enough for the Edit Panel window, which opens in it.
+		document = &openWindow(m_devicePanelWindow, "devicePanel", m_strings.text("devicePanel.title"), {640, 440},
+			"midi-device-panel.rml");
+		m_devicePanel = document->GetObserverPtr();
+		document->SetAttribute("device", device);
+		document->Show();
+		m_docking.saveWindows();
 	}
 }

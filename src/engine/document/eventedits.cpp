@@ -12,8 +12,10 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/document/warp.h"
+#include "engine/dsp/dsp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/midi/controllerlanes.h"
@@ -2602,15 +2604,43 @@ namespace gnubase::engine
 			return owners;
 		}
 
-		// A lane's curve as it plays (engine/audio/automation.h): sorted by position, volume as a gain.
+		// Whether a lane's values are decibels that play as a linear gain: the fader's volume, a send's level and the
+		// strip's pre gain (playedPoints plays all three as gains, and so does automationvalues.cpp).
+		bool playsAsGain(const AutomationTarget& target)
+		{
+			return target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel ||
+				(target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain);
+		}
+
+		// A lane point's value as it plays: a gain lane's decibels as the linear gain.
+		double playedValue(const AutomationTarget& target, double value)
+		{
+			if (target.type == AutomationTargetType::Volume || target.type == AutomationTargetType::SendLevel)
+				return volumeGain(value);
+			if (target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain)
+				return dsp::dbToGain(value);
+			return value;
+		}
+
+		// The decibels a gain lane's played value stands for, as its points keep them.
+		double storedValue(const AutomationTarget& target, double played)
+		{
+			if (target.type == AutomationTargetType::Strip && target.parameter == StripParameter::PreGain)
+			{
+				const processors::ParameterInfo* info = findStripParameter(StripParameter::PreGain);
+				return std::clamp(dsp::gainToDb(played), info->minimum, info->maximum);
+			}
+			return played <= 0.0 ? g_minChannelVolume : std::max(g_minChannelVolume, 20.0 * std::log10(played));
+		}
+
+		// A lane's curve as it plays (engine/audio/automation.h): sorted by position, gain lanes as gains.
 		std::vector<RenderAutomationPoint> curveOf(const AutomationLane& lane)
 		{
 			std::vector<RenderAutomationPoint> points;
 			points.reserve(lane.points.size());
 			for (const auto& [id, point] : lane.points)
-				points.push_back({point.position.value,
-					lane.target.type == AutomationTargetType::Volume ? volumeGain(point.value) : point.value,
-					point.shape, point.curve});
+				points.push_back(
+					{point.position.value, playedValue(lane.target, point.value), point.shape, point.curve});
 			std::stable_sort(points.begin(), points.end(),
 				[](const RenderAutomationPoint& a, const RenderAutomationPoint& b) { return a.position < b.position; });
 			return points;
@@ -2627,9 +2657,25 @@ namespace gnubase::engine
 				points.erase(next == points.end() ? next : std::next(next), points.end());
 			}
 			const double value = automationValue(points, at);
-			if (lane.target.type != AutomationTargetType::Volume)
-				return value;
-			return value <= 0.0 ? g_minChannelVolume : std::max(g_minChannelVolume, 20.0 * std::log10(value));
+			return playsAsGain(lane.target) ? storedValue(lane.target, value) : value;
+		}
+
+		// The first point after a position.
+		std::optional<AutomationPoint> afterPoint(const AutomationLane& lane, int64_t at)
+		{
+			std::optional<AutomationPoint> found;
+			for (const auto& [id, point] : lane.points)
+				if (point.position.value > at && (!found || point.position.value < found->position.value))
+					found = point;
+			return found;
+		}
+
+		// The curve a point keeps when its segment is cut to kept of its whole length: the part from a to b of a
+		// segment, as fractions of it, is the same bend with curve * (b - a) (cutVolumeCurve cuts events' volume
+		// curves this way).
+		double cutCurve(double curve, int64_t kept, int64_t whole)
+		{
+			return whole > 0 ? curve * static_cast<double>(kept) / static_cast<double>(whole) : curve;
 		}
 
 		// The point that shapes the curve at a position: the last one before it, or with atToo at it.
@@ -2692,8 +2738,8 @@ namespace gnubase::engine
 		// curve that goes on there, so that a terminator's gap doesn't swallow what comes after the range and nothing
 		// passes what stays (#1646). Not before the project's start: Delete Time closes by less there (closing). Points
 		// at to make way for one that has their value and shape. Edges in gaps stay in them. A range without points in
-		// it is automation too where the curve goes across it, between two points outside a gap. ponytail: a curve
-		// shaped point at an edge keeps its bend over the shorter rest of its segment.
+		// it is automation too where the curve goes across it, between two points outside a gap. The edges cut two
+		// segments short, and their bends stay as they play over what remains of them, on both sides (#3065).
 		void cutAutomation(Project& project, AutomationLane& lane, int64_t from, int64_t to, bool close, int64_t length,
 			CommandContext& context)
 		{
@@ -2709,6 +2755,22 @@ namespace gnubase::engine
 			const bool leftGap = inGap(project, lane, from, true);
 			const bool rightGap = inGap(project, lane, to, false);
 			const int64_t joint = close ? std::max<int64_t>(to - length, 0) : to;
+			// The segments the edges cut short, to keep their bends over what remains of them: the last point before
+			// the left edge, whose segment now ends there, and the point at or before the right edge, whose segment
+			// the new point at the joint goes on with.
+			const int64_t leftEdge = close ? std::min(from, joint) : from;
+			const std::optional<AutomationPoint> beforeLeft = shapingPoint(lane, leftEdge, false);
+			const std::optional<AutomationPoint> segmentEnd =
+				beforeLeft ? afterPoint(lane, beforeLeft->position.value) : std::nullopt;
+			double leftCurve = 0.0;
+			if (beforeLeft && segmentEnd)
+				leftCurve = cutCurve(beforeLeft->curve, leftEdge - beforeLeft->position.value,
+					segmentEnd->position.value - beforeLeft->position.value);
+			double rightCurve = shape ? shape->curve : 0.0;
+			if (shape)
+				if (const std::optional<AutomationPoint> after = afterPoint(lane, to))
+					rightCurve = cutCurve(
+						shape->curve, after->position.value - to, after->position.value - shape->position.value);
 			std::vector<AutomationPoint> onJoint; // the points that stay before from but lie after the joint
 			for (auto point = lane.points.begin(); point != lane.points.end();)
 			{
@@ -2725,6 +2787,8 @@ namespace gnubase::engine
 					at -= to - joint;
 				++point;
 			}
+			if (beforeLeft && segmentEnd)
+				lane.points.at(beforeLeft->id).curve = leftCurve;
 			// With new ids, as a lane plays the points on one position in the order of their ids: after those that lie
 			// there already and before the joint's own.
 			std::stable_sort(onJoint.begin(), onJoint.end(),
@@ -2736,17 +2800,23 @@ namespace gnubase::engine
 			}
 			if (!leftGap)
 				addPoint(project, lane,
-					makePoint(base, close ? std::min(from, joint) : from, left, std::nullopt,
-						close ? rightGap : project.virginTerritory));
+					makePoint(base, leftEdge, left, std::nullopt, close ? rightGap : project.virginTerritory));
 			if (!rightGap)
-				addPoint(project, lane, makePoint(base, joint, right, shape));
+			{
+				AutomationPoint point = makePoint(base, joint, right, shape);
+				point.curve = rightCurve;
+				addPoint(project, lane, point);
+			}
 			else if (!leftGap && !close && !project.virginTerritory)
+			{
 				addPoint(project, lane, makePoint(base, to, left, std::nullopt, true)); // the held value ends there
+			}
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
 		// Makes room of a length at a position in a lane: the value the curve arrives there with holds over it, then
-		// the curve goes on. In a gap the gap goes on over it.
+		// the curve goes on. In a gap the gap goes on over it. The silence cuts the segment at the position in
+		// two, and both halves keep their bends as they play (#3065).
 		void openAutomation(Project& project, AutomationLane& lane, int64_t at, int64_t length, CommandContext& context)
 		{
 			if (!anyPoint(lane, at, std::numeric_limits<int64_t>::max()))
@@ -2758,13 +2828,36 @@ namespace gnubase::engine
 			const bool pointThere = anyPoint(lane, at, at + 1);
 			const bool leftGap = inGap(project, lane, at, true);
 			const bool rightGap = inGap(project, lane, at, false);
+			// The segment that goes across the position, from the point before it to the one after it: the part before
+			// the position stays, the part after it moves later with the points.
+			std::optional<ObjectId> before;
+			double leftCurve = 0.0;
+			double rightCurve = 0.0;
+			if (const std::optional<AutomationPoint> start = shapingPoint(lane, at, false))
+			{
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->position.value);
+					end && end->position.value > at)
+				{
+					before = start->id;
+					leftCurve =
+						cutCurve(start->curve, at - start->position.value, end->position.value - start->position.value);
+					rightCurve =
+						cutCurve(start->curve, end->position.value - at, end->position.value - start->position.value);
+				}
+			}
 			for (auto& [id, point] : lane.points)
 				if (point.position.value >= at)
 					point.position.value += length;
+			if (before)
+				lane.points.at(*before).curve = leftCurve;
 			if (!leftGap)
 				addPoint(project, lane, makePoint(base, at, left, std::nullopt));
 			if (!pointThere && !rightGap)
-				addPoint(project, lane, makePoint(base, at + length, right, shape));
+			{
+				AutomationPoint point = makePoint(base, at + length, right, shape);
+				point.curve = rightCurve;
+				addPoint(project, lane, point);
+			}
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
@@ -2790,6 +2883,20 @@ namespace gnubase::engine
 						inGap(project, lane, from, false)));
 			points.push_back(
 				makePoint(base, to, valueAt(lane, to, true), std::nullopt, inGap(project, lane, to, true)));
+			// A segment the copy cuts short keeps its bend over the part of it in the copy, on both edges and at
+			// every point whose next one lies past the range: the part from a to b of a segment is the same bend
+			// with curve * (b - a) (#3065).
+			for (size_t i = 0; i + 1 < points.size(); ++i)
+			{
+				const int64_t q = points[i].position.value;
+				const int64_t r = points[i + 1].position.value;
+				if (r <= q)
+					continue;
+				const std::optional<AutomationPoint> start = shapingPoint(lane, q, true);
+				const std::optional<AutomationPoint> end = start ? afterPoint(lane, q) : std::nullopt;
+				if (start && end)
+					points[i].curve = cutCurve(start->curve, r - q, end->position.value - start->position.value);
+			}
 			AutomationLane copy = lane;
 			copy.points.clear();
 			ObjectId id = 0;
@@ -2839,10 +2946,31 @@ namespace gnubase::engine
 			const std::optional<AutomationPoint> shape = shapingPoint(lane, to, true);
 			const bool leftGap = had && inGap(project, lane, from, true);
 			const bool rightGap = had && inGap(project, lane, to, false);
+			// The paste cuts the segments at its edges short, and their bends stay as they play over what remains
+			// of them: the last point before the pasted range, whose segment now ends at from, and the point at or
+			// before to, whose segment the new point at to goes on with (#3065).
+			std::optional<ObjectId> beforeLeft;
+			double leftCurve = 0.0;
+			if (const std::optional<AutomationPoint> before = shapingPoint(lane, from, false))
+			{
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, before->position.value))
+				{
+					beforeLeft = before->id;
+					leftCurve = cutCurve(
+						before->curve, from - before->position.value, end->position.value - before->position.value);
+				}
+			}
+			double rightCurve = shape ? shape->curve : 0.0;
+			if (shape)
+				if (const std::optional<AutomationPoint> after = afterPoint(lane, to))
+					rightCurve = cutCurve(
+						shape->curve, after->position.value - to, after->position.value - shape->position.value);
 			for (auto point = lane.points.begin(); point != lane.points.end();)
 				point = point->second.position.value >= from && point->second.position.value <= to
 					? lane.points.erase(point)
 					: std::next(point);
+			if (beforeLeft)
+				lane.points.at(*beforeLeft).curve = leftCurve;
 			if (had && !leftGap)
 				addPoint(project, lane, makePoint(base, from, left, std::nullopt));
 			if (gaps && from > 0)
@@ -2850,9 +2978,15 @@ namespace gnubase::engine
 			for (const AutomationPoint& point : points)
 				addPoint(project, lane, point);
 			if (had)
-				addPoint(project, lane, makePoint(base, to, right, shape, rightGap));
+			{
+				AutomationPoint point = makePoint(base, to, right, shape, rightGap);
+				point.curve = rightCurve;
+				addPoint(project, lane, point);
+			}
 			else if (gaps)
+			{
 				addPoint(project, lane, makePoint(base, to, last.value, std::nullopt, true));
+			}
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
@@ -2869,8 +3003,22 @@ namespace gnubase::engine
 			AutomationPoint end =
 				makePoint(start.base, to, valueAt(lane, to, true), std::nullopt, inGap(project, lane, to, true));
 			end.id = lane.points.rbegin()->first + 1;
+			// The segment the cut shortens keeps its bend over what remains of it (#3065).
+			std::optional<AutomationPoint> before;
+			double curve = 0.0;
+			if (const std::optional<AutomationPoint> beforePoint = shapingPoint(lane, to, false))
+			{
+				if (const std::optional<AutomationPoint> segmentEnd = afterPoint(lane, beforePoint->position.value))
+				{
+					before = beforePoint;
+					curve = cutCurve(beforePoint->curve, to - beforePoint->position.value,
+						segmentEnd->position.value - beforePoint->position.value);
+				}
+			}
 			for (auto point = lane.points.begin(); point != lane.points.end();)
 				point = point->second.position.value >= to ? lane.points.erase(point) : std::next(point);
+			if (before)
+				lane.points.at(before->id).curve = curve;
 			lane.points[end.id] = end;
 		}
 
@@ -3619,15 +3767,31 @@ namespace gnubase::engine
 		}
 
 		// Ends a lane's curve at a position: its points from there on go, and the value it arrives there with holds, or
-		// with virgin territory a gap starts there.
+		// with virgin territory a gap starts there. The segment that ends there keeps its bend over what remains of it
+		// (#3065).
 		void endAutomation(Project& project, AutomationLane& lane, int64_t at, CommandContext& context)
 		{
 			if (!anyPoint(lane, at, std::numeric_limits<int64_t>::max()))
 				return;
 			const double value = valueAt(lane, at, true);
 			const bool gap = inGap(project, lane, at, true);
+			// The last point before the position, whose segment now ends there instead of at the first point after it.
+			std::optional<ObjectId> before;
+			double curve = 0.0;
+			if (const std::optional<AutomationPoint> start = shapingPoint(lane, at, false))
+			{
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->position.value);
+					end && end->position.value > at)
+				{
+					before = start->id;
+					curve =
+						cutCurve(start->curve, at - start->position.value, end->position.value - start->position.value);
+				}
+			}
 			for (auto point = lane.points.begin(); point != lane.points.end();)
 				point = point->second.position.value >= at ? lane.points.erase(point) : std::next(point);
+			if (before)
+				lane.points.at(*before).curve = curve;
 			if (!gap)
 				addPoint(project, lane,
 					makePoint(automationTimeBase(project, lane), at, value, std::nullopt, project.virginTerritory));
@@ -4387,8 +4551,14 @@ namespace gnubase::engine
 					automationWithin(project, *lane, inBase(project, start, base), inBase(project, end, base)), 0, {}};
 				if (!given && !contains(clipboard.tracks, automationOwner(*lane)))
 					clipboard.tracks.push_back(automationOwner(*lane));
-				if (lane->bus != 0) // strip parameters and direct routing switches, of no plugin
+				if (lane->bus != 0)
 				{
+					if (lane->target.type == AutomationTargetType::Plugin)
+						if (const InsertChain chain = insertChain(project, lane->bus))
+						{
+							copied.slot = chain.indexOf(lane->target.slot);
+							copied.processor = project.slots.at(lane->target.slot).plugin;
+						}
 					clipboard.lanes.push_back(std::move(copied));
 					continue;
 				}
@@ -4412,7 +4582,8 @@ namespace gnubase::engine
 
 		// A copied lane's parameter on a track, if the track has it: a plugin's in the slot at the same place, which
 		// must hold the same plugin (reference manual p. 878), an instrument's on a track with the same instrument. A
-		// bus has the strip's (#2761), and a top-level output bus the direct routing switches (#108).
+		// bus has the strip's (#2761), its plugins' in the slot at the same place (#3045), and a top-level output bus
+		// the direct routing switches (#108).
 		std::optional<AutomationTarget> parameterOn(
 			const Project& project, const AutomationClipboard::Lane& copied, ObjectId id)
 		{
@@ -4420,9 +4591,18 @@ namespace gnubase::engine
 			for (const Bus& bus : project.busses)
 				if (bus.id == id)
 				{
-					const bool has = target.type == AutomationTargetType::Strip ||
-						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus));
-					return has ? std::optional(target) : std::nullopt;
+					if ((target.type == AutomationTargetType::Strip && !isSurroundPan(target.parameter)) ||
+						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus)))
+						return target;
+					if (target.type == AutomationTargetType::Plugin)
+						if (const ConstInsertChain chain = insertChain(project, bus.id); chain &&
+							copied.slot < chain.slots->size() &&
+							project.slots.at((*chain.slots)[copied.slot]).plugin == copied.processor)
+						{
+							target.slot = (*chain.slots)[copied.slot];
+							return target;
+						}
+					return std::nullopt;
 				}
 			const Track& track = project.trackById.at(id);
 			if (track.channel == 0)
@@ -4489,8 +4669,23 @@ namespace gnubase::engine
 			std::optional<AutomationPoint> held;
 			if (before && !anyPoint(fitted, to, to + 1))
 				held = makePoint(base, to, valueAt(fitted, to, true), std::nullopt, before->terminator);
+			// The held end cuts the segment at to short: it keeps its bend over what remains of it (#3065).
+			std::optional<AutomationPoint> shaper;
+			double curve = 0.0;
+			if (before)
+			{
+				if (const std::optional<AutomationPoint> segmentEnd = afterPoint(fitted, before->position.value);
+					segmentEnd && segmentEnd->position.value > to)
+				{
+					shaper = before;
+					curve = cutCurve(before->curve, to - before->position.value,
+						segmentEnd->position.value - before->position.value);
+				}
+			}
 			for (auto point = fitted.points.begin(); point != fitted.points.end();)
 				point = point->second.position.value > to ? fitted.points.erase(point) : std::next(point);
+			if (shaper)
+				fitted.points.at(shaper->id).curve = curve;
 			if (held)
 			{
 				const ObjectId last = fitted.points.empty() ? 0 : fitted.points.rbegin()->first;
@@ -4984,7 +5179,8 @@ namespace gnubase::engine
 				"so that they start in it again; a pattern event's pattern stays in place "
 				"(patternOffset) as its notes do. timeStretch stretches the content to the new length: an audio event "
 				"plays the same section of its clip slower or faster at the same pitch, by the stretch of its clip's "
-				"warp, and stops where its audio would play more than 4 times or less than a quarter as long; a clip "
+				"warp, and stops where its audio would play more than 4 times or less than a quarter as long (0.1 "
+				"to 100 times with the spectral presets); a clip "
 				"that other events play too is copied first, so that they don't change. An audio part's events and a "
 				"MIDI part's notes, controllers and note expression move and stretch with it; pattern events size "
 				"normally. With zeroCrossing, normal sizing moves audio "
@@ -5778,8 +5974,9 @@ namespace gnubase::engine
 					"parameter if there is one, a target adding its lane only then. A track takes the parameters it "
 					"has, adding their lanes: a plugin's needs the same plugin in the slot at the same place, an "
 					"instrument's the same instrument; the others are left out. An input or output bus counts as a "
-					"track below the others, by its id in tracks, and has strip parameters, a top-level output bus "
-					"also direct routing switches. A shorter range cuts the copy at the "
+					"track below the others, by its id in tracks, and has strip parameters and its insert plugins' "
+					"parameters in the slot at the same place, a top-level output bus also direct routing switches. A "
+					"shorter range cuts the copy at the "
 					"curve's value there, in a longer one its last value "
 					"holds up to the end. A lane it lands in gets its trim curve frozen first (automation.freezeTrim), "
 					"also with Trim on, so that it plays what was copied. A copy made at another sample rate than the "

@@ -1,14 +1,66 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Tempo Detection (docs/features/tempo-detection.md, reference manual pp. 1460-1461): ui::EventDisplay opens it with
-     tempo.detection for the first selected audio event or MIDI part, and each button sends tempo.detect: Analyze,
-     the factors, Offbeat Correction, Smooth Tempo and Reset. -->
+     tempo.detection for the first selected audio event or MIDI part, its id in the attribute event. It shows the
+     beats found (tempo.detectBeats) over the audio's waveform or the part's notes before anything changes; dragging
+     one corrects it and detects those after it again from there. Apply, Analyze, which forgets the corrections, the
+     factors, Offbeat Correction, Smooth Tempo and Reset send tempo.detect. -->
 <rml>
 <head>
 	<title>Tempo Detection</title>
 	<style>
 		dialog
 		{
-			width: 300dp;
+			width: 520dp;
+		}
+
+		#tempo-detection-view
+		{
+			margin: 8dp 12dp 0 12dp;
+			height: 100dp;
+			overflow-x: auto;
+			overflow-y: hidden;
+		}
+
+		#tempo-detection-display, #tempo-detection-wave, #tempo-detection-beats
+		{
+			height: 84dp;
+		}
+
+		#tempo-detection-display
+		{
+			position: relative;
+		}
+
+		#tempo-detection-wave, #tempo-detection-beats
+		{
+			position: absolute;
+			left: 0;
+			right: 0;
+			top: 0;
+		}
+
+		.td-beat
+		{
+			position: absolute;
+			top: 0;
+			height: 84dp;
+			width: 7dp;
+			margin-left: -3dp;
+			cursor: ew-resize;
+		}
+
+		.td-beat-line
+		{
+			position: absolute;
+			left: 3dp;
+			top: 0;
+			height: 84dp;
+			width: 2dp;
+		}
+
+		#tempo-detection-message
+		{
+			flex: 1;
 		}
 
 		.row
@@ -39,27 +91,209 @@
 			flex: 0 0 auto;
 		}
 	</style>
+	<script>
+		-- The dialog's state, in the UI's Lua: the event, the beats shown, in project samples, how the buttons changed
+		-- them and the beats kept up to the last one corrected.
+		TempoDetection = {}
+		local dialog = TempoDetection
+
+		local function message(document, text)
+			document:GetElementById("tempo-detection-message").inner_rml =
+				(tostring(text or ""):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function reset()
+			dialog.factor, dialog.offbeat, dialog.smooth, dialog.keep = 1, false, false, {}
+		end
+
+		local function parameters()
+			local result = {event = dialog.event, factor = dialog.factor, offbeat = dialog.offbeat, smooth = dialog.smooth}
+			if #dialog.keep > 0 then result.keep = dialog.keep end
+			return result
+		end
+
+		local function bar(left, width, top, height)
+			return string.format('<div class="ds-peak" style="left:%.4f%%;width:%.4f%%;top:%.4f%%;height:%.4f%%"/>',
+				left * 100, width * 100, top * 100, height * 100)
+		end
+
+		-- The waveform of an audio event's section; without audio, where the notes start, as high as they are loud.
+		local function material(document, detected)
+			local project, bars = gnubase.project.get(), {}
+			for _, event in ipairs(project.audioEvents) do
+				if event.id == dialog.event then
+					for _, clip in ipairs(project.clips) do
+						if clip.id == event.clip then dialog.media = clip.media end
+					end
+					local ok, peaks = pcall(gnubase.media.peaks,
+						{media = dialog.media, start = event.offset, frames = event.length, pixels = 1024})
+					for c, channel in ipairs(ok and peaks.channels or {}) do
+						local count, channels = #channel.min, #peaks.channels
+						for i = 1, count do
+							bars[#bars + 1] = bar((i - 1) / count, 1 / count,
+								((c - 0.5) - channel.max[i] / 65534) / channels,
+								(channel.max[i] - channel.min[i]) / (65534 * channels))
+						end
+					end
+				end
+			end
+			if not dialog.media then
+				local loudest = 0.001
+				for _, sound in ipairs(detected.sounds) do loudest = math.max(loudest, sound.weight) end
+				for _, sound in ipairs(detected.sounds) do
+					bars[#bars + 1] = bar((sound.position - detected.start) / (detected["end"] - detected.start), 0.002,
+						1 - sound.weight / loudest, sound.weight / loudest)
+				end
+			end
+			document:GetElementById("tempo-detection-wave").inner_rml = table.concat(bars)
+		end
+
+		local function show(document)
+			local lines = {}
+			local kept = dialog.keep[#dialog.keep] or -1 -- the last one, whatever a factor made of those before it
+			for i, position in ipairs(dialog.positions) do
+				lines[i] = string.format(
+					'<div class="td-beat%s" beat="%d" style="left:%.4f%%" onmousedown="TempoDetection.press(document, event, element)"><div class="td-beat-line"/></div>',
+					position <= kept and " kept" or "", i, (position - dialog.start) * 100 / dialog.length)
+			end
+			document:GetElementById("tempo-detection-beats").inner_rml = table.concat(lines)
+			document:GetElementById("tempo-detection-offbeat"):SetClass("checked", dialog.offbeat)
+			document:GetElementById("tempo-detection-smooth"):SetClass("checked", dialog.smooth)
+		end
+
+		-- Finds the beats and shows them, changing nothing.
+		local function preview(document)
+			local ok, result = pcall(gnubase.tempo.detectBeats, parameters())
+			message(document, ok and "" or result)
+			if not ok then return end
+			dialog.start, dialog.length, dialog.positions = result.start, result["end"] - result.start, result.positions
+			dialog.sounds = result.sounds
+			-- Up to 30 seconds fill the view, longer material scrolls.
+			local seconds = dialog.length / gnubase.project.get().sampleRate
+			document:GetElementById("tempo-detection-display").style.width = math.max(100, seconds * 100 / 30) .. "%"
+			show(document)
+			return result
+		end
+
+		local function apply(document, reset)
+			local sent = reset and {event = dialog.event, reset = true} or parameters()
+			local ok, result = pcall(gnubase.tempo.detect, sent)
+			message(document, ok and "" or result)
+			if ok and not reset then
+				dialog.positions = result.positions
+			end
+			if dialog.positions then show(document) end
+		end
+
+		function dialog.load(document)
+			dialog.event = tonumber(document:GetAttribute("event"))
+			dialog.media, dialog.positions, dialog.drag = nil, nil, nil
+			reset()
+			local detected = preview(document)
+			if not detected then return end
+			material(document, detected)
+			dialog.peaksReady = function(event)
+				if event.data.media == dialog.media then material(document, detected) end
+			end
+			gnubase.on("media.peaksReady", dialog.peaksReady)
+		end
+
+		function dialog.close()
+			if dialog.peaksReady then gnubase.off("media.peaksReady", dialog.peaksReady) end
+			dialog.peaksReady = nil
+		end
+
+		function dialog.apply(document) apply(document) end
+
+		function dialog.analyze(document)
+			reset()
+			apply(document)
+		end
+
+		function dialog.multiply(document, factor)
+			dialog.factor = dialog.factor * factor
+			apply(document)
+		end
+
+		function dialog.toggle(document, name)
+			dialog[name] = not dialog[name]
+			apply(document)
+		end
+
+		function dialog.reset(document)
+			reset()
+			apply(document, true)
+			preview(document)
+		end
+
+		-- Dragging a beat: it stays between its neighbours, and letting go keeps it and those before it, as the buttons
+		-- made them, and detects the ones after it again.
+		function dialog.press(document, event, element)
+			if event.parameters.button ~= 0 then return end
+			local beat = tonumber(element:GetAttribute("beat"))
+			dialog.drag = {beat = beat, x = event.parameters.mouse_x, from = dialog.positions[beat], element = element}
+		end
+
+		function dialog.move(document, event)
+			local drag = dialog.drag
+			if not drag then return end
+			local width = document:GetElementById("tempo-detection-beats").client_width
+			local position = drag.from + (event.parameters.mouse_x - drag.x) * dialog.length / width
+			local least = (dialog.positions[drag.beat - 1] or dialog.start - 1) + 1
+			local most = (dialog.positions[drag.beat + 1] or dialog.start + dialog.length) - 1
+			-- Onto the sound within a few pixels.
+			local nearest = 6 * dialog.length / width
+			local pointer = position
+			for _, sound in ipairs(dialog.sounds) do
+				if math.abs(sound.position - pointer) < nearest then
+					nearest, position = math.abs(sound.position - pointer), sound.position
+				end
+			end
+			drag.to = math.floor(math.max(least, math.min(most, position)) + 0.5)
+			drag.element.style.left = (drag.to - dialog.start) * 100 / dialog.length .. "%"
+		end
+
+		function dialog.release(document)
+			local drag = dialog.drag
+			dialog.drag = nil
+			if not drag or not drag.to or drag.to == drag.from then return end
+			reset()
+			for i = 1, drag.beat - 1 do dialog.keep[i] = dialog.positions[i] end
+			dialog.keep[drag.beat] = drag.to
+			preview(document)
+		end
+	</script>
 </head>
-<body data-i18n-help="help.dialog.tempoDetection" data-i18n-document-title="tempoDetection.title">
+<body data-i18n-help="help.dialog.tempoDetection" data-i18n-document-title="tempoDetection.title"
+	onshow="TempoDetection.load(document)" onunload="TempoDetection.close()"
+	onmousemove="TempoDetection.move(document, event)" onmouseup="TempoDetection.release(document)">
 	<dialog id="tempo-detection-dialog">
 		<div class="dialog-titlebar" data-i18n="tempoDetection.title">Tempo Detection</div>
-		<div class="row">
-			<button id="tempo-detection-analyze" class="primary" data-i18n="tempoDetection.analyze">Analyze</button>
+		<div id="tempo-detection-view">
+			<div id="tempo-detection-display" class="ds-display">
+				<div id="tempo-detection-wave"/>
+				<div id="tempo-detection-beats"/>
+			</div>
 		</div>
 		<div class="row">
-			<button id="tempo-detection-double" title="Multiply by 2" data-i18n-title="tempoDetection.multiplyBy2" data-i18n="tempoDetection.factor2">x2</button>
-			<button id="tempo-detection-halve" title="Divide by 2" data-i18n-title="tempoDetection.divideBy2" data-i18n="tempoDetection.factorHalf">/2</button>
-			<button id="tempo-detection-four-thirds" title="Multiply by 4/3" data-i18n-title="tempoDetection.multiplyBy4thirds" data-i18n="tempoDetection.factor4thirds">x4/3</button>
-			<button id="tempo-detection-three-quarters" title="Multiply by 3/4" data-i18n-title="tempoDetection.multiplyBy3quarters" data-i18n="tempoDetection.factor3quarters">x3/4</button>
+			<button id="tempo-detection-apply" class="primary" title="Make the tempo track follow the beats shown" data-i18n-title="tempoDetection.applyTip" data-i18n="tempoDetection.apply" onclick="TempoDetection.apply(document)">Apply</button>
+			<button id="tempo-detection-analyze" onclick="TempoDetection.analyze(document)" data-i18n="tempoDetection.analyze">Analyze</button>
 		</div>
 		<div class="row">
-			<button id="tempo-detection-offbeat" data-i18n="tempoDetection.offbeat">Offbeat Correction</button>
-			<button id="tempo-detection-smooth" data-i18n="tempoDetection.smooth">Smooth Tempo</button>
+			<button id="tempo-detection-double" onclick="TempoDetection.multiply(document, 2)" title="Multiply by 2" data-i18n-title="tempoDetection.multiplyBy2" data-i18n="tempoDetection.factor2">x2</button>
+			<button id="tempo-detection-halve" onclick="TempoDetection.multiply(document, 0.5)" title="Divide by 2" data-i18n-title="tempoDetection.divideBy2" data-i18n="tempoDetection.factorHalf">/2</button>
+			<button id="tempo-detection-four-thirds" onclick="TempoDetection.multiply(document, 4 / 3)" title="Multiply by 4/3" data-i18n-title="tempoDetection.multiplyBy4thirds" data-i18n="tempoDetection.factor4thirds">x4/3</button>
+			<button id="tempo-detection-three-quarters" onclick="TempoDetection.multiply(document, 3 / 4)" title="Multiply by 3/4" data-i18n-title="tempoDetection.multiplyBy3quarters" data-i18n="tempoDetection.factor3quarters">x3/4</button>
 		</div>
 		<div class="row">
-			<button id="tempo-detection-reset" title="Reset the analysis result" data-i18n-title="tempoDetection.resetTip" data-i18n="tempoDetection.reset">Reset</button>
+			<button id="tempo-detection-offbeat" onclick="TempoDetection.toggle(document, 'offbeat')" data-i18n="tempoDetection.offbeat">Offbeat Correction</button>
+			<button id="tempo-detection-smooth" onclick="TempoDetection.toggle(document, 'smooth')" data-i18n="tempoDetection.smooth">Smooth Tempo</button>
+		</div>
+		<div class="row">
+			<button id="tempo-detection-reset" onclick="TempoDetection.reset(document)" title="Reset the analysis result" data-i18n-title="tempoDetection.resetTip" data-i18n="tempoDetection.reset">Reset</button>
 		</div>
 		<div class="row buttons">
+			<div id="tempo-detection-message" data-i18n-user=""/>
 			<button result="cancel" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>

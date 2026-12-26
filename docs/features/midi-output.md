@@ -62,9 +62,10 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
 - **The events** are the ones the track's channel sends to an instrument: its parts' and its input's, after its MIDI
   modifiers, inserts and mute, on the track's MIDI channel (`midiChannel`, [mixer.md](mixer.md)), with the note-offs it
   sends where playback stops or jumps, and its program, bank, MIDI volume and pan. They become MIDI 1.0 messages as
-  `midi.capture` shows them (`MidiTap::toMidi1`). A channel that leaves a port, routed elsewhere or removed or with
-  another project loaded, ends the notes it started there in the first block without it, except those another
-  channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
+  `midi.capture` shows them (`MidiTap::toMidi1`); a port that speaks MIDI 2.0 gets them at full resolution instead
+  ([windows-midi-services.md](windows-midi-services.md#midi-20-messages)). A channel that leaves a port, routed
+  elsewhere or removed or with another project loaded, ends the notes it started there in the first block without it,
+  except those another channel on that port still holds (`MidiPorts::release`), as tracks that leave an instrument do.
 - **Drum sounds** (reference manual pp. 1236, 1238): a MIDI or instrument track's drum map sound whose output
   (`drumMap.set` sounds' `output`) names something of its own plays there instead of on the track's output, a port or an
   instrument: a MIDI output port by its key, as `channel.set` `midiPort` takes it, or an instrument track's channel as

@@ -42,6 +42,7 @@ namespace gnubase::ui
 		constexpr const char* g_replaced = "replaced";
 		// The document that shows an error or a notice (showError, showNotice).
 		constexpr const char* g_errorDialog = "project-error.rml";
+		constexpr const char* g_startScreen = "start-screen.rml";
 		constexpr const char* g_replaceFileDialog = "replace-file.rml";
 		// The result with which a backup's progress dialog closes once the backup ended.
 		constexpr const char* g_backupDone = "done";
@@ -598,7 +599,7 @@ namespace gnubase::ui
 				  const Json job = event.data.at("job");
 				  const std::string kind = job.at("kind").get<std::string>();
 				  if (kind != "track.freeze" && kind != "track.renderInPlace" && kind != "mixdown.export" &&
-					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport")
+					  kind != "mixdown.quickExport" && kind != "mixdown.queueExport" && kind != "adm.export")
 					  return;
 				  if (const Window* main = mainWindow())
 					  backupStarted(main->id(), engine::Result{0, {{"job", job}}, {}});
@@ -885,7 +886,7 @@ namespace gnubase::ui
 	void ProjectFiles::openStartScreen(Window& window)
 	{
 		openDialog(
-			window.id(), "start-screen.rml",
+			window.id(), g_startScreen,
 			[this](Rml::ElementDocument* dialog)
 			{
 				if (dialog == nullptr)
@@ -1018,11 +1019,38 @@ namespace gnubase::ui
 							localizedRml(m_strings, "files.deleteProjectNamed", {{"file", file}}), "project.deleteFile",
 							{{"file", file}});
 				}
+				else if (result == "cancel" && !m_quitting)
+				{
+					projectKept();
+				}
 			});
+	}
+
+	void ProjectFiles::projectKept()
+	{
+		if (m_startScreenLeft)
+			m_startScreenLeft();
+	}
+
+	bool ProjectFiles::startScreenComing() const
+	{
+		return m_startScreenComing ||
+			std::any_of(m_waitingDialogs.begin(), m_waitingDialogs.end(),
+				[](const WaitingDialog& waiting) { return std::string_view(waiting.file) == g_startScreen; });
+	}
+
+	void ProjectFiles::leadsToStartScreen(const Rml::ElementDocument* dialog)
+	{
+		m_leadsToStartScreen = dialog != nullptr;
+		if (dialog != nullptr || m_quitting)
+			return;
+		m_startScreenComing = false;
+		projectKept();
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
 	{
+		m_startScreenComing = true;
 		return [this, done = reportFailure(window), id = window.id()](const engine::Result& result)
 		{
 			done(result);
@@ -1033,8 +1061,13 @@ namespace gnubase::ui
 
 	void ProjectFiles::reopenStartScreen(WindowId id)
 	{
-		if (Window* window = m_shell.find(id); window != nullptr && !m_quitting)
+		m_startScreenComing = false;
+		if (m_quitting)
+			return;
+		if (Window* window = m_shell.find(id))
 			openStartScreen(*window);
+		else
+			projectKept();
 	}
 
 	void ProjectFiles::askRename(Window& window, const std::string& title, const std::string& label,
@@ -1042,8 +1075,9 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "save-template.rml",
-			[name, title, label](Rml::ElementDocument* dialog)
+			[this, name, title, label](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
@@ -1082,8 +1116,9 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "delete-template.rml",
-			[title, message](Rml::ElementDocument* dialog)
+			[this, title, message](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
@@ -1601,10 +1636,12 @@ namespace gnubase::ui
 
 	void ProjectFiles::openHubSettings(Window& window)
 	{
+		m_startScreenComing = true;
 		openDialog(
 			window.id(), "hub-settings.rml",
 			[this](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Click, this);
@@ -1936,6 +1973,7 @@ namespace gnubase::ui
 			m_dialog = dialog->GetObserverPtr();
 			m_closed = std::move(next.closed);
 			m_autoSaveErrorOpen = false;
+			m_leadsToStartScreen = false;
 			if (next.shown)
 				next.shown(dialog);
 		}
@@ -1975,11 +2013,18 @@ namespace gnubase::ui
 			// next update and calls OnDetach on its listeners then, which may be after the teardown (#985).
 			if (event.GetId() == Rml::EventId::Unload)
 				event.GetCurrentElement()->RemoveEventListener(Rml::EventId::Unload, this);
+			// Still the open dialog, it goes with its window: closing it would have reset m_dialog, and called
+			// m_closed, which opens the start screen again.
+			const bool gone = event.GetId() == Rml::EventId::Unload && event.GetCurrentElement() == m_dialog.get();
+			if (gone && m_leadsToStartScreen)
+				m_startScreenComing = false;
 			// The dialog is still in its context while it unloads.
 			m_shell.post(
-				[this]
+				[this, gone]
 				{
 					openWaiting();
+					if (gone && !m_quitting)
+						projectKept();
 					showWaitingError();
 				});
 			return;
@@ -2262,6 +2307,8 @@ namespace gnubase::ui
 							m_autoSaveFailureShown = false;
 						if (then)
 							then();
+						else if (!autoSave)
+							projectKept(); // the error may be that the start screen's project didn't open
 					},
 					!autoSave);
 			});
@@ -2403,6 +2450,8 @@ namespace gnubase::ui
 							{
 								if (answer == "ok")
 									discardProject(id, action);
+								else
+									projectKept();
 							});
 					});
 			});
@@ -2446,6 +2495,7 @@ namespace gnubase::ui
 				waiting->shown(nullptr);
 			waiting = m_waitingDialogs.erase(waiting);
 		}
+		m_startScreenComing = false;
 		m_quitting = true; // again: the asked of a question that went may have cleared it
 		// Quitting closes every window, so it waits until the event that asked for it is done with them.
 		unlessUnsaved(
@@ -2486,7 +2536,10 @@ namespace gnubase::ui
 			{
 				Window* window = m_shell.find(id);
 				if (chosen.files.empty() || window == nullptr)
+				{
+					projectKept();
 					return;
+				}
 				const std::string file = chosen.files.front().u8string();
 				unlessUnsaved(*window, [this, file, done = reportFailure(*window)]
 					{ m_binding.send("project.load", {{"path", file}}, done); });
@@ -2520,7 +2573,7 @@ namespace gnubase::ui
 		{
 			if (dialog->GetElementById("start-screen") == nullptr)
 				return;
-			closeDialog("cancel");
+			closeDialog(g_replaced); // not left with the open project kept (projectKept): the dropped one opens
 		}
 		if (Window* main = mainWindow())
 			openFile(*main, project);
@@ -2528,11 +2581,13 @@ namespace gnubase::ui
 
 	void ProjectFiles::closeProject(WindowId window)
 	{
+		m_startScreenComing = true; // before the project.reset that project.close emits
 		m_binding.send("project.close", Json::object(),
 			[this, window](const engine::Result& result)
 			{
 				if (!result.ok())
 				{
+					m_startScreenComing = false;
 					showError(window, result.error);
 					return;
 				}
@@ -2540,6 +2595,7 @@ namespace gnubase::ui
 				m_binding.send("project.revision", Json::object(),
 					[this](const engine::Result& revision)
 					{
+						m_startScreenComing = false;
 						if (revision.ok())
 							m_startProject = revision.value.at("project");
 					});
@@ -2610,10 +2666,12 @@ namespace gnubase::ui
 						"</div>";
 				show("revert-files-list", names);
 			},
-			[answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
+			[this, answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
 			{
 				if (answer == "delete" || answer == "keep")
 					answered(answer == "delete");
+				else
+					projectKept();
 			});
 	}
 
@@ -2654,9 +2712,12 @@ namespace gnubase::ui
 							action();
 							return;
 						}
+						// Or what action opens: nothing asks about the empty project between.
+						m_startScreenComing = true;
 						m_binding.send("project.close", {{"deleteNewFiles", true}, {"files", files}},
 							[this, window, action](const engine::Result& closed)
 							{
+								m_startScreenComing = false;
 								if (!closed.ok())
 									showError(window, closed.error);
 								else if (const std::string failed = failedFiles(closed.value); !failed.empty())

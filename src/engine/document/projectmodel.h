@@ -10,6 +10,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
+#include "platform/audio/device.h"
 #include "platform/files.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
@@ -256,12 +257,38 @@ namespace gnubase::engine
 		std::vector<Lane> lanes;      // in the order of their tracks
 	};
 
+	// What automationPoint.copy and automationPoint.cut keep for automationPoint.paste (#2876, projectmodel.cpp): the
+	// points of lanes, or of their trim curves, as they are, in their lanes' time bases. Not part of the project or of
+	// undo.
+	struct AutomationPointClipboard
+	{
+		struct Lane
+		{
+			ObjectId owner = 0; // the track or bus
+			AutomationTarget target;
+			bool trim = false;    // the points are the trim curve's
+			bool stepped = false; // or those of a step curve
+			double minimum = 0.0; // the values they could have
+			double maximum = 1.0;
+			std::vector<AutomationPoint> points; // as the curve plays them, at least one
+		};
+
+		time::Samples start = 0; // the earliest point, in project samples and in ticks
+		time::Ticks startTicks = 0;
+		double sampleRate = 0.0; // the project's when they were copied, which their samples count in
+		std::vector<Lane> lanes;
+	};
+
 	// The project document, its commands, its undo history and its render snapshots. The commands run on the engine's
 	// command thread, the only thread that touches the document; every command that changes it records an undo step
 	// and publishes a new render snapshot for the audio thread.
 	class ExtensionEditors;
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
+
+	// The target of a channel's parameter that a command names, as parameter.list has it. Throws a CommandError for one
+	// the channel doesn't have.
+	AutomationTarget channelTarget(const Project& project, const Channel& channel, const Json& json);
 
 	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
 	constexpr const char* g_remoteMovementText =
@@ -337,15 +364,26 @@ namespace gnubase::engine
 		{
 			m_soloPartsSource = std::move(source);
 		}
+		// The same for Project::trackLoops, the editors' Independent Track Loop.
+		void setTrackLoopsSource(std::function<std::vector<TrackLoop>()> source)
+		{
+			m_trackLoopsSource = std::move(source);
+		}
+		// Project::cycle, from the transport: the project cycle's start and end, or none while it is off. A loop that
+		// plays starts anew with it, so a render snapshot is published then. Only on the command thread.
+		void setCycle(std::optional<std::pair<time::Samples, time::Samples>> cycle);
 		// Runs after every change of the project: an edit, an undo or redo, another project opened. For view state kept
 		// outside the project, such as the editor views (editors.cpp), to announce what the change did to it.
 		void setChangeFollower(std::function<void(CommandContext& context)> follower)
 		{
 			m_changeFollower = std::move(follower);
 		}
-		// Sets Project::soloNotes and Project::soloParts from their sources, for the editor views when they change:
-		// Solo Instrument and Solo Editor change what plays, not the project, so it publishes a render snapshot but
-		// leaves the project as saved and auto saved as it was. Only on the command thread.
+		// Whether the transport records: recording.followSelection waits for the recording's end.
+		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
+		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
+		// when they change: Solo Instrument, Solo Editor and Independent Track Loop change what plays, not the project,
+		// so it publishes a render snapshot but leaves the project as saved and auto saved as it was. Only on the
+		// command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -489,6 +527,28 @@ namespace gnubase::engine
 			if (m_quickControlGlobalRemoteInput)
 				m_quickControlGlobalRemoteInput(key);
 		}
+		// Engine wires the audio engine's MIDI outputs here (AudioEngine::playMidiOutput), for the feedback of the
+		// remote controls: plays a message on the output port with this key (backend/out/id) now.
+		void setMidiOutput(std::function<bool(const std::string& key, const audio::MidiMessage& message)> play)
+		{
+			m_midiOutput = std::move(play);
+		}
+		// False if no such port is present.
+		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message) const
+		{
+			return m_midiOutput && m_midiOutput(key, message);
+		}
+		// Feedback to the remote controls' devices (#194, #195), such as motor faders and LED rings: send runs after
+		// every command that announced something, with that command's context, and sends what changed.
+		void addRemoteFeedback(std::function<void(CommandContext& context)> send)
+		{
+			m_remoteFeedback.push_back(std::move(send));
+		}
+		void sendRemoteFeedback(CommandContext& context) const;
+		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
+		// automation.values last announced it, else the static value. named is the parameter's target as
+		// parameter.list names it; nothing for one the channel lacks.
+		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -547,6 +607,7 @@ namespace gnubase::engine
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
+			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
@@ -619,8 +680,12 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// As the public liveStates, with the static values of the parameters that automation lanes play, by slot.
+		// The static values of the hosted plugins' parameters that automation lanes with points play or modulators
+		// move, by slot, a hosted instrument's by its channel's id: what the lanes' gaps play and what the parameters
+		// have without the lanes and the modulators. A live plugin's state has the values that these gave them last.
 		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
+		static StaticValues automatedStaticValues(const Project& project);
+		// As the public liveStates, with these static values.
 		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
 			StaticValues automated, std::vector<ObjectId>* outdated) const;
 		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
@@ -631,6 +696,14 @@ namespace gnubase::engine
 		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
 		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
 		void announceStored(ObjectId id, CommandContext& context) const;
+
+		// Enable Record on Selected MIDI/Audio Track (recording.followSelection, reference manual pp. 336, 1600).
+		void registerSelectionCommands(Engine& engine);
+		void followSelection(const std::set<ObjectId>& tracks, CommandContext& context);
+		// Puts m_followedTracks into the channels (Channel::recordFollows), announcing them with a context; whether
+		// a channel's record enable changed.
+		bool showFollowed(CommandContext* context);
+
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
@@ -765,6 +838,8 @@ namespace gnubase::engine
 		void publish();
 		// The same with them as they are.
 		void compileAndPublish();
+		// compileAndPublish for what changes how the project plays, not the project: it stays saved and auto saved.
+		void publishAsSaved();
 
 		struct TrackRender;
 		static Json renderInput(const Project& project, const TrackRender& render);
@@ -891,6 +966,8 @@ namespace gnubase::engine
 		std::string m_quickControlRemoteInputKey;
 		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
 		std::string m_quickControlGlobalRemoteInputKey;
+		std::function<bool(const std::string&, const audio::MidiMessage&)> m_midiOutput; // setMidiOutput
+		std::vector<std::function<void(CommandContext&)>> m_remoteFeedback;              // addRemoteFeedback
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -1082,11 +1159,23 @@ namespace gnubase::engine
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste
 		std::optional<AutomationClipboard> m_automationClipboard;
+		// What automationPoint.copy or cut copied, for automationPoint.paste. Shared like m_clipboard.
+		std::shared_ptr<const AutomationPointClipboard> m_pointClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
+		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;
+		std::optional<std::pair<time::Samples, time::Samples>> m_cycle; // setCycle's, also for the next project
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
 		std::map<ObjectId, bool> m_selectionSoloBefore;
 		bool m_selectionSoloActive = false;
+		// recording.followSelection: the tracks selected, those of them that it record-enabled, whether each kind
+		// followed then, and the selection that waits for a recording to end.
+		std::set<ObjectId> m_selectedTracks;
+		std::set<ObjectId> m_followedTracks;
+		bool m_midiFollows = false;
+		bool m_audioFollows = false;
+		std::optional<std::set<ObjectId>> m_waitingSelection;
+		std::function<bool()> m_records; // setRecords
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 		std::unique_ptr<ExtensionEditors> m_extensionEditors; // last: it uses the project

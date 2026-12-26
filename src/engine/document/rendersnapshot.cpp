@@ -7,6 +7,7 @@
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/layered.h"
+#include "engine/document/modulators.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
@@ -14,9 +15,11 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
+#include "engine/midi/trackloop.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/drummachine.h"
 
@@ -135,6 +138,7 @@ namespace gnubase::engine
 			uint8_t channel = 0;
 			uint8_t source = 0; // the channel it plays on but for its slot's: its track's, else its own (#1744)
 			std::vector<const SoundSlot*> addOns;
+			bool repeated = false; // as RenderNote::repeated, for its output events
 		};
 
 		// Whether the track's drum map plays a note of the pitch: not a muted sound's, nor while Solo Instrument
@@ -165,7 +169,8 @@ namespace gnubase::engine
 						milliseconds(project, slot.attack);
 					into.push_back(
 						{start + note.position, plays, &slot, playedChannel(note, nullptr, &slot, trackChannel),
-							playedChannel(note, nullptr, nullptr, trackChannel), std::move(added)});
+							playedChannel(note, nullptr, nullptr, trackChannel), std::move(added),
+							id > midi::g_lastEventId});
 				}
 		}
 
@@ -213,15 +218,20 @@ namespace gnubase::engine
 						if (output.off != off)
 							continue;
 						if (output.status == OutputStatus::Note)
+						{
 							channel.notes.push_back({keySwitch, std::max<time::Samples>(keySwitch + 1, 1), output.data1,
 								midi::velocityFromMidi1(static_cast<uint8_t>(output.data2)), on, true, 0});
-						else if (output.status == OutputStatus::Controller)
-							channel.controllers.push_back({controllers, ControllerType::Control, output.data1,
-								midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), on, {},
-								g_soundSlotPart});
-						else if (output.status == OutputStatus::Program)
-							channel.controllers.push_back({controllers, ControllerType::Program, output.data1, g_noBank,
-								on, {}, g_soundSlotPart});
+							channel.notes.back().repeated = note.repeated;
+						}
+						else if (output.status == OutputStatus::Controller || output.status == OutputStatus::Program)
+						{
+							const bool control = output.status == OutputStatus::Controller;
+							channel.controllers.push_back(
+								{controllers, control ? ControllerType::Control : ControllerType::Program, output.data1,
+									control ? midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)) : g_noBank,
+									on, {}, g_soundSlotPart});
+							channel.controllers.back().repeated = note.repeated;
+						}
 					}
 				};
 				// Where a slot's own channel moves the line to another channel, the off events of its slot and add-ons
@@ -527,6 +537,7 @@ namespace gnubase::engine
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
+				rendered.repeated = id > midi::g_lastEventId;
 				if (slot != nullptr)
 				{
 					const midi::NoteAttribute attribute = midi::slotAttribute(*slot);
@@ -559,7 +570,7 @@ namespace gnubase::engine
 			for (const auto& [id, controller] : part.controllers)
 			{
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
-					isMeta(controller.type) || controller.muted)
+					controller.type == ControllerType::Dynamics || isMeta(controller.type) || controller.muted)
 					continue;
 				auto number = static_cast<uint16_t>(controller.number);
 				uint32_t output = 0;
@@ -589,7 +600,8 @@ namespace gnubase::engine
 					continue;
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
 					controller.value, midiChannel, controller.data, index, output,
-					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
+					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend,
+					id > midi::g_lastEventId});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 		}
@@ -692,7 +704,7 @@ namespace gnubase::engine
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				dsp::stretchPresetFromString(clip.warp.preset).value_or(dsp::StretchPreset::Quality), std::move(pitch)};
+				stretchAlgorithm(clip.warp), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -775,8 +787,8 @@ namespace gnubase::engine
 			event.media = static_cast<int>(snapshot.media.size());
 			event.length = frozen.length;
 			channel.audioEvents.push_back(std::move(event));
-			snapshot.media.push_back({channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {},
-				dsp::StretchPreset::Quality, {}});
+			snapshot.media.push_back(
+				{channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {}, {}, {}});
 		}
 
 		// Whether a folder around a track has the state: folders without a group channel mute and solo the tracks
@@ -1654,6 +1666,8 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
+		snapshot->soloNotes = project.soloNotes;
+		snapshot->soloParts = project.soloParts;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{
@@ -1716,14 +1730,14 @@ namespace gnubase::engine
 			bus.format = cue.format;
 			bus.ports = cue.ports;
 			bus.cue = true;
+			bus.cueSlot = cue.slot;
 			snapshot->busses.push_back(std::move(bus));
 		}
 		std::map<ObjectId, int> mediaIndex;
 		for (const auto& [id, media] : project.media)
 		{
 			mediaIndex[id] = static_cast<int>(snapshot->media.size());
-			snapshot->media.push_back(
-				{id, media.path, media.sampleRate, media.channels, media.length, {}, dsp::StretchPreset::Quality, {}});
+			snapshot->media.push_back({id, media.path, media.sampleRate, media.channels, media.length, {}, {}, {}});
 		}
 		for (const auto& [id, clip] : project.clips)
 			snapshot->clips.push_back({id, clip.media, clip.fadeIn, clip.fadeOut});
@@ -1824,7 +1838,7 @@ namespace gnubase::engine
 					if (module.on)
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
-			render.recordEnable = channel.recordEnable;
+			render.recordEnable = channel.armed();
 			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
@@ -1835,11 +1849,11 @@ namespace gnubase::engine
 							CcRecordDestination::AutomationTrack);
 			render.listen = channel.listen;
 			render.midiThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput == "all" && (channel.monitor || channel.recordEnable);
+				channel.midiInput == "all" && (channel.monitor || channel.armed());
 			render.padThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput == "chordPads" && (channel.monitor || channel.recordEnable);
+				channel.midiInput == "chordPads" && (channel.monitor || channel.armed());
 			if ((track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.recordEnable))
+				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.armed()))
 				render.midiPort = chordPadPortHash(channel.midiInput);
 			for (size_t player = 0; player < project.chordPads.players.size(); ++player)
 				if (project.chordPads.players[player].track == track.id && track.id != 0)
@@ -1899,9 +1913,14 @@ namespace gnubase::engine
 				// An input bus brings its audio from the device; an output bus's reaches the track's input in the
 				// graph.
 				if (snapshot->busses[static_cast<size_t>(input->second)].direction == BusDirection::Input)
+				{
 					render.input = input->second;
+					render.busChannel = singleInputChannel(project, channel).value_or(-1);
+				}
 				else
+				{
 					render.inputMix = {RenderTarget::Kind::Bus, input->second};
+				}
 			}
 			else if (const auto source = channelIndex.find(channel.input); source != channelIndex.end())
 			{
@@ -1964,7 +1983,10 @@ namespace gnubase::engine
 			else if (!render.outputs.empty())
 				width = render.outputs.front();
 			if (formatOf(width) != ChannelFormat::None)
+			{
 				render.panner = pannerFor(render.format, formatOf(width));
+				render.panned = pannerOutput(render.panner, formatOf(width));
+			}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)
@@ -2005,7 +2027,7 @@ namespace gnubase::engine
 					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child,
 					volumeGain(sends[s].level), sends[s].on, sends[s].pan, sends[s].panLeft, sends[s].panRight,
 					sends[s].panner, sends[s].linkPan,
-					pannerFor(render.format,
+					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
 					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0});
@@ -2020,7 +2042,7 @@ namespace gnubase::engine
 				const CueSend& send = sourceChannel.cueSends[slot];
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on ? static_cast<float>(volumeGain(send.level)) : 0.0f, send.preFader, send.pan,
-					pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
+					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.
@@ -2089,6 +2111,20 @@ namespace gnubase::engine
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
 		markSilent(project, std::move(feeds), unsilenced, *snapshot);
+		// They play what is played into the source too, unless its mute button or its disabled track silences them.
+		for (const LayeredInstrument& layered : project.layered)
+		{
+			const int from = channelIndex.at(project.trackById.at(layered.source).channel);
+			if (snapshot->channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled)
+				continue;
+			for (const InstrumentLayer& layer : layered.layers)
+			{
+				RenderChannel& render =
+					snapshot->channels[static_cast<size_t>(channelIndex.at(project.trackById.at(layer.track).channel))];
+				render.layerOf = from;
+				render.layer = layer;
+			}
+		}
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)
@@ -2143,22 +2179,33 @@ namespace gnubase::engine
 		std::map<ObjectId, ChordFollower> followers;
 		const auto follower = [&](ObjectId track) -> const ChordFollower&
 		{ return followers.try_emplace(track, project, track).first->second; };
+		// The part as it plays, where that isn't as it is.
+		const auto playedPart = [&project](const MidiPart& part) -> std::optional<MidiPart>
+		{
+			std::optional<MidiPart> played;
+			// A pattern event (#181) plays its pattern's notes instead of its own.
+			// ponytail: pattern events that overlap on a track all play, not only the topmost (p. 935).
+			if (project.patterns.count(part.pattern) != 0)
+			{
+				played = part;
+				played->notes = midi::playedNotes(project, part);
+			}
+			// Its dynamics as the track's dynamics mapping plays them (#737).
+			if (std::optional<MidiPart> dynamics = midi::playedDynamics(project, played.has_value() ? *played : part))
+				played = std::move(dynamics);
+			// In the Independent Track Loop of an editor that shows it (#719).
+			if (std::optional<MidiPart> looped = midi::playedLoop(project, played.has_value() ? *played : part))
+				played = std::move(looped);
+			return played;
+		};
 		std::map<ObjectId, std::vector<SlotNote>> slotNotes; // by track
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
 			if (part.mute || !plays(part.track) || (midiSoloed && !soloed(project, id)))
 				continue;
-			const bool isPattern = project.patterns.count(part.pattern) != 0;
-			MidiPart played;
-			if (isPattern)
-			{
-				// A pattern event (#181) plays its pattern's notes instead of its own.
-				// ponytail: pattern events that overlap on a track all play, not only the topmost (p. 935).
-				played = part;
-				played.notes = midi::playedNotes(project, part);
-			}
-			const MidiPart& compiled = isPattern ? played : part;
+			const std::optional<MidiPart> changed = playedPart(part);
+			const MidiPart& compiled = changed.has_value() ? *changed : part;
 			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
 			// own mute button mutes it: a layer's own mute and solo are its channel's.
 			if (!channel.muted)
@@ -2350,6 +2397,63 @@ namespace gnubase::engine
 					if (controller.part >= 0)
 						controller.part = moved[static_cast<size_t>(controller.part)];
 			mergeControllerAutomation(project, channel);
+		}
+		// Where the notes of a track's parts start, sorted. A frozen track's, and those of a MIDI track that solo
+		// silences, aren't on its channel, but modulators follow them all the same.
+		const auto noteStarts = [&](ObjectId id)
+		{
+			const RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(id))];
+			const Track& track = project.trackById.at(id);
+			const bool absent = track.enabled && (track.frozen || (channel.quiet && channel.type == TrackType::Midi));
+			RenderChannel played;
+			played.modifiers = channel.modifiers;
+			for (const auto& [partId, part] : project.midiParts)
+			{
+				if (!absent || part.mute || (midiSoloed && !soloed(project, partId)))
+					continue;
+				const std::optional<MidiPart> changed = playedPart(part);
+				const MidiPart& compiled = changed.has_value() ? *changed : part;
+				if (part.track == id)
+					compilePart(project, partId, compiled, follower(id), played, nullptr);
+				const RenderChannel& from = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
+				for (const LayeredInstrument& layered : project.layered)
+					if (layered.source == part.track && plays(part.track) && !from.muted)
+						for (const InstrumentLayer& layer : layered.layers)
+							if (layer.track == id)
+								compilePart(project, partId, compiled, follower(part.track), played, nullptr, &layer,
+									&from.modifiers);
+			}
+			std::vector<int64_t> starts;
+			for (const RenderNote& note : absent ? played.notes : channel.notes)
+				if (!note.keySwitch)
+					starts.push_back(note.start);
+			std::sort(starts.begin(), starts.end());
+			return starts;
+		};
+		for (const Modulator& modulator : project.modulators)
+		{
+			if (modulator.bypass)
+				continue;
+			const Track& track = project.trackById.at(modulator.track);
+			RenderModulator render{modulator, {}};
+			std::vector<ModulatorConnection>& connections = render.modulator.connections;
+			// A freeze file has what its modulators did, too.
+			const auto left = [&](const ModulatorConnection& connection)
+			{
+				return connection.bypass ||
+					(track.frozen && connection.modulator == 0 &&
+						!afterFreeze(connection.target, *track.frozen, project.channels.at(track.channel)));
+			};
+			connections.erase(std::remove_if(connections.begin(), connections.end(), left), connections.end());
+			// Another track's notes don't play while its mute button mutes it; the own track's still play its
+			// instrument, which its pre-fader sends have.
+			const ObjectId trigger = modulator.trigger != 0 ? modulator.trigger : modulator.track;
+			if (retriggeredByNotes(modulator) &&
+				(trigger == modulator.track ||
+					!snapshot->channels[static_cast<size_t>(trackChannel.at(trigger))].muted))
+				render.triggers = noteStarts(trigger);
+			snapshot->channels[static_cast<size_t>(trackChannel.at(modulator.track))].modulators.push_back(
+				std::move(render));
 		}
 		return snapshot;
 	}

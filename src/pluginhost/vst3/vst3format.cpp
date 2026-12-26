@@ -10,7 +10,9 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "public.sdk/source/vst/hosting/module.h"
 
+#ifdef GNUBASE_PLUGINHOST_ARA
 #include <ARA_API/ARAVST3.h>
+#endif
 
 #ifdef _WIN32
 #include "platform/winutf8.h"
@@ -82,10 +84,12 @@ namespace gnubase::pluginhost
 					descriptor.vendor = info.vendor().empty() ? factoryVendor : info.vendor();
 					descriptor.version = info.version();
 					descriptor.features = features(info.subCategories());
+#ifdef GNUBASE_PLUGINHOST_ARA
 					// A plugin with ARA has a second class of the same name for it.
 					if (std::any_of(classes.begin(), classes.end(), [&info](const VST3::Hosting::ClassInfo& other)
 							{ return other.category() == kARAMainFactoryClass && other.name() == info.name(); }))
 						descriptor.features.emplace_back(plugin::g_randomAccessFeature);
+#endif
 					m_descriptors.push_back(std::move(descriptor));
 					m_classIds.push_back(info.ID());
 				}

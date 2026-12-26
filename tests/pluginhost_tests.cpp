@@ -1378,6 +1378,37 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		CHECK(reopenDone.at("result").at("height") == 608);
 		CHECK(reopenDone.at("result").at("canResize") == true);
 
+		// Hiding and showing through the engine changes the tracked shown state and announces it once.
+		const Json hidden = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const uint64_t hideJob = hidden.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> hiddenEvent = test::waitForEvent(
+			client, "plugin.editorHidden", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(hiddenEvent.has_value());
+		CHECK(hiddenEvent->at("slot") == slot);
+		const Json hideDone = test::waitForJob(client, hideJob);
+		INFO(hideDone.dump());
+		REQUIRE(hideDone.at("state") == "done");
+		CHECK(hideDone.at("result").at("slot") == slot);
+		CHECK(hideDone.at("result").at("shown") == false);
+		const Json hiddenAgain = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const Json hiddenAgainDone = test::waitForJob(client, hiddenAgain.at("job").at("id").get<uint64_t>());
+		REQUIRE(hiddenAgainDone.at("state") == "done");
+		CHECK(hiddenAgainDone.at("result").at("shown") == false);
+		const std::optional<Json> hiddenRepeated = test::waitForEvent(
+			client, "plugin.editorHidden", [slot](const Json& data) { return data.at("slot") == slot; },
+			std::chrono::milliseconds(100));
+		CHECK(!hiddenRepeated.has_value());
+		const Json shown = run("plugin.setEditorShown", {{"slot", slot}, {"shown", true}});
+		const uint64_t showJob = shown.at("job").at("id").get<uint64_t>();
+		const std::optional<Json> shownEvent = test::waitForEvent(
+			client, "plugin.editorShown", [slot](const Json& data) { return data.at("slot") == slot; });
+		REQUIRE(shownEvent.has_value());
+		CHECK(shownEvent->at("slot") == slot);
+		const Json showDone = test::waitForJob(client, showJob);
+		INFO(showDone.dump());
+		REQUIRE(showDone.at("state") == "done");
+		CHECK(showDone.at("result").at("shown") == true);
+
 		const Json closed = run("plugin.closeEditor", {{"slot", slot}});
 		const uint64_t closeJob = closed.at("job").at("id").get<uint64_t>();
 		const std::optional<Json> closedEvent = test::waitForEvent(
@@ -1394,6 +1425,10 @@ TEST_CASE("plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive a
 		INFO(refusedDone.dump());
 		REQUIRE(refusedDone.at("state") == "failed");
 		CHECK(refusedDone.at("error") == "the slot's editor isn't open");
+		const Json refusedShow = run("plugin.setEditorShown", {{"slot", slot}, {"shown", false}});
+		const Json refusedShowDone = test::waitForJob(client, refusedShow.at("job").at("id").get<uint64_t>());
+		REQUIRE(refusedShowDone.at("state") == "failed");
+		CHECK(refusedShowDone.at("error") == "the slot's editor isn't open");
 	};
 
 	for (const plugins::HostingMode mode : {plugins::HostingMode::Shared, plugins::HostingMode::PerVendor,

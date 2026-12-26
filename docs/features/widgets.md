@@ -47,9 +47,22 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
   turns Shift and the wheel into a wheel across, which counts as the wheel then (`ui/wheel.h`).
 - **Wheel and keys.** One wheel line or arrow key (Up and Right for more) changes it by a step. Over a widget the wheel
   turns it rather than scrolling what's around it. The widgets take the focus when clicked, and with Tab.
-- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`, as a send knob's
-  default send level below -60 dB does ([routing.md](routing.md)). A value outside them shows at the nearer end, and a
-  drag, the wheel or a key changes it from there.
+- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`. A value outside
+  them shows at the nearer end, and a drag, the wheel or a key changes it from there.
+- **Volume scale** (#2916). With `scale="volume"`, for volume faders and send levels in dB with `min="-144"`, the
+  travel isn't linear in dB (`widgets::volumePosition`): the bottom is silence, -60 dB is at 3 % of the travel, -24 dB
+  at 25 %, -12 dB at 42 %, -6 dB at 55 %, 0 dB at 75 % and the maximum at the top, with straight lines between, so that
+  a drag is finest around 0 dB. The wheel and the arrow keys still step in dB, except that one step goes from -60 dB to
+  silence and back. The mixers' faders and send knobs, the track list's volume slider and the inspector's volume and
+  send level fields have it.
+- **Reading and typing values** (#2919, reference manual pp. 465-466). With a `unit` or `decimals` (2) attribute, a
+  widget's tooltip shows its value after its title, "Gain: 3.0 dB", while the mouse rests on it and as long as the user
+  changes it, by drag, wheel or keyboard ([Tooltips](#tooltips)); a value set by someone else shows there too. The unit
+  `pan` reads L50, C and R50, `ratio` 4.0:1, any other follows the number; silence on the volume scale reads -inf. A
+  double click on a knob types the value into a text field over it, as in a value field: Enter or leaving the field
+  takes it, clamped to the range, Escape keeps the old one. A pan takes L50, R50 and C, a volume or send level -inf for
+  silence. Code that has text for a widget from elsewhere, as the volume under a mixer's fader does, hands it on with
+  `widgets::NumberWidget::enter`.
 - **Gestures.** `change` also sends `gesture`, an integer: the changes of one drag, of wheel turns until the mouse
   leaves the widget, of an arrow key until it is released, and a typed value each have one, and the next gesture of any
   widget has a higher one. Documents make a gesture one undo step with it (`EngineBinding::sendStep`,
@@ -93,8 +106,7 @@ playback. The transport controls use it for positions ([transport-bar.md](transp
 Code places the parts from the value (the pointer's rotation, the cap's and the thumb's position, the fill's width),
 which is geometry from data; the shared style sheet lays out the rest. Value fields parse and print numbers in the C
 locale, "-6.5", whatever the system's. Not yet: the reference's other knob and slider modes (circular, jump, ramp),
-value fields that step on clicks, non-linear scales such as a fader's dB law, and the touch and release events that
-automation writing will need.
+value fields that step on clicks, and the touch and release events that automation writing will need.
 
 ## Meters
 
@@ -145,10 +157,19 @@ attributes, through a data model or directly.
   focused item's submenu (with the state class `.open`) and focuses its first item, unless all its items are disabled;
   Left closes the submenu and goes back to its item. A submenu that keys opened closes when the mouse goes to another
   item of its menu or moves within one, and with its menu. Escape closes the innermost submenu that keys opened and,
-  with none open, every open menu. A menu that closes with the focus in it gives the focus to its item, if it is a
-  submenu, or else back to the element that had it when the menu opened (a text field or list that keeps its keys and
-  its focus zone), or to its document if that is gone, hidden, disabled, or the title that opened the menu, whose Space
-  and Enter would open it again. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+  with none open, every open menu. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+- The focus after a menu: a menu that closes with the focus in it gives the focus to its item, if it is a submenu, or
+  else back to the element that had it before the menu opened (a text field or list that keeps its keys and its focus
+  zone). A press on a title or button with a `menu` attribute takes the focus before the click opens the menu, so the
+  menu gives it back to the element that had it before the press (#3048), also when a click on the button closes the
+  menu, and when the press or the mouse goes from one menu's title to another's. If that element is gone, hidden or
+  disabled, the focus goes to the nearest element around it that is still there and takes it, so that its focus zone
+  keeps the keys, and at last to the document; never to a button with a menu, whose Space and Enter would open the menu
+  again. What took the focus meanwhile keeps it: the element that a click elsewhere hit, the one that the item's
+  command focused, or a dialog that opens during the item's click. When such a dialog closes, the menu gives the focus
+  back then, unless something else took it; with another modal dialog still open, that one has the focus, and the menu
+  waits until it closes too. A dialog that an item opens later, after a file dialog or an answer from the engine, isn't
+  covered. A docking zone that the item's command hid gives the focus to the main zone ([docking.md](docking.md)).
 - `<menubar>` holds the titles of menus: elements with a `menu` attribute, usually buttons. While one title's menu is
   open, the mouse over another title opens that one's menu instead; in a title's menu (and its submenus) Right and
   Left open the next and previous title's menu where they don't go into or out of a submenu, with its first item
@@ -162,7 +183,8 @@ attributes, through a data model or directly.
   manager's shortcut used: the window system calls `ui::cancelMenuBarAlt` when the window moves, resizes or changes
   its state while Alt is held, as for Alt and a mouse drag that moves it. A shortcut that leaves the window as it is,
   such as xmonad's Alt+Space (X11 reports its focus grab, which SDL ignores) or any on Wayland (the compositor sends
-  no key), still opens the menu (#574). On macOS Alt does nothing, since the system menu bar takes the keys there.
+  no key), still opens the menu (#574). On macOS Alt does nothing, since the menus are in the system menu
+  bar there ([main-menu.md](main-menu.md)).
 
 ## Tooltips
 
@@ -171,10 +193,14 @@ inside it without a title of its own, the document's `<tooltip>` shows the text 
 then and not where it entered the element, inside the window, with the state class `.shown`. A control that runs a key
 command shows the keys bound to it at the end of the tooltip, or the trailing exclamation mark when it has none
 ([key-commands.md](key-commands.md)). It goes when the mouse moves to an element without a title or leaves the window,
-and on a click, a key or the wheel. The tooltip goes with its element: no tooltip comes when the element is removed
-while the mouse rests on it, and a shown one goes when its element is removed, as when a list under the mouse is
-rendered anew, or kept elsewhere instead of destroyed. A new element with a title in the removed one's place, under the
-resting mouse, gets its tooltip after the usual rest, without another mouse move; if it has the same title as a shown
+and on a click, a key or the wheel. A widget with a number (`widgets::NumberWidget`) shows its value after the title,
+kept up to date: its tooltip stays on a click and the wheel, shows at once when the user changes the value, stays
+through a drag wherever the mouse goes, and shows under the widget when the keyboard changes it, until a second after
+the key is up, also while the key is held at the end of the range (#2919). The tooltip goes with its
+element: no tooltip comes when the element is removed while the mouse rests on it, and a shown one goes when its
+element is removed, as when a list under the mouse is rendered anew, or kept elsewhere instead of destroyed. A new
+element with a title in the removed one's place, under the resting mouse, gets its tooltip after the usual rest, without
+another mouse move; if it has the same title as a shown
 tooltip, the tooltip stays as it is, without hiding and showing again (#1121). When the mouse moves from the element
 onto a part of an ancestor that no other element covers (the gap between a toolbar's buttons), the tooltip goes and, if
 that ancestor has a title, its tooltip comes after the rest, though RmlUi sends no Mouseover there; the same happens
@@ -279,6 +305,26 @@ code sets a color, since there the color is the user's data: `background-color` 
 allow (`tests/stylerules_tests.cpp` lists the files that may). Dialogs put the
 picker next to their OK and Cancel buttons. Not yet: the reference's context menu to copy, paste and reset colors.
 
+## Equalizer display
+
+`<eqdisplay>` (`src/ui/eqdisplay.h`, #2922) shows what a channel's equalizer does to the sound (reference manual
+p. 480): the frequency from 20 Hz to 20 kHz on a logarithmic axis, the gain from -30 to 30 dB, and over a grid at 0 dB,
+100 Hz, 1 kHz and 10 kHz the summed response of the equalizer's bands and the pre section's low and high cut that are
+on. Code gives it the settings with `setSections`; the response is `engine::eqResponse`, from the coefficients the
+engine filters with at the project's sample rate. A bypassed equalizer doesn't count in that curve (`<curve
+class="line">`): what it would do is a second one, `line bypassed`, and its points are `.bypassed`. Each band that is on
+has a point, `.eq-point` with its `band` number; a cut's stays at 0 dB. The cuts of the pre section have none.
+
+- A click where no point is turns on the band nearest in frequency that is off, there; with all four on it does
+  nothing.
+- A drag moves a point's frequency and gain, with Ctrl (Cmd on macOS) only the gain, with Alt only the frequency, and
+  with Shift up and down the Q-factor.
+- A double click on a point turns its band off.
+
+Each change shows at once and sends `change` with `band` (1 to 4), those of `on`, `frequency`, `gain` and `q` that
+changed, and `gesture`, the same for a press and its drag, which is so one undo step. As a dragged knob, the dragged
+band shows the mouse's settings until the mouse lets go. With the attribute `labels` the axes have labels.
+
 ## Fade display
 
 `<fadedisplay>` shows a fade's curve (reference manual pp. 386, 390), from its attributes as `audioEvent.setFades`
@@ -333,7 +379,12 @@ and Left move between the open menus, also from a submenu, skipping a disabled t
 menu, closing a context menu, and closes it, leaving the focus out of the closed menu (not on macOS, nor with another
 key, a click, a mouse button going up or the wheel, nor when SDL releases Alt as the window loses the keyboard or
 presses it as the window gets it, nor when the window moves or resizes meanwhile, nor for AltGr, nor behind a
-modal dialog; `tests/menubaralt_tests.cpp`). A right click with each modifier key opens the
+modal dialog; `tests/menubaralt_tests.cpp`). A closed menu gives the focus back to the text field that had it before
+the press on its button, closed by an item, Escape, the button or a press on another menu's button, along the menu bar,
+from a submenu and after a press let go elsewhere; to what is around the field when that is gone or disabled; not when
+a click elsewhere or an item's listener moved the focus; and after the dialog that an item opened closed, by a button,
+Enter or Escape, modal or not, with another dialog over it or not (#3048). A
+right click with each modifier key opens the
 `modifiercontextmenu`, and the `contextmenu` where an element has no other. Tooltips show after a rest, a shown one
 stays when its element is rendered anew with the same title, and they go with the mouse. Notifications show for their
 duration, again when set again. Dialogs open in the middle, move by their title bar, and close with Enter, Escape and

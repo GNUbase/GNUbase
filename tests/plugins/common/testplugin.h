@@ -129,6 +129,7 @@ namespace gnubase::testplugins
 		bool instrument = false; // an instrument has a note input and no audio input
 		bool analyzer = false;   // an analyzer has the analyzer feature alone, without audio-effect
 		bool sidechain = false;  // has a side-chain input port
+		bool lowLatency = false; // has a low-latency mode
 		// The ARA test plugin's ARA::ARAFactory; the others have none.
 		const void* (*araFactory)() = nullptr;
 	};
@@ -174,6 +175,9 @@ namespace gnubase::testplugins
 		// Handles the events at their sample offsets and renders the audio between them.
 		virtual void process(const ProcessBlock& block);
 		virtual uint32_t latency() const { return 0; }
+		// Main thread, while inactive: the low-latency mode, for the next activate.
+		void setLowLatency(bool enabled) { m_lowLatency = enabled; }
+		bool lowLatency() const { return m_lowLatency; }
 		// How long the output can go on after the input ends, at most: 0 for none.
 		virtual double tailSeconds() const { return 0.0; }
 
@@ -225,6 +229,7 @@ namespace gnubase::testplugins
 		std::vector<ActiveRamp> m_ramps;
 		size_t m_activeRamps = 0;
 		double m_sampleRate = 48000.0;
+		bool m_lowLatency = false;
 	};
 
 	// Each plugin's source file defines these two; the format wrapper calls them.

@@ -339,9 +339,12 @@ namespace gnubase::ui
 			R"(<menuitem command="audio.processNormalize">Normalize</menuitem>)"
 			R"(<menuitem command="audio.processPitchShift">Pitch Shift</menuitem>)"
 			R"(<menuitem command="audio.processRemoveDcOffset">Remove DC Offset</menuitem>)"
+			R"(<menuitem command="audio.processResample">Resample</menuitem>)"
 			R"(<menuitem command="audio.processReverse">Reverse</menuitem>)"
 			R"(<menuitem command="audio.processSilence">Silence</menuitem>)"
-			R"(<menuitem command="audio.processStereoFlip">Stereo Flip</menuitem><menuseparator/>)"
+			R"(<menuitem command="audio.processStereoFlip">Stereo Flip</menuitem>)"
+			R"(<menuitem command="audio.processTimeStretch">Time Stretch</menuitem><menuseparator/>)"
+			R"(<menuitem command="window.offlineProcessing">Offline Processing...</menuitem>)"
 			R"(<menuitem command="audio.removeProcessing">Remove Processing</menuitem>)"
 			R"(<menuitem command="audio.makeProcessingPermanent">Make Processing Permanent</menuitem></menu>)"
 			R"(<menu id="se-level-units"><menuitem level-unit="percent">Percent</menuitem>)"
@@ -589,7 +592,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_binding.projectReads().read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())

@@ -3,6 +3,7 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
@@ -191,6 +192,14 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Command thread: whether the transport records, or counts in to a recording.
+		bool records() const
+		{
+			// In a cycle that punches in again the recording stays open while it is punched out.
+			const TransportSettings& settings = m_transport.settings();
+			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
+				(m_transport.playing() && settings.cycle && settings.punchIn);
+		}
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
@@ -202,10 +211,11 @@ namespace gnubase::engine
 			m_selectionSoloRestore = std::move(restore);
 		}
 
-		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
-		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
-		// settings (MidiPorts::applySettings).
-		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts);
+		// Command thread, after a command changed the user settings audio.portSettings (audioPorts),
+		// midi.portSettings (midiPorts) or midi.windowsMidiServices (midiBackends): emits the audio ports as
+		// audio.portsChanged, and the MIDI ports follow their settings (MidiPorts::applySettings) or are listed again
+		// from the backends used now (MidiPorts::backendsChanged).
+		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts, bool midiBackends);
 
 		// Command thread: the transport's state that a project file keeps (#2881), and the state of a project that was
 		// opened, which sync() gives the transport.
@@ -269,9 +279,11 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
 		// Called on the command thread when a slot's plugin marked its state as changed.
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
-		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
+		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
+		// job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
+		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: starts taking a picture of the slot's plugin editor on the plugin job thread.
 		std::future<plugins::SlotInstances::EditorCapture> captureSlotEditor(ObjectId slot) const;
@@ -305,7 +317,7 @@ namespace gnubase::engine
 		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
 		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
 		// Command thread: the recording in progress, for recording.get.
-		Json recordingState() const { return m_recorder.state(); }
+		Json recordingState() const;
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
@@ -349,15 +361,16 @@ namespace gnubase::engine
 		// of them, after the device's inputs).
 		struct GraphFeed
 		{
-			int node = 0;
+			int node = -1; // -1: silence
 			int channel = 0;
 		};
 
 		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
 		struct RecordSource
 		{
-			ObjectId channel = 0;     // the channel of the track that records it
-			int node = -1;            // the node of the channel or bus whose audio it records
+			ObjectId channel = 0;     // the channel of the track that records it, 0 if none is armed any longer
+			ObjectId source = 0;      // the channel or bus whose audio it records
+			int node = -1;            // its node, or -1 once it is gone
 			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
 			int channels = 0;         // how many of them it takes
 			bool deviceInput = false; // input bus feeds already arrived through the device latency
@@ -472,6 +485,8 @@ namespace gnubase::engine
 			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
 			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
+			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
+			bool metersMix = false; // the control room plays the main mix or its ports: meter its node, not mainPorts
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;
@@ -636,6 +651,9 @@ namespace gnubase::engine
 		void registerMeterCommands(Engine& engine);    // metercommands.cpp
 		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
 		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
+		void registerAdmCommands(Engine& engine);      // admexport.cpp
+		// adm.export's work: exportWork's renders of the bed and the objects, then one file of them.
+		Jobs::Work admWork(const Json& parameters, const Json& project);
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
 		// Any thread but the audio thread: has the command thread end an audition whose end the audio thread reached
@@ -652,16 +670,22 @@ namespace gnubase::engine
 		// As the user or a peer asked: Ableton Link's peers start and stop too.
 		void startPlayback(time::Samples from = -1, time::Samples stopAt = -1);
 		void stop();
+		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
+		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
+		time::Samples recordFrom() const;
 		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
 		// count-in that lasts counted; 0 for at once.
 		HostTime linkStart(time::Samples position, HostTime counted = 0) const;
-		// Records from stop, or starts the count-in again. Returns when playback starts, 0 for at once.
-		HostTime sendRecord(const graph::CountIn& countIn);
-		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
-		graph::CountIn cueCountIn();
-		// The count-in of a recording whose playback starts at from (length 0 for none).
-		graph::CountIn countInAt(time::Samples from) const;
+		// Records from stop, from from or where play would start, or starts the count-in again. Returns when playback
+		// starts, 0 for at once.
+		HostTime sendRecord(const graph::CountIn& countIn, time::Samples from = -1);
+		// Cues where a recording from stop starts playback, less the pre-roll before from or where play would start,
+		// and returns its count-in (length 0 for none).
+		graph::CountIn cueCountIn(time::Samples from = -1);
+		// The count-in of a recording whose playback starts at first, with the pre-roll before from (length 0 for
+		// none).
+		graph::CountIn countInAt(time::Samples first, time::Samples from = -1) const;
 		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
 		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.
@@ -825,7 +849,10 @@ namespace gnubase::engine
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
+		// While a recording runs, the feeds it started with stay on their graph channels (#2998).
 		std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot) const;
+		// Whether audio is recorded now, or what was recorded is still on its way to the recorder.
+		bool recordsAudio() const { return m_transport.recordingNow() || m_recorder.sending(); }
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;
@@ -923,6 +950,8 @@ namespace gnubase::engine
 		std::array<const float*, g_graphChannels> m_recordGraph{};
 		Recorder m_recorder;                              // records the record-enabled audio tracks
 		RecordSetup m_recordSetup;                        // what it was told last
+		std::vector<RecordSource> m_recordSources;        // what the latest program feeds it
+		bool m_recordSourcesHeld = false;                 // ... made while a recording ran: rebuilt after it
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;
@@ -1086,10 +1115,11 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel, VCA fader and bus with slots
-		Transport m_transport;                  // advanced by the audio thread
-		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
-		double m_transportRate = 0.0;           // 0 before the first sync
+		std::map<ObjectId, int> m_sourceNodes;   // rebuild: per channel, VCA fader and bus with slots
+		std::map<ObjectId, int> m_busFaderNodes; // rebuild: per bus with post-fader slots, the node with its strip
+		Transport m_transport;                   // advanced by the audio thread
+		time::TempoMap m_transportTempo{120.0};  // what its positions are in, with the sample rate; command thread
+		double m_transportRate = 0.0;            // 0 before the first sync
 		std::optional<TransportState> m_restoredTransport;
 		bool m_transportMoved = false; // takeTransportMove
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
@@ -1141,6 +1171,7 @@ namespace gnubase::engine
 		double m_testSignalPhase = 0.0;
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
+		ControlRoom m_controlRoom{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
