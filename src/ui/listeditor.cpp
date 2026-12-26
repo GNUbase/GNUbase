@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/listeditor.h"
+#include "ui/localization.h"
 
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
@@ -406,7 +407,7 @@ namespace gnubase::ui
 		// Select, Duplicate, the nudges and the arrow keys act on the focused list's events (app::AppUi).
 		root.SetAttribute("focuszone", "listEditor");
 		root.SetInnerRML(
-			R"(<div class="toolbar list-editor-toolbar">)"
+			R"(<div class="toolbar list-editor-toolbar" data-i18n-help="help.listEditor.toolbar">)"
 			// Solo Editor and its mode (p. 1191).
 			R"(<button id="list-solo" class="icon-only" title="Solo Editor">)"
 			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
@@ -450,6 +451,7 @@ namespace gnubase::ui
 			R"(<div class="list-row list-cursor-row">)" +
 			spacers +
 			R"(<div class="list-event-lane"><div class="project-cursor"/></div><div class="list-value-lane"/></div></div>)");
+		localize(root, m_strings); // the toolbar's help text (#1869)
 		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
 		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
 			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
@@ -512,6 +514,8 @@ namespace gnubase::ui
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (!menu->HasAttribute("help"))
+				menu->SetAttribute("help", m_strings.text("help.listEditor.menu"));
 		}
 		// The toolbar's Quantize section (p. 1247): Apply Quantize, the Quantize Presets menu, Soft Quantize On/Off and
 		// Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Warp Quantize is

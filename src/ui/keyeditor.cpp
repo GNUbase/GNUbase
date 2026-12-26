@@ -514,7 +514,8 @@ namespace gnubase::ui
 		// a press in the note display gives the focus (p. 1214, app::AppUi::addMidiFunctions).
 		root.SetAttribute("focuszone", "keyEditor");
 		updateOrder();
-		root.SetInnerRML(R"(<div class="toolbar key-editor-toolbar" sections=")" + kind +
+		root.SetInnerRML(
+			R"(<div class="toolbar key-editor-toolbar" data-i18n-help="help.keyEditor.toolbar" sections=")" + kind +
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
 			section("tools", "Tool Buttons", tools) + section("transpose", "Transpose Palette", transpose) + inputs +
 			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
@@ -566,7 +567,7 @@ namespace gnubase::ui
 								R"(" title="Grid Type"/>)")
 				  : "") +
 			R"(</div>)"
-			R"(<div class="info-line key-editor-info empty" sections=")" +
+			R"(<div class="info-line key-editor-info empty" data-i18n-help="help.keyEditor.infoLine" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
 			R"("><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="key-editor-body">)" + keysBeside +
@@ -582,6 +583,13 @@ namespace gnubase::ui
 			R"(<slidertrack class="key-editor-hscroll-track"/><sliderbar class="key-editor-hscroll-thumb"/>)"
 			R"(</scrollbarhorizontal></div>)"
 			R"(<div class="controller-lanes"/>)");
+		localize(root, m_strings); // the toolbar's and the info line's help texts (#1869)
+		Rml::ElementList toolbarSections;
+		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
+		for (Rml::Element* toolbarSection : toolbarSections)
+			toolbarSection->SetAttribute("help",
+				m_strings.text(
+					std::string("help.keyEditor.") + toolbarSection->GetAttribute<Rml::String>("section", "")));
 		if (Rml::Element* keysElement = root.QuerySelector(".key-editor-keys"))
 		{
 			buildKeys(*keysElement);
@@ -719,6 +727,8 @@ namespace gnubase::ui
 			if (!menu->IsClassSet("toolbox"))
 				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (!menu->HasAttribute("help"))
+				menu->SetAttribute("help", m_strings.text("help.keyEditor.menu"));
 			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
 			{
 				localize(*menu, m_strings);

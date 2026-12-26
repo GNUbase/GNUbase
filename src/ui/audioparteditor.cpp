@@ -227,8 +227,9 @@ namespace gnubase::ui
 			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
 				content + "</div>";
 		};
-		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar" sections="audioPartEditorToolbar" )"
-						 R"(contextmenu="ape-toolbar-setup-)" +
+		root.SetInnerRML(
+			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
+			R"(contextmenu="ape-toolbar-setup-)" +
 			m_name + R"(">)" +
 			section("solo", "Solo Editor",
 				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
@@ -257,7 +258,7 @@ namespace gnubase::ui
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
-			R"(<div class="info-line ape-info empty" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
+			R"(<div class="info-line ape-info empty" data-i18n-help="help.audioPartEditor.infoLine" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
 			m_name + R"("><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
@@ -267,6 +268,12 @@ namespace gnubase::ui
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
 		localize(root, m_strings);
+		Rml::ElementList toolbarSections;
+		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
+		for (Rml::Element* toolbarSection : toolbarSections)
+			toolbarSection->SetAttribute("help",
+				m_strings.text(
+					std::string("help.audioPartEditor.") + toolbarSection->GetAttribute<Rml::String>("section", "")));
 		// The toolbar's Quantize section (p. 697): Apply Quantize, Quantize Presets, Soft Quantize, Warp Quantize
 		// and Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Apply Quantize
 		// quantizes what the editor's zone says (the editor's selected events).

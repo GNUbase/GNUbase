@@ -60,9 +60,10 @@ project window.
 - **The menu bar** is a docking strip, `strip="menuBar"` ([docking.md](docking.md)): Menu Bar in the Set up Window
   Layout menu and the UI command `window.menuBar` show and hide it, and `ui.layout` keeps it per window. It is a
   `<menubar>`, whose titles are buttons that open the menus ([widgets.md](widgets.md), "Menus and context menus"), and
-  submenus are menus inside items, marked by an arrow. With a menu open, the mouse over another title opens that
-  title's menu instead; Left and Right move between the menus, and into and out of submenus; Alt on its own opens the
-  File menu on Windows and Linux, and closes it again.
+  submenus are menus inside items, marked by an arrow. With a menu open, the mouse over another title opens that title's
+  menu instead; Left and Right move between the menus, and into and out of submenus; Alt on its own opens the File menu
+  on Windows and Linux, and closes it again. The last title is Help (`menu.help`): it holds the context help's toggle,
+  `window.help` ([context-help.md](context-help.md)).
 - **Show Menu Bar in the title bar's context menu** (#444). On Windows the OS draws a window's title bar, and its
   context menu is the window's system menu: every window with a menu bar gets Show Menu Bar there, checked while its
   menu bar shows (`WindowSystem::setMenuBarShown`, which the docking system calls as it applies a window's layout).
@@ -99,9 +100,10 @@ project window.
 | Studio | Mixer, Mixer in Project Window, Mixer 2, 3 and 4 (`window.mixer`, `window.lowerZoneMixer`, `window.mixer2` to `window.mixer4`, [mixer-window.md](mixer-window.md)), On-Screen Keyboard (`window.onScreenKeyboard`, Alt+K, [onscreen-keyboard.md](onscreen-keyboard.md)), Plug-in Manager (`window.pluginManager`, [plugin-manager.md](plugin-manager.md)), More Options > MIDI Device Manager (`window.midiDeviceManager`, [midi-devices.md](midi-devices.md)) and Max. Record Time (`window.maxRecordTime`, [recording.md](recording.md)), Studio Setup... (`window.studioSetup`, [studio-setup.md](studio-setup.md)) |
 | Workspaces | Add Workspace... (`window.addWorkspace`), Update Workspace (`window.updateWorkspace`), Organize... (`window.workspaces`), No Workspace and the workspaces ([workspaces.md](workspaces.md)) |
 | Window | Hide Plug-in Windows (`window.hidePluginWindows`, checked while hidden), Close All Plug-in Windows (`window.closePluginWindows`, [instrument-rack.md](instrument-rack.md)); Windows... (`window.windows`, [workspaces.md](workspaces.md)) |
+| Help | Context Help (`window.help`, [context-help.md](context-help.md)) |
 
-The other menus of the reference (Help) and their items come with the
-features they run. Quitting waits for the shell's next step, since it closes every window.
+The other menus of the reference and their items come with the features
+they run. Quitting waits for the shell's next step, since it closes every window.
 
 ## Not yet
 

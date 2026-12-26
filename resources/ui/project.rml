@@ -105,6 +105,7 @@
 		<button menu="studio-menu" data-i18n="menu.studio"/>
 		<button menu="workspaces-menu" data-i18n="menu.workspaces"/>
 		<button menu="window-menu" data-i18n="menu.window"/>
+		<button menu="help-menu" data-i18n="menu.help"/>
 	</menubar>
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
@@ -215,7 +216,7 @@
 					</div>
 				</div>
 				<splitter for="trackList"/>
-				<div id="event-display" class="event-display">
+				<div id="event-display" class="event-display" data-i18n-help="help.eventDisplay">
 					<button class="ruler-format icon-only" data-i18n-help="help.rulerFormat" help-link="time-base.md" menu="ruler-format-menu" data-i18n-title="toolbar.rulerFormat"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>
 					<notification id="tool-notification" class="tool-notification tooltip"/>
 					<notification id="tap-tempo-message" class="tap-tempo-message tool-notification tooltip" duration="2"/>
@@ -759,7 +760,7 @@
 		<menuitem command="track.controlsSettings" data-i18n="menu.trackList.trackControlsSettings">Track Controls Settings...</menuitem>
 	</menu>
 	<!-- The parameter selector of an automation track, which ui::TrackList fills (reference manual p. 880) -->
-	<menu id="automation-parameter-menu"/>
+	<menu data-i18n-help="help.automationParameterMenu" id="automation-parameter-menu"/>
 	<!-- The automation panel's Automation Functions menu (reference manual p. 889, docs/features/automation-panel.md),
 	     which ui::AutomationPanel runs -->
 	<menu data-i18n-help="help.automationFunctions" help-link="automation-panel.md" id="automation-functions-menu">
@@ -783,7 +784,7 @@
 	</menu>
 	<!-- The Track Versions pop-up menu (reference manual p. 231), which ui::TrackList fills with the versions of the
 	     track whose arrow opened it and with its functions, and runs the clicks on -->
-	<menu id="track-versions-menu"/>
+	<menu data-i18n-help="help.trackVersions" id="track-versions-menu"/>
 	<menu id="transport-menu">
 		<menuitem command="transport.play" data-i18n="menu.transport.start">Start</menuitem>
 		<menuitem command="transport.stop" data-i18n="menu.transport.stop">Stop</menuitem>
@@ -916,8 +917,10 @@
 		<menuitem command="window.closePluginWindows" data-i18n="windowMenu.closePlugins"/>
 		<menuseparator/>
 		<menuitem command="window.windows" data-i18n="windowMenu.windows"/>
-		<menuseparator/>
-		<!-- Context help (docs/features/context-help.md): the help panel, which tells what the element under the mouse does -->
+	</menu>
+
+	<!-- Context help (docs/features/context-help.md): the help panel, which tells what the element under the mouse does -->
+	<menu data-i18n-help="help.helpMenu" id="help-menu">
 		<menuitem command="window.help" data-i18n="windowMenu.contextHelp"/>
 	</menu>
 

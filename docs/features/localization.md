@@ -197,9 +197,10 @@ transactions, the Track Versions pop-up menu and the Tap Tempo message. The rest
 - **Project window.** The menu bar's buttons, the toolbar's section labels, tooltips and button texts, the track list
   header, the status line's tooltips, the Workspaces, Window and window layout menus and the setup panes take their text
   from the table (`menu.*`, `toolbar.*`, `workspaces.*`, `windowMenu.*`, `windowLayout.*`, `statusLine.*` and
-  `setup.*`). The File, Edit, Media, Project, Audio, MIDI, Transport and Studio menus take their item labels from the
-  table too, as do the track list's context menu, the event display's context menu and the toolbar's pop-up menus for
-  Automation Mode, Snap Type, Grid Type, object sizing, line, play and time warp modes, nudge and auto-scroll (`menu.*`,
+  `setup.*`). The File, Edit, Media, Project, Audio, MIDI, Transport, Studio and Help menus take their item labels
+  from the table too, as do the track list's context menu, the event display's context menu and the toolbar's pop-up
+  menus for Automation Mode, Snap Type, Grid Type, object sizing, line, play and time warp modes, nudge and auto-scroll
+  (`menu.*`,
   `automationMode.*`, `snapType.*`, `gridType.*`, `objectSelection.*`, `lineMode.*`, `playMode.*`, `warpMode.*`,
   `autoScroll.*`, `preferences.*` and `toolbar.*`); an item that holds a submenu carries its label in an inner span with
   `data-i18n`, since `data-i18n` replaces the item's children. `ui::EventDisplay` builds the grid type menu and shows

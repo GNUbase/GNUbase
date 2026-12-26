@@ -9,6 +9,7 @@
 #include "ui/channelstrip.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
+#include "ui/localization.h"
 #include "ui/midipatches.h"
 #include "ui/signaturetrack.h"
 #include "ui/stringtable.h"
@@ -67,39 +68,39 @@ namespace gnubase::ui
 			R"( title="Track Name"/><button class="inspector-edit" title="Edit Channel Settings">e</button></div>)"
 			R"(<div class="inspector-empty">No Track Selected</div>)"
 			R"(<div class="inspector-sections" sections="inspector">)"
-			R"(<div class="inspector-section" section="basics" label="Basics">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.basics" section="basics" label="Basics">)"
 			R"(<button class="section-header">Basics</button><div class="section-body">)"
 			R"(<div class="inspector-buttons">)"
-			R"(<button type="toggle" class="toggle mute" control="mute" title="Mute">M</button>)"
-			R"(<button class="toggle solo" control="solo" title="Solo">S</button>)"
+			R"(<button type="toggle" class="toggle mute" control="mute" data-i18n-help="help.trackControl.mute" title="Mute">M</button>)"
+			R"(<button class="toggle solo" control="solo" data-i18n-help="help.trackControl.solo" title="Solo">S</button>)"
 			// Read and Write Automation (pp. 170-181), which take their clicks themselves as S and L do.
-			R"(<button class="toggle read" control="read" title="Read Automation">)"
+			R"(<button class="toggle read" control="read" data-i18n-help="help.trackControl.read" title="Read Automation">)"
 			R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
-			R"(<button class="toggle write" control="write" title="Write Automation">)"
+			R"(<button class="toggle write" control="write" data-i18n-help="help.trackControl.write" title="Write Automation">)"
 			R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 			R"(<button class="toggle listen" control="listen" title="Listen">L</button>)"
-			R"(<button type="toggle" class="toggle record" control="record" title="Record Enable">)"
+			R"(<button type="toggle" class="toggle record" control="record" data-i18n-help="help.trackControl.record" title="Record Enable">)"
 			R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)"
-			R"(<button type="toggle" class="toggle monitor" control="monitor" title="Monitor">)"
+			R"(<button type="toggle" class="toggle monitor" control="monitor" data-i18n-help="help.trackControl.monitor" title="Monitor">)"
 			R"(<svg class="icon" src="../icons/track-monitor.svg"/></button>)"
 			// Freeze Channel (reference manual pp. 220, 991-993): lit while the track is frozen, and only audio and
 			// instrument tracks have it.
 			R"(<button type="toggle" class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
-			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
+			R"(<button type="toggle" class="toggle timeBase" control="timeBase" data-i18n-help="help.trackControl.timeBase" title="Switch Time Base">L</button>)"
 			// Lock (reference manual pp. 171-180): protects the track's events from editing.
-			R"(<button type="toggle" class="toggle lock" control="lock" title="Lock">)"
+			R"(<button type="toggle" class="toggle lock" control="lock" data-i18n-help="help.trackControl.lock" title="Lock">)"
 			R"(<svg class="icon" src="../icons/general-lock.svg"/></button>)"
-			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
+			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" data-i18n-help="help.trackControl.editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
-			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
+			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" data-i18n-help="help.trackControl.latencyCompensation" )"
 			R"(title="ASIO Latency Compensation">C</button>)"
 			R"(<button class="toggle inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
-			R"(<valuefield control="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
+			R"(<valuefield control="volume" data-i18n-help="help.trackControl.volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label">Pan</span>)"
-			R"(<valuefield control="pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
+			R"(<valuefield control="pan" data-i18n-help="help.trackControl.pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
 			// A MIDI track's own (p. 176): what it sends as MIDI volume and pan.
 			R"(<div class="inspector-row" row="midiVolume"><span class="inspector-label">Volume</span>)"
 			R"(<valuefield control="midiVolume" min="0" max="127" default="127" step="1" decimals="0")"
@@ -108,38 +109,38 @@ namespace gnubase::ui
 			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
 			R"( title="MIDI Pan"/></div>)"
 			R"(</div></div>)"
-			R"(<div class="inspector-section" section="routing" label="Routing">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.routing" section="routing" label="Routing">)"
 			R"(<button class="section-header">Routing</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="input"><span class="inspector-label">Input</span>)"
 			R"(<select control="input" title="Input Routing"/></div>)"
 			R"(<div class="inspector-row" row="output"><span class="inspector-label">Output</span>)"
-			R"(<select control="output" title="Output Routing"/></div>)"
+			R"(<select control="output" data-i18n-help="help.trackControl.output" title="Output Routing"/></div>)"
 			// An instrument track's instrument, with Edit Instrument, which opens its panel.
 			R"(<div class="inspector-row" row="instrument"><span class="inspector-label">Instrument</span>)"
-			R"(<select control="instrument" title="Instrument"/>)"
+			R"(<select control="instrument" data-i18n-help="help.trackControl.instrument" title="Instrument"/>)"
 			R"(<button class="inspector-edit-instrument" title="Edit Instrument">e</button></div>)"
 			R"(<div class="inspector-row" row="midiChannel"><span class="inspector-label">Channel</span>)"
-			R"(<select control="midiChannel" title="MIDI Channel"/></div>)"
+			R"(<select control="midiChannel" data-i18n-help="help.trackControl.midiChannel" title="MIDI Channel"/></div>)"
 			R"(<div class="inspector-row" row="device"><span class="inspector-label">Device</span>)"
 			R"(<select control="device" title="MIDI Device"/></div>)"
 			R"(<div class="inspector-row" row="bank"><span class="inspector-label">Bank</span>)"
 			R"(<textdisplay class="display" control="bank" title="Bank Selector"/></div>)"
 			R"(<div class="inspector-row" row="program"><span class="inspector-label">Program</span>)"
-			R"(<select control="program" title="Program Selector"/></div>)"
+			R"(<select control="program" data-i18n-help="help.trackControl.program" title="Program Selector"/></div>)"
 			R"(<div class="inspector-row" row="inputTransformer"><span class="inspector-label">Transformer</span>)"
 			R"(<select control="inputTransformer" title="Input Transformer"/></div>)"
 			R"(</div></div>)"
-			R"(<div class="inspector-section" section="pre" label="Pre" default="hidden"/>)"
-			R"(<div class="inspector-section" section="eq" label="Equalizer" default="hidden"/>)"
-			R"(<div class="inspector-section" section="strip" label="Strip" default="hidden"/>)"
-			R"(<div class="inspector-section collapsed" section="sends" label="Sends"/>)"
-			R"(<div class="inspector-section" section="modifiers" label="MIDI Modifiers"/>)"
-			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
-			R"(<div class="inspector-section" section="midiSends" label="MIDI Sends"/>)"
-			R"(<div class="inspector-section" section="noteExpression" label="Note Expression"/>)"
-			R"(<div class="inspector-section" section="quickControls" label="Quick Controls")"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.pre" section="pre" label="Pre" default="hidden"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.eq" section="eq" label="Equalizer" default="hidden"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.strip" section="strip" label="Strip" default="hidden"/>)"
+			R"(<div class="inspector-section collapsed" data-i18n-help="help.inspector.sends" section="sends" label="Sends"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.modifiers" section="modifiers" label="MIDI Modifiers"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.midiInserts" section="midiInserts" label="MIDI Inserts"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.midiSends" section="midiSends" label="MIDI Sends"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.noteExpression" section="noteExpression" label="Note Expression"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.quickControls" section="quickControls" label="Quick Controls")"
 			R"( contextmenu="inspector-quickcontrols-menu"/>)"
-			R"(<div class="inspector-section" section="chords" label="Chords">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.chords" section="chords" label="Chords">)"
 			R"(<button class="section-header">Chords</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="followChords"><span class="inspector-label">Follow</span>)"
 			R"(<select control="followChords" title="Follow Chord Track"/></div>)"
@@ -153,7 +154,7 @@ namespace gnubase::ui
 			R"(<select control="liveInput" title="Live Input"/></div>)"
 			R"(</div></div>)"
 			// The chord track's own settings (reference manual pp. 1329, 1333-1335).
-			R"(<div class="inspector-section" section="chordTrack" label="Chord Track">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.chordTrack" section="chordTrack" label="Chord Track">)"
 			R"(<button class="section-header">Chord Track</button><div class="section-body">)"
 			R"(<div class="inspector-buttons">)"
 			R"(<button type="toggle" class="toggle text" control="chordAdaptiveVoicings" title="Adaptive Voicings">)"
@@ -190,7 +191,7 @@ namespace gnubase::ui
 			// The arranger track's (reference manual pp. 405, 410-411, docs/features/arranger.md): Open Arranger Editor
 			// beside its header, the Current Arranger Chain and Arranger Events lists, which showArranger fills, and
 			// Jump Mode.
-			R"(<div class="inspector-section" section="arranger" label="Arranger Track">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.arranger" section="arranger" label="Arranger Track">)"
 			R"(<div class="inspector-section-title"><button class="section-header">Arranger Track</button>)"
 			R"(<button class="inspector-arranger-editor" title="Open Arranger Editor">E</button></div>)"
 			R"(<div class="section-body"><div class="inspector-list-title">Current Arranger Chain</div>)"
@@ -200,7 +201,7 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="arrangerJumpMode"><span class="inspector-label">Jump Mode</span>)"
 			R"(<select control="arrangerJumpMode" title="Jump Mode"/></div>)"
 			R"(</div></div>)"
-			R"(<div class="inspector-section" section="articulations" label="Articulation Map">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.articulations" section="articulations" label="Articulation Map">)"
 			R"(<button class="section-header">Articulation Map</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="articulationMap"><span class="inspector-label">Map</span>)"
 			R"(<select control="articulationMap" title="Active Articulation Map"/></div>)"
@@ -209,7 +210,7 @@ namespace gnubase::ui
 			R"(</div></div>)"
 			// The track's versions (reference manual pp. 231-232, docs/features/track-versions.md), which the commands
 			// change on every selected track.
-			R"(<div class="inspector-section" section="trackVersions" label="Track Versions">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.trackVersions" section="trackVersions" label="Track Versions">)"
 			R"(<button class="section-header">Track Versions</button><div class="section-body">)"
 			R"(<div class="inspector-row" row="versionName"><span class="inspector-label">Name</span>)"
 			R"(<textdisplay class="display" control="versionName" title="Track Version Name"/></div>)"
@@ -225,13 +226,13 @@ namespace gnubase::ui
 			R"(</div></div>)"
 			// The signature track's (reference manual pp. 183, 321, docs/features/signature-track.md): a row per time
 			// signature event with its click pattern, which a double click opens the Click Pattern Editor on.
-			R"(<div class="inspector-section" section="signature" label="Signature Track">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.signature" section="signature" label="Signature Track">)"
 			R"(<button class="section-header">Signature Track</button><div class="section-body">)"
 			R"(<div class="inspector-list-title">Time Signature Events</div>)"
 			R"(<div class="inspector-signature-events"/>)"
 			R"(</div></div>)"
-			R"(<div class="inspector-section" section="inserts" label="Inserts"/>)"
-			R"(<div class="inspector-section" section="notepad" label="Notepad">)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.inserts" section="inserts" label="Inserts"/>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.notepad" section="notepad" label="Notepad">)"
 			R"(<button class="section-header">Notepad</button><div class="section-body">)"
 			R"(<textarea class="notepad" rows="5"/></div></div>)"
 			R"(</div>)";
@@ -931,6 +932,7 @@ namespace gnubase::ui
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
 		root.SetAttribute("contextmenu", "inspector-setup");
 		root.SetInnerRML(g_rml);
+		localize(root, m_strings); // the sections' and their controls' help texts (#1869)
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, strings, root, "inspector", m_stepOwner, [this] { m_stale = true; });
 		for (const char* name : {"pre", "eq", "strip"})
@@ -986,14 +988,14 @@ namespace gnubase::ui
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(
-				R"(<menu id="inspector-arranger-step-menu">)"
+				R"(<menu id="inspector-arranger-step-menu" data-i18n-help="help.inspector.arrangerStepMenu">)"
 				R"(<menuitem class="arranger-remove-touched">Remove Touched</menuitem>)"
 				R"(<menuitem class="arranger-remove-selected">Remove Selected</menuitem></menu>)"
-				R"(<menu id="inspector-retrospective-menu">)"
+				R"(<menu id="inspector-retrospective-menu" data-i18n-help="help.inspector.retrospectiveMenu">)"
 				R"(<menuitem class="retrospective-linear">Insert as Linear Recording</menuitem>)"
 				R"(<menuitem class="retrospective-cycle">Insert as Cycle Recording</menuitem>)"
 				R"(<menuitem class="retrospective-empty">Empty Retrospective Record Buffer</menuitem></menu>)"
-				R"(<menu id="inspector-expression-menu">)"
+				R"(<menu id="inspector-expression-menu" data-i18n-help="help.inspector.expressionMenu">)"
 				R"(<menuitem type="toggle" class="expression-used">Show only used Expressions</menuitem>)"
 				R"(<menuitem class="expression-all-visible">Make all Expressions visible</menuitem>)"
 				R"(<menuitem class="expression-only-edited">Make only edited Expression visible</menuitem>)"
@@ -1002,12 +1004,12 @@ namespace gnubase::ui
 				R"(<menuitem class="expression-controller-setup")"
 				R"( onclick="gnubase.ui.command{command = 'midi.controllerSetup'}">MIDI Controller Setup</menuitem>)"
 				R"(</menu>)"
-				R"(<menu id="inspector-quickcontrols-menu">)"
+				R"(<menu id="inspector-quickcontrols-menu" data-i18n-help="help.inspector.quickControlsMenu">)"
 				R"(<menuitem submenu="presets">Presets<menu class="quickcontrols-presets"/></menuitem>)"
 				R"(<menuitem class="quickcontrols-show-automated">Show Automated QC Assignments</menuitem>)"
 				R"(<menuitem class="quickcontrols-defaults">Get Default QCs from Plug-in</menuitem>)"
 				R"(<menuitem class="quickcontrols-remove-all">Remove All QC Assignments</menuitem>)"
-				R"(</menu><menu id="inspector-quickcontrols-targets"/><menu id="inspector-send-menu">)"
+				R"(</menu><menu id="inspector-quickcontrols-targets" data-i18n-help="help.inspector.quickControlsMenu"/><menu id="inspector-send-menu" data-i18n-help="help.inspector.sendMenu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
 				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
 			for (Rml::ObserverPtr<Rml::Element>* kept :
@@ -1018,6 +1020,7 @@ namespace gnubase::ui
 				menu->AddEventListener(Rml::EventId::Change, this);
 				*kept = menu->GetObserverPtr();
 			}
+			localize(*document, m_strings); // the pop-up menus' help texts (#1869)
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Click, this, true); // a Ctrl+click on a quick control slot, before its list

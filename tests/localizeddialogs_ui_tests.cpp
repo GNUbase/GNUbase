@@ -1482,6 +1482,7 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
+			 std::pair{"#menu-bar button[menu=help-menu]", "#help-menu"},
 			 std::pair{"#window-layout", "#window-layout-menu"}, std::pair{"#toolbar-setup", "#toolbar-setup"}})
 	{
 		INFO(button);
