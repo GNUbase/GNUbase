@@ -2,12 +2,10 @@
 #include "pluginhost/clap/clapformat.h"
 
 #include "pluginhost/clap/clapplugin.h"
+#include "pluginhost/library.h"
 
 #include <clap/clap.h>
 
-#include <algorithm>
-#include <cctype>
-#include <filesystem>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -15,62 +13,10 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
 namespace gnubase::pluginhost
 {
 	namespace
 	{
-		// The shared library of a plugin file: the file itself, or on macOS the bundle's executable, named as the
-		// bundle.
-		std::filesystem::path binaryOf(const std::string& path)
-		{
-			std::filesystem::path file = std::filesystem::u8path(path);
-#ifdef __APPLE__
-			std::error_code error;
-			if (std::filesystem::is_directory(file, error))
-				return file / "Contents" / "MacOS" / file.stem();
-#endif
-			return file;
-		}
-
-		// Loads the library and finds clap_entry. The returned pointer unloads the library when its last copy goes.
-		std::shared_ptr<void> openLibrary(const std::string& path, const clap_plugin_entry_t*& entry)
-		{
-			const std::filesystem::path binary = binaryOf(path);
-#ifdef _WIN32
-			HMODULE handle = LoadLibraryW(binary.c_str());
-			if (handle == nullptr)
-				throw std::runtime_error(
-					"cannot load the CLAP plugin " + path + ": error " + std::to_string(GetLastError()));
-			std::shared_ptr<void> library(handle, [](void* h) { FreeLibrary(static_cast<HMODULE>(h)); });
-			entry = reinterpret_cast<const clap_plugin_entry_t*>(GetProcAddress(handle, "clap_entry"));
-#else
-			void* handle = dlopen(binary.c_str(), RTLD_NOW | RTLD_LOCAL);
-			if (handle == nullptr)
-			{
-				const char* error = dlerror();
-				throw std::runtime_error(
-					"cannot load the CLAP plugin " + path + ": " + (error != nullptr ? error : "unknown error"));
-			}
-			std::shared_ptr<void> library(handle, [](void* h) { dlclose(h); });
-			entry = static_cast<const clap_plugin_entry_t*>(dlsym(handle, "clap_entry"));
-#endif
-			if (entry == nullptr)
-				throw std::runtime_error("not a CLAP plugin (no clap_entry): " + path);
-			return library;
-		}
-
 		class ClapFactory final : public plugin::Factory
 		{
 		public:
@@ -120,24 +66,12 @@ namespace gnubase::pluginhost
 			std::vector<plugin::Descriptor> m_descriptors;
 		};
 
-		// Whether the name ends with the suffix, ASCII letters in any case.
-		bool endsWith(const std::string_view name, const std::string_view suffix)
-		{
-			return name.size() >= suffix.size() &&
-				std::equal(suffix.rbegin(), suffix.rend(), name.rbegin(),
-					[](char a, char b)
-					{
-						return std::tolower(static_cast<unsigned char>(a)) ==
-							std::tolower(static_cast<unsigned char>(b));
-					});
-		}
-
 		class ClapFormat final : public Format
 		{
 		public:
 			std::string_view name() const override { return "clap"; }
 
-			bool handles(std::string_view path) const override { return endsWith(path, ".clap"); }
+			bool handles(std::string_view path) const override { return hasExtension(path, ".clap"); }
 
 			std::unique_ptr<plugin::Factory> load(const std::string& path) override
 			{
@@ -149,8 +83,11 @@ namespace gnubase::pluginhost
 				std::shared_ptr<const clap::Module> module = modules[path].lock();
 				if (!module)
 				{
-					const clap_plugin_entry_t* entry = nullptr;
-					std::shared_ptr<void> library = openLibrary(path, entry);
+					std::shared_ptr<void> library = loadLibrary(path, "CLAP");
+					const auto* entry =
+						static_cast<const clap_plugin_entry_t*>(librarySymbol(library.get(), "clap_entry"));
+					if (entry == nullptr)
+						throw std::runtime_error("not a CLAP plugin (no clap_entry): " + path);
 					module = std::make_shared<const clap::Module>(std::move(library), *entry, path);
 					modules[path] = module;
 				}
