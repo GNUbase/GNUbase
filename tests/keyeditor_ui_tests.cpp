@@ -4904,8 +4904,9 @@ TEST_CASE(
 	CHECK(f.note(ids[0]).is_null());
 	CHECK(f.selection().empty());
 	CHECK(stepName() == "Remove notes");
+	// The display loses the note and gets it back later than the engine: wait for both before clicking it.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
 	f.app.call("history.undo");
-	// The display gets the note back later than the engine: wait for it before clicking it.
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
 
 	// With two notes selected, a right click on one of them acts on the selection.

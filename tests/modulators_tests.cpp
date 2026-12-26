@@ -748,6 +748,7 @@ TEST_CASE("a macro knob moves a built-in plugin's parameter and the pan", "[inte
 			.at("slot")
 			.at("id")
 			.get<ObjectId>();
+	gnubase::test::waitForPlugin(track.client, slot);
 	// Its Gain, from -96 to 12 dB and 0 dB at first: down to -20 dB.
 	const Json gain = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
 	track.connect(gain, -20.0 / 108.0);
