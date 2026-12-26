@@ -136,6 +136,11 @@ The LV2 adapter (`src/pluginhost/lv2`, #149) runs LV2 plugins on Linux; [lv2-ada
 The FST adapter (`src/pluginhost/fst`, #150) runs VST2-compatible plugins; [fst-adapter.md](fst-adapter.md) has the
 mapping.
 
+## Audio Unit adapter
+
+The Audio Unit adapter (`src/pluginhost/au`, #148) runs version 2 Audio Units on macOS; [au-adapter.md](au-adapter.md)
+has the mapping.
+
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason

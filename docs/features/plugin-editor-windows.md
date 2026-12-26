@@ -25,7 +25,7 @@ made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent a
 `plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
 one. A floating editor is a window of the plug-in's own, without a frame.
 
-The host has frames on **Windows** so far. On macOS and Linux the CLAP adapter reports that embedded editors aren't
+The host has frames on **Windows** and **macOS** so far. On Linux the CLAP adapter reports that embedded editors aren't
 supported, so only plug-ins with floating editors open one.
 
 ## Windows
@@ -61,14 +61,26 @@ frame's content, the plug-in's own part, in the frame's pixels.
   comes from the compositor, once that has what they painted (`DwmFlush`), so it also has what a view presents through a
   flip-model swap chain. A view that only ever draws by itself, not when Windows asks it to
   paint, through OpenGL or an older kind of swap chain, may come out blank.
+- On macOS the view draws into the picture (`cacheDisplayInRect:toBitmapImageRep:`), with one pixel per point, also
+  while the frame is hidden because another application is active. What a view draws with the GPU (Metal, OpenGL) may
+  come out blank.
 - The job waits for the editor's jobs sent before it, so an open and a picture can go out together. It fails while no
   editor is open or the plug-in has it hidden, and for a floating editor, which has no frame.
 
 ## macOS
 
 The host process's main loop runs the main run loop, and with it the main dispatch queue, between the engine's requests,
-50 times a second and without waiting in it, so that plug-ins get their blocks, timers and other sources (#2941).
-Dispatching AppKit's events to windows comes with the frames.
+50 times a second and without waiting in it, so that plug-ins get their blocks, timers and other sources (#2941). Once
+an editor opened, the process is an AppKit application without a Dock icon or a menu bar, and the main loop sends
+AppKit's events to its windows. Each turn has an autorelease pool of its own.
+
+- The frames (`editorframes.mm`) are panels that take the keyboard focus on a click without making the host process the
+  active application, so GNUbase keeps its menu bar.
+- They float in front of GNUbase's windows while GNUbase or one of its plug-in hosts is the active application, and are
+  hidden while another one is, as the palettes of macOS applications are.
+- While the user drags a control or a frame's border, or has a menu or a dialog of the plug-in open, AppKit runs a loop
+  of its own, often for seconds. A timer in it serves the engine's requests.
+- Sizes are in points; macOS scales the views itself.
 
 ## Tests
 
@@ -80,6 +92,9 @@ Dispatching AppKit's events to windows comes with the frames.
   the view painted, and none of a hidden or a floating editor.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
+- `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
+  resize by the engine, its picture and that it goes with the editor. How the frames follow the active application and
+  the user's dragging has no test.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/inserts_ui_tests.cpp` checks the edit button.
 - `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
@@ -89,7 +104,7 @@ Dispatching AppKit's events to windows comes with the frames.
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
+- Frames on X11 and Wayland.
 - Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and
   closing all plug-in windows (reference manual p. 566).

@@ -415,6 +415,13 @@ if(GNUBASE_TEST_PLUGINS)
 			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
 		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
 	endif()
+	# The Audio Unit adapter's tests, with the test plugins that are built as Audio Units, and the frames on macOS.
+	if(APPLE)
+		target_sources(gnubase-tests PRIVATE au_adapter_tests.mm)
+		set_source_files_properties(au_adapter_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc COMPILE_DEFINITIONS
+			"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-au "-framework AppKit")
+	endif()
 else()
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_NO_TEST_PLUGINS)
 endif()
@@ -533,6 +540,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gnubase_target_defaults(gnubase-testcompositor)
 	target_sources(gnubase-tests PRIVATE wayland_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor)
+endif()
+# For jobs that run only some of the tests on a slow machine, such as macos-plugins.yml: the other files' tests are
+# neither built nor known to ctest. After every target_sources above.
+set(GNUBASE_TEST_FILES "" CACHE STRING
+	"Regular expression: build only the *_tests files whose names match it into gnubase-tests (empty: all)")
+if(GNUBASE_TEST_FILES)
+	get_target_property(testSources gnubase-tests SOURCES)
+	foreach(source IN LISTS testSources)
+		get_filename_component(name "${source}" NAME)
+		if(name MATCHES "_tests\\.(cpp|mm)$" AND NOT name MATCHES "${GNUBASE_TEST_FILES}")
+			list(REMOVE_ITEM testSources "${source}")
+		endif()
+	endforeach()
+	set_property(TARGET gnubase-tests PROPERTY SOURCES ${testSources})
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 

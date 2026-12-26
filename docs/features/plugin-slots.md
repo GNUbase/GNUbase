@@ -796,7 +796,7 @@ no line, and the drop does nothing.
 
 - Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
   automation lane moved its parameters since.
-- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, input and key forwarding are
+- Editor windows on Linux, editor headers, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.

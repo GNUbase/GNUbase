@@ -545,7 +545,14 @@ namespace gnubase::platform
 		const int error =
 			posix_spawn(&pid, path.c_str(), &setup.actions, &setup.attributes, argv.data(), environment());
 		if (error != 0)
-			throw std::system_error(error, std::generic_category(), "Cannot start " + path);
+		{
+			const char* hint = "";
+#ifdef __APPLE__
+			if (error == EBADARCH)
+				hint = " (Intel programs need Rosetta: softwareupdate --install-rosetta)";
+#endif
+			throw std::system_error(error, std::generic_category(), "Cannot start " + path + hint);
+		}
 		process.m_id = static_cast<uint32_t>(pid);
 #endif
 		return process;

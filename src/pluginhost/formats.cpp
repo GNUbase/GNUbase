@@ -4,6 +4,9 @@
 #include "pluginhost/clap/clapformat.h"
 #include "pluginhost/fst/fstformat.h"
 #include "pluginhost/vst3/vst3format.h"
+#ifdef __APPLE__
+#include "pluginhost/au/auformat.h"
+#endif
 #ifdef __linux__
 #include "pluginhost/lv2/lv2format.h"
 #endif
@@ -89,6 +92,9 @@ namespace gnubase::pluginhost
 		formats.add(makeFstFormat());
 #ifdef __linux__
 		formats.add(makeLv2Format());
+#endif
+#ifdef __APPLE__
+		formats.add(makeAuFormat());
 #endif
 		return formats;
 	}

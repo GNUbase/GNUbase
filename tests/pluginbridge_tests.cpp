@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Plugins for another processor architecture than GNUbase's (#151, #153): the engine reads a plugin file's
+// Plugins for another processor architecture than GNUbase's (#151, #152, #153): the engine reads a plugin file's
 // architectures from its libraries and runs it in the bridge, the plugin host built for that architecture. The tests
 // of the bridges themselves run for each one that the build has (GNUBASE_BRIDGES), with its build of the test plugins.
 #include "engine/engine.h"
@@ -58,6 +58,13 @@ namespace
 		return result;
 	}
 
+	// The formats of the test plugins that have a native build and one for each bridge.
+#ifdef __APPLE__
+	constexpr std::array g_formats{"clap", "fst", "vst3", "au"};
+#else
+	constexpr std::array g_formats{"clap", "fst", "vst3"};
+#endif
+
 	// The test plugin `name` of a format, built for a bridge, or for GNUbase itself with an empty one.
 	std::string testPlugin(const std::string& format, const std::string& name, const std::string& bridge = {})
 	{
@@ -71,7 +78,11 @@ namespace
 #else
 		const std::string fstExtension = "so";
 #endif
-		const std::string extension = format == "fst" ? fstExtension : format;
+		std::string extension = format;
+		if (format == "fst")
+			extension = fstExtension;
+		else if (format == "au")
+			extension = "component";
 		return (std::filesystem::u8path(folder) / format / ("gnubase-test-" + name + "." + extension)).u8string();
 	}
 
@@ -113,6 +124,54 @@ namespace
 		bytes[18] = machine;
 		return bytes;
 	}
+
+	// The start of a macOS library for a CPU type.
+	std::vector<unsigned char> macLibrary(uint32_t cpu)
+	{
+		std::vector<unsigned char> bytes(64);
+		bytes[0] = 0xCF;
+		bytes[1] = 0xFA;
+		bytes[2] = 0xED;
+		bytes[3] = 0xFE;
+		for (uint32_t i = 0; i < 4; ++i)
+			bytes[4 + i] = static_cast<unsigned char>(cpu >> (8 * i));
+		return bytes;
+	}
+
+	// The start of a universal macOS library, whose table is big-endian.
+	std::vector<unsigned char> universalLibrary(const std::vector<uint32_t>& cpus)
+	{
+		std::vector<unsigned char> bytes{0xCA, 0xFE, 0xBA, 0xBE};
+		const auto append = [&bytes](uint32_t value)
+		{
+			for (int shift = 24; shift >= 0; shift -= 8)
+				bytes.push_back(static_cast<unsigned char>(value >> shift));
+		};
+		append(static_cast<uint32_t>(cpus.size()));
+		for (const uint32_t cpu : cpus)
+			for (const uint32_t field : {cpu, 0U, 4096U, 64U, 12U})
+				append(field);
+		bytes.resize(256);
+		return bytes;
+	}
+
+	constexpr uint32_t g_macX64 = 0x01000007;
+	constexpr uint32_t g_macArm64 = 0x0100000C;
+
+	// The start of a library that this system's first bridge runs, and that bridge.
+#ifdef __APPLE__
+	constexpr const char* g_bridge = "x64";
+	std::vector<unsigned char> bridgedLibrary()
+	{
+		return macLibrary(g_macX64);
+	}
+#else
+	constexpr const char* g_bridge = "x86";
+	std::vector<unsigned char> bridgedLibrary()
+	{
+		return windowsLibrary(0x014C);
+	}
+#endif
 
 	plugins::HostManager::Options shippedHost()
 	{
@@ -204,6 +263,11 @@ TEST_CASE("a plugin file's architectures are read from its libraries", "[unit][b
 	CHECK(file("e.clap", linuxLibrary(62)) == Architectures{"x64"});
 	CHECK(file("f.clap", linuxLibrary(183)) == Architectures{"arm64"});
 	CHECK(file("other machine.clap", linuxLibrary(8)).empty());
+	CHECK(file("g.clap", macLibrary(7)) == Architectures{"x86"});
+	CHECK(file("h.clap", macLibrary(g_macX64)) == Architectures{"x64"});
+	CHECK(file("i.clap", macLibrary(g_macArm64)) == Architectures{"arm64"});
+	CHECK(file("j.clap", universalLibrary({g_macX64, g_macArm64})) == Architectures{"arm64", "x64"});
+	CHECK(file("java.class", universalLibrary(std::vector<uint32_t>(61, g_macX64))).empty());
 	CHECK(file("short.clap", {'M', 'Z'}).empty());
 	std::vector<unsigned char> broken = windowsLibrary(0x8664);
 	broken[63] = 0xFF; // the PE header is said to be far behind the file's end
@@ -220,6 +284,15 @@ TEST_CASE("a plugin file's architectures are read from its libraries", "[unit][b
 	writeFile(bundle / "Contents" / "x86_64-win" / "bundle.vst3", windowsLibrary(0x8664));
 	CHECK(plugins::pluginArchitectures(bundle) == Architectures{"x64", "x86"});
 
+	// A macOS bundle's own library is the one that counts there, not a helper's.
+	const std::filesystem::path component = folder.path() / "bundle.component";
+	writeFile(component / "Contents" / "MacOS" / "bundle", macLibrary(g_macX64));
+	CHECK(plugins::pluginArchitectures(component) == Architectures{"x64"});
+#ifdef __APPLE__
+	writeFile(component / "Contents" / "Helpers" / "tool", macLibrary(g_macArm64));
+	CHECK(plugins::pluginArchitectures(component) == Architectures{"x64"});
+#endif
+
 	const std::filesystem::path lv2 = folder.path() / "bundle.lv2";
 	writeFile(lv2 / "manifest.ttl", {'@', 'p'});
 	writeFile(lv2 / "plugin.so", linuxLibrary(3));
@@ -228,7 +301,7 @@ TEST_CASE("a plugin file's architectures are read from its libraries", "[unit][b
 
 TEST_CASE("GNUbase's own plugin host runs a plugin that has a library for it", "[integration][bridge]")
 {
-	for (const std::string format : {"clap", "fst", "vst3"})
+	for (const std::string format : g_formats)
 	{
 		CAPTURE(format);
 		CHECK(plugins::bridgeFor(std::filesystem::u8path(testPlugin(format, "gain"))).empty());
@@ -244,14 +317,14 @@ TEST_CASE(
 
 	const test::TempDir folder;
 	const std::filesystem::path file = folder.path() / "old.clap";
-	writeFile(file, windowsLibrary(0x014C));
+	writeFile(file, bridgedLibrary());
 	if (plugins::bridgeFor(file).empty())
 		SKIP("no bridges on this system");
 	const plugins::PluginScanner::Result scanned =
 		plugins::PluginScanner(folder.path() / "gnubase-pluginhost").scan(file.u8string(), test::g_waitTimeout);
 	CHECK(!scanned.ok());
 	CHECK(scanned.hostFailed);
-	CHECK(scanned.error.find("gnubase-pluginhost-x86") != std::string::npos);
+	CHECK(scanned.error.find(std::string("gnubase-pluginhost-") + g_bridge) != std::string::npos);
 }
 
 TEST_CASE("a plugin for another architecture processes audio through its bridge as its native build does",
@@ -261,7 +334,7 @@ TEST_CASE("a plugin for another architecture processes audio through its bridge 
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "fst", "vst3"})
+		for (const std::string format : g_formats)
 		{
 			CAPTURE(bridge, format);
 			const std::string bridgedPath = testPlugin(format, "gain", bridge);
@@ -305,7 +378,7 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "fst", "vst3"})
+		for (const std::string format : g_formats)
 		{
 			CAPTURE(bridge, format);
 			const std::string id = scannedId(testPlugin(format, "stateblob", bridge));
@@ -337,7 +410,7 @@ TEST_CASE(
 {
 	const test::TempDir folder;
 	const std::filesystem::path oldFile = folder.path() / "plugins" / "old.clap";
-	writeFile(oldFile, windowsLibrary(0x014C));
+	writeFile(oldFile, bridgedLibrary());
 	if (plugins::bridgeFor(oldFile).empty())
 		SKIP("no bridges on this system");
 	const std::string native = (folder.path() / "new.clap").u8string();

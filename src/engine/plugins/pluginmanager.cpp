@@ -390,14 +390,15 @@ namespace gnubase::engine::plugins
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					const bool wanted = std::find(extensions.begin(), extensions.end(), extension) != extensions.end();
-					if (!wanted && extension != ".clap" && extension != ".vst3" && extension != ".lv2")
+					// LV2 plugins and Audio Units are always bundles.
+					const bool bundleOnly = extension == ".lv2" || extension == ".component";
+					if (!wanted && extension != ".clap" && extension != ".vst3" && !bundleOnly)
 						continue;
 					std::error_code typeError;
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					// An LV2 plugin is always a bundle.
-					if (wanted && (bundle || (extension != ".lv2" && it->is_regular_file(typeError))))
+					if (wanted && (bundle || (!bundleOnly && it->is_regular_file(typeError))))
 						files.insert(path.u8string());
 				}
 			}
@@ -416,6 +417,8 @@ namespace gnubase::engine::plugins
 			std::vector<std::string> extensions{".clap", ".vst3"};
 			if (os == files::Os::Linux)
 				extensions.emplace_back(".lv2");
+			else if (os == files::Os::MacOs)
+				extensions.emplace_back(".component"); // Audio Units
 			std::set<std::string> files;
 			collectPluginFiles(folders.folders, extensions, files);
 			collectPluginFiles(folders.fst, {fst}, files);
@@ -495,10 +498,13 @@ namespace gnubase::engine::plugins
 			{
 				folders.emplace_back("/Library/Audio/Plug-Ins/CLAP");
 				folders.emplace_back("/Library/Audio/Plug-Ins/VST3");
+				folders.emplace_back("/Library/Audio/Plug-Ins/Components");
+				folders.emplace_back("/System/Library/Components"); // the system's own Audio Units
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
 					folders.push_back(*home / "Library/Audio/Plug-Ins/CLAP");
 					folders.push_back(*home / "Library/Audio/Plug-Ins/VST3");
+					folders.push_back(*home / "Library/Audio/Plug-Ins/Components");
 				}
 			}
 			else
@@ -1259,13 +1265,13 @@ namespace gnubase::engine::plugins
 			{"plugins.scan", 3,
 				"Scans plugin files for their plugins (reference manual pp. 999, 1002): each file in a plugin host "
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
-				"paths, scans the standard CLAP, VST3 and, on Linux, LV2 folders of the OS, the folders in the "
-				"CLAP_PATH and LV2_PATH environment variables and those in the plugins.folders user setting, "
-				"recursively for .clap and .vst3 files and bundles and .lv2 bundles, and the standard folders of "
-				"VST2-compatible (FST) plugins, those in the VST_PATH environment variable and those in the "
-				"plugins.fstFolders user setting for .dll (Windows) or .so (Linux) files or .vst bundles (macOS), of "
-				"which a library that is no plugin is reported without plugins; a scan of them also runs when GNUbase "
-				"starts, unless third-party plugins are deactivated, "
+				"paths, scans the standard CLAP, VST3 and, on Linux, LV2 and, on macOS, Audio Unit folders of the OS, "
+				"the folders in the CLAP_PATH and LV2_PATH environment variables and those in the plugins.folders user "
+				"setting, recursively for .clap and .vst3 files and bundles, .lv2 bundles on Linux and .component "
+				"bundles on macOS, and the standard folders of VST2-compatible (FST) plugins, those in the VST_PATH "
+				"environment variable and those in the plugins.fstFolders user setting for .dll (Windows) or .so (Linux) "
+				"files or .vst bundles (macOS), of which a library that is no plugin is reported without plugins; a scan "
+				"of them also runs when GNUbase starts, unless third-party plugins are deactivated, "
 				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
 				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "

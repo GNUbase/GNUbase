@@ -477,6 +477,9 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/CLAP")));
 	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/VST3")));
 	CHECK(has(macos, std::filesystem::path("/Users/ann/Library/Audio/Plug-Ins/CLAP")));
+	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/Components")));
+	CHECK(has(macos, std::filesystem::path("/System/Library/Components")));
+	CHECK(has(macos, std::filesystem::path("/Users/ann/Library/Audio/Plug-Ins/Components")));
 	CHECK(has(macos, std::filesystem::path("/opt/clap")));
 	CHECK(has(macos, std::filesystem::path("/opt/mine")));
 

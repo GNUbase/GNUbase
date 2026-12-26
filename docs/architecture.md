@@ -66,7 +66,7 @@ flowchart TD
 | scripting | `src/scripting` | Lua runtime and the bindings generated from the command registry | engine API |
 | mcp | `src/mcp` | MCP protocol and transports, tools generated from the command registry | engine API, UI automation interface |
 | ui | `src/ui` | SDL3 windows, RmlUi documents drawn through SDL_GPU ([render-backend.md](render-backend.md)), docking, widgets, UI automation | engine API, scripting, SDL3, RmlUi |
-| pluginhost | `src/pluginhost` | Host process, scanner, format adapters (VST3, CLAP, FST, LV2 on Linux; AU to come) | plugin, ipc, platform, plugin SDKs |
+| pluginhost | `src/pluginhost` | Host process, scanner, format adapters (VST3, CLAP, FST, LV2 on Linux, Audio Units on macOS) | plugin, ipc, platform, plugin SDKs |
 | app | `src/app` | `main` and the wiring between modules | all of the above |
 
 - The engine never depends on UI code, SDL or RmlUi. CMake checks this when configuring (`gnubase_require_no_ui`).

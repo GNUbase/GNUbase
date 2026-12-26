@@ -400,7 +400,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 | API | CLAP | VST3 | AU (v2 / v3) | LV2 | FST |
 |---|---|---|---|---|---|
-| `Factory` | `clap_plugin_factory` | `IPluginFactory` (2, 3) | `AudioComponentFindNext` | lilv's world and plugin list | `VSTPluginMain`; shell plugins via `effShellGetNextPlugin` |
+| `Factory` | `clap_plugin_factory` | `IPluginFactory` (2, 3) | the bundle's `Info.plist` and `AudioComponentRegister` / `AudioComponentFindNext` | lilv's world and plugin list | `VSTPluginMain`; shell plugins via `effShellGetNextPlugin` |
 | `init` | `init` | `IComponent::initialize`, controller created and connected (`IConnectionPoint`) | `AudioComponentInstanceNew` / `instantiate` | `instantiate` at 48 kHz | `effOpen` |
 | `activate` | `activate` | `setupProcessing` (`kSample32`, max block, process mode), `setBusArrangements`, `activateBus`, `setActive(true)` | stream formats, `MaximumFramesPerSlice`, `AudioUnitInitialize` / `allocateRenderResources` | `options` (block lengths), `connect_port`, `activate`; another sample rate or longer blocks instantiate again and restore the state | `effSetSampleRate`, `effSetBlockSize`, `effMainsChanged(1)` |
 | `startProcessing` / `stopProcessing` | same | `setProcessing(true/false)` | none | none | `effStartProcess` / `effStopProcess` |
@@ -440,10 +440,10 @@ The tables name each format's own functions and flags. Where a format has no equ
 | id | `clap_id` | `ParamID` | `AudioUnitParameterID` / 64-bit `AUParameterAddress` (open question) | FNV-1a hash of the control port's `lv2:symbol` | index |
 | range, steps | plain `min`, `max`; stepped: `max - min` steps | normalized 0 to 1 for every parameter; `stepCount` | plain `minValue`, `maxValue`; indexed: `maxValue - minValue` steps | plain `lv2:minimum`, `lv2:maximum`; `lv2:integer`: `maximum - minimum` steps | normalized 0 to 1 |
 | module | `module` | unit path (`IUnitInfo`) | clumps / parameter groups | port groups | none |
-| unit | none | `ParameterInfo::units` | none | `units:unit` | `effGetParamLabel` |
+| unit | none | `ParameterInfo::units` | the parameter's unit | `units:unit` | `effGetParamLabel` |
 | flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*` | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
 | value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only) |
-| host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitScheduleParameters` / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
+| host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitSetParameter` (split at changes) / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
 | modulation | `CLAP_EVENT_PARAM_MOD` | none: values | none: values | none: values | none: values |
 | plugin changes, gestures | output events, `CLAP_EVENT_PARAM_GESTURE_*` | `IComponentHandler` `beginEdit`, `performEdit`, `endEdit` | parameter listener with begin and end gesture events / parameter observers | UI port writes, `ui:touch` | `audioMasterBeginEdit`, `audioMasterAutomate`, `audioMasterEndEdit` |
 | `rescanParams` | `params.rescan` | `restartComponent(kParamValuesChanged, kParamTitlesChanged)` | parameter list property change | none | `audioMasterUpdateDisplay` |

@@ -39,6 +39,10 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
 	set(defaultBridges x86)
 elseif(WIN32 AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
 	set(defaultBridges x64 x86)
+elseif(APPLE AND NOT GNUBASE_SANITIZERS AND
+		("arm64" IN_LIST CMAKE_OSX_ARCHITECTURES OR
+			(NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
+	set(defaultBridges x64)
 endif()
 set(GNUBASE_BRIDGES "${defaultBridges}" CACHE STRING "Plugin hosts to add for other architectures: x86, x64")
 # Set in the build of such a host, which cmake/bridges.cmake starts: its architecture. That build has nothing else.
