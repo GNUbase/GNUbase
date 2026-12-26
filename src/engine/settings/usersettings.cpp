@@ -2206,6 +2206,11 @@ namespace gnubase::engine::settings
 					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
 					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
+				{"ui.talkHold",
+					"How long the Talk button of the Control Room window must be held down for momentary talkback, in "
+					"seconds; a shorter click latches the talkback on or off (reference manual p. 528, "
+					"docs/features/control-room.md).",
+					Json{{"type", "number"}, {"minimum", 0}}, 1.0},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",

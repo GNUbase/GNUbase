@@ -22,11 +22,23 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `monitor` it plays on, one at a time.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
-  ([solo-mute-listen.md](solo-mute-listen.md)).
+  ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
+  `afl` (the default) after its fader and pan, `pfl` before them, on its pre-fader tap, as a pre-fader send does
+  (p. 528). A change of it builds the graph again.
+- **The metronome click** (pp. 524, 526-528). The control room channel, the phones and each cue channel have `click`,
+  with `clickLevel` in dB and `clickPan` from -1 to 1: while it is on, they add the metronome's click (the click node of
+  the graph, mono) to what they play, panned on a stereo output with the project's pan law and centered on wider
+  ones, its gain gliding over a block, so switching it doesn't click. It sounds whenever the metronome does.
+- **Meters** (pp. 524, 526-527). While the control room is enabled, `meter.get` has a `controlRoom` member: `channel`
+  is the signal meter of the control room channel (what it plays, in the main mix's format), and `sources` lists each
+  of its sources by name (`mix`, `cue1` to `cue8`, `external1` to `external6`) with its signal indicator, the peak of
+  the last 100 ms in dBFS, null for silence. `meter.reset` with `"controlRoom"` starts them over, and while the device
+  runs the engine announces changed readings as `controlRoom.meters`, at most every 100 ms.
 - **Talkback** (`talk`, pp. 522, 528). While it is on, the talkback channel plays on the cue channels that have
   `talkback`, at their `talkbackLevel`, and the control room channel and the phones are turned down by `talkDim`, with
   `dimCues` the cue channels too. `autoDisableTalkback` silences it during recording, or during playback and recording.
-  It is off whenever GNUbase starts.
+  It is off whenever GNUbase starts. In the Control Room window the Talk button latches it on a click and is momentary
+  when held for the user setting `ui.talkHold` seconds or longer (p. 528).
 - **Enabled**, with at least one monitor, the control room takes the monitoring over: the main mix keeps playing on its
   own ports as it is, without the listen dim, and its meter shows the mix itself. A port that a monitor or the phones
   use plays only them, also when a bus has it, so a main mix on outputs 1 and 2 makes room for a monitor there. Without
@@ -83,10 +95,13 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `window.controlRoom` opens and closes: Studio > Control Room, and Open Control Room on the page below. It has a
   section for the control room channel, the phones, the talkback and each of the project's cue mixes, with their
   switches, source, levels and, for the control room channel, the monitor, the reference level (Ref sets it) and the
-  listen level and dim; below them each channel's input gain and phase, which the reference has on an Inserts tab. While
+  listen level and dim; the control room channel's section also has the metronome click's switch, level and pan, the
+  AFL/PFL listen mode and its signal meter, and every source select has its signal indicator, lit from
+  `controlRoom.meters`; below them each channel's input gain and phase, which the reference has on an Inserts tab. While
   the control room is disabled it offers to enable it. A level's drag is heard at once and saved when it ends.
   Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to their
-  defaults. A source without its cue mix or external input stays and is listed as missing.
+  defaults. A source without its cue mix or external input stays and is listed as missing. The Talk button latches the
+  talkback on a click and is momentary when held (p. 528).
 - **Control Room page** (p. 40). The Control Room tab of Audio Connections (`#connections-cues`,
   `resources/ui/audio-connections.rml`) has Enable Control Room, Open Control Room and Add Channel (External Input,
   Talkback, Phones, Monitor), and lists the control room's channels (`.connection-room[room=<type><number>]`) with their
@@ -110,17 +125,18 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 ## Not yet
 
 Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
-presets that save them (pp. 528–530), the metronome click of the control room channel, the phones and the cue channels,
-momentary talkback with click and hold, AFL/PFL, the signal meter and the sources' signal indicators (pp. 524–528), the
-Control Room in the right zones of the mixer and the project window (p. 520), its level in the transport panel, the
-phones as the preview channel and Exclusive Device Ports for Monitor Channels (pp. 1624–1625), recording an external
-input or the talkback as a track's input (p. 522), and the cue mix context menu, which copies the mix's levels and pans
-to the cue sends of the selected channels (pp. 530–532); the Functions menu's Control Room Cue Channels (p. 462); the
-channel's Cue Sends Bypass (p. 512); and cue send automation.
+presets that save them (pp. 528–530), the Control Room in the right zones of the mixer and the project window (p. 520),
+its level in the transport panel, the phones as the preview channel and Exclusive Device Ports for Monitor Channels
+(pp. 1624–1625), recording an external input or the talkback as a track's input (p. 522), and the cue mix context
+menu, which copies the mix's levels and pans to the cue sends of the selected channels (pp. 530–532); the Functions
+menu's Control Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue send automation.
 
 ## Checks
 
-- `tests/controlroom_tests.cpp`, sample by sample against the device's input: the control room channel's level, dim and
+- `tests/controlroom_tests.cpp`, sample by sample against the device's input: the metronome click on the control room
+  channel, the phones and the cue channels, at its level and panned, gliding in; the listen bus after the fader and pan
+  (AFL) or before them (PFL), in the control room channel and in the phones; the signal meter and the sources'
+  indicators in `meter.get` and their reset; the control room channel's level, dim and
   switch on the monitor while the main mix plays on as it is, gliding over a block; a second, mono monitor with input
   gain and inverted phase instead of the first; monitors taking the main mix's ports; everything as before once
   disabled; the control room, the phones and a cue channel playing the mix, a cue mix or an external input, and one that
@@ -130,7 +146,8 @@ channel's Cue Sends Bypass (p. 512); and cue send automation.
   change of the setting itself.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
-  channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients.
+  channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
+  mode, signal meter and source indicators, and the Talk button latching on a click and going momentary when held.
   `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and

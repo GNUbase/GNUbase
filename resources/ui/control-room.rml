@@ -3,7 +3,10 @@
      the Control Room page of Audio Connections open it with the UI command window.controlRoom. It shows a section for
      the control room channel and one for each of its other channels and the project's cue mixes. A control names the
      channel it changes with type and number (none: the control room channel) and its value with field. It sends the
-     controlRoom commands, a drag's steps without saving them, and follows controlRoom.changed. -->
+     controlRoom commands, a drag's steps without saving them, and follows controlRoom.changed. The control room
+     channel's section also has the metronome click's switch, level and pan, the AFL/PFL listen mode and its signal
+     meter; every source select has its signal indicator, lit from controlRoom.meters. The Talk button latches on a
+     click and is momentary when held (ui.talkHold). -->
 <rml>
 <head>
 	<title>Control Room</title>
@@ -54,6 +57,22 @@
 			margin-right: 4dp;
 		}
 
+		.room-indicator
+		{
+			display: inline-block;
+			width: 8dp;
+			height: 8dp;
+			margin-left: 4dp;
+			flex-shrink: 0;
+		}
+
+		.room-meter
+		{
+			width: 12dp;
+			height: 60dp;
+			margin-top: 4dp;
+		}
+
 		#control-room-off, body.disabled #control-room-sections
 		{
 			display: none;
@@ -66,11 +85,15 @@
 	</style>
 	<script>
 		ControlRoom = {}
-		local events = {"controlRoom.changed", "cue.added", "cue.changed", "cue.removed", "project.reset",
-			"settings.changed"}
+		local events = {"controlRoom.changed", "controlRoom.meters", "cue.added", "cue.changed", "cue.removed",
+			"project.reset", "settings.changed"}
 		-- The markup shown, and whether the controls are being set, whose changes then aren't the user's.
 		local shown = nil
 		local filling = false
+		-- The last controlRoom.meters event's readings, for the signal meter and the source indicators.
+		local readings = nil
+		-- The Talk button's press: what the talkback was when it went down, and when.
+		local talkPress = nil
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -91,13 +114,26 @@
 				text(tip or label) .. '" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
 		end
 
+		-- The Talk button: a click latches the talkback on or off, holding it down makes it momentary (p. 528), so it
+		-- sends the talkback on its own presses, not with the others' onchange.
+		local function talkButton()
+			return '<button type="toggle" class="toggle text"' .. target("room", 0, "talk") .. ' title="' ..
+				text("talkTip") .. '" onmousedown="ControlRoom.talkDown(document, event)"' ..
+				' onmouseup="ControlRoom.talkUp(document, event)">' .. text("talk") .. "</button>"
+		end
+
 		-- default is what Ctrl-click sets: 0 dB without it. The levels in atReference go to the reference level instead
 		-- (refresh sets it, as a new default here would replace the controls during its drag).
-		local function level(type, number, field, label, min, max, default)
+		local function level(type, number, field, label, min, max, default, step, decimals, unit)
 			return '<div class="room-row"><span>' .. text(label) .. "</span><valuefield" .. target(type, number, field) ..
-				' min="' .. min .. '" max="' .. max .. '" default="' .. (default or 0) .. '" step="0.5" decimals="1" unit="' ..
-				text("decibels") .. '" title="' ..
+				' min="' .. min .. '" max="' .. max .. '" default="' .. (default or 0) .. '" step="' .. (step or 0.5) ..
+				'" decimals="' .. (decimals or 1) .. '" unit="' .. (unit or text("decibels")) .. '" title="' ..
 				text(label) .. '" onchange="ControlRoom.change(document, event)" ongestureend="ControlRoom.save(document)"/></div>'
+		end
+
+		-- A pan, from -1 to 1, without a unit.
+		local function pan(type, number, field, label)
+			return level(type, number, field, label, -1, 1, 0, 0.05, 2, "")
 		end
 
 		local function option(value, label, user)
@@ -112,8 +148,11 @@
 				local id = "controlRoom.missing." .. (kind == "" and field or kind)
 				options = options .. option(value, escape(gnubase.ui.translate{id = id, arguments = {number = slot}}))
 			end
+			-- Next to a source, its signal indicator, which lights while the source sends signal (pp. 524, 526).
+			local indicator = field == "source" and '<span class="event-indicator room-indicator" room-indicator=""/>' or ""
 			return '<div class="room-row"><span>' .. text(label) .. "</span><select" .. target(type, number, field) ..
-				' title="' .. text(label) .. '" onchange="ControlRoom.change(document, event)">' .. options .. "</select></div>"
+				' title="' .. text(label) .. '" onchange="ControlRoom.change(document, event)">' .. options ..
+				"</select>" .. indicator .. "</div>"
 		end
 
 		local function section(id, title, user, body)
@@ -129,12 +168,15 @@
 			for i, external in ipairs(room.externals) do
 				sources[#sources + 1] = option("external" .. i, escape(external.name), true)
 			end
-			local monitors, disable = {}, {}
+			local monitors, disable, listenMode = {}, {}, {}
 			for i, monitor in ipairs(room.monitors) do
 				monitors[i] = option(i, escape(monitor.name), true)
 			end
 			for i, when in ipairs({"off", "recording", "playback"}) do
 				disable[i] = option(when, text("autoDisable." .. when))
+			end
+			for i, mode in ipairs({"afl", "pfl"}) do
+				listenMode[i] = option(mode, text("listenMode." .. mode))
 			end
 			local rows = {section("room", text("channel"), false, '<div class="room-row">' ..
 				toggle("room", 0, "on", "on") .. toggle("room", 0, "listen", "listen", "listenTip") ..
@@ -146,26 +188,37 @@
 				level("room", 0, "dimLevel", "dimLevel", -144, 0, -30) ..
 				level("room", 0, "referenceLevel", "referenceLevel", -144, 6) ..
 				level("setting", 0, "audio.listenLevel", "listenLevel", -144, 12) ..
-				level("setting", 0, "audio.listenDim", "listenDim", -144, 0, -144))}
+				level("setting", 0, "audio.listenDim", "listenDim", -144, 0, -144) ..
+				choice("room", 0, "listenMode", "listenMode", listenMode, room.listenMode) ..
+				'<div class="room-row">' .. toggle("room", 0, "click", "click", "clickTip") .. "</div>" ..
+				level("room", 0, "clickLevel", "clickLevel", -144, 6) ..
+				pan("room", 0, "clickPan", "clickPan") ..
+				'<meter class="room-meter" min="-60" max="6" value="-60" peak="-60" rms="-60" room-meter=""/>')}
 			if #room.phones > 0 then
 				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
 					toggle("phones", 1, "on", "on") .. toggle("phones", 1, "listen", "listen", "listenTip") .. "</div>" ..
 					choice("phones", 1, "source", "source", sources, room.phones[1].source) ..
-					level("phones", 1, "level", "level", -144, 6))
+					level("phones", 1, "level", "level", -144, 6) ..
+					'<div class="room-row">' .. toggle("phones", 1, "click", "click", "clickTip") .. "</div>" ..
+					level("phones", 1, "clickLevel", "clickLevel", -144, 6) ..
+					pan("phones", 1, "clickPan", "clickPan"))
 			end
 			if #room.talkbacks > 0 then
 				rows[#rows + 1] = section("talkback", escape(room.talkbacks[1].name), true, '<div class="room-row">' ..
-					toggle("room", 0, "talk", "talk", "talkTip") .. toggle("room", 0, "dimCues", "dimCues") .. "</div>" ..
+					talkButton() .. toggle("room", 0, "dimCues", "dimCues") .. "</div>" ..
 					level("room", 0, "talkDim", "talkDim", -144, 0, -20) ..
 					choice("room", 0, "autoDisableTalkback", "autoDisable", disable, room.autoDisableTalkback))
 			end
 			for _, cue in ipairs(cues) do
 				rows[#rows + 1] = section("cue" .. cue.slot, escape(cue.name), true, '<div class="room-row">' ..
 					toggle("cue", cue.slot, "on", "on") ..
-					toggle("cue", cue.slot, "talkback", "talkback", "talkbackTip") .. "</div>" ..
+					toggle("cue", cue.slot, "talkback", "talkback", "talkbackTip") ..
+					toggle("cue", cue.slot, "click", "click", "clickTip") .. "</div>" ..
 					choice("cue", cue.slot, "source", "source", sources, room.cues[tostring(cue.slot)].source) ..
 					level("cue", cue.slot, "level", "level", -144, 6) ..
-					level("cue", cue.slot, "talkbackLevel", "talkbackLevel", -144, 6))
+					level("cue", cue.slot, "talkbackLevel", "talkbackLevel", -144, 6) ..
+					level("cue", cue.slot, "clickLevel", "clickLevel", -144, 6) ..
+					pan("cue", cue.slot, "clickPan", "clickPan"))
 			end
 			for _, input in ipairs({{"monitor", room.monitors}, {"phones", room.phones}, {"external", room.externals},
 				{"talkback", room.talkbacks}}) do
@@ -181,6 +234,7 @@
 		-- The levels that Ctrl-click sets to the reference level (pp. 526-527).
 		local atReference = {room = true, phones = true}
 		local lists = {monitor = "monitors", phones = "phones", external = "externals", talkback = "talkbacks"}
+		local updateMeters -- defined below, before refresh runs
 
 		function ControlRoom.refresh(document)
 			local room = gnubase.controlRoom.get()
@@ -216,6 +270,34 @@
 				end
 			end
 			filling = false
+			updateMeters(document)
+		end
+
+		-- The signal meter of the control room channel and the sources' indicators, from a controlRoom.meters event.
+		function updateMeters(document)
+			if not readings or not readings.channel then
+				return
+			end
+			local meter = document:QuerySelector("[room-meter]")
+			if meter then
+				local function at(name, index)
+					local value = readings.channel[name][index]
+					return value == nil and -60 or value -- nil is silence, the meter's floor
+				end
+				meter:SetAttribute("value", tostring(at("peak", 1)))
+				meter:SetAttribute("peak", tostring(at("peakMax", 1)))
+				meter:SetAttribute("rms", tostring(at("rms", 1)))
+			end
+			local peaks = {}
+			for _, source in ipairs(readings.sources or {}) do
+				peaks[source.source] = source.peak
+			end
+			for _, select in ipairs(document:QuerySelectorAll("select[room-field=source]")) do
+				local indicator = select.parent_node:QuerySelector("[room-indicator]")
+				if indicator then
+					indicator:SetClass("lit", peaks[select:GetAttribute("value")] ~= nil and peaks[select:GetAttribute("value")] ~= false)
+				end
+			end
 		end
 
 		local function send(document, command, parameters)
@@ -233,6 +315,9 @@
 			end
 			local type, field = control:GetAttribute("room-type"), control:GetAttribute("room-field")
 			local value = event.parameters.value
+			if field == "talk" then
+				return -- the Talk button sends the talkback on its own presses, click and hold
+			end
 			if control.tag_name == "button" then
 				value = control:HasAttribute("checked")
 			elseif control.tag_name == "valuefield" then
@@ -268,9 +353,47 @@
 			send(document, gnubase.controlRoom.set, {level = gnubase.controlRoom.get().referenceLevel})
 		end
 
-		function ControlRoom.follow()
+		-- The Talk button's press: the talkback goes on at once, and a hold (ui.talkHold seconds or longer) makes it
+		-- momentary, so it goes back to what it was when the button is let go; a shorter click latches it on or off
+		-- (reference manual p. 528).
+		function ControlRoom.talkDown(document, event)
+			if event.parameters.button ~= 0 then
+				return
+			end
+			local room = gnubase.controlRoom.get()
+			talkPress = {wasTalking = room.talk == true, at = os.time()}
+			if not talkPress.wasTalking then
+				send(document, gnubase.controlRoom.set, {talk = true})
+			end
+		end
+
+		function ControlRoom.talkUp(document, event)
+			if event.parameters.button ~= 0 or not talkPress then
+				return
+			end
+			local held = os.time() - talkPress.at
+			local hold = gnubase.settings.get{key = "ui.talkHold"}.value
+			local wasTalking = talkPress.wasTalking
+			talkPress = nil
+			if held >= hold then
+				send(document, gnubase.controlRoom.set, {talk = wasTalking}) -- held: momentary, back to what it was
+			else
+				send(document, gnubase.controlRoom.set, {talk = not wasTalking}) -- a click: latch it on or off
+			end
+		end
+
+		function ControlRoom.meters(document, event)
+			readings = event.data
+			updateMeters(document)
+		end
+
+		function ControlRoom.follow(event)
 			if ControlRoom.document ~= nil then
-				ControlRoom.refresh(ControlRoom.document)
+				if event ~= nil and event.name == "controlRoom.meters" then
+					ControlRoom.meters(ControlRoom.document, event)
+				else
+					ControlRoom.refresh(ControlRoom.document)
+				end
 			end
 		end
 

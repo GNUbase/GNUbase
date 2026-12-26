@@ -179,11 +179,13 @@ namespace gnubase::engine::graph
 	// node its channel's sequencer runs in and sends events to that instrument's first node. Then a meter node per VCA
 	// fader with channels, in the main mix's format (stereo without one), which receives their outputs. While channels
 	// listen, a listen node per listening channel receives its output after the fader, and a listen bus in the main
-	// mix's format comes last and receives the listen nodes. fading: channels that stopped listening and still glide
+	// mix's format comes last and receives the listen nodes. With listenPreFader (the control room's listenMode pfl),
+	// a listen node instead follows its channel's node by an event connection, in the channel's format, and reads the
+	// channel's pre-fader tap. fading: channels that stopped listening and still glide
 	// out, which keep their listen node. fadingSends: sends that went or moved to another destination and still glide
 	// out (AudioEngine), each with a node after its channel's other send nodes.
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
-		const std::vector<FadingSend>& fadingSends = {});
+		const std::vector<FadingSend>& fadingSends = {}, bool listenPreFader = false);
 
 	// The order in which nodes are processed: every node after the nodes it receives audio or events from, and
 	// otherwise by index, so the order depends only on the graph and not on the order of its connections. Throws

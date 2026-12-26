@@ -45,7 +45,8 @@ namespace gnubase::engine
 		// What an output that listens to a source has: the control room channel, the phones and each cue channel.
 		Json playDefaults(const std::string& source)
 		{
-			return {{"on", true}, {"source", source}, {"level", 0.0}};
+			return {{"on", true}, {"source", source}, {"level", 0.0}, {"click", false}, {"clickLevel", 0.0},
+				{"clickPan", 0.0}};
 		}
 
 		Json cueDefaults(const std::string& slot)
@@ -59,7 +60,7 @@ namespace gnubase::engine
 		{
 			Json state = playDefaults("mix");
 			state.update({{"enabled", false}, {"dim", false}, {"dimLevel", -30.0}, {"referenceLevel", 0.0},
-				{"listen", true}, {"monitor", 1}, {"talkDim", -20.0}, {"dimCues", false},
+				{"listen", true}, {"listenMode", "afl"}, {"monitor", 1}, {"talkDim", -20.0}, {"dimCues", false},
 				{"autoDisableTalkback", "off"}, {"cues", Json::object()}});
 			for (const ChannelType& type : g_types)
 				state[type.list] = Json::array();
@@ -132,7 +133,9 @@ namespace gnubase::engine
 
 		Json playSchema()
 		{
-			return {{"on", boolean()}, {"source", sourceSchema()}, {"level", range(-144, 6)}};
+			Json properties = {{"on", boolean()}, {"source", sourceSchema()}, {"level", range(-144, 6)},
+				{"click", boolean()}, {"clickLevel", range(-144, 6)}, {"clickPan", range(-1, 1)}};
+			return properties;
 		}
 
 		// The members controlRoom.set changes.
@@ -141,6 +144,7 @@ namespace gnubase::engine
 			Json properties = playSchema();
 			properties.update({{"enabled", boolean()}, {"dim", boolean()}, {"dimLevel", range(-144, 0)},
 				{"referenceLevel", range(-144, 6)}, {"listen", boolean()},
+				{"listenMode", {{"type", "string"}, {"enum", {"afl", "pfl"}}}},
 				{"monitor",
 					{{"type", "integer"}, {"minimum", 1},
 						{"maximum", static_cast<int>(ControlRoomRouting::g_monitors)}}},
@@ -228,7 +232,9 @@ namespace gnubase::engine
 	{
 		m_state = std::move(next);
 		m_talking = m_talking && !m_state.at("talkbacks").empty();
-		Json routed = {{"enabled", m_state.at("enabled")}};
+		m_enabled.store(m_state.at("enabled").get<bool>(), std::memory_order_relaxed);
+		m_preFader.store(m_state.at("listenMode") == "pfl", std::memory_order_relaxed);
+		Json routed = {{"enabled", m_state.at("enabled")}, {"listenMode", m_state.at("listenMode")}};
 		for (const ChannelType& type : g_types)
 			for (const Json& channel : m_state.at(type.list))
 				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
@@ -243,6 +249,8 @@ namespace gnubase::engine
 			result.source = sourceIndex(from.at("source").get<std::string>());
 			result.gain = from.at("on").get<bool>() ? gainOf(from.at("level")) : 0.0f;
 			result.listen = from.value("listen", false);
+			result.click = from.value("click", false) ? gainOf(from.at("clickLevel")) : 0.0f;
+			result.clickPan = static_cast<float>(from.value("clickPan", 0.0));
 			return result;
 		};
 		Levels levels;
@@ -303,13 +311,54 @@ namespace gnubase::engine
 		return users;
 	}
 
+	Json ControlRoom::meters() const
+	{
+		if (!enabled())
+			return Json();
+		const auto decibels = [](float level)
+		{
+			const std::optional<double> db = analysis::decibels(level);
+			return db ? Json(*db) : Json(nullptr);
+		};
+		const auto levels = [&decibels](const LevelReading& reading)
+		{
+			const auto channel = [&](const std::array<float, g_maxMeterChannels>& values)
+			{
+				Json result = Json::array();
+				for (int c = 0; c < reading.channels; ++c)
+					result.push_back(decibels(values[static_cast<size_t>(c)]));
+				return result;
+			};
+			return Json{{"peak", channel(reading.peak)}, {"rms", channel(reading.rms)},
+				{"peakMax", channel(reading.peakMax)}, {"rmsMax", channel(reading.rmsMax)}};
+		};
+		Json sources = Json::array();
+		for (size_t s = 0; s < ControlRoomRouting::g_sources; ++s)
+		{
+			std::string name = s == 0 ? "mix" : (s <= g_maxCueMixes ? "cue" : "external");
+			if (s > 0)
+				name += std::to_string(s <= g_maxCueMixes ? s : s - g_maxCueMixes);
+			sources.push_back(
+				{{"source", std::move(name)}, {"peak", decibels(m_sourcePeak[s].load(std::memory_order_relaxed))}});
+		}
+		return {{"channel", levels(m_roomMeter.read())}, {"sources", std::move(sources)}};
+	}
+
+	void ControlRoom::resetMeters()
+	{
+		m_roomMeter.reset();
+		m_sourceResets.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	std::unique_ptr<const ControlRoomRouting> ControlRoom::routing(const RenderSnapshot& snapshot, double centerGain,
-		const std::vector<std::string>& inputs, const std::vector<std::string>& outputs, uint32_t blockSize)
+		PanLaw panLaw, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
+		uint32_t blockSize)
 	{
 		if (!m_state.at("enabled").get<bool>())
 			return nullptr;
 		auto routing = std::make_unique<ControlRoomRouting>();
 		routing->number = m_number;
+		routing->panLaw = panLaw;
 		// Device channels by port name, -1 for none; a channel without ports is silent.
 		const auto ports = [](const Json& channel, const std::vector<std::string>& names)
 		{
@@ -349,6 +398,7 @@ namespace gnubase::engine
 				result.sources.at(source) = conversionGains(formats.at(source), format, centerGain);
 			result.listen = conversionGains(formats[0], format, centerGain);
 			result.talkback = conversionGains(ChannelFormat::Mono, format, centerGain);
+			result.click = conversionGains(ChannelFormat::Mono, format, centerGain);
 			return result;
 		};
 		routing->taken.assign(outputs.size(), false);
@@ -440,6 +490,79 @@ namespace gnubase::engine
 			playing.talkback, talking * play.talkback);
 	}
 
+	void ControlRoom::click(const audio::DeviceBlock& device, const ControlRoomRouting& routing,
+		const ControlRoomRouting::Output& output, float* const* to, int channels, const Block& block, const Play& play,
+		Playing& playing) noexcept
+	{
+		// The click glides over the block like any other gain, so switching it or its level doesn't click.
+		const float from = playing.click;
+		const float next = play.click;
+		playing.click = next;
+		if ((from == 0.0f && next == 0.0f) || block.clickNode < 0)
+			return;
+		const float* audio = block.graph.audio(block.clickNode)[0];
+		const auto [left, right] = panGains(routing.panLaw, play.clickPan);
+		for (size_t c = 0; c < output.ports.size(); ++c)
+		{
+			const int port = output.ports[c];
+			if (port < 0 || port >= channels)
+				continue;
+			// On a stereo output the pan places the mono click; wider ones carry it centered, mono as it is.
+			const float gain = output.ports.size() == 2
+				? (c == 0 ? static_cast<float>(left) : static_cast<float>(right))
+				: output.click[c];
+			if (gain == 0.0f)
+				continue;
+			add(to[port], audio, device.frames, from * gain, next * gain);
+		}
+	}
+
+	void ControlRoom::measure(
+		const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept
+	{
+		m_roomMeter.process(
+			routing.roomAudio.data(), static_cast<int>(routing.roomAudio.size()), device.frames, block.sampleRate);
+		if (uint32_t resets = m_sourceResets.load(std::memory_order_relaxed); resets != 0)
+		{
+			if (m_sourceResets.compare_exchange_strong(resets, 0, std::memory_order_relaxed))
+			{
+				m_sourceWindow.fill(0.0f);
+				for (auto& peak : m_sourcePeak)
+					peak.store(0.0f, std::memory_order_relaxed);
+			}
+		}
+		for (size_t s = 0; s < ControlRoomRouting::g_sources; ++s)
+		{
+			const ControlRoomRouting::Source& source = routing.sources[s];
+			float peak = 0.0f;
+			if (source.node >= 0)
+			{
+				const float* const* audio = block.graph.audio(source.node);
+				const int channels = block.graph.outputChannels(source.node);
+				for (int c = 0; c < channels; ++c)
+					for (uint32_t i = 0; i < device.frames; ++i)
+						peak = std::max(peak, std::abs(audio[c][i]));
+			}
+			else
+				for (const int port : source.ports)
+					if (port >= 0)
+						for (uint32_t i = 0; i < device.frames; ++i)
+							peak = std::max(peak, std::abs(device.inputs[static_cast<size_t>(port)][i]));
+			m_sourceWindow[s] = std::max(m_sourceWindow[s], peak);
+		}
+		m_sourceFrames += device.frames;
+		if (const uint64_t window = static_cast<uint64_t>(std::max(1.0, block.sampleRate * 0.1));
+			m_sourceFrames >= window)
+		{
+			m_sourceFrames = 0;
+			for (size_t s = 0; s < m_sourceWindow.size(); ++s)
+			{
+				m_sourcePeak[s].store(m_sourceWindow[s], std::memory_order_relaxed);
+				m_sourceWindow[s] = 0.0f;
+			}
+		}
+	}
+
 	void ControlRoom::process(
 		const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept
 	{
@@ -456,10 +579,16 @@ namespace gnubase::engine
 			std::fill_n(channel, device.frames, 0.0f);
 		mix(device, routing, block, routing.channel, routing.roomAudio.data(),
 			static_cast<int>(routing.roomAudio.size()), levels.channel, dim, 0.0f, m_channel);
+		click(device, routing, routing.channel, routing.roomAudio.data(), static_cast<int>(routing.roomAudio.size()),
+			block, levels.channel, m_channel);
 		mix(device, routing, block, routing.phones, device.outputs, outputs, levels.phones, dim, 0.0f, m_phones);
+		click(device, routing, routing.phones, device.outputs, outputs, block, levels.phones, m_phones);
 		for (size_t cue = 0; cue < g_maxCueMixes; ++cue)
+		{
 			mix(device, routing, block, routing.cues[cue], device.outputs, outputs, levels.cues[cue],
 				levels.dimCues ? dim : 1.0f, talking, m_cues[cue]);
+			click(device, routing, routing.cues[cue], device.outputs, outputs, block, levels.cues[cue], m_cues[cue]);
+		}
 		// The monitor selected plays the control room channel; another one glides out as it glides in (p. 521).
 		for (size_t m = 0; m < routing.monitors.size() && m < m_monitors.size(); ++m)
 		{
@@ -476,6 +605,7 @@ namespace gnubase::engine
 						add(device.outputs[monitor.ports[c]], routing.roomAudio[i], device.frames, from * gain,
 							to * gain);
 		}
+		measure(device, routing, block);
 	}
 
 	Json ControlRoom::change(Engine& engine, CommandContext& context, const Json& next)
@@ -516,13 +646,15 @@ namespace gnubase::engine
 				"project: enabled, whether it takes over the monitoring; and the control room channel's on, source "
 				"(the main mix, mix, a cue mix, cue1 to cue8, or an external input, external1 to external6), level in "
 				"dB, dim, which turns it down by dimLevel, listen (whether it plays the listening channels and turns "
-				"the mix down for them, by audio.listenLevel and audio.listenDim) and the monitor channel it plays on, "
-				"by number. referenceLevel is the level that its Reference Level button sets. talk switches the "
-				"talkback on, for this session only: the talkback channel plays on the cue channels that have it, and "
-				"the control room channel and the phones are turned down by talkDim, with dimCues the cue channels "
-				"too. autoDisableTalkback silences it during recording, or during playback and recording (playback). "
-				"With save false the change is not written to the user settings yet, for the steps of a drag, whose "
-				"last one saves. Returns the control room and announces it as controlRoom.changed.",
+				"the mix down for them, by audio.listenLevel and audio.listenDim), listenMode (afl: the listening "
+				"channels are heard after their fader and pan, pfl: before them) and the monitor channel it plays on, "
+				"by number. referenceLevel is the level that its Reference Level button sets. click, with clickLevel "
+				"in dB and clickPan from -1 to 1, plays the metronome's click on the control room channel. talk "
+				"switches the talkback on, for this session only: the talkback channel plays on the cue channels that "
+				"have it, and the control room channel and the phones are turned down by talkDim, with dimCues the "
+				"cue channels too. autoDisableTalkback silences it during recording, or during playback and recording "
+				"(playback). With save false the change is not written to the user settings yet, for the steps of a "
+				"drag, whose last one saves. Returns the control room and announces it as controlRoom.changed.",
 				schema(std::move(room), Json::array()), result, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -574,11 +706,13 @@ namespace gnubase::engine
 			{"controlRoom.setChannel", 1,
 				"Changes a channel of the control room, by its type and its number in it (1 if left out): name, "
 				"format, ports (see controlRoom.addChannel), gain, its input gain in dB, and phase, which inverts it "
-				"(reference manual pp. 529-530). The phones also have on, source, level (as in controlRoom.set) and "
-				"listen, whether they play the listening channels. type cue changes how the cue mix in the slot "
-				"number is heard: on, source (its cue mix by default), level, talkback, whether the talkback plays "
-				"there, and talkbackLevel. A format with another number of channels clears the ports. save is as in "
-				"controlRoom.set.",
+				"(reference manual pp. 529-530). The phones also have on, source, level (as in controlRoom.set), "
+				"listen, whether they play the listening channels, and click with clickLevel and clickPan, which play "
+				"the metronome's click on them. type cue changes how the cue mix in the slot number is heard: on, "
+				"source (its cue mix by default), level, talkback, whether the talkback plays there, and "
+				"talkbackLevel, "
+				"as well as click with clickLevel and clickPan. A format with another number of channels clears the "
+				"ports. save is as in controlRoom.set.",
 				schema(std::move(changes), {"type"}), result, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -633,6 +767,27 @@ namespace gnubase::engine
 						moved(cue);
 				}
 				return change(engine, context, next);
+			});
+		engine.registerCommand(
+			{"controlRoom.meters", 1,
+				"The control room's meters (reference manual pp. 524, 526-527, meter.get's controlRoom): the signal "
+				"meter of the control room channel and each source's signal indicator, null while the control room "
+				"is disabled; announces them as the event controlRoom.meters, for the Control Room window's meter "
+				"and indicators. The engine runs it itself, at most ten times a second, while the control room is "
+				"enabled and an audio device processes blocks; its runs stay out of engine.commandLog.",
+				CommandInfo{}.parameters,
+				Json::parse(R"({"type": ["object", "null"], "required": ["channel", "sources"], "properties": {
+					"channel": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax"]},
+					"sources": {"type": "array", "items": {"type": "object", "required": ["source", "peak"],
+						"properties": {"source": {"type": "string"}, "peak": {"type": ["number", "null"]}}}}}})"),
+				false},
+			[this](CommandContext& context)
+			{
+				context.leaveOutOfLog();
+				const Json readings = meters();
+				if (!readings.is_null())
+					context.emit("controlRoom.meters", readings);
+				return readings;
 			});
 	}
 

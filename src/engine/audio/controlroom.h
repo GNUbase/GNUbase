@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/meters.h"
+#include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/graph/graph.h"
 #include "platform/audio/device.h"
 #include "platform/rt/triplebuffer.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -53,6 +56,7 @@ namespace gnubase::engine
 			std::array<std::vector<float>, g_sources> sources;
 			std::vector<float> listen;
 			std::vector<float> talkback;
+			std::vector<float> click; // the mono metronome click, centered, converted to the output's format
 		};
 
 		struct Monitor
@@ -61,8 +65,9 @@ namespace gnubase::engine
 			std::vector<float> gains; // from the main mix's format to the monitor's
 		};
 
-		uint64_t number = 0;     // which channels, formats and ports it was built from (ControlRoom::m_number)
-		bool monitoring = false; // a monitor channel takes the monitoring over from the main mix's ports
+		uint64_t number = 0;            // which channels, formats and ports it was built from (ControlRoom::m_number)
+		bool monitoring = false;        // a monitor channel takes the monitoring over from the main mix's ports
+		PanLaw panLaw = PanLaw::Minus3; // the click's pan on a stereo output
 		std::array<Source, g_sources> sources;
 		std::vector<int> talkback; // its input port
 		Output channel;            // the control room channel; its ports are room's channels
@@ -92,10 +97,23 @@ namespace gnubase::engine
 		// Command thread: the routing for a graph of the snapshot and a device with these ports, or null while the
 		// control room is disabled.
 		std::unique_ptr<const ControlRoomRouting> routing(const RenderSnapshot& snapshot, double centerGain,
-			const std::vector<std::string>& inputs, const std::vector<std::string>& outputs, uint32_t blockSize);
+			PanLaw panLaw, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
+			uint32_t blockSize);
 
 		// Command thread: the names of its enabled channels that use the device port.
 		Json users(const std::string& port, bool input) const;
+
+		// Any thread: whether it is enabled, and whether its listen bus taps the listening channels before their
+		// fader and pan (PFL) instead of after them (AFL).
+		bool enabled() const { return m_enabled.load(std::memory_order_relaxed); }
+		bool listenPreFader() const { return m_preFader.load(std::memory_order_relaxed); }
+
+		// Any thread: its meters, null while the control room is disabled: the signal meter of the control room
+		// channel (channel) and each source's signal indicator (sources, by its name: mix, cue1 to cue8, external1
+		// to external6; peak in dBFS, null for silence).
+		Json meters() const;
+		// Any thread: starts the meters over (meter.reset "controlRoom").
+		void resetMeters();
 
 		// What a block hands the control room besides the device's audio.
 		struct Block
@@ -106,6 +124,8 @@ namespace gnubase::engine
 			float listenDim = 1.0f; // what the main mix is turned down to while channels listen, else 1
 			bool playing = false;
 			bool recording = false;
+			int clickNode = -1;      // the metronome's node: the click it plays, mono
+			double sampleRate = 0.0; // the device's
 		};
 
 		// Audio thread, after the graph played: adds what the control room's channels play to the device's outputs.
@@ -126,6 +146,8 @@ namespace gnubase::engine
 			float gain = 0.0f;
 			bool listen = false;
 			float talkback = 0.0f;
+			float click = 0.0f;    // the metronome click's gain, 0 while its switch is off
+			float clickPan = 0.0f; // -1 to 1
 		};
 
 		// The values that change without a new graph, which the audio thread glides to over a block.
@@ -149,11 +171,18 @@ namespace gnubase::engine
 			std::array<float, ControlRoomRouting::g_sources> sources{};
 			float listen = 0.0f;
 			float talkback = 0.0f;
+			float click = 0.0f;
 		};
 
 		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
 			float talking, Playing& playing) noexcept;
+		// Adds the metronome's click to an output, panned on a stereo one, gliding its gain over the block.
+		void click(const audio::DeviceBlock& device, const ControlRoomRouting& routing,
+			const ControlRoomRouting::Output& output, float* const* to, int channels, const Block& block,
+			const Play& play, Playing& playing) noexcept;
+		// Audio thread: measures the room bus and every source for the meters.
+		void measure(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept;
 		// Makes next the state in a command: keeps it in the user setting unless the command's save is false, applies
 		// and announces it. Returns the state.
 		Json change(Engine& engine, CommandContext& context, const Json& next);
@@ -166,11 +195,18 @@ namespace gnubase::engine
 		const settings::Store& m_settings;
 		Json m_state;           // audio.controlRoom with every member, ahead of the setting during a drag
 		Json m_saved;           // the setting as it was seen last
-		Json m_routed;          // the channels, formats and ports a routing is built from
+		Json m_routed;          // the channels, formats, ports and listen mode a routing is built from
 		uint64_t m_number = 0;  // counts the changes of m_routed
 		uint64_t m_synced = 0;  // m_number at the last sync()
 		bool m_talking = false; // for this session only
 		rt::TripleBuffer<Levels> m_levels;
+		std::atomic<bool> m_enabled{false};  // any thread: meters()
+		std::atomic<bool> m_preFader{false}; // any thread: the graph build reads it
+		LevelMeter m_roomMeter;              // audio thread: the control room channel's signal meter
+		std::array<std::atomic<float>, ControlRoomRouting::g_sources> m_sourcePeak{}; // published every 100 ms
+		std::array<float, ControlRoomRouting::g_sources> m_sourceWindow{};            // audio thread
+		uint64_t m_sourceFrames = 0;                                                  // audio thread
+		std::atomic<uint32_t> m_sourceResets{0};                                      // meter.reset "controlRoom"
 
 		Levels m_current; // audio thread, as all below: the newest levels whose routing plays
 		Playing m_channel;

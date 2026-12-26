@@ -56,14 +56,19 @@ namespace gnubase::engine
 
 		Json meterSchema()
 		{
-			return Json::parse(R"({"type": "object", "required": ["channels", "main", "loudness"], "properties": {
+			return Json::parse(
+				R"({"type": "object", "required": ["channels", "main", "loudness", "controlRoom"], "properties": {
 				"channels": {"type": "array", "items": {"type": "object",
 					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity", "gainReduction"],
 					"properties": {"gainReduction": {"type": "object", "required": ["gate", "compressor", "limiter"]}}}},
 				"main": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax", "truePeak",
 					"truePeakMax", "truePeakHold"]},
 				"loudness": {"type": "object", "required": ["momentary", "shortTerm", "momentaryMax",
-					"shortTermMax", "integrated", "range", "seconds"]}}})");
+					"shortTermMax", "integrated", "range", "seconds"]},
+				"controlRoom": {"type": ["object", "null"], "required": ["channel", "sources"], "properties": {
+					"channel": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax"]},
+					"sources": {"type": "array", "items": {"type": "object", "required": ["source", "peak"],
+						"properties": {"source": {"type": "string"}, "peak": {"type": ["number", "null"]}}}}}}}})");
 		}
 	}
 
@@ -185,7 +190,12 @@ namespace gnubase::engine
 				"measures nothing, and with meter.holdOnStop off the measurement starts over when playback stops. "
 				"While a mixdown with updateDisplay or realTime renders, the channels it plays, and the main mix if it "
 				"plays it, have the mixdown's levels and gain reduction; peakMax, rmsMax and truePeakHold keep its "
-				"maxima afterwards.",
+				"maxima afterwards. "
+				"controlRoom: the control room's own meters while it is enabled (null otherwise): channel is the "
+				"signal meter of the control room channel, the same for its output in the main mix's format, and "
+				"sources lists each of its sources by name (mix, cue1 to cue8, external1 to external6) with its "
+				"signal indicator, peak in dBFS over the last 100 ms, null for silence. meter.reset with "
+				"\"controlRoom\" starts them over.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"channels": {"type": "array", "items": {"type": "integer"}}}})"),
 				meterSchema(), true},
@@ -269,7 +279,8 @@ namespace gnubase::engine
 							{"momentaryMax", loudness(measured.momentaryMax)},
 							{"shortTermMax", loudness(measured.shortTermMax)},
 							{"integrated", loudness(measured.integrated)}, {"range", loudness(measured.range)},
-							{"seconds", measured.seconds}}}};
+							{"seconds", measured.seconds}}},
+					{"controlRoom", m_controlRoom.meters()}};
 			});
 		engine.registerCommand(
 			{"meter.reset", 1,
@@ -279,10 +290,11 @@ namespace gnubase::engine
 				"the loudness meter's values, truePeakMax included (its Reset Loudness), \"mainRmsMax\" only the main "
 				"mix's rmsMax (a Ctrl-click on RMS Max.), \"mainTruePeakHold\" only its truePeakHold (on Peak Max.), "
 				"\"channels\" only every channel's and bus's peakMax and rmsMax (a click on a channel's peak level); "
-				"left out, everything, every channel's maxima included. Announces meter.reset with the meters given.",
+				"\"controlRoom\" only the control room's signal meter's maxima and its sources' indicators. left out, "
+				"everything, every channel's maxima included. Announces meter.reset with the meters given.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
 					"properties": {"meters": {"type": "string",
-						"enum": ["main", "loudness", "mainRmsMax", "mainTruePeakHold", "channels"]}}})"),
+						"enum": ["main", "loudness", "mainRmsMax", "mainTruePeakHold", "channels", "controlRoom"]}}})"),
 				Json::parse(R"({"type": "object"})"), false},
 			[this](CommandContext& context)
 			{
@@ -297,6 +309,8 @@ namespace gnubase::engine
 					if (all || meters == "channels")
 						for (const auto& [id, state] : engine->m_channelStates)
 							state->meter.reset();
+					if (all || meters == "controlRoom")
+						m_controlRoom.resetMeters();
 					if (all || meters == "main")
 						engine->m_mainMeter.reset();
 					if (meters == "mainRmsMax")
