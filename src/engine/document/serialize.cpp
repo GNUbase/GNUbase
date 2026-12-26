@@ -2773,6 +2773,19 @@ namespace gnubase::engine
 			value = json.at(key).get<bool>();
 		}
 
+		// One flag of a speaker's state (p. 829): the flag goes on or off as the key says, the others stay.
+		void read(const Json& json, const char* key, uint8_t& flags, uint8_t flag, const std::string& name)
+		{
+			if (!json.contains(key))
+				return;
+			if (!json.at(key).is_boolean())
+				throw std::invalid_argument(name + "." + key + " must be true or false");
+			if (json.at(key).get<bool>())
+				flags |= flag;
+			else
+				flags &= static_cast<uint8_t>(~flag);
+		}
+
 		void read(
 			const Json& json, const char* key, double& value, double minimum, double maximum, const std::string& name)
 		{
@@ -2934,8 +2947,21 @@ namespace gnubase::engine
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
 		if (!bus)
+		{
 			for (const auto& [key, member] : g_surroundFields)
 				json["surround"][key] = sections.surround.*member;
+			Json speakers = Json::object();
+			for (size_t i = 0; i < g_speakerCount; ++i)
+			{
+				const uint8_t flags = sections.speakers.flags[i];
+				if (flags == 0)
+					continue;
+				const Speaker speaker = static_cast<Speaker>(i);
+				speakers[speakerName(speaker)] = {{"solo", (flags & SpeakerStates::Solo) != 0},
+					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
+			}
+			json["speakerStates"] = std::move(speakers);
+		}
 		return json;
 	}
 
@@ -3153,6 +3179,19 @@ namespace gnubase::engine
 					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
 				read(surround, g_surroundFields[i].key, sections.surround.*g_surroundFields[i].member, info->minimum,
 					info->maximum, "surround");
+		const Json speakers = section(json, "speakerStates", "speakerStates");
+		for (const auto& [name, state] : speakers.items())
+		{
+			const std::optional<Speaker> speaker = speakerFromName(name);
+			if (!speaker.has_value())
+				throw std::invalid_argument("speakerStates has no speaker named \"" + name + "\"");
+			if (!state.is_object())
+				throw std::invalid_argument("speakerStates." + name + " must be an object");
+			uint8_t& flags = sections.speakers.at(*speaker);
+			read(state, "solo", flags, SpeakerStates::Solo, "speakerStates." + name);
+			read(state, "mute", flags, SpeakerStates::Mute, "speakerStates." + name);
+			read(state, "disabled", flags, SpeakerStates::Disabled, "speakerStates." + name);
+		}
 		return sections;
 	}
 

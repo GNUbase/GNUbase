@@ -307,6 +307,7 @@ namespace gnubase::engine
 		bool bypass = false;
 		PanLaw law = PanLaw::Minus3;
 		ChannelFormat output = ChannelFormat::None; // the panner's output if it is wider (RenderChannel::panned)
+		SpeakerStates speakers = {}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
 
 	class PreFaderTap;

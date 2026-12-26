@@ -34,6 +34,33 @@ namespace gnubase::engine
 
 	bool operator==(const SurroundPan& a, const SurroundPan& b);
 
+	// A destination speaker's state in the panner's window (reference manual p. 829): soloed, muted or disabled, as
+	// flags, one per Speaker. Not automatable. A disabled speaker gets no audio; its share is distributed to the other
+	// speakers at constant power. While any speaker is soloed, only the soloed ones play.
+	struct SpeakerStates
+	{
+		enum Flag : uint8_t
+		{
+			Solo = 1,
+			Mute = 2,
+			Disabled = 4,
+		};
+
+		std::array<uint8_t, g_speakerCount> flags{};
+
+		uint8_t& at(Speaker speaker) noexcept { return flags[static_cast<size_t>(speaker)]; }
+		uint8_t at(Speaker speaker) const noexcept { return flags[static_cast<size_t>(speaker)]; }
+		bool anySolo(const std::vector<Speaker>& layout) const noexcept
+		{
+			for (const Speaker speaker : layout)
+				if ((at(speaker) & Solo) != 0)
+					return true;
+			return false;
+		}
+	};
+
+	bool operator==(const SpeakerStates& a, const SpeakerStates& b);
+
 	// The gains of up to two source channels in up to g_maxFormatSpeakers destination channels.
 	using SurroundGains = std::array<std::array<float, g_maxFormatSpeakers>, 2>;
 
@@ -52,9 +79,10 @@ namespace gnubase::engine
 
 	// The gains of a mono (channels 1) or stereo (2) channel at pan with the settings, in the destination's channels.
 	// The power of a source over all speakers but LFE is 1 (constant power panning, p. 814) and in Ambisonics that of
-	// the omnidirectional component. Real-time safe.
+	// the omnidirectional component. The speakers' states (p. 829) mute, solo and disable destination channels, and a
+	// disabled channel's share goes to the others at constant power. Real-time safe.
 	void surroundGains(ChannelFormat destination, int channels, double pan, const SurroundPan& settings,
-		SurroundGains& gains) noexcept;
+		SurroundGains& gains, const SpeakerStates& speakerStates = {}) noexcept;
 
 	// Encodes and decodes Ambisonics (AmbiX: ACN order, SN3D) for conversionGains; one of the formats is Ambisonics.
 	// Speakers are encoded where they are in the room, LFE without a direction. Decoding samples the sphere's

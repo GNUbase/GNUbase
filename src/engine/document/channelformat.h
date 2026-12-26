@@ -89,8 +89,13 @@ namespace gnubase::engine
 	std::optional<ChannelFormat> formatFromName(const std::string& name);
 	std::vector<std::string> formatNames(); // every format with audio, for schemas
 
+	// How many Speaker values there are; a channel's speaker states (#188) index by them.
+	inline constexpr size_t g_speakerCount = 32;
+
 	const std::vector<Speaker>& speakers(ChannelFormat format);
 	const char* speakerName(Speaker speaker); // "L", "LFE", "Ls" and so on
+	// The speaker a command's speaker name names, or none for an unknown name.
+	std::optional<Speaker> speakerFromName(const std::string& name);
 	int channelCount(ChannelFormat format);
 	// 1 to 3 for the Ambisonics formats, 0 for the others.
 	int ambisonicsOrder(ChannelFormat format);

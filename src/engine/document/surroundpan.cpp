@@ -190,6 +190,61 @@ namespace gnubase::engine
 		return tie(a) == tie(b);
 	}
 
+	bool operator==(const SpeakerStates& a, const SpeakerStates& b)
+	{
+		return a.flags == b.flags;
+	}
+
+	namespace
+	{
+		// The speakers' states (p. 829) on one source's gains: a muted speaker, and every speaker but the soloed ones
+		// while any is soloed, go silent; a disabled speaker's share is distributed to the speakers that still play, at
+		// constant power, in proportion to what they already get, or evenly where none of them gets anything. LFE
+		// takes no part in the power, as the panning itself doesn't.
+		void applySpeakerStates(const std::vector<Speaker>& layout, const SpeakerStates& states, Gains& out) noexcept
+		{
+			const bool anySolo = states.anySolo(layout);
+			const auto audible = [&](size_t c) noexcept
+			{
+				const uint8_t flags = states.at(layout[c]);
+				return (flags & SpeakerStates::Mute) == 0 && (flags & SpeakerStates::Disabled) == 0 &&
+					(!anySolo || (flags & SpeakerStates::Solo) != 0);
+			};
+			double disabledPower = 0.0;
+			for (size_t c = 0; c < layout.size(); ++c)
+				if (layout[c] != Speaker::Lfe && (states.at(layout[c]) & SpeakerStates::Disabled) != 0)
+					disabledPower += static_cast<double>(out[c]) * out[c];
+			double alivePower = 0.0;
+			size_t aliveCount = 0;
+			for (size_t c = 0; c < layout.size(); ++c)
+			{
+				if (!audible(c))
+					out[c] = 0.0f;
+				else if (layout[c] != Speaker::Lfe)
+				{
+					alivePower += static_cast<double>(out[c]) * out[c];
+					++aliveCount;
+				}
+			}
+			if (disabledPower <= 0.0 || aliveCount == 0)
+				return;
+			if (alivePower > 0.0)
+			{
+				const double scale = std::sqrt((alivePower + disabledPower) / alivePower);
+				for (size_t c = 0; c < layout.size(); ++c)
+					if (audible(c) && layout[c] != Speaker::Lfe)
+						out[c] = static_cast<float>(out[c] * scale);
+			}
+			else
+			{
+				const double each = std::sqrt(disabledPower / static_cast<double>(aliveCount));
+				for (size_t c = 0; c < layout.size(); ++c)
+					if (audible(c) && layout[c] != Speaker::Lfe)
+						out[c] = static_cast<float>(each);
+			}
+		}
+	}
+
 	RoomPosition speakerPosition(Speaker speaker)
 	{
 		switch (speaker)
@@ -236,8 +291,8 @@ namespace gnubase::engine
 		return {pan + (side * std::cos(angle)), settings.front - (side * std::sin(angle)), settings.height};
 	}
 
-	void surroundGains(
-		ChannelFormat destination, int channels, double pan, const SurroundPan& settings, SurroundGains& gains) noexcept
+	void surroundGains(ChannelFormat destination, int channels, double pan, const SurroundPan& settings,
+		SurroundGains& gains, const SpeakerStates& speakerStates) noexcept
 	{
 		const std::vector<Speaker>& layout = speakers(destination);
 		const bool ambisonics = ambisonicsOrder(destination) > 0;
@@ -259,10 +314,12 @@ namespace gnubase::engine
 					if (layout[c] == Speaker::Lfe)
 						found[c] = settings.lfe / 100.0 / std::sqrt(static_cast<double>(channels));
 			}
+			applySpeakerStates(layout, speakerStates, found);
 			for (size_t c = 0; c < out.size(); ++c)
 				out[c] = static_cast<float>(found[c]);
 		}
 	}
+
 
 	std::vector<float> ambisonicsGains(ChannelFormat from, ChannelFormat to)
 	{

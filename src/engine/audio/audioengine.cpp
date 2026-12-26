@@ -2814,7 +2814,8 @@ namespace gnubase::engine
 				state->automation.setAutomation(std::move(automation), m_blocks);
 			}
 			const Panning panning{
-				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned};
+				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned,
+				channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
