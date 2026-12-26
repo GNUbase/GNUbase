@@ -26,14 +26,22 @@
 			gap: 4dp;
 		}
 
-		#adm-format, #adm-count
+		#adm-format
 		{
-			width: 48dp;
+			width: auto;
+			flex-shrink: 0;
 		}
 
 		#adm-count
 		{
+			width: 48dp;
 			text-align: right;
+		}
+
+		.adm-message
+		{
+			flex-shrink: 0;
+			padding: 0 8dp;
 		}
 
 		.adm-row
@@ -106,62 +114,140 @@
 			return gnubase.ui.translate{id = id}
 		end
 
-		local function options(values, names, selected)
+		local function options(values, names, selected, user)
 			local rml = {}
 			for _, value in ipairs(values) do
+				local marked = user and value ~= "0" and value ~= "" and ' data-i18n-user=""' or ""
 				rml[#rml + 1] = '<option value="' .. escape(value) .. '"' .. (value == selected and " selected" or "") ..
-					">" .. escape(names[value]) .. "</option>"
+					marked .. ">" .. escape(names[value]) .. "</option>"
 			end
 			return table.concat(rml)
 		end
 
-		-- Calls an adm command; a refused one leaves the list as it is, which the next refresh shows.
+		local function message(text)
+			local document = editor.document
+			if document == nil then return end
+			local element = document:GetElementById("adm-message")
+			if element == nil then return end
+			if text == nil or text == "" then
+				element.inner_rml = ""
+			else
+				element.inner_rml = '<span data-i18n-user="">' .. escape(text) .. "</span>"
+			end
+		end
+
+		-- Calls an adm command; a refused one shows the engine's message and the structure as it still is.
 		local function apply(name, parameters)
-			local ok = pcall(function() gnubase.adm[name](parameters) end)
+			local ok, result = pcall(function() gnubase.adm[name](parameters) end)
+			message(ok and "" or result)
 			if not ok then editor.refresh() end
+			return ok
+		end
+
+		local function keyOf(parts)
+			local key = {}
+			for _, part in ipairs(parts) do
+				local text = tostring(part)
+				key[#key + 1] = #text .. ":" .. text
+			end
+			return table.concat(key, "|")
 		end
 
 		-- Fills a drop-down list in a row without making a new one, so that a changed or focused list stays.
-		local function fillSelect(row, class, values, names, selected)
+		local function fillSelect(row, class, values, names, selected, user)
 			local element = row:QuerySelector("." .. class)
 			if element == nil then return end
 			local select = Element.As.ElementFormControlSelect(element)
 			editor.filling = true
 			select:RemoveAll()
 			for index, value in ipairs(values) do
-				select:Add(escape(names[value]), value)
+				local added = select:Add(escape(names[value]), value)
+				if user and value ~= "0" and value ~= "" then
+					select.options[added + 1].element:SetAttribute("data-i18n-user", "")
+				end
 				if value == selected then select.selection = index end
 			end
 			editor.filling = false
+		end
+
+		-- Moves a drop-down list to selected without making its options again.
+		local function selectValue(row, class, values, selected)
+			local element = row:QuerySelector("." .. class)
+			if element == nil then return end
+			local select = Element.As.ElementFormControlSelect(element)
+			local index = 1
+			for position, value in ipairs(values) do
+				if value == selected then
+					index = position
+					break
+				end
+			end
+			editor.filling = true
+			if select.selection ~= index then select.selection = index end
+			editor.filling = false
+		end
+
+		local function readTracks()
+			local tracks = {}
+			for index, track in ipairs(gnubase.project.get().tracks) do tracks[index] = track end
+			editor.tracks = tracks
+		end
+
+		local function objectById(id)
+			for _, object in ipairs((editor.structure or {}).objects or {}) do
+				if object.id == id then return object end
+			end
+			return nil
 		end
 
 		function editor.refresh()
 			local document = editor.document
 			if document == nil then return end
 			local structure = gnubase.adm.get()
-			local project = gnubase.project.get()
 			editor.structure = structure
-			local trackValues, trackNames = {"0"}, {["0"] = translate("adm.none")}
-			for _, track in ipairs(project.tracks) do
+			if editor.tracks == nil then readTracks() end
+			local trackNames = {["0"] = translate("adm.none")}
+			local candidates = {}
+			for _, track in ipairs(editor.tracks) do
 				local kind = track.type
 				if (kind == "audio" or kind == "instrument" or kind == "rackInstrument" or kind == "group") and
 					track.channel ~= nil and track.channel ~= 0 then
 					local id = tostring(track.id)
-					trackValues[#trackValues + 1] = id
+					candidates[#candidates + 1] = id
 					trackNames[id] = track.name
 				end
+			end
+			local usedBy = {}
+			for _, object in ipairs(structure.objects) do
+				if object.track ~= 0 then usedBy[tostring(object.track)] = object.id end
+			end
+			local trackValuesFor, trackKeyFor = {}, {}
+			for _, object in ipairs(structure.objects) do
+				local values = {"0"}
+				for _, value in ipairs(candidates) do
+					if usedBy[value] == nil or usedBy[value] == object.id then values[#values + 1] = value end
+				end
+				trackValuesFor[object.id] = values
+				local parts = {}
+				for _, value in ipairs(values) do
+					parts[#parts + 1] = value
+					parts[#parts + 1] = trackNames[value]
+				end
+				trackKeyFor[object.id] = keyOf(parts)
 			end
 			local groupValues, groupNames = {""}, {[""] = translate("adm.none")}
 			for _, group in ipairs(structure.groups) do
 				groupValues[#groupValues + 1] = group
 				groupNames[group] = group
 			end
+			local groupKey = keyOf(groupValues)
 			local present = {}
 			for _, object in ipairs(structure.objects) do present[object.id] = true end
 			editor.selected = editor.selected or {}
 			for id in pairs(editor.selected) do
 				if not present[id] then editor.selected[id] = nil end
 			end
+			editor.trackKeys = editor.trackKeys or {}
 			-- The rows are made again only when the items change, not while one field has the focus.
 			local key = ""
 			for _, object in ipairs(structure.objects) do
@@ -169,27 +255,35 @@
 			end
 			if key ~= editor.listKey then
 				editor.listKey = key
+				editor.trackKeys = {}
 				local rows = {}
 				for _, object in ipairs(structure.objects) do
 					local selected = editor.selected[object.id] and " selected" or ""
 					local track = object.track ~= 0 and tostring(object.track) or "0"
 					local group = object.group or ""
+					editor.trackKeys[object.id] = trackKeyFor[object.id]
 					rows[#rows + 1] = '<div class="list-item adm-row' .. (object.bed and " adm-bed" or "") ..
 						selected .. '" id="adm-obj-' .. object.id .. '">' ..
 						'<span class="adm-kind">' .. escape(translate(object.bed and "adm.bed" or "adm.object")) ..
 						'</span>' ..
 						'<input class="adm-name" type="text" value="' .. escape(object.name) ..
-						'" onchange="AdmAuthoring.setName(' .. object.id .. ', event.parameters.value)"/>' ..
-						'<select class="adm-track" onchange="AdmAuthoring.setTrack(' .. object.id ..
-						", element:GetAttribute('value'))\">" .. options(trackValues, trackNames, track) .. '</select>' ..
-						'<select class="adm-group" onchange="AdmAuthoring.setGroup(' .. object.id ..
-						", element:GetAttribute('value'))\">" .. options(groupValues, groupNames, group) .. '</select>' ..
+						'" onchange="AdmAuthoring.setName(' .. object.id .. ', event)" onblur="AdmAuthoring.setName(' ..
+						object.id .. ', event)"/>' ..
+						'<select class="adm-track" onchange="AdmAuthoring.setTrack(' .. object.id .. ', event)">' ..
+						options(trackValuesFor[object.id], trackNames, track, true) .. '</select>' ..
+						'<select class="adm-group" onchange="AdmAuthoring.setGroup(' .. object.id .. ', event)">' ..
+						options(groupValues, groupNames, group, true) .. '</select>' ..
 						'<input class="adm-object-id" type="text" value="' .. escape(tostring(object.objectId)) ..
-						'" onchange="AdmAuthoring.setObjectId(' .. object.id .. ', event.parameters.value)"/>' ..
+						'" onchange="AdmAuthoring.setObjectId(' .. object.id ..
+						', event)" onblur="AdmAuthoring.setObjectId(' .. object.id .. ', event)"/>' ..
 						'</div>'
 				end
 				document:GetElementById("adm-rows").inner_rml = table.concat(rows)
+				editor.groupKey = groupKey
 			end
+			local refillGroups = editor.groupKey ~= groupKey
+			if refillGroups then editor.groupKey = groupKey end
+			local focus = document.context and document.context.focus_element
 			local hasBed = false
 			for _, object in ipairs(structure.objects) do
 				if object.bed then hasBed = true end
@@ -197,14 +291,24 @@
 				if row ~= nil then
 					row:SetClass("selected", editor.selected[object.id] == true)
 					local name = row:QuerySelector(".adm-name")
-					if name ~= nil and name:GetAttribute("value") ~= object.name then
+					if name ~= nil and name ~= focus and name:GetAttribute("value") ~= object.name then
 						name:SetAttribute("value", object.name)
 					end
 					local track = object.track ~= 0 and tostring(object.track) or "0"
-					fillSelect(row, "adm-track", trackValues, trackNames, track)
-					fillSelect(row, "adm-group", groupValues, groupNames, object.group or "")
+					if editor.trackKeys[object.id] ~= trackKeyFor[object.id] then
+						fillSelect(row, "adm-track", trackValuesFor[object.id], trackNames, track, true)
+						editor.trackKeys[object.id] = trackKeyFor[object.id]
+					else
+						selectValue(row, "adm-track", trackValuesFor[object.id], track)
+					end
+					if refillGroups then
+						fillSelect(row, "adm-group", groupValues, groupNames, object.group or "", true)
+					else
+						selectValue(row, "adm-group", groupValues, object.group or "")
+					end
 					local objectId = row:QuerySelector(".adm-object-id")
-					if objectId ~= nil and objectId:GetAttribute("value") ~= tostring(object.objectId) then
+					if objectId ~= nil and objectId ~= focus and
+						objectId:GetAttribute("value") ~= tostring(object.objectId) then
 						objectId:SetAttribute("value", tostring(object.objectId))
 					end
 				end
@@ -273,27 +377,49 @@
 			editor.showSelected()
 		end
 
-		function editor.setName(id, name)
-			if name == nil or name == "" then editor.refresh(); return end
-			apply("set", {object = id, name = name})
+		-- A text field changes on Enter, or when it loses the focus; changes as it is typed leave the engine alone.
+		function editor.setName(id, event)
+			local enter = event.type == "change" and event.parameters.linebreak
+			if event.type == "change" and not enter then return end
+			local object = objectById(id)
+			if object == nil then return end
+			local element = event.target_element
+			local name = tostring(element:GetAttribute("value") or "")
+			if name ~= object.name then
+				if not apply("set", {object = id, name = name}) then
+					element:SetAttribute("value", object.name)
+				end
+			end
+			if enter then element:Blur() end
 		end
 
-		function editor.setTrack(id, value)
+		function editor.setTrack(id, event)
 			if editor.filling then return end
-			local track = tonumber(value)
+			local track = tonumber(event.target_element:GetAttribute("value") or "")
 			if track == nil then editor.refresh(); return end
 			apply("set", {object = id, track = track})
 		end
 
-		function editor.setGroup(id, value)
+		function editor.setGroup(id, event)
 			if editor.filling then return end
-			apply("set", {object = id, group = tostring(value or "")})
+			apply("set", {object = id, group = tostring(event.target_element:GetAttribute("value") or "")})
 		end
 
-		function editor.setObjectId(id, value)
-			local objectId = math.tointeger(tonumber(value))
-			if objectId == nil then editor.refresh(); return end
-			apply("set", {object = id, objectId = objectId})
+		function editor.setObjectId(id, event)
+			local enter = event.type == "change" and event.parameters.linebreak
+			if event.type == "change" and not enter then return end
+			local object = objectById(id)
+			if object == nil then return end
+			local element = event.target_element
+			local objectId = math.tointeger(tonumber(element:GetAttribute("value") or ""))
+			if objectId == nil then
+				element:SetAttribute("value", tostring(object.objectId))
+			elseif objectId ~= object.objectId then
+				if not apply("set", {object = id, objectId = objectId}) then
+					element:SetAttribute("value", tostring(object.objectId))
+				end
+			end
+			if enter then element:Blur() end
 		end
 
 		function editor.addObjects()
@@ -333,21 +459,42 @@
 			apply("applySourceTrackName", {objects = ids})
 		end
 
+		local function follow(event)
+			if event.name == "project.reset" or event.name == "track.added" or event.name == "track.removed" then
+				editor.tracks = nil
+			elseif event.name == "track.changed" and editor.tracks ~= nil and type(event.data) == "table" and
+				type(event.data.track) == "table" then
+				local track = event.data.track
+				local found = false
+				for index, each in ipairs(editor.tracks) do
+					if each.id == track.id then
+						editor.tracks[index] = track
+						found = true
+						break
+					end
+				end
+				if not found then editor.tracks = nil end
+			end
+			editor.refresh()
+		end
+
 		function editor.load(document)
 			editor.document = document
 			editor.selected = {}
 			editor.anchor = nil
 			editor.listKey = nil
-			editor.typing = false
+			editor.trackKeys = {}
+			editor.groupKey = nil
+			editor.tracks = nil
 			if not editor.subscribed then
 				editor.subscribed = true
-				local refresh = function() editor.refresh() end
-				gnubase.on("adm.changed", refresh)
-				gnubase.on("project.reset", refresh)
-				gnubase.on("track.added", refresh)
-				gnubase.on("track.removed", refresh)
-				gnubase.on("track.changed", refresh)
+				gnubase.on("adm.changed", follow)
+				gnubase.on("project.reset", follow)
+				gnubase.on("track.added", follow)
+				gnubase.on("track.removed", follow)
+				gnubase.on("track.changed", follow)
 			end
+			message("")
 			editor.refresh()
 		end
 	</script>
@@ -364,6 +511,7 @@
 		<button id="adm-remove" data-i18n="common.remove" onclick="AdmAuthoring.removeSelected()">Remove</button>
 		<button id="adm-functions" menu="adm-functions-menu" data-i18n="adm.functions">Functions</button>
 	</div>
+	<div id="adm-message" class="adm-message"/>
 	<div class="adm-row adm-header">
 		<span class="adm-kind" data-i18n="adm.type">Type</span>
 		<span class="adm-name" data-i18n="adm.name">Name</span>

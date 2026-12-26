@@ -30,10 +30,10 @@ The commands, in `src/engine/document/admstructure.cpp`:
   their names.
 - **`adm.setGroups`** replaces the object groups with unique non-empty names. Items in a removed group lose it.
 
-Removing a track leaves its item in the structure without a source track. A saved structure is checked on load: items
-without a usable id, a second bed, unknown tracks or groups, and duplicate ids or object IDs are repaired or dropped,
-each with a warning. Object IDs that aren't usable get the lowest free ones, and entries over the limit or without a
-free ID are dropped.
+Removing a track leaves its item in the structure without a source track and announces `adm.changed`, as the other
+changes to the structure do. A saved structure is checked on load: items without a usable id, a second bed, unknown
+tracks or groups, and duplicate ids or object IDs are repaired or dropped, each with a warning. Object IDs that aren't
+usable get the lowest free ones, and entries over the limit or without a free ID are dropped.
 
 ## ADM export
 
@@ -64,9 +64,12 @@ project has one; Remove removes the selected rows; Functions has Create Objects 
 `adm.createFromTracks` for the tracks selected in the project window, and Apply Source Track Name, which runs
 `adm.applySourceTrackName` for the selected rows. The list shows each item's kind (Bed or Object), Name, Source Track,
 Object Group and Object ID, in controls that `adm.set` changes: a source track's list has the project's audio, group
-and instrument tracks and None, and the group list has the structure's groups and None. The script follows `adm.get`,
-`adm.changed`, `project.reset` and track events, keeping the rows and their fields in place when only values change so a
-focused field stays.
+and instrument tracks and None, leaving out tracks that other items use, and the group list has the structure's groups
+and None. Names and Object ID fields commit with Enter or when they lose the focus, and the engine's message shows for
+a command it refuses; a refresh leaves the focused field alone. The script follows `adm.get`, `adm.changed`,
+`project.reset` and track events, keeping the rows and their fields in place when only values change so a focused
+field stays, and refilling a row's lists only when its tracks, their names or the groups change. Track and group names
+in the lists are marked `data-i18n-user`.
 
 ## Checks
 
@@ -75,9 +78,11 @@ focused field stays.
   and mono and stereo objects exported with their audio, `chna` entries, ids that all refer to something, speaker
   labels and positions, automated positions in blocks that meet, joining blocks, and what is refused.
 - `tests/adm_ui_tests.cpp`: the ADM authoring window opened by `window.admAuthoring`, with Create Objects from Selected
-  Tracks and Apply Source Track Name, through the UI automation API.
-- `tests/lua/ui/adm.lua`: the window's list adding, renaming and removing objects and the bed, its Add Bed button and
-  Close.
+  Tracks and Apply Source Track Name, Source Track, Object Group and Object ID choices with a refused ID's message,
+  through the UI automation API.
+- `tests/lua/ui/adm.lua`: the window's list adding, renaming and removing objects and the bed, a name typed letter by
+  letter and undone once, an empty name refused, an object ID of two digits whose first digit is in use, its Add Bed
+  button and Close.
 
 ## Not yet
 
