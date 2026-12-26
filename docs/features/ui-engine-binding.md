@@ -81,12 +81,19 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   change made through MCP, Lua or another window reaches the UI the same way as the UI's own. The returned
   `Subscription` ends the handler when it goes, so a view that closes stops listening; subscriptions must not outlive
   the binding. A handler may end its own subscription or others.
-- **Shared project reads** (#625, #378). `ui::ProjectReads` sends the `project.get` of the views that read the whole
-  project after a change (the MIDI editors, the event display, the marker lines, the markers window, the automation
-  panel): those that ask while the binding hands on the same answer or event share one read, and one asked later, while
-  that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the read
-  went out. The app owns one (`app::AppUi`), so a change costs one whole-project read however many of those views are
-  open.
+- **Shared project reads** (#625, #378, #1880). `ui::ProjectReads` sends the `project.get` of all views that read the
+  whole project after a change, such as the event display, the mixers, the editors, the tempo and signature lanes and
+  the transport controls: those that ask while the binding hands on the same answer or event share one read, and one
+  asked later, while that read is out, gets the next one, sent once it is answered, as what it asked for may have
+  changed after the read went out. So does one asked after the binding sent a command that may change the project (any
+  but queries and those of `sendState`), such as the tempo field's after its `project.set`: a read that went out before
+  the command has the old value. The binding has the one they share (`EngineBinding::projectReads`), so a change costs
+  one whole-project read however many views are open. Each view still updates all it shows after the read, which costs
+  more than the read: a mixer asks for every strip where it can play and send, so what builds those lists (`routing`,
+  `outputChoices`) copies no JSON and runs once a strip. That took most of the 4 s after a click on Write Automation in
+  the track list in a project of 64 tracks, in a Release build with a mixer open; now it takes under 1 s.
+  `tests/mixerwindow_tests.cpp` has the benchmark ("a track list switch in a project of 64 tracks reports its time") and
+  checks that such a switch costs one read, and Mute, which changes only a channel, none.
 - **Changes the views take without a read** (#1881). The views read the whole project after every `history.changed`,
   which made each step of a drag cost a `project.get` per view: about ten of them in the project window with a mixer,
   and with them the layout of every view, so a fader drag in a project of 64 tracks fell behind the mouse by 150 ms a

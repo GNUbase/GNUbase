@@ -24,8 +24,10 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -35,6 +37,9 @@
 // on its own.
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_TEST_PLUGINS_DIR
+#define GNUBASE_TEST_PLUGINS_DIR "plugins"
 #endif
 #ifndef GNUBASE_VST3_ADAPTERTEST
 #define GNUBASE_VST3_ADAPTERTEST "gnubase-vst3-adaptertest.vst3"
@@ -370,6 +375,74 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	CHECK(
 		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
 		0.75);
+}
+
+TEST_CASE("an FST plugin that the scan found keeps its state in a saved project", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	const std::filesystem::path folder = std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "fst";
+#ifdef _WIN32
+	const std::string path = (folder / "gnubase-test-gain.dll").u8string();
+#elif defined(__APPLE__)
+	const std::string path = (folder / "gnubase-test-gain.vst").u8string();
+#else
+	const std::string path = (folder / "gnubase-test-gain.so").u8string();
+#endif
+	const auto scan = [&path](Client& client)
+	{
+		run(client, "plugins.scan", {{"paths", Json::array({path})}});
+		const std::optional<Json> scanned = test::waitForEvent(client, "plugins.scanned");
+		REQUIRE(scanned.has_value());
+		return scanned.value_or(Json::object()).at("plugins").at(0).at("plugins").at(0).get<std::string>();
+	};
+	ObjectId channel = 0;
+	ObjectId slot = 0;
+	const auto gain = [&]
+	{ return Json{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}}; };
+	{
+		Session session(false);
+		Client& client = session.client;
+		const std::string id = scan(client);
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
+		session.settle();
+		Json set = gain();
+		set["value"] = 0.75;
+		run(client, "parameter.set", set);
+		run(client, "audio.render", {{"frames", 256}});
+		run(client, "project.save", {{"path", file.u8string()}});
+		const Saved saved = savedIn(file, slot);
+		CHECK(saved.parameters.empty()); // all of it is in the preset file
+		REQUIRE(saved.state.size() > 4);
+		CHECK(std::string(saved.state.begin(), saved.state.begin() + 4) == "CcnK");
+	}
+	{
+		Session loaded(false);
+		scan(loaded.client);
+		run(loaded.client, "project.load", {{"path", file.u8string()}});
+		loaded.settle();
+		CHECK(run(loaded.client, "parameter.get", gain()).at("parameter").at("value") == 0.75);
+	}
+
+	// The state is a bank. From project.xml alone, as another application writes it, the unsigned deviceID finds the
+	// plugin, although its unique id is negative in the interface.
+	std::map<std::string, std::string> entries = test::readZip(file.u8string());
+	CHECK(entries.count("plugins/" + std::to_string(slot) + ".fxb") == 1);
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	const std::string& xml = entries.at("project.xml");
+	const size_t element = xml.find("<Vst2Plugin");
+	REQUIRE(element != std::string::npos);
+	const std::string name = "deviceID=\"";
+	const size_t deviceId = xml.find(name, element) + name.size();
+	CHECK(std::stoll(xml.substr(deviceId)) > std::numeric_limits<int32_t>::max());
+	const std::string foreign = (dir.path() / "foreign.dawproject").u8string();
+	test::writeZip(foreign, entries);
+	Session loaded(false);
+	scan(loaded.client);
+	run(loaded.client, "project.load", {{"path", foreign}});
+	loaded.settle();
+	CHECK(run(loaded.client, "parameter.get", gain()).at("parameter").at("value") == 0.75);
 }
 
 TEST_CASE("settings copied from a hosted VST3 plugin whose slot is off have its latest values", "[integration]")

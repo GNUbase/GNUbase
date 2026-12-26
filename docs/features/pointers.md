@@ -61,22 +61,22 @@ An element that RmlUi drags (`drag: drag`, as splitters, the sampler's markers a
 pointer while the drag goes on, also when the mouse leaves it, until the button goes up.
 
 **Tests.** `tests/pointers_ui_tests.cpp` hovers splitters, the MIDI inserts' divider, the history's separator, a text
-field, a mixer channel's name, the event lanes with the time warp tool and the key editor's note display with each tool
-and at a note's ends, also with the modifier keys going down and up while the mouse rests, through the automation API
-and reads the pointer as MCP's `ui_windows` reports it, and checks that a splitter's drag keeps its pointer outside it
-until release; `tests/sampleeditor_ui_tests.cpp` does so for the snap point and Free Warp,
-`tests/hitpoints_ui_tests.cpp` for Edit Hitpoints' modifiers, also while the mouse rests,
+field, the ruler's locator range and handles, a mixer channel's name, the event lanes with the time warp tool and the
+key editor's note display with each tool and at a note's ends, also with the modifier keys going down and up while the
+mouse rests, through the automation API and reads the pointer as MCP's `ui_windows` reports it, and checks that a
+splitter's drag keeps its pointer outside it until release; `tests/sampleeditor_ui_tests.cpp` does so for the snap point
+and Free Warp, `tests/hitpoints_ui_tests.cpp` for Edit Hitpoints' modifiers, also while the mouse rests,
 `tests/audioparteditor_ui_tests.cpp` for the audio part editor's tools, `tests/drumeditor_ui_tests.cpp` for the
 drumstick, `tests/controllerlanes_ui_tests.cpp` for pitchbend events and the tools on the lanes
 (`tests/pointers_ui_tests.cpp` in the drum and in-place editors, also with the project window's draw tool chosen),
 `tests/listeditor_ui_tests.cpp` and `tests/patterneditor_ui_tests.cpp` for those editors' tools and the pattern editor's
 Alt, the list editor's also for its Attributes cells. `tests/pointers_ui_tests.cpp` also drags a dock tab and a setup
 pane's section button over places that take them and places that don't, a chord pad with and without Alt and over a
-locked pad, also with Alt going down and up while the mouse rests during the drag, hovers an event in the event
-display and a range's contents with Alt, the list editor's events with Alt and the arranger chain's steps with Alt,
-each also with Alt going down and up while the mouse rests, and hovers the status line's Record Format.
-`tests/svg_tests.cpp` checks that every `cursor` name in the style sheets and documents is one of the OS's pointers or
-one of GNUbase's with a picture and a hotspot.
+locked pad, also with Alt going down and up while the mouse rests during the drag, hovers an event in the event display
+and a range's contents with Alt, the list editor's events with Alt and the arranger chain's steps with Alt, each also
+with Alt going down and up while the mouse rests, and hovers the status line's Record Format. `tests/svg_tests.cpp`
+checks that every `cursor` name in the style sheets and documents is one of the OS's pointers or one of GNUbase's with a
+picture and a hotspot.
 
-**Not yet** (left in #1857): the pointing hand where the reference shows one and GNUbase doesn't have the
-gesture yet: the project window's ruler's locator range (p. 315) and the segments of the sample editor's pitch editing (p. 674).
+**Not yet**: the pointing hand over the selected segments of the sample editor's pitch editing (p. 674), which comes
+with the pitch editing itself (#183).

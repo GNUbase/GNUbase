@@ -164,7 +164,8 @@ its old sample (#2541).
   gesture, and sends clicks, choices and typed values with `released` ([ui-engine-binding.md](ui-engine-binding.md)).
   `parameter.set`'s `held` false is for controls that can't tell when they are let go, such as the generic remote's
   ([generic-remote.md](generic-remote.md)): their pass ends at a jump without blocking the lane, and in touch mode it
-  goes on until playback stops or jumps.
+  goes on until playback stops or jumps. With `automate` false it writes nothing, for the generic remote's Not Automated
+  flag.
 
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
