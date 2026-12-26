@@ -207,7 +207,9 @@ namespace gnubase::engine
 				heard = heardMap(old, at, {static_cast<double>(range.start), static_cast<double>(range.end)}).map;
 			}
 			else
+			{
 				insertedHeard = static_cast<double>(range.inserted) * localSlope(old, static_cast<double>(range.start));
+			}
 			// Where a heard frame goes: in front of the edit stays, the replaced audio's span collapses to the splice
 			// or becomes the inserted audio's, and what follows moves by how much longer that is heard.
 			const auto moved = [&](double frame)

@@ -558,7 +558,9 @@ TEST_CASE("sample editor Process moves definition and warp anchors while keeping
 					shift = -700;
 				// With warp markers, targets and the grid move by where the edit is heard: the removed frames' heard
 				// span is 1033 frames, and Paste's 300 frames play for 310.
-				const int heardShift = withMarkers && !insert ? (operation == "paste" ? -723 : -1033) : shift;
+				int heardShift = shift;
+				if (withMarkers && !insert)
+					heardShift = operation == "paste" ? -723 : -1033;
 				Json beats = Json::array({{{"beat", 1}, {"frame", 1500}}});
 				if (insert)
 					beats.push_back({{"beat", 2}, {"frame", 3500}});
