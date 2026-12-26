@@ -259,6 +259,80 @@ namespace gnubase::engine::processors
 			return parameters;
 		}
 
+		// The parameters of the sections both chains have (#1873), from the ids on: a compressor's, in the ranges of
+		// the compressor's own, and the equalizer's low shelf, bell and high shelf.
+		std::vector<ParameterInfo> chainCompressor(uint32_t id, const std::string& prefix, double threshold,
+			double ratio, double attack, double release, double makeup)
+		{
+			return {number(id, prefix + "threshold", -60.0, 0.0, threshold, "dB"),
+				number(id + 1, prefix + "ratio", 1.0, 20.0, ratio),
+				number(id + 2, prefix + "attack", 0.1, 100.0, attack, "ms"),
+				number(id + 3, prefix + "release", 10.0, 2000.0, release, "ms"),
+				number(id + 4, prefix + "makeup", 0.0, 24.0, makeup, "dB")};
+		}
+
+		std::vector<ParameterInfo> chainEqualizer(uint32_t id)
+		{
+			return {number(id, "Low frequency", 20.0, 20000.0, 100.0, "Hz"),
+				number(id + 1, "Low gain", -24.0, 24.0, 0.0, "dB"),
+				number(id + 2, "Mid frequency", 20.0, 20000.0, 500.0, "Hz"),
+				number(id + 3, "Mid gain", -24.0, 24.0, 0.0, "dB"), number(id + 4, "Mid Q", 0.1, 12.0, 1.0),
+				number(id + 5, "High frequency", 20.0, 20000.0, 8000.0, "Hz"),
+				number(id + 6, "High gain", -24.0, 24.0, 0.0, "dB")};
+		}
+
+		std::vector<ParameterInfo> joined(const std::vector<std::vector<ParameterInfo>>& lists)
+		{
+			std::vector<ParameterInfo> parameters;
+			for (const std::vector<ParameterInfo>& list : lists)
+				parameters.insert(parameters.end(), list.begin(), list.end());
+			return parameters;
+		}
+
+		std::vector<ParameterInfo> drumChainParameters()
+		{
+			using Chain = dsp::DrumChain;
+			return joined({{number(Chain::Mix, "Mix", 0.0, 100.0, 100.0, "%"),
+							   number(Chain::Output, "Output", -24.0, 24.0, 0.0, "dB"),
+							   onOff(Chain::TransientOn, "Transient shaper", true),
+							   number(Chain::TransientAttack, "Transient attack", -100.0, 100.0, 0.0, "%"),
+							   number(Chain::TransientSustain, "Transient sustain", -100.0, 100.0, 0.0, "%"),
+							   onOff(Chain::CompressorOn, "Compressor", true)},
+				chainCompressor(Chain::CompressorThreshold, "Compressor ", -18.0, 3.0, 15.0, 120.0, 0.0),
+				{onOff(Chain::SaturationOn, "Saturation", true),
+					number(Chain::SaturationDrive, "Saturation drive", 0.0, 24.0, 3.0, "dB"),
+					onOff(Chain::EqOn, "Equalizer", true)},
+				chainEqualizer(Chain::LowFrequency),
+				{onOff(Chain::ParallelOn, "Parallel compressor", true),
+					number(Chain::ParallelMix, "Parallel mix", 0.0, 100.0, 20.0, "%")},
+				chainCompressor(Chain::ParallelThreshold, "Parallel ", -36.0, 10.0, 1.0, 80.0, 12.0)});
+		}
+
+		std::vector<ParameterInfo> voiceChainParameters()
+		{
+			using Chain = dsp::VoiceChain;
+			return joined(
+				{{number(Chain::Output, "Output", -24.0, 24.0, 0.0, "dB"), onOff(Chain::LowCutOn, "Low cut", true),
+					 number(Chain::LowCutFrequency, "Low cut frequency", 20.0, 20000.0, 80.0, "Hz"),
+					 onOff(Chain::DeEsserOn, "De-esser", true),
+					 number(Chain::DeEsserFrequency, "De-esser frequency", 1000.0, 16000.0, 6000.0, "Hz"),
+					 number(Chain::DeEsserThreshold, "De-esser threshold", -60.0, 0.0, -30.0, "dB"),
+					 number(Chain::DeEsserRatio, "De-esser ratio", 1.0, 20.0, 4.0),
+					 onOff(Chain::CompressorOn, "Compressor", true)},
+					chainCompressor(Chain::CompressorThreshold, "Compressor ", -22.0, 3.0, 8.0, 120.0, 0.0),
+					{onOff(Chain::EqOn, "Equalizer", true)}, chainEqualizer(Chain::LowFrequency),
+					{onOff(Chain::SaturationOn, "Saturation", true),
+						number(Chain::SaturationDrive, "Saturation drive", 0.0, 24.0, 2.0, "dB"),
+						onOff(Chain::DelayOn, "Delay", true),
+						number(Chain::DelayTime, "Delay time", 1.0, 1000.0, 120.0, "ms"),
+						number(Chain::DelayFeedback, "Delay feedback", 0.0, 90.0, 15.0, "%"),
+						number(Chain::DelayLevel, "Delay level", -60.0, 0.0, -24.0, "dB"),
+						onOff(Chain::ReverbOn, "Reverb", true),
+						number(Chain::ReverbDecay, "Reverb decay", 0.1, 5.0, 1.2, "s"),
+						number(Chain::ReverbPredelay, "Reverb predelay", 0.0, 200.0, 20.0, "ms"),
+						number(Chain::ReverbLevel, "Reverb level", -60.0, 0.0, -20.0, "dB")}});
+		}
+
 		template <typename T> std::function<std::shared_ptr<graph::Processor>()> make()
 		{
 			return [] { return std::make_shared<T>(); };
@@ -295,6 +369,11 @@ namespace gnubase::engine::processors
 						 choice(
 							 dsp::Dither::NoiseShaping, "Noise shaping", {"Off", "First order", "Second order"}, 0.0)}},
 					make<Dither>()},
+				{{"drumChain", "Drum chain",
+					 "The usual processing for drums in one effect: a transient shaper, a compressor, saturation, an "
+					 "equalizer and parallel compression, each with a switch, and a mix with the input. With presets.",
+					 false, drumChainParameters()},
+					make<DrumChain>()},
 				{{"drumMachine", "Drum machine",
 					 "The drum track's instrument: 128 pads, one per MIDI note, each playing a sample or a "
 					 "percussion synth (kick, snare, hi-hat, tom, clap, cymbal, cowbell) with its own level, pan, "
@@ -366,6 +445,12 @@ namespace gnubase::engine::processors
 						 number(TestSynth::Attack, "Attack", 0.0, 10.0, 0.005, "s"),
 						 number(TestSynth::Release, "Release", 0.0, 10.0, 0.05, "s")}},
 					make<TestSynth>()},
+				{{"voiceChain", "Voice chain",
+					 "The usual processing for vocals in one effect: a low cut, a de-esser, a compressor, an "
+					 "equalizer, saturation, and sends to a short delay and a reverb, each with a switch. With "
+					 "presets.",
+					 false, voiceChainParameters()},
+					make<VoiceChain>()},
 			};
 			return builtins;
 		}
@@ -449,7 +534,53 @@ namespace gnubase::engine::processors
 		static const std::vector<ProgramInfo> testSynth = {
 			{"Pluck", {{TestSynth::Attack, 0.001}, {TestSynth::Release, 0.2}}},
 			{"Pad", {{TestSynth::Level, 0.2}, {TestSynth::Attack, 1.0}, {TestSynth::Release, 3.0}}}};
-		return id == "testSynth" ? testSynth : none;
+		using Drums = dsp::DrumChain;
+		static const std::vector<ProgramInfo> drumChain = {
+			{"Punchy Kit",
+				{{Drums::TransientAttack, 45.0}, {Drums::TransientSustain, -15.0}, {Drums::CompressorThreshold, -20.0},
+					{Drums::CompressorRatio, 4.0}, {Drums::CompressorAttack, 25.0}, {Drums::CompressorMakeup, 3.0},
+					{Drums::LowFrequency, 70.0}, {Drums::LowGain, 3.0}, {Drums::MidFrequency, 400.0},
+					{Drums::MidGain, -3.0}, {Drums::HighGain, 2.5}}},
+			{"Tight and Dry",
+				{{Drums::TransientAttack, 20.0}, {Drums::TransientSustain, -70.0}, {Drums::CompressorRatio, 2.0},
+					{Drums::SaturationDrive, 1.0}, {Drums::MidFrequency, 300.0}, {Drums::MidGain, -2.0},
+					{Drums::ParallelOn, 0.0}}},
+			{"Crushed Room",
+				{{Drums::Output, -3.0}, {Drums::TransientSustain, 60.0}, {Drums::SaturationDrive, 9.0},
+					{Drums::ParallelMix, 55.0}, {Drums::ParallelThreshold, -45.0}, {Drums::ParallelRatio, 20.0},
+					{Drums::ParallelRelease, 50.0}, {Drums::ParallelMakeup, 18.0}}},
+			{"Warm Vintage",
+				{{Drums::TransientAttack, -20.0}, {Drums::CompressorThreshold, -24.0}, {Drums::CompressorAttack, 5.0},
+					{Drums::CompressorRelease, 250.0}, {Drums::CompressorMakeup, 2.0}, {Drums::SaturationDrive, 8.0},
+					{Drums::LowGain, 2.0}, {Drums::HighFrequency, 7000.0}, {Drums::HighGain, -4.0}}}};
+		using Vocals = dsp::VoiceChain;
+		static const std::vector<ProgramInfo> voiceChain = {
+			{"Clear Lead",
+				{{Vocals::LowCutFrequency, 100.0}, {Vocals::CompressorThreshold, -24.0},
+					{Vocals::CompressorMakeup, 4.0}, {Vocals::LowGain, -1.5}, {Vocals::MidFrequency, 3000.0},
+					{Vocals::MidGain, 2.0}, {Vocals::HighFrequency, 10000.0}, {Vocals::HighGain, 3.0}}},
+			{"Warm Ballad",
+				{{Vocals::CompressorRatio, 2.0}, {Vocals::CompressorAttack, 20.0}, {Vocals::CompressorRelease, 300.0},
+					{Vocals::CompressorMakeup, 2.0}, {Vocals::LowFrequency, 200.0}, {Vocals::LowGain, 2.0},
+					{Vocals::HighGain, -1.0}, {Vocals::SaturationDrive, 5.0}, {Vocals::DelayTime, 350.0},
+					{Vocals::DelayFeedback, 25.0}, {Vocals::ReverbDecay, 2.5}, {Vocals::ReverbLevel, -14.0}}},
+			{"Voice-over",
+				{{Vocals::LowCutFrequency, 70.0}, {Vocals::DeEsserThreshold, -36.0},
+					{Vocals::CompressorThreshold, -30.0}, {Vocals::CompressorRatio, 5.0},
+					{Vocals::CompressorAttack, 3.0}, {Vocals::CompressorMakeup, 8.0}, {Vocals::LowFrequency, 120.0},
+					{Vocals::LowGain, 2.0}, {Vocals::DelayOn, 0.0}, {Vocals::ReverbOn, 0.0}}},
+			{"Airy Backing",
+				{{Vocals::LowCutFrequency, 200.0}, {Vocals::DeEsserThreshold, -38.0}, {Vocals::DeEsserRatio, 8.0},
+					{Vocals::CompressorRatio, 6.0}, {Vocals::CompressorMakeup, 5.0}, {Vocals::HighFrequency, 9000.0},
+					{Vocals::HighGain, 5.0}, {Vocals::DelayLevel, -18.0}, {Vocals::ReverbDecay, 1.8},
+					{Vocals::ReverbLevel, -12.0}}}};
+		if (id == "testSynth")
+			return testSynth;
+		if (id == "drumChain")
+			return drumChain;
+		if (id == "voiceChain")
+			return voiceChain;
+		return none;
 	}
 
 	std::shared_ptr<graph::Processor> createBuiltin(const std::string& id)
@@ -562,7 +693,8 @@ namespace gnubase::engine::processors
 				"name of each pad, by note, that has neither a name of its own nor a sample, the General MIDI "
 				"sound's of its note (empty outside them); a pad's sound (a copy's) names it by another note's. "
 				"Each has its programs, which instrument.loadProgram loads: a name and the values it gives some "
-				"parameters, the others staying at their defaults (only the test synth has any so far). Each also "
+				"parameters, the others staying at their defaults (the test synth, the drum and the voice chain have "
+				"some; the chains' are factory presets for plugin.presets and plugin.loadPreset). Each also "
 				"has offered: whether the plugin selectors offer the plugin, that is it is neither hidden "
 				"(plugins.setHidden) nor outside its kind's active collection (plugins.collectionActivate). The "
 				"list itself stays complete: the drum machine and sampler panels, the instruments' Programs and "
