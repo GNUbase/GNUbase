@@ -1233,6 +1233,7 @@ namespace gnubase::app
 		addStrips();
 		addQuantize();
 		addMidiFunctions();
+		addOmf();
 		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)

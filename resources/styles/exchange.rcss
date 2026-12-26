@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The OMF import and export options dialogs and the question before the import (docs/features/omf.md): layout only.
+   Every document loads this sheet (ui::Themes), so its rules stay within .exchange-dialog. */
+
+.exchange-dialog
+{
+	width: 560dp;
+}
+
+.exchange-dialog .row
+{
+	display: flex;
+	align-items: center;
+	margin: 6dp 12dp 0 12dp;
+}
+
+.exchange-dialog .row label
+{
+	margin-left: 4dp;
+}
+
+.exchange-dialog .row label.field
+{
+	flex: 1;
+	margin-left: 0;
+}
+
+.exchange-dialog .row select, .exchange-dialog .row input.text
+{
+	width: 240dp;
+}
+
+.exchange-dialog .row input.number
+{
+	width: 60dp;
+}
+
+.exchange-dialog .row button
+{
+	margin-left: 6dp;
+}
+
+.exchange-dialog .row button:first-child
+{
+	margin-left: 0;
+}
+
+.exchange-dialog .exchange-tracks
+{
+	margin: 6dp 12dp 0 12dp;
+	height: 130dp;
+	overflow-y: auto;
+}
+
+.exchange-dialog .exchange-track
+{
+	display: flex;
+	align-items: center;
+	height: 24dp;
+}
+
+.exchange-dialog .exchange-type
+{
+	width: 80dp;
+	margin-left: 4dp;
+}
+
+.exchange-dialog .exchange-name
+{
+	flex: 1;
+	margin-left: 4dp;
+}
+
+.exchange-dialog .columns
+{
+	display: flex;
+}
+
+.exchange-dialog .columns > div
+{
+	flex: 1;
+}
+
+.exchange-dialog .exchange-message
+{
+	flex: 1;
+}
