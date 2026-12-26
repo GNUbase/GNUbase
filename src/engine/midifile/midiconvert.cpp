@@ -2,6 +2,7 @@
 #include "engine/midifile/midiconvert.h"
 
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/trackchannel.h"
@@ -516,7 +517,10 @@ namespace gnubase::engine::midifile
 				std::stable_sort(parts.begin(), parts.end(),
 					[&start](const MidiPart* a, const MidiPart* b) { return start(a) < start(b); });
 				for (const MidiPart* part : parts)
-					addPart(*part, content);
+				{
+					const std::optional<MidiPart> dynamics = midi::playedDynamics(m_project, *part);
+					addPart(dynamics.has_value() ? *dynamics : *part, content);
+				}
 				return content;
 			}
 
@@ -671,6 +675,7 @@ namespace gnubase::engine::midifile
 					}
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
+				case ControllerType::Dynamics:     // nor dynamics but as their track's mapping plays them (addPart)
 					break;
 				case ControllerType::Text: // ranked as the events around them, so that a type 0 file has them too
 					events.push_back({Rank::Other, metaEvent(tick, g_metaText, controller.data)});

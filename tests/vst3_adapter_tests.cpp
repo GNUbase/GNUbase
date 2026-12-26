@@ -1294,6 +1294,146 @@ TEST_CASE("a VST3 plugin's latency change asks for a restart", "[integration]")
 	plugin->deactivate();
 }
 
+TEST_CASE("the parameter a VST3 plugin names as its low-latency mode is the LowLatency extension", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	const auto& latency = ext<plugin::Latency>(*plugin);
+	CHECK(!low.lowLatency());
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(latency.latency() == 64);
+	CHECK(!low.setLowLatency(true)); // only while inactive
+	plugin->deactivate();
+
+	// The plugin has the mode's latency as soon as it is activated again.
+	REQUIRE(low.setLowLatency(true));
+	CHECK(low.lowLatency());
+	double value = 0.0;
+	REQUIRE(ext<plugin::Params>(*plugin).paramValue(LowLatency, value));
+	CHECK(value == 1.0);
+	start(*plugin);
+	CHECK(latency.latency() == 0);
+	Runner runner(*plugin);
+	const std::vector<float> input = ramp(64);
+	CHECK(runner.run(input) == input); // not delayed
+	stop(*plugin);
+
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!low.lowLatency());
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(latency.latency() == 64);
+	plugin->deactivate();
+}
+
+TEST_CASE("a VST3 plugin keeps the user's low-latency setting while the host has the mode on", "[integration]")
+{
+	const bool stateless = GENERATE(false, true);
+	const bool own = GENERATE(false, true); // the user has it on
+	CAPTURE(stateless, own);
+	Vst3Fixture fixture;
+	const auto create = [&fixture, stateless]
+	{
+		std::unique_ptr<plugin::Plugin> plugin =
+			fixture.factory().create(std::string("vst3:") + (stateless ? g_statelessClassId : g_classId), fixture.host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+	const auto set = [](plugin::Plugin& plugin, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, LowLatency, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+		start(plugin); // the processor learns the value with a block
+		Runner(plugin).run(ramp(16));
+		stop(plugin);
+	};
+	// Whether the mode is on, for the controller and the processor, which learns loaded parameter values with a block.
+	const auto on = [](plugin::Plugin& plugin)
+	{
+		start(plugin);
+		Runner(plugin).run(ramp(16));
+		stop(plugin);
+		REQUIRE(plugin.activate(g_sampleRate, 1, g_maxFrames));
+		const uint32_t latency = ext<plugin::Latency>(plugin).latency();
+		plugin.deactivate();
+		CHECK(latency == (valueOf(plugin, LowLatency) >= 0.5 ? 0 : g_defaultLatency));
+		return latency == 0;
+	};
+	const auto save = [](plugin::Plugin& plugin)
+	{
+		std::vector<uint8_t> state;
+		REQUIRE(ext<plugin::State>(plugin).saveState(state, plugin::StateContext::Project));
+		return state;
+	};
+	const auto load = [](plugin::Plugin& plugin, const std::vector<uint8_t>& state)
+	{ return ext<plugin::State>(plugin).loadState(state.data(), state.size(), plugin::StateContext::Project); };
+
+	const std::unique_ptr<plugin::Plugin> plugin = create();
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	set(*plugin, own ? 1.0 : 0.0);
+	const std::vector<uint8_t> before = save(*plugin);
+	REQUIRE(low.setLowLatency(true));
+	CHECK(on(*plugin));
+
+	// Another instance with the state saved meanwhile is as the user had it, and so is the next one with its state.
+	const std::vector<uint8_t> state = save(*plugin);
+	const std::unique_ptr<plugin::Plugin> reopened = create();
+	REQUIRE(load(*reopened, state));
+	CHECK(!ext<plugin::LowLatency>(*reopened).lowLatency());
+	CHECK(on(*reopened) == own);
+	const std::unique_ptr<plugin::Plugin> again = create();
+	REQUIRE(load(*again, save(*reopened)));
+	CHECK(on(*again) == own);
+
+	// A state loaded while the host has the mode on doesn't switch it off, nor does one that the plugin refuses, and
+	// the mode turned off is that state's.
+	for (const std::vector<uint8_t>& loaded : {state, before})
+	{
+		REQUIRE(load(*plugin, loaded));
+		CHECK(low.lowLatency());
+		CHECK(on(*plugin));
+	}
+	if (!stateless)
+	{
+		pluginhost::vst3::PresetFile broken;
+		REQUIRE(pluginhost::vst3::readPresetFile(before.data(), before.size(), broken));
+		broken.component = {1, 2, 3};
+		CHECK(!load(*plugin, pluginhost::vst3::writePresetFile(broken)));
+		CHECK(on(*plugin));
+	}
+	REQUIRE(low.setLowLatency(false));
+	CHECK(on(*plugin) == own);
+	set(*plugin, own ? 0.0 : 1.0);
+	const std::vector<uint8_t> other = save(*plugin);
+	set(*plugin, own ? 1.0 : 0.0);
+	REQUIRE(low.setLowLatency(true));
+	REQUIRE(load(*plugin, other));
+	CHECK(on(*plugin));
+	REQUIRE(low.setLowLatency(false));
+	CHECK(on(*plugin) == !own);
+
+	// Switched off by the user while the host has it on, it stays off.
+	REQUIRE(low.setLowLatency(true));
+	set(*plugin, 0.0);
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!on(*plugin));
+}
+
+TEST_CASE("a VST3 plugin's descriptor says after init whether it takes 64-bit samples", "[integration]")
+{
+	Vst3Fixture fixture;
+	CHECK(!fixture.create()->descriptor().doublePrecision);
+	const std::unique_ptr<plugin::Plugin> both =
+		fixture.factory().create(std::string("vst3:") + g_midi2ClassId, fixture.host);
+	REQUIRE(both != nullptr);
+	CHECK(!both->descriptor().doublePrecision);
+	REQUIRE(both->init());
+	CHECK(both->descriptor().doublePrecision);
+}
+
 TEST_CASE("a VST3 plugin's program list gives presets and note names", "[integration]")
 {
 	Vst3Fixture fixture;
@@ -1609,6 +1749,19 @@ TEST_CASE("the VST3 preset file keeps both states and rejects damaged files", "[
 	CHECK(read.component == preset.component);
 	CHECK(read.controller == preset.controller);
 	CHECK(read.hasController);
+	CHECK(!read.lowLatency);
+
+	// The low-latency mode as the user had it, in a chunk of its own.
+	pluginhost::vst3::PresetFile low = preset;
+	low.lowLatency = 0.25;
+	std::vector<uint8_t> lowBytes = pluginhost::vst3::writePresetFile(low);
+	REQUIRE(pluginhost::vst3::readPresetFile(lowBytes.data(), lowBytes.size(), read));
+	CHECK(read.component == preset.component);
+	CHECK(read.controller == preset.controller);
+	CHECK(read.lowLatency == 0.25);
+	lowBytes[48 + 5 + 7] = 0xff; // no normalized value
+	REQUIRE(pluginhost::vst3::readPresetFile(lowBytes.data(), lowBytes.size(), read));
+	CHECK(!read.lowLatency);
 
 	for (size_t size = 0; size < bytes.size(); ++size)
 		CHECK(!pluginhost::vst3::readPresetFile(bytes.data(), size, read));

@@ -189,9 +189,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   right (4 dp or more) also the notes of its sound that start up to where the mouse is released, in one undo step,
   also when it is released outside the editor. A click that hardly moves deletes only the note clicked, not the
   doubles and close flams under the mouse. The object selection tool's double click does the same: in the empty grid
-  it inserts, with a drag to the right at every step of the grid; on a note it deletes it, with a drag to the right
-  and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes from row to row in the
-  list's order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat,
+  it inserts, with a drag to the right at every line of the grid (with Snap off a step apart); on a note it deletes it,
+  with a drag to the right and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes
+  from row to row in the list's order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat,
   the nudges, Select, the zoom and tool keys and Snap work as in the key editor ([key-editor.md](key-editor.md),
   [key-commands.md](key-commands.md)). While a drag inserts (p. 1241), up or down changes the new notes' velocity by
   one step of 127 per dp counted from 4 dp once the mouse went up or down that far, so that a click that slips keeps
@@ -210,7 +210,12 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   from Drum Map snaps what the drumstick inserts, repeats and moves along, and the notes moved or resized, to the snap
   of the note's sound: a note moved to another row to that of the sound it goes to, which it then is. With it the
   split tool and the step input cursor snap to the quantize grid: neither belongs to a sound, as the notes step input
-  enters there can be any.
+  enters there can be any. The note display's lines of bars, beats and the grid ([key-editor.md](key-editor.md)) follow
+  the grid type: with Use Snap from Drum Map each sound's row has the lines of its own snap, while the controller lanes
+  show the quantize grid's.
+- **Ruler, project cursor, Auto-Scroll and part borders**: the key editor's ([key-editor.md](key-editor.md)), with the
+  ruler over the note display beside the drum sound list. Auto-Scroll and Show Part Borders are shared with the key
+  editor.
 - **Show Note Length** (p. 1227) shows the notes as boxes of their length, which the object selection tool and the
   drumstick resize at their ends as in the key editor (p. 1242); in its middle the drumstick still deletes the note.
 - **Toolbox and context menu** (p. 65): the key editor's `#key-editor-toolbox` ([key-editor.md](key-editor.md)) with the

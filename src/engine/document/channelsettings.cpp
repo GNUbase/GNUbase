@@ -4,6 +4,7 @@
 #include "engine/document/channelsettings.h"
 
 #include "engine/document/document.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -66,7 +67,10 @@ namespace gnubase::engine
 			const ChannelClipboard& clipboard)
 		{
 			Channel& channel = project.channels.at(id);
+			// Not the surround panner, which is part of the pan.
+			const SurroundPan surround = channel.sections.surround;
 			channel.sections = clipboard.sections;
+			channel.sections.surround = surround;
 			channel.sends = clipboard.sends;
 			channel.preFaderSlots = clipboard.preFaderSlots;
 			for (Send& send : channel.sends)
@@ -94,6 +98,8 @@ namespace gnubase::engine
 				context.emit("automationLane.removed", {{"lane", lane->first}});
 			lane = gone ? project.automation.erase(lane) : std::next(lane);
 		}
+		if (modulatorSlotRemoved(project, slot))
+			context.emit("modulators.changed", {{"modulators", modulatorsJson(project)}});
 	}
 
 	void disconnectSideChain(Project& project, CommandContext& context, ObjectId plugin)

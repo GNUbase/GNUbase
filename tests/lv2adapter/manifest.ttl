@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The LV2 adapter's test bundle (README.md).
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+
+<urn:gnubase:test:effect> a lv2:Plugin ; lv2:binary <adaptertest.so> ; rdfs:seeAlso <adaptertest.ttl> .
+<urn:gnubase:test:synth> a lv2:Plugin ; lv2:binary <adaptertest.so> ; rdfs:seeAlso <adaptertest.ttl> .
+<urn:gnubase:test:demanding> a lv2:Plugin ; lv2:binary <adaptertest.so> ; rdfs:seeAlso <adaptertest.ttl> .
+<urn:gnubase:test:effect-ui> a ui:X11UI ; ui:binary <adaptertest.so> ; rdfs:seeAlso <adaptertest.ttl> .
+<urn:gnubase:test:loud> a pset:Preset ; lv2:appliesTo <urn:gnubase:test:effect> ; rdfs:seeAlso <adaptertest.ttl> .
+<urn:gnubase:test:seven> a pset:Preset ; lv2:appliesTo <urn:gnubase:test:synth> ; rdfs:seeAlso <adaptertest.ttl> .

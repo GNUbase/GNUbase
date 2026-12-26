@@ -359,6 +359,9 @@ TEST_CASE("the instrument rack adds MIDI tracks routed to the chosen instrument"
 		if (each.at("id") == midi.at("channel"))
 			channel = each;
 	CHECK(channel.at("output") == synth.at("channel").at("id"));
+	// It is selected, as other added tracks are, so that it plays the keyboard at once (#2887).
+	const std::vector<uint64_t> added = {midi.at("id").get<uint64_t>()};
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == added; }));
 	app.call("history.undo");
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 	app.call("history.redo");
@@ -1165,7 +1168,7 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
 	for (int i = 0; i < 5; ++i)
 		app.ui().key(std::nullopt, "Backspace");
-	app.ui().text(std::nullopt, "instrument"); // every built-in instrument's category
+	app.ui().text(std::nullopt, "instrument"); // a feature of every built-in instrument
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
 	const int position = app.call("history.get").at("position").get<int>();
 	click(app, item("noteProbe"));
@@ -1186,7 +1189,11 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	option(".instrument-sort-category");
 	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
-	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "instrument"); // the plugins' features
+	// The categories of the plug-in manager's Sort By Category: Other has the probe.
+	std::vector<std::string> categories;
+	for (const Json& header : elements(app, menu + " .instrument-group"))
+		categories.push_back(header.at("text").get<std::string>());
+	CHECK(categories == std::vector<std::string>{"Drum Machine", "Other", "Sampler", "Synthesizer"});
 	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("checked"));
 	app.ui().key(std::nullopt, "Escape");
 	option(".instrument-sort-vendor");
@@ -1934,6 +1941,76 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	CHECK(disabled("#instrument-preset-remove"));
+}
+
+TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")
+{
+	test::UiApp app({1080, 684});
+	useTestInstrument(app, "synth");
+	const Json added = app.call("track.add", {{"type", "instrument"}, {"instrument", "test:synth"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("audio.updatePlugins");
+	app.engine().pluginHosts().run([] {}).get();
+	app.call("audio.updatePlugins");
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(added) + " .instrument-edit").size() == 1; }));
+	engine::Client client(app.engine());
+	const auto heard = [&](const std::string& name)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+					if (const auto* event = std::get_if<engine::Event>(&*message);
+						event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == channel)
+						return true;
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+
+	// The rack's Edit opens the hosted instrument's editor, not the generic control panel.
+	click(app, row(added) + " .instrument-edit");
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Close it; the inspector's Edit opens it again.
+	app.call("plugin.closeEditor", {{"slot", channel}});
+	REQUIRE(heard("plugin.editorClosed"));
+	const auto editable = [&]
+	{
+		const Json button = elements(app, ".inspector .inspector-edit-instrument");
+		return button.size() == 1 && !button[0].at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil(editable));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Hide it with Window > Hide Plug-in Windows; the inspector's Edit shows it again while it stays open.
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, hide).size() == 1 && !elements(app, hide).at(0).at("attributes").contains("disabled");
+		}));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil(editable));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(heard("plugin.editorShown"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
 }
 #endif
 

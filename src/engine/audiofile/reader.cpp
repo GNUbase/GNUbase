@@ -2,6 +2,7 @@
 #include "engine/audiofile/aacreader.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/audiofile/moviereader.h"
 
 #include <dr_flac.h>
 #include <dr_mp3.h>
@@ -457,12 +458,14 @@ namespace gnubase::engine
 		detail::File file = detail::openFile(path, "rb");
 		if (!file)
 			throw AudioFileError("can't open " + path + ": " + detail::lastError());
-		std::array<unsigned char, 4> magic{};
+		std::array<unsigned char, 12> magic{};
 		const size_t size = std::fread(magic.data(), 1, magic.size(), file.get());
 		if (!detail::seekFile(file.get(), 0, SEEK_SET))
 			throw AudioFileError("can't read " + path + ": " + detail::lastError());
-		const auto is = [&magic, size](const char* id) { return size == 4 && std::memcmp(magic.data(), id, 4) == 0; };
+		const auto is = [&magic, size](const char* id) { return size >= 4 && std::memcmp(magic.data(), id, 4) == 0; };
 
+		if (is("RIFF") && size == magic.size() && std::memcmp(magic.data() + 8, "AVI ", 4) == 0)
+			return detail::openAviReader(std::move(file), path);
 		if (is("RIFF") || is("RF64") || is("BW64") || is("riff") || is("FORM"))
 			return std::make_unique<WavReader>(std::move(file), path);
 		if (is("fLaC"))

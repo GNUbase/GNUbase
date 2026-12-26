@@ -2015,6 +2015,52 @@ TEST_CASE("merge with Include Sends keeps everything of the notes of a track who
 	CHECK(with.second.rbegin()->first == (settings.includeInserts ? 74 : 72));
 }
 
+TEST_CASE("merge gives the notes of an arpeggio or a chord the articulations of the note they come from", "[unit]")
+{
+	Project project = newProject();
+	const ObjectId piano = addTrack(project, TrackType::Instrument, "Piano");
+	ArticulationMap strings;
+	strings.id = project.newId();
+	strings.name = "Strings";
+	strings.groups = {"Technique"};
+	strings.articulations = {{"Accent", ArticulationType::Attribute, 0}};
+	SoundSlot accent;
+	accent.name = "Accent";
+	accent.articulations = {"Accent"};
+	strings.slots = {SoundSlot{}, accent};
+	project.articulationMaps[strings.id] = strings;
+	project.trackById.at(piano).articulationMap = strings.id;
+	const ObjectId part = addPart(
+		project, piano, 0, 4 * g_quarter, PartBuilder().note(1, 0, g_quarter, 60, 0, velocityFromMidi1(100)).part);
+	project.midiParts.at(part).notes.begin()->second.articulations = {"Accent"};
+	EffectSlot& slot = project.channels.at(project.trackById.at(piano).channel).midiInserts.slots[0];
+	std::vector<int> expected;
+	SECTION("a major chord")
+	{
+		slot = {"chordGenerator", true, {0}, 0, ""};
+		expected = {60, 64, 67};
+	}
+	SECTION("an arpeggio in eighths over two octaves")
+	{
+		slot = {"arpeggiator", true, {0, 1, 50, 2}, 0, ""};
+		expected = {60, 72};
+	}
+	MergeSettings settings;
+	settings.end = project.tempo.toSamples(4 * g_quarter, project.sampleRate);
+	settings.tracks = {piano};
+	settings.includeInserts = true;
+	const PartChanges changes = merge(project, settings);
+	REQUIRE(changes.addedParts.size() == 1);
+	std::vector<int> pitches;
+	for (const auto& [id, each] : project.midiParts.at(changes.addedParts[0]).notes)
+	{
+		pitches.push_back(each.pitch);
+		CHECK(each.articulations == std::vector<std::string>{"Accent"});
+	}
+	std::sort(pitches.begin(), pitches.end());
+	CHECK(pitches == expected);
+}
+
 TEST_CASE("merge with Include Inserts writes only what the effects play before the right locator", "[unit]")
 {
 	Project project = newProject();

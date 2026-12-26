@@ -147,7 +147,13 @@ namespace gnubase::ui
 		: m_engine(engine), m_binding(binding), m_reads(reads), m_strings(strings),
 		  m_wheelSteps(binding.stepOwner("event display") + "wheel"),
 		  m_curveSteps(binding.stepOwner("event display") + "curve"), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent)
+		  m_document(root.GetOwnerDocument()), m_reloadEvent(g_documentReloadEvent),
+		  m_autoScroll(binding, g_autoScrollKey,
+			  [this]
+			  {
+				  follow();
+				  showAutoScroll();
+			  })
 	{
 		m_overview = &add(root, "div", "overview");
 		m_overviewEvents = &addCanvas<EventLanes>(*m_overview, "event-lanes", "overview-events");
@@ -210,7 +216,7 @@ namespace gnubase::ui
 			{"zoom.outVertically", [this] { zoomOutVertically(); }}, {"zoom.full", [this] { zoomFull(); }},
 			{"zoom.toSelection", [this] { zoomToSelection(true); }},
 			{"zoom.toSelectionHorizontally", [this] { zoomToSelection(false); }}, {"zoom.undo", [this] { undoZoom(); }},
-			{"zoom.redo", [this] { redoZoom(); }}, {"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
+			{"zoom.redo", [this] { redoZoom(); }}, {"view.autoScroll", [this] { setAutoScroll(!m_autoScroll.on()); }}};
 		addEditActions();
 		addFadeActions();
 		addVolumeActions();
@@ -312,6 +318,8 @@ namespace gnubase::ui
 				m_shownGroup.clear(); // the Show options start with a group's first set again
 				m_automationHeights.clear();
 				m_selectedPoints.clear();
+				m_pointsBefore.clear();
+				m_automationRangeBefore.reset();
 				m_targets.clear();
 				m_targetsKeys.clear();
 				m_importJobs.clear(); // an import of the old project has nothing to say any more
@@ -402,6 +410,12 @@ namespace gnubase::ui
 				{
 					m_notifies = notifies->get<bool>();
 					m_notifiesKnown = true;
+				}
+				if (const auto constrain = values.find("audio.constrainLatency"); constrain != values.end())
+				{
+					m_constrainLatency = constrain->get<bool>();
+					m_constrainLatencyKnown = true;
+					showConstrainLatency();
 				}
 				if (const auto zoom = values.find("ui.zoomToolHorizontalOnly"); zoom != values.end())
 				{
@@ -514,6 +528,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_notifiesKnown)
 					m_notifies = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "audio.constrainLatency"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_constrainLatencyKnown)
+					return;
+				m_constrainLatency = result.value.at("value").get<bool>();
+				showConstrainLatency();
 			});
 		m_binding.send("settings.get", {{"key", "ui.zoomToolHorizontalOnly"}},
 			[this, alive](const engine::Result& result)
@@ -815,6 +837,7 @@ namespace gnubase::ui
 				m_laneTakes.push_back(-1);
 			}
 		}
+		deselectHiddenPoints();
 		const auto seconds = [this](int64_t position, bool isLinear)
 		{ return isLinear ? static_cast<double>(position) / m_time.sampleRate : m_time.tempo.toSeconds(position); };
 		std::map<uint64_t, const Json*> media;
@@ -1119,7 +1142,9 @@ namespace gnubase::ui
 					waves.push_back(wave);
 				}
 			}
-		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
+		// The takes being recorded, over their tracks' lanes, until recording.added, recording.failed or a
+		// recording.changed without tracks ends them.
+		m_recordingShown = m_cursorSample;
 		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())
 			for (const Json& recorded : m_recording.at("tracks"))
 			{
@@ -1128,7 +1153,15 @@ namespace gnubase::ui
 				if (lane == lanes.end())
 					continue;
 				const uint32_t color = colors[track];
-				for (const Json& file : recorded.at("files"))
+				if (recorded.contains("takes")) // a MIDI or instrument track
+				{
+					const auto map = drumTracks.find(track);
+					const bool drums = map != drumTracks.end();
+					showMidiTakes(recorded, lane->second, color, drums ? &drumRows[map->second] : nullptr,
+						drums ? notations[map->second] : nullptr);
+					continue;
+				}
+				for (const Json& file : recorded.value("files", Json::array()))
 				{
 					const auto recordingMedia = file.at("media").get<uint64_t>();
 					const double rate = file.at("sampleRate").get<double>();
@@ -1434,6 +1467,7 @@ namespace gnubase::ui
 				[this](const int64_t& sample)
 				{
 					setCursor(sample);
+					growMidiTakes();
 					follow();
 				});
 		}
@@ -1446,6 +1480,72 @@ namespace gnubase::ui
 		follow();
 		apply();
 		showAutoScroll();
+	}
+
+	void EventDisplay::growMidiTakes()
+	{
+		// As often as recording.changed tells of the audio takes, which show the project again too.
+		if (std::abs(m_cursorSample - m_recordingShown) >= 2048 && m_recording.is_object() &&
+			std::any_of(m_recording.at("tracks").begin(), m_recording.at("tracks").end(),
+				[](const Json& track) { return track.value("recording", false); }))
+			showProject();
+	}
+
+	void EventDisplay::showMidiTakes(const Json& recorded, size_t lane, uint32_t color,
+		const std::vector<int>* drumRows,
+		const std::shared_ptr<const std::vector<PartContents::DrumNotation>>& percussion)
+	{
+		const auto track = recorded.at("track").get<uint64_t>();
+		const Json& takes = recorded.at("takes");
+		const bool goesOn = recorded.value("recording", false) && m_playing;
+		const auto seconds = [this](int64_t position) { return static_cast<double>(position) / m_time.sampleRate; };
+		// Where an item of the last take ends that goes on: at the project cursor.
+		const auto endOf = [this](const Json& item, bool open)
+		{
+			const auto end = item.at("position").get<int64_t>() + item.at("length").get<int64_t>();
+			return open ? std::max(end, m_cursorSample) : end;
+		};
+		for (size_t index = 0; index < takes.size(); ++index)
+		{
+			const Json& take = takes[index];
+			const double start = seconds(take.at("position").get<int64_t>());
+			const double end = seconds(endOf(take, goesOn && index + 1 == takes.size()));
+			if (end <= start)
+				continue;
+			m_tracks[lane].events.push_back({start, end - start, color});
+			m_end = std::max(m_end, end);
+			PartContents::Part contents{start, end - start, {}, {}, drumRows != nullptr, {}};
+			uint64_t& id = m_recordingEventIds[{track, index}];
+			if (id == 0)
+				id = m_nextRecordingEventId++;
+			contents.id = id;
+			if (drumRows != nullptr)
+				contents.drumRows = *drumRows;
+			contents.percussion = percussion;
+			const time::TimeSignature signature = m_time.signatures.signatureAt(m_time.tempo.toTicks(start));
+			contents.beats = signature.numerator;
+			contents.beatType = signature.denominator;
+			for (const Json& note : recorded.at("notes"))
+			{
+				if (note.value("take", size_t{0}) != index)
+					continue;
+				const double noteStart = seconds(note.at("position").get<int64_t>());
+				const double noteEnd = seconds(endOf(note, goesOn && note.value("held", false)));
+				const auto at = m_time.tempo.toTicks(noteStart);
+				contents.notes.push_back({noteStart, noteEnd - noteStart, note.at("pitch").get<int>(), at,
+					m_time.tempo.toTicks(noteEnd) - at});
+			}
+			for (const Json& controller : recorded.at("controllers"))
+				if (controller.value("take", size_t{0}) == index)
+					contents.controllers.push_back(
+						{seconds(controller.at("position").get<int64_t>()), controller.value("value", 1.0)});
+			std::sort(contents.notes.begin(), contents.notes.end(),
+				[](const PartContents::Note& a, const PartContents::Note& b) { return a.start < b.start; });
+			std::sort(contents.controllers.begin(), contents.controllers.end(),
+				[](const PartContents::Controller& a, const PartContents::Controller& b)
+				{ return a.position < b.position; });
+			m_trackContents[lane].parts.push_back(std::move(contents));
+		}
 	}
 
 	void EventDisplay::setCursor(int64_t sample)
@@ -1540,9 +1640,9 @@ namespace gnubase::ui
 	void EventDisplay::follow()
 	{
 		const double visible = visibleLength();
-		if (!m_autoScroll || m_suspended || !m_playing || !(visible > 0.0))
+		if (!m_autoScroll.on() || m_suspended || !m_playing || !(visible > 0.0))
 			return;
-		if (m_autoScrollMode == AutoScrollMode::Stationary)
+		if (m_autoScroll.mode() == AutoScrollMode::Stationary)
 			scrollTo(m_cursor - (visible / 2.0));
 		else if (m_cursor < m_view.start || m_cursor >= m_view.start + visible)
 			scrollTo(m_cursor);
@@ -2257,7 +2357,7 @@ namespace gnubase::ui
 
 	void EventDisplay::setAutoScroll(bool on)
 	{
-		m_autoScroll = on;
+		m_autoScroll.setOn(on);
 		m_suspended = false;
 		follow();
 		showAutoScroll();
@@ -2265,14 +2365,14 @@ namespace gnubase::ui
 
 	void EventDisplay::setAutoScrollMode(AutoScrollMode mode)
 	{
-		m_autoScrollMode = mode;
+		m_autoScroll.setMode(mode);
 		follow();
 		showAutoScroll();
 	}
 
 	void EventDisplay::setSuspendAutoScrollWhenEditing(bool suspend)
 	{
-		m_suspendWhenEditing = suspend;
+		m_autoScroll.setSuspendWhenEditing(suspend);
 		showAutoScroll();
 	}
 
@@ -2540,9 +2640,10 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Keydown:
-			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
+			// Escape cancels a drag of edges (#732), a move of events (#799) or a drag on an automation track (#2876),
+			// and does nothing else then.
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-				(cancelResize() || cancelMove()))
+				(cancelResize() || cancelMove() || cancelAutomation()))
 			{
 				event.StopPropagation();
 				break;
@@ -2656,7 +2757,7 @@ namespace gnubase::ui
 		}
 		else if (inside(&target, m_area))
 		{
-			if (m_playing && m_autoScroll && m_suspendWhenEditing)
+			if (m_playing && m_autoScroll.on() && m_autoScroll.suspendWhenEditing())
 			{
 				m_suspended = true;
 				showAutoScroll();

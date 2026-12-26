@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The plugin bridges on Windows ARM64 (docs/features/plugin-bridges.md): an ARM64 build runs x64 and x86 test plugins in
+# the emulated plugin hosts of those architectures. ci.yml builds no ARM64, and no other machine can run them, so this
+# runs once a week, by hand, and for pull requests that change what the bridges are made of. A failure on main opens an
+# issue, or comments on the open one.
+name: Plugin bridges (Windows ARM64)
+
+on:
+  schedule:
+    - cron: "0 5 * * 0" # Sundays, 05:00 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/windows-arm64.yml
+      - cmake/bridges.cmake
+      - src/engine/plugins/pluginbinary.*
+      - tests/pluginbridge_tests.cpp
+
+permissions:
+  contents: read
+  issues: write # tools/report-ci-failure.sh
+
+concurrency:
+  group: windows-arm64-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bridges:
+    timeout-minutes: 120
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # As in ci.yml: the recursive checkout skips the VST3 SDK (update = none in .gitmodules).
+      - name: Fetch the VST3 SDK
+        run: |
+          git submodule update --init --checkout ext/vst3sdk
+          git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
+
+      # This compiler warns about the padding of some of the engine's classes, which isn't what this job is about.
+      - name: Configure
+        run: cmake --preset windows-arm64 -DGNUBASE_LTO=OFF -DGNUBASE_WARNINGS_AS_ERRORS=OFF
+
+      - name: Build
+        run: cmake --build --preset windows-arm64 --config Release --target gnubase-tests
+
+      - name: Test
+        run: build/windows-arm64/bin/Release/gnubase-tests.exe "[bridge]"
+
+      - name: Report the failure
+        if: failure() && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/report-ci-failure.sh "The plugin bridges fail on Windows ARM64"

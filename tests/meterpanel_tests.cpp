@@ -236,6 +236,8 @@ TEST_CASE("the mixer's channel meters and the meter display read the same frames
 	const std::string midiStrip = ".mixer-channel[channel=" + std::to_string(midi) + "] ";
 	CHECK(app.ui().dom(std::nullopt, midiStrip + ".mixer-meter", 0).at("elements").size() == 1);
 	CHECK(app.ui().dom(std::nullopt, midiStrip + ".mixer-meter meter", 0).at("elements").empty());
+	CHECK(app.ui().dom(std::nullopt, midiStrip + "textdisplay.mixer-volume", 0).at("elements").empty()); // no volume to
+																										 // type
 
 	// The strip's meter, a bar per side with its peak since the last frame and its peak mark, shows the frame
 	// that the master meter shows: one reader takes the peaks for both.

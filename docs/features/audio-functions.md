@@ -51,7 +51,7 @@ if the document changes meanwhile.
   floating point beyond 24), the estimated fundamental pitch, the RMS of every sample and the highest RMS of 50 ms
   windows 10 ms apart, both as AES17 has them (a full-scale sine is 0 dB). Loudness and true peak come from the loudness
   meter ([metering.md](metering.md)), which the audio is fed through offline: maximum momentary and short-term loudness,
-  integrated loudness, loudness range and the true peak per channel, 4 times oversampled, of up to 8 channels; channels
+  integrated loudness, loudness range and the true peak per channel, 4 times oversampled, of up to 16 channels; channels
   beyond have their sample peak as true peak. Loudness uses WAVEFORMATEXTENSIBLE speaker masks from WAV when their set
   bits match the channel count. FLAC reads the case-insensitive Vorbis comment field specified in [RFC
   9639](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.6.2), or its standard layout without a usable tag. FLAC
@@ -63,7 +63,8 @@ if the document changes meanwhile.
   unassigned, with unit weight; a bitmap with more, or descriptions or a tag for another channel count, is ignored.
   Front speakers weigh 1, back and side surrounds 1.41 and LFE 0. LFE still contributes to true peak and its channel
   statistics. Files without a usable layout use the default [channel format](channel-formats.md) for their count, or
-  unit weights for the first eight channels when the count is unknown.
+  unit weights for the first 16 channels when the count is unknown. Top speakers have unit weight. Of an AIFF file's
+  layout only the first eight speakers count; the channels after them have unit weight.
 - **Pitch** (`analysis::PitchEstimator`, also used by Statistics): scans each channel in fixed memory, averaging samples
   down to about 12 kHz and keeping the loudest 2048-sample window by its energy without DC. The window's spectrum
   (Hann-windowed, zero-padded to 8192 points) gives every candidate fundamental from 40 to 2000 Hz a harmonic salience:

@@ -190,7 +190,8 @@ the step in use from the settings, the snap settings and the primary time format
 
 The tools snap too: selection ranges, drawn parts and the split tool ([tools.md](tools.md)).
 
-Not yet: the editors' own grids.
+The key and drum editors draw a grid of their own ([key-editor.md](key-editor.md)). Not yet: the list and audio part
+editors' grids.
 
 ## Checks
 

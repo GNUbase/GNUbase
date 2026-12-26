@@ -98,7 +98,7 @@ In the order they are worth building. Each is a ticket of its own.
 
 | Extension | What the user gets | Wrapper | CLAP | VST3 | LV2 |
 |---|---|---|---|---|---|
-| Low latency | dynamics and limiters keep playing while latency is constrained | `LowLatency`, done | prototype above | the parameter that the controller names for the function `LowLatencyMode` (`IParameterFunctionName`), to be mapped (#3092) | none |
+| Low latency | dynamics and limiters keep playing while latency is constrained | `LowLatency`, done | prototype above | the parameter that the controller names for the function `LowLatencyMode` (`IParameterFunctionName`) | none |
 | Articulation list | Import Key Switches fills an articulation map from the instrument (reference manual p. 1284) | `KeySwitches`, done | `org.gnubase.key-switches/1` | `IKeyswitchController`, mapped | none |
 | Inline display | a compressor's curve or an equalizer's response in the mixer's slot | new | the draft `clap.mini-curve-display/3`, mapped | interface with the same curves | the inline-display extension, mapped |
 | Controller hints | the right parameters on the quick controls and on hardware from the start | new | `org.gnubase.controller-hints/1` | interface | none |

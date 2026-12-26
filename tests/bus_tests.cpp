@@ -652,14 +652,14 @@ TEST_CASE("audio.ports lists the device's ports with their busses, the main mix 
 	REQUIRE(ports.at("inputs").size() == 2);
 	CHECK(ports.at("inputs")[0] ==
 		Json{{"name", "Input 1"}, {"showAs", "Input 1"}, {"visible", true}, {"busses", {stereoIn}},
-			{"cueMixes", Json::array()}});
+			{"cueMixes", Json::array()}, {"controlRoom", Json::array()}});
 	REQUIRE(ports.at("outputs").size() == 4);
 	CHECK(ports.at("outputs")[0] ==
 		Json{{"name", "Output 1"}, {"showAs", "Output 1"}, {"visible", true}, {"busses", {stereoOut, cue}},
-			{"cueMixes", Json::array()}});
+			{"cueMixes", Json::array()}, {"controlRoom", Json::array()}});
 	CHECK(ports.at("outputs")[2] ==
 		Json{{"name", "Output 3"}, {"showAs", "Output 3"}, {"visible", true}, {"busses", Json::array()},
-			{"cueMixes", Json::array()}});
+			{"cueMixes", Json::array()}, {"controlRoom", Json::array()}});
 	CHECK(ports.at("busses") ==
 		Json::array({{{"bus", stereoIn}, {"ports", names({"Input 1", "Input 2"})}},
 			{{"bus", stereoOut}, {"ports", names({"Output 1", "Output 2"})}},

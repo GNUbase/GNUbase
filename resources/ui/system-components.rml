@@ -1,0 +1,200 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The System Component Information window (#117, docs/features/plugin-manager.md, reference manual pp. 572-574):
+     app::AppUi opens it (Studio > More Options, the UI command window.systemComponents). Its Lua reads the engine's
+     system.components: a tab for the MIDI effects, the audio codecs and the project import and export formats. The check
+     box activates a MIDI effect (system.setComponentActive), a click on the number of its instances shows the tracks
+     that it is on, and Export has app::AppUi write system.exportComponents into a file. It follows the settings and the
+     project while it is open. -->
+<rml>
+<head>
+	<title>System Component Information</title>
+	<style>
+		dialog
+		{
+			width: 640dp;
+		}
+
+		tabset
+		{
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.components
+		{
+			height: 200dp;
+			overflow-y: auto;
+		}
+
+		.components table
+		{
+			width: 100%;
+		}
+
+		.components th, .components td
+		{
+			text-align: left;
+			padding: 2dp 4dp;
+		}
+
+		.components th.active, .components th.instances
+		{
+			width: 70dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp;
+		}
+
+		.row > button
+		{
+			margin-left: 6dp;
+		}
+
+		#sc-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script>
+		SystemComponents = {}
+		local dialog = SystemComponents
+
+		local types = {"midi", "codec", "project"}
+		local columns = {"active", "instances", "name", "vendor", "category", "version"}
+		local heads = {name = "common.name", vendor = "pluginManager.vendor", version = "pluginManager.version",
+			instances = "pluginManager.instances"}
+		local components = {}
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function tr(id, arguments)
+			return gnubase.ui.translate{id = id, arguments = arguments}
+		end
+
+		local function message(document, text)
+			document:GetElementById("sc-message").inner_rml = escape(text)
+		end
+
+		local function row(index, component)
+			local midi = component.type == "midi"
+			local instances = tostring(component.instances)
+			if component.instances > 0 then
+				instances = '<button class="sc-instances" component="' .. component.id
+					.. '" onclick="SystemComponents.used(document, ' .. index .. ')">' .. instances .. "</button>"
+			end
+			return '<tr><td><input type="checkbox" class="checkbox" component="' .. component.id .. '"'
+				.. (component.active and " checked" or "") .. (midi and "" or " disabled")
+				.. ' onchange="SystemComponents.activate(document, element, ' .. index .. ')"/></td><td>' .. (midi and instances or "")
+				.. '</td><td data-i18n-user="">' .. escape(component.name) .. '</td><td data-i18n-user="">'
+				.. escape(component.vendor) .. "</td><td>" .. escape(tr("systemComponents." .. component.category))
+				.. '</td><td data-i18n-user="">' .. escape(component.version) .. "</td></tr>"
+		end
+
+		local function show(document, list)
+			components = list
+			dialog.filling = true
+			for _, each in ipairs(types) do
+				local rml = {"<table><thead><tr>"}
+				for _, key in ipairs(columns) do
+					rml[#rml + 1] = '<th class="' .. key .. '">' .. escape(tr(heads[key] or "systemComponents." .. key)) .. "</th>"
+				end
+				rml[#rml + 1] = "</tr></thead><tbody>"
+				for index, component in ipairs(components) do
+					if component.type == each then
+						rml[#rml + 1] = row(index, component)
+					end
+				end
+				rml[#rml + 1] = "</tbody></table>"
+				document:GetElementById("sc-list-" .. each).inner_rml = table.concat(rml)
+			end
+			dialog.filling = false
+		end
+
+		-- Only what changed is drawn again: the project changes often.
+		local function same(a, b)
+			if #a ~= #b then
+				return false
+			end
+			for index, component in ipairs(a) do
+				if component.active ~= b[index].active
+					or table.concat(component.tracks, "\n") ~= table.concat(b[index].tracks, "\n") then
+					return false
+				end
+			end
+			return true
+		end
+
+		local function follow()
+			if dialog.busy then
+				return
+			end
+			local list = gnubase.system.components().components
+			if dialog.document ~= nil and not same(components, list) then
+				show(dialog.document, list)
+			end
+		end
+
+		local events = {"settings.changed", "history.changed", "project.reset"}
+
+		function dialog.load(document)
+			dialog.document = document
+			show(document, gnubase.system.components().components)
+			for _, name in ipairs(events) do
+				gnubase.on(name, follow)
+			end
+		end
+
+		function dialog.close()
+			dialog.document = nil
+			for _, name in ipairs(events) do
+				gnubase.off(name, follow)
+			end
+		end
+
+		function dialog.activate(document, element, index)
+			if document == nil or dialog.filling then
+				return
+			end
+			dialog.busy = true -- the settings.changed of this must not replace the check box that is being clicked
+			local ok, result = pcall(gnubase.system.setComponentActive,
+				{id = components[index].id, active = element:HasAttribute("checked")})
+			dialog.busy = false
+			if ok then
+				components = result.components
+			end
+			message(document, ok and "" or tostring(result))
+		end
+
+		-- Where a MIDI effect is used (p. 574).
+		function dialog.used(document, index)
+			message(document, tr("systemComponents.usedOn", {name = components[index].name,
+				tracks = table.concat(components[index].tracks, ", ")}))
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.systemComponents" onshow="SystemComponents.load(document)"
+	onunload="SystemComponents.close()" data-i18n-document-title="systemComponents.title">
+	<dialog id="system-components-dialog">
+		<div class="dialog-titlebar" data-i18n="systemComponents.title"/>
+		<tabset>
+			<tab id="sc-tab-midi" data-i18n="systemComponents.midi"/>
+			<panel><div id="sc-list-midi" class="components"/></panel>
+			<tab id="sc-tab-codec" data-i18n="systemComponents.codecs"/>
+			<panel><div id="sc-list-codec" class="components"/></panel>
+			<tab id="sc-tab-project" data-i18n="systemComponents.projectFormats"/>
+			<panel><div id="sc-list-project" class="components"/></panel>
+		</tabset>
+		<div class="row">
+			<div id="sc-message"/>
+			<button id="sc-export" onclick="gnubase.ui.command{command = 'systemComponents.export'}"
+				data-i18n="systemComponents.export"/>
+			<button id="sc-close" class="primary" result="cancel" data-i18n="common.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>

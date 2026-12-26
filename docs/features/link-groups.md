@@ -25,8 +25,11 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   (p. 518). A group whose last channel goes, to another group or with its track, goes too (`linkGroup.removed`), as
   linking needs a channel; its VCA fader stays and controls nothing.
 - **What a group links** (p. 458), on by default: `volume`, `sends`, `routing` and `selection`. `volume` moves the other
-  channels' faders by as much as one moved, stopping at their ends; `pan` likewise (both through `followLinkedMove` in
-  `src/engine/document/document.cpp`, so the rules can't drift apart); `mute` passes mute, solo, solo defeat and listen
+  channels' faders by as much as one moved, stopping at their ends; a level below -60 dB, silence too, counts as
+  -60 dB in that (`linkedLevelMove`, also for send levels), so a fader pulled down to silence and back leaves the others
+  at their offsets, and one step out of silence isn't a move of 84 dB (#2916); `pan` likewise (both through
+  `followLinkedMove` in `src/engine/document/document.cpp`, so the rules can't drift apart); `mute` passes mute, solo,
+  solo defeat and listen
   on as they are, `record` record enable and monitor. `eq`, `dynamics` (the strip) and `sends` pass the changes of those
   sections on by as much as they moved (a send's pan, panLeft and panRight too), stopping at the parameters' ends, a
   switch as it is now (p. 460, without Abs): `channel.set`'s `eq`, `strip` and `sends` and `parameter.set`'s section

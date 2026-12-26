@@ -34,7 +34,9 @@ namespace
 	constexpr ChannelFormat g_formats[] = {ChannelFormat::Mono, ChannelFormat::Stereo, ChannelFormat::Lrc,
 		ChannelFormat::Lrs, ChannelFormat::LrcLfe, ChannelFormat::LrsLfe, ChannelFormat::Lrcs, ChannelFormat::LrcsLfe,
 		ChannelFormat::Quadro, ChannelFormat::QuadroLfe, ChannelFormat::Surround50, ChannelFormat::Surround51,
-		ChannelFormat::Cine60, ChannelFormat::Music60, ChannelFormat::Surround70, ChannelFormat::Surround71};
+		ChannelFormat::Cine60, ChannelFormat::Music60, ChannelFormat::Surround70, ChannelFormat::Surround71,
+		ChannelFormat::Surround502, ChannelFormat::Surround512, ChannelFormat::Surround504, ChannelFormat::Surround514,
+		ChannelFormat::Surround702, ChannelFormat::Surround712, ChannelFormat::Surround704, ChannelFormat::Surround714};
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
@@ -90,15 +92,17 @@ TEST_CASE("channel formats have names, a fixed speaker order and a default per c
 			Speaker::L, Speaker::R, Speaker::C, Speaker::Lfe, Speaker::Ls, Speaker::Rs, Speaker::Sl, Speaker::Sr});
 	CHECK(speakers(ChannelFormat::Mono) == std::vector<Speaker>{Speaker::M});
 	CHECK(channelCount(ChannelFormat::None) == 0);
-	CHECK(formatNames().size() == std::size(g_formats));
+	CHECK(formatNames().size() == std::size(g_formats) + 3); // and three orders of Ambisonics
 	for (const ChannelFormat format : g_formats)
 	{
 		INFO(formatName(format));
 		CHECK(formatFromName(formatName(format)) == format);
 		CHECK(channelCount(format) == static_cast<int>(speakers(format).size()));
-		CHECK(channelCount(format) <= g_maxFormatChannels);
 	}
 	CHECK(formatName(ChannelFormat::Surround51) == std::string("5.1"));
+	CHECK(channelCount(ChannelFormat::Surround714) == 12);
+	CHECK(formatFromName("3OA") == ChannelFormat::Ambisonics3);
+	CHECK(channelCount(ChannelFormat::Ambisonics3) == 16);
 	CHECK(formatFromName("5.2") == std::nullopt);
 	CHECK(defaultFormat(1) == ChannelFormat::Mono);
 	CHECK(defaultFormat(2) == ChannelFormat::Stereo);

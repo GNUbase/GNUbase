@@ -24,9 +24,11 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
 ```
 
 - **Windows** (`ui::Docking::addWindow`): `project` (the main window), `mixer1` to `mixer4`, `markers`,
-  `onScreenKeyboard`, `tempoTrack`, `arranger`, `transportPanel`, `timeDisplay`, `maxRecordTime`, `scriptConsole`
-  (the script console, [scripts.md](scripts.md)) and `settings`
-  ([settings-window.md](settings-window.md), which also keeps its category and page as `page`) have `open`, `bounds` and `monitor`; `channelSettings`, `editor` and
+  `onScreenKeyboard`, `tempoTrack`, `arranger`, `offlineProcessing` ([offline-processing.md](offline-processing.md)),
+  `controlRoom`, `transportPanel`, `timeDisplay`, `maxRecordTime`, `scriptConsole` (the script console,
+  [scripts.md](scripts.md)) and `settings` ([settings-window.md](settings-window.md), which also keeps its category and
+  page as `page`) have `open`, `bounds` and `monitor`; `channelSettings`, `devicePanel` (a MIDI device's panels,
+  [midi-devices.md](midi-devices.md)), `editor` and
   `sampleEditor`, which open and close with what they show, have only `bounds` and `monitor`. A window's entry gets its
   bounds and its monitor's name (the monitor it overlaps most) once it opens, moves or resizes, checked twice a second
   and at once when a window opens or closes through its command, and `open` when that changes. A window that never moved

@@ -304,8 +304,8 @@ played into a track, which aren't known to end yet; the slot actions Rename and 
 are typed or set through `articulationMap.set`), the keyboard preview and assigning triggers from a MIDI keyboard; the
 sound slot actions as a menu and Transpose All and Reassign All as dialogs of their own (they are rows of the setup);
 changing several maps' remote trigger mode and latch at once; the Add Map dialog with the map's name; importing the
-reference's own files and other applications' maps; MIDI 2.0 input attributes on Windows, which wait for the Windows
-MIDI Services backend (#1871).
+reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services
+backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AudioComponents</key>
+	<array>
+		<dict>
+			<key>type</key>
+			<string>@auType@</string>
+			<key>subtype</key>
+			<string>@auSubtype@</string>
+			<key>manufacturer</key>
+			<string>GNUt</string>
+			<key>name</key>
+			<string>GNUbase: GNUbase Test @auName@</string>
+			<key>description</key>
+			<string>A test plugin (tests/plugins/README.md)</string>
+			<key>factoryFunction</key>
+			<string>gnubaseTestAuFactory</string>
+			<key>version</key>
+			<integer>66051</integer>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>gnubase-test-@name@</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.gnubase.test.@name@.au</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>gnubase-test-@name@</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@PROJECT_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@PROJECT_VERSION@</string>
+</dict>
+</plist>

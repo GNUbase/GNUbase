@@ -16,8 +16,8 @@ namespace gnubase::pluginhost
 {
 	// Adapts one plugin format to the GNUbase plugin API. An adapter loads plugin files of its format and returns their
 	// factory, whose plugins implement plugin::Plugin on top of the format. The host has the CLAP adapter (#67), the
-	// VST3 adapter (#68) and the FST adapter (#150); AU and LV2 plug in here later. The tests' host adds a test format
-	// (tests/pluginhost/testformat.h).
+	// VST3 adapter (#68), the FST adapter (#150), on Linux the LV2 adapter (#149) and on macOS the Audio Unit adapter
+	// (#148). The tests' host adds a test format (tests/pluginhost/testformat.h).
 	class Format
 	{
 	public:

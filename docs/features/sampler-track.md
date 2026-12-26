@@ -361,7 +361,8 @@ on to `tests/sampler_tests.cpp`, with the engine's side of a load while the dumm
 back (`Engine::setSampleReader`) leaves `sampler.load` and later commands running and the sampler silent, the posted
 `audio.updateSamples` alone hands the sample over, and a project loaded over another doesn't play the other's sample
 meanwhile. It added the load and Normalize Sample messages for dropped and imported files, the lock and level as a user
-setting, the keyboard's handles, and drags released outside the window to `tests/sampler_ui_tests.cpp`. #1180 and
+setting, the keyboard's handles, and drags released outside the window to `tests/sampler_ui_tests.cpp`. #1180 and It
+also audits the panel, its empty state, an open envelope and the envelope context menu in pseudo mode.
 #1191 added a key held from polyphonic mode that a monophonic note goes back to, the loader waiting only for the files
 asked for and its end, `sharedSample` reading a file asked for while it is read once, and, with the read held back, a
 hot swap that plays the sample before on, a project loaded while the one before reads, playback waiting for the

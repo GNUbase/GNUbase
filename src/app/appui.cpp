@@ -4,6 +4,7 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
+#include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
 #include "ui/displays.h"
@@ -262,7 +263,9 @@ namespace gnubase::app
 				"Redoes the last undone zoom of the project window or the focused key, drum, audio part or sample "
 				"editor.",
 				nullptr},
-			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
+			{"view.autoScroll",
+				"Switches the auto-scroll of the project window, or of the focused key or drum editor, on or off.",
+				"F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
@@ -389,9 +392,14 @@ namespace gnubase::app
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
 			{"edit.locatorsToSelection", "Sets the locators around the selection range or the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
-			{"edit.cut", "Cuts the selection range, or else the selected events, to the clipboard.", "Mod+X"},
-			{"edit.copy", "Copies the selection range, or else the selected events, to the clipboard.", "Mod+C"},
-			{"edit.paste", "Pastes the clipboard at the selection range's start or the project cursor.", "Mod+V"},
+			{"edit.cut", "Cuts the selected automation points, or else the selection range or the selected events.",
+				"Mod+X"},
+			{"edit.copy", "Copies the selected automation points, or else the selection range or the selected events.",
+				"Mod+C"},
+			{"edit.paste",
+				"Pastes what was copied last: automation points at the project cursor, or else the clipboard at the "
+				"selection range's start or the project cursor.",
+				"Mod+V"},
 			{"edit.cutTime", "Cuts the selection range and closes the gap.", "Mod+Shift+X"},
 			{"edit.deleteTime", "Deletes the selection range and closes the gap.", "Shift+Backspace"},
 			{"edit.pasteTime", "Pastes the clipboard and moves what comes after it to make room.", "Mod+Shift+V"},
@@ -500,7 +508,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 54> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -515,6 +523,15 @@ namespace gnubase::app
 				"is off.",
 				nullptr},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
+			// The selected tracks' switches (reference manual pp. 1563-1564).
+			{"track.muteSelected", "Mutes the selected tracks, or unmutes them if every one is muted.", "M"},
+			{"track.soloSelected", "Solos the selected tracks, or turns their solo off if every one is soloed.", "S"},
+			{"track.recordEnableSelected",
+				"Record-enables the selected tracks, or turns their record enable off if every one has it on.", "R"},
+			{"track.monitorSelected",
+				"Turns monitoring on for the selected tracks, or off if every one of them monitors.", nullptr},
+			{"track.writeSelected",
+				"Turns writing automation on for the selected tracks, or off if every one of them writes.", "W"},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
 			// Render in place and freeze (docs/features/render-in-place.md).
@@ -604,6 +621,8 @@ namespace gnubase::app
 			{"automation.deleteSelectedTracks", "Deletes the automation of the selected tracks.", nullptr},
 			{"automation.deleteInRange", "Deletes the automation between the left and right locators on all tracks.",
 				nullptr},
+			{"automation.selectAllEvents", "Selects every automation point of the selected automation tracks.",
+				nullptr},
 			{"automation.fillGapsSelectedTracks",
 				"Fills the gaps in the automation curves of the selected tracks with the value before each.", nullptr},
 			{"automation.fillGapsCurrentValue",
@@ -678,7 +697,7 @@ namespace gnubase::app
 			[this](const engine::Json& parameters)
 			{
 				const auto channel = parameters.at("channel").get<uint64_t>();
-				m_shell.post([this, channel] { openInstrumentPanel(channel); });
+				m_shell.post([this, channel] { editInstrument(channel); });
 				return engine::Json::object();
 			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
@@ -696,14 +715,14 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); },
+					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
 					[this](uint64_t track)
 					{
 						m_shell.post(
 							[this, track]
 							{
 								if (m_trackList)
-									m_trackList->select({track});
+									m_trackList->selectAdded({track}); // the rack may have just added it
 							});
 					},
 					[this](Rml::Element& from, uint64_t track)
@@ -740,17 +759,18 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
-		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 983-984): the plug-in
-		// windows are the instrument panels. Hiding minimizes them; the command shows them again while it is checked.
+		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 566, 983-984): the plug-in
+		// windows are the instrument panels and the open plugin editors. Hiding minimizes the panels and hides the
+		// editors' windows; the command shows them again while it is checked.
 		m_keys.add({"window.hidePluginWindows",
-			"Hides the plug-in windows, the instrument panels, by minimizing them; while they are hidden (the menu "
-			"item is checked), shows them again.",
+			"Hides the plug-in windows, the instrument panels and plugin editors: minimizes the panels and hides the "
+			"editors' windows; while they are hidden (the menu item is checked), shows them again.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				// The menu disables it then, but a key command or a script still runs it: with nothing to hide, the
 				// next panel would open with the item checked.
 				const auto panels = instrumentPanels();
-				if (panels.empty())
+				if (panels.empty() && m_openPluginEditors.empty())
 					return;
 				m_pluginWindowsHidden = !m_pluginWindowsHidden;
 				for (const auto& panel : panels)
@@ -758,21 +778,30 @@ namespace gnubase::app
 						m_shell.minimize(panel.first);
 					else
 						m_shell.restore(panel.first);
+				const std::set<uint64_t> editors = m_openPluginEditors;
+				for (const uint64_t slot : editors)
+					m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", !m_pluginWindowsHidden}},
+						[](const engine::Result&) {});
 			}});
 		m_keys.checkWhen("window.hidePluginWindows", [this](const engine::Json&) { return m_pluginWindowsHidden; });
-		m_keys.add({"window.closePluginWindows", "Closes all plug-in windows, the instrument panels.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
-			{
-				// Not under the event handler of a panel's own menu.
-				m_shell.post(
-					[this]
-					{
-						for (const auto& panel : instrumentPanels())
-							m_shell.close(panel.first);
-					});
-			}});
+		m_keys.add(
+			{"window.closePluginWindows", "Closes all plug-in windows: the instrument panels and the plugin editors.",
+				[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{
+					// Not under the event handler of a panel's own menu.
+					m_shell.post(
+						[this]
+						{
+							for (const auto& panel : instrumentPanels())
+								m_shell.close(panel.first);
+							const std::set<uint64_t> editors = m_openPluginEditors;
+							for (const uint64_t slot : editors)
+								m_binding.send("plugin.closeEditor", {{"slot", slot}}, [](const engine::Result&) {});
+						});
+				}});
 		for (const char* command : {"window.hidePluginWindows", "window.closePluginWindows"})
-			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return !instrumentPanels().empty(); });
+			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*)
+				{ return !instrumentPanels().empty() || !m_openPluginEditors.empty(); });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -831,6 +860,83 @@ namespace gnubase::app
 				});
 	}
 
+	bool AppUi::isHostedInstrument(uint64_t channel) const
+	{
+		if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+			return false;
+		for (const engine::Json& each : m_eventDisplay->project().value("channels", engine::Json::array()))
+			if (each.value("id", uint64_t{0}) == channel)
+				return engine::isPluginId(each.value("instrument", std::string()));
+		return false;
+	}
+
+	void AppUi::editInstrument(uint64_t channel)
+	{
+		if (!isHostedInstrument(channel))
+		{
+			openInstrumentPanel(channel);
+			return;
+		}
+		m_binding.send("plugin.openEditor", {{"slot", channel}},
+			[this, channel](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					openInstrumentPanel(channel);
+					return;
+				}
+				const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
+				m_editInstrumentJobs[job] = channel;
+				// The job may have ended before this came: job.get tells.
+				m_binding.send("job.get", {{"job", job}},
+					[this](const engine::Result& state)
+					{
+						if (state.ok() && state.value.at("job").at("state") != "running")
+							editInstrumentJobEnded(state.value.at("job"));
+					});
+			});
+	}
+
+	void AppUi::editInstrumentJobEnded(const engine::Json& job)
+	{
+		const auto found = m_editInstrumentJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_editInstrumentJobs.end())
+			return;
+		const uint64_t channel = found->second;
+		m_editInstrumentJobs.erase(found);
+		// The hosted instrument's plugin has no editor, or it can't open: the generic control panel has its
+		// parameters.
+		if (job.at("state") != "done")
+		{
+			openInstrumentPanel(channel);
+			return;
+		}
+		// An editor that Window > Hide Plug-in Windows hid is still open, so opening it was a no-op: show it.
+		const engine::Json& result = job.at("result");
+		if (result.is_object() && !result.value("shown", true))
+			m_binding.send("plugin.setEditorShown", {{"slot", channel}, {"shown", true}}, [](const engine::Result&) {});
+	}
+
+	void AppUi::editorKey(const engine::Json& data)
+	{
+		const uint32_t modifiers = data.at("modifiers").get<uint32_t>();
+		int rmlModifiers = 0;
+		if ((modifiers & 1) != 0)
+			rmlModifiers |= Rml::Input::KM_SHIFT;
+		if ((modifiers & 2) != 0)
+			rmlModifiers |= Rml::Input::KM_CTRL;
+		if ((modifiers & 4) != 0)
+			rmlModifiers |= Rml::Input::KM_ALT;
+		if ((modifiers & 8) != 0)
+			rmlModifiers |= Rml::Input::KM_META;
+		const ui::KeyPress keys = ui::editorKeyPress(data.at("scancode").get<uint32_t>(),
+			data.at("character").get<uint32_t>(), rmlModifiers, data.at("repeat").get<bool>());
+		if (data.at("down").get<bool>())
+			m_keys.press(m_main, keys);
+		else
+			m_keys.released(keys);
+	}
+
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
 		std::ostream& output, int msaaSamples, bool pseudoLocalized)
 		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples), m_strings(resources / "strings/en.json"),
@@ -858,7 +964,11 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 				  m_pluginsTried = false;
+				  m_openPluginEditors.clear();
+				  m_editInstrumentJobs.clear();
+				  m_pluginWindowsHidden = false;
 				  showMissingFiles();
+				  showMissingPorts();
 			  })),
 		  m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
@@ -868,12 +978,33 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
+		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened", [this](const engine::Event& event)
+			  { m_openPluginEditors.insert(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed", [this](const engine::Event& event)
+			  { m_openPluginEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorKey(
+			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
+		  m_editInstrumentJobFinished(m_binding.on(
+			  "job.finished", [this](const engine::Event& event) { editInstrumentJobEnded(event.data.at("job")); })),
+		  m_audioChangedEvent(
+			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		chooseLanguage(resources / "strings");
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openSettingsDialog(window, "projectSetup"); });
+		m_files.onStartScreenLeft(
+			[this]
+			{
+				// Once the start screen is gone.
+				m_shell.post(
+					[this]
+					{
+						if (m_askPortsLater)
+							showMissingPorts();
+					});
+			});
 		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
@@ -897,7 +1028,10 @@ namespace gnubase::app
 		m_binding.send("audio.get", engine::Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (result.ok() && result.value.at("failed").is_object())
+				if (!result.ok())
+					return;
+				followAudioDevice(result.value);
+				if (result.value.at("failed").is_object())
 					showAudioFallback(result.value.at("failed"), result.value.at("device"));
 			});
 	}
@@ -929,10 +1063,9 @@ namespace gnubase::app
 				updateMenus();
 				// The panels' lights read the meters once a frame only while a panel is open.
 				if (m_panelLights && instrumentPanels().empty())
-				{
 					m_panelLights.reset();
+				if (m_pluginWindowsHidden && instrumentPanels().empty() && m_openPluginEditors.empty())
 					m_pluginWindowsHidden = false;
-				}
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->update();
 				// The cutting positions show while the quantize panel is open.
@@ -1026,6 +1159,12 @@ namespace gnubase::app
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
 					}
+					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
+					if (tracks != m_recordFocus)
+					{
+						m_recordFocus = tracks;
+						m_binding.sendState("recording.followSelection", {{"tracks", tracks}});
+					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
 							tracks, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
@@ -1094,6 +1233,8 @@ namespace gnubase::app
 		m_keys.bind({"Mod+T", "window.tempoTrack"});
 		m_keys.add({"window.arranger", "Opens or closes the arranger editor.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleArranger(); }); }});
+		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -1247,7 +1388,7 @@ namespace gnubase::app
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::ChordPadsPanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](float x, float y)
 					{
 						return m_eventDisplay ? m_eventDisplay->trackAt(x, y)
@@ -1276,7 +1417,7 @@ namespace gnubase::app
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
 		m_docking.add({"sampler", "Sampler", "project", "lower", [this](Rml::Element& element)
 			{
-				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, element,
+				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, m_strings, element,
 					[this](uint64_t track, bool keepSettings)
 					{
 						const ui::Window* window = m_docking.windowOf("sampler");
@@ -1307,7 +1448,7 @@ namespace gnubase::app
 		m_docking.add({"drumMachine", "Drum Machine", "project", "lower", [this](Rml::Element& element)
 			{
 				auto drums = std::make_shared<ui::DrumMachinePanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](uint64_t track, int pad)
 					{
 						const ui::Window* window = m_docking.windowOf("drumMachine");
@@ -1391,7 +1532,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Medium",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
+						{"All files", "*"}},
 					true, true);
 			}});
 		const auto insertPoolClips = [this](bool oneTrack)
@@ -1548,6 +1690,27 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_keys.add({"pluginManager.report",
+			"Saves the plug-in report, a text about the system and the known plugins, into a file that the user "
+			"chooses.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				exportFile(window, m_strings.text("pluginManager.report"), {"Text files", "txt"}, "Plug-in Report.txt",
+					"plugins.report", "notices.exportPluginReport");
+			}});
+		m_keys.add({"window.systemComponents",
+			"Opens the System Component Information, which lists the MIDI effects, audio codecs and project formats "
+			"that "
+			"GNUbase has, and activates MIDI effects.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "system-components.rml", m_systemComponents); }});
+		m_keys.add({"systemComponents.export",
+			"Exports the system component information into an XML file that the user chooses.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				exportFile(window, m_strings.text("systemComponents.title"), {"XML files", "xml"},
+					"System Components.xml", "system.exportComponents", "notices.exportSystemComponents");
+			}});
 		m_keys.add({"window.midiDeviceManager",
 			"Opens the MIDI device manager, which installs and removes MIDI devices and shows their patch banks.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -1656,9 +1819,23 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Audio Files",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
+						{"All files", "*"}},
 					true, false);
 			}});
+		// File > Import > Audio from Video File, and Media > Extract Audio from Video File into the pool only
+		// (reference manual pp. 363, 1541, #479).
+		for (const bool clipsOnly : {false, true})
+			m_keys.add({clipsOnly ? "pool.extractAudio" : "file.importVideoAudio",
+				clipsOnly ? "Extracts the audio of video files into the pool, without events."
+						  : "Imports the audio of video files into the project window at the project cursor.",
+				[this, clipsOnly](ui::Window& window, Rml::Element* /*zone*/)
+				{
+					chooseImport(window, "Import Audio from Video File",
+						{{"Video files", "mp4;m4v;mov;avi"}, {"All files", "*"}}, true, clipsOnly);
+				}});
+		m_keys.add({"file.importAudioCd", "Opens the Import from Audio CD dialog, which imports tracks of an audio CD.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "import-audio-cd.rml"); }});
 		// File > Import > MIDI File asks first whether to create a new project (reference manual p. 365, #478).
 		m_keys.add({"file.importMidi",
 			"Imports a standard MIDI file, into a new project or the open one, as the user chooses, with the options "
@@ -1727,7 +1904,8 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
-		for (const char* command : {"file.importAudio", "file.importMidi", "file.exportMidi", "pool.import"})
+		for (const char* command : {"file.importAudio", "file.importAudioCd", "file.importVideoAudio",
+				 "file.importMidi", "file.exportMidi", "pool.import", "pool.extractAudio"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		// File > Export (docs/features/mixdown.md): the Export Audio Mixdown dialog, and Quick Audio Export into a WAV
 		// file chosen in the OS's file dialog.
@@ -2028,6 +2206,10 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
+				// F switches the focused key or drum editor's own auto-scroll (pp. 316, 1192).
+				if (std::string(command.id) == "view.autoScroll")
+					for (const char* zone : {"keyEditor", "controllerLanes"})
+						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
@@ -2110,6 +2292,9 @@ namespace gnubase::app
 								(m_eventDisplay &&
 									(!m_eventDisplay->selection().empty() || m_eventDisplay->range().has_value())));
 					});
+			else if (id == "automation.selectAllEvents")
+				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
+					{ return m_trackList != nullptr && !m_trackList->selectedLanes().empty(); });
 			else if (id == "track.pasteAutomationAll")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
@@ -2165,7 +2350,7 @@ namespace gnubase::app
 					return false;
 				const std::string key = parameters.begin().key();
 				return (key == "audioRecordMode" || key == "midiRecordMode" || key == "midiCycleRecordMode" ||
-						   key == "startMode") &&
+						   key == "recordMode" || key == "recordStart" || key == "startMode") &&
 					m_transport.value(key, engine::Json()) == parameters.begin().value();
 			});
 		// Play Project Range acts on the project window's current selection.
@@ -2723,6 +2908,9 @@ namespace gnubase::app
 				const engine::Json& values = event.data.at("values");
 				if (const auto value = values.find("mixer.snapshotRecall"); value != values.end())
 					*m_snapshotRecall = *value;
+				// Whether the selected tracks are record-enabled changes with these at once.
+				if (values.contains("editing.recordSelectedMidi") || values.contains("editing.recordSelectedAudio"))
+					m_recordFocus.reset();
 			}));
 	}
 
@@ -3355,7 +3543,7 @@ namespace gnubase::app
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
-			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_strings, *tracks);
+			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
@@ -3496,7 +3684,7 @@ namespace gnubase::app
 				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
 			m_trackList->onEditInstrument(
-				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+				[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 			m_trackList->onClickPatternOption(
 				[this](const std::string& option)
 				{
@@ -3673,22 +3861,39 @@ namespace gnubase::app
 			m_docking.saveWindows();
 			return;
 		}
+		openWindow(m_arrangerWindow, "arranger", "Arranger", {640, 360}, "arranger-editor.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleControlRoom()
+	{
+		if (m_shell.find(m_controlRoomWindow) != nullptr)
+			m_shell.close(m_controlRoomWindow);
+		else
+			openWindow(
+				m_controlRoomWindow, "controlRoom", m_strings.text("controlRoom.title"), {340, 640}, "control-room.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
+	Rml::ElementDocument& AppUi::openWindow(
+		ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document)
+	{
 		ui::WindowSpec spec;
-		spec.title = "Arranger";
-		spec.size = {640, 360};
-		spec.bounds = m_docking.bounds("arranger");
+		spec.title = std::move(title);
+		spec.size = size;
+		spec.bounds = m_docking.bounds(name);
 		spec.hidden = m_hidden;
 		const ui::Window& window = m_shell.open(spec);
-		m_arrangerWindow = window.id();
-		const std::filesystem::path file = m_resources / "ui" / "arranger-editor.rml";
-		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		if (document == nullptr)
+		id = window.id();
+		const std::filesystem::path file = m_resources / "ui" / document;
+		Rml::ElementDocument* loaded = window.context().LoadDocument(file.generic_u8string());
+		if (loaded == nullptr)
 		{
-			m_shell.close(m_arrangerWindow);
-			throw std::runtime_error("cannot load the arranger editor from " + file.u8string());
+			m_shell.close(id);
+			throw std::runtime_error("cannot load the window " + file.u8string());
 		}
-		document->Show();
-		m_docking.saveWindows();
+		return *loaded;
 	}
 
 	void AppUi::chooseImport(
@@ -3844,6 +4049,8 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		actions.openDevicePanel = [this](const std::string& device)
+		{ m_shell.post([this, device] { openDevicePanel(device); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
 		// window, later in the step.
 		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
@@ -3913,6 +4120,7 @@ namespace gnubase::app
 				[this](uint64_t track) { return m_trackList->shows(track); });
 			if (shown.empty() && !tracks.empty())
 				return;
+			m_trackList->deselectLanes(); // so that Paste doesn't go onto an automation track selected before (#2876)
 			m_trackList->select(shown);
 			syncMixers(&from);
 		};
@@ -4276,6 +4484,19 @@ namespace gnubase::app
 					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
 						editor->activatePart(next);
 				}});
+		m_keys.add({"editor.repeatLoop",
+			"Fills the focused editor's active MIDI part up with the events of its independent track loop.",
+			[this](ui::Window& window, Rml::Element* zone)
+			{
+				if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+					editor->repeatLoop();
+			}});
+		m_keys.enableWhen("editor.repeatLoop",
+			[this](ui::Window& window, Rml::Element* zone)
+			{
+				const ui::MidiEditor* editor = midiEditorOf(window, zone);
+				return editor != nullptr && editor->canRepeatLoop();
+			});
 	}
 
 	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
@@ -5008,8 +5229,10 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setOpenDevicePanel(
+			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
 		inspector->setEditInstrument(
-			[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(
@@ -5076,6 +5299,78 @@ namespace gnubase::app
 				if (result.ok() && !result.value.at("missingMedia").empty())
 					openMissingFiles(m_main);
 			});
+	}
+
+	void AppUi::exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
+		const std::string& name, const std::string& command, const std::string& notice)
+	{
+		ui::FileDialog dialog;
+		dialog.kind = ui::FileDialogKind::Save;
+		dialog.title = title;
+		dialog.filters = {filter};
+		dialog.location = name;
+		dialog.parent = window.id();
+		m_shell.showFileDialog(dialog,
+			[this, id = window.id(), extension = "." + filter.extensions, command, notice](
+				const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+					logging::warning("The file dialog failed: {}", result.error);
+				if (result.files.empty())
+					return;
+				std::filesystem::path file = result.files.front();
+				if (file.extension().empty())
+					file += extension;
+				m_binding.send(command, {{"path", file.u8string()}},
+					[this, id, notice](const engine::Result& written)
+					{
+						if (!written.ok())
+							m_files.showNotice(id, notice, written.error);
+					});
+			});
+	}
+
+	void AppUi::showMissingPorts()
+	{
+		Rml::Context& context = m_main.context();
+		m_askPortsLater = m_files.startScreenComing();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			m_askPortsLater =
+				m_askPortsLater || text::endsWith(context.GetDocument(i)->GetSourceURL(), "start-screen.rml");
+		if (m_askPortsLater || m_audioStandsIn)
+			return;
+		m_binding.send("audio.ports", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				// As the app starts, audio.get says only now that a fallback stands in.
+				if (!result.ok() || m_audioStandsIn)
+					return;
+				const engine::Json& missing = result.value.at("missing");
+				if (std::none_of(missing.begin(), missing.end(), [&result](const engine::Json& port)
+						{ return !result.value.at(port.at("direction") == "input" ? "inputs" : "outputs").empty(); }))
+					return;
+				// It lists the open project's busses: it closes with it.
+				m_projectDialogs.push_back(openOnce(m_main, "missing-ports.rml", m_missingPorts).GetObserverPtr());
+			});
+	}
+
+	void AppUi::followAudioDevice(const engine::Json& status)
+	{
+		const bool stoodIn = m_audioStandsIn;
+		m_audioStandsIn = status.at("lost").is_object() || status.at("failed").is_object();
+		std::string device;
+		if (const engine::Json& now = status.at("device"); now.is_object())
+			device =
+				engine::Json{now.at("backend"), now.at("id"), now.at("inputChannels"), now.at("outputChannels")}.dump();
+		// The user can also keep the fallback as the device, which held the dialog back until then.
+		const bool changed = (m_audioDevice.has_value() && *m_audioDevice != device) || (stoodIn && !m_audioStandsIn);
+		m_audioDevice = device;
+		if (!changed)
+			return;
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_missingPorts.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it lists the ports of the device before
+		showMissingPorts();
 	}
 
 	void AppUi::chooseMissingPath(uint64_t media, const std::string& name)
@@ -5399,6 +5694,12 @@ namespace gnubase::app
 			if (ui::KeyEditor* keys = keyEditorOf(zone))
 			{
 				keys->setMute(id == "edit.mute");
+				return;
+			}
+		if (id == "view.autoScroll")
+			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
+			{
+				keys->toggleAutoScroll();
 				return;
 			}
 		// The nudge commands act on the focused audio part editor's selected events.

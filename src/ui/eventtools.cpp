@@ -142,15 +142,7 @@ namespace gnubase::ui
 		if (m_automationRange && tool != Tool::RangeSelection)
 		{
 			// And so do the points in a range of an automation track.
-			std::map<uint64_t, std::set<uint64_t>> points;
-			if (const auto found = m_automation.find(m_automationRange->lane); found != m_automation.end())
-			{
-				const AutomationView& lane = found->second;
-				const RangePoints range = rangePoints(lane);
-				for (size_t i = 0; i < lane.points.size(); ++i)
-					if (lane.points[i].position >= range.start && lane.points[i].position <= range.end)
-						points[lane.id].insert(lane.ids[i]);
-			}
+			std::map<uint64_t, std::set<uint64_t>> points = pointsInRange();
 			setAutomationRange(std::nullopt);
 			selectPoints(std::move(points));
 		}

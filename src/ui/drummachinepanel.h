@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -42,7 +43,7 @@ namespace gnubase::ui
 		// loadSample asks for a file to load onto a pad of a drum track; addTrack adds one (Add Drum Track, the
 		// button of the empty panel); preset opens the track preset dialog for the drum track, mode "load" or "save"
 		// (Load Track Preset and preset management, reference manual pp. 939-940).
-		DrumMachinePanel(EngineBinding& binding, Rml::Element& element,
+		DrumMachinePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
 			std::function<void(uint64_t track, int pad)> loadSample = {}, std::function<void()> addTrack = {},
 			std::function<void(uint64_t track, const std::string& mode)> preset = {});
 		~DrumMachinePanel() override;
@@ -81,6 +82,7 @@ namespace gnubase::ui
 		void show();
 		void set(uint32_t id, double value, int gesture);
 		void showMessage(const std::string& text);
+		void showError(const char* id, const std::string& error);
 		double value(uint32_t id) const;
 		std::string padName(int pad) const;
 		void sound(int pad);
@@ -89,6 +91,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::function<void(uint64_t track, int pad)> m_loadSample;
 		std::function<void()> m_addTrack;
 		std::function<void(uint64_t track, const std::string& mode)> m_preset;

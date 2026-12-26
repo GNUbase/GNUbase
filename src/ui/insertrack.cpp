@@ -633,7 +633,7 @@ namespace gnubase::ui
 			return;
 		m_showing = true;
 		const uint64_t channelId = channel.at("id").get<uint64_t>();
-		const bool bus = channel.contains("direction"); // an output bus can't split a slot's output
+		const bool bus = channel.contains("direction"); // a bus can't split a slot's output
 		const int preFaderSlots =
 			static_cast<int>(channel.value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 		const widgets::Options destinations = bus ? widgets::Options() : splitDestinations(project, channelId);
@@ -1114,7 +1114,7 @@ namespace gnubase::ui
 					Json{{"command", "plugin.insert"},
 						{"parameters", {{"channel", channelId}, {"plugin", plugin}, {"index", m_effectMenuSlot}}}}});
 			m_binding.send("history.transaction", {{"description", "Replace Insert Effect"}, {"commands", commands}},
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				[this, alive = std::weak_ptr<bool>(m_alive), plugin](const engine::Result& result)
 				{
 					if (alive.expired())
 						return;
@@ -1123,12 +1123,16 @@ namespace gnubase::ui
 						showAgain();
 						return;
 					}
-					m_openPanels.insert(result.value.at("results").at(1).at("slot").at("id").get<uint64_t>());
+					const uint64_t added = result.value.at("results").at(1).at("slot").at("id").get<uint64_t>();
+					if (plugin.rfind("builtin:", 0) == 0)
+						m_openPanels.insert(added);
+					else
+						toggleEditor(added);
 				});
 			return;
 		}
 		m_binding.send("plugin.insert", {{"channel", channelId}, {"plugin", plugin}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, alive = std::weak_ptr<bool>(m_alive), plugin](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
@@ -1137,7 +1141,11 @@ namespace gnubase::ui
 					showAgain();
 					return;
 				}
-				m_openPanels.insert(result.value.at("slot").at("id").get<uint64_t>());
+				const uint64_t added = result.value.at("slot").at("id").get<uint64_t>();
+				if (plugin.rfind("builtin:", 0) == 0)
+					m_openPanels.insert(added);
+				else
+					toggleEditor(added);
 			});
 	}
 

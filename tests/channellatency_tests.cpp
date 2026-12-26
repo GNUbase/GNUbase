@@ -35,6 +35,12 @@ using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using gnubase::test::waitForPlugin;
 
+// CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file
+// on its own.
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
 namespace
 {
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -213,6 +219,55 @@ TEST_CASE("channel.latency reports the slots' plugins' latency, the strip's limi
 	CHECK_THAT(client.call("channel.latency", {{"channels", {999999}}}).error, ContainsSubstring("no channel"));
 }
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("channel.latency shows what the latency test plugin reports from its host process", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60)); // on a loaded machine
+	Client client(engine);
+	const ObjectId channel = audioTrack(client);
+	// Loaded once, so that the engine knows the plugin.
+	REQUIRE(engine.pluginHosts().load({"test:latency", "", "GNUbase"}).get() != nullptr);
+	const ObjectId slot = insert(client, channel, "test:latency");
+	waitForPlugin(client, slot, "active");
+
+	// The plugin's default, 64 samples.
+	Json latency = latencyOf(client, channel);
+	CHECK(sourceOf(latency, "insert").at("name") == "GNUbase Test Latency");
+	CHECK(sourceOf(latency, "insert").at("latency") == 64);
+	CHECK(latency.at("total") == 64);
+	CHECK_THAT(latency.at("totalMs").get<double>(), WithinAbs(64.0 / 48.0, 0.001));
+
+	// Set to 480 samples, it asks for a restart and reports them after it.
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", 480.0}});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (latencyOf(client, channel).at("total") != 480 && std::chrono::steady_clock::now() < deadline)
+	{
+		run(client, "audio.render", {{"frames", 128}}); // the plugin takes the value with a block
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	CHECK(latencyOf(client, channel).at("total") == 480);
+
+	// The test format gives every plugin a low-latency mode, which constraining switches on a live path. The channel
+	// that goes live, and the switch, start the plugin again.
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	waitForPlugin(client, slot, "active");
+	CHECK(sourceOf(latencyOf(client, channel), "insert").at("hasLowLatency") == true);
+	for (const bool constrained : {true, false})
+	{
+		CAPTURE(constrained);
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", constrained}});
+		waitForPlugin(client, slot, "active");
+		latency = latencyOf(client, channel);
+		CHECK(sourceOf(latency, "insert").at("lowLatency") == constrained);
+		CHECK(sourceOf(latency, "insert").at("off") == false);
+		CHECK(latency.at("total") == (constrained ? 120 : 480)); // the mode leaves a quarter
+	}
+}
+#endif
+
 TEST_CASE(
 	"latency constraining turns the slots of live-path channels above the threshold off and back on", "[integration]")
 {
@@ -313,6 +368,48 @@ TEST_CASE("latency constraining turns off the inserts of output busses", "[integ
 	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
 	CHECK_THAT(peak(), WithinAbs(0.5, 0.01));
 	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
+}
+
+TEST_CASE("latency constraining leaves an input bus's inserts alone", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 60},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	ObjectId input = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && bus.at("parent") == 0)
+		{
+			input = bus.at("id").get<ObjectId>();
+			break;
+		}
+	REQUIRE(input != 0);
+	const ObjectId slot = insert(client, input, "builtin:limiter");
+	waitForPlugin(client, slot, "active");
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", -18.0}});
+	// An input bus processes what tracks record from it, so constraining doesn't turn its limiter off: the monitored
+	// sine stays at the limiter's ceiling.
+	const auto peak = [&client]
+	{
+		constexpr int64_t frames = 9600;
+		run(client, "audio.render", {{"frames", 48000}});
+		const auto end = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		const Json captured =
+			run(client, "audio.capture", {{"channel", 0}, {"start", end - frames}, {"frames", frames}});
+		double highest = 0.0;
+		for (const double sample : captured.at("samples").get<std::vector<double>>())
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	const double limited = std::pow(10.0, -18.0 / 20.0);
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
 	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
 }
 

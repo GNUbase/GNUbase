@@ -3,6 +3,7 @@
 
 #include "ui/stringtable.h"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -29,4 +30,7 @@ namespace gnubase::ui
 	// The message id as RML for a dialog's text: the message encoded, and each argument, user data such as a file or
 	// template name, encoded in a span marked data-i18n-user, which the pseudo-localization audit leaves as it is.
 	std::string localizedRml(const StringTable& strings, std::string_view id, const StringTable::Arguments& arguments);
+	// The same for a plural message, choosing its form by count.
+	std::string localizedRml(
+		const StringTable& strings, std::string_view id, uint64_t count, const StringTable::Arguments& arguments);
 }
