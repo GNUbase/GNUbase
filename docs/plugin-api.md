@@ -432,7 +432,6 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | none | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 | `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
-| `LowLatency` | none | the parameter that `IParameterFunctionName` names for `kLowLatencyMode` | none | none | none |
 
 ### Parameters
 
@@ -460,7 +459,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `Latency` | `latency` | `getLatencySamples` | `Latency` (seconds) | latency output port | `initialDelay` |
 | `Tail` | `tail` | `getTailSamples` | `TailTime` (seconds) | none: infinite | `effGetTailSize` |
 | `HostTail` | `tail.changed` | none: read again after every restart | `TailTime` property listener | none | none |
-| `LowLatency` | GNUbase's `org.gnubase.low-latency/1` | not mapped yet: the parameter named for the function `LowLatencyMode` (`IParameterFunctionName`, #3092) | none | none | none |
+| `LowLatency` | GNUbase's `org.gnubase.low-latency/1` | the parameter that `IParameterFunctionName` names for `kLowLatencyMode` | none | none | none |
 | `Render` | `render.has_hard_realtime_requirement` | none | none | `lv2:isLive` | none |
 | `HostTrackInfo`, `TrackInfoListener` | `track-info`, the plugin's `changed` | `IInfoListener::setChannelContextInfos`, called again on changes | `ContextName` | none | none |
 | `Voices`, `HostVoices` | `voice-info`, `voice-info.changed` | none | none | none | none |
