@@ -577,7 +577,8 @@ namespace gnubase::engine::midifile
 					// what playback plays, which a file can't hold.
 					const Ticks written = partStart + note->position;
 					const time::Samples by = noteDelay(m_project, written, delay);
-					const Ticks at = delayedTicks(m_project, written, by);
+					const Ticks at =
+						std::max<Ticks>(delayedTicks(m_project, written, by), 0); // between samples, below 0
 					if (written >= partEnd || !inRange(at) || !midi::notePlays(*note, part.id))
 						continue;
 					const Ticks ends =

@@ -353,9 +353,10 @@ namespace gnubase::engine::midi
 	// probability and velocity variance (pp. 1171, 1173). The parts stay, with their root keys and Global Transpose
 	// settings; one whose transposed notes don't fit 0-127 becomes Independent, a pattern event an ordinary part, and a
 	// shared copy leaves its copies. With a delay a part moves along with its events, but not to before the project's
-	// start, and gets longer where the notes held there need it. Muted parts are frozen too and stay muted. Parts that
-	// play as they are stay as they are, and so do bypassed modifiers and inserts and events that don't play for lying
-	// outside their part, for their drum sound being muted or, on a track with inserts, being muted themselves.
+	// start, and gets longer where the notes held there or what the inserts play need it. Muted parts are frozen too
+	// and stay muted. Parts that play as they are stay as they are, and so do bypassed modifiers and inserts and events
+	// that don't play for lying outside their part, for their drum sound being muted or, on a track with inserts, being
+	// muted themselves.
 	PartChanges freezeModifiers(Project& project, ObjectId track);
 
 	enum class DissolveBy : uint8_t

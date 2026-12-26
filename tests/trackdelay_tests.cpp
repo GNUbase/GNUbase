@@ -1090,6 +1090,85 @@ TEST_CASE("Freeze MIDI Modifiers keeps the order of the notes a delay holds at t
 	CHECK(frozen.at("notes").size() == 3);
 }
 
+TEST_CASE("Freeze MIDI Modifiers keeps the length of what plays where a delay holds notes at the project start",
+	"[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	const auto freezesTheSame = [&](double ms, bool inserts = false)
+	{
+		song.delay(probe, ms);
+		const Json played = playedBy(song, probe);
+		const std::vector<float> samples = song.play(0, 120000);
+		REQUIRE(peak(samples) >= 1.0F);
+		freezeModifiers(song, probe);
+		CHECK((inserts || playedBy(song, probe) == played)); // the snapshot has the notes before the inserts
+		CHECK(firstDifference(song.play(0, 120000), samples) == -1);
+	};
+	SECTION("what an arpeggiator plays past the part's moved end")
+	{
+		const int64_t length = GENERATE(12000, 96000);
+		run(song.client, "event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", length - 48000}});
+		song.addNote(part, 1000, length, 60);
+		run(song.client, "channel.set",
+			{{"channel", probe.channel}, {"midiInserts", {{"divider", 0}, {"slots", {{{"effect", "arpeggiator"}}}}}}});
+		freezesTheSame(-250.0, true); // 12000 samples
+	}
+	SECTION("a release phase of a note at the project's start, cut at the part's end")
+	{
+		run(song.client, "event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", 24000 - 48000}});
+		run(song.client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", 0}, {"length", ticks(9000)}, {"pitch", 60}, {"velocity", 0.8},
+						{"releaseLength", ticks(60000)},
+						{"expressions", {{{"type", "brightness"}, {"position", ticks(40000)}, {"value", 0.25}}}}}}}});
+		freezesTheSame(-30.0);
+		CHECK(run(song.client, "project.get").at("midiParts").at(0).at("length") == 24000);
+	}
+	SECTION("notes between two samples")
+	{
+		Json notes = Json::array();
+		for (int64_t i = 0; i < 72; ++i) // a sample is 71.68 ticks
+			notes.push_back({{"position", ticks(1000) + i}, {"length", ticks(100) + 35}, {"pitch", 30 + i},
+				{"velocity", 0.8}, {"expressions", {{{"type", "brightness"}, {"position", 36}, {"value", 0.25}}}}});
+		run(song.client, "note.add", {{"part", part}, {"notes", notes}});
+		freezesTheSame(-30.0);
+	}
+}
+
+TEST_CASE("Freeze MIDI Modifiers moves muted notes with their length in time", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	addTempoChanges(song);
+	run(song.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", ticks(13000)}, {"length", ticks(5000)}, {"pitch", 60}, {"velocity", 0.8}},
+					{{"position", ticks(13000)}, {"length", ticks(5000)}, {"pitch", 64}, {"velocity", 0.8},
+						{"mute", true}}}}});
+	song.delay(probe, 100.0);
+	const auto start = song.rendered(probe).notes.at(0).start;
+	const auto end = song.rendered(probe).notes.at(0).end;
+	// An insert that plays nothing of the muted note, which stays in the part.
+	run(song.client, "channel.set",
+		{{"channel", probe.channel}, {"midiInserts", {{"divider", 0}, {"slots", {{{"effect", "arpeggiator"}}}}}}});
+	freezeModifiers(song, probe);
+	const Json project = run(song.client, "project.get");
+	for (const Json& note : project.at("midiParts").at(0).at("notes"))
+		if (note.value("mute", false))
+			run(song.client, "note.set", {{"part", part}, {"notes", {{{"id", note.at("id")}, {"mute", false}}}}});
+	const std::vector<RenderNote>& notes = song.rendered(probe).notes;
+	const auto unmuted =
+		std::find_if(notes.begin(), notes.end(), [](const RenderNote& note) { return note.pitch == 64; });
+	REQUIRE(unmuted != notes.end());
+	CHECK(unmuted->start == start);
+	CHECK(unmuted->end == end);
+}
+
 TEST_CASE("Freeze MIDI Modifiers writes a layered instrument's delay, but leaves its layers' own", "[integration]")
 {
 	Song song;
@@ -1212,4 +1291,20 @@ TEST_CASE("midiFile.export writes the events where the delay plays them, if it i
 	if (ms < 0)
 		ranged = {{1392, 0x90, 64 + up, 102}, {1440, 0x80, 64 + up, 0}}; // cut at its end
 	CHECK(exportedMidi(song, options) == ranged);
+}
+
+TEST_CASE("midiFile.export writes notes that start between two samples and a delay holds at the project start",
+	"[integration]")
+{
+	Song song;
+	const Added track = song.add("midi");
+	const ObjectId part = song.addPart(track, 0);
+	const int64_t between = GENERATE(0, 30, 40, 70); // a sample is 71.68 ticks
+	run(song.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", ticks(1000) + between}, {"length", ticks(6000)}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	song.delay(track, -30.0);
+	const std::vector<std::vector<int64_t>> held = {{0, 0x90, 60, 102}, {240, 0x80, 60, 0}};
+	CHECK(exportedMidi(song, {{"delay", true}}) == held);
 }
