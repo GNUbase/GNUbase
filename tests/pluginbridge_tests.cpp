@@ -460,7 +460,8 @@ TEST_CASE(
 				{"bridged", true},
 				{"plugins",
 					Json::array({{{"id", descriptor.id}, {"format", "clap"}, {"formatId", "acme"},
-						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"}}})}}})));
+						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"},
+						{"doublePrecision", false}}})}}}))); // else the scan at the start scans the file again
 	}
 	Engine engine(audio::makeBackends(), settingsFolder);
 	REQUIRE(engine.pluginManager().ref(descriptor.id).has_value());
