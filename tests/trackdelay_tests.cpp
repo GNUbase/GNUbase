@@ -946,6 +946,9 @@ namespace
 		std::vector<Json> notes;
 		std::vector<Json> controllers;
 		std::vector<Json> expressions;
+		notes.reserve(channel.notes.size());
+		controllers.reserve(channel.controllers.size());
+		expressions.reserve(channel.expressions.size());
 		for (const RenderNote& note : channel.notes)
 			notes.push_back({note.start, note.end, note.pitch, note.velocity, note.channel});
 		for (const RenderController& each : channel.controllers)

@@ -1241,6 +1241,50 @@ namespace gnubase::engine::midi
 				note.releaseLength = later(std::max(std::min(end + note.releaseLength, partTo), end)) - later(end);
 		}
 
+		// Moves a part to where a delay plays its events, along with the notes and controllers that are to go into it,
+		// at project ticks. The part gets longer for what would play past its end: notes held at the project's start,
+		// and an event on its last sample.
+		void movePartWithDelay(Project& project, MidiPart& part, Ticks start, time::Samples delay,
+			const std::vector<Note>& notes, const std::vector<Controller>& controllers)
+		{
+			Ticks end = std::max<Ticks>(delayedTicks(project, partEnd(project, part), delay), 0);
+			const auto holds = [&](Ticks position)
+			{
+				const time::Samples plays = project.tempo.toSamples(position, project.sampleRate);
+				end = std::max(end, project.tempo.toTicks(plays + 1, project.sampleRate));
+			};
+			for (const Note& note : notes)
+			{
+				holds(note.position);
+				if (project.tempo.toSamples(note.position, project.sampleRate) == 0)
+					end = std::max(end, note.position + note.length + note.releaseLength);
+			}
+			for (const Controller& controller : controllers)
+				holds(controller.position);
+			place(project, part, start, end);
+		}
+
+		// Moves where Reset Quantize puts a note or controller back, for one that a delay moves within its part by so
+		// many ticks and makes that much longer.
+		void moveOrigin(Note& note, Ticks by, Ticks longer)
+		{
+			if (note.origin)
+				for (NoteTiming* timing : {&note.origin->original, &note.origin->quantized})
+				{
+					timing->position += by;
+					timing->length += longer;
+				}
+		}
+
+		void moveOrigin(Controller& controller, Ticks by)
+		{
+			if (controller.quantizeOrigin)
+			{
+				controller.quantizeOrigin->position += by;
+				controller.quantizeOrigin->movedTo += by;
+			}
+		}
+
 		// An event as the sequencer plays it into a track's MIDI effects, or as they play it, in project samples.
 		struct Timed
 		{
@@ -1666,13 +1710,8 @@ namespace gnubase::engine::midi
 					{
 						const Ticks uncut = copy.length;
 						delayNote(project, copy, partTo, by);
-						// Where Reset Quantize puts it back moves with it.
-						if (copy.origin)
-							for (NoteTiming* timing : {&copy.origin->original, &copy.origin->quantized})
-							{
-								timing->position += std::max<Ticks>(copy.position - playsFrom, 0) - (at - partFrom);
-								timing->length += copy.length - uncut;
-							}
+						moveOrigin(
+							copy, std::max<Ticks>(copy.position - playsFrom, 0) - (at - partFrom), copy.length - uncut);
 					}
 					into.push_back(
 						{copy, seed, with, &part, partFrom + note.position, note.pitch, note.channel, noteId, at});
@@ -1769,12 +1808,7 @@ namespace gnubase::engine::midi
 				// Before the project's start, below 0, until startAtZero (below) puts it there.
 				copy.position = delayedTicks(project, at, delay);
 				const Ticks plays = std::max<Ticks>(copy.position, 0);
-				if (copy.quantizeOrigin)
-				{
-					const Ticks by = std::max<Ticks>(plays - playsFrom, 0) - controller.position;
-					copy.quantizeOrigin->position += by;
-					copy.quantizeOrigin->movedTo += by;
-				}
+				moveOrigin(copy, std::max<Ticks>(plays - playsFrom, 0) - controller.position);
 				if (controller.type != ControllerType::Articulation)
 					copy.channel = static_cast<uint8_t>(sourcePitches.trackChannel().value_or(controller.channel));
 				// As the destination stores it; chased by the channel it played on.
@@ -2221,27 +2255,13 @@ namespace gnubase::engine::midi
 			auto& [setting, notes] = groups.front();
 			for (const auto& [pressedSetting, pressed] : pressing)
 				controllers.insert(controllers.end(), pressed.begin(), pressed.end());
-			// With the delay in its events, the part moves along with them. It gets longer for what would play past its
-			// end: notes held at the project's start, and an event on its last sample.
+			// With the delay in its events, the part moves along with them.
 			const time::Samples delay = settings.includeDelay
 				? delaySamples(project, project.channels.at(project.trackById.at(part.track).channel))
 				: 0;
 			const Ticks writtenFrom = partStart(project, part);
 			if (delay != 0)
-			{
-				Ticks to = std::max<Ticks>(delayedTicks(project, writtenFrom + length, delay), 0);
-				const auto holds = [&](Ticks position)
-				{ to = std::max(to, project.tempo.toTicks(sampleOf(position) + 1, project.sampleRate)); };
-				for (const Note& note : notes)
-				{
-					holds(note.position);
-					if (sampleOf(note.position) == 0)
-						to = std::max(to, note.position + note.length + note.releaseLength);
-				}
-				for (const Controller& controller : controllers)
-					holds(controller.position);
-				place(project, part, intoStart, to);
-			}
+				movePartWithDelay(project, part, intoStart, delay, notes, controllers);
 			const Ticks from = partStart(project, part);
 			// What doesn't play moves like the rest, or stays as far beyond the part's end.
 			const Ticks longer = lengthInTicks(project, part) - length;
