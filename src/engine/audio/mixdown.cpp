@@ -178,6 +178,10 @@ namespace gnubase::engine
 			for (const Speaker speaker : order)
 				if (const auto found = std::find(layout.begin(), layout.end(), speaker); found != layout.end())
 					result.push_back(static_cast<int>(found - layout.begin()));
+			// Vorbis knows no top speakers or Ambisonics.
+			for (size_t c = 0; c < layout.size(); ++c)
+				if (std::find(order.begin(), order.end(), layout[c]) == order.end())
+					result.push_back(static_cast<int>(c));
 			return result;
 		}
 
@@ -215,51 +219,6 @@ namespace gnubase::engine
 				useIn(&channel.instrumentSlot, channel.slots, channel.automation, channel.modulators);
 			for (RenderBus& bus : snapshot.busses)
 				useIn(nullptr, bus.slots, bus.automation, {});
-		}
-
-		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
-		// isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins
-		// aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
-		std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
-		{
-			std::set<ObjectId> quiet;
-			for (const RenderChannel& channel : snapshot.channels)
-				if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
-					quiet.insert(channel.id);
-			const graph::GraphDesc graph = graph::describe(snapshot);
-			std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
-			for (const auto* edges : {&graph.audio, &graph.events})
-				for (const auto& edge : *edges)
-					inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
-			std::vector<bool> needed(graph.nodes.size(), false);
-			std::vector<std::pair<size_t, bool>> pending;
-			for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
-				if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
-					pending.emplace_back(i, false);
-			// A kept channel's split slots need their two destinations, also quiet ones: without them the slot would
-			// count as not split and play into its own channel.
-			std::map<ObjectId, std::vector<size_t>> splits;
-			for (const RenderChannel& channel : snapshot.channels)
-				for (const RenderSlot& slot : channel.slots)
-					if (splitOutput(slot))
-						for (const int destination : {slot.splitLeft, slot.splitRight})
-							splits[channel.id].push_back(snapshot.busses.size() + static_cast<size_t>(destination));
-			std::set<ObjectId> objects;
-			while (!pending.empty())
-			{
-				const auto [node, events] = pending.back();
-				pending.pop_back();
-				if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
-					continue;
-				needed[node] = true;
-				objects.insert(graph.nodes[node].object);
-				if (const auto split = splits.find(graph.nodes[node].object); split != splits.end())
-					for (const size_t destination : split->second)
-						pending.emplace_back(destination, true);
-				for (const auto& [input, through] : inputs[node])
-					pending.emplace_back(static_cast<size_t>(input), through);
-			}
-			return objects;
 		}
 
 		// Keep what upstreamObjects finds. Formats and panners are already compiled, so removing a downstream
@@ -416,8 +375,9 @@ namespace gnubase::engine
 			int firstChannel = 0;
 			std::vector<int> order; // each file channel's source channel, if they aren't in the source's order
 			std::string speaker;
-			std::vector<std::string> speakers; // of the file's channels
-			bool downmix = false;
+			ChannelFormat format = ChannelFormat::None; // the file's
+			std::vector<std::string> speakers;          // of the file's channels
+			bool downmix = false;                       // the source's channels averaged, not its first alone
 			float monoGain = 1.0F;
 			fs::path path;
 			fs::path part;
@@ -808,7 +768,7 @@ namespace gnubase::engine
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.id == object)
 				{
-					const ChannelFormat panned = pannerOutput(channel.panner);
+					const ChannelFormat panned = channel.panned;
 					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
 						return panned;
 					return channel.format;
@@ -1135,27 +1095,6 @@ namespace gnubase::engine
 			return stems;
 		}
 
-		// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
-		// instrument slot's id is its channel's (#73), so it isn't among the slots: name the instrument and its track.
-		std::string slotName(const Json& project, ObjectId slot)
-		{
-			for (const Json& found : project.at("slots"))
-				if (found.at("id") == slot)
-				{
-					const std::string name = found.value("name", std::string());
-					return (name.empty() ? found.at("plugin").get<std::string>() : name) + " on " +
-						nameOf(project, found.at("channel").get<ObjectId>()).value_or("its channel");
-				}
-			for (const Json& channel : project.at("channels"))
-				if (channel.at("id") == slot)
-				{
-					const std::string instrument = channel.value("instrument", std::string());
-					if (!instrument.empty())
-						return instrument + " on " + nameOf(project, slot).value_or("its track");
-				}
-			return "plugin slot " + std::to_string(slot);
-		}
-
 		// Second pass: the part file into the target's file, at gain, dithered, at most frames frames.
 		void finish(Target& target, const FileFormat& format, int64_t frames, JobContext* job)
 		{
@@ -1318,7 +1257,7 @@ namespace gnubase::engine
 						[&target](const RenderChannel& candidate) { return candidate.id == target.object; });
 					require(channel != channels.end(), target.name + " is a bus: only channels render from a point");
 					// After the panner, in the format it makes: a mono channel's stereo on a stereo output.
-					const ChannelFormat panned = pannerOutput(channel->panner);
+					const ChannelFormat panned = channel->panned;
 					target.sourceChannels = channelCount(
 						*point == RenderPoint::Panner && panned != ChannelFormat::None ? panned : channel->format);
 					// Every split file reads the same tap, which is filled only once per rendered channel.
@@ -1366,7 +1305,7 @@ namespace gnubase::engine
 					target.channels = 2;
 				if (target.order.size() != static_cast<size_t>(target.channels))
 					target.order.clear();
-				target.downmix = format.channelMode == "mono" && target.sourceChannels > 1;
+				target.downmix = target.downmix && target.sourceChannels > 1;
 				target.monoGain = target.sourceChannels == 2
 					? static_cast<float>(panGains(m_snapshots.latest().panLaw, 0.0).first)
 					: 1.0F / static_cast<float>(target.sourceChannels);
@@ -1505,6 +1444,7 @@ namespace gnubase::engine
 									graph.pathLatency(channelNode) - std::min(graph.pathLatency(channelNode), sections);
 								break;
 							case RenderPoint::Strip:
+							case RenderPoint::Fader:
 							case RenderPoint::Panner:
 								latency = graph.pathLatency(channelNode);
 								break;
@@ -1663,7 +1603,8 @@ namespace gnubase::engine
 					const int64_t frames = tail > 0 ? std::max(length, target.audible) : target.frames;
 					finish(target, format, frames, job);
 					files.push_back({{"channel", target.exported}, {"name", target.name},
-						{"path", fs::absolute(target.path).u8string()}, {"frames", frames}});
+						{"path", fs::absolute(target.path).u8string()}, {"frames", frames},
+						{"format", formatName(target.format)}});
 					if (!target.speaker.empty())
 						files.back()["speaker"] = target.speaker;
 				}
@@ -1734,7 +1675,8 @@ namespace gnubase::engine
 				const std::optional<std::string> found = nameOf(project, exported);
 				if (!found)
 					throw CommandError("there is no bus or channel " + std::to_string(exported));
-				const auto& layout = speakers(mixdownFormat(snapshot, object, from));
+				const ChannelFormat source = mixdownFormat(snapshot, object, from);
+				const auto& layout = speakers(source);
 				const size_t count = format.channelMode == "split" ? layout.size() : 1;
 				for (size_t c = 0; c < count; ++c)
 				{
@@ -1742,6 +1684,8 @@ namespace gnubase::engine
 					target.object = object;
 					target.exported = exported;
 					target.name = *found;
+					// The first component of Ambisonics is the whole sound field without directions.
+					target.downmix = format.channelMode == "mono" && ambisonicsOrder(source) == 0;
 					std::string stem = exports.empty() ? name : exports.at(position).at("stem").get<std::string>();
 					if (format.format == AudioFormat::OggVorbis && format.channelMode == "interleaved")
 						target.order = vorbisOrder(layout);
@@ -1751,14 +1695,14 @@ namespace gnubase::engine
 						target.speaker = speakerName(layout[c]);
 						stem += "-" + target.speaker;
 					}
+					if (format.channelMode == "split" || format.channelMode == "mono")
+						target.format = ChannelFormat::Mono;
+					else
+						target.format = format.channelMode == "leftRight" ? ChannelFormat::Stereo : source;
 					if (format.channelMode == "split")
 						target.speakers = {target.speaker};
-					else if (format.channelMode == "mono")
-						target.speakers = {speakerName(Speaker::M)};
-					else if (format.channelMode == "leftRight")
-						target.speakers = {speakerName(Speaker::L), speakerName(Speaker::R)};
 					else
-						for (const Speaker speaker : layout)
+						for (const Speaker speaker : speakers(target.format))
 							target.speakers.emplace_back(speakerName(speaker));
 					target.path = path != parameters.end()
 						? fs::u8path(path->get<std::string>())
@@ -1775,6 +1719,8 @@ namespace gnubase::engine
 				point = RenderPoint::Inserts;
 			else if (from == "strip")
 				point = RenderPoint::Strip;
+			else if (from == "fader")
+				point = RenderPoint::Fader;
 			else if (from == "panner")
 				point = RenderPoint::Panner;
 			const auto tail =
@@ -1930,9 +1876,7 @@ namespace gnubase::engine
 			require(format.channelMode != "leftRight" ||
 					(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R),
 				name.value_or("") + " has no left and right speakers");
-			require(format.format != AudioFormat::Mp3 || format.channelMode != "interleaved" || layout.size() <= 2,
-				name.value_or("") +
-					" has more than two channels, the most an MP3 file has; choose another channelMode");
+			checkFileChannels(request, static_cast<int>(layout.size()), name.value_or(""));
 		}
 		request["channels"] = objects;
 		return request;
@@ -2349,8 +2293,96 @@ namespace gnubase::engine
 					"broadcastWave": {"type": "object", "additionalProperties": false, "properties": {
 						"description": {"type": "string"}, "author": {"type": "string"},
 						"reference": {"type": "string"}}},
-											"point": {"type": "string", "enum": ["output", "panner", "strip", "inserts", "source"]},
+											"point": {"type": "string", "enum": ["output", "panner", "fader", "strip", "inserts",
+												"source"]},
 											"tail": {"type": "number", "minimum": 0, "maximum": 60}}})");
+	}
+
+	std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
+	{
+		std::set<ObjectId> quiet;
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
+				quiet.insert(channel.id);
+		const graph::GraphDesc graph = graph::describe(snapshot);
+		std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
+		for (const auto* edges : {&graph.audio, &graph.events})
+			for (const auto& edge : *edges)
+				inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
+		std::vector<bool> needed(graph.nodes.size(), false);
+		std::vector<std::pair<size_t, bool>> pending;
+		for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
+			if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
+				pending.emplace_back(i, false);
+		// A kept channel's split slots need their two destinations, also quiet ones: without them the slot would
+		// count as not split and play into its own channel.
+		std::map<ObjectId, std::vector<size_t>> splits;
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const RenderSlot& slot : channel.slots)
+				if (splitOutput(slot))
+					for (const int destination : {slot.splitLeft, slot.splitRight})
+						splits[channel.id].push_back(snapshot.busses.size() + static_cast<size_t>(destination));
+		std::set<ObjectId> objects;
+		while (!pending.empty())
+		{
+			const auto [node, events] = pending.back();
+			pending.pop_back();
+			if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
+				continue;
+			needed[node] = true;
+			objects.insert(graph.nodes[node].object);
+			if (const auto split = splits.find(graph.nodes[node].object); split != splits.end())
+				for (const size_t destination : split->second)
+					pending.emplace_back(destination, true);
+			for (const auto& [input, through] : inputs[node])
+				pending.emplace_back(static_cast<size_t>(input), through);
+		}
+		return objects;
+	}
+
+	std::string objectName(const Json& project, ObjectId object)
+	{
+		return nameOf(project, object).value_or("");
+	}
+
+	// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
+	// instrument slot's id is its channel's (#73), so it isn't among the slots: name the instrument and its track.
+	std::string slotName(const Json& project, ObjectId slot)
+	{
+		for (const Json& found : project.at("slots"))
+			if (found.at("id") == slot)
+			{
+				const std::string name = found.value("name", std::string());
+				return (name.empty() ? found.at("plugin").get<std::string>() : name) + " on " +
+					nameOf(project, found.at("channel").get<ObjectId>()).value_or("its channel");
+			}
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == slot)
+			{
+				const std::string instrument = channel.value("instrument", std::string());
+				if (!instrument.empty())
+					return instrument + " on " + nameOf(project, slot).value_or("its track");
+			}
+		return "plugin slot " + std::to_string(slot);
+	}
+
+	void checkFileChannels(const Json& settings, int channels, const std::string& source)
+	{
+		const std::string format = settings.value("format", std::string("wav"));
+		if (settings.value("channelMode", std::string("interleaved")) != "interleaved")
+			return;
+		const auto check = [channels, &source](int most, const std::string& count, const std::string& file)
+		{
+			require(channels <= most,
+				source + " has more than " + count + " channels; " + file + " file has at most " + count +
+					" channels, so choose another channelMode");
+		};
+		if (format == "mp3")
+			check(2, "two", "an MP3");
+		else if (format == "flac")
+			check(8, "8", "a FLAC");
+		else if (format == "ogg")
+			check(8, "8", "an Ogg Vorbis");
 	}
 
 	void checkMixdownFormat(const Json& parameters, double projectRate)
@@ -2382,7 +2414,8 @@ namespace gnubase::engine
 				"lossy mp3 and ogg ignore it and dither. MP3-only mp3BitRate is the constant bit rate in kbit/s "
 				"(default 128): 32 to 320 at 32000, 44100 and 48000 Hz, 8 to 160 at 16000, 22050 and 24000 Hz and 8 "
 				"to 64 at 8000, 11025 and 12000 Hz, the sample rates MP3 has; others are refused, and so are sources "
-				"with more than two channels unless channelMode reduces them. The lowest bit rates, such as 32 to 56 "
+				"with more than two channels, or 8 for flac and ogg, unless channelMode reduces them. The lowest bit "
+				"rates, such as 32 to 56 "
 				"for stereo at 44100 and 48000 Hz, have no room for the encoder's delay, so those files start some 25 "
 				"ms late and are longer than the export. MP3-only mp3HighQuality (default "
 				"false) encodes slower and better at the project's sample rate, or at 44100 or 48000 Hz if MP3 "
@@ -2392,8 +2425,9 @@ namespace gnubase::engine
 				"empty ones are left out. "
 				"channelMode: interleaved (the default) keeps all speakers in one file; split writes a mono file per "
 				"speaker, suffixed -L, -R, -LFE and so on, and each file result includes its speaker. mono sums stereo "
-				"at the project's pan law center gain, averages all surround speakers including LFE, and leaves mono "
-				"unchanged. leftRight extracts only L and R into a stereo file, refusing sources without those "
+				"at the project's pan law center gain, averages all surround speakers including LFE, takes "
+				"the first component of Ambisonics alone, and leaves mono unchanged. leftRight extracts only L and R "
+				"into a stereo file, refusing sources without those "
 				"speakers. "
 				"Modes use the selected point's format, after its panner when applicable, before rate conversion, "
 				"normalization and dither; split files are normalized individually. sampleRate: the file's, converted "
@@ -2422,7 +2456,8 @@ namespace gnubase::engine
 				"and RIGHT. point renders channels from inside their strip instead of after "
 				"the fader and panner (output, the default), in the channel's format, as render in place and freeze "
 				"do: source is what plays on the channel, before its pre section and plugin slots; inserts is after "
-				"the slots, before the strip's other sections; strip is after those, before the fader; panner is after "
+				"the slots, before the strip's other sections; strip is after those, before the fader; fader is after "
+				"the fader and the mute, before the panner; panner is after "
 				"the panner, in the format it makes, without the fader and the mute. Each file skips the latency of "
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
@@ -2439,8 +2474,9 @@ namespace gnubase::engine
 				"levels of the export on the meters while it renders, and their maxima until meter.reset (see "
 				"meter.get); realTime always does. afterExport (p. 1485) takes the files once they are written: "
 				"insertToPool adds clips of them to the pool, in poolFolder (a pool folder's id) if given; "
-				"createAudioTrack also places them where they start, on a new audio track per exported channel; both "
-				"are one undo step, and the job fails, keeping the files, if another project was opened meanwhile. "
+				"createAudioTrack also places them where they start, on a new audio track per exported channel, in "
+				"its files' format; both are one undo step, and the job fails, keeping the files, if another project "
+				"was opened meanwhile. "
 				"createNewProject, for WAV and AIFF files outside the project's audio folder, instead writes a project "
 				"file next to them, called name, with these tracks and this project's tempo and signatures; the open "
 				"project stays, and project.load opens the new one. The transport and its "
@@ -2448,12 +2484,11 @@ namespace gnubase::engine
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
 				"realTime). Refused while the device runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
-				"absolute path, frames and start (in project samples) in the job result, and with afterExport the ids "
-				"of "
-				"the media, clips, tracks and events it made or project, the new project's path. Returns a cancellable "
-				"job immediately; progress and "
-				"completion "
-				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
+				"absolute path, frames, format (its channel format, such as 7.1.4 or 1OA) and start (in project "
+				"samples) in the job result, and with afterExport the ids of the media, clips, tracks and events it "
+				"made or project, the new project's path. Returns a cancellable job immediately; progress and "
+				"completion are job.progress and job.finished events. Rendering uses a private starting snapshot and "
+				"leaves "
 				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
 				"can't be "
 				"made for the render or fails during it.",

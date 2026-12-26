@@ -4591,7 +4591,7 @@ namespace gnubase::engine
 			for (const Bus& bus : project.busses)
 				if (bus.id == id)
 				{
-					if (target.type == AutomationTargetType::Strip ||
+					if ((target.type == AutomationTargetType::Strip && !isSurroundPan(target.parameter)) ||
 						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus)))
 						return target;
 					if (target.type == AutomationTargetType::Plugin)

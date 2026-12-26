@@ -253,8 +253,11 @@ namespace gnubase::engine
 					}
 			if (channel.format != ChannelFormat::None)
 			{
+				const bool surround =
+					pannerFor(channel.format, destinationFormat(project, channel)) == Panner::Surround;
 				for (const processors::ParameterInfo& parameter : stripParameters())
-					parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
+					if (surround || !isSurroundPan(parameter.id))
+						parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
 				{
 					parameters.push_back({{AutomationTargetType::SendLevel, 0, number, 0, 0},
@@ -725,7 +728,9 @@ namespace gnubase::engine
 			case AutomationTargetType::DirectRoute:
 				return "routing";
 			case AutomationTargetType::Strip:
-				return isPreSection(target.parameter) ? nullptr : stripKey(target.parameter);
+				if (isPreSection(target.parameter))
+					return nullptr;
+				return isSurroundPan(target.parameter) ? "pan" : stripKey(target.parameter);
 			default:
 				return nullptr;
 			}
@@ -856,6 +861,8 @@ namespace gnubase::engine
 		{
 			if (isPreSection(parameter))
 				return "Pre";
+			if (isSurroundPan(parameter))
+				return "Surround Pan";
 			return parameter < StripParameter::GateOn ? "Equalizer" : "Strip";
 		}
 
@@ -872,8 +879,8 @@ namespace gnubase::engine
 
 		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
 		// bands (the first with the bypass), the gate, the compressor and the limiter, the sends, and the pan before
-		// the combined panner's sides. The automation panel's Show options step through them (reference manual p. 893).
-		// Plugins' depend on the channel: see listAutomationTargets.
+		// the combined panner's sides and the surround panner. The automation panel's Show options step through them
+		// (reference manual p. 893). Plugins' depend on the channel: see listAutomationTargets.
 		uint32_t automationSet(const AutomationTarget& target)
 		{
 			if (target.type == AutomationTargetType::Pan)
@@ -884,6 +891,8 @@ namespace gnubase::engine
 				return target.number;
 			if (target.type != AutomationTargetType::Strip || isPreSection(target.parameter))
 				return 0;
+			if (isSurroundPan(target.parameter))
+				return 3;
 			const uint32_t first =
 				target.parameter < StripParameter::GateOn ? StripParameter::EqBypass : StripParameter::GateOn;
 			return ((target.parameter - first) / 10) + 1;
@@ -915,8 +924,9 @@ namespace gnubase::engine
 					{"parameterGroup", automationGroup(target)}, {"parameterSet", automationSet(target)}});
 			};
 			for (const processors::ParameterInfo& info : stripParameters())
-				add({AutomationTargetType::Strip, info.id, 0, 0, 0}, info, stripValue(bus->sections, info.id),
-					sectionName(info.id));
+				if (!isSurroundPan(info.id))
+					add({AutomationTargetType::Strip, info.id, 0, 0, 0}, info, stripValue(bus->sections, info.id),
+						sectionName(info.id));
 			if (hasHardwareRouting(*bus))
 				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
 					add({AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number),

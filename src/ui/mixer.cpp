@@ -3,6 +3,7 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/stripparameters.h"
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/channelstrip.h"
@@ -265,9 +266,9 @@ namespace gnubase::ui
 			return destination;
 		}
 
-		// Whether a channel's routing gives it a panner (engine::pannerFor): not mono into mono, nor on destinations
-		// wider than stereo, nor without one. A cue mix is a destination too, for its cue sends.
-		bool hasPanner(const Json& project, const Json& channel)
+		// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
+		// stereo, nor without a destination. A cue mix is a destination too, for its cue sends.
+		engine::Panner pannerOf(const Json& project, const Json& channel)
 		{
 			const Json output = routedObject(project, channel.value("output", Json(0)));
 			std::optional<engine::ChannelFormat> destination;
@@ -279,7 +280,14 @@ namespace gnubase::ui
 							destination = engine::formatFromName(each.at("format").get<std::string>());
 			const std::optional<engine::ChannelFormat> format =
 				engine::formatFromName(channel.at("format").get<std::string>());
-			return format && destination && engine::pannerFor(*format, *destination) != engine::Panner::None;
+			return format && destination ? engine::pannerFor(*format, *destination) : engine::Panner::None;
+		}
+
+		// Whether a send of a channel, whose output is the send's destination, has panner controls.
+		bool hasSendPanner(const Json& project, const Json& channel)
+		{
+			const engine::Panner panner = pannerOf(project, channel);
+			return panner == engine::Panner::Mono || panner == engine::Panner::Stereo;
 		}
 
 		// A strip control's value in the channel's JSON, or null.
@@ -449,6 +457,19 @@ namespace gnubase::ui
 				sends += knob(path + "panLeft", "Send Left Pan", {-1.0, 1.0, -1.0});
 				sends += knob(path + "panRight", "Send Right Pan", {-1.0, 1.0, 1.0}) + "</div>";
 			}
+			// The surround panner's settings (pp. 816-817, 819-820, 857), in rows of three. Its position from the rear
+			// to the front is beside the pan.
+			std::string surroundPan;
+			std::string surroundRow;
+			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
+				if (engine::isSurroundPan(info.id) && info.id != engine::StripParameter::SurroundFront)
+				{
+					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
+					surroundRow += knob(std::string("surround.") + key, info.name.c_str(),
+						{info.minimum, info.maximum, info.defaultValue});
+					if (info.id % 3 == 2 || info.id == engine::stripParameters().back().id)
+						surroundPan += row(std::exchange(surroundRow, {}));
+				}
 			std::string rml = section("pre", "Pre",
 				knob("pre.gain", "Pre-Gain", channelstrip::g_preGain) + toggle("pre.phase", "Phase", "Ø") +
 					row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") + choice("pre.lowCut.slope", "Low-Cut Slope") +
@@ -469,6 +490,7 @@ namespace gnubase::ui
 							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup)) +
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
 							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold))) +
+				section("surround", "Surround Pan", hasSends ? surroundPan : std::string()) +
 				section("sends", "Sends", hasSends ? sends : "");
 			if (cueSends)
 			{
@@ -2612,7 +2634,10 @@ namespace gnubase::ui
 					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
 					   R"(default="1" step="0.01")";
 				rml += pannerMenu;
-				rml += R"(/></div>)";
+				// The surround panner's position from the rear to the front, beside the pan, while the strip is
+				// .surround.
+				rml += R"(/><knob class="mixer-pan mixer-pan-front" param="surround.front" title="Rear-Front Pan" )"
+					   R"(min="-1" max="1" default="1" step="0.01"/></div>)";
 			}
 			if (vca) // instead of the panner, the link group it controls, and its pop-up menu (p. 516)
 				rml += R"(<div class="mixer-row mixer-vca"><select class="mixer-vca-group" )"
@@ -3094,9 +3119,11 @@ namespace gnubase::ui
 		// Freeze Channel (reference manual pp. 220, 991-993) lights up while the track plays its freeze file.
 		if (Rml::Element* button = strip.QuerySelector("button[control=freeze]"))
 			button->SetClass("checked", channel.frozen);
+		const engine::Panner panner = channel.channel != nullptr ? pannerOf(m_project, json) : engine::Panner::None;
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
 		strip.SetClass(
-			"no-panner", channel.channel != nullptr && json.at("format") != "none" && !hasPanner(m_project, json));
+			"no-panner", channel.channel != nullptr && json.at("format") != "none" && panner == engine::Panner::None);
+		strip.SetClass("surround", panner == engine::Panner::Surround);
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
 			const Json& sends = json.at("sends");
@@ -3146,7 +3173,7 @@ namespace gnubase::ui
 					control->SetAttribute("max", highest);
 				else if (keys[2] == "pan" && cue != cues.end())
 					setEnabled(*control,
-						hasPanner(m_project, {{"format", json.at("format")}, {"output", cue->second->at("id")}}));
+						hasSendPanner(m_project, {{"format", json.at("format")}, {"output", cue->second->at("id")}}));
 			}
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
@@ -3164,7 +3191,8 @@ namespace gnubase::ui
 						value = m_binding.playing(json, field).at(field);
 					setEnabled(*control,
 						!linked &&
-							hasPanner(m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
+							hasSendPanner(
+								m_project, {{"format", json.at("format")}, {"output", send.at("destination")}}));
 					const bool combined =
 						json.at("format") == "stereo" && (linked ? json.at("panner") : send.at("panner")) == "combined";
 					bool hidden = !combined;

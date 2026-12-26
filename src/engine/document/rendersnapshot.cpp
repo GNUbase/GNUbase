@@ -1983,7 +1983,10 @@ namespace gnubase::engine
 			else if (!render.outputs.empty())
 				width = render.outputs.front();
 			if (formatOf(width) != ChannelFormat::None)
+			{
 				render.panner = pannerFor(render.format, formatOf(width));
+				render.panned = pannerOutput(render.panner, formatOf(width));
+			}
 			// A MIDI send to the instrument the track plays anyway plays to its own output.
 			int own = render.output.kind == RenderTarget::Kind::Channel ? render.output.index : -1;
 			if (render.type == TrackType::Instrument)
@@ -2024,7 +2027,7 @@ namespace gnubase::engine
 					sends[s].on ? static_cast<float>(volumeGain(sends[s].level)) : 0.0f, sends[s].preFader, child,
 					volumeGain(sends[s].level), sends[s].on, sends[s].pan, sends[s].panLeft, sends[s].panRight,
 					sends[s].panner, sends[s].linkPan,
-					pannerFor(render.format,
+					sendPannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
 								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
 					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0});
@@ -2039,7 +2042,7 @@ namespace gnubase::engine
 				const CueSend& send = sourceChannel.cueSends[slot];
 				render.cueSends.push_back({static_cast<int>(slot), bus,
 					send.on ? static_cast<float>(volumeGain(send.level)) : 0.0f, send.preFader, send.pan,
-					pannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
+					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
 			// indexed; a destination that went is 0 and the split is off.

@@ -11,6 +11,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
@@ -697,7 +698,7 @@ namespace gnubase::engine
 				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
-					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})
+					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass", "surround"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -718,7 +719,8 @@ namespace gnubase::engine
 				{
 					const auto type = lane.target.type;
 					const bool pan = type == AutomationTargetType::Pan || type == AutomationTargetType::PanLeft ||
-						type == AutomationTargetType::PanRight;
+						type == AutomationTargetType::PanRight ||
+						(type == AutomationTargetType::Strip && isSurroundPan(lane.target.parameter));
 					const bool fader =
 						type == AutomationTargetType::Volume || type == AutomationTargetType::Mute || (pan && !panned);
 					if (!preFader || track.type == TrackType::Midi || !fader)
@@ -923,6 +925,7 @@ namespace gnubase::engine
 								createFreeFile(render->mixdown.parent_path(), render->mixdown.filename());
 							written.push_back(path.u8string());
 							Json mixed = mixFiles(parts, path, render->sampleFormat, render->sampleRate);
+							mixed["format"] = render->files.front().at("format"); // every part's
 							removeFiles(parts);
 							written = {path.u8string()};
 							render->files = {std::move(mixed)};
@@ -1346,8 +1349,7 @@ namespace gnubase::engine
 							[id](const RenderChannel& candidate) { return candidate.track == id; });
 						if (channel == channels.end())
 							return ChannelFormat::None;
-						const ChannelFormat panned = pannerOutput(channel->panner);
-						return panned == ChannelFormat::None ? channel->format : panned;
+						return channelOutputFormat(*channel);
 					};
 					for (const ObjectId id : tracks)
 						require(completePath(parameters) || format(id) == format(tracks.front()),
@@ -1622,8 +1624,9 @@ namespace gnubase::engine
 						{"index",
 							std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), source.id)) +
 								1}};
+					// The bus's or, of a mixdown, the panners' format, by name: several have as many channels.
 					if (complete || !render->mixdown.empty())
-						trackParameters["channels"] = mediaFile.at("channels");
+						trackParameters["format"] = files[i].at("format");
 					else
 						trackParameters["format"] = formatName(from.format);
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
@@ -1668,11 +1671,16 @@ namespace gnubase::engine
 						channel.panLeft = from.panLeft;
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
+						channel.sections.surround = from.sections.surround;
 					}
 					std::vector<ObjectId> slots;
 					const bool dry = mode == "dry";
 					if (dry)
+					{
+						const SurroundPan surround = channel.sections.surround;
 						channel.sections = from.sections;
+						channel.sections.surround = surround; // as the pan above
+					}
 					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
 					{

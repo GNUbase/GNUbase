@@ -137,7 +137,7 @@ namespace gnubase::engine
 		for (const graph::ProcessEvent& event : events)
 		{
 			if (event.type != graph::ProcessEvent::Type::Parameter || event.parameter < g_stripEvents ||
-				isPreSection(event.parameter - g_stripEvents) != pre)
+				isPreSection(event.parameter - g_stripEvents) != pre || isSurroundPan(event.parameter - g_stripEvents))
 				continue;
 			const uint32_t offset = std::min(event.offset, frames);
 			if (offset > at)

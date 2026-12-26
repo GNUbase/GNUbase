@@ -104,9 +104,9 @@ namespace gnubase::engine
 	// all of those have their panner linked to the channel's, the others are linked too, so that the Link button of
 	// the sends stays lit.
 	void linkSendPannersLikeTheFile(std::array<Send, g_maxSends>& sends, size_t count);
-	// A channel's strip sections as its pre, eq and strip objects, and back: sectionsFromJson changes what the JSON
-	// has and throws std::invalid_argument for values out of range.
-	Json toJson(const ChannelSections& sections);
+	// A channel's strip sections as its pre, eq, strip and surround objects (a bus's without surround), and back:
+	// sectionsFromJson changes what the JSON has and throws std::invalid_argument for values out of range.
+	Json toJson(const ChannelSections& sections, bool bus = false);
 	ChannelSections sectionsFromJson(const Json& json, const ChannelSections& fallback = {});
 	// A MIDI or instrument channel's MIDI modifiers, and back: modifiersFromJson changes what the JSON has and throws
 	// std::invalid_argument for values out of range.

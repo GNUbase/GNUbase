@@ -628,6 +628,20 @@ namespace gnubase::engine
 		return slot != project.slots.end() ? slot->second.channel : destination;
 	}
 
+	ChannelFormat destinationFormat(const Project& project, const Channel& channel)
+	{
+		ObjectId output = channel.output;
+		for (size_t slot = 1; output == 0 && slot < g_maxDirectRoutes; ++slot)
+			if (((channel.directRouting.actives >> slot) & 1) != 0)
+				output = channel.directRouting.destinations[slot - 1];
+		if (const auto bus = std::find_if(
+				project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
+			bus != project.busses.end())
+			return bus->format;
+		const auto played = project.channels.find(routedObject(project, output));
+		return played != project.channels.end() ? played->second.format : ChannelFormat::None;
+	}
+
 	bool isInputSource(const Project& project, ObjectId source)
 	{
 		if (std::any_of(

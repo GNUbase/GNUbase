@@ -1927,6 +1927,51 @@ TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner 
 	CHECK(!has(element(app, window, control("pre.phase")), "checked"));
 }
 
+TEST_CASE("a strip on a surround output has the surround panner's knobs and section", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(guitar.channel)).size() == 1; }));
+	const auto shown = [&](const std::string& param)
+	{ return element(app, window, strip(guitar.channel) + " [param=\"" + param + "\"]").at("visible").get<bool>(); };
+	const std::string inFader = strip(guitar.channel) + " .mixer-pan-front";
+	const auto front = [&] { return element(app, window, inFader); };
+	CHECK(!front().at("visible").get<bool>());
+	CHECK(!has(element(app, window, strip(guitar.channel)), "surround"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=surround]");
+	const std::string section = strip(guitar.channel) + " [section=surround]";
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	CHECK(elements(app, window, section + " knob").size() == 10); // the position's front is beside the pan
+	CHECK(!shown("surround.width"));
+
+	// The combined panner's knobs make way for the surround panner's position, and its settings show.
+	app.call("channel.set", {{"channel", guitar.channel}, {"panner", "combined"}, {"output", room}});
+	REQUIRE(app.waitUntil([&] { return front().at("visible").get<bool>() && shown("surround.width"); }));
+	CHECK(shown("pan"));
+	CHECK(!shown("panLeft"));
+	CHECK(front().at("attributes").at("value") == "1");
+
+	app.ui().wheel(window, {inFader, 0, std::nullopt}, 0.0F, 5.0F);
+	REQUIRE(
+		app.waitUntil([&] { return channelJson(app, guitar.channel).at("surround").at("front").get<double>() < 1.0; }));
+	app.call("channel.set", {{"channel", guitar.channel}, {"surround", {{"front", -0.5}, {"rotation", 45.0}}}});
+	REQUIRE(app.waitUntil([&] { return front().at("attributes").at("value") == "-0.5"; }));
+	CHECK(element(app, window, strip(guitar.channel) + " [param=\"surround.rotation\"]").at("attributes").at("value") ==
+		"45");
+
+	app.call("channel.set", {{"channel", guitar.channel}, {"output", bus(app, "output")}});
+	REQUIRE(app.waitUntil([&] { return !front().at("visible").get<bool>() && shown("panLeft"); }));
+	CHECK(!shown("surround.width"));
+}
+
 TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
 {
 	test::UiApp app({1200, 900});

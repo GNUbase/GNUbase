@@ -103,6 +103,23 @@ namespace gnubase::engine
 			}
 		}
 
+		// Applies the fader's gain and the surround panner to frames begin to end: the channel's one or two channels
+		// become the panner's output's.
+		void applySurround(const graph::ProcessContext& context, ChannelFormat output, uint32_t begin, uint32_t end,
+			double gain, const SurroundGains& gains) noexcept
+		{
+			float* const* audio = context.audio;
+			const auto factor = static_cast<float>(gain);
+			const auto outputs = static_cast<size_t>(channelCount(output));
+			for (uint32_t i = begin; i < end; ++i)
+			{
+				const float left = audio[0][i] * factor;
+				const float right = context.channels > 1 ? audio[1][i] * factor : 0.0f;
+				for (size_t c = 0; c < outputs; ++c)
+					audio[c][i] = (left * gains[0][c]) + (right * gains[1][c]);
+			}
+		}
+
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
@@ -772,6 +789,8 @@ namespace gnubase::engine
 		if (channel.format != ChannelFormat::None)
 			for (const processors::ParameterInfo& parameter : stripParameters())
 			{
+				if (isSurroundPan(parameter.id) && channel.panner != Panner::Surround)
+					continue;
 				// The pre gain glides as a linear gain, like the fader's volume.
 				const auto unit = [&parameter](double value)
 				{ return parameter.id == StripParameter::PreGain ? dsp::dbToGain(value) : value; };
@@ -958,7 +977,9 @@ namespace gnubase::engine
 
 	bool PlayedLane::glides() const
 	{
-		return kind == Kind::Fader || (kind == Kind::Strip && parameter == g_stripEvents + StripParameter::PreGain);
+		return kind == Kind::Fader ||
+			(kind == Kind::Strip &&
+				(parameter == g_stripEvents + StripParameter::PreGain || isSurroundPan(parameter - g_stripEvents)));
 	}
 
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position)
@@ -980,6 +1001,8 @@ namespace gnubase::engine
 		case Kind::Fader:
 			return fader;
 		case Kind::Strip:
+			if (isSurroundPan(lane.parameter - g_stripEvents))
+				return fader;
 			return isPreSection(lane.parameter - g_stripEvents) ? pre : strip;
 		case Kind::Plugin:
 			return slot < slots.size() ? slots[slot] : 0;
@@ -1302,6 +1325,9 @@ namespace gnubase::engine
 		m_panLeft.set(-1.0, 0);
 		m_panRight.set(1.0, 0);
 		m_audible.set(1.0, 0);
+		const SurroundPan defaults;
+		for (size_t i = 0; i < m_surround.size(); ++i)
+			m_surround[i].set(defaults.*g_surroundFields[i].member, 0);
 	}
 
 	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
@@ -1323,6 +1349,13 @@ namespace gnubase::engine
 				m_audible.set(1.0 - std::clamp(event.parameterValue, 0.0, 1.0), event.ramp);
 				continue;
 			}
+			if (event.parameter >= g_stripEvents && isSurroundPan(event.parameter - g_stripEvents))
+			{
+				if (const size_t field = event.parameter - g_stripEvents - StripParameter::SurroundFront;
+					field < m_surround.size())
+					m_surround[field].set(event.parameterValue, event.ramp);
+				continue;
+			}
 			Ramp* const ramps[] = {&m_volume, &m_pan, &m_panLeft, &m_panRight};
 			if (event.parameter < std::size(ramps))
 				ramps[event.parameter]->set(
@@ -1342,16 +1375,40 @@ namespace gnubase::engine
 		for (int c = 0; c < pannedChannels; ++c)
 			pannedAudio[static_cast<size_t>(c)] = panned->channel(c);
 		// While nothing glides, one set of gains serves every frame; otherwise each frame gets its own.
-		const bool gliding = m_volume.length != 0 || m_pan.length != 0 || m_panLeft.length != 0 ||
-			m_panRight.length != 0 || m_audible.length != 0;
+		const auto surroundGlides = [this]() noexcept
+		{
+			return m_pan.length != 0 ||
+				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
+		};
+		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
+			m_audible.length != 0 || surroundGlides();
+		const bool surround = panning.panner == Panner::Surround;
+		SurroundGains gains{};
+		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
+			// The ramps' next() gives this frame's value and moves on to the next frame's.
+			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;
 			const double panLeft = gliding ? m_panLeft.next() : m_panLeft.value;
 			const double panRight = gliding ? m_panRight.next() : m_panRight.value;
+			SurroundPan settings;
+			for (size_t field = 0; field < m_surround.size(); ++field)
+				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
+			if (surround && moved)
+				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
+					panning.bypass ? SurroundPan{} : settings, gains);
+			moved = moves;
+			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
+			{
+				if (surround)
+					applySurround(to, panning.output, i, until, gain, gains);
+				else
+					applyGains(to, panning, i, until, gain, pan, panLeft, panRight);
+			};
 			if (positions != nullptr)
 			{
 				const std::array<double, 3> values{pan, panLeft, panRight};
@@ -1363,11 +1420,11 @@ namespace gnubase::engine
 				for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
 					std::memcpy(
 						pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
-				applyGains({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames,
-							   context.eventsIn, context.eventsOut, context.transport},
-					panning, i, until, 1.0, pan, panLeft, panRight);
+				apply({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames, context.eventsIn,
+						  context.eventsOut, context.transport},
+					1.0);
 			}
-			applyGains(context, panning, i, until, volume * audible, pan, panLeft, panRight);
+			apply(context, volume * audible);
 			if (muted.tap != nullptr && audible != 1.0)
 				for (uint32_t frame = i; frame < until; ++frame)
 				{
@@ -2415,9 +2472,8 @@ namespace gnubase::engine
 		m_state->fader->process(
 			{context.audio, context.channels, context.frames, events, m_faderOut, context.transport}, m_panning, muted,
 			m_unpanned.get(), m_renderPoint == RenderPoint::Panner ? m_render.get() : nullptr, m_positions.get());
-		// A mono channel's panner makes its output stereo, as graph::describe gives its node.
-		const ChannelFormat wider = pannerOutput(m_panning.panner);
-		const int outputs = wider == ChannelFormat::None ? context.channels : channelCount(wider);
+		// A panner can make the output wider, as graph::describe gives its node.
+		const int outputs = m_panning.output == ChannelFormat::None ? context.channels : channelCount(m_panning.output);
 		const float target = m_silent ? 0.0f : 1.0f;
 		float unpannedGain = m_state->outputGain; // the same glide for the PostFader meter
 		if (context.frames > 0)
@@ -2427,6 +2483,9 @@ namespace gnubase::engine
 				glide({unpanned.data(), measured, context.frames, events, m_faderOut, context.transport}, measured,
 					unpannedGain, target);
 		}
+		if (m_render && m_renderPoint == RenderPoint::Fader)
+			for (int c = 0; c < std::min(measured, m_render->channels()); ++c)
+				std::memcpy(m_render->channel(c), m_unpanned->channel(c), context.frames * sizeof(float));
 		if (m_meterPosition == MeterPosition::PostPanner)
 			m_state->meter.process(context.audio, outputs, context.frames, m_sampleRate);
 		else if (m_meterPosition == MeterPosition::PostFader && measured > 0)

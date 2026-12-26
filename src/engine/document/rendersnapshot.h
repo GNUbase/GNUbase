@@ -386,9 +386,10 @@ namespace gnubase::engine
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;
 		uint32_t outputPort = 0;
-		double volume = 1.0;          // the fader's static value, a linear gain
-		double pan = 0.0;             // the static pan, -1 to 1
-		Panner panner = Panner::None; // by its format and its destination's
+		double volume = 1.0;                        // the fader's static value, a linear gain
+		double pan = 0.0;                           // the static pan, -1 to 1
+		Panner panner = Panner::None;               // by its format and its destination's
+		ChannelFormat panned = ChannelFormat::None; // what the panner puts out if it is wider (pannerOutput)
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;
@@ -495,12 +496,11 @@ namespace gnubase::engine
 		return !channel.directRoutes.empty() && automatesDirectRoutes(channel.automation);
 	}
 
-	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo
-	// destination.
+	// What a channel node puts out: the channel's format, or its panner's if that is wider: stereo with a mono
+	// channel's onto a stereo destination, or the destination's format with the surround panner.
 	inline ChannelFormat channelOutputFormat(const RenderChannel& channel)
 	{
-		const ChannelFormat panned = pannerOutput(channel.panner);
-		return panned == ChannelFormat::None ? channel.format : panned;
+		return channel.panned == ChannelFormat::None ? channel.format : channel.panned;
 	}
 
 	// A channel volume in dB as a linear gain; the fader's bottom, g_minChannelVolume, is silence.

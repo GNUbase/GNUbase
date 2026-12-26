@@ -954,7 +954,7 @@ namespace gnubase::engine
 			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"speakers", speakerNames},
 			{"ports", bus.ports}, {"parent", bus.parent}, {"parentChannels", bus.parentChannels},
 			{"mainMix", bus.mainMix}, {"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
-		json.update(toJson(bus.sections));
+		json.update(toJson(bus.sections, true));
 		if (bus.parent == 0)
 		{
 			json["slots"] = bus.slots;
@@ -2579,7 +2579,8 @@ namespace gnubase::engine
 			case AutomationTargetType::Strip:
 			{
 				// A parameter of a newer build stays, without playing, like an instrument's that is gone.
-				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None;
+				fits = onBus ? !isSurroundPan(lane.target.parameter)
+							 : project.channels.at(track.channel).format != ChannelFormat::None;
 				const processors::ParameterInfo* parameter = findStripParameter(lane.target.parameter);
 				minimum = parameter != nullptr ? parameter->minimum : std::numeric_limits<double>::lowest();
 				maximum = parameter != nullptr ? parameter->maximum : std::numeric_limits<double>::max();
@@ -2906,7 +2907,7 @@ namespace gnubase::engine
 			sends[s].linkPan = true;
 	}
 
-	Json toJson(const ChannelSections& sections)
+	Json toJson(const ChannelSections& sections, bool bus)
 	{
 		Json bands = Json::array();
 		for (size_t i = 0; i < sections.eq.size(); ++i)
@@ -2918,9 +2919,9 @@ namespace gnubase::engine
 		const StripGate& gate = sections.gate;
 		const StripCompressor& compressor = sections.compressor;
 		const StripLimiter& limiter = sections.limiter;
-		return {{"pre",
-					{{"gain", sections.gain}, {"phase", sections.phase}, {"lowCut", toJson(sections.lowCut)},
-						{"highCut", toJson(sections.highCut)}}},
+		Json json = {{"pre",
+						 {{"gain", sections.gain}, {"phase", sections.phase}, {"lowCut", toJson(sections.lowCut)},
+							 {"highCut", toJson(sections.highCut)}}},
 			{"eq", {{"bypass", sections.eqBypass}, {"bands", std::move(bands)}}},
 			{"strip",
 				{{"gate",
@@ -2932,6 +2933,10 @@ namespace gnubase::engine
 							{"makeup", compressor.makeup}}},
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
+		if (!bus)
+			for (const auto& [key, member] : g_surroundFields)
+				json["surround"][key] = sections.surround.*member;
+		return json;
 	}
 
 	std::vector<ExpressionPoint> expressionsFromJson(
@@ -3142,6 +3147,12 @@ namespace gnubase::engine
 		read(limiter, "on", l.on, "strip.limiter");
 		read(limiter, "threshold", l.threshold, -30.0, 0.0, "strip.limiter");
 		read(limiter, "release", l.release, 1.0, 1000.0, "strip.limiter");
+		const Json surround = section(json, "surround", "surround");
+		for (size_t i = 0; i < g_surroundFields.size(); ++i)
+			if (const processors::ParameterInfo* info =
+					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
+				read(surround, g_surroundFields[i].key, sections.surround.*g_surroundFields[i].member, info->minimum,
+					info->maximum, "surround");
 		return sections;
 	}
 

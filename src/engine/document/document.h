@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
+#include "engine/document/surroundpan.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/effects.h"
 #include "engine/midi/logical.h"
@@ -163,6 +164,7 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
+		SurroundPan surround; // an audio channel's; busses have no panner
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -244,8 +246,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
-		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter) ==
-			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter);
+		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
+				   a.surround) ==
+			std::tie(
+				b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.surround);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -2982,6 +2986,10 @@ namespace gnubase::engine
 
 	// The channel whose audio something routed to an object reaches: a slot's own channel, and any other object itself.
 	ObjectId routedObject(const Project& project, ObjectId destination);
+
+	// The format of what a channel plays into, which decides its panner (pannerFor): its output, or without one its
+	// first active direct routing destination; None for a channel that plays into nothing.
+	ChannelFormat destinationFormat(const Project& project, const Channel& channel);
 
 	// Whether an object can be an output or direct routing destination: an output bus, or what sends can go to
 	// (isRouteDestination).

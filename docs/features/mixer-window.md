@@ -53,7 +53,7 @@ and panners' engine side is in [mixer.md](mixer.md).
   bus, but not the effect channels those tracks also send to. Each is a visibility change as `mixer.set` makes one.
 - **The Functions menu's channel commands** (pp. 462-463): `mixer.resetChannels` resets the equalizer, the inserts
   and the sends of the given channels and busses (of all of them, without `channels`), with solo and mute off, the
-  fader at 0 dB and the pan at the center, in one undo step. `mixer.saveChannels` writes the given audio channels'
+  fader at 0 dB, the pan at the center and the surround panner at its defaults, in one undo step. `mixer.saveChannels` writes the given audio channels'
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
   channels in the order given, in one undo step, so that they load into any project; a saved send's destination

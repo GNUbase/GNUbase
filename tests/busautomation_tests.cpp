@@ -463,13 +463,16 @@ TEST_CASE("automation.copy and automation.paste take the lanes of busses, and a 
 
 	SECTION("a bus leaves out what it doesn't have")
 	{
-		const ObjectId volume =
-			run(bus.client, "automationLane.add", {{"track", bus.track}, {"target", {{"type", "volume"}}}})
-				.at("lane")
-				.at("id")
-				.get<ObjectId>();
-		run(bus.client, "automationPoint.add",
-			{{"lane", volume}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "linear"}}}}});
+		// The fader, and the surround panner's position (#188).
+		for (const Json& target : {Json{{"type", "volume"}}, Json{{"type", "strip"}, {"parameter", 80}}})
+		{
+			const ObjectId lane = run(bus.client, "automationLane.add", {{"track", bus.track}, {"target", target}})
+									  .at("lane")
+									  .at("id")
+									  .get<ObjectId>();
+			run(bus.client, "automationPoint.add",
+				{{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}, {"shape", "linear"}}}}});
+		}
 		run(bus.client, "automation.copy", {{"start", 0}, {"end", 48000}, {"tracks", {bus.track}}});
 		CHECK(run(bus.client, "automation.paste", {{"start", 0}, {"end", 48000}, {"tracks", {bus.bus}}})
 				.at("lanes")

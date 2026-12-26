@@ -867,7 +867,7 @@ TEST_CASE("render points skip the latency of their path", "[integration]")
 		{{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
 	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + 2000}};
 	const std::vector<float> expected = ramp(2000);
-	for (const char* point : {"source", "inserts", "strip", "panner", "output"})
+	for (const char* point : {"source", "inserts", "strip", "fader", "panner", "output"})
 	{
 		CAPTURE(point);
 		const std::vector<float> actual = project.exported(

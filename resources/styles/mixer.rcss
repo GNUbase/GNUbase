@@ -485,7 +485,7 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
-.mixer-pan-side, .mixer-channel.combined .mixer-pan
+.mixer-pan-side, .mixer-pan-front, .mixer-channel.combined .mixer-pan
 {
 	display: none;
 }
@@ -493,6 +493,18 @@ menu input.mixer-find-search
 .mixer-channel.combined .mixer-pan-side
 {
 	display: inline-block;
+}
+
+/* On a destination wider than stereo: the surround panner's position, left to right and rear to front, whatever panner
+   a stereo channel has elsewhere. */
+.mixer-channel.surround .mixer-pan, .mixer-channel.surround .mixer-pan-front
+{
+	display: inline-block;
+}
+
+.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround
+{
+	display: none;
 }
 
 /* A channel whose routing gives it no panner (mono into mono): its place stays, so the faders line up. */

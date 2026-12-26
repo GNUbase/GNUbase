@@ -67,7 +67,10 @@ namespace gnubase::engine
 			const ChannelClipboard& clipboard)
 		{
 			Channel& channel = project.channels.at(id);
+			// Not the surround panner, which is part of the pan.
+			const SurroundPan surround = channel.sections.surround;
 			channel.sections = clipboard.sections;
+			channel.sections.surround = surround;
 			channel.sends = clipboard.sends;
 			channel.preFaderSlots = clipboard.preFaderSlots;
 			for (Send& send : channel.sends)
