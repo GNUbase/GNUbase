@@ -76,7 +76,8 @@ namespace gnubase::engine
 	// An out-of-range native sample rate is clamped to the nearest bound, keeping the native data, and direct routing
 	// slots that repeat an earlier slot's destination are dropped. If warnings is given, each repair is appended there
 	// after the native entry has been restored successfully. If gnubase.json is there but the project is built from
-	// project.xml all the same, the reason is logged and is the only warning, and unread, if given, is set to true.
+	// project.xml all the same, the reason is logged and replaces those warnings, and unread, if given, is set to true.
+	// Ramp steps in notes' expression that a project built from project.xml leaves out (g_maxRampPoints) are a warning.
 	// Throws DawProjectError.
 	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia = true,
 		std::vector<std::string>* warnings = nullptr, bool* unread = nullptr);
