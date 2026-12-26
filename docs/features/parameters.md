@@ -85,8 +85,8 @@ then its defaults.
   channel's `instrumentParameters` get its values, those at their defaults left out, replacing the values set before, in
   one undo step "Load program". The channel keeps no program name: the track list's Programs shows the program whose
   values the parameters have, and No Program once one of them changes (GNUbase's choice, so undo and files need nothing
-  of their own). Only the test synth has programs so far (Pluck and Pad, for tests); instrument plugins' programs and
-  presets come with them (#73, #72).
+  of their own). Among the built-in instruments only the test synth has programs so far (Pluck and Pad, for tests);
+  instrument plugins' programs and presets come with them (#73, #72).
 - **Files.** `instrumentParameters` is saved in GNUbase's entry of the project file, as a list of `{parameter, value}`.
   Files from before it have none. Values beyond the parameter's range, e.g. from a build that widened it, stop at its
   ends, and stepped ones round; values that aren't finite numbers, or given twice, refuse the file. Values of parameters
