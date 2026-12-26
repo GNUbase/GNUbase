@@ -364,18 +364,18 @@ namespace gnubase::engine
 		// Drum&Percussion, Drums, Percussion, FX, Effects and the like.
 		bool drumsOrEffects(const Json& attributes)
 		{
-			for (const char* name : {"category", "subCategory"})
-			{
-				const auto found = attributes.find(name);
-				if (found == attributes.end() || !found->is_string())
-					continue;
-				const std::string tag = foldedTag(found->get<std::string>());
-				const bool fx = tag.size() >= 2 && tag.compare(tag.size() - 2, 2, "fx") == 0;
-				if (tag.find("drum") != std::string::npos || tag.find("percussion") != std::string::npos ||
-					tag.find("effect") != std::string::npos || fx)
-					return true;
-			}
-			return false;
+			constexpr std::array<const char*, 2> names = {"category", "subCategory"};
+			return std::any_of(names.begin(), names.end(),
+				[&attributes](const char* name)
+				{
+					const auto found = attributes.find(name);
+					if (found == attributes.end() || !found->is_string())
+						return false;
+					const std::string tag = foldedTag(found->get<std::string>());
+					const bool fx = tag.size() >= 2 && tag.compare(tag.size() - 2, 2, "fx") == 0;
+					return tag.find("drum") != std::string::npos || tag.find("percussion") != std::string::npos ||
+						tag.find("effect") != std::string::npos || fx;
+				});
 		}
 
 		// A file as the commands return it. entry is what the library keeps of it, or null.
