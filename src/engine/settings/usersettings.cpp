@@ -1491,9 +1491,8 @@ namespace gnubase::engine::settings
 				{"plugins.scanCache",
 					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
 					"size, format, plugins and the version of the scan, plus bridged for a file that needs a bridge. "
-					"A file is scanned again when its modification time, size or scan version changes, or the entry "
-					"has "
-					"no scan version or sample precision result (docs/features/plugin-manager.md).",
+					"A file is scanned again when its modification time, size or scan version changes, or its "
+					"entry has no scan version or sample precision result (docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},

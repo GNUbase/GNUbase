@@ -43,6 +43,7 @@ namespace gnubase::engine
 	// parameters are given. Returns that command's result.
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
 		const std::filesystem::path& folder, Json parameters);
+
 	// Where the frames of a clip's source file are in the file its processes render: apart from where they were only
 	// with active processes that change the length (Resample, Time Stretch, Pitch Shift without time correction).
 	struct OfflineFrames
