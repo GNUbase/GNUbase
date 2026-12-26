@@ -664,7 +664,7 @@ namespace gnubase::ui
 	{
 		using namespace Rml::Input;
 		KeyPress keys;
-		const SDL_Scancode code = static_cast<SDL_Scancode>(scancode);
+		const auto code = static_cast<SDL_Scancode>(scancode);
 		keys.position = positionOf(code);
 		// A keypad key stays the keypad key whatever character it types, since NumLock makes the digits type theirs.
 		keys.key = !keypadScancode(code) && character != 0 ? characterKey(character) : KI_UNKNOWN;
