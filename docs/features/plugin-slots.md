@@ -389,15 +389,23 @@ editor's size (`guiSize`) in its host process; the slot's tracked editor size fo
 requires the same plugin instance as its internal completion command checks, and fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
+`plugin.setEditorShown` shows or hides an open editor as a background job, in the same order as its other editor jobs:
+`shown` asks the plugin's `Gui` extension to show or hide its window (`guiShow` or `guiHide`), asking for the state the
+editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
+it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
+plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows
+shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
+([plugin-editor-windows.md](plugin-editor-windows.md)).
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
 announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying
 it itself. Requests for a slot without an open editor are ignored. A plugin that only has the other kind of editor than
 `floating` asks for opens that one. The windows are described in [plugin-editor-windows.md](plugin-editor-windows.md).
-`plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
-instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
-insert slot's, follows its plugin's visibility and closes once when another instrument loads.
+`plugin.openEditor`, `plugin.resizeEditor`, `plugin.setEditorShown` and `plugin.closeEditor` address both a channel's
+insert slots and its hosted instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor
+opens, resizes, shows, hides and closes like an insert slot's, follows its plugin's visibility and closes once when
+another instrument loads.
 `plugin.saveEditorScreenshot` saves a picture of the open editor as a PNG file
 ([plugin-editor-windows.md](plugin-editor-windows.md#pictures-75)).
 
@@ -771,13 +779,17 @@ no line, and the drop does nothing.
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
 - `tests/pluginhost_tests.cpp` (`plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every
-  hosting mode`): opens, resizes, opens again and closes the test format's fake editor through the three commands in
-  every hosting mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and
-  `plugin.editorClosed` events, that opening again answers the resized size, and that resizing a closed editor fails;
+  hosting mode`): opens, resizes, shows, hides, opens again and closes the test format's fake editor through the
+  commands in every hosting mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized`,
+  `plugin.editorShown`, `plugin.editorHidden` and `plugin.editorClosed` events, that opening again answers the resized
+  size, that showing or hiding it again is a no-op without an event, and that resizing or showing a closed editor fails;
   it also checks that a host crash while the editor is open closes the editor and leaves GNUbase running.
 - `tests/pluginslots_tests.cpp` (`resizing a slot's editor updates its tracked size and requires an open editor`): the
   engine's slot instances track a resize, opening the editor again answers the resized size, and resizing after close
   or after the plugin failed fails with the matching error before any `Gui` call reaches the editor.
+- `tests/pluginslots_tests.cpp` (`showing and hiding a slot's editor updates its tracked shown state`): showing and
+  hiding call `guiShow` and `guiHide` once each, asking for the current state calls the plugin not at all, and a closed
+  editor or a failed plugin fails with the matching error before any `Gui` call.
 - `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
   event, that open then close and close then open sent without waiting take effect in that order, and that removing
@@ -796,8 +808,9 @@ no line, and the drop does nothing.
 
 - Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
   automation lane moved its parameters since.
-- Editor windows on Linux, editor headers, input and key forwarding are
-  still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
+- Editor windows on Linux, editor headers, the host process's key forwarding, `IPlugView::onKeyDown` and
+  `IComponentHandler2::requestOpenEditor` are still #69's ([plugin-editor-windows.md](plugin-editor-windows.md),
+  [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,

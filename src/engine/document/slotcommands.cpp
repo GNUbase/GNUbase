@@ -2510,6 +2510,76 @@ namespace gnubase::engine
 			objectSchema({{"slot", idSchema}, {"width", {{"type", "integer"}, {"minimum", 1}}},
 							 {"height", {{"type", "integer"}, {"minimum", 1}}}},
 				{"slot", "width", "height"});
+		const Json editorShownSchema =
+			objectSchema({{"slot", idSchema}, {"shown", {{"type", "boolean"}}}}, {"slot", "shown"});
+		addControl(engine,
+			{"plugin.setEditorShown", 1,
+				"Shows or hides a slot's plugin editor as a background job and returns its job. The slot is an insert "
+				"slot or a hosted instrument slot, whose slot id is the channel's id (#73), and its editor must be "
+				"open by plugin.openEditor. On success plugin.editorShown or plugin.editorHidden follows with the "
+				"slot, and "
+				"the job's result has the slot and shown. Asking for the state the editor has already is a no-op that "
+				"calls neither the plugin nor emits an event, and the job's result is the current state. The job fails "
+				"if the slot has no plugin, the plugin failed, the editor isn't open, the plugin has no editor or the "
+				"plugin refuses to show or hide it.",
+				editorShownSchema, jobResult, false},
+			[this, &engine, takeTurn](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				const bool shown = parameters.at("shown").get<bool>();
+				const ObjectId slotId = slot.slot;
+				const std::string plugin = slot.plugin;
+				const auto setShown = m_slotEditors.setShown;
+				require(static_cast<bool>(setShown), "plugin editors are not available");
+				plugins::SlotInstances::PendingEditor pending = setShown(slotId, shown);
+				const auto turn = takeTurn(slotId);
+				const auto result =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
+				return engine.startJob("plugin.setEditorShown",
+					[slotId, plugin, generation = pending.generation, shown, result, turn](JobContext& job)
+					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
+						const plugins::SlotInstances::EditorResult changed = result->get();
+						if (!changed.ok)
+						{
+							if (!changed.error.empty())
+								throw std::runtime_error(changed.error);
+							throw std::runtime_error(
+								shown ? "the plugin cannot show its editor" : "the plugin cannot hide its editor");
+						}
+						if (!changed.changed)
+							return Json{{"slot", slotId}, {"shown", changed.shown}};
+						return job.command("plugin.finishSetEditorShown",
+							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation},
+								{"shown", changed.shown}});
+					});
+			});
+		addControl(engine,
+			{"plugin.finishSetEditorShown", 1,
+				"Internal set-editor-shown job completion: announces plugin.editorShown or plugin.editorHidden with "
+				"the slot if the slot still hosts the same plugin instance (by plugin id and generation); otherwise "
+				"refuses it. Returns the slot and shown state. Engine-posted work only.",
+				objectSchema(
+					{{"slot", idSchema}, {"plugin", {{"type", "string"}, {"minLength", 1}}},
+						{"generation", {{"type", "integer"}, {"minimum", 0}}}, {"shown", {{"type", "boolean"}}}},
+					{"slot", "plugin", "generation", "shown"}),
+				editorShownSchema, false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only an editor shown job can finish it");
+				const Json& parameters = context.parameters();
+				const EditorSlot slot = findEditorSlot(m_project, parameters);
+				require(slot.plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while the editor was shown or hidden");
+				require(m_slotEditors.generation &&
+						m_slotEditors.generation(slot.slot) == parameters.at("generation").get<uint64_t>(),
+					"the slot's plugin changed while the editor was shown or hidden");
+				const bool shown = parameters.at("shown").get<bool>();
+				context.emit(shown ? "plugin.editorShown" : "plugin.editorHidden", {{"slot", slot.slot}});
+				return Json{{"slot", slot.slot}, {"shown", shown}};
+			});
 		addControl(engine,
 			{"plugin.resizeEditor", 1,
 				"Resizes a slot's plugin editor as a background job and returns its job. The slot is an insert slot or "

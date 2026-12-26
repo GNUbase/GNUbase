@@ -228,7 +228,7 @@ no editor is displayed in the lower zone.
   step.
 - **Instrument** (pp. 141, 194): on instrument tracks, Routing has the track's instrument, a drop-down list of No
   Instrument and what the instrument rack's selector offers (`channel.set` `instrument`), `e` (Edit Instrument), which
-  opens the instrument's panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
+  opens the instrument's editor or panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
   instrument's programs (`instrument.loadProgram`), as the track list's Programs. Each choice is one undo step. On a
   frozen track both lists are disabled.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
@@ -354,8 +354,9 @@ no editor is displayed in the lower zone.
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No
-  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
-  loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
+  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's own editor opens if it has one,
+  otherwise its control panel (p. 563). A loaded slot's name opens and closes its control panel below it; its edit
+  button opens and closes the plug-in's own editor, or the panel when it has none: a drop-down list for each parameter
   with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
   value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
   with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
