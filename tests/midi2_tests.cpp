@@ -67,7 +67,7 @@ namespace
 		bool waitFor(const std::array<uint32_t, 2>& packet) { return waitFor(m_packets, {packet}); }
 
 		// The same for messages in a row, by their MIDI 1.0 bytes.
-		bool waitForBytes(const std::vector<std::array<uint8_t, 3>>& messages) { return waitFor(m_bytes, messages); }
+		bool waitForBytes(const std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>>& messages) { return waitFor(m_bytes, messages); }
 
 	private:
 		template <typename T> bool waitFor(const std::vector<T>& received, const std::vector<T>& wanted)
@@ -87,7 +87,7 @@ namespace
 
 		std::mutex m_mutex; // guards the others
 		std::vector<std::array<uint32_t, 2>> m_packets;
-		std::vector<std::array<uint8_t, 3>> m_bytes;
+		std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>> m_bytes;
 	};
 
 	// Stands in for a backend that has the dummy backend's devices too.
@@ -125,7 +125,7 @@ TEST_CASE("MIDI 2.0 packets reach an input whole, beside their MIDI 1.0 translat
 	REQUIRE(received.size() == 7);
 	for (const auto& [group, message] : received)
 		CHECK(group == 2);
-	using Bytes = std::array<uint8_t, 3>;
+	using Bytes = std::array<uint8_t, audio::MidiMessage::g_maxBytes>;
 	using Packet = std::array<uint32_t, 2>;
 	CHECK(received[0].second.bytes == Bytes{0x91, 60, 0x09});
 	CHECK(received[0].second.packet == Packet{0x40913C00, 0x12340000}); // without its group
@@ -143,7 +143,7 @@ TEST_CASE("MIDI 2.0 packets reach an input whole, beside their MIDI 1.0 translat
 TEST_CASE("messages become packets in the protocol of their port", "[unit]")
 {
 	using Packet = std::array<uint32_t, 2>;
-	const auto message = [](std::array<uint8_t, 3> bytes, uint8_t size = 3)
+	const auto message = [](std::array<uint8_t, audio::MidiMessage::g_maxBytes> bytes, uint8_t size = 3)
 	{
 		audio::MidiMessage result;
 		result.size = size;
