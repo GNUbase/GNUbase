@@ -13,6 +13,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 
@@ -171,32 +172,100 @@ namespace gnubase::engine
 			}
 		};
 
-		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples length)
+		// How many frames the clip's warp plays a frame of audio for at a clip frame: the slope of map up to it.
+		double localSlope(const std::vector<dsp::WarpPoint>& map, double frame)
 		{
-			warp.gridStart = std::min(range.moveAnchor(warp.gridStart), std::max<time::Samples>(0, length - 1));
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(),
-								 [&](const BeatEdit& beat) { return range.contains(beat.frame); }),
-				warp.beats.end());
-			for (BeatEdit& beat : warp.beats)
-				beat.frame = range.moveAnchor(beat.frame);
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(), [&](const BeatEdit& beat)
-								 { return beat.frame <= warp.gridStart || beat.frame >= length; }),
-				warp.beats.end());
-			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(), [&](const WarpMarker& marker)
-								   { return range.contains(marker.position) || range.contains(marker.target); }),
-				warp.markers.end());
+			const auto next = std::lower_bound(map.begin(), map.end(), frame,
+				[](const dsp::WarpPoint& point, double value) { return point.source < value; });
+			size_t index = static_cast<size_t>(next - map.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, map.size() - 2);
+			const dsp::WarpPoint& a = map[index];
+			const dsp::WarpPoint& b = map[index + 1];
+			return (b.target - a.target) / (b.source - a.source);
+		}
+
+		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples oldLength, time::Samples length)
+		{
+			const std::vector<dsp::WarpPoint> old = clipWarpMap(warp, oldLength);
+			const bool replaced = range.end > range.start;
+			const double heardStart = dsp::warpTarget(old, static_cast<double>(range.start));
+			const double heardEnd = replaced ? dsp::warpTarget(old, static_cast<double>(range.end)) : heardStart;
+			std::vector<dsp::WarpPoint> heard;
+			double insertedHeard = 0.0;
+			if (replaced)
+			{
+				const auto at = [&range](double frame)
+				{
+					if (frame <= static_cast<double>(range.start))
+						return frame;
+					if (frame < static_cast<double>(range.end))
+						return static_cast<double>(range.start);
+					return frame - static_cast<double>(range.end - range.start) + static_cast<double>(range.inserted);
+				};
+				heard = heardMap(old, at, {static_cast<double>(range.start), static_cast<double>(range.end)}).map;
+			}
+			else
+			{
+				insertedHeard = static_cast<double>(range.inserted) * localSlope(old, static_cast<double>(range.start));
+			}
+			// Where a heard frame goes: in front of the edit stays, the replaced audio's span collapses to the splice
+			// or becomes the inserted audio's, and what follows moves by how much longer that is heard.
+			const auto moved = [&](double frame)
+			{
+				if (!replaced)
+					return frame < heardStart ? frame : frame + insertedHeard;
+				if (frame <= heardStart)
+					return frame;
+				if (frame < heardEnd)
+					return heardStart;
+				return dsp::warpTarget(heard, frame);
+			};
+			// A marker's target is where its audio is heard: it moves by the edit as heard, not with the audio frames.
+			const auto heardTarget = [&](double frame)
+			{
+				if (!replaced)
+					return frame < heardStart ? frame : frame + insertedHeard;
+				return frame <= 0.0 ? frame : dsp::warpTarget(heard, frame);
+			};
+			if (replaced)
+				warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(),
+									   [&](const WarpMarker& marker)
+									   {
+										   const auto target = static_cast<double>(marker.target);
+										   return range.contains(marker.position) ||
+											   (target >= heardStart && target < heardEnd);
+									   }),
+					warp.markers.end());
 			for (WarpMarker& marker : warp.markers)
 			{
 				marker.position = range.moveAnchor(marker.position);
-				marker.target = range.moveAnchor(marker.target);
+				marker.target =
+					static_cast<time::Samples>(std::llround(heardTarget(static_cast<double>(marker.target))));
 			}
 			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(),
-								   [&](const WarpMarker& marker)
+								   [length](const WarpMarker& marker)
 								   {
 									   return marker.position <= 0 || marker.target <= 0 || marker.position >= length ||
 										   marker.target >= length;
 								   }),
 				warp.markers.end());
+			warp.gridStart =
+				std::min(static_cast<time::Samples>(std::llround(moved(static_cast<double>(warp.gridStart)))),
+					std::max<time::Samples>(0, length - 1));
+			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(),
+								 [&](const BeatEdit& beat)
+								 {
+									 const auto frame = static_cast<double>(beat.frame);
+									 return replaced && frame >= heardStart && frame < heardEnd;
+								 }),
+				warp.beats.end());
+			for (BeatEdit& beat : warp.beats)
+				beat.frame = static_cast<time::Samples>(std::llround(moved(static_cast<double>(beat.frame))));
+			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(), [&](const BeatEdit& beat)
+								 { return beat.frame <= warp.gridStart || beat.frame >= length; }),
+				warp.beats.end());
 			warp.quantizeOrigin.reset();
 			warp.created.clear();
 		}
@@ -396,7 +465,7 @@ namespace gnubase::engine
 				[&](Clip& changed)
 				{
 					if (!draw)
-						processWarp(changed.warp, range, media.length);
+						processWarp(changed.warp, range, oldLength, media.length);
 					// A new start or end of the file doesn't have the bounced one's fade.
 					if (parameters.at("start") == 0)
 						changed.fadedIn = false;
@@ -483,9 +552,11 @@ namespace gnubase::engine
 					"all copies, including inactive track versions. Sampler tracks and drum pads count as users too. "
 					"Without another user, omitting sharedCopies edits the clip in place and keeps its region ids. "
 					"Locked events/parts and frozen "
-					"tracks refuse edits. Grid points and warp anchors inside replaced audio are removed; surviving "
-					"anchors move with the samples and keep their beat numbers. Event fades follow played time "
-					"through the old and new warp. Paste converts to the target's "
+					"tracks refuse edits. Warp markers' positions move with the audio frames and their targets, the "
+					"grid start and edited beats move by where the edit is heard through the clip's warp; surviving "
+					"anchors and beats keep their beat numbers, and those inside the replaced audio are removed. "
+					"Insert Silence moves anchors at its start with the audio to the right. Event fades follow played "
+					"time through the old and new warp. Paste converts to the target's "
 					"sample rate and default speaker arrangement, using engine downmix gains and unity mono "
 					"duplication. "
 					"Unknown channel counts map by index with silent extra channels. Writes new "
