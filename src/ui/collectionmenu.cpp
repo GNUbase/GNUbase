@@ -12,7 +12,7 @@ namespace gnubase::ui
 
 	const Json* activeCollection(const Json& plugins, const std::string& kind)
 	{
-		if (!plugins.is_object())
+		if (!plugins.contains("collections")) // not an object either
 			return nullptr;
 		const Json& state = plugins.at("collections").at(kind);
 		for (const Json& collection : state.at("collections"))
