@@ -81,7 +81,12 @@ namespace
 
 		template <typename Condition> bool wait(Condition condition)
 		{
-			return app.waitUntil([&] { step(); return condition(); });
+			return app.waitUntil(
+				[&]
+				{
+					step();
+					return condition();
+				});
 		}
 
 		uint64_t addTrack(const std::string& type)
@@ -90,13 +95,18 @@ namespace
 			return added.at("id").get<uint64_t>();
 		}
 
-		void select(uint64_t track)
-		{
-			app.waitUntil([&]
-			{
-				app.appUi().trackList()->select({track});
-				return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
-			});
+		void select(uint64_t track)
+
+		{
+
+			app.waitUntil(
+				[&]
+
+				{
+					app.appUi().trackList()->select({track});
+
+					return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+				});
 		}
 
 		void openModulators()
@@ -105,10 +115,7 @@ namespace
 			REQUIRE(wait([&] { return elements("#modulators-slots .modulator-slot").size() == 8; }));
 		}
 
-		Json modulators(uint64_t track)
-		{
-			return call("modulator.list", {{"track", track}}).at("modulators");
-		}
+		Json modulators(uint64_t track) { return call("modulator.list", {{"track", track}}).at("modulators"); }
 
 		test::UiApp app;
 	};
@@ -152,6 +159,8 @@ TEST_CASE("the Modulators tab shows the selected track's slots and adds, changes
 	window.click("#modulators-slots .modulator-bypass");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("bypass") == true; }));
 	window.click("#modulators-slots .modulator-name");
+	window.key("Mod+A");
+	window.key("Backspace");
 	window.type("Wobble");
 	window.key("Enter");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("name") == "Wobble"; }));
@@ -194,7 +203,8 @@ TEST_CASE("the Modulators tab follows the track selection unless Keep track pins
 
 	// The selection moves: the panel follows it.
 	window.select(second);
-	CHECK(window.wait([&] { return window.modulators(second).empty() && window.elements("#modulators-slots .modulator").empty(); }));
+	CHECK(window.wait(
+		[&] { return window.modulators(second).empty() && window.elements("#modulators-slots .modulator").empty(); }));
 	window.select(first);
 	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
 	// Keep track pins the shown track: the selection moves but the panel doesn't.
@@ -233,14 +243,11 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	window.click(depth, 2);
 	window.type("0.25");
 	window.key("Enter");
-	CHECK(window.wait(
-		[&] { return window.modulators(track).at(0).at("connections").at(0).at("depth") == 0.25; }));
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("depth") == 0.25; }));
 	window.click("#modulators-slots .modulator-connection button[action=polarity]");
-	CHECK(window.wait(
-		[&] { return window.modulators(track).at(0).at("connections").at(0).at("bipolar") == true; }));
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("bipolar") == true; }));
 	window.click("#modulators-slots .modulator-connection button[action=connectionBypass]");
-	CHECK(window.wait(
-		[&] { return window.modulators(track).at(0).at("connections").at(0).at("bypass") == true; }));
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").at(0).at("bypass") == true; }));
 	window.click("#modulators-slots .modulator-connection button[action=removeConnection]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("connections").empty(); }));
 
@@ -254,11 +261,9 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	window.click(level, 2);
 	window.type("-6");
 	window.key("Enter");
-	CHECK(window.wait(
-		[&] { return window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0; }));
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0; }));
 	window.click("#modulators-slots .modulator-sidechain button[action=sidechainPre]");
-	CHECK(window.wait(
-		[&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
 	window.click(toggle); // off again
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").empty(); }));
 	(void)follower;
@@ -281,47 +286,44 @@ TEST_CASE("the Modulators tab saves, loads and defaults modulator presets", "[ui
 
 	// Functions > Save Preset: the name field in the toolbar, Enter saves (pp. 1066, 1074).
 	window.click("#modulators-slots .modulator-functions");
-	REQUIRE(window.wait([&] { return window.elements("#modulator-functions-menu menuitem[action=savePreset]").size() == 1; }));
+	REQUIRE(window.wait(
+		[&] { return window.elements("#modulator-functions-menu menuitem[action=savePreset]").size() == 1; }));
 	window.click("#modulator-functions-menu menuitem[action=savePreset]");
 	REQUIRE(window.wait([&] { return window.hasClass(".modulator-save-preset", "shown"); }));
 	window.click("#modulator-preset-name");
 	window.type("Fast");
 	window.key("Enter");
-	CHECK(window.wait([&]
-	{
-		const Json presets = window.call("modulator.presets", {{"type", "lfo"}}).at("presets");
-		return presets.size() == 1 && presets.at(0).at("name") == "Fast";
-	}));
+	CHECK(window.wait(
+		[&]
+		{
+			const Json presets = window.call("modulator.presets", {{"type", "lfo"}}).at("presets");
+			return presets.size() == 1 && presets.at(0).at("name") == "Fast";
+		}));
 
 	// The menu now lists the preset under Load Preset; loading it applies the settings.
-	window.call("modulator.set", {{"modulator", window.modulators(track).at(0).at("id")},
-		{"parameters", {{"frequency", 1.0}}}});
-	window.click("#modulators-slots .modulator-functions");
-	REQUIRE(window.wait([&]
-	{
-		return window.elements("#modulator-functions-menu menuitem[action=loadPreset]").size() == 1;
-	}));
+	window.call("modulator.set",
+		{{"modulator", window.modulators(track).at(0).at("id")}, {"parameters", {{"frequency", 1.0}}}});
+	// The menu is built when Functions opens, so open it until the saved preset's list has arrived.
+	REQUIRE(window.wait(
+		[&]
+		{
+			window.click("#modulators-slots .modulator-functions");
+			return window.elements("#modulator-functions-menu menuitem[action=loadPreset]").size() == 1;
+		}));
 	window.click("#modulator-functions-menu menuitem[action=loadPreset]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("parameters").at("frequency") == 7.5; }));
 
 	// Save as Default Preset: a new modulator of the type starts with it (p. 1075).
 	window.click("#modulators-slots .modulator-functions");
-	REQUIRE(window.wait([&]
-	{
-		return window.elements("#modulator-functions-menu menuitem[action=saveDefaultPreset]").size() == 1;
-	}));
+	REQUIRE(window.wait(
+		[&] { return window.elements("#modulator-functions-menu menuitem[action=saveDefaultPreset]").size() == 1; }));
 	window.click("#modulator-functions-menu menuitem[action=saveDefaultPreset]");
 	window.click("#modulator-preset-name");
 	window.type("Fast");
 	window.key("Enter");
-	CHECK(window.wait([&]
-	{
-		return window.call("modulator.defaultPresets").at("defaults").size() == 1;
-	}));
+	CHECK(window.wait([&] { return window.call("modulator.defaultPresets").at("defaults").size() == 1; }));
 	REQUIRE(window.wait([&]
-	{
-		return window.has("#modulators-slots .modulator-slot[data-slot=\"1\"] .modulator-tile[data-type=lfo]");
-	}));
+		{ return window.has("#modulators-slots .modulator-slot[data-slot=\"1\"] .modulator-tile[data-type=lfo]"); }));
 	window.click("#modulators-slots .modulator-slot[data-slot=\"1\"] .modulator-tile[data-type=lfo]");
 	CHECK(window.wait([&] { return window.modulators(track).size() == 2; }));
 	CHECK(window.modulators(track).at(1).at("parameters").at("frequency") == 7.5);
@@ -338,10 +340,14 @@ TEST_CASE("the Modulators window opens in a window of its own", "[ui]")
 	CHECK(window.wait([&] { return window.app.appUi().docking().windowOf("modulators") != nullptr; }));
 	// The panel still shows the track's modulators there.
 	const ui::WindowId floating = window.app.appUi().docking().windowOf("modulators")->id();
-	REQUIRE(window.wait([&]
-	{
-		return !window.app.ui().dom(floating, "#modulators-slots .modulator-tile[data-type=macro]", 0).at("elements").empty();
-	}));
+	REQUIRE(window.wait(
+		[&]
+		{
+			return !window.app.ui()
+						.dom(floating, "#modulators-slots .modulator-tile[data-type=macro]", 0)
+						.at("elements")
+						.empty();
+		}));
 	window.clickIn(floating, "#modulators-slots .modulator-tile[data-type=macro]");
 	CHECK(window.wait([&] { return window.modulators(track).size() == 1; }));
 }

@@ -1484,17 +1484,17 @@ namespace gnubase::app
 						openDialog(window != nullptr ? *window : m_main, "track-preset.rml",
 							{{"mode", mode}, {"tracks", std::to_string(track)}});
 					});
-			m_drums = drums;
-			return drums;
-		}});
+				m_drums = drums;
+				return drums;
+			}});
 		// The Modulators tab (reference manual pp. 1064-1073, docs/features/modulators.md) in the lower zone, for the
 		// selected track, unless Keep track pins one.
 		m_docking.add({"modulators", "Modulators", "project", "lower", [this](Rml::Element& element)
-		{
-			auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, element);
-			m_modulators = modulators;
-			return modulators;
-		}});
+			{
+				auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, element);
+				m_modulators = modulators;
+				return modulators;
+			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
 		// it: its window comes to the front if it is in one of its own.

@@ -116,9 +116,9 @@ namespace gnubase::engine
 			int64_t cycle = 0;              // Random and Sample & Hold: the cycle whose value they hold
 			double from = 0.5;              // Random's drift
 			double to = 0.5;
-			double output = 0.0; // 0 to 1
+			double output = 0.0;   // 0 to 1
 			double envelope = 0.0; // an Envelope Follower's smoothed level
-			int64_t since = 0;   // the frame it started at (Step::begin), and its output there, which it has before
+			int64_t since = 0;     // the frame it started at (Step::begin), and its output there, which it has before
 			double first = 0.0;
 		};
 		// The outputs of a step, each at its modulator's index in m_states.

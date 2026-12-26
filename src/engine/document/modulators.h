@@ -75,8 +75,8 @@ namespace gnubase::engine
 			CrossfaderInput1 = 9,
 			CrossfaderInput2 = 10,
 			SampleHoldInput = 8,
-			EnvelopeAttack = 8,   // ms
-			EnvelopeRelease = 9,  // ms
+			EnvelopeAttack = 8,     // ms
+			EnvelopeRelease = 9,    // ms
 			EnvelopeThreshold = 10, // dB
 			EnvelopeGain = 11,
 		};

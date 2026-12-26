@@ -3040,8 +3040,8 @@ namespace gnubase::engine
 				{
 					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
 					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
-					for (size_t sourceIndex = 0;
-						 sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
+					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
+						++sourceIndex)
 					{
 						const RenderSideChainSource& sideChain = sources[sourceIndex];
 						if (sideChain.channel != static_cast<int>(i))

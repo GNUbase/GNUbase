@@ -1109,8 +1109,8 @@ namespace gnubase::engine
 		m_automation.publish(std::move(automation), blocks);
 	}
 
-	void AutomationPlayer::modulate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
-		const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
+	void AutomationPlayer::modulate(const graph::TransportBlock& transport, const float* const* audio,
+		int audioChannels, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
 		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
 	{

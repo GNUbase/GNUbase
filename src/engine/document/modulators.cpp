@@ -141,7 +141,8 @@ namespace gnubase::engine
 					timed(false, {amount(P::SampleHoldInput, "Input")})},
 				{"envelopeFollower", "Envelope Follower",
 					"A control signal from the envelope of the audio input: the track's own audio, or a side-chain "
-					"source's (reference manual pp. 1051-1052, 1075-1076).", false,
+					"source's (reference manual pp. 1051-1052, 1075-1076).",
+					false,
 					{{P::EnvelopeAttack, "Attack", 0.01, 2000.0, 10.0, "ms", false, 0, {}},
 						{P::EnvelopeRelease, "Release", 0.01, 10000.0, 300.0, "ms", false, 0, {}},
 						{P::EnvelopeThreshold, "Threshold", -120.0, 0.0, -120.0, "dB", false, 0, {}},
@@ -176,15 +177,14 @@ namespace gnubase::engine
 
 		// The modulator's side-chain sources (reference manual pp. 1075-1076), as plugin.set takes them for a slot,
 		// without input: a modulator has one side-chain input, at the port of its place among the track's modulators.
-		std::vector<SideChainSource> sideChainOf(
-			const Project& project, const Modulator& modulator, const Json& json)
+		std::vector<SideChainSource> sideChainOf(const Project& project, const Modulator& modulator, const Json& json)
 		{
 			std::vector<SideChainSource> sources;
 			if (json.is_null())
 				return sources;
 			require(json.is_array(), "sideChain must be an array or null");
-			require(hasSideChainInput(modulator.type),
-				"only an Envelope Follower or Sample & Hold has a side-chain input");
+			require(
+				hasSideChainInput(modulator.type), "only an Envelope Follower or Sample & Hold has a side-chain input");
 			require(json.size() <= g_maxSideChainSources,
 				"at most " + std::to_string(g_maxSideChainSources) + " side-chain sources");
 			const ObjectId own = project.trackById.at(modulator.track).channel;
@@ -396,94 +396,93 @@ namespace gnubase::engine
 		{
 			return announce(project, context, {{"modulator", toJson(project, modulator)}});
 		}
-	// Modulator presets (reference manual pp. 1066, 1074-1075): files named name.modpreset in "Modulator
-	// Presets/<type>" in the settings folder, each with the modulator type and its settings (parameters by their
-	// keys, a shaper's nodes), not its connections. The default preset of a type is the user setting
-	// modulators.defaultPresets, which modulator.add applies (Save as Default Preset, p. 1075).
-	constexpr const char* g_presetsFolder = "Modulator Presets";
-	constexpr const char* g_presetExtension = ".modpreset";
-	constexpr const char* g_defaultPresetsKey = "modulators.defaultPresets";
+		// Modulator presets (reference manual pp. 1066, 1074-1075): files named name.modpreset in "Modulator
+		// Presets/<type>" in the settings folder, each with the modulator type and its settings (parameters by their
+		// keys, a shaper's nodes), not its connections. The default preset of a type is the user setting
+		// modulators.defaultPresets, which modulator.add applies (Save as Default Preset, p. 1075).
+		constexpr const char* g_presetsFolder = "Modulator Presets";
+		constexpr const char* g_presetExtension = ".modpreset";
+		constexpr const char* g_defaultPresetsKey = "modulators.defaultPresets";
 
-	std::filesystem::path presetFolder(const Engine& engine, const std::string& type)
-	{
-		return engine.settingsDirectory() / g_presetsFolder / std::filesystem::u8path(safeFileName(type));
-	}
-
-	std::filesystem::path presetFile(const Engine& engine, const std::string& type, const std::string& name)
-	{
-		const std::string problem = fileNameProblem(name);
-		require(problem.empty(), problem);
-		require(!engine.settingsDirectory().empty(), "there is no settings folder to keep modulator presets in");
-		return presetFolder(engine, type) / std::filesystem::u8path(name + g_presetExtension);
-	}
-
-	// A preset file's contents: the type and the settings, without what is only the modulator's.
-	Json presetContents(const Project& project, const Modulator& modulator)
-	{
-		Json json = toJson(project, modulator);
-		for (const char* own : {"id", "track", "name", "bypass", "trigger", "sideChain", "connections"})
-			json.erase(own);
-		return json;
-	}
-
-	// Applies a preset's settings to a modulator of the same type.
-	void applyPreset(Modulator& modulator, const Json& preset)
-	{
-		require(preset.is_object() && preset.value("type", std::string()) == modulator.type,
-			"the preset is of another modulator type");
-		setParameters(modulator, preset.value("parameters", Json::object()));
-		if (preset.contains("nodes"))
-			setNodes(modulator, preset.at("nodes"));
-	}
-
-	// The default preset of a type, from the user setting modulators.defaultPresets: its file's contents, or none.
-	std::optional<Json> defaultPreset(const Engine& engine, const std::string& type)
-	{
-		if (engine.settingsDirectory().empty())
-			return std::nullopt;
-		const Json& defaults = engine.setting(g_defaultPresetsKey);
-		if (!defaults.is_object())
-			return std::nullopt;
-		const auto found = defaults.find(type);
-		if (found == defaults.end() || !found.value().is_string())
-			return std::nullopt;
-		const std::string name = found.value().get<std::string>();
-		if (name.empty() || !fileNameProblem(name).empty())
-			return std::nullopt;
-		const auto text =
-			files::readFile(presetFolder(engine, type) / std::filesystem::u8path(name + g_presetExtension));
-		if (!text)
-			return std::nullopt;
-		Json preset = Json::parse(*text, nullptr, false);
-		if (!preset.is_object() || preset.value("type", std::string()) != type)
-			return std::nullopt;
-		return preset;
-	}
-
-	// The user presets of a type, as files in its folder: each with name, file and whether it is the default.
-	Json presetsOf(const Engine& engine, const std::string& type)
-	{
-		Json presets = Json::array();
-		const Json& defaults = engine.setting(g_defaultPresetsKey);
-		const std::string defaultName = defaults.is_object() ? defaults.value(type, std::string()) : std::string();
-		std::error_code error;
-		if (engine.settingsDirectory().empty() ||
-			!std::filesystem::is_directory(presetFolder(engine, type), error))
-			return presets;
-		for (const auto& entry : std::filesystem::directory_iterator(presetFolder(engine, type), error))
+		std::filesystem::path presetFolder(const Engine& engine, const std::string& type)
 		{
-			if (!entry.is_regular_file(error) || entry.path().extension() != g_presetExtension)
-				continue;
-			const std::string name = entry.path().stem().u8string();
-			if (!fileNameProblem(name).empty())
-				continue;
-			presets.push_back({{"name", name}, {"file", entry.path().u8string()}, {"default", name == defaultName}});
+			return engine.settingsDirectory() / g_presetsFolder / std::filesystem::u8path(safeFileName(type));
 		}
-		std::sort(presets.begin(), presets.end(),
-			[](const Json& a, const Json& b)
-			{ return a.at("name").get<std::string>() < b.at("name").get<std::string>(); });
-		return presets;
-	}
+
+		std::filesystem::path presetFile(const Engine& engine, const std::string& type, const std::string& name)
+		{
+			const std::string problem = fileNameProblem(name);
+			require(problem.empty(), problem);
+			require(!engine.settingsDirectory().empty(), "there is no settings folder to keep modulator presets in");
+			return presetFolder(engine, type) / std::filesystem::u8path(name + g_presetExtension);
+		}
+
+		// A preset file's contents: the type and the settings, without what is only the modulator's.
+		Json presetContents(const Project& project, const Modulator& modulator)
+		{
+			Json json = toJson(project, modulator);
+			for (const char* own : {"id", "track", "name", "bypass", "trigger", "sideChain", "connections"})
+				json.erase(own);
+			return json;
+		}
+
+		// Applies a preset's settings to a modulator of the same type.
+		void applyPreset(Modulator& modulator, const Json& preset)
+		{
+			require(preset.is_object() && preset.value("type", std::string()) == modulator.type,
+				"the preset is of another modulator type");
+			setParameters(modulator, preset.value("parameters", Json::object()));
+			if (preset.contains("nodes"))
+				setNodes(modulator, preset.at("nodes"));
+		}
+
+		// The default preset of a type, from the user setting modulators.defaultPresets: its file's contents, or none.
+		std::optional<Json> defaultPreset(const Engine& engine, const std::string& type)
+		{
+			if (engine.settingsDirectory().empty())
+				return std::nullopt;
+			const Json& defaults = engine.setting(g_defaultPresetsKey);
+			if (!defaults.is_object())
+				return std::nullopt;
+			const auto found = defaults.find(type);
+			if (found == defaults.end() || !found.value().is_string())
+				return std::nullopt;
+			const std::string name = found.value().get<std::string>();
+			if (name.empty() || !fileNameProblem(name).empty())
+				return std::nullopt;
+			const auto text =
+				files::readFile(presetFolder(engine, type) / std::filesystem::u8path(name + g_presetExtension));
+			if (!text)
+				return std::nullopt;
+			Json preset = Json::parse(*text, nullptr, false);
+			if (!preset.is_object() || preset.value("type", std::string()) != type)
+				return std::nullopt;
+			return preset;
+		}
+
+		// The user presets of a type, as files in its folder: each with name, file and whether it is the default.
+		Json presetsOf(const Engine& engine, const std::string& type)
+		{
+			Json presets = Json::array();
+			const Json& defaults = engine.setting(g_defaultPresetsKey);
+			const std::string defaultName = defaults.is_object() ? defaults.value(type, std::string()) : std::string();
+			std::error_code error;
+			if (engine.settingsDirectory().empty() || !std::filesystem::is_directory(presetFolder(engine, type), error))
+				return presets;
+			for (const auto& entry : std::filesystem::directory_iterator(presetFolder(engine, type), error))
+			{
+				if (!entry.is_regular_file(error) || entry.path().extension() != g_presetExtension)
+					continue;
+				const std::string name = entry.path().stem().u8string();
+				if (!fileNameProblem(name).empty())
+					continue;
+				presets.push_back(
+					{{"name", name}, {"file", entry.path().u8string()}, {"default", name == defaultName}});
+			}
+			std::sort(presets.begin(), presets.end(), [](const Json& a, const Json& b)
+				{ return a.at("name").get<std::string>() < b.at("name").get<std::string>(); });
+			return presets;
+		}
 
 	}
 
@@ -794,8 +793,7 @@ namespace gnubase::engine
 				"Applies a user preset of the modulator's type (modulator.savePreset) to it: its settings, not its "
 				"connections (Load Preset, reference manual pp. 1066, 1074). One undo step. Emits modulators.changed "
 				"and modulator.presetsChanged. Returns the modulator.",
-				schema({{"modulator", integer}, {"name", text}}, {"modulator", "name"}),
-				modulatorResult, false},
+				schema({{"modulator", integer}, {"name", text}}, {"modulator", "name"}), modulatorResult, false},
 			"Load modulator preset",
 			[&engine](Project& project, CommandContext& context)
 			{
@@ -881,8 +879,7 @@ namespace gnubase::engine
 				"Clears the default preset of a modulator type (modulator.setDefaultPreset, Remove Default Preset, "
 				"reference manual p. 1066): new modulators of the type start with their defaults again. Emits "
 				"modulator.presetsChanged. Changes no project or history.",
-				schema({{"type", text}}, {"type"}),
-				schema({{"type", text}}, {"type"}), false},
+				schema({{"type", text}}, {"type"}), schema({{"type", text}}, {"type"}), false},
 			[&engine](CommandContext& context)
 			{
 				const std::string type = context.parameters().at("type").get<std::string>();
@@ -903,8 +900,8 @@ namespace gnubase::engine
 				"The default preset of each modulator type that has one (modulator.setDefaultPreset): each entry "
 				"with the type, the preset name and its file. The defaults are the user setting "
 				"modulators.defaultPresets.",
-				schema(Json::object()),
-				schema({{"defaults", {{"type", "array"}, {"items", object}}}}, {"defaults"}), true},
+				schema(Json::object()), schema({{"defaults", {{"type", "array"}, {"items", object}}}}, {"defaults"}),
+				true},
 			[&engine](CommandContext&)
 			{
 				Json defaults = Json::array();
@@ -1037,12 +1034,13 @@ namespace gnubase::engine
 				"node takes the first one's) and curve (-1 to 1), which bends the segment after the node. trigger is "
 				"the MIDI or instrument track whose parts' notes restart it while its retriggerMode is 2 (MIDI, p. "
 				"1077), or 0, the default, for the modulator's own track. sideChain gives the sources of an Envelope "
-				"Follower's or Sample & Hold's side-chain input (pp. 1075-1076): each a send from a channel, at a level "
+				"Follower's or Sample & Hold's side-chain input (pp. 1075-1076): each a send from a channel, at a "
+				"level "
 				"in dB, before or after that channel's fader; null or an empty array turns side-chaining off. Emits "
 				"modulators.changed. Returns the modulator.",
-				schema({{"modulator", integer}, {"name", text}, {"bypass", boolean}, {"index", integer},
-						   {"parameters", object}, {"nodes", nodes}, {"trigger", integer},
-						   {"sideChain", sideChainSchema}},
+				schema(
+					{{"modulator", integer}, {"name", text}, {"bypass", boolean}, {"index", integer},
+						{"parameters", object}, {"nodes", nodes}, {"trigger", integer}, {"sideChain", sideChainSchema}},
 					{"modulator"}),
 				modulatorResult, false},
 			"Change modulator",

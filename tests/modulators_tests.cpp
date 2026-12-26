@@ -1015,17 +1015,19 @@ TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with
 	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
 	const Json midi = run(track.client, "track.add", {{"type", "midi"}}).at("track");
 	const ObjectId midiChannel = midi.at("channel").get<ObjectId>();
-	const Json macro = run(track.client, "modulator.add", {{"track", track.track}, {"type", "macro"}})
-						   .at("modulator")
-						   .at("id");
+	const Json macro =
+		run(track.client, "modulator.add", {{"track", track.track}, {"type", "macro"}}).at("modulator").at("id");
 	const auto set = [&](const Json& sideChain)
 	{ return run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}); };
 	const auto refused = [&](const Json& sideChain, const std::string& why)
-	{ CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}),
-			ContainsSubstring(why)); };
+	{
+		CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}),
+			ContainsSubstring(why));
+	};
 
 	// Only an Envelope Follower or Sample & Hold has a side-chain input (pp. 1075-1076).
-	CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", macro}, {"sideChain", Json::array({{{"channel", sourceChannel}}})}}),
+	CHECK_THAT(reject(track.client, "modulator.set",
+				   {{"modulator", macro}, {"sideChain", Json::array({{{"channel", sourceChannel}}})}}),
 		ContainsSubstring("side-chain input"));
 	set({{{"channel", sourceChannel}, {"level", -6.0}, {"preFader", true}}});
 	const Json listed = track.list().at(0).at("sideChain");
@@ -1046,7 +1048,8 @@ TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with
 	refused(nine, "at most 8");
 	// A source that would come back to the modulator's channel through routing is refused as a loop: the source
 	// channel records an effect channel the modulator's channel plays to (pp. 1075-1076).
-	const ObjectId loopedChannel = run(track.client, "track.add", {{"type", "audio"}}).at("track").at("channel").get<ObjectId>();
+	const ObjectId loopedChannel =
+		run(track.client, "track.add", {{"type", "audio"}}).at("track").at("channel").get<ObjectId>();
 	const ObjectId effectChannel =
 		run(track.client, "track.add", {{"type", "effect"}}).at("track").at("channel").get<ObjectId>();
 	run(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}});
@@ -1083,9 +1086,9 @@ TEST_CASE("modulator presets are saved, listed, loaded, removed and made the def
 	run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 1}});
 	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
 	const ObjectId modulator = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
-									 .at("modulator")
-									 .at("id")
-									 .get<ObjectId>();
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
 	run(client, "modulator.set",
 		{{"modulator", modulator}, {"parameters", {{"frequency", 3.5}, {"waveform", 2}, {"shape", 0.25}}}});
 
@@ -1139,8 +1142,8 @@ TEST_CASE("modulator presets are saved, listed, loaded, removed and made the def
 	CHECK(added.at("modulator").at("parameters").at("frequency") == 3.5);
 	CHECK(added.at("modulator").at("parameters").at("shape") == 0.25);
 	// Given parameters win over the default preset's.
-	const Json explicit_ = run(client, "modulator.add",
-		{{"track", track.at("id")}, {"type", "lfo"}, {"parameters", {{"frequency", 9.0}}}});
+	const Json explicit_ = run(
+		client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}, {"parameters", {{"frequency", 9.0}}}});
 	CHECK(explicit_.at("modulator").at("parameters").at("frequency") == 9.0);
 	CHECK(explicit_.at("modulator").at("parameters").at("shape") == 0.25);
 	// savePreset with default true does the same as setDefaultPreset.
@@ -1161,8 +1164,8 @@ TEST_CASE("modulator presets are saved, listed, loaded, removed and made the def
 	CHECK(!std::filesystem::is_regular_file(saved.at("file").get<std::string>()));
 	CHECK(changed >= 5);
 	// A name that can't be a file name is refused.
-	CHECK_THAT(reject(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "a/b"}}),
-		ContainsSubstring("name"));
+	CHECK_THAT(
+		reject(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "a/b"}}), ContainsSubstring("name"));
 }
 
 TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")

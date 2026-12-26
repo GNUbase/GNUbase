@@ -498,7 +498,7 @@ namespace gnubase::engine
 		{
 			// A control signal from the envelope of the audio input (reference manual pp. 1051-1052): only levels
 			// above the threshold are processed, the attack and release smooth the rest, and the gain scales it.
-			const double attack = std::max(values[P::EnvelopeAttack], 0.01) / 1000.0;    // s
+			const double attack = std::max(values[P::EnvelopeAttack], 0.01) / 1000.0;   // s
 			const double release = std::max(values[P::EnvelopeRelease], 0.01) / 1000.0; // s
 			const double levelDb = 20.0 * std::log10(std::max(input, 1e-9));
 			const double target = levelDb >= values[P::EnvelopeThreshold] ? std::min(input, 1.0) : 0.0;
@@ -574,11 +574,10 @@ namespace gnubase::engine
 							link.minimum, link.maximum);
 					}
 				// The audio input of an Envelope Follower, or of a Sample & Hold with a side-chain source.
-				const double input =
-					played.type == ModulatorType::EnvelopeFollower ||
-							(played.type == ModulatorType::SampleHold && played.sideChainPort >= 0)
-						? inputLevel(played, audio, audioChannels, sideChain, sideChainCount, at, length)
-						: 0.0;
+				const double input = played.type == ModulatorType::EnvelopeFollower ||
+						(played.type == ModulatorType::SampleHold && played.sideChainPort >= 0)
+					? inputLevel(played, audio, audioChannels, sideChain, sideChainCount, at, length)
+					: 0.0;
 				State& state = m_states.at(m_running.at(i));
 				state.output = std::clamp(
 					play(played, values, state, transport, at, position, length, sampleRate, input), 0.0, 1.0);

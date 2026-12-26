@@ -72,17 +72,17 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_slots;
 		Rml::ObserverPtr<Rml::Element> m_trackSelect;
 		Rml::ObserverPtr<Rml::Element> m_functions; // the Functions menu
-		uint64_t m_track = 0;    // the shown track, pinned or followed
-		uint64_t m_followed = 0; // the last selected track from update
+		uint64_t m_track = 0;                       // the shown track, pinned or followed
+		uint64_t m_followed = 0;                    // the last selected track from update
 		bool m_keep = false;
-		engine::Json m_types = engine::Json::array();        // modulator.types
-		engine::Json m_modulators = engine::Json::array();   // modulator.list of m_track
-		engine::Json m_destinations = engine::Json::array(); // parameter.list of m_track's channel
-		std::map<std::string, engine::Json> m_presets;       // modulator.presets, by type
+		engine::Json m_types = engine::Json::array();                 // modulator.types
+		engine::Json m_modulators = engine::Json::array();            // modulator.list of m_track
+		engine::Json m_destinations = engine::Json::array();          // parameter.list of m_track's channel
+		std::map<std::string, engine::Json> m_presets;                // modulator.presets, by type
 		std::vector<std::pair<uint64_t, std::string>> m_trackOptions; // the tracks with an audio channel
 		std::map<uint64_t, uint64_t> m_trackChannels;                 // their channels, by track
-		uint64_t m_menuFor = 0;      // the modulator whose Functions menu is open
-		bool m_presetDefault = false; // the menu's Save as Default Preset was chosen
+		uint64_t m_menuFor = 0;                                       // the modulator whose Functions menu is open
+		bool m_presetDefault = false;                                 // the menu's Save as Default Preset was chosen
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		Subscription m_changed;
 		Subscription m_presetsChanged;
