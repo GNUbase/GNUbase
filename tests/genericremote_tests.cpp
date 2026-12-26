@@ -1199,7 +1199,7 @@ TEST_CASE(
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 	run(client, "settings.set", {{"key", "audio.stopAfterPunchOut"}, {"value", true}});
 	lights(client,
-		Json::array({toggling("playing"), toggling("record"),
+		Json::array({commandAssignment("transport.toggle", Json::object()), toggling("record"),
 			commandAssignment("transport.set", {{"startMode", "cycleStart"}})}));
 	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}, {0x90, 3, 0}});
 
@@ -1283,6 +1283,24 @@ TEST_CASE("a device that sends its light's value back doesn't run the command ag
 	release(now() - 200.0);
 	press(now() + 5.0);
 	CHECK(cycle());
+	release(now() + 10.0);
+	pause();
+
+	// Two buttons with one message: the device sends both lights' values back, and neither command runs again.
+	run(client, "transport.set", {{"cycle", false}});
+	const auto metronome = [&] { return run(client, "transport.get").at("metronome") == true; };
+	Json dim = transmitting(control("noteOn", 1));
+	dim["maxValue"] = 100;
+	setup(client, Json::array({transmitting(control("noteOn", 1)), dim}),
+		Json::array({toggling("cycle"), toggling("metronome")}));
+	press(now());
+	press(now() + 5.0);
+	inputAt(client, now() + 6.0, Json::array({message(0x90, 0, 1, 100)}));
+	CHECK(cycle());
+	CHECK(metronome());
+	press(now() + 10.0);
+	CHECK(!cycle());
+	CHECK(!metronome());
 }
 
 TEST_CASE("turns of a relative control that are smaller than a MIDI controller's step add up", "[unit]")
@@ -1357,6 +1375,33 @@ TEST_CASE("turns of a relative control that are smaller than a MIDI controller's
 	run(client, "track.move", {{"track", last.track}, {"parent", 0}, {"index", 0}});
 	turn(3, up, 1);
 	CHECK(midiOf(client, last, "midiVolume") == 80);
+}
+
+TEST_CASE("turns that change nothing leave the project unmodified and keep the movement going", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addMidiTrack(client);
+	setup(client, Json::array({control("cc", 1, true, true, false, 16383)}),
+		Json::array({parameterAssignment(track.position, "volume")}));
+	const auto turn = [&](double time, int value, int count)
+	{ inputAt(client, time, Json(static_cast<size_t>(count), message(0xB0, 0, 1, value))); };
+	run(client, "channel.set", {{"channel", track.channel}, {"midiVolume", 127}});
+	run(client, "project.save", {{"path", (dir.path() / "turns.dawproject").u8string()}});
+	const Json saved = run(client, "project.revision");
+	REQUIRE(saved.at("modified") == false);
+	turn(100000.0, 1, 200); // against the end stop
+	turn(200000.0, 0x41, 1);
+	CHECK(run(client, "project.revision") == saved);
+
+	// Slow turns reach a step every 800 ms, but there is no pause between them.
+	const auto position = [&] { return run(client, "history.get").at("position").get<int>(); };
+	const int before = position();
+	for (int each = 0; each < 8; ++each)
+		turn(300000.0 + (each * 400.0), 0x41, 60);
+	CHECK(midiOf(client, track, "midiVolume") == 123);
+	CHECK(position() == before + 1);
 }
 
 TEST_CASE("a button that toggles a pan goes right from the center, on audio and MIDI tracks", "[unit]")
@@ -1437,4 +1482,45 @@ TEST_CASE("a light goes off when its control or assignment goes, and the others 
 	light();
 	run(client, "genericRemote.set", {{"output", "dummy/out/Keys"}});
 	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}});
+}
+
+TEST_CASE("a changed setup turns the lights of buttons off and leaves faders where they are", "[unit]")
+{
+	Device device;
+	Client& client = *device.client;
+	const TestTrack track = addTrack(client);
+	const Json assignments = Json::array({parameterAssignment(track.position, "volume"),
+		parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "mute", true, true)});
+	run(client, "parameter.set", {{"channel", track.channel}, {"target", {{"type", "mute"}}}, {"value", 1.0}});
+	const Json fader = control("cc", 1);
+	const Json bend = control("pitchBend", 0, true, false, false, 16383);
+	const Json button = control("noteOn", 3);
+	const Json controls = Json::array({transmitting(fader), transmitting(bend), transmitting(button)});
+	const auto show = [&]
+	{
+		run(client, "genericRemote.set", {{"output", ""}});
+		setup(client, controls, assignments);
+		device.sent();
+		run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
+		REQUIRE(device.sent().size() == 3);
+	};
+	const std::vector<Bytes> dark = {{0x90, 3, 0}};
+
+	// Transmit off, another output, and the controls gone.
+	show();
+	setup(client, Json::array({fader, bend, button}), assignments);
+	CHECK(device.sent() == dark);
+	show();
+	run(client, "genericRemote.set", {{"output", "dummy/out/Keys"}});
+	CHECK(device.sent() == dark);
+	show();
+	setup(client, Json::array(), Json::array());
+	CHECK(device.sent() == dark);
+
+	// A pitch bend has no address, so another one in the table changes nothing for the device.
+	show();
+	Json addressed = controls;
+	addressed.at(1)["address"] = 5;
+	setup(client, addressed, assignments);
+	CHECK(device.sent().empty());
 }
