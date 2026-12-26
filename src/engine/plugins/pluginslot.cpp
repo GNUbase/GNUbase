@@ -591,7 +591,7 @@ namespace gnubase::engine::plugins
 		values.reserve(own.size());
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
-			ParameterTable& table = *m_tables.back();
+			const ParameterTable& table = *m_tables.back();
 			for (const auto& [id, value] : own)
 				if (const std::optional<uint32_t> index = table.indexOf(id))
 				{
@@ -657,7 +657,7 @@ namespace gnubase::engine::plugins
 		const auto holdValues = [&](const std::vector<std::pair<uint32_t, double>>& list)
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
-			ParameterTable& table = *m_tables.back();
+			const ParameterTable& table = *m_tables.back();
 			for (const auto& [id, value] : list)
 				if (const std::optional<uint32_t> index = table.indexOf(id))
 					table.held[*index].store(value, std::memory_order_release);
@@ -665,7 +665,7 @@ namespace gnubase::engine::plugins
 		const auto releaseHeld = [&](const std::vector<std::pair<uint32_t, double>>& list)
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
-			ParameterTable& table = *m_tables.back();
+			const ParameterTable& table = *m_tables.back();
 			for (const auto& [id, value] : list)
 				if (const std::optional<uint32_t> index = table.indexOf(id))
 					table.held[*index].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_release);
@@ -1241,7 +1241,8 @@ namespace gnubase::engine::plugins
 		{
 			std::atomic<uint64_t>& ended;
 			~BlockEnd() { ended.fetch_add(1, std::memory_order_release); }
-		} blockEnd{m_blocksEnded};
+		};
+		const BlockEnd blockEnd{m_blocksEnded};
 		adoptTable(); // the block uses this one throughout, whatever the main thread publishes meanwhile
 		if (!m_started)
 			m_started = m_plugin->startProcessing();
