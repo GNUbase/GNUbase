@@ -1,0 +1,31 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- File > Import > OMF asks for the file, then here whether to create a new project for it (docs/features/omf.md,
+     reference manual p. 1549): app::AppUi opens it with the path. Yes and No go on to the import options
+     (gnubase.ui.importOmf), Yes with a new project, No with the open one; Cancel imports nothing. -->
+<rml>
+<head>
+	<title>Import</title>
+	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script>
+		ImportNewProject = {}
+
+		function ImportNewProject.choose(document, newProject)
+			gnubase.ui.importOmf({path = tostring(document:GetAttribute("path")), newProject = newProject})
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.importNewProject" data-i18n-document-title="exchange.newProjectTitle">
+	<dialog class="exchange-dialog" id="import-new-project-dialog">
+		<div class="dialog-titlebar" data-i18n="exchange.newProjectTitle"/>
+		<div class="row" data-i18n="exchange.newProjectQuestion"/>
+		<div class="row">
+			<div class="exchange-message"/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="import-current-project" onclick="ImportNewProject.choose(document, false)" data-i18n="importMidi.no"/>
+			<button id="import-new-project" class="primary" onclick="ImportNewProject.choose(document, true)"
+				data-i18n="importMidi.yes"/>
+		</div>
+	</dialog>
+</body>
+</rml>

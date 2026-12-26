@@ -1154,6 +1154,14 @@ namespace gnubase::engine::settings
 					"its "
 					"values.",
 					Json{{"type", "object"}}, Json::object()},
+				{"link.enabled",
+					"Ableton Link: this project, other applications and other devices on the local network play at one "
+					"tempo with their bars aligned (see link.set).",
+					Json{{"type", "boolean"}}, false},
+				{"link.startStopSync",
+					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
+					"peers that share it too, and the other way round (see link.set).",
+					Json{{"type", "boolean"}}, false},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",
@@ -1422,6 +1430,12 @@ namespace gnubase::engine::settings
 					"plugins.scan without paths scans them, and a scan runs at startup "
 					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.fstFolders",
+					"Folders to scan for VST2-compatible (FST) plug-ins in addition to the standard folders and "
+					"VST_PATH "
+					"(the VST 2 plug-in paths, reference manual p. 1003): .dll files on Windows, .so files on Linux, "
+					".vst bundles on macOS (docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				{"plugins.hostingMode",
 					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
 					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
@@ -1533,6 +1547,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.openWhenClosingProjects",
+					"Open Hub When Closing Projects (reference manual p. 125): Close Project opens the start screen. "
+					"Without it, it leaves the empty project that stands for no project open.",
+					Json{{"type", "boolean"}}, true},
 				{"hub.userLocations",
 					"The user locations: folders where the user keeps projects, whose projects the start screen lists "
 					"in a list of their own each (project.inLocations).",
@@ -1625,6 +1643,11 @@ namespace gnubase::engine::settings
 								{"folder", {{"type", "string"}, {"minLength", 1}}},
 								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
+				{"sync.setup",
+					"The project synchronization setup (reference manual pp. 1507-1511): the values changed with "
+					"sync.set, as "
+					"sync.get returns them without the status.",
+					Json{{"type", "object"}}, Json::object()},
 				{"transport.audioRecordMode",
 					"The audio record mode, which transport.set audioRecordMode changes, so that it is there again "
 					"after a "

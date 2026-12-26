@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/dsp/chains.h"
 #include "engine/dsp/delay.h"
 #include "engine/dsp/dither.h"
 #include "engine/dsp/dynamics.h"
@@ -103,4 +104,6 @@ namespace gnubase::engine::processors
 	using Delay = Effect<dsp::Delay>;
 	using Reverb = Effect<dsp::Reverb>;
 	using Dither = Effect<dsp::Dither>;
+	using DrumChain = Effect<dsp::DrumChain>;
+	using VoiceChain = Effect<dsp::VoiceChain>;
 }
