@@ -9,6 +9,7 @@
 #include "engine/media/audiocd.h"
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
+#include "engine/media/medialibrary.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
@@ -193,6 +194,7 @@ namespace gnubase::engine
 		m_project->registerCommands(*this, *m_jobs);
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
+		registerMediaLibraryCommands(*this, *m_jobs);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);
@@ -203,6 +205,8 @@ namespace gnubase::engine
 			[this](const std::string& key) { m_audio->setQuickControlRemoteInput(key); });
 		m_project->setQuickControlGlobalRemoteInput(
 			[this](const std::string& key) { m_audio->setQuickControlGlobalRemoteInput(key); });
+		m_project->setMidiOutput([this](const std::string& key, const audio::MidiMessage& message)
+			{ return m_audio->playMidiOutput(key, message); });
 		midi::registerGenericRemoteCommands(
 			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
@@ -832,6 +836,9 @@ namespace gnubase::engine
 			}
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
+			// What a control shows changes with an event, so a command without one has no feedback to send.
+			if (!context.m_events.empty())
+				sendRemoteFeedback(context);
 			result.value = std::move(value);
 			if (!query)
 				m_project->announceTitle(context);
@@ -883,6 +890,19 @@ namespace gnubase::engine
 			request.done(std::move(result));
 		else if (!result.ok() && !context.m_quietFailure)
 			logging::error("{} failed: {}", request.command, result.error);
+	}
+
+	void Engine::sendRemoteFeedback(CommandContext& context)
+	{
+		try
+		{
+			m_project->sendRemoteFeedback(context);
+		}
+		catch (const std::exception& error)
+		{
+			// The command did what it should, whatever its remote control shows.
+			logging::error("The remote controls got no feedback: {}", error.what());
+		}
 	}
 
 	Client::Client(Engine& engine, std::string name, std::function<void()> arrived)

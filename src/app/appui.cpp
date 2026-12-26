@@ -224,13 +224,12 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
 			{"lowerEditorInspector", "Editor", "left"},
 			{"editor", "Editor", "lower"},
-			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
 			{"automation", "Automation", "right"},
 		}};
@@ -1173,6 +1172,8 @@ namespace gnubase::app
 		for (const ProjectPanel& panel : g_projectPanels)
 		{
 			ui::Panel added{panel.id, panel.title, "project", panel.zone, {}};
+			if (added.id == "meter")
+				addMediaRack(); // the right zone's first tab
 			if (added.id == "inspector")
 				added.create = [this](Rml::Element& element) { return createInspector(element); };
 			// The lower zone's editor (reference manual pp. 1132-1156) and, on the Visibility tab's Editor page, its
@@ -2253,6 +2254,7 @@ namespace gnubase::app
 		m_binding.send("automation.values");
 
 		watchLockRecord();
+		followGenericRemote();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 	}
@@ -4685,6 +4687,55 @@ namespace gnubase::app
 			});
 	}
 
+	void AppUi::chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event)
+	{
+		dialog.parent = callingWindow().id();
+		const bool save = dialog.kind == ui::FileDialogKind::Save;
+		m_shell.showFileDialog(dialog,
+			[this, save, document, event, id = dialog.parent, extension = "." + dialog.filters.front().extensions](
+				const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+					logging::warning("The file dialog failed: {}", result.error);
+				const ui::Window* window = m_shell.find(id);
+				Rml::ElementDocument* found =
+					window != nullptr && !result.files.empty() ? window->context().GetDocument(document) : nullptr;
+				if (found == nullptr)
+					return;
+				std::filesystem::path file = result.files.front();
+				if (save && file.extension().empty())
+					file += extension;
+				found->SetAttribute("file", file.u8string());
+				found->DispatchEvent(event, Rml::Dictionary());
+			});
+	}
+
+	void AppUi::followGenericRemote()
+	{
+		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
+			[this](const engine::Event& event)
+			{
+				const auto command = event.data.at("command").get<std::string>();
+				const engine::Json& parameters = event.data.at("parameters");
+				try
+				{
+					m_keys.check(command, parameters);
+					if (m_keys.canRun(command, m_main, nullptr))
+						m_keys.run(command, parameters, m_main, nullptr);
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The generic remote can't run {}: {}", command, error.what());
+				}
+			}));
+		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
+			[this](const engine::Event& event)
+			{
+				if (m_trackList)
+					m_trackList->select({event.data.at("track").get<uint64_t>()});
+			}));
+	}
+
 	void AppUi::choosePicture(const Rml::Element& from, uint64_t track)
 	{
 		ui::FileDialog dialog;
@@ -5606,7 +5657,9 @@ namespace gnubase::app
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
+			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
 	}
 

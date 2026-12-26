@@ -1879,6 +1879,14 @@
 	{
 		background-color: #7896bd;
 	}
+	.td-beat-line
+	{
+		background-color: #5ea7b3;
+	}
+	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
+	{
+		background-color: #7896bd;
+	}
 	.sa-bar
 	{
 		background-color: #5ea7b3;
@@ -2109,6 +2117,18 @@
 		background-color: #5ea7b3;
 	}
 	.pool-message.error
+	{
+		color: #d76a73;
+	}
+	.media-list span.detail
+	{
+		color: #b7bbc0;
+	}
+	.media-list listitem.folder.scanned span.name
+	{
+		color: #5ea7b3;
+	}
+	.media-message.error
 	{
 		color: #d76a73;
 	}

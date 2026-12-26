@@ -244,8 +244,8 @@ with Reference Media Files (the engine's `copyMedia` false); routing of exported
 frozen tracks keep their freeze file only in their own project, so they import unfrozen; shared copies of MIDI parts
 import as parts of their own. Presets: the media browser with attributes, previews, the type subfolders, factory
 presets, instrument plugin presets and extracting the sound of an instrument (p. 241), loading only the inserts or the
-equalizer of a preset (p. 243), drum maps and Input Transformer settings in presets, pattern banks, dragging presets
-onto tracks, and the inspector's Load Track Preset button.
+equalizer of a preset (p. 243), drum maps and Input Transformer settings in presets, pattern banks, and the inspector's
+Load Track Preset button. The [media rack](media-rack.md) drags presets onto tracks.
 
 ## Checks
 

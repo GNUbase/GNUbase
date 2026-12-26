@@ -390,6 +390,30 @@ TEST_CASE("the built-in processes", "[integration]")
 		CHECK(ratio > 1.8);
 		CHECK(ratio < 2.2);
 	}
+	SECTION("a pitch shift takes the spectral presets and their parameters")
+	{
+		// Two octaves up, the envelope gives the quiet partial at 2 kHz the level of the loud one at 500 Hz, which
+		// goes.
+		test::Audio audio;
+		for (int i = 0; i < 48000; ++i)
+		{
+			const double turn = 2.0 * 3.14159265358979 * 500.0 * i / 48000.0;
+			audio.samples.push_back(static_cast<float>((0.4 * std::sin(turn)) + (0.04 * std::sin(4.0 * turn))));
+		}
+		Fixture f(audio);
+		f.add("pitchShift", {{"preset", "spectral"}, {"window", 50}, {"formantShift", 24}});
+		const test::Audio out = f.played();
+		REQUIRE(out.frames() == audio.frames());
+		int crossings = 0;
+		for (size_t i = 12001; i < 36000; ++i)
+			crossings += (out.samples[i - 1] < 0.0F) != (out.samples[i] < 0.0F) ? 1 : 0;
+		CHECK(std::abs(crossings - 2000) < 20); // half a second of 2 kHz
+		for (const char* name : {"window", "smear", "formantShift"})
+			CHECK_THAT(
+				f.fails("clip.addProcess",
+					{{"clip", f.clip}, {"type", "pitchShift"}, {"settings", {{"preset", "smear"}, {name, 1001}}}}),
+				ContainsSubstring(name));
+	}
 }
 
 TEST_CASE("offline processing refuses what doesn't fit", "[integration]")

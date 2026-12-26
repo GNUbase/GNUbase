@@ -53,8 +53,13 @@ How recorded input lines up with what played, and how input is heard while it is
   (`SlotInstances::setLowLatency`), out of the graph while the job thread switches and activates it again, so its
   latency drops, and one without is turned off, its node left out of the graph so the audio passes the slot unchanged;
   a plugin already in its low-latency mode keeps playing, even if that still reports more than the threshold (p. 499:
-  it gets the mode switched on, not turned off). The mode crosses to plugins in host processes too. Turning the setting
-  off or the channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency`
+  it gets the mode switched on, not turned off). The mode crosses to plugins in host processes too, where CLAP plugins
+  opt in with GNUbase's own extension ([plugin-extensions.md](../plugin-extensions.md)). Turning the setting
+  off or the channel leaving the live path switches the plugins back, from the instances' own state. A plugin that
+  refuses to turn the mode on (its `set` returns false, or the call to its host process fails) is turned off like one
+  without the mode, with `lowLatency` false, until constraining releases the slot. One that refuses to turn it off stays
+  in the mode, keeps playing and is reported with `lowLatency` true. Either way the graph builds don't ask it again: it
+  is asked the next time constraining applies to the slot or releases it. `channel.latency`
   reports the affected slots with `off` or `lowLatency`, and their latency as it now is. Constrain Delay Compensation
   limits what the graph's delay compensation does on the live path; turning it off again restores full compensation
   (p. 994).

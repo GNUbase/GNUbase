@@ -1145,6 +1145,56 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#tempo-detection-dialog") == 0; }));
 }
 
+TEST_CASE("Tempo Detection shows the beats first, and a beat dragged elsewhere moves those after it", "[ui]")
+{
+	test::UiApp app{{1000, 700}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	// Eighths at 90 BPM, the offbeats as loud: where the beats are is for the listener to say.
+	std::vector<double> eighths;
+	eighths.reserve(32);
+	for (int i = 0; i < 32; ++i)
+		eighths.push_back(i * 30.0 / 90.0);
+	selectedNotes(app, display, eighths, 10.8);
+	const Json before = app.call("project.get").at("tempoTrack");
+
+	app.keys().run("tempo.detection", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat") > 10; }));
+	CHECK(app.call("project.get").at("tempoTrack") == before);
+	CHECK(elements(app, "#tempo-detection-wave .ds-peak") == 32);
+	CHECK(elements(app, ".td-beat.kept") == 0);
+	const auto box = [&app](size_t beat)
+	{ return app.ui().dom(std::nullopt, ".td-beat", 0).at("elements").at(beat).at("box"); };
+	const auto x = [&box](size_t beat) { return box(beat).at("x").get<double>(); };
+	const double gap = x(4) - x(3);
+
+	// The fourth beat to the offbeat after it.
+	const Json grabbed = box(3);
+	const auto middle = [&grabbed](const char* at, const char* size)
+	{ return static_cast<int>(std::lround(grabbed.at(at).get<double>() + (grabbed.at(size).get<double>() / 2.0))); };
+	const int y = middle("y", "height");
+	app.ui().drag(std::nullopt, {"", 0, ui::Point{middle("x", "width"), y}},
+		{"", 0, ui::Point{middle("x", "width") + static_cast<int>(std::lround(gap / 2.0)), y}});
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 4; }));
+	CHECK(std::abs(x(3) - x(2) - (gap * 1.5)) < 2.0);
+	CHECK(std::abs(x(4) - x(3) - (gap * 1.5)) < gap * 0.6);
+	CHECK(app.call("project.get").at("tempoTrack") == before);
+
+	clickButton(app, "#tempo-detection-apply");
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tempoTrack").size() > 5; }));
+	const Json found = app.call("project.get").at("tempoTrack");
+	INFO(found.dump());
+	CHECK(std::count_if(found.begin(), found.end(), // the beat before the corrected one is half as long again
+			  [](const Json& point) { return std::abs(point.at("bpm").get<double>() - 60.0) < 0.5; }) == 1);
+	// Half as many beats, then twice as many: those up to the corrected one stay marked.
+	clickButton(app, "#tempo-detection-halve");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 2; }));
+	clickButton(app, "#tempo-detection-double");
+	clickButton(app, "#tempo-detection-double");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 7; }));
+	clickButton(app, "#tempo-detection-analyze");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 0; }));
+}
+
 TEST_CASE("MIDI > Functions > Calculate Tempo from MIDI Events calculates the tempo from the selected part", "[ui]")
 {
 	test::UiApp app{{1000, 700}};

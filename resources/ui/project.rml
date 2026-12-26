@@ -284,6 +284,8 @@
 		<menuitem command="file.quit" data-i18n="menu.file.quit">Quit</menuitem>
 	</menu>
 	<menu id="media-menu">
+		<menuitem command="window.mediaBrowser" data-i18n="menu.media.mediaBrowser">Media Browser</menuitem>
+		<menuitem command="window.mediaRack" data-i18n="menu.media.mediaRack">Media Rack</menuitem>
 		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
 		<!-- Inserting the pool's selected clips into the project (#2721, reference manual pp. 745-746) -->
 		<menuitem data-i18n-help="help.insertIntoProject" help-link="pool.md" id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>

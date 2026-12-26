@@ -146,34 +146,37 @@ Assignments are saved with the project.
 - **Remote control** (pp. 1088–1090). The track quick controls have a MIDI remote control whose setup is saved globally
   in the settings folder (`quick-control-remote.json`, user setting `quickControl.remote`), not with the project:
   `quickControl.remote` reads it and `quickControl.setRemote` changes `input` (the MIDI input port key, `backend/in/id`,
-  or empty for none), `pickup` (pick-up mode) and `controls` (8 slots, each null or the control change's `channel`, 0 to
-  15, and `controller`, 0 to 127), keeps what the call leaves out and emits `quickControl.remoteChanged`. The chosen
-  input opens even when hidden, and its control changes still pass to the tracks. `quickControl.learnRemote` makes a
-  slot (`slot`, 0 to 7) the one that the next control change on the remote input assigns there, or stops learning with
-  no slot or null; a control assigned to another slot moves to this one, and learning stays on the slot until stopped.
-  `quickControl.remoteInput` takes the events the audio engine reads from the remote input (each `channel`, `controller`
-  and `value`, plus the `port` it came from as the audio engine tags it) and is the only path that changes parameters:
-  events tagged with a port other than the current input are ignored, so changing the input drops what was still queued
-  from the old one; while a slot learns, the first event binds it; otherwise each control change on a bound channel and
-  controller sets the focused track's slot to the control's value over its assigned parameter's range (a stepped
-  parameter rounds as `parameter.set` does), with link groups passed on and automation written as `quickControl.set`
-  does (p. 1081), but with `held` false, as a MIDI control has no release. One movement is one undo step, also of
-  several controls at once and of the track, global and generic remotes together (#2936): the audio engine hands the
-  messages over every 5 ms, and a call joins the last call's step (`ProjectModel::remoteMovement`) unless its `time` is
-  more than 500 ms later or another edit came in between. With `pickup` on, a slot whose parameter changed elsewhere
-  keeps the parameter until the control reaches its current value, then follows it. The focused track is the track
-  selected in the project window (`app::AppUi` sends `quickControl.remoteFocus`); other clients set it or none (null)
-  with `quickControl.remoteFocus`, and it is session state, not saved. The global (VST) quick controls have a setup of
-  their own beside it in the same file (`quickControl.globalRemote`): `quickControl.globalRemote`,
-  `quickControl.setGlobalRemote`, `quickControl.globalRemoteFocus`, `quickControl.learnGlobalRemote` and
-  `quickControl.globalRemoteInput` work as the track ones do, with `quickControl.globalRemoteChanged`, and drive the
-  global slots of the focused instrument track or rack return (the focus the rack keeps in the engine with
-  `quickControl.globalRemoteFocus`; a track that plays no instrument is refused). In Studio Setup, the Track Quick
-  Controls page (p. 1088) has the MIDI Input list, Pick-up Mode, Learn and the 8 slots' Control Name, MIDI Status,
-  Channel and Address; choosing a slot with Learn on sends `quickControl.learnRemote`, a learned control shows in its
-  row, Apply and OK send the MIDI Input and Pick-up Mode with `quickControl.setRemote`, and closing the dialog stops
-  learning. The Global Quick Controls page (p. 1090) does the same for the global quick controls with the `globalRemote`
-  commands.
+  or empty for none), `output` (the MIDI output port key, `backend/out/id`, or empty for none), `pickup` (pick-up mode)
+  and `controls` (8 slots, each null or the control change's `channel`, 0 to 15, and `controller`, 0 to 127), keeps what
+  the call leaves out and emits `quickControl.remoteChanged`. The chosen input opens even when hidden, and its control
+  changes still pass to the tracks. `quickControl.learnRemote` makes a slot (`slot`, 0 to 7) the one that the next
+  control change on the remote input assigns there, or stops learning with no slot or null; a control assigned to
+  another slot moves to this one, and learning stays on the slot until stopped. `quickControl.remoteInput` takes the
+  events the audio engine reads from the remote input (each `channel`, `controller` and `value`, plus the `port` it came
+  from as the audio engine tags it) and is the only path that changes parameters: events tagged with a port other than
+  the current input are ignored, so changing the input drops what was still queued from the old one; while a slot
+  learns, the first event binds it; otherwise each control change on a bound channel and controller sets the focused
+  track's slot to the control's value over its assigned parameter's range (a stepped parameter rounds as `parameter.set`
+  does), with link groups passed on and automation written as `quickControl.set` does (p. 1081), but with `held` false,
+  as a MIDI control has no release. One movement is one undo step, also of several controls at once and of the track,
+  global and generic remotes together (#2936): the audio engine hands the messages over every 5 ms, and a call joins the
+  last call's step (`ProjectModel::remoteMovement`) unless its `time` is more than 500 ms later or another edit came in
+  between. With `pickup` on, a slot whose parameter changed elsewhere keeps the parameter until the control reaches its
+  current value, then follows it. With an `output`, each bound control gets its slot's value back as the control change
+  it sends itself, 0 for an empty slot, whenever the value it shows changed, by any client, undo, another focused track
+  or automation, but not when the control sent it (`sendQuickControlFeedback`, as the generic remote's feedback,
+  [generic-remote.md](generic-remote.md)). The focused track is the track selected in the project window (`app::AppUi`
+  sends `quickControl.remoteFocus`); other clients set it or none (null) with `quickControl.remoteFocus`, and it is
+  session state, not saved. The global (VST) quick controls have a setup of their own beside it in the same file
+  (`quickControl.globalRemote`): `quickControl.globalRemote`, `quickControl.setGlobalRemote`,
+  `quickControl.globalRemoteFocus`, `quickControl.learnGlobalRemote` and `quickControl.globalRemoteInput` work as the
+  track ones do, with `quickControl.globalRemoteChanged`, and drive the global slots of the focused instrument track or
+  rack return (the focus the rack keeps in the engine with `quickControl.globalRemoteFocus`; a track that plays no
+  instrument is refused). In Studio Setup, the Track Quick Controls page (p. 1088) has the MIDI Input and MIDI Output
+  lists, Pick-up Mode, Learn and the 8 slots' Control Name, MIDI Status, Channel and Address; choosing a slot with Learn
+  on sends `quickControl.learnRemote`, a learned control shows in its row, Apply and OK send the MIDI Input, MIDI Output
+  and Pick-up Mode with `quickControl.setRemote`, and closing the dialog stops learning. The Global Quick Controls page
+  (p. 1090) does the same for the global quick controls with the `globalRemote` commands.
 - **Global (VST) quick controls** (pp. 243–244, 985–986, 1089–1090). A track that plays an instrument — an instrument
   track or a rack return — has the instrument's global quick controls: up to 8 (`g_maxQuickControls`) of the
   instrument's own parameters, which the rack shows for each loaded instrument ("up to 8 quick controls for each added
@@ -203,12 +206,14 @@ Assignments are saved with the project.
 ## Not yet
 
 Factory quick control presets and resetting them to the default assignments (pp. 243–244), which the maintainers left
-out until someone specifies them, as the manual doesn't say what they contain; assigning the parameters of plugins other
-than the built-in ones (#283) and of hosted plugin instruments from their panels' right click (p. 1009, #73); MIDI
-Channel follows track selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick
-controls view choice and the rack's global quick control modes and focus across sessions, which the manual doesn't
-specify; the other remote devices (#194); MIDI output and control feedback, learning control changes other than
-controllers (pitch bend, pressure, relative encoders).
+out until someone specifies them, as the manual doesn't say what they contain; Add "x" to Quick Controls (p. 1009) on a
+right click in a plugin's own editor, which belongs to GNUbase's parameter menu there (#2741), and in the generic control
+panel of a hosted instrument, which doesn't exist yet (#73), while a hosted effect's control panel has it; MIDI Channel
+follows track selection in the rack (p. 986), which has no MIDI channel selector yet; saving the mixer quick controls
+view choice and the rack's global quick control modes and focus across sessions, which the manual doesn't specify; the
+other remote devices (#194). Controls that send something other than controllers (pitch bend, pressure, relative
+encoders) go through the generic remote ([generic-remote.md](generic-remote.md)), whose assignments reach the global
+quick controls.
 
 ## Checks
 
@@ -266,7 +271,8 @@ controllers (pitch bend, pressure, relative encoders).
   `learnGlobalRemote` and `quickControl.globalRemoteChanged`, with the setup kept beside the track one and back after an
   engine restart; on the dummy MIDI input, the focused instrument's global slot changing while the other instrument's
   stays, the other controller, channel and input port doing nothing, undo steps, focus changes, and pick-up mode before
-  and after a parameter changed elsewhere.
+  and after a parameter changed elsewhere. The MIDI output of both remotes: every bound control's value at first, then
+  only what changes, by a command, undo or another focused track, and none of what the control sent itself.
 - `tests/quickcontrols_ui_tests.cpp`: the inspector's section assigns Volume and Mute to slots from the drop-down
   lists, the value field and the options list change the parameters (one undo step, undo takes it back), No Parameter
   and Remove All QC Assignments from the section header's context menu clear the slots, its Presets submenu saves a

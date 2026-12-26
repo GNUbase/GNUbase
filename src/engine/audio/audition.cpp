@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -427,7 +429,8 @@ namespace gnubase::engine
 		const Json status = Json::parse(R"({"type": "object", "additionalProperties": false,
 			"required": ["track", "media", "clip", "mode"], "properties": {"track": {"type": "integer"},
 			"media": {"type": "integer"}, "clip": {"type": "integer"},
-			"mode": {"type": "string", "enum": ["off", "play", "scrub"]}, "loop": {"type": "boolean"}}})");
+			"mode": {"type": "string", "enum": ["off", "play", "scrub"]}, "loop": {"type": "boolean"},
+			"file": {"type": "string"}}})");
 		const Json parameters = Json::parse(R"({"type": "object", "additionalProperties": false,
 			"required": ["position"], "properties": {"track": {"type": "integer"}, "media": {"type": "integer"},
 			"clip": {"type": "integer"}, "position": {"type": "integer"}}})");
@@ -436,6 +439,7 @@ namespace gnubase::engine
 			"items":{"type":"integer","minimum":1}})");
 		startParameters["properties"]["end"] = {{"type", "integer"}};
 		startParameters["properties"]["loop"] = {{"type", "boolean"}};
+		startParameters["properties"]["file"] = {{"type", "string"}, {"minLength", 1}};
 		startParameters["properties"]["level"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
 		startParameters["properties"]["events"] = Json::parse(R"({"type":"array","minItems":1,"maxItems":4096,
 			"items":{"type":"integer","minimum":1}})");
@@ -451,6 +455,8 @@ namespace gnubase::engine
 			if (subject != Audition::Subject())
 				mode = m_audition.scrubbing() ? "scrub" : "play";
 			Json result{{"track", subject.track}, {"media", subject.media}, {"clip", subject.clip}, {"mode", mode}};
+			if (!subject.file.empty())
+				result["file"] = subject.file;
 			if (m_audition.looping())
 				result["loop"] = true;
 			return result;
@@ -461,10 +467,10 @@ namespace gnubase::engine
 			context.emit("audition.changed", result);
 			return result;
 		};
-		// The audio track, media file or clip, its playlist and the main mix's channels for a command's parameters,
-		// with position and end in the playlist's samples. A media file plays on its own from the project's sample
-		// 0, so that its frames, at its own sample rate, are converted to the project's; a clip's plays with the
-		// clip's fades at its start and end.
+		// The audio track, media file, clip or file outside the project, its playlist and the main mix's channels for a
+		// command's parameters, with position and end in the playlist's samples. A media file or a file plays on its
+		// own from the project's sample 0, so that its frames, at its own sample rate, are converted to the project's;
+		// a clip's plays with the clip's fades at its start and end.
 		struct Source
 		{
 			Audition::Subject subject;
@@ -474,13 +480,17 @@ namespace gnubase::engine
 			std::optional<time::Samples> end;
 			int channels = 0;
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections;
+			std::map<ObjectId, std::string> mediaPaths;
 		};
 		const auto source = [this](const Json& given)
 		{
 			require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
-			require(given.count("track") + given.count("tracks") + given.count("media") + given.count("clip") == 1,
-				"give either a track, a media file or a clip");
+			require(given.count("track") + given.count("tracks") + given.count("media") + given.count("clip") +
+						given.count("file") ==
+					1,
+				"give either track, tracks, media, clip or file");
 			Source result;
+			result.mediaPaths = m_mediaPaths;
 			const RenderSnapshot& snapshot = m_snapshots.latest();
 			const auto position = given.at("position").get<time::Samples>();
 			const auto end = given.find("end");
@@ -553,7 +563,25 @@ namespace gnubase::engine
 			{
 				require(!given.contains("events"), "events require a track");
 				const RenderClip* clip = nullptr;
-				if (given.contains("clip"))
+				RenderMedia outside; // an audio file that isn't the project's, under an id no object has
+				if (given.contains("file"))
+				{
+					result.subject.file = given.at("file").get<std::string>();
+					try
+					{
+						const AudioFileInfo info = AudioFileReader::open(result.subject.file)->info();
+						outside.id = std::numeric_limits<ObjectId>::max();
+						outside.sampleRate = info.sampleRate;
+						outside.length = info.frames;
+						outside.channels = info.channels;
+					}
+					catch (const AudioFileError& error)
+					{
+						throw CommandError(error.what());
+					}
+					result.mediaPaths[outside.id] = result.subject.file;
+				}
+				else if (given.contains("clip"))
 				{
 					result.subject.clip = given.at("clip").get<ObjectId>();
 					const auto found = std::find_if(snapshot.clips.begin(), snapshot.clips.end(),
@@ -568,14 +596,13 @@ namespace gnubase::engine
 				}
 				// The project's media files: not a warped event's, nor a frozen channel's freeze file, which has the
 				// channel's id.
-				const auto found = std::find_if(snapshot.media.begin(), snapshot.media.end(),
-					[&result, &snapshot](const RenderMedia& media)
-					{
-						return media.id == result.subject.media && media.warp.empty() &&
-							std::none_of(snapshot.channels.begin(), snapshot.channels.end(),
-								[&media](const RenderChannel& channel) { return channel.id == media.id; });
-					});
-				require(found != snapshot.media.end(), "no media file " + std::to_string(result.subject.media));
+				const RenderMedia* found = outside.id != 0 ? &outside : nullptr;
+				for (const RenderMedia& media : snapshot.media)
+					if (found == nullptr && media.id == result.subject.media && media.warp.empty() &&
+						std::none_of(snapshot.channels.begin(), snapshot.channels.end(),
+							[&media](const RenderChannel& channel) { return channel.id == media.id; }))
+						found = &media;
+				require(found != nullptr, "no media file " + std::to_string(result.subject.media));
 				require(found->sampleRate > 0.0 && found->length >= 0, // a hand-edited project's, say
 					"media file " + std::to_string(found->id) + " has no sample rate or length");
 				require(position >= 0 && position <= found->length,
@@ -632,8 +659,10 @@ namespace gnubase::engine
 				"track, a media "
 				"file on its own: position and end are then its sample frames, from 0 to its length, without the "
 				"events that play it. Or, instead of either, a clip: its media file so, with the clip's fades, as the "
-				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Ends what "
-				"was auditioned before. With loop, which needs an end, it goes back from there to position without a "
+				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Or, "
+				"instead of any of them, file: the path of an audio file that needn't be the project's, as the media "
+				"rack's previewer plays it; its result has file. Ends what was auditioned before. With loop, which "
+				"needs an end, it goes back from there to position without a "
 				"gap, on and on until audition.stop, and the result has loop true; from position to end must then be "
 				"at least 0.01 seconds, and more than a quarter of the device's block. Optional level (0 to 1, default "
 				"1) sets the preview gain. Optional events (ids of the track's audio events, at least one) plays only "
@@ -655,7 +684,7 @@ namespace gnubase::engine
 					require(given.end.value_or(given.position) - given.position >= shortest,
 						"a loop must be at least " + std::to_string(shortest) + " samples of the project long");
 				}
-				m_audition.play(given.subject, given.playback, m_mediaPaths, m_snapshots.latest().sampleRate,
+				m_audition.play(given.subject, given.playback, given.mediaPaths, m_snapshots.latest().sampleRate,
 					given.position, given.end.value_or(g_maxPosition + 1), given.channels, m_device->format().blockSize,
 					context.parameters().value("level", 1.0f), given.sections, given.together, loop);
 				return report(context);
@@ -695,7 +724,7 @@ namespace gnubase::engine
 					else
 						sent(m_transport.locate(given.position));
 				}
-				m_audition.scrub(given.subject, given.playback, m_mediaPaths, m_snapshots.latest().sampleRate,
+				m_audition.scrub(given.subject, given.playback, given.mediaPaths, m_snapshots.latest().sampleRate,
 					given.position, seconds, given.channels);
 				if (given.subject.track != 0)
 					context.emit("transport.changed", transportStatus());

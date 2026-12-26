@@ -215,6 +215,42 @@ namespace
 		bool m_initializes = true;
 	};
 
+	// A plugin whose state is set by the test; saving it fails while there is none.
+	class StatePlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::State
+	{
+	public:
+		std::optional<std::vector<uint8_t>> state;
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::State>(this, id);
+		}
+		bool saveState(std::vector<uint8_t>& data, gnubase::plugin::StateContext /*context*/) override
+		{
+			data = state.value_or(std::vector<uint8_t>());
+			return state.has_value();
+		}
+		bool loadState(const uint8_t* /*data*/, size_t /*size*/, gnubase::plugin::StateContext /*context*/) override
+		{
+			return true;
+		}
+
+	private:
+		gnubase::plugin::Descriptor m_descriptor{
+			"test:state", "test", "org.gnubase.test.state", "GNUbase State", "GNUbase", "1", {"audio-effect"}};
+	};
+
 	// A plugin with a fake editor that counts every Gui call it gets; once failProcess is set, its blocks fail.
 	class EditorPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Gui
 	{
@@ -1230,6 +1266,58 @@ TEST_CASE("an audio plugin slot that names a built-in MIDI effect is unavailable
 	CHECK(slots.status(1) == "unavailable");
 	CHECK(slots.processor(1) == nullptr);
 	CHECK(slots.status(2) == "active");
+}
+
+TEST_CASE("the states saved for one caller stay as they are, and equal ones are kept once (#3055)", "[unit]")
+{
+	using Bytes = std::vector<uint8_t>;
+	plugins::HostManager jobs;
+	StatePlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<StatePlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:state";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	REQUIRE(made != nullptr);
+	// The plugin job thread has nothing to do between the saves, so the test can change the plugin there.
+	const auto save = [&](std::optional<Bytes> state)
+	{
+		made->state = std::move(state);
+		const plugins::SlotInstances::PendingStates pending = slots.saveStates();
+		REQUIRE(pending.wait(gnubase::test::g_waitTimeout));
+		return pending;
+	};
+	const auto stateOf = [](const plugins::SlotInstances::PendingStates& pending)
+	{
+		const plugins::SlotInstances::LiveStates states = pending.get();
+		return states.count(1) != 0 ? states.at(1).state : nullptr;
+	};
+
+	const plugins::SlotInstances::PendingStates none = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates first = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates same = save(Bytes{1, 2, 3});
+	const plugins::SlotInstances::PendingStates failed = save(std::nullopt);
+	const plugins::SlotInstances::PendingStates second = save(Bytes{4});
+	CHECK(stateOf(none) == nullptr);
+	REQUIRE(stateOf(first) != nullptr);
+	CHECK(*stateOf(first) == Bytes{1, 2, 3});
+	CHECK(stateOf(same) == stateOf(first)); // the same buffer: many renders of one command hold it
+	// A plugin that doesn't save has what it saved last by then, not what it saves later.
+	CHECK(stateOf(failed) == stateOf(first));
+	std::vector<uint64_t> outdated;
+	static_cast<void>(failed.get(&outdated));
+	CHECK(outdated == std::vector<uint64_t>{1});
+	REQUIRE(stateOf(second) != nullptr);
+	CHECK(*stateOf(second) == Bytes{4});
 }
 
 TEST_CASE("the slots' plugins get offline blocks while the engine renders offline, e.g. an export", "[unit]")

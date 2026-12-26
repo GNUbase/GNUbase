@@ -85,9 +85,9 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   I-notes (MIDI thru, `midi.inject`) plays only the soloed sounds too, as a muted sound's notes don't play; the drum
   editor's auditions (`drumSounds`) play every sound that isn't muted. `ProjectModel::updateSoloNotes` asks the editor
   views once per change of a view. It changes what plays, not the project: no undo step, not saved, and the project
-  stays as saved, though `project.revision` advances. Render in place, freeze and export render what plays, so while it
-  is on they take only the soloed sounds, and a frozen track keeps them after it is off: as with the mixer's solo, what
-  is heard is what is rendered, so switch it off before rendering the whole kit.
+  stays as saved, though `project.revision` advances. Mixdowns export what plays, so while it is on
+  their files have only the soloed sounds, whatever their range and effects ([mixdown.md](mixdown.md), #3073): switch it
+  off before exporting the whole kit. Render in place and freeze ignore it ([render-in-place.md](render-in-place.md)).
 - **Sound outputs** (p. 1238): each MIDI note keeps its sound's output when its O-note or MIDI channel is shared with
   another sound or changed by transposition. A sounding note ends on the output where it started after the sound's
   output changes, also from the track's instrument to a port. This applies to parts, MIDI thru and auditions;

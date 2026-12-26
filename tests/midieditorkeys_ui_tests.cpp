@@ -56,7 +56,8 @@ namespace
 	// on the last one, open in an editor; and another part, selected in the project window.
 	struct Fixture
 	{
-		explicit Fixture(Place place) : display(app.appUi().showProject()), list(place.content == std::string("list"))
+		explicit Fixture(Place place, ui::Size size = {1200, 900})
+			: app(size), display(app.appUi().showProject()), list(place.content == std::string("list"))
 		{
 			INFO(place.where << " " << place.content);
 			const std::string where = place.where;
@@ -183,6 +184,32 @@ namespace
 			return *found;
 		}
 
+		bool visible(const std::string& selector)
+		{
+			const Json found = app.ui().dom(window, selector, 0).at("elements");
+			return !found.empty() && found.at(0).value("visible", false);
+		}
+
+		// Chooses a command in the Edit menu of the editor's window with the mouse, in that submenu if there is one.
+		void chooseEdit(const std::string& submenu, const std::string& command)
+		{
+			INFO(command);
+			// The editor window's menu bar is hidden where the title bar shows it (#2092), so the test shows it.
+			if (editor == "window")
+				app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+			const std::string button = "#menu-bar button[menu=edit-menu]";
+			REQUIRE(app.waitUntil([&] { return visible(button); }));
+			click(of(button));
+			if (!submenu.empty())
+			{
+				REQUIRE(app.waitUntil([&] { return visible(submenu); }));
+				app.ui().move(window, of(submenu));
+			}
+			const std::string item = "#edit-menu menuitem[command=\"" + command + "\"]";
+			REQUIRE(app.waitUntil([&] { return visible(item); }));
+			click(of(item));
+		}
+
 		// The zone of the element with the keyboard focus.
 		Rml::Element* zone()
 		{
@@ -275,7 +302,7 @@ namespace
 			}
 		}
 
-		test::UiApp app{{1200, 900}};
+		test::UiApp app;
 		ui::EventDisplay& display;
 		bool list;
 		std::optional<ui::WindowId> window;
@@ -349,48 +376,136 @@ TEST_CASE("Select All, None, Invert, In Loop and the arrow keys select the focus
 TEST_CASE("the Edit menus of both windows select, duplicate and delete the focused key editor's notes", "[ui]")
 {
 	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}));
-	// The editor window's menu bar is hidden where the title bar shows it (#2092), so the test shows it.
-	if (f.editor == "window")
-		f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
-	const auto visible = [&f](const std::string& selector)
-	{
-		const Json found = f.app.ui().dom(f.window, selector, 0).at("elements");
-		return !found.empty() && found.at(0).value("visible", false);
-	};
-	const auto choose = [&](const std::string& submenu, const std::string& command)
-	{
-		INFO(command);
-		const std::string button = "#menu-bar button[menu=edit-menu]";
-		REQUIRE(f.app.waitUntil([&] { return visible(button); }));
-		f.click(of(button));
-		if (!submenu.empty())
-		{
-			REQUIRE(f.app.waitUntil([&] { return visible(submenu); }));
-			f.app.ui().move(f.window, of(submenu));
-		}
-		const std::string item = "#edit-menu menuitem[command=\"" + command + "\"]";
-		REQUIRE(f.app.waitUntil([&] { return visible(item); }));
-		f.click(of(item));
-	};
-	// A menu opened with the mouse leaves the focus to the window: each command follows a press in the editor.
-	const auto select = [&f](const Ids& notes)
-	{
-		f.focus();
-		f.select(notes);
-	};
-	choose("#select-submenu", "edit.selectAll");
+	f.chooseEdit("#select-submenu", "edit.selectAll");
 	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.b, f.c}; }));
-	select({f.b});
-	choose("#select-submenu", "edit.invertSelection");
+	f.select({f.b});
+	f.chooseEdit("#select-submenu", "edit.invertSelection");
 	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.c}; }));
-	select({f.c});
-	choose(f.editor == "window" ? "" : "#functions-submenu", "edit.duplicate");
+	f.select({f.c});
+	f.chooseEdit(f.editor == "window" ? "" : "#functions-submenu", "edit.duplicate");
 	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
 	f.settle();
-	select({f.c});
-	choose("", "edit.delete");
+	f.select({f.c});
+	f.chooseEdit("", "edit.delete");
 	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {3 * g_quarter, 62}}));
 	f.projectUntouched();
+}
+
+TEST_CASE("after a menu command chosen with the mouse, Delete acts on the focused MIDI editor", "[ui]")
+{
+	// Not on the project window's selected part (#3048).
+	const Place place =
+		GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"window", "list"}, Place{"lower", "list"});
+	const ui::Size size = GENERATE(ui::Size{1200, 900}, ui::Size{1024, 600});
+	INFO(place.where << " " << place.content << " at " << size.width << "x" << size.height);
+	Fixture f(place, size);
+	const std::string zone = f.list ? "listEditor" : "keyEditor";
+	const auto zoneName = [&f]
+	{
+		const Rml::Element* found = f.zone();
+		return found != nullptr ? found->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
+	};
+	f.chooseEdit("#select-submenu", "edit.selectAll");
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.b, f.c}; }));
+	CHECK(zoneName() == zone);
+	f.select({f.a});
+
+	// The same after a mode of the toolbar's Solo Editor Mode menu, chosen or left with Escape.
+	const std::string button = f.root + (f.list ? "#list-solo-mode" : ".key-solo-mode");
+	const std::string item =
+		std::string(f.list ? "#list-solo-menu" : "#key-solo-menu") + " menuitem[solo-mode=editingMode]";
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditorMode") == "editingMode"; }));
+	CHECK(zoneName() == zone);
+	f.key("Delete");
+	CHECK(f.becomes({{g_quarter, 64}, {2 * g_quarter, 62}}));
+	f.settle();
+	f.select({f.b});
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+	f.key("Escape");
+	CHECK(!f.visible(item));
+	f.key("Delete");
+	CHECK(f.becomes({{2 * g_quarter, 62}}));
+	f.settle();
+
+	f.chooseEdit("#select-submenu", "edit.selectAll");
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.c}; }));
+	f.key("Delete");
+	CHECK(f.becomes({}));
+	f.settle();
+	f.projectUntouched();
+}
+
+TEST_CASE("after the Repeat dialog that the Edit menu opened, Delete acts on the focused key editor", "[ui]")
+{
+	// #3048: the dialog's count has the focus, or the button clicked.
+	const auto [where, closing] =
+		GENERATE(table<const char*, const char*>({{"lower", "#repeat-events-dialog [result=ok]"}, {"lower", "Enter"},
+			{"lower", "#repeat-events-dialog [result=cancel]"}, {"lower", "Escape"}, {"window", "Enter"}}));
+	Fixture f(Place{where, "key"});
+	const std::string closedBy = closing;
+	INFO(f.editor << ", closed by " << closedBy);
+	f.select({f.c});
+	f.chooseEdit(f.editor == "window" ? "" : "#functions-submenu", "edit.repeat");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#repeat-events-dialog"); }));
+	if (closedBy.front() == '#')
+		f.click(of(closedBy));
+	else
+		f.key(closedBy);
+	REQUIRE(f.app.waitUntil([&] { return !f.visible("#repeat-events-dialog"); }));
+	const bool repeated = closedBy == "#repeat-events-dialog [result=ok]" || closedBy == "Enter";
+	if (repeated)
+		CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+	f.settle();
+	REQUIRE(f.zone() != nullptr);
+	CHECK(f.zone()->GetAttribute<Rml::String>("focuszone", "") == "keyEditor");
+	f.select({f.a});
+	f.key("Delete");
+	std::vector<std::pair<int64_t, int>> left{{g_quarter, 64}, {2 * g_quarter, 62}};
+	if (repeated)
+		left.emplace_back(3 * g_quarter, 62);
+	CHECK(f.becomes(left));
+	f.projectUntouched();
+}
+
+TEST_CASE("a menu command that hides the lower zone or its tab takes the focus out of the editor in it", "[ui]")
+{
+	// #3048: Delete doesn't delete the notes that no longer show.
+	Fixture f(Place{"lower", "key"});
+	const auto choose = [&f](const std::string& menu, const std::string& command)
+	{
+		f.click(of("#menu-bar button[menu=" + menu + "]"));
+		const std::string item = "#" + menu + " menuitem[command=\"" + command + "\"]";
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.click(of(item));
+	};
+	Rml::Element* lower = f.shownWindow().context().GetFocusElement()->GetOwnerDocument()->GetElementById("lower-zone");
+	REQUIRE(lower != nullptr);
+	f.select({f.a, f.b, f.c});
+
+	// The mixer's tab comes in front of the editor's: the focus stays in the lower zone, outside the editor.
+	choose("studio-menu", "window.lowerZoneMixer");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
+	Rml::Element* focus = f.shownWindow().context().GetFocusElement();
+	REQUIRE(focus != nullptr);
+	CHECK(focus->IsVisible(true));
+	CHECK(lower->Contains(focus));
+	CHECK(f.zone() == lower);
+	f.key("Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.notes().size() == 3);
+
+	// The zone hides: the focus goes to the main zone, as when a key command hides it (docs/features/docking.md).
+	lower->Focus();
+	choose("studio-menu", "window.lowerZoneMixer");
+	REQUIRE(f.app.waitUntil([&] { return !f.app.appUi().docking().visible("project", "lower"); }));
+	REQUIRE(f.zone() != nullptr);
+	CHECK(f.zone()->GetId() == "main-zone");
+	CHECK(f.zone()->IsClassSet("focused"));
+	CHECK(f.notes().size() == 3);
 }
 
 TEST_CASE("Left and Right Arrow play the note they select with Acoustic Feedback until the key goes up", "[ui]")
@@ -601,7 +716,19 @@ TEST_CASE("Delete and Backspace after a click on the list editor's toolbar delet
 	f.key("Backspace");
 	CHECK(f.becomes({{2 * g_quarter, 62}}));
 	f.settle();
-	// While the toolbar's velocity is typed, they edit its text.
+	// A menu opened with the mouse while the toolbar's velocity is typed takes the number, and leaves the keys to the
+	// editor (#3048).
+	f.app.ui().click(f.window, of(f.root + "#list-insert-velocity"), ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#list-insert-velocity.editing").empty(); }));
+	f.key("Mod+A");
+	f.app.ui().text(f.window, "42");
+	f.click(of(f.root + "#list-solo-mode"));
+	CHECK(f.elements("#list-insert-velocity.editing").empty());
+	CHECK(f.elements("#list-insert-velocity").at(0).at("attributes").at("value") == "42");
+	f.key("Escape");
+	REQUIRE(f.zone() != nullptr);
+	CHECK(f.zone()->GetAttribute<Rml::String>("focuszone", "") == "listEditor");
+	// While it is typed, they edit its text.
 	f.select({f.c});
 	f.app.ui().click(f.window, of(f.root + "#list-insert-velocity"), ui::MouseButton::Left, 2, {});
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#list-insert-velocity.editing").empty(); }));
