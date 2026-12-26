@@ -424,6 +424,7 @@ add_library(gnubase-engine STATIC
 	midi/genericremote.cpp midi/genericremote.h
 	midi/harmony.cpp midi/harmony.h
 	midi/logical.cpp midi/logical.h
+	midi/mackiecontrol.cpp midi/mackiecontrol.h
 	midi/logicalcommands.cpp midi/logicalcommands.h
 	midi/midivalues.cpp midi/midivalues.h
 	midi/modifiers.cpp midi/modifiers.h

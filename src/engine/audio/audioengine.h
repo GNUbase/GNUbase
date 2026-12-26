@@ -159,6 +159,9 @@ namespace gnubase::engine
 		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
 		// Command thread: the MIDI input port whose channel messages go to the generic remote (#194), or "" for none.
 		void setGenericRemoteInput(const std::string& key) { m_midi.setGenericRemoteInput(key); }
+		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
+		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
+		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -728,11 +731,13 @@ namespace gnubase::engine
 		Json padEvents();
 		// What the remote control inputs received since the last call: the control changes of the quick controls'
 		// inputs, as quickControl.remoteInput takes them, and the channel messages of the generic remote's input
-		// (#194), as genericRemote.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		// (#194), as genericRemote.remoteInput takes them, and of the Mackie Control devices' inputs, as
+		// mackieControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
 		struct RemoteEvents
 		{
 			Json controlChanges;
 			Json messages;
+			Json mackie;
 		};
 		RemoteEvents remoteControlEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it
