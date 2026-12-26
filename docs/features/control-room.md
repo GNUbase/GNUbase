@@ -99,9 +99,9 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   AFL/PFL listen mode and its signal meter, and every source select has its signal indicator, lit from
   `controlRoom.meters`; below them each channel's input gain and phase, which the reference has on an Inserts tab. While
   the control room is disabled it offers to enable it. A level's drag is heard at once and saved when it ends.
-  Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to their
-  defaults. A source without its cue mix or external input stays and is listed as missing. The Talk button latches the
-  talkback on a click and is momentary when held (p. 528).
+  Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to
+  their defaults. A source without its cue mix or external input stays and is listed as missing. The Talk button
+  latches the talkback on a click and is momentary when held (p. 528).
 - **Control Room page** (p. 40). The Control Room tab of Audio Connections (`#connections-cues`,
   `resources/ui/audio-connections.rml`) has Enable Control Room, Open Control Room and Add Channel (External Input,
   Talkback, Phones, Monitor), and lists the control room's channels (`.connection-room[room=<type><number>]`) with their
@@ -126,10 +126,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
 presets that save them (pp. 528–530), the Control Room in the right zones of the mixer and the project window (p. 520),
-its level in the transport panel, the phones as the preview channel and Exclusive Device Ports for Monitor Channels
-(pp. 1624–1625), recording an external input or the talkback as a track's input (p. 522), and the cue mix context
-menu, which copies the mix's levels and pans to the cue sends of the selected channels (pp. 530–532); the Functions
-menu's Control Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue send automation.
+its level in the transport panel, the phones as the preview channel and Exclusive Device Ports for Monitor Channels (pp.
+1624–1625), recording an external input or the talkback as a track's input (p. 522), and the cue mix context menu, which
+copies the mix's levels and pans to the cue sends of the selected channels (pp. 530–532); the Functions menu's Control
+Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue send automation.
 
 ## Checks
 
