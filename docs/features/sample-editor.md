@@ -296,13 +296,13 @@ within its visible range instead of repeating cached block peaks.
   external curve replacement cancels a pending stroke; clicking a handle without moving it adds no undo step.
 
 - `tests/sampleeditor_tests.cpp`: Process Cut, Copy, Paste, Delete and Insert Silence with definition edits and warp
-markers, musical mode on and off, surviving beat numbers, moved source and target anchors, insertion boundaries, anchors
-and definition grids in front of an edit staying where they play, definition beats staying on their audio behind a
-Delete, Insert Silence's markers at the splice and the stretch every section keeps, long Paste and Paste clamped to the
-real-time range, targets and grids moving by where the edit is heard, and empty clips; musical timing and event fades
-through an edited grid, source-frame clip fades, warped crossfades bounded by played fade room, zero fades across
-project/clip sample rates (musical and unwarped events), Draw preserving warped clips and edited grids, exact
-replacement samples and undo/redo.
+  markers, musical mode on and off, surviving beat numbers, moved source and target anchors, insertion boundaries,
+  anchors and definition grids in front of an edit staying where they play, definition beats staying on their audio
+  behind a Delete, Insert Silence's markers at the splice and the stretch every section keeps, long Paste and Paste
+  clamped to the real-time range, targets and grids moving by where the edit is heard, and empty clips; musical timing
+  and event fades through an edited grid, source-frame clip fades, warped crossfades bounded by played fade room, zero
+  fades across project/clip sample rates (musical and unwarped events), Draw preserving warped clips and edited grids,
+  exact replacement samples and undo/redo.
 - `tests/sampleeditor_tests.cpp`: Draw replacing one stereo channel with exact samples, unchanged clip regions and event
   timing, source preservation, undo/redo and invalid channel or sample count; Paste resampling and mono/stereo
   conversion in both directions, inserted lengths, unchanged surrounding audio and undo/redo.
