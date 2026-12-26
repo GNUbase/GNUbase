@@ -810,9 +810,11 @@ namespace gnubase::engine::plugins
 				table.held[*index].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_release);
 				if (table.heldPending[*index].exchange(0, std::memory_order_acq_rel) != 0)
 					table.heldPendingCount.fetch_sub(1, std::memory_order_acq_rel);
-				const double restore = !std::isnan(withheld)
-					? withheld
-					: (item.before ? *item.before : std::numeric_limits<double>::quiet_NaN());
+				double restore = std::numeric_limits<double>::quiet_NaN();
+				if (!std::isnan(withheld))
+					restore = withheld;
+				else if (item.before)
+					restore = *item.before;
 				if (std::isnan(restore))
 					continue;
 				item.restore = restore;
@@ -859,7 +861,7 @@ namespace gnubase::engine::plugins
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
 			ParameterTable& table = *m_tables.back();
-			for (Held& item : held)
+			for (const Held& item : held)
 			{
 				const std::optional<uint32_t> index = table.indexOf(item.id);
 				if (!index)
