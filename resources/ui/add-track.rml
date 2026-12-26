@@ -463,7 +463,7 @@
 				each.index = index and index + i - 1
 				commands[i] = {command = creators[dialog.type] or "track.add", parameters = each}
 			end
-			local ok, result = pcall(gnubase.history.transaction, {description = "Add Track", commands = commands})
+			local ok, result = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.addTrack"}, commands = commands})
 			if not ok then
 				document:GetElementById("add-track-message").inner_rml = escape(result)
 				return

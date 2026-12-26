@@ -350,9 +350,12 @@ mode, and checks the channel settings window's title.
 - **Undo step names.** The undo steps the UI names itself come from the table: every `history.transaction` the UI sends
   and every step `EngineBinding::sendStep` carries takes its description from a `undo.*` message, looked up where the
   edit happens, such as `m_strings.text("undo.changeNotes")`. Ones built from parts take named arguments, such as
-  `undo.changeMarker` ("Change Marker {field}") and `undo.listEdit` ("{action} {target}"). Steps the engine names
-  itself, from a lone command's name, and command descriptions stay English. The History panel shows what
-  `history.get` returns, so it shows the UI's steps translated.
+  `undo.changeMarker` ("Change Marker {field}"); the list editor's step names are whole messages per action and target
+  (`undo.addEvents`, `undo.addNotes`, `undo.addControllers` and the remove and change ones), and the dialogs' Lua looks
+  its step up in the table (`undo.dialog.*`) through `gnubase.ui.translate`. Left English are the chord pads',
+  sampler's, drum machine's and pattern editor's panels' step names, the steps the engine names itself from a lone
+  command's name, and command descriptions. The History panel shows what `history.get` returns, so it shows the UI's
+  steps translated.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with

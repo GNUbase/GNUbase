@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <optional>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -227,7 +228,24 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	{
 		const auto name = control->GetAttribute<Rml::String>("control", "");
 		INFO(name);
-		CHECK(ui::helpFor(*control, app.keys()).description == app.appUi().strings().text("help.trackControl." + name));
+		const std::string id = "help.trackControl." + name;
+		const ui::Help help = ui::helpFor(*control, app.keys());
+		CHECK(help.description == app.appUi().strings().text(id));
+		CHECK(help.description != id); // an unknown id returns the id itself
+	}
+
+	// Every control that ui.trackControls can show, not only an audio track's defaults, has a text that isn't its id.
+	const Json shown = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	std::set<std::string> everyControl;
+	for (const auto& [type, list] : shown.items())
+		for (const Json& control : list)
+			everyControl.insert(control.get<std::string>());
+	REQUIRE(!everyControl.empty());
+	for (const std::string& name : everyControl)
+	{
+		INFO(name);
+		const std::string id = "help.trackControl." + name;
+		CHECK(app.appUi().strings().text(id) != id);
 	}
 
 	// The inspector's sections and their controls: a control with a text of its own, and one that takes its section's.

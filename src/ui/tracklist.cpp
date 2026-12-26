@@ -2679,8 +2679,8 @@ namespace gnubase::ui
 			only +
 			R"( data-i18n="menu.project.deleteVersion">Delete Version</menuitem>)"
 			R"(<menuseparator/>)"
-			R"(<menuitem versions-action="trackVersions.selectSameId" data-i18n="menu.project.selectTracksWithSameVersionId">)"
-			R"(>Select Tracks with Same Version ID</menuitem>)"
+			R"(<menuitem versions-action="trackVersions.selectSameId" )"
+			R"(data-i18n="menu.project.selectTracksWithSameVersionId">Select Tracks with Same Version ID</menuitem>)"
 			R"(<menuitem versions-action="showVersionName")" +
 			std::string(m_showVersionName ? " checked" : "") +
 			R"( data-i18n="versions.showVersionName">Show Version Name in Track List</menuitem>)";

@@ -360,7 +360,7 @@
 			end
 			if #errors == 0 and next(changed) ~= nil then
 				local merge = "Project Setup " .. gnubase.project.revision().revision
-				local ok, problem = pcall(gnubase.history.transaction, {description = "Project Setup", merge = merge,
+				local ok, problem = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.projectSetup"}, merge = merge,
 					commands = {{command = "project.set", parameters = changed}}})
 				if not ok then
 					errors[#errors + 1] = tostring(problem)

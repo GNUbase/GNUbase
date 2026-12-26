@@ -1505,7 +1505,8 @@ namespace gnubase::ui
 			show(); // the value that holds
 			return;
 		}
-		const std::map<std::string, const char*> labelIds = {{"releaseVelocity", "undo.field.offVelocity"}};
+		const std::map<std::string, const char*> labelIds = {{"releaseVelocity", "undo.field.offVelocity"},
+			{"velocity", "undo.field.velocity"}, {"pitch", "undo.field.pitch"}, {"channel", "undo.field.channel"}};
 		const char* labelId = labelIds.count(field) != 0 ? labelIds.at(field) : nullptr;
 		std::string label = labelId != nullptr ? m_strings.text(labelId) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
@@ -1681,7 +1682,10 @@ namespace gnubase::ui
 			return;
 		}
 		const std::map<std::string, const char*> labelIds = {{"rootKey", "undo.field.rootKey"},
-			{"globalTranspose", "undo.field.globalTranspose"}, {"invertPhase", "undo.field.invertPhase"}};
+			{"globalTranspose", "undo.field.globalTranspose"}, {"invertPhase", "undo.field.invertPhase"},
+			{"start", "undo.field.start"}, {"end", "undo.field.end"}, {"length", "undo.field.length"},
+			{"name", "undo.field.name"}, {"volume", "undo.field.volume"}, {"transpose", "undo.field.transpose"},
+			{"velocity", "undo.field.velocity"}, {"mute", "undo.field.mute"}, {"lock", "undo.field.lock"}};
 		const char* labelId = labelIds.count(field) != 0 ? labelIds.at(field) : nullptr;
 		std::string label = labelId != nullptr ? m_strings.text(labelId) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));

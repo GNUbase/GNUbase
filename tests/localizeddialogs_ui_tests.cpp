@@ -1360,7 +1360,6 @@ TEST_CASE("the channel settings window's title has no untranslated text in pseud
 }
 
 // The windows that open in their own: their native titles come from the string table, as their documents' do.
-// The windows that open in their own: their native titles come from the string table, as their documents' do.
 TEST_CASE("the editors' and other windows' native titles have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

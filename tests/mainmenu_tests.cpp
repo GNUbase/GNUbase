@@ -241,6 +241,39 @@ TEST_CASE("main menu items show their keys and run engine commands with their pa
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("midiParts").empty(); }));
 }
 
+TEST_CASE("the main menu keeps its keys and its updates when the Inspector tab is hidden and shown again", "[ui]")
+{
+	test::UiApp app({1200, 800});
+	app.appUi().showProject();
+	app.appUi().docking().open("inspector");
+	app.shell().step(std::chrono::milliseconds(0));
+	const size_t before = app.call("project.get").at("tracks").size();
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&app, before] { return app.call("project.get").at("tracks").size() == before + 1; }));
+
+	// Before: the item has its keys, and Undo is enabled after the edit.
+	click(app, "#menu-bar button[menu=edit-menu]");
+	REQUIRE(shown(app, "#edit-menu"));
+	CHECK(keysOf(app, "menuitem[command=\"history.undo\"]") == keyName("Mod+Z"));
+	CHECK(app.ui().dom(std::nullopt, "menuitem[command=\"history.undo\"][disabled]", 0).at("elements").empty());
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The panel is made again when its tab is hidden and shown; that must not rewrite the menus' items (#1869).
+	app.appUi().docking().setTabHidden("inspector", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.appUi().docking().setTabHidden("inspector", false);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "tab[panel=inspector]"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	click(app, "#menu-bar button[menu=edit-menu]");
+	REQUIRE(shown(app, "#edit-menu"));
+	CHECK(keysOf(app, "menuitem[command=\"history.undo\"]") == keyName("Mod+Z"));
+	CHECK(app.ui().dom(std::nullopt, "menuitem[command=\"history.undo\"][disabled]", 0).at("elements").empty());
+	click(app, "menuitem[command=\"history.undo\"]");
+	REQUIRE(app.waitUntil([&app, before] { return app.call("project.get").at("tracks").size() == before; }));
+}
+
 TEST_CASE("Transport > Audio Record Mode sets the transport's audio record mode", "[ui]")
 {
 	test::UiApp app({900, 640});

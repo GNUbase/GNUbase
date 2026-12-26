@@ -356,7 +356,7 @@
 				end
 			end
 			if #commands > 0 then
-				call(gnubase.history.transaction, {description = "Remove Selected Busses", commands = commands})
+				call(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.removeSelectedBusses"}, commands = commands})
 			end
 		end
 
@@ -489,7 +489,7 @@
 				end
 			end
 			if #commands > 0 and
-				call(gnubase.history.transaction, {description = "Assign Bus Ports", commands = commands}) then
+				call(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.assignBusPorts"}, commands = commands}) then
 				for _, command in ipairs(commands) do
 					dialog.busses[command.parameters.bus].ports = command.parameters.ports
 				end

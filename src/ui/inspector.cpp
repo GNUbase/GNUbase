@@ -1018,9 +1018,9 @@ namespace gnubase::ui
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
 				menu->AddEventListener(Rml::EventId::Change, this);
+				localize(*menu, m_strings); // its own help text (#1869); the rest of the document is the app's own
 				*kept = menu->GetObserverPtr();
 			}
-			localize(*document, m_strings); // the pop-up menus' help texts (#1869)
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Click, this, true); // a Ctrl+click on a quick control slot, before its list

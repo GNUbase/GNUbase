@@ -1763,22 +1763,21 @@ namespace gnubase::ui
 		}
 		else if (!commands.empty())
 		{
-			// Every command of a gesture does the same: add, remove or set.
+			// Every command of a gesture does the same: add, remove or set. The step's name is a whole message per
+			// combination, which other languages can put in their own order: undo.addEvents and the rest (#52).
 			const std::string& command = changes.begin()->first.second;
 			const std::string verb = command.substr(command.find('.') + 1);
-			const char* actionId = "undo.change";
+			std::string action = "change";
 			if (verb == "add")
-				actionId = "undo.add";
+				action = "add";
 			else if (verb == "remove")
-				actionId = "undo.remove";
-			const std::string action = m_strings.text(actionId);
-			const char* targetId = "undo.controllers";
-			if (notes)
-				targetId = "undo.notes";
+				action = "remove";
+			std::string target = "Controllers";
 			if (notes && controllers)
-				targetId = "undo.events";
-			const std::string target = m_strings.text(targetId);
-			const std::string description = m_strings.text("undo.listEdit", {{"action", action}, {"target", target}});
+				target = "Events";
+			else if (notes)
+				target = "Notes";
+			const std::string description = m_strings.text(std::string("undo.") + action + target);
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
 				std::move(done));
 		}

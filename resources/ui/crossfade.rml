@@ -695,7 +695,7 @@
 			if #commands == 1 then
 				finish(document, pcall(gnubase.crossfade.set, parameters))
 			else
-				finish(document, pcall(gnubase.history.transaction, {description = "Edit Crossfade", commands = commands}))
+				finish(document, pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.editCrossfade"}, commands = commands}))
 			end
 		end
 
@@ -1042,7 +1042,7 @@
 					parameters = {event = dialog.to, delta = nudge[2], move = nudge[1]}}
 			end
 			local ok, failure = pcall(gnubase.history.transaction,
-				{description = "Nudge Crossfade", commands = commands})
+				{description = gnubase.ui.translate{id="undo.dialog.nudgeCrossfade"}, commands = commands})
 			message(document, ok, failure)
 			-- The handle goes back where the area is, nudged or not.
 			dialog.refresh(document)
