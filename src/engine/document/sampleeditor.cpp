@@ -222,12 +222,12 @@ namespace gnubase::engine
 			ClipWarp& warp, const ProcessRange& range, time::Samples oldLength, time::Samples length, double sampleRate)
 		{
 			const std::vector<dsp::WarpPoint> old = clipWarpMap(warp, oldLength);
-			const double oldEnd = static_cast<double>(oldLength);
+			const auto oldEnd = static_cast<double>(oldLength);
 			if (range.end == range.start)
 			{
 				// Insert Silence: markers at its start and end, as many frames apart in both, so the silence plays its
 				// own length and everything behind it moves by exactly that.
-				const double start = static_cast<double>(range.start);
+				const auto start = static_cast<double>(range.start);
 				const double heardStart = dsp::warpTarget(old, start);
 				std::vector<WarpMarker> markers;
 				markers.reserve(warp.markers.size() + 2);
@@ -261,7 +261,7 @@ namespace gnubase::engine
 				return;
 			}
 			const double start = static_cast<double>(range.start);
-			const double end = static_cast<double>(range.end);
+			const auto end = static_cast<double>(range.end);
 			const double heardStart = dsp::warpTarget(old, start);
 			const double heardEnd = dsp::warpTarget(old, end);
 			const auto at = [&range](double frame)
@@ -325,8 +325,8 @@ namespace gnubase::engine
 				// Paste: the pasted audio plays between two markers at the splice, and everything outside the splice
 				// keeps its timing unless the pasted section would leave the real-time range.
 				const double removedHeard = heardEnd - heardStart;
-				const double delta = static_cast<double>(range.inserted - (range.end - range.start));
-				const double inserted = static_cast<double>(range.inserted);
+				const auto delta = static_cast<double>(range.inserted - (range.end - range.start));
+				const auto inserted = static_cast<double>(range.inserted);
 				const dsp::StretchLimits limits = realtimeLimits(warp);
 				const double stretch = warp.stretch > 0.0 ? warp.stretch : 1.0;
 				const double pastedHeard = std::clamp(

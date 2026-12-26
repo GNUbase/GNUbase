@@ -582,7 +582,7 @@ TEST_CASE("sample editor Process moves definition and warp anchors while keeping
 				const bool replaced = operation == "cut" || operation == "delete";
 				// Behind Cut and Delete the clip end changes the last section's stretch, and the tempo follows it.
 				if (withMarkers && replaced)
-					CHECK(std::abs(warp.at("tempo").get<double>() - 120.0 * 5300.0 / 5333.0) < 1e-6);
+					CHECK(std::abs(warp.at("tempo").get<double>() - ((120.0 * 5300.0) / 5333.0)) < 1e-6);
 				else
 					CHECK(warp.at("tempo") == 120);
 				CHECK(warp.at("gridStart") == 500);

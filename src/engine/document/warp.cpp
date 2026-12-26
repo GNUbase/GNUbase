@@ -651,7 +651,7 @@ namespace gnubase::engine
 	void moveGrid(ClipWarp& warp, const std::function<double(double)>& moved, const std::vector<double>& bends,
 		const std::function<bool(double)>& skipped, time::Samples oldLength, time::Samples length, double sampleRate)
 	{
-		const double oldEnd = static_cast<double>(oldLength);
+		const auto oldEnd = static_cast<double>(oldLength);
 		const auto gridStart = static_cast<double>(warp.gridStart);
 		const time::Samples newStart =
 			std::min<time::Samples>(std::llround(moved(gridStart)), std::max<time::Samples>(0, length - 1));
