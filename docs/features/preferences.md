@@ -34,7 +34,9 @@ presets to preferences and clients can tell them from the settings that have a p
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
     (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
-    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Track Selection Follows Event Selection
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Enable Record on Selected MIDI Track
+    (`editing.recordSelectedMidi`, on by default) and Audio Track (`editing.recordSelectedAudio`, off by default,
+    [midi-recording.md](midi-recording.md)), Track Selection Follows Event Selection
     (`ui.trackSelectionFollowsEvents`, off by default, [track-list.md](track-list.md)), Select Channel/Track on Solo
     (`ui.selectOnSolo`, off by default, [solo-mute-listen.md](solo-mute-listen.md)), Sync Selection in Project Window
     and Mixer (`ui.syncSelection`, on by default, [mixer-window.md](mixer-window.md)), Drag Delay (`editing.dragDelay`,
@@ -92,7 +94,8 @@ presets to preferences and clients can tell them from the settings that have a p
     (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
     `tests/preferences_tests.cpp`).
   - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
-    which makes Space play or stop the selected pool clip locally instead of toggling playback ([pool.md](pool.md)), and
+    which makes Space play or stop the selected pool clip, or the audio file selected in the
+    [media rack](media-rack.md), locally instead of toggling playback ([pool.md](pool.md)), and
     User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event
     display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
     default ([snap.md](snap.md)).

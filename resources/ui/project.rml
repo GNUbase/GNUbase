@@ -108,6 +108,10 @@
 	</menubar>
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
+		<!-- Constrain Delay Compensation (reference manual pp. 57, 994, docs/features/latency-and-monitoring.md) -->
+		<div data-i18n-help="help.constrainLatency" help-link="latency-and-monitoring.md" class="toolbar-section" section="constrainLatency" data-i18n-label="toolbar.section.constrainLatency" default="hidden">
+			<button id="constrain-latency" type="toggle" class="icon-only" data-i18n-title="toolbar.section.constrainLatency"><svg class="icon" src="../icons/transport-constrain-latency.svg"/></button>
+		</div>
 		<div data-i18n-help="help.toolbarTools" class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
 			<button id="combine-selection-tools" command="tool.combineSelectionTools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
 			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
@@ -258,6 +262,8 @@
 		<menuitem data-i18n-help="help.import" id="import-submenu"><span data-i18n="menu.file.import">Import</span>
 			<menu>
 				<menuitem command="file.importAudio" data-i18n="menu.file.audioFile">Audio File...</menuitem>
+				<menuitem command="file.importAudioCd" data-i18n="menu.file.audioCd">Audio CD...</menuitem>
+				<menuitem command="file.importVideoAudio" data-i18n="menu.file.audioFromVideo">Audio from Video File...</menuitem>
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
 				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
@@ -281,6 +287,8 @@
 		<menuitem command="file.quit" data-i18n="menu.file.quit">Quit</menuitem>
 	</menu>
 	<menu id="media-menu">
+		<menuitem command="window.mediaBrowser" data-i18n="menu.media.mediaBrowser">Media Browser</menuitem>
+		<menuitem command="window.mediaRack" data-i18n="menu.media.mediaRack">Media Rack</menuitem>
 		<menuitem command="window.pool" data-i18n="menu.media.openPoolWindow">Open Pool Window</menuitem>
 		<!-- Inserting the pool's selected clips into the project (#2721, reference manual pp. 745-746) -->
 		<menuitem data-i18n-help="help.insertIntoProject" help-link="pool.md" id="insert-into-project-submenu"><span data-i18n="menu.media.insertIntoProject">Insert into Project</span>
@@ -292,6 +300,7 @@
 		<menuitem command="pool.selectInProject" data-i18n="menu.media.selectInProject">Select in Project</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
+		<menuitem command="pool.extractAudio" data-i18n="menu.media.extractAudio">Extract Audio from Video File...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.removeUnusedMedia" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media...</menuitem>
@@ -560,6 +569,7 @@
 		<menuitem command="audio.bounceSelection" data-i18n="menu.audio.bounceSelection">Bounce Selection...</menuitem>
 		<menuseparator/>
 		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
+		<menuitem command="window.offlineProcessing" data-i18n="menu.audio.offlineProcessing">Offline Processing...</menuitem>
 		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
 			<menu>
 				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
@@ -569,9 +579,11 @@
 				<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>
 				<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
 				<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+				<menuitem command="audio.processResample" data-i18n="audioProcess.resample">Resample</menuitem>
 				<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>
 				<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>
 				<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+				<menuitem command="audio.processTimeStretch" data-i18n="audioProcess.timeStretch">Time Stretch</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
@@ -678,6 +690,7 @@
 		<menuitem command="midi.mergeInLoop" data-i18n="menu.midi.mergeMidiInLoop">Merge MIDI in Loop...</menuitem>
 		<menuitem command="midi.dissolvePart" data-i18n="menu.midi.dissolvePart">Dissolve Part...</menuitem>
 		<menuitem command="midi.bounceMidi" data-i18n="menu.midi.bounceMidi">Bounce MIDI</menuitem>
+		<menuitem command="editor.repeatLoop" data-i18n="menu.midi.repeatLoop">Repeat Loop</menuitem>
 		<!-- docs/features/midi-modifiers.md -->
 		<menuitem command="midi.freezeModifiersSelected" data-i18n="menu.midi.freezeMidiModifiers">Freeze MIDI Modifiers</menuitem>
 		<menuseparator/>
@@ -739,6 +752,7 @@
 		<menuitem command="track.createFromLanesSelected" data-i18n="menu.trackList.createTracksFromLanes">Create Tracks from Lanes</menuitem>
 		<menuitem command="track.showUsedAutomation" data-i18n="menu.trackList.showUsedAutomation">Show All Used Automation</menuitem>
 		<menuitem command="track.hideAllAutomation" data-i18n="menu.trackList.hideAllAutomation">Hide All Automation</menuitem>
+		<menuitem command="automation.selectAllEvents" data-i18n="menu.trackList.selectAllAutomationEvents">Select All Automation Events</menuitem>
 		<!-- Copying automation to other tracks (reference manual pp. 878-879) -->
 		<menuitem command="track.copyAutomationAll" data-i18n="menu.trackList.copyAutomationAll">Copy Automation of All Tracks (Locator Range)</menuitem>
 		<menuitem command="track.copyAutomationSelected" data-i18n="menu.trackList.copyAutomationSelected">Copy Automation of Selected Tracks (Locator Range)</menuitem>
@@ -815,6 +829,16 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
+		<menuitem data-i18n-help="help.commonRecordModes" help-link="recording.md" id="common-record-modes-submenu"><span data-i18n="menu.transport.commonRecordModes">Common Record Modes</span>
+			<menu>
+				<menuitem id="record-mode-punch-in-out" command="transport.set" parameters='{"recordMode": "punchInOut"}' data-i18n="menu.transport.punchInOut">Punch In/Out</menuitem>
+				<menuitem id="record-mode-re-record" command="transport.set" parameters='{"recordMode": "reRecord"}' data-i18n="menu.transport.reRecord">Re-Record</menuitem>
+				<menuseparator/>
+				<menuitem id="record-start-cursor" command="transport.set" parameters='{"recordStart": "cursor"}' data-i18n="menu.transport.recordAtCursor">Start Recording at Project Cursor Position</menuitem>
+				<menuitem id="record-start-left-locator" command="transport.set" parameters='{"recordStart": "leftLocator"}' data-i18n="menu.transport.recordAtLeftLocator">Start Recording at Left Locator/Punch In Position</menuitem>
+				<menuitem id="record-start-selection" command="transport.set" parameters='{"recordStart": "selection"}' data-i18n="menu.transport.recordAtSelection">Start Recording at Selection</menuitem>
+			</menu>
+		</menuitem>
 		<menuitem data-i18n-help="help.audioRecordMode" help-link="cycle-recording.md" id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
 			<menu>
 				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}' data-i18n="menu.transport.keepHistory">Keep History</menuitem>
@@ -905,12 +929,14 @@
 		<menuitem command="window.mixer2" data-i18n="menu.studio.mixer2">Mixer 2</menuitem>
 		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
 		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
+		<menuitem command="window.controlRoom" data-i18n="menu.studio.controlRoom">Control Room</menuitem>
 		<menuseparator/>
 		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
 		<menuitem data-i18n-help="help.moreOptions" id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>
 			<menu>
 				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
 				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.systemComponents" data-i18n="menu.studio.systemComponents">System Component Information</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem command="window.pluginManager" data-i18n="menu.studio.pluginManager">Plug-in Manager</menuitem>
@@ -1113,6 +1139,8 @@
 		<menuitem command="edit.repeat" data-i18n="menu.edit.repeat">Repeat...</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.selectAll" data-i18n="menu.eventDisplay.selectAll">Select All</menuitem>
+		<!-- The points of the automation track clicked (reference manual p. 875) -->
+		<menuitem command="automation.selectAllEvents" data-i18n="menu.trackList.selectAllEvents">Select All Events</menuitem>
 		<menuitem command="edit.selectNone" data-i18n="menu.eventDisplay.selectNone">Select None</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>

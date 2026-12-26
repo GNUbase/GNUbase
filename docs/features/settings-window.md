@@ -31,8 +31,9 @@ categories, and the dialogs' own documents beside it; the code is `src/app/appse
   anew, without what was typed or refused for the old one. The studio setup follows `audio.changed`,
   `audio.portsChanged` and `midi.changed` while it shows: it builds the pages that changed again and puts back what the
   user changed on them and hasn't applied, though a field being typed into loses the focus. When another device plays,
-  the changes to the old one's settings go. While it sends its own changes with Apply or reads the
-  devices, it only notes that something changed, and reads that again once it is done.
+  the changes to the old one's settings go. On the Generic Remote page only the lists of ports are built again. While it
+  sends its own changes with Apply or reads the devices, it only notes that something changed, and reads that again once
+  it is done.
 - **Not modal.** Key commands run while the window has the focus, except the keys its controls use, and the project can
   be edited while it is open.
 - **Search.** Typing into the search field lists the settings of every category whose text contains it, whatever its

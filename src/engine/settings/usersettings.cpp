@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
@@ -100,6 +101,15 @@ namespace gnubase::engine::settings
 			if (!description.empty() && description.back() == '.')
 				description.pop_back(); // the settings are separated by semicolons
 			return text + ", default " + definition.defaultValue.dump() + "): " + description;
+		}
+
+		// ui.autoScroll and ui.editorAutoScroll.
+		Json autoScrollSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"on", {{"type", "boolean"}}}, {"mode", {{"type", "string"}, {"enum", {"page", "stationary"}}}},
+						{"suspendWhenEditing", {{"type", "boolean"}}}}}};
 		}
 
 		// ui.layout: the windows' zones, strips, sections and the sizes of other elements that splitters size, and the
@@ -822,6 +832,12 @@ namespace gnubase::engine::settings
 					"mix. project.new keeps the configuration of the project it replaces, and a new empty project "
 					"gets it unless the user's bus presets named Default say otherwise (reference manual p. 44).",
 					Json{{"type", "object"}}, Json::object()},
+				{"audio.controlRoom",
+					"The control room (docs/features/control-room.md, reference manual pp. 520-532), which the "
+					"controlRoom commands change: whether it is enabled, its channels with their device ports, and "
+					"what "
+					"each of them plays at which level.",
+					controlRoomSchema(), Json::object()},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",
@@ -1419,6 +1435,12 @@ namespace gnubase::engine::settings
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
+				{"midi.windowsMidiServices",
+					"Use Windows MIDI Services (the MIDI backend wms) instead of WinMM where Windows has it: MIDI 2.0 "
+					"devices keep their full resolution and per-note controllers. The ports get other ids, so their "
+					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
+					"by default. midi.ports tells which of the two is used. Windows only.",
+					Json{{"type", "boolean"}}, false},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
@@ -1468,9 +1490,9 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"plugins.scanCache",
 					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
-					"size, format and plugins, and the version of the scan. A scan of a file whose path, modification "
-					"time and size are the same as the entry's skips its host process; a new or changed file, or one "
-					"whose entry has another version or none, is scanned (docs/features/plugin-manager.md).",
+					"size, format, plugins and the version of the scan, plus bridged for a file that needs a bridge. "
+					"A file is scanned again when its modification time, size or scan version changes, or its "
+					"entry has no scan version or sample precision result (docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
@@ -1479,6 +1501,7 @@ namespace gnubase::engine::settings
 										{"modified", {{"type", "integer"}}},
 										{"size", {{"type", "integer"}, {"minimum", 0}}},
 										{"version", {{"type", "integer"}}}, {"format", {{"type", "string"}}},
+										{"bridged", {{"type", "boolean"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},
@@ -1526,6 +1549,11 @@ namespace gnubase::engine::settings
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.inactiveMidiEffects",
+					"The built-in MIDI effects that the System Component Information window deactivated (reference "
+					"manual pp. 573-574), by id: the selectors of the MIDI inserts and sends leave them out "
+					"(system.setComponentActive).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				// The hub's settings (docs/features/project-files.md, reference manual pp. 122-125).
 				{"hub.useDefaultLocation",
@@ -1677,8 +1705,8 @@ namespace gnubase::engine::settings
 					"auto"},
 				{"transport.playbackToggleLocalPreview",
 					"Playback Toggle Triggers Local Preview (reference manual p. 1616): while on, Space with an audio "
-					"clip selected in the pool starts or stops the clip's local preview instead of toggling transport "
-					"playback.",
+					"clip selected in the pool, or an audio file in the media rack, starts or stops its local preview "
+					"instead of toggling transport playback.",
 					Json{{"type", "boolean"}}, true, true},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
@@ -1828,6 +1856,15 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaPreview",
+					"The media rack's previewer (reference manual p. 784): loop, whether it repeats the file; "
+					"autoPlay, "
+					"whether it plays a file once it is selected; and level, its linear gain.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"loop", {{"type", "boolean"}}}, {"autoPlay", {{"type", "boolean"}}},
+								{"level", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
+					Json::object()},
 				{"ui.noWorkspaceLayout",
 					"The window layout without a workspace (workspace.activate, docs/features/workspaces.md): a copy "
 					"of ui.layout as it was when a workspace last became active while none was, which No Workspace "
@@ -1871,6 +1908,14 @@ namespace gnubase::engine::settings
 					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
 					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
 					Json{{"type", "boolean"}}, false},
+				{"ui.autoScroll",
+					"The project window's auto-scroll (reference manual pp. 316-317): on, whether it follows the "
+					"project "
+					"cursor while playing; mode, page (Page Scroll, the default) or stationary (Stationary Cursor); "
+					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
+					autoScrollSchema(), Json::object()},
+				{"ui.editorAutoScroll", "The key and drum editors' auto-scroll (pp. 1192, 1224), as ui.autoScroll.",
+					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
 					"docs/features/automation-panel.md): "
@@ -2062,6 +2107,15 @@ namespace gnubase::engine::settings
 					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
 					"sets. Switch Presets in the track list recalls one of them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
+				{"editing.recordSelectedMidi",
+					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument "
+					"track is record-enabled while it is selected, so that it plays its MIDI input at once "
+					"(recording.followSelection). On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"editing.recordSelectedAudio",
+					"Enable Record on Selected Audio Track (reference manual p. 1600): whether an audio track is "
+					"record-enabled while it is selected (recording.followSelection). Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "
@@ -2149,6 +2203,10 @@ namespace gnubase::engine::settings
 								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
 								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
 					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
+				{"ui.devicePanels",
+					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
+					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",
@@ -2290,7 +2348,8 @@ namespace gnubase::engine::settings
 		// The engine emits these events (Engine::settingsChanged).
 		const std::string portEvents =
 			"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
-			"midi.portSettings midi.ports as midi.changed, once the MIDI ports are listed.";
+			"midi.portSettings or midi.windowsMidiServices midi.ports as midi.changed, once the MIDI ports are "
+			"listed.";
 		const Json keyAndValue = {{"type", "object"},
 			{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
 			{"required", Json::array({"key", "value"})}};

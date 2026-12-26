@@ -23,11 +23,13 @@ namespace gnubase::engine::plugins
 			std::optional<plugin::remote::ScanResult> found; // what the file has, when the scan finished
 			std::string error;                               // why it failed: "crashed", "hung", or what the host said
 			bool hostFailed = false; // no host process could be started, so the failure says nothing about the file
+			bool bridged = false;    // the file was scanned in a bridge (bridgeFor)
 
 			bool ok() const { return found.has_value(); }
 		};
 
-		// 'executable' is gnubase-pluginhost; a host process may take launchTimeout to start and connect.
+		// 'executable' is gnubase-pluginhost. A file for another architecture is scanned in its bridge (bridgeFor).
+		// A host process may take launchTimeout to start and connect.
 		explicit PluginScanner(std::filesystem::path executable,
 			std::chrono::milliseconds launchTimeout = plugin::remote::LaunchOptions().timeout);
 

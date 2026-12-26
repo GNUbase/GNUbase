@@ -39,7 +39,13 @@ namespace gnubase::pluginhost
 					descriptor.version = text(clapDescriptor->version);
 					for (const char* const* feature = clapDescriptor->features;
 						feature != nullptr && *feature != nullptr; ++feature)
+					{
+#ifndef GNUBASE_PLUGINHOST_ARA
+						if (*feature == plugin::g_randomAccessFeature)
+							continue;
+#endif
 						descriptor.features.emplace_back(*feature);
+					}
 					m_descriptors.push_back(std::move(descriptor));
 				}
 			}

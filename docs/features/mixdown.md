@@ -50,7 +50,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   destination while their channel indices are remapped. `tests/mixdown_tests.cpp` compares both exports, through outputs
   and through sends, sample by sample.
 - **Render points.** `point` renders channels from inside their strip (before the slots, after them, before the fader,
-  or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end
+  after the fader and before the panner, or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end
   where the audio does, for render in place and freeze ([render-in-place.md](render-in-place.md)).
 - **Path latency.** Every export skips the latency of the path it renders (plugin slots, strip look-ahead and the
   longest path into the target, or with `point` the latency up to that point), as render in place and freeze do
@@ -107,6 +107,14 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   (#73) are channels of their own: the file of the instrument's channel leaves them out, and each has its own file when
   it is exported too, so the files add up to the mix. An output bus among the channels is its own path.
   `processing` and `point` exclude each other.
+- **The editors' solos** (#3073). Every export follows Solo Editor ([midi-editors.md](midi-editors.md),
+  [audio-part-editor.md](audio-part-editor.md)) and Solo Instrument ([drum-editor.md](drum-editor.md)) as playback
+  does, whatever its range and `processing`: of the tracks they affect, the files have only the soloed parts and
+  sounds. The solos are those of the live render snapshot when `mixdown.export`, `mixdown.quickExport` or
+  `mixdown.queueExport` starts, the moment of the rest of the export's state, not when an entry was added to the queue;
+  closing the editor later doesn't change them. The renders that compile a project of their own (arranger chains and
+  the complete signal path) get them from `RenderSnapshot::soloNotes` and `soloParts`, as `project.get` doesn't have
+  them. Render in place and freeze ignore them ([render-in-place.md](render-in-place.md)).
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the
@@ -159,10 +167,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   (`mixdown.finishExport`, which only export jobs may call, in `src/engine/document/mixdownresult.cpp`):
   `insertToPool` adds a clip per file to the pool, in the pool folder `poolFolder` or at its top; `createAudioTrack`
   also places the clips, on a new audio track per exported channel (per speaker with `split`), where each file starts, so
-  the files of several cycle markers share their channel's track. Both are one undo step, which leaves the files. The
-  files are used where they are, at their own sample rate. If another project was opened meanwhile the job fails, but
-  keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a project
-  file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
+  the files of several cycle markers share their channel's track. The track has the file's `format` in the job's result,
+  such as `7.1.4` or `1OA`, as several formats have as many channels (tested). Both are one undo step, which leaves the
+  files. The files are used where they are, at their own sample rate. If another project was opened meanwhile the job
+  fails, but keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a
+  project file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
   signatures and project setup; it is refused for the project's own audio folder. The job's result has the ids of the
   `media`, `clips`, `tracks` and `events`, or the new file as `project`, and a queue's result has them per entry.
 - **Update Display** (p. 1486). With `updateDisplay`, and always with `realTime`, the meters show the levels of the
@@ -171,7 +180,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   private engine measures the bus itself, as its file gets it: in the bus's format, whatever device ports it is
   connected to, and without the listen bus and its dim. What the render plays before the range (#2860, above)
   isn't measured: each meter starts, with an empty RMS window, at the sample where the range reaches it behind its
-  path's latency (`LevelMeter::startAfter`), as the files do. Afterwards the meters show the live levels again, but the
+  path's latency (`LevelMeter::startAfter`), as the files do, and the strips' gain reductions there too
+  (`ReductionMeter::startAfter`). Afterwards the meters show the live levels again, but the
   maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping indicators still tell whether it
   clipped, until `meter.reset` or another project; `meter.resetOnStart` starts the main mix's over when playback starts
   ([metering.md](metering.md)).
@@ -182,9 +192,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `split` writes one mono file per speaker, with a suffix such as `-L`, `-R` or `-LFE`, using the exported channel's
   speaker order, including formats with the same channel count but different speakers. Each result names its original
   `channel` and its `speaker`. All files come from the same render pass. `mono` sums stereo at the project's stereo pan
-  law's center gain; surround is the sum of all speakers, including LFE, divided by their count; mono stays unchanged.
+  law's center gain; surround is the sum of all speakers, including LFE, divided by their count; of Ambisonics it is
+  the first component (W) alone, the whole sound field without directions; mono stays unchanged.
   `leftRight` writes the left and right speakers alone into a stereo file, without folding in the other speakers. It
-  refuses a mono source before starting a job or creating a folder. Modes apply after the selected render point and
+  refuses a mono source before starting a job or creating a folder. So does `interleaved` with more channels than a file
+  of the format can have: 2 in MP3, 8 in FLAC and Ogg Vorbis. Modes apply after the selected render point and
   panner, before sample rate conversion, normalization and dither; split files are normalized individually. Naming
   conflicts, overwrite staging and cancellation cleanup apply to every resulting file. Quick export, render in place and
   freeze keep their interleaved defaults.
@@ -226,7 +238,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   keeps the existing destination files.
 - **`mixdown.quickExport`** (pp. 1478–1479) writes the main mix of the whole project into a WAV file at `path`, with
   24-bit samples at the project's rate, replacing an existing file. Its range is from the start of the first audio event
-  or note to the end of the last (`transport.locate`'s `projectEnd`), and it renders up to 30 seconds more for the tail
+  or note to the end of the last (`transport.locate`'s `projectEnd`), of those that an editor's solo plays while one is
+  on (#3073), and it renders up to 30 seconds more for the tail
   of the effects, which ends after the last sample that a 24-bit file doesn't hold as 0 (half a step). It runs
   `mixdown.export`'s private render as a job of its own (command version 2): it returns `{job}` at once, and the job's
   `result` is the file's absolute `path` and `frames`. The live graph, plugins and transport, playing or not, are left
@@ -465,6 +478,12 @@ bus's settings and automation, also for an effect channel with a sender and for 
 keys; the conflict cases check `mixdown.conflicts`, `ask` and the queue's answer. In
 `tests/mixdown_ui_tests.cpp` a small-window case exports cycle markers with Effects and restores both from the queue,
 and another answers Always Ask each way.
+
+The solo case (#3073) exports a track with Solo Editor and with Solo Instrument on, as a locator range, a cycle marker
+and an arranger chain with every `processing`, also from the queue with the editor closed while it renders, and compares
+each file with the same export with the silenced events or notes muted instead. A second case has two instrument tracks
+with Solo Editor on the second one's part: the first one's files are silent in all of these exports, also when it is
+frozen. A third checks the range of a quick export with Solo Editor on.
 
 The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and iXML chunks: markers at another sample
 rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After

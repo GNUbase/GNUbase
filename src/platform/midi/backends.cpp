@@ -4,6 +4,7 @@
 
 #ifdef _WIN32
 #include "platform/midi/winmm.h"
+#include "platform/midi/wms.h"
 #endif
 #ifdef __APPLE__
 #include "platform/midi/coremidi.h"
@@ -19,6 +20,7 @@ namespace gnubase::midi
 	{
 		std::vector<std::unique_ptr<Backend>> backends;
 #ifdef _WIN32
+		backends.push_back(makeWmsBackend()); // before the one it replaces
 		backends.push_back(makeWinmmBackend());
 #endif
 #ifdef __APPLE__

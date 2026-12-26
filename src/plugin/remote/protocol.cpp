@@ -337,6 +337,7 @@ namespace gnubase::plugin::remote
 		writer.string(descriptor.vendor);
 		writer.string(descriptor.version);
 		writeStrings(writer, descriptor.features);
+		writer.u8(descriptor.doublePrecision ? 1 : 0);
 		writeStrings(writer, info.extensions);
 		for (const std::vector<AudioPortInfo>* ports : {&info.inputs, &info.outputs})
 		{
@@ -378,6 +379,7 @@ namespace gnubase::plugin::remote
 		descriptor.vendor = reader.string();
 		descriptor.version = reader.string();
 		descriptor.features = readStrings(reader);
+		descriptor.doublePrecision = reader.u8() != 0;
 		info.extensions = readStrings(reader);
 		for (std::vector<AudioPortInfo>* ports : {&info.inputs, &info.outputs})
 		{
@@ -790,6 +792,7 @@ namespace gnubase::plugin::remote
 			writer.u32(static_cast<uint32_t>(descriptor.features.size()));
 			for (const std::string& feature : descriptor.features)
 				writer.string(feature);
+			writer.u8(descriptor.doublePrecision ? 1 : 0);
 		}
 	}
 
@@ -809,6 +812,7 @@ namespace gnubase::plugin::remote
 			descriptor.vendor = reader.string();
 			descriptor.version = reader.string();
 			descriptor.features = readStrings(reader);
+			descriptor.doublePrecision = reader.u8() != 0;
 		}
 		return reader.ok();
 	}

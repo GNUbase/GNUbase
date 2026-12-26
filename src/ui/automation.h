@@ -152,6 +152,13 @@ namespace gnubase::ui
 		// there, e.g. winding (#2143). Returns an empty object; throws std::invalid_argument for another action.
 		engine::Json arrange(std::optional<WindowId> window, const std::string& action);
 
+		// The menus in the OS's menu bar (Shell::systemMenuBar): {"menus": [...]}, each menu and item with its text,
+		// and an item with its key, whether it is enabled and checked, and its submenu's items; a separator is empty.
+		// With a path, the texts from a menu to an item, chooses that item, as the user would; it runs in the shell's
+		// next step, so the menus returned are those before. Throws std::invalid_argument if the menus are in the
+		// windows only, or for an item that isn't there, is disabled or has a submenu.
+		engine::Json menuBar(const std::vector<std::string>& path);
+
 	private:
 		// The window, or the main window.
 		Window& resolve(std::optional<WindowId> window);

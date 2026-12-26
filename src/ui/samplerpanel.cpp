@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/canvas.h"
+#include "ui/localization.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -44,14 +45,14 @@ namespace gnubase::ui
 		struct Section
 		{
 			const char* id;
-			const char* title;
+			const char* titleId;
 			std::vector<const char*> parameters;
 		};
 
 		const std::vector<Section>& sections()
 		{
 			static const std::vector<Section> list = {
-				{"playback", "Playback",
+				{"playback", "sampler.sectionPlayback",
 					{"Playback mode", "Quality", "Turntable", "Warp", "Warp mode", "Sync", "Original tempo", "Speed",
 						"Formant", "Loop mode", "Start", "End", "Loop start", "Loop end", "Loop crossfade", "Fade in",
 						"Fade out"}},
@@ -59,22 +60,22 @@ namespace gnubase::ui
 					{"Reverse", "One shot", "Monophonic", "Legato", "Slice mode", "Slices", "Sample tempo", "Grid",
 						"Slice threshold", "Slice min length", "Slice grid catch", "Slice fade in", "Slice fade out",
 						"Sample gain"}},
-				{"pitch", "Pitch",
+				{"pitch", "sampler.sectionPitch",
 					{"Fixed pitch", "Octave", "Coarse", "Fine", "Glide", "Fingered", "Pitch envelope amount",
 						"Pitch envelope mode", "Pitch envelope velocity", "Pitch LFO", "Pitch LFO depth"}},
-				{"filter", "Filter",
+				{"filter", "sampler.sectionFilter",
 					{"Filter", "Filter type", "Cutoff", "Resonance", "Drive", "Cutoff key follow",
 						"Filter envelope amount", "Filter envelope mode", "Filter envelope velocity", "Filter LFO",
 						"Filter LFO depth"}},
-				{"amp", "Amp",
+				{"amp", "sampler.sectionAmp",
 					{"Volume", "Pan", "Attack", "Decay", "Sustain", "Release", "Amp envelope mode",
 						"Amp envelope velocity", "Volume LFO", "Volume LFO depth", "Pan LFO", "Pan LFO depth"}},
-				{"lfo", "LFO",
+				{"lfo", "sampler.sectionLfo",
 					{"LFO 1 waveform", "LFO 1 shape", "LFO 1 frequency", "LFO 1 sync", "LFO 1 note", "LFO 1 phase",
 						"LFO 1 random phase", "LFO 1 retrigger", "LFO 1 modulation wheel", "LFO 2 waveform",
 						"LFO 2 shape", "LFO 2 frequency", "LFO 2 sync", "LFO 2 note", "LFO 2 phase",
 						"LFO 2 random phase", "LFO 2 retrigger", "LFO 2 modulation wheel"}},
-				{"keyboard", "Keyboard", {"Pitchbend", "Root key", "Key low", "Key high"}},
+				{"keyboard", "sampler.sectionKeyboard", {"Pitchbend", "Root key", "Key low", "Key high"}},
 			};
 			return list;
 		}
@@ -83,6 +84,24 @@ namespace gnubase::ui
 		// crossfade's mark the lengths' ends, from Start, End and the loop's end.
 		constexpr std::array<const char*, 7> g_markers = {
 			"Start", "End", "Loop start", "Loop end", "Fade in", "Fade out", "Loop crossfade"};
+
+		const char* markerTitleId(const std::string& marker)
+		{
+			static const std::array<std::pair<const char*, const char*>, 7> titles = {{{"Start", "sampler.markerStart"},
+				{"End", "sampler.markerEnd"}, {"Loop start", "sampler.markerLoopStart"},
+				{"Loop end", "sampler.markerLoopEnd"}, {"Fade in", "sampler.markerFadeIn"},
+				{"Fade out", "sampler.markerFadeOut"}, {"Loop crossfade", "sampler.markerLoopCrossfade"}}};
+			for (const auto& [name, id] : titles)
+				if (marker == name)
+					return id;
+			return "";
+		}
+
+		std::string markerTitle(const StringTable& strings, const std::string& marker)
+		{
+			const char* id = markerTitleId(marker);
+			return *id != '\0' ? strings.text(id) : marker;
+		}
 
 		bool isLength(const std::string& marker)
 		{
@@ -111,9 +130,10 @@ namespace gnubase::ui
 		{
 			const char* id;
 			const char* parameter;
+			const char* titleId;
 		};
-		constexpr std::array<Handle, 3> g_handles = {
-			Handle{"low", "Key low"}, Handle{"high", "Key high"}, Handle{"root", "Root key"}};
+		constexpr std::array<Handle, 3> g_handles = {Handle{"low", "Key low", "sampler.keyLow"},
+			Handle{"high", "Key high", "sampler.keyHigh"}, Handle{"root", "Root key", "sampler.rootKey"}};
 
 		const Handle* handleOf(const std::string& id)
 		{
@@ -222,11 +242,12 @@ namespace gnubase::ui
 		}
 	}
 
-	SamplerPanel::SamplerPanel(EngineBinding& binding, Rml::Element& element,
+	SamplerPanel::SamplerPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
 		std::function<void(uint64_t track, bool keepSettings)> importSample)
-		: m_binding(binding), m_importSample(std::move(importSample)), m_stepOwner(binding.stepOwner("sampler")),
-		  m_root(element.GetObserverPtr())
+		: m_binding(binding), m_strings(strings), m_importSample(std::move(importSample)),
+		  m_stepOwner(binding.stepOwner("sampler")), m_root(element.GetObserverPtr())
 	{
+		const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
 		std::string keys;
 		for (int key = 0; key < g_keys; ++key)
 			keys += R"(<div class="sampler-key)" + std::string(isBlack(key) ? " black" : "") + R"(" key=")" +
@@ -235,20 +256,23 @@ namespace gnubase::ui
 		for (const Handle& handle : g_handles)
 			handles += std::string(R"(<div class="sampler-handle)") +
 				(std::string(handle.id) == "root" ? " root" : "") + R"(" handle=")" + handle.id + R"(" title=")" +
-				handle.parameter + R"("/>)";
+				encode(m_strings.text(handle.titleId)) + R"("/>)";
 		std::string markers;
 		for (const Bar& bar : g_bars)
 			markers += std::string(R"(<div class="sampler-bar)") + (std::string(bar.id) == "loop" ? " loop" : "") +
-				R"(" bar=")" + bar.id + R"(" title="Move )" + bar.from + " and " + bar.to + R"("/>)";
+				R"(" bar=")" + bar.id + R"(" title=")" +
+				encode(m_strings.text("sampler.moveMarkers",
+					{{"first", markerTitle(m_strings, bar.from)}, {"second", markerTitle(m_strings, bar.to)}})) +
+				R"("/>)";
 		for (const char* marker : g_markers)
 			markers += std::string(R"(<div class="sampler-marker)") +
 				(std::string(marker).rfind("Loop", 0) == 0 ? " loop" : "") + (isLength(marker) ? " length" : "") +
-				R"(" marker=")" + marker + R"(" title=")" + marker +
+				R"(" marker=")" + marker + R"(" title=")" + encode(markerTitle(m_strings, marker)) +
 				R"("><div class="sampler-marker-line"/><div class="sampler-marker-flag"/></div>)";
 		std::string slices;
 		for (int index = 0; index < g_maxSliceMarkers; ++index)
 			slices += std::string(R"(<div class="sampler-slice off" slice=")") + std::to_string(index) +
-				R"(" title="Slice marker"><div class="sampler-slice-line"/></div>)";
+				R"(" title=")" + title("sampler.sliceMarker") + R"("><div class="sampler-slice-line"/></div>)";
 		// The envelope editors (pp. 722-727), one graph each that the section headers' toggles show, with the nodes
 		// added as the envelope has them (showEnvelopes).
 		std::string menuId = "sampler-envelope-menu-" + m_stepOwner;
@@ -260,66 +284,94 @@ namespace gnubase::ui
 				std::array<const char*, 3>{"pitch", "filter", "amp"}.at(static_cast<size_t>(envelope));
 			envelopes.append(R"(<div class="sampler-envelope off" id="sampler-envelope-)").append(name).append(R"(">)");
 			// The focused node's Time and Level and Fixed Mode (pp. 724-725).
-			envelopes.append(R"(<div class="sampler-envelope-bar"><span class="sampler-label">Time</span>)");
-			envelopes.append(R"(<valuefield class="sampler-node-field" title="Time" min="0" max="100" default="0")")
-				.append(R"( value="0" decimals="3" unit="s" id="sampler-envelope-time-)")
+			envelopes.append(R"(<div class="sampler-envelope-bar"><span class="sampler-label">)");
+			envelopes.append(encode(m_strings.text("sampler.time"))).append("</span>");
+			envelopes.append(R"(<valuefield class="sampler-node-field" title=")").append(title("sampler.time"));
+			envelopes.append(R"(" min="0" max="100" default="0" value="0" decimals="3" unit="s" )");
+			envelopes.append(R"(id="sampler-envelope-time-)")
 				.append(name)
-				.append(R"(" envelope-field="time" envelope=")")
-				.append(std::to_string(envelope))
-				.append(R"("/><span class="sampler-label">Level</span>)");
-			envelopes.append(R"(<valuefield class="sampler-node-field" title="Level" min="0" max="100" default="0")")
-				.append(R"( value="0" decimals="1" unit="%" id="sampler-envelope-level-)")
+				.append(R"(" envelope-field="time" envelope=")");
+			envelopes.append(std::to_string(envelope)).append(R"("/><span class="sampler-label">)");
+			envelopes.append(encode(m_strings.text("sampler.level"))).append("</span>");
+			envelopes.append(R"(<valuefield class="sampler-node-field" title=")").append(title("sampler.level"));
+			envelopes.append(R"(" min="0" max="100" default="0" value="0" decimals="1" unit="%" )");
+			envelopes.append(R"(id="sampler-envelope-level-)")
 				.append(name)
-				.append(R"(" envelope-field="level" envelope=")")
-				.append(std::to_string(envelope))
-				.append(R"("/><button type="toggle" title="Fixed Mode" id="sampler-envelope-fixed-)")
-				.append(name)
-				.append(R"(" envelope=")")
-				.append(std::to_string(envelope))
-				.append(R"(">Fixed</button></div>)");
+				.append(R"(" envelope-field="level" envelope=")");
+			envelopes.append(std::to_string(envelope)).append(R"("/><button type="toggle" title=")");
+			envelopes.append(title("sampler.fixedMode")).append(R"(" id="sampler-envelope-fixed-)");
+			envelopes.append(name).append(R"(" envelope=")").append(std::to_string(envelope)).append(R"(">)");
+			envelopes.append(encode(m_strings.text("sampler.fixed"))).append("</button></div>)");
 			envelopes.append(R"(<div class="sampler-envelope-graph" id="sampler-envelope-graph-)").append(name);
 			envelopes.append(R"(" envelope-graph=")").append(std::to_string(envelope));
 			envelopes.append(R"(" contextmenu=")").append(menuId);
 			envelopes.append(R"("><div class="sampler-envelope-plot" id="sampler-envelope-plot-)").append(name);
 			envelopes.append(R"("><div class="sampler-node-rect off"/></div></div></div>)");
 		}
-		element.SetInnerRML(
-			R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"
-			R"(<div class="sampler-hint">Select a sampler track</div>)"
+		element.SetInnerRML(R"(<div class="sampler-panel empty" id="sampler-panel" focuszone="sampler">)"
+							R"(<div class="sampler-hint">)" +
+			encode(m_strings.text("sampler.empty")) +
+			R"(</div>)"
 			R"(<div class="sampler-toolbar">)"
 			// The panel's own edit history (p. 730): the sampler's last steps, enabled as the history says.
-			R"(<button id="sampler-undo" class="icon-only" title="Undo Sampler Parameter Change" disabled="">)"
+			R"(<button id="sampler-undo" class="icon-only" title=")" +
+			title("sampler.undoTip") +
+			R"(" disabled="">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
-			R"(<button id="sampler-redo" class="icon-only" title="Redo Sampler Parameter Change" disabled="">)"
+			R"(<button id="sampler-redo" class="icon-only" title=")" +
+			title("sampler.redoTip") +
+			R"(" disabled="">)"
 			R"(<svg class="icon" src="../icons/general-redo.svg"/></button>)"
-			R"(<button id="sampler-read" type="toggle" title="Read Automation" disabled="">Read</button>)"
-			R"(<button id="sampler-ab" type="toggle" title="Switch between A/B Settings">A</button>)"
-			R"(<span id="sampler-received" class="event-indicator" title="Event Received Indicator"/>)"
-			R"(<button id="sampler-zero" type="toggle" title="Snap to Zero Crossing">Zero</button>)"
-			R"(<button id="sampler-import" title="Import Audio File">Import</button>)"
-			R"(<span id="sampler-file" class="sampler-file"/>)"
+			R"(<button id="sampler-read" type="toggle" title=")" +
+			title("sampler.readTip") + R"(" disabled="">)" + encode(m_strings.text("sampler.read")) + "</button>" +
+			R"(<button id="sampler-ab" type="toggle" title=")" + title("sampler.abTip") + R"(">)" +
+			encode(m_strings.text("sampler.settingsA")) + "</button>" +
+			R"(<span id="sampler-received" class="event-indicator" title=")" + title("sampler.receivedTip") + R"("/>)" +
+			R"(<button id="sampler-zero" type="toggle" title=")" + title("sampler.zeroTip") + R"(">)" +
+			encode(m_strings.text("sampler.zero")) + "</button>" + R"(<button id="sampler-import" title=")" +
+			title("sampler.importTip") + R"(">)" + encode(m_strings.text("sampler.import")) +
+			"</button>"
+			R"(<span id="sampler-file" class="sampler-file" data-i18n-user=""/>)"
 			R"(<span id="sampler-message" class="sampler-message"/>)"
-			R"(<valuefield id="sampler-level" class="sampler-level" title="Normalization Level" min="-96" max="0")"
-			R"( default="0" value="0" decimals="1" unit="dB"/>)"
-			R"(<button id="sampler-normalize" title="Normalize Sample">Normalize</button>)"
-			R"(<button id="sampler-trim" title="Trim Sample">Trim</button>)"
-			R"(<button id="sampler-full" title="Revert to Full Sample">Full</button>)"
-			R"(<button id="sampler-phrase" class="sampler-phrase" title="Drag MIDI Phrase to Project">Phrase</button>)"
-			R"(<button id="sampler-lock" type="toggle" title="Lock Parameter Settings">Lock</button>)"
-			R"(<button id="sampler-midi-reset" title="MIDI Reset">Reset</button>)"
+			R"(<valuefield id="sampler-level" class="sampler-level" title=")" +
+			title("sampler.levelTip") +
+			R"(" min="-96" max="0" default="0" value="0" decimals="1" unit="dB"/>)"
+			R"(<button id="sampler-normalize" title=")" +
+			title("sampler.normalizeTip") + R"(">)" + encode(m_strings.text("sampler.normalize")) + "</button>" +
+			R"(<button id="sampler-trim" title=")" + title("sampler.trimTip") + R"(">)" +
+			encode(m_strings.text("sampler.trim")) + "</button>" + R"(<button id="sampler-full" title=")" +
+			title("sampler.fullTip") + R"(">)" + encode(m_strings.text("sampler.full")) + "</button>" +
+			R"(<button id="sampler-phrase" class="sampler-phrase" title=")" + title("sampler.phraseTip") + R"(">)" +
+			encode(m_strings.text("sampler.phrase")) + "</button>" +
+			R"(<button id="sampler-lock" type="toggle" title=")" + title("sampler.lockTip") + R"(">)" +
+			encode(m_strings.text("sampler.lock")) + "</button>" + R"(<button id="sampler-midi-reset" title=")" +
+			title("sampler.midiResetTip") + R"(">)" + encode(m_strings.text("sampler.reset")) +
+			"</button>"
 			R"(</div><div class="sampler-timeline"><ruler class="sampler-ruler"/>)"
-			R"(<select id="sampler-ruler-format" class="sampler-ruler-format" title="Ruler Format"/></div>)"
+			R"(<select id="sampler-ruler-format" class="sampler-ruler-format" title=")" +
+			title("sampler.rulerFormat") +
+			R"("/></div>)"
 			R"(<div class="sampler-view"><div class="sampler-display" id="sampler-display"><waveform class="sampler-wave"/>)"
 			R"(<div class="sampler-outside sampler-before"/><div class="sampler-outside sampler-after"/>)"
 			R"(<div class="sampler-loop"/><div class="sampler-selection off"/>)" +
 			slices + markers +
-			R"(</div><fader id="sampler-vertical-zoom" min="-6" max="0" default="0" step="0.1" title="Vertical Zoom"/>)"
+			R"(</div><fader id="sampler-vertical-zoom" min="-6" max="0" default="0" step="0.1" title=")" +
+			title("sampler.verticalZoom") +
+			R"("/>)"
 			R"(</div><div class="sampler-zoom"><slider id="sampler-scroll" min="0" max="1" default="0" step="0.01"/>)"
-			R"(<slider id="sampler-horizontal-zoom" min="0" max="1" default="0" step="0.01" title="Horizontal Zoom"/>)"
+			R"(<slider id="sampler-horizontal-zoom" min="0" max="1" default="0" step="0.01" title=")" +
+			title("sampler.horizontalZoom") +
+			R"("/>)"
 			R"(</div><div class="sampler-envelopes" id="sampler-envelopes">)" +
 			envelopes + R"(</div><div class="sampler-handles" id="sampler-handles">)" + handles +
 			R"(</div><div class="sampler-keyboard" id="sampler-keyboard">)" + keys +
 			R"(</div><div class="sampler-sections" id="sampler-sections"/></div>)");
+		// The value fields that show a number with a unit are user data; their tooltips stay audited.
+		Rml::ElementList fields;
+		element.QuerySelectorAll(fields, ".sampler-node-field .valuefield-text");
+		element.QuerySelectorAll(fields, ".sampler-level .valuefield-text");
+		for (Rml::Element* field : fields)
+			field->SetAttribute("data-i18n-user", "");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
 		element.AddEventListener(m_dropEvent, this);
@@ -327,14 +379,17 @@ namespace gnubase::ui
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
-			holder->SetInnerRML(R"(<menu class="sampler-envelope-menu" id=")" + menuId +
-				R"("><menuitem sampler-action="copy">Copy</menuitem>)"
-				R"(<menuitem sampler-action="paste">Paste</menuitem>)"
-				R"(<menuitem sampler-action="replace">Replace</menuitem>)"
-				R"(<menuitem sampler-action="duplicate">Duplicate</menuitem>)"
-				R"(<menuitem sampler-action="invert">Invert Levels</menuitem>)"
-				R"(<menuitem sampler-action="reverse">Reverse Times</menuitem>)"
-				R"(<menuitem sampler-action="sustain">Set Sustain Node</menuitem></menu>)");
+			holder->SetInnerRML(R"(<menu class="sampler-envelope-menu" id=")" + menuId + R"(">)" +
+				std::string(R"(<menuitem sampler-action="copy">)") + encode(m_strings.text("sampler.menuCopy")) +
+				R"(</menuitem><menuitem sampler-action="paste">)" + encode(m_strings.text("sampler.menuPaste")) +
+				R"(</menuitem><menuitem sampler-action="replace">)" + encode(m_strings.text("sampler.menuReplace")) +
+				R"(</menuitem><menuitem sampler-action="duplicate">)" +
+				encode(m_strings.text("sampler.menuDuplicate")) + R"(</menuitem><menuitem sampler-action="invert">)" +
+				encode(m_strings.text("sampler.menuInvertLevels")) +
+				R"(</menuitem><menuitem sampler-action="reverse">)" +
+				encode(m_strings.text("sampler.menuReverseTimes")) +
+				R"(</menuitem><menuitem sampler-action="sustain">)" +
+				encode(m_strings.text("sampler.menuSetSustainNode")) + "</menuitem></menu>");
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_envelopeMenu = menu->GetObserverPtr();
@@ -481,12 +536,16 @@ namespace gnubase::ui
 		std::string rml;
 		for (const Section& section : sections())
 		{
+			const std::string sectionTitle = section.titleId != nullptr && *section.titleId != '\0'
+				? m_strings.text(section.titleId)
+				: std::string();
 			rml += std::string(R"(<div class="sampler-section" section=")") + section.id +
-				R"("><div class="sampler-section-title"><span>)" + section.title + "</span>";
+				R"("><div class="sampler-section-title"><span>)" + encode(sectionTitle) + "</span>";
 			// The pitch, filter and amp envelopes' editors are shown from their sections' headers (p. 722).
 			if (const std::string id = section.id; id == "pitch" || id == "filter" || id == "amp")
-				rml += R"(<button id="sampler-envelope-toggle-)" + id + R"(" type="toggle" title="Show/Hide )" +
-					section.title + R"( Modulators">Mod</button>)";
+				rml += R"(<button id="sampler-envelope-toggle-)" + id + R"(" type="toggle" title=")" +
+					encode(m_strings.text("sampler.toggleModulators", {{"name", sectionTitle}})) + R"(">)" +
+					encode(m_strings.text("sampler.mod")) + "</button>";
 			rml += "</div>";
 			for (const char* name : section.parameters)
 			{
@@ -494,10 +553,11 @@ namespace gnubase::ui
 				if (found == nullptr)
 					continue;
 				const std::string id = std::to_string(found->id);
-				std::string attributes = R"( id="sampler-parameter-)";
+				std::string attributes = R"( data-i18n-user="" id="sampler-parameter-)";
 				attributes.append(id).append(R"(" parameter=")").append(id);
 				attributes.append(R"(" title=")").append(encode(found->name)).append("\"");
-				const std::string label = R"(<span class="sampler-label">)" + encode(found->name) + "</span>";
+				const std::string label =
+					R"(<span class="sampler-label" data-i18n-user="">)" + encode(found->name) + "</span>";
 				rml += R"(<div class="sampler-control">)";
 				if (found->options == std::vector<std::string>{"Off", "On"})
 				{
@@ -661,7 +721,7 @@ namespace gnubase::ui
 		m_reading = m_reading && !m_lanes.empty();
 		uint64_t media = 0;
 		int64_t length = 0;
-		std::string file = "No sample";
+		std::string file = m_strings.text("sampler.noSample");
 		const Json* clip = channel == nullptr ? nullptr : findIn(project, "clips", channel->value("sample", Json()));
 		if (const Json* medium = clip == nullptr ? nullptr : findIn(project, "media", clip->at("media")))
 		{
@@ -729,7 +789,7 @@ namespace gnubase::ui
 		setChecked(find("sampler-lock"), m_lock);
 		const bool settingsB = m_channel.is_object() && m_channel.value("settingsB", false);
 		setChecked(find("sampler-ab"), settingsB);
-		setText(find("sampler-ab"), settingsB ? "B" : "A");
+		setText(find("sampler-ab"), m_strings.text(settingsB ? "sampler.settingsB" : "sampler.settingsA"));
 		setChecked(find("sampler-read"), m_reading);
 		if (Rml::Element* read = find("sampler-read");
 			read != nullptr && read->HasAttribute("disabled") != m_lanes.empty())
@@ -767,8 +827,11 @@ namespace gnubase::ui
 				button->RemoveAttribute("phrase");
 		}
 		if (Rml::Element* format = find("sampler-ruler-format"))
-			widgets::fill(
-				*format, {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"}, {"samples", "Samples"}}, m_rulerFormat);
+			widgets::fill(*format,
+				{{"barsBeats", m_strings.text("sampler.rulerBarsBeats")},
+					{"seconds", m_strings.text("sampler.rulerSeconds")},
+					{"samples", m_strings.text("sampler.rulerSamples")}},
+				m_rulerFormat);
 		if (Rml::Element* level = find("sampler-level"); level != nullptr &&
 			std::abs(widgets::number(*level, "value", static_cast<float>(m_level) + 1.0F) - m_level) > 1e-6)
 			level->SetAttribute("value", widgets::format(static_cast<float>(m_level)));
@@ -1140,9 +1203,12 @@ namespace gnubase::ui
 				[this, alive = std::weak_ptr<bool>(m_alive), track, full](const engine::Result& result)
 				{
 					if (!alive.expired() && track == m_track)
-						showMessage(result.ok() ? ""
-												: (full ? "Revert to Full Sample" : "Trim Sample") +
-									std::string(" failed: ") + result.error);
+					{
+						if (result.ok())
+							showMessage("");
+						else
+							showError(full ? "sampler.revertFailed" : "sampler.trimFailed", result.error);
+					}
 				});
 		};
 		if (full || !(m_selectedTo > m_selectedFrom))
@@ -1437,7 +1503,22 @@ namespace gnubase::ui
 		setText(message, text);
 		setClass(message, "error", !text.empty());
 		if (message != nullptr)
+		{
+			if (text.empty())
+				message->RemoveAttribute("data-i18n-user");
 			message->SetAttribute("title", text); // the whole message when the toolbar cuts it short
+		}
+	}
+
+	void SamplerPanel::showError(const char* id, const std::string& error)
+	{
+		Rml::Element* message = find("sampler-message");
+		if (message == nullptr)
+			return;
+		message->SetInnerRML(localizedRml(m_strings, id, {{"error", error}}));
+		setClass(message, "error", true);
+		message->SetAttribute("title", m_strings.text(id, {{"error", error}}));
+		message->SetAttribute("data-i18n-user", "");
 	}
 
 	void SamplerPanel::load(uint64_t track, const std::string& path, bool keepSettings)
@@ -1466,7 +1547,12 @@ namespace gnubase::ui
 				const engine::Result& result)
 			{
 				if (!alive.expired() && track == m_track)
-					showMessage(result.ok() ? "" : "Loading the sample failed: " + result.error);
+				{
+					if (result.ok())
+						showMessage("");
+					else
+						showError("sampler.loadFailed", result.error);
+				}
 			});
 	}
 
@@ -1690,7 +1776,12 @@ namespace gnubase::ui
 					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
 					{
 						if (!alive.expired() && track == m_track)
-							showMessage(result.ok() ? "" : "Normalize Sample failed: " + result.error);
+						{
+							if (result.ok())
+								showMessage("");
+							else
+								showError("sampler.normalizeFailed", result.error);
+						}
 					});
 			}
 			else if (target->GetId() == "sampler-trim" || target->GetId() == "sampler-full")
@@ -1716,7 +1807,12 @@ namespace gnubase::ui
 					[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
 					{
 						if (!alive.expired() && track == m_track)
-							showMessage(result.ok() ? "" : "MIDI Reset failed: " + result.error);
+						{
+							if (result.ok())
+								showMessage("");
+							else
+								showError("sampler.midiResetFailed", result.error);
+						}
 					});
 			}
 			else if (const Rml::Element* key = withAttribute(target, "key"); key != nullptr)
@@ -1776,7 +1872,10 @@ namespace gnubase::ui
 						{
 							if (alive.expired() || track != m_track)
 								return;
-							showMessage(result.ok() ? "" : "Read Automation failed: " + result.error);
+							if (result.ok())
+								showMessage("");
+							else
+								showError("sampler.readFailed", result.error);
 							if (!result.ok())
 								show(); // the toggle shows the engine's state again: a refusal brings no project read
 						});
@@ -1789,7 +1888,10 @@ namespace gnubase::ui
 					{
 						if (alive.expired() || track != m_track)
 							return;
-						showMessage(result.ok() ? "" : "Switch between A/B Settings failed: " + result.error);
+						if (result.ok())
+							showMessage("");
+						else
+							showError("sampler.switchFailed", result.error);
 						if (!result.ok())
 							show(); // the toggle shows the engine's state again
 					});

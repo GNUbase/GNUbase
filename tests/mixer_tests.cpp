@@ -459,9 +459,9 @@ TEST_CASE("stereo channels pan with the balance or the combined panner; pan bypa
 		ContainsSubstring("panLeft"));
 }
 
-TEST_CASE("channels on destinations wider than stereo aren't panned", "[integration]")
+TEST_CASE("a mono channel pans over the front speakers of a 5.1 bus", "[integration]")
 {
-	// A mono channel on a 5.1 bus (device outputs 2 to 7) reaches only its center, whatever its pan.
+	// Hard left on a 5.1 bus (device outputs 2 to 7) it plays on L; surround_tests.cpp has the rest of the room.
 	Mixer mixer("mono");
 	const Json bus = run(mixer.client, "bus.add", {{"direction", "output"}, {"name", "5.1 Out"}, {"format", "5.1"}});
 	mixer.set({{"output", bus.at("bus").at("id")}, {"pan", -1.0}});
@@ -469,7 +469,7 @@ TEST_CASE("channels on destinations wider than stereo aren't panned", "[integrat
 	for (int channel = 0; channel < 8; ++channel)
 	{
 		INFO("output " << channel);
-		checkGain(mixer.output(channel, 1000), channel == 4 ? 1.0 : 0.0);
+		checkGain(mixer.output(channel, 1000), channel == 2 ? 1.0 : 0.0);
 	}
 }
 

@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
-#include <map>
 #include <string_view>
 #include <utility>
 
@@ -270,13 +269,14 @@ namespace gnubase::pluginhost::ara
 			logging::error("ARA: cannot read the audio file: {}", error.what());
 			return false;
 		}
-		if (uses()[&m_factory]++ == 0)
+		auto& factories = uses();
+		if (factories[&m_factory]++ == 0)
 		{
 			const ARA::SizedStruct<ARA_STRUCT_MEMBER(ARAInterfaceConfiguration, assertFunctionAddress)> configuration =
 				{std::min(g_newestGeneration, m_factory.highestSupportedApiGeneration), &g_assertion};
 			m_factory.initializeARAWithConfiguration(&configuration);
 		}
-		m_initialized = true;
+		m_factoryUses = &factories;
 
 		const ARA::Host::Properties<ARA_STRUCT_MEMBER(ARADocumentProperties, name)> documentProperties = {
 			source.name.c_str()};
@@ -354,10 +354,13 @@ namespace gnubase::pluginhost::ara
 			}
 			m_controller->destroyDocumentController();
 		}
-		if (m_initialized && --uses()[&m_factory] == 0)
+		if (m_factoryUses == nullptr)
+			return;
+		const auto factory = m_factoryUses->find(&m_factory);
+		if (factory != m_factoryUses->end() && --factory->second == 0)
 		{
 			m_factory.uninitializeARA();
-			uses().erase(&m_factory);
+			m_factoryUses->erase(factory);
 		}
 	}
 

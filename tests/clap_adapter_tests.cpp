@@ -7,6 +7,7 @@
 #include "engine/plugins/pluginslot.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "plugin/clap/lowlatency.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "plugin/remote/proxy.h"
@@ -703,6 +704,8 @@ namespace
 			bool sideSurround = false;
 			bool sideAmbisonic = false;
 			uint32_t sideChannels = 1;
+			bool mainTakes64Bits = false;
+			bool sideTakes64Bits = false;
 			std::vector<uint8_t> sideChannelMap;
 			uint32_t sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 			uint32_t sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -725,6 +728,11 @@ namespace
 			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
 			int trackInfoChanges = 0;
 			bool trackInfoOnMain = false;
+			// GNUbase's low-latency extension.
+			bool lowLatency = false;
+			bool acceptLowLatency = true;
+			int lowLatencySets = 0;
+			bool lowLatencyOnMain = false;
 		};
 
 		Record g_record;
@@ -1051,6 +1059,8 @@ namespace
 			info->id = 10 + index;
 			std::snprintf(info->name, sizeof(info->name), "%s", side ? "Side" : "Main");
 			info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
+			if (side ? g_record.sideTakes64Bits : g_record.mainTakes64Bits)
+				info->flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
 			if (side)
 			{
 				info->channel_count = g_record.sideChannels;
@@ -1541,6 +1551,24 @@ namespace
 		}
 		const clap_plugin_track_info_t g_trackInfo = {trackInfoChanged};
 
+		bool setLowLatency(const clap_plugin_t* /*plugin*/, bool enabled)
+		{
+			++g_record.lowLatencySets;
+			g_record.lowLatencyOnMain = isMain();
+			if (g_record.acceptLowLatency)
+				g_record.lowLatency = enabled;
+			return g_record.acceptLowLatency;
+		}
+
+		bool lowLatency(const clap_plugin_t* /*plugin*/)
+		{
+			return g_record.lowLatency;
+		}
+
+		const clap_plugin_gnubase_low_latency_t g_lowLatency = {setLowLatency, lowLatency};
+		// What the plugin offers as the extension: nothing, unless a test sets it.
+		const clap_plugin_gnubase_low_latency_t* g_offeredLowLatency = nullptr;
+
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
 			++g_presetLoadCalls;
@@ -1562,6 +1590,8 @@ namespace
 				return g_trackInfoCompat ? nullptr : &g_trackInfo;
 			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
 				return &g_trackInfo;
+			if (std::strcmp(id, CLAP_EXT_GNUBASE_LOW_LATENCY) == 0)
+				return g_offeredLowLatency;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
 				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
@@ -2114,11 +2144,12 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// Embedded editors need a frame window of the host process, which it has on Windows only so far (#69).
+	// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Cocoa, false));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
@@ -2424,6 +2455,90 @@ TEST_CASE("the CLAP latency test plugin reports its latency and asks for a resta
 	}
 }
 
+TEST_CASE("the CLAP latency test plugin's low-latency mode cuts its latency to a quarter", "[integration]")
+{
+	Pair pair("latency");
+	for (const bool clap : {true, false})
+	{
+		INFO((clap ? "clap" : "test"));
+		plugin::Plugin& plugin = clap ? *pair.clap : *pair.test;
+		auto& low = ext<plugin::LowLatency>(plugin);
+		const std::vector<float> input(128, 0.5f);
+		CHECK(!low.lowLatency());
+		for (const bool enabled : {true, false})
+		{
+			REQUIRE(low.setLowLatency(enabled));
+			CHECK(low.lowLatency() == enabled);
+			const uint32_t latency = enabled ? 16 : 64;
+			start(plugin);
+			CHECK(ext<plugin::Latency>(plugin).latency() == latency);
+			Runner runner(plugin);
+			const std::vector<float> output = runner.run(input, {});
+			CHECK(output[latency - 1] == 0.0f);
+			CHECK(output[latency] == 0.5f);
+			stop(plugin);
+		}
+	}
+	// A plugin without a low-latency mode doesn't get one from the adapter.
+	const Pair gain("gain");
+	CHECK(plugin::extension<plugin::LowLatency>(*gain.clap) == nullptr);
+}
+
+TEST_CASE("a CLAP plugin's low-latency extension passes the adapter", "[integration]")
+{
+	struct ResetLowLatency
+	{
+		ResetLowLatency() = default;
+		~ResetLowLatency() { recorder::g_offeredLowLatency = nullptr; }
+		ResetLowLatency(const ResetLowLatency&) = delete;
+		ResetLowLatency& operator=(const ResetLowLatency&) = delete;
+	} const reset;
+	recorder::g_record.lowLatency = false;
+	recorder::g_record.acceptLowLatency = true;
+	recorder::g_record.lowLatencySets = 0;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const auto create = [&](const clap_plugin_gnubase_low_latency_t* offered)
+	{
+		recorder::g_offeredLowLatency = offered;
+		std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+
+	// Without the extension, or with one that lacks a function, the plugin has no low-latency mode.
+	const clap_plugin_gnubase_low_latency_t noSet = {nullptr, recorder::lowLatency};
+	const clap_plugin_gnubase_low_latency_t noGet = {recorder::setLowLatency, nullptr};
+	CHECK(plugin::extension<plugin::LowLatency>(*create(nullptr)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noSet)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noGet)) == nullptr);
+
+	const std::unique_ptr<plugin::Plugin> plugin = create(&recorder::g_lowLatency);
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	CHECK(!low.lowLatency());
+	REQUIRE(low.setLowLatency(true));
+	CHECK(low.lowLatency());
+	CHECK(recorder::g_record.lowLatencyOnMain);
+	CHECK(recorder::g_record.lowLatencySets == 1);
+
+	// Only while inactive: an active plugin isn't asked.
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 1);
+	CHECK(low.lowLatency());
+	plugin->deactivate();
+
+	// The plugin may refuse.
+	recorder::g_record.acceptLowLatency = false;
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 2);
+	CHECK(low.lowLatency());
+	recorder::g_record.acceptLowLatency = true;
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!low.lowLatency());
+}
+
 TEST_CASE("the CLAP synth test plugin reports its tail at the sample rate it is activated with", "[integration]")
 {
 	Pair synth("synth");
@@ -2546,6 +2661,8 @@ namespace
 		recorder::g_record.sideSurround = false;
 		recorder::g_record.sideAmbisonic = false;
 		recorder::g_record.sideChannels = 1;
+		recorder::g_record.mainTakes64Bits = false;
+		recorder::g_record.sideTakes64Bits = false;
 		recorder::g_record.sideChannelMap.clear();
 		recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 		recorder::g_record.sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -2560,6 +2677,24 @@ namespace
 	};
 
 	constexpr uint64_t g_surround51 = 0x3f;
+}
+
+TEST_CASE("a CLAP plugin supports 64-bit float processing when all its audio ports take it", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	for (const auto& [main, side] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}})
+	{
+		CAPTURE(main, side);
+		recorder::g_record.mainTakes64Bits = main;
+		recorder::g_record.sideTakes64Bits = side;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+		REQUIRE(plugin != nullptr);
+		CHECK(!plugin->descriptor().doublePrecision); // only an instance that was initialized knows
+		REQUIRE(plugin->init());
+		CHECK(plugin->descriptor().doublePrecision == (main && side));
+	}
 }
 
 TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the adapter", "[integration]")

@@ -21,6 +21,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <variant>
 #include <vector>
@@ -355,6 +356,39 @@ TEST_CASE("plugins.scan scans a file again that an older version of the scan cac
 	CHECK(findFile(scanAndWait(client, std::vector<std::string>{file}), file).at("cached") == true);
 }
 
+TEST_CASE(
+	"a scan asks whether plugins support 64-bit float processing, also of files cached before it did", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "gain");
+	const std::string path = file.string();
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const auto cachedPrecision = [&client]
+	{
+		return run(client, "settings.get", {{"key", "plugins.scanCache"}})
+			.at("value")
+			.at(0)
+			.at("plugins")
+			.at(0)
+			.at("doublePrecision");
+	};
+
+	scanAndWait(client, {path}, 30000);
+	CHECK(findPlugin(run(client, "plugins.get"), "test:gain").at("doublePrecision") == true);
+	CHECK(cachedPrecision() == true);
+
+	// An entry that doesn't say it, as an older GNUbase wrote them, doesn't answer: the file is scanned once more.
+	Json cache = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	cache.at(0).at("plugins").at(0).erase("doublePrecision");
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", cache}});
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == false);
+	CHECK(cachedPrecision() == true);
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == true);
+}
+
 TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "[integration]")
 {
 	const test::TempDir dir;
@@ -420,6 +454,47 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	const Json blocked = findBlocked(run(client, "plugins.get"), hang);
 	REQUIRE(!blocked.is_null());
 	CHECK(blocked.at("reason") == "hung");
+}
+
+TEST_CASE("Remove Unavailable Plug-ins is refused while a scan runs", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = scanPath(dir.path(), "gain.test");
+	test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
+	Engine engine;
+	const test::ReleaseHolds releaseHolds{holds};
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	Client client(engine);
+	run(client, "plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	run(client, "plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Mine"}, {"entries", Json::array({{{"type", "plugin"}, {"id", "test:gone"}}})}});
+
+	// The command comes right after the scan started: what the scan finds is applied by a later command.
+	client.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	client.send("plugins.scan", {{"paths", {gain}}});
+	const RequestId removal = client.send("plugins.removeUnavailable");
+	holds.release(1);
+	std::string refused;
+	bool scanned = false;
+	while (refused.empty() || !scanned)
+	{
+		const std::optional<Message> message = client.wait(test::g_waitTimeout);
+		REQUIRE(message.has_value());
+		if (const auto* result = message ? std::get_if<Result>(&*message) : nullptr;
+			result != nullptr && result->request == removal)
+			refused = result->error;
+		if (const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			event != nullptr && event->name == "plugins.scanned")
+			scanned = true;
+	}
+	CHECK(refused == "a plugin scan runs, which may still find plugins");
+
+	// Once it is done, the plugin that it didn't find goes.
+	CHECK(run(client, "plugins.removeUnavailable").at("removed") == Json::array({"test:gone"}));
 }
 
 TEST_CASE("a scan's timeout is for its plugin and not for starting its host", "[integration]")
@@ -500,10 +575,13 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 
 	const std::vector<std::filesystem::path> windows = plugins::pluginFolders(Os::Windows,
 		environment({{"COMMONPROGRAMFILES", R"(C:\Program Files\Common Files)"},
+			{"COMMONPROGRAMFILES(X86)", R"(C:\Program Files (x86)\Common Files)"},
 			{"LOCALAPPDATA", R"(C:\Users\ann\AppData\Local)"}, {"CLAP_PATH", R"(C:\Clap\One;C:\Clap\Two)"}}),
 		Json::array({R"(D:\My Plugins)"}));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "CLAP"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "VST3"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files (x86)\Common Files)") / "CLAP"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files (x86)\Common Files)") / "VST3"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "CLAP"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "VST3"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\One)")));
@@ -515,15 +593,24 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/CLAP")));
 	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/VST3")));
 	CHECK(has(macos, std::filesystem::path("/Users/ann/Library/Audio/Plug-Ins/CLAP")));
+	CHECK(has(macos, std::filesystem::path("/Library/Audio/Plug-Ins/Components")));
+	CHECK(has(macos, std::filesystem::path("/System/Library/Components")));
+	CHECK(has(macos, std::filesystem::path("/Users/ann/Library/Audio/Plug-Ins/Components")));
 	CHECK(has(macos, std::filesystem::path("/opt/clap")));
 	CHECK(has(macos, std::filesystem::path("/opt/mine")));
 
-	const std::vector<std::filesystem::path> linux = plugins::pluginFolders(
-		Os::Linux, environment({{"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}), Json::array({"/opt/mine"}));
+	const std::vector<std::filesystem::path> linux = plugins::pluginFolders(Os::Linux,
+		environment({{"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}, {"LV2_PATH", "/opt/a:/opt/b"}}),
+		Json::array({"/opt/mine"}));
+	CHECK(has(linux, std::filesystem::path("/usr/lib/lv2")));
+	CHECK(has(linux, std::filesystem::path("/home/ann/.lv2")));
+	CHECK(has(linux, std::filesystem::path("/opt/a")));
+	CHECK(has(linux, std::filesystem::path("/opt/b")));
 	CHECK(has(linux, std::filesystem::path("/home/ann/.clap")));
 	CHECK(has(linux, std::filesystem::path("/home/ann/.vst3")));
 	CHECK(has(linux, std::filesystem::path("/usr/lib/clap")));
 	CHECK(has(linux, std::filesystem::path("/usr/lib/vst3")));
+	CHECK(has(linux, std::filesystem::path("/usr/lib32/vst3")));
 	CHECK(has(linux, std::filesystem::path("/opt/clap")));
 	CHECK(has(linux, std::filesystem::path("/opt/mine")));
 
@@ -533,6 +620,29 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 			{{plugins::g_noStandardPluginFoldersVariable, "1"}, {"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}),
 		Json::array({"/opt/mine"}));
 	CHECK(isolated == std::vector<std::filesystem::path>{std::filesystem::path("/opt/mine")});
+}
+
+TEST_CASE("a plugin folder that is a link to another one is not scanned again", "[unit]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "lib";
+	const std::filesystem::path link = dir.path() / "lib64"; // as Arch Linux's /usr/lib64
+	std::filesystem::create_directories(folder / "lv2");
+	std::filesystem::create_directories(dir.path() / "other");
+	std::error_code error;
+	std::filesystem::create_directory_symlink(folder, link, error);
+	if (error)
+		SKIP("this account can't make symbolic links: " + error.message()); // Windows without developer mode
+	const auto none = [](const char* name) -> std::optional<std::filesystem::path>
+	{
+		if (std::string_view(name) != plugins::g_noStandardPluginFoldersVariable)
+			return std::nullopt;
+		return std::filesystem::path("1");
+	};
+	const std::vector<std::filesystem::path> folders = plugins::pluginFolders(files::Os::Linux, none,
+		Json::array({(folder / "lv2").u8string(), (link / "lv2").u8string(), (dir.path() / "other").u8string(),
+			(dir.path() / "missing").u8string()}));
+	CHECK(folders == std::vector<std::filesystem::path>{folder / "lv2", dir.path() / "other", dir.path() / "missing"});
 }
 
 TEST_CASE("FST plugin folders are the OS standard folders, VST_PATH and plugins.fstFolders", "[unit]")
@@ -569,7 +679,8 @@ TEST_CASE("FST plugin folders are the OS standard folders, VST_PATH and plugins.
 	CHECK(plugins::fstPluginFolders(Os::MacOs, empty, Json::array()) == Paths{"/Library/Audio/Plug-Ins/VST"});
 	CHECK(plugins::fstPluginFolders(Os::Linux, empty, Json::array()) == Paths{"/usr/lib/vst", "/usr/local/lib/vst"});
 	CHECK(plugins::pluginFolders(Os::Linux, empty, Json::array()) ==
-		Paths{"/usr/lib/clap", "/usr/local/lib/clap", "/usr/lib/vst3", "/usr/local/lib/vst3"});
+		Paths{"/usr/lib/clap", "/usr/local/lib/clap", "/usr/lib/vst3", "/usr/lib32/clap", "/usr/lib32/vst3",
+			"/usr/lib/lv2", "/usr/lib64/lv2", "/usr/lib32/lv2", "/usr/local/lib/lv2", "/usr/local/lib/vst3"});
 }
 
 TEST_CASE("plugins.scan finds FST plugins in their own folders and passes over other libraries", "[integration]")

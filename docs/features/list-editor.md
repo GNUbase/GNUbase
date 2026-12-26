@@ -62,7 +62,7 @@ message as `data` into one (p. 1258).
     #list-layout                    Set up Window Layout, menu #list-layout-menu
                                     (menuitem[layout=showFilters|showStatusLine|showValueDisplay], [checked]
                                     while it shows)
-  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
+  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord|loopStart|loopEnd]
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel], the
                                     User Presets submenu #list-focus-presets-menu (menuitem[focus-preset], [checked]
@@ -72,7 +72,8 @@ message as `data` into one (p. 1258).
                                     end the stretch the event display shows, in quarter notes, its format the view's
                                     timeFormat; button.list-ruler-format at its right end, menu
                                     #list-ruler-format-menu (menuitem[list-format], [checked] for the current one),
-                                    which a right click in the ruler (its contextmenu) opens too
+                                    which a right click in the ruler (its contextmenu) opens too; with Show Part
+                                    Borders the part's flags in the ruler's upper half (midi-editors.md)
   .list-editor-events               holds the body and the cursor row over it
     .list-editor-body                 scrolls vertically
       .list-editor-rows               a .list-row[part][note|controller][type] per event shown (.selected, .inactive
@@ -106,6 +107,7 @@ value bars' width; `listeditor.rcss` lays the columns out and the themes color t
 | Articulation | | | | | the direction's name, with (Reset) for a reset |
 | Text, Lyrics | | | | | the text |
 | SMF | meta type 0-127 | | | | the bytes in hexadecimal |
+| Dynamics | | | | | the symbol, `pppp` to `ffff` ([controller-lanes.md](controller-lanes.md)) |
 
 Start, end and length are in the ruler's time format (below), and are typed in it; end and length only for notes. The
 channel is 1-16, SysEx, directions (Articulation, [articulation-maps.md](articulation-maps.md)) and the meta events have
@@ -169,8 +171,8 @@ doesn't have (#1580).
   deselects, one on a row's empty lane selects its event. Draw: a click draws an event of the Insert Event Type at the
   snapped position into the editable part there, the active one first: a note on C3 of the length quantize's length (a
   drag a multiple of it) with the insert velocity, a controller event 1 (modulation) or poly pressure on C3 at 64,
-  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, an SMF
-  event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
+  aftertouch at 64, pitch bend in the middle, program 0, an empty SysEx message, text and lyrics without text, a
+  mezzo forte, an SMF event of meta type 127 (sequencer-specific) without bytes. Erase: a click deletes the event, also
   on its row. Mute (p. 1255, #719): a click on an event mutes it, or unmutes a muted one, as does a click on a row's
   empty lane, and a drag from off the events draws the rectangle that toggles the mute of each event it encloses (as the
   object selection tool's selects them), the events of several parts in one undo step; it selects nothing. Notes have
@@ -272,9 +274,8 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which the project window and the other editors have
-([docking.md](docking.md)); zooming with H and
-G; the zoom tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent
-track loop yet; windows of their own for the key and list editors, which share the editor window.
+([docking.md](docking.md)); zooming with H and G; the zoom tool's rectangle and the zoom history; windows of their own
+for the key and list editors, which share the editor window.
 
 ## Checks
 

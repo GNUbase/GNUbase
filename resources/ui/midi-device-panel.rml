@@ -1,37 +1,55 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117): the MIDI device manager's
-     Open Device opens it with the device's name (gnubase.ui.openDevicePanel). It shows one of the device's panels
-     (midi.devices) at a time, each control as a knob, a fader or a switch at its default value, and every move of a
-     control sends its value to the device's output (midiDevice.sendControl). It follows settings.changed. New Panel,
+<!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117), in a window of its own:
+     the MIDI device manager's Open Device and the Device Panel sections' Open Device Panels open it with the device's
+     name (gnubase.ui.openDevicePanel). It shows one of the device's panels (midi.devices) at a time, each control at
+     the value it has (midiDevice.panelValues), and every move of a control sends its value to the device's output
+     (midiDevice.sendControl). It follows settings.changed and midiDevice.controlChanged. New Panel,
      Edit Panel and Remove Panel change the device's panels (midiDevice.set); the first two open the Edit Panel window
      (midi-panel-editor.rml, gnubase.ui.openPanelEditor). -->
 <rml>
 <head>
 	<title>Device Panel</title>
 	<style>
-		dialog
+		body
 		{
-			min-width: 320dp;
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#midi-device-panel
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
 		}
 
 		.row
 		{
 			display: flex;
+			flex-shrink: 0;
 			margin: 8dp 12dp 0 12dp;
 		}
 
-		#device-controls
+		#midi-device-panel .device-controls
 		{
-			flex-wrap: wrap;
+			flex: 1 1 0;
+			align-content: flex-start;
+			min-height: 0;
+			overflow-y: auto;
+			margin: 8dp 12dp 0 12dp;
 		}
 
-		.device-control
+		#device-panel-title
 		{
-			display: flex;
-			flex-direction: column;
-			align-items: center;
-			margin: 0 6dp 8dp 0;
-			width: 72dp;
+			margin-right: 12dp;
+			align-self: center;
 		}
 
 		.row button
@@ -42,6 +60,7 @@
 		#device-panel-message
 		{
 			flex: 1;
+			margin-bottom: 8dp;
 		}
 	</style>
 	<script>
@@ -51,6 +70,8 @@
 		local shown = nil
 		-- The position of the shown panel in the list, kept for when its name is gone (renamed by the Edit Panel window).
 		local shownIndex = 1
+		-- While the controls are set, whose changes aren't the user's.
+		local filling = false
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -72,7 +93,7 @@
 			return device ~= nil and device.panels or {}
 		end
 
-		-- The panel at index in the device's panels, else the one chosen: its controls at their defaults.
+		-- The panel at index in the device's panels, else the one chosen: its controls at the values they have.
 		function DevicePanel.show(document, index)
 			local list = panels(document)
 			local select = document:GetElementById("device-panels")
@@ -90,24 +111,31 @@
 					button:SetAttribute("disabled", "")
 				end
 			end
+			local values = panel and gnubase.midiDevice.panelValues{device = document:GetAttribute("device")}.
+				panels[panel.name] or {}
 			local items = {}
 			for i, control in ipairs(controls) do
 				local min, max = control.min or 0, control.max or 127
-				local value = control.default or min
+				local value = values[control.name] or control.default or min
 				local widget
-				if control.kind == "switch" then
-					widget = '<input type="checkbox" class="checkbox" control="' .. i .. '"' ..
+				if control.kind == "label" then
+					widget = nil
+				elseif control.kind == "switch" then
+					widget = '<input type="checkbox" class="checkbox device-widget" control="' .. i .. '"' ..
 						(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
 				else
-					widget = "<" .. (control.kind or "knob") .. ' control="' .. i .. '" min="' .. min .. '" max="' ..
-						max .. '" step="1" value="' .. value .. '" default="' .. value ..
+					widget = "<" .. (control.kind == "dataEntry" and "valuefield" or control.kind or "knob") ..
+						' class="device-widget" control="' .. i .. '" min="' .. min .. '" max="' .. max ..
+						'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
 						'" onchange="DevicePanel.change(document, event)"/>'
 				end
-				items[i] = '<div class="device-control"><span data-i18n-user="">' .. escape(control.name) ..
-					"</span>" .. widget .. '<span class="device-value" control="' .. i .. '">' .. value ..
-					"</span></div>"
+				items[i] = '<div class="device-control' .. (widget == nil and " device-label" or "") .. '"><span class="device-control-name" data-i18n-user="">' ..
+					escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
+					'<span class="device-value" control="' .. i .. '">' .. value .. "</span>") .. "</div>"
 			end
+			filling = true
 			document:GetElementById("device-controls").inner_rml = table.concat(items)
+			filling = false
 		end
 
 		function DevicePanel.load(document)
@@ -135,6 +163,9 @@
 
 		local function send(document, index, value)
 			local control = controls[index]
+			if filling or control == nil then
+				return
+			end
 			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
 			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
 				panel = shown, control = control.name, value = value})
@@ -148,6 +179,10 @@
 		end
 
 		function DevicePanel.change(document, event)
+			-- The text field in a value field being typed into sends changes too, before the value field's own.
+			if event.target_element ~= event.current_element then
+				return
+			end
 			send(document, tonumber(event.current_element:GetAttribute("control")),
 				math.floor(tonumber(event.parameters.value) + 0.5))
 		end
@@ -211,6 +246,33 @@
 		function DevicePanel.open(document)
 			DevicePanel.document = document
 			gnubase.on("settings.changed", DevicePanel.follow)
+			gnubase.on("midiDevice.controlChanged", DevicePanel.moved)
+		end
+
+		-- A control moved here or in a Device Panel section, or by another client: the engine's value now, as this
+		-- window may have sent newer ones since.
+		function DevicePanel.moved(event)
+			local document, moved = DevicePanel.document, event.data
+			if document == nil or moved.device ~= document:GetAttribute("device") or moved.panel ~= shown then
+				return
+			end
+			local value = (gnubase.midiDevice.panelValues{device = moved.device}.panels[shown] or {})[moved.control]
+			for i, control in ipairs(controls) do
+				local text = document:QuerySelector('.device-value[control="' .. i .. '"]')
+				if control.name == moved.control and text ~= nil and text.inner_rml ~= tostring(value) then
+					local widget = document:QuerySelector('.device-widget[control="' .. i .. '"]')
+					text.inner_rml = tostring(value)
+					filling = true
+					if control.kind ~= "switch" then
+						widget:SetAttribute("value", tostring(value))
+					elseif value == (control.max or 127) then
+						widget:SetAttribute("checked", "")
+					else
+						widget:RemoveAttribute("checked")
+					end
+					filling = false
+				end
+			end
 		end
 
 		function DevicePanel.follow(event)
@@ -222,25 +284,27 @@
 		function DevicePanel.close()
 			DevicePanel.document = nil
 			gnubase.off("settings.changed", DevicePanel.follow)
+			gnubase.off("midiDevice.controlChanged", DevicePanel.moved)
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.midiDevicePanel" onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
+<body class="panel-window" data-i18n-help="help.dialog.midiDevicePanel" onload="DevicePanel.open(document)" onshow="DevicePanel.load(document)" onunload="DevicePanel.close()"
 	data-i18n-document-title="devicePanel.title">
-	<dialog id="midi-device-panel">
-		<div class="dialog-titlebar" id="device-panel-title" data-i18n="devicePanel.device">Device</div>
-		<div class="row" id="device-panel-choice"/>
-		<div class="row" id="device-controls"/>
+	<div id="midi-device-panel">
+		<div class="row">
+			<span id="device-panel-title" data-i18n="devicePanel.device">Device</span>
+			<span id="device-panel-choice"/>
+		</div>
+		<div class="device-controls" id="device-controls"/>
 		<div class="row">
 			<button id="new-panel" onclick="DevicePanel.new(document)" data-i18n="devicePanel.newPanel">New Panel</button>
 			<button id="edit-panel" onclick="DevicePanel.edit(document)" data-i18n="devicePanel.editPanel">Edit Panel</button>
 			<button id="remove-panel" onclick="DevicePanel.remove(document)"
 				data-i18n="devicePanel.removePanel">Remove Panel</button>
 		</div>
-		<div class="row buttons">
+		<div class="row">
 			<div id="device-panel-message"/>
-			<button id="device-panel-close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
-	</dialog>
+	</div>
 </body>
 </rml>

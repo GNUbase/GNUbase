@@ -270,6 +270,11 @@ namespace gnubase::ui
 		void onMenuBarToggled(std::function<void(Window&)> handler) { m_menuBarToggled = std::move(handler); }
 		void setMenuBarShown(WindowId id, bool shown) { m_windows.setMenuBarShown(id, shown); }
 
+		// The menus in the OS's menu bar (WindowSystem::setSystemMenuBar), null while they are only in the windows.
+		// They are kept here also where the OS has no menu bar, for automation (ui_menu_bar) and tests.
+		void setSystemMenuBar(SystemMenuBar menuBar);
+		const SystemMenuBar* systemMenuBar() const { return m_systemMenuBar ? &*m_systemMenuBar : nullptr; }
+
 		// What the keyboard layout has at a physical key's place (WindowSystem::keyLabel), and a handler that runs
 		// when the layout changed, and with it what keyLabel gives.
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const { return m_windows.keyLabel(position); }
@@ -349,6 +354,7 @@ namespace gnubase::ui
 		std::function<void(Window&)> m_signalQuit;
 		std::function<void(Window&)> m_menuBarToggled;
 		std::function<void()> m_keymapChanged;
+		std::optional<SystemMenuBar> m_systemMenuBar;
 		std::function<bool(Window&)> m_dragOut;
 		// A drag that the window system carries between the windows.
 		struct Drag

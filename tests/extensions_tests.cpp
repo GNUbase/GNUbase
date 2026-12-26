@@ -229,7 +229,7 @@ TEST_CASE("a clip gets an extension, plays through it and loses it again", "[int
 	const Json settings = processes.at(1).at("settings");
 	CHECK(settings.at("plugin") == plugin);
 	CHECK(settings.at("name") == "GNUbase Test ARA");
-	CHECK(settings.at("state") != ""); // the plugin's edits as it starts
+	CHECK(!settings.at("state").get_ref<const std::string&>().empty()); // the plugin's edits as it starts
 	CHECK(same(song.played(song.clip), times(song.audio, -1.0F)));
 
 	// Only the extension's own commands change the clip's processes now.
@@ -246,6 +246,22 @@ TEST_CASE("a clip gets an extension, plays through it and loses it again", "[int
 	CHECK_THAT(song.fails("extension.remove", {{"clip", song.clip}}), ContainsSubstring("has no extension"));
 	song.call("history.undo");
 	CHECK(song.item("clips", song.clip).at("processes") == processes);
+}
+
+TEST_CASE("an extension edits the whole clip after a length-changing process", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("clip.addProcess", {{"clip", song.clip}, {"type", "resample"}, {"settings", {{"difference", 100}}}});
+	const test::Audio resampled = song.played(song.clip);
+	REQUIRE(resampled.samples.size() == 2 * song.audio.samples.size());
+
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	CHECK(same(song.played(song.clip), resampled));
+	song.edit(song.clip);
+	CHECK(same(song.played(song.clip), times(resampled, 0.5F)));
+	song.run("extension.remove", {{"clip", song.clip}});
+	CHECK(same(song.played(song.clip), resampled));
 }
 
 TEST_CASE("only a known plugin with ARA is an extension, and a shared clip asks which events get it", "[integration]")

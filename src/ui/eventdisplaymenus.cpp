@@ -154,6 +154,7 @@ namespace gnubase::ui
 		controls.gridTypeButton = document.GetElementById("grid-type");
 		controls.gridTypeMenu = document.GetElementById("grid-type-menu");
 		controls.zeroCrossingButton = document.GetElementById("snap-zero-crossing");
+		controls.constrainLatencyButton = document.GetElementById("constrain-latency");
 		controls.nudgeMenu = document.GetElementById("nudge-settings-menu");
 		controls.nudgeButtonsToggle = document.GetElementById("nudge-show-buttons");
 		controls.nudgeButtonsRow = document.GetElementById("nudge-commands");
@@ -195,6 +196,7 @@ namespace gnubase::ui
 		showPresets();
 		showAutoScroll();
 		showAutomationMode();
+		showConstrainLatency();
 		if (m_project.is_object())
 			showRootKey(m_project);
 	}
@@ -437,7 +439,7 @@ namespace gnubase::ui
 			else if (id == "stationary-cursor")
 				setAutoScrollMode(AutoScrollMode::Stationary);
 			else if (id == "suspend-auto-scroll")
-				setSuspendAutoScrollWhenEditing(!m_suspendWhenEditing);
+				setSuspendAutoScrollWhenEditing(!m_autoScroll.suspendWhenEditing());
 		}
 	}
 
@@ -487,12 +489,6 @@ namespace gnubase::ui
 	{
 		Rml::Element* dialog = event.GetCurrentElement();
 		Rml::Element* target = event.GetTargetElement();
-		if (dialog->GetElementById("tempo-detection-dialog") != nullptr)
-		{
-			if (const Rml::Element* button = closest(target, "button"); button != nullptr && !button->GetId().empty())
-				detectTempo(button->GetId());
-			return;
-		}
 		if (dialog->GetElementById("bounce-selection-dialog") != nullptr)
 		{
 			const std::string result = resultOf(target);
@@ -585,54 +581,6 @@ namespace gnubase::ui
 					requestPresets();
 				});
 		}
-	}
-
-	// The Tempo Detection dialog's buttons (reference manual pp. 1460-1461): Analyze detects the tempo afresh, the
-	// factors, Offbeat Correction and Smooth Tempo detect it again with them, Reset removes what it made. Offbeat
-	// Correction and Smooth Tempo switch on and off, and are .checked while on (#812).
-	void EventDisplay::detectTempo(const std::string& button)
-	{
-		TempoDetection& detection = m_detection;
-		const auto showSwitches = [this, &detection]
-		{
-			if (Rml::Element* dialog = m_dialog.get())
-			{
-				if (Rml::Element* offbeat = dialog->GetElementById("tempo-detection-offbeat"))
-					offbeat->SetClass("checked", detection.offbeat);
-				if (Rml::Element* smooth = dialog->GetElementById("tempo-detection-smooth"))
-					smooth->SetClass("checked", detection.smooth);
-			}
-		};
-		Json parameters = {{"event", detection.event}};
-		if (button == "tempo-detection-reset")
-		{
-			detection = TempoDetection{detection.event};
-			showSwitches();
-			parameters["reset"] = true;
-			edit("tempo.detect", std::move(parameters));
-			return;
-		}
-		if (button == "tempo-detection-analyze")
-			detection = TempoDetection{detection.event};
-		else if (button == "tempo-detection-double")
-			detection.factor *= 2.0;
-		else if (button == "tempo-detection-halve")
-			detection.factor /= 2.0;
-		else if (button == "tempo-detection-four-thirds")
-			detection.factor *= 4.0 / 3.0;
-		else if (button == "tempo-detection-three-quarters")
-			detection.factor *= 3.0 / 4.0;
-		else if (button == "tempo-detection-offbeat")
-			detection.offbeat = !detection.offbeat;
-		else if (button == "tempo-detection-smooth")
-			detection.smooth = !detection.smooth;
-		else
-			return;
-		showSwitches();
-		parameters["factor"] = detection.factor;
-		parameters["offbeat"] = detection.offbeat;
-		parameters["smooth"] = detection.smooth;
-		edit("tempo.detect", std::move(parameters));
 	}
 
 	void EventDisplay::showFormat()
@@ -825,6 +773,14 @@ namespace gnubase::ui
 					"checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
 	}
 
+	// Constrain Delay Compensation (#119, reference manual pp. 57, 994) shows the user setting audio.constrainLatency.
+	void EventDisplay::showConstrainLatency()
+	{
+		for (const ToolbarControls* controls : toolbars())
+			if (controls->constrainLatencyButton != nullptr)
+				check(*controls->constrainLatencyButton, m_constrainLatency);
+	}
+
 	// The buttons show the settings, the snap type menu checks the type, the grid type menu has the format's grid
 	// types with the grid checked.
 	void EventDisplay::showSnap()
@@ -997,14 +953,14 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
-			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
-			{"suspend-auto-scroll", m_suspendWhenEditing}};
+		const std::map<std::string, bool> items = {{"page-scroll", m_autoScroll.mode() == AutoScrollMode::Page},
+			{"stationary-cursor", m_autoScroll.mode() == AutoScrollMode::Stationary},
+			{"suspend-auto-scroll", m_autoScroll.suspendWhenEditing()}};
 		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->autoScrollButton != nullptr)
 			{
-				check(*controls->autoScrollButton, m_autoScroll);
+				check(*controls->autoScrollButton, m_autoScroll.on());
 				controls->autoScrollButton->SetClass("suspended", m_suspended);
 			}
 			if (controls->autoScrollMenu == nullptr)
@@ -1033,5 +989,7 @@ namespace gnubase::ui
 			setCombineSelectionTools(on);
 		else if (target == controls->followsEventsButton)
 			m_binding.send("automation.set", {{"followsEvents", on}});
+		else if (target == controls->constrainLatencyButton)
+			m_binding.send("settings.set", {{"key", "audio.constrainLatency"}, {"value", on}});
 	}
 }

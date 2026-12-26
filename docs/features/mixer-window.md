@@ -53,7 +53,7 @@ and panners' engine side is in [mixer.md](mixer.md).
   bus, but not the effect channels those tracks also send to. Each is a visibility change as `mixer.set` makes one.
 - **The Functions menu's channel commands** (pp. 462-463): `mixer.resetChannels` resets the equalizer, the inserts
   and the sends of the given channels and busses (of all of them, without `channels`), with solo and mute off, the
-  fader at 0 dB and the pan at the center, in one undo step. `mixer.saveChannels` writes the given audio channels'
+  fader at 0 dB, the pan at the center and the surround panner at its defaults, in one undo step. `mixer.saveChannels` writes the given audio channels'
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
   channels in the order given, in one undo step, so that they load into any project; a saved send's destination
@@ -108,13 +108,15 @@ values.
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
-      .mixer-inserts[section=inserts]   Inserts (audio channels, output busses), hidden by default: the shared insert rack
+      .mixer-inserts[section=inserts]   Inserts (audio channels, top-level busses), hidden by default (insert rack)
                                         (.insert rows, plugin-slots.md) below .mixer-inserts-header,
                                         contextmenu #mixer-chain-menu (FX chain presets)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
                                         by default (control-room.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
+      .mixer-device-panel[section=devicePanel]   Device Panel (not in the channel settings), hidden by default: a panel
+                                        of the MIDI device the channel names (midi-devices.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
         QC Assignments), .mixer-quick-control
@@ -126,17 +128,20 @@ values.
         and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
-- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of
-  audio channels and top-level output busses, hidden by default until Set up Window Layout shows it. Its menus are
+- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
+  channels and top-level busses, hidden by default until Set up Window Layout shows it. Its menus are
   `#mixer-effect-menu`, `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header
   (`.mixer-inserts-header`, p. 478), `#mixer-chain-menu` with the FX chain presets.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
-  have a fader but no mute or solo (p. 440). The fader goes from -60 dB to the project's maximum volume, linear in dB
-  until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
-  (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
-  [busses.md](busses.md)).
+  have a fader but no mute or solo (p. 440). The fader goes from silence to the project's maximum volume on the
+  volume scale ([widgets.md](widgets.md), #2916), with 0 dB at three quarters of its travel. Its marks
+  (`.mixer-fader-scale`: the maximum volume, 0, -6, -12, -24 and -48 dB) stand to its left at the heights of its cap,
+  except on the narrowest strips, which have no room for them; the marks to its right are the meter's, on the meter's
+  own scale. Its value and dB text show the channel's volume, and a bus's its bus volume (`bus.set` `volume`, which the
+  engine applies to the bus in the graph and saves with the project, [busses.md](busses.md)). A double click on the dB
+  text types the volume, -inf for silence, as one undo step (#2919).
 - **Read, Write and Trim Automation** (pp. 870–871, 888, #122): the strip of a channel of a track has R, W and T
   (`.mixer-automation button[control=read]`, `[control=write]` and `[control=trim]`, icons `track-read-automation.svg`,
   `track-write-automation.svg` and `track-trim-automation.svg`). R shows `.checked` while every automation lane of the
@@ -253,7 +258,7 @@ values.
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a window), Direct
-  Routing, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
+  Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
   ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting `mixer.showTrimAutomation` (off by
   default), which shows the strips' Trim Automation button ([automation.md](automation.md)). In a window it also shows
   and hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the
@@ -312,8 +317,8 @@ values.
   slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
   (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
   button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
-  source of its `channel.latency` — its name (marked `(*)` in its low-latency mode, `(**)` turned off by latency
-  constraining), its type (insert effect, channel strip module or panner), its latency in ms and in samples — and a
+  source of its `channel.latency` — its name, its type (insert effect, channel strip module or panner), its latency in
+  ms (an insert's marked `(*)` if its plugin has a low-latency mode, `(**)` if not) and in samples — and a
   Total Channel Latency row.
 
 ## Windows and the lower zone
@@ -476,7 +481,11 @@ workspaces ([workspaces.md](workspaces.md)).
   where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
-
+- `tests/mixercontrols_ui_tests.cpp`: the volume scale (#2916): the fader's cap at a few levels, drags to the bottom,
+  which render silence, its marks at the cap's heights, the wheel around it, Ctrl-click and Shift, and the same for a
+  send level knob; linked channels' offsets through silence; a knob's tooltip with its value at rest, dragged, turned
+  and changed with the keyboard, and values typed into knobs and under the fader (#2919); the equalizer's curve display
+  and the gain reduction bars ([channel-strip.md](channel-strip.md)).
 - `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
   upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
   the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from

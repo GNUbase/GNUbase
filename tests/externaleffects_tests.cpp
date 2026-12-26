@@ -466,7 +466,7 @@ TEST_CASE("a render from inside a channel leaves out only the external effects a
 	// Before the fader: only the track's source comes before it. The group plays the track with it, whether or not
 	// the track is exported too.
 	works({channel}, "source");
-	for (const char* point : {"inserts", "strip", "panner", "output"})
+	for (const char* point : {"inserts", "strip", "fader", "panner", "output"})
 		refused({channel}, point);
 	refused({group}, "source");
 	refused({channel, group}, "source");
@@ -474,7 +474,7 @@ TEST_CASE("a render from inside a channel leaves out only the external effects a
 
 	// After the fader it comes after every point but the output.
 	run(rig.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 0}});
-	for (const char* point : {"source", "inserts", "strip", "panner"})
+	for (const char* point : {"source", "inserts", "strip", "fader", "panner"})
 	{
 		works({channel}, point);
 		refused({channel, group}, point);

@@ -12,9 +12,8 @@
 #include <vector>
 
 // MIDI ports and their backends. A backend is a kind of MIDI driver (dummy, Windows MIDI, CoreMIDI, ALSA); it lists
-// its ports and opens them. Messages are MIDI 1.0 channel messages (audio::MidiMessage), with the note-on attribute
-// where the input is MIDI 2.0, stamped with host time; backends that speak MIDI 2.0 (Universal MIDI Packets)
-// translate.
+// its ports and opens them. Messages are MIDI 1.0 channel messages (audio::MidiMessage), with the MIDI 2.0 packet they
+// translate where the port is MIDI 2.0, stamped with host time.
 namespace gnubase::midi
 {
 	struct PortInfo
@@ -71,6 +70,10 @@ namespace gnubase::midi
 		Backend& operator=(const Backend&) = delete;
 
 		virtual std::string name() const = 0; // e.g. "dummy", "winmm"
+
+		// The name of another backend, after this one in makeBackends, that has the same devices: one of the two is
+		// used, this one where the user chose it and its ports can be listed. Empty for a backend that stands alone.
+		virtual std::string replaces() const { return {}; }
 
 		// The ports there are now. Throws std::runtime_error if the driver can't list them.
 		virtual std::vector<PortInfo> ports() = 0;

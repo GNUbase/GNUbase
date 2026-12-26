@@ -1,6 +1,6 @@
 # Plugin slots
 
-Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands
+Each channel with audio and each top-level bus has up to 16 plugin slots (#282, #2911, #3045). The `plugin.*` commands
 change them in the document; the audio engine makes and runs their plugins from the render snapshot.
 
 ## Plugins in the engine
@@ -46,28 +46,39 @@ slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot ro
 leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
 `preFaderSlots` with the inserts.
 
-## Output busses: master effects (#2911)
+## Busses: master effects and input effects (#2911, #3045)
 
-A top-level output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545); input busses
-and child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The
-commands take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a
-bus), `plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only
-the plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
+A top-level input or output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545);
+child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The commands
+take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a bus),
+`plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only the
+plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
 `bus.changed` where a channel's announces `channel.changed`.
 
 The order is a channel's: the pre section, the slots before the fader, the equalizer and dynamics, the fader, the slots
 after it. In the graph a bus with slots gets a `busSource` node, which everything that plays into the bus reaches, the
 metronome's click too, then its slot nodes, with a `busFader` node before the first post-fader one. The bus's own node
 comes last and is what the device, recordings of the bus and exports take; without post-fader slots it runs the fader
-itself. The plugins' latency counts in the bus's path, so every output that plays on the device is as late. The bus's
-meter shows its output, after the post-fader slots, with `meter.position` `postPanner`.
+itself. For an input bus with slots the device's input is written into its `busSource` node before the pre section and
+slots, so what tracks record from it goes through them and their latency is compensated in the recording like the bus's
+own sections ([recording.md](recording.md)). The plugins' latency counts in the bus's path: on an output bus it delays
+every output that plays on the device as much; on an input bus it delays the live input the bus brings, which the
+recording compensates for, not the clips of the tracks it feeds, which play in time. The bus's meter shows its output,
+after the post-fader slots, with `meter.position` `postPanner`.
 
 The slots go with their bus (`bus.remove`, `bus.applyPreset`; presets keep no inserts) and come back with undo. Reset
 Mixer Channels empties them, and mixer snapshots keep and recall them. A complete signal path rendered in place has them
-only with + Master FX. In `project.xml` they are devices of the bus's master channel.
+only with + Master FX. In `project.xml` output busses' slots are devices of the master channel; input busses and their
+slots stay in GNUbase's entry.
 
 A plugin on a bus can take side-chain sources (`plugin.set` `sideChain`), but nothing is routed to its side-chain input
-as an output or send, its output can't be split, and its parameters have no automation lanes (#3045).
+as an output or send, and its output can't be split. A track that records a child bus of the plugin's bus can't be a
+side-chain source, since the parent, the child and the track would close a loop; `plugin.set` and `channel.set` refuse
+it in either order. Its parameters have automation lanes owned by the bus (#3045): `automationLane.add` and
+`automationLane.targets` take them as `plugin` targets, `parameter.set` and the plugin's own editor write them while the
+lane or the bus writes, and they play behind the latency of the slots before ([automation.md](automation.md),
+[channel-strip.md](channel-strip.md)). The lanes go when the plugin is removed or moves to another channel or bus, and
+undo brings them back.
 
 ## Moving and copying (#2914)
 
@@ -389,15 +400,23 @@ editor's size (`guiSize`) in its host process; the slot's tracked editor size fo
 requires the same plugin instance as its internal completion command checks, and fails when the slot has no plugin, its
 plugin failed, its editor isn't open, the plugin has no editor, the editor cannot be resized or the plugin refuses the
 size. The job's result and a `plugin.editorResized` event carry the slot and the resulting `width` and `height`.
+`plugin.setEditorShown` shows or hides an open editor as a background job, in the same order as its other editor jobs:
+`shown` asks the plugin's `Gui` extension to show or hide its window (`guiShow` or `guiHide`), asking for the state the
+editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
+it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
+plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows
+shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
+([plugin-editor-windows.md](plugin-editor-windows.md)).
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
 announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying
 it itself. Requests for a slot without an open editor are ignored. A plugin that only has the other kind of editor than
 `floating` asks for opens that one. The windows are described in [plugin-editor-windows.md](plugin-editor-windows.md).
-`plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
-instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
-insert slot's, follows its plugin's visibility and closes once when another instrument loads.
+`plugin.openEditor`, `plugin.resizeEditor`, `plugin.setEditorShown` and `plugin.closeEditor` address both a channel's
+insert slots and its hosted instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor
+opens, resizes, shows, hides and closes like an insert slot's, follows its plugin's visibility and closes once when
+another instrument loads.
 `plugin.saveEditorScreenshot` saves a picture of the open editor as a PNG file
 ([plugin-editor-windows.md](plugin-editor-windows.md#pictures-75)).
 
@@ -418,8 +437,13 @@ and FX chain presets and copied plugin settings (see above).
   it in its job, the commands on the command thread, also `track.renderInPlace` for the slots that it copies onto its
   new track, so that a save while it renders doesn't change them. They wait for 10 seconds at most
   (`Deadlines::states`), which includes what the plugin job thread does first, such as loading another plugin. The
-  renders of one export or export queue all get what the plugins held when it started, whatever is saved while they
-  run.
+  renders of one export or export queue all get what the plugins held when it started, and the files of one render in
+  place or freeze what they held at the command, whatever is saved while they run (#3055): `PendingStates` keeps the
+  states that its own job saved, and for a plugin that didn't save then what it had saved last. A state with the same
+  bytes as the plugin's last one stays the same buffer, so many renders don't each hold a copy. Limit: each file of a
+  render in place asks for the states itself, one right after the other, so a patch changed in a plugin's editor in that
+  moment can fall between two of them. The renders of one export share one request, but each entry of an export queue
+  makes its own, one right after the other too.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the
@@ -503,8 +527,8 @@ after its prefix: `#inspector-effect-menu`, `#inspector-insert-menu`, `#inspecto
 chain menu, with the FX chain presets, is the context menu of the section's header: the inspector section's, or
 `.mixer-inserts-header` on top of the rack in a mixer strip and in the channel settings window. The mixer hides the
 Inserts section unless Set up Window Layout shows it (reference manual p. 477); the channel settings window shows it by
-default. The mixer's strips of top-level output busses have the rack too (#2913), without the split row and the quick
-control menu items, which need a track. Input busses, child busses, MIDI channels and VCA faders have no rack.
+default. The mixer's strips of top-level input and output busses have the rack too (#2913, #3045), without the split row
+and the quick control menu items, which need a track. Child busses, MIDI channels and VCA faders have no rack.
 
 A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
 built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
@@ -564,9 +588,13 @@ no line, and the drop does nothing.
   sections; their latency with tracks, the metronome and another output, sample for sample and with 1 and 8 threads; an
   export against playback; the commands, events, undo and refusals on a bus; removing and replacing a bus; FX chain
   presets and mixer snapshots; saving, also from `project.xml` alone; render in place with and without Master FX; a
-  side-chain source; `plugin.copy`; a split that a move turns off; and that a new order is what plays.
-- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on an output bus's strip, and dragging inserts:
-  the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
+  side-chain source; `plugin.copy`; a split that a move turns off; that a new order is what plays; an input bus's
+  inserts, their parameters' automation lanes and W writing, and that an insert's parameter changes with the bus's Write
+  Automation, not a track's; and a recording through an input bus's inserts with their latency compensated by
+  `adjustRecordLatency`. It also checks that a side-chain can't close a loop through an input bus's child, in either
+  order.
+- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on a top-level bus's strip, and dragging
+  inserts: the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
   alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
   GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every
@@ -583,7 +611,11 @@ no line, and the drop does nothing.
   saved channels and a dry render's new track have what the plugin changed itself, and a recall keeps the slot and its
   automation; removed and undone plugins, those of frozen tracks and those of channels that change their format come
   back as they were, also in a project saved while the track is frozen. An edit or a preset load that a running render
-  refuses leaves the slot, the running plugin and what it changed itself as they were.
+  refuses leaves the slot, the running plugin and what it changed itself as they were. Every file of an export, an
+  export queue and a render in place (of two tracks, of separate events and with the complete signal path, #3055) has
+  the states from its start, though the plugin changes and the project is saved meanwhile.
+- `tests/pluginslots_tests.cpp`: the states saved for one caller stay as they are when the plugin saves others later,
+  also for a plugin that didn't save, and equal states are one buffer (#3055).
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -762,13 +794,17 @@ no line, and the drop does nothing.
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
 - `tests/pluginhost_tests.cpp` (`plugin.openEditor, plugin.resizeEditor and plugin.closeEditor drive an editor in every
-  hosting mode`): opens, resizes, opens again and closes the test format's fake editor through the three commands in
-  every hosting mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized` and
-  `plugin.editorClosed` events, that opening again answers the resized size, and that resizing a closed editor fails;
+  hosting mode`): opens, resizes, shows, hides, opens again and closes the test format's fake editor through the
+  commands in every hosting mode, checks the job results and the `plugin.editorOpened`, `plugin.editorResized`,
+  `plugin.editorShown`, `plugin.editorHidden` and `plugin.editorClosed` events, that opening again answers the resized
+  size, that showing or hiding it again is a no-op without an event, and that resizing or showing a closed editor fails;
   it also checks that a host crash while the editor is open closes the editor and leaves GNUbase running.
 - `tests/pluginslots_tests.cpp` (`resizing a slot's editor updates its tracked size and requires an open editor`): the
   engine's slot instances track a resize, opening the editor again answers the resized size, and resizing after close
   or after the plugin failed fails with the matching error before any `Gui` call reaches the editor.
+- `tests/pluginslots_tests.cpp` (`showing and hiding a slot's editor updates its tracked shown state`): showing and
+  hiding call `guiShow` and `guiHide` once each, asking for the current state calls the plugin not at all, and a closed
+  editor or a failed plugin fails with the matching error before any `Gui` call.
 - `tests/pluginhost_tests.cpp` (`plugin editors follow their slot's plugin in every hosting mode`): checks that
   opening an open editor answers the current state without an event and closing a closed one is a no-op without an
   event, that open then close and close then open sent without waiting take effect in that order, and that removing
@@ -787,8 +823,9 @@ no line, and the drop does nothing.
 
 - Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
   automation lane moved its parameters since.
-- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, input and key forwarding are
-  still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
+- Editor windows on Linux, editor headers, the host process's key forwarding, `IPlugView::onKeyDown` and
+  `IComponentHandler2::requestOpenEditor` are still #69's ([plugin-editor-windows.md](plugin-editor-windows.md),
+  [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,

@@ -120,6 +120,13 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
+		// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far
+		// (pluginhost/editorframes.h, #69).
+		bool hasFrame(plugin::WindowApi api) noexcept
+		{
+			return api == plugin::WindowApi::Win32 || api == plugin::WindowApi::Cocoa;
+		}
+
 		const char* clapWindowApi(plugin::WindowApi api) noexcept
 		{
 			switch (api)
@@ -679,7 +686,9 @@ namespace gnubase::pluginhost::clap
 			stopProcessing();
 		deactivate();
 		guiDestroy();
+#ifdef GNUBASE_PLUGINHOST_ARA
 		m_araDocument = nullptr;
+#endif
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -746,14 +755,18 @@ namespace gnubase::pluginhost::clap
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
 			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
+#ifdef GNUBASE_PLUGINHOST_ARA
 		m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION));
 		if (m_ara == nullptr)
 			m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT));
+#endif
+		m_lowLatency = static_cast<const clap_plugin_gnubase_low_latency_t*>(find(CLAP_EXT_GNUBASE_LOW_LATENCY));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
 #endif
 		readParamCookies();
+		m_descriptor.doublePrecision = supportsDoublePrecision();
 		m_initialized = true;
 		return true;
 	}
@@ -834,6 +847,12 @@ namespace gnubase::pluginhost::clap
 
 	void* ClapPlugin::extension(std::string_view id)
 	{
+		bool hasState = m_state != nullptr || m_stateContext != nullptr;
+#ifdef GNUBASE_PLUGINHOST_ARA
+		hasState = hasState || m_ara != nullptr;
+		if (id == plugin::RandomAccess::extensionId())
+			return m_ara != nullptr ? static_cast<plugin::RandomAccess*>(this) : nullptr;
+#endif
 		const bool missing = (id == plugin::AudioPorts::extensionId() && m_audioPorts == nullptr) ||
 			(id == plugin::ConfigurableAudioPorts::extensionId() &&
 				(m_configurablePorts == nullptr || m_configurablePorts->apply_configuration == nullptr)) ||
@@ -841,8 +860,7 @@ namespace gnubase::pluginhost::clap
 				(m_portActivation == nullptr || m_portActivation->set_active == nullptr)) ||
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
-			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr &&
-				m_ara == nullptr) ||
+			(id == plugin::State::extensionId() && !hasState) ||
 			(id == plugin::Presets::extensionId() && m_module->presetDiscoveryFactory() == nullptr &&
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
@@ -858,16 +876,17 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
-			(id == plugin::RandomAccess::extensionId() && m_ara == nullptr) ||
 			(id == plugin::TrackInfoListener::extensionId() &&
-				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
+				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr)) ||
+			(id == plugin::LowLatency::extensionId() &&
+				(m_lowLatency == nullptr || m_lowLatency->set == nullptr || m_lowLatency->get == nullptr));
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
 			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener,
-			plugin::RandomAccess>(this, id);
+			plugin::LowLatency>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -902,11 +921,13 @@ namespace gnubase::pluginhost::clap
 			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
+#ifdef GNUBASE_PLUGINHOST_ARA
 		if (m_araDocument)
 		{
 			m_araDocument->update();
 			m_host.requestCallback(); // again with the next pass of the host's main loop
 		}
+#endif
 	}
 
 	// ---- Processing ----
@@ -1270,6 +1291,22 @@ namespace gnubase::pluginhost::clap
 		return m_audioPorts != nullptr ? m_audioPorts->count(m_plugin, input) : 0;
 	}
 
+	bool ClapPlugin::supportsDoublePrecision() const
+	{
+		if (m_audioPorts == nullptr)
+			return false;
+		uint32_t ports = 0;
+		for (const bool input : {true, false})
+			for (uint32_t index = 0; index < m_audioPorts->count(m_plugin, input); ++index, ++ports)
+			{
+				clap_audio_port_info_t port{};
+				if (!m_audioPorts->get(m_plugin, index, input, &port) ||
+					(port.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) == 0)
+					return false;
+			}
+		return ports != 0;
+	}
+
 	bool ClapPlugin::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const
 	{
 		clap_audio_port_info_t port{};
@@ -1531,6 +1568,7 @@ namespace gnubase::pluginhost::clap
 
 	// ---- State, latency, tail, rendering ----
 
+#ifdef GNUBASE_PLUGINHOST_ARA
 	bool ClapPlugin::openAudioSource(const plugin::AudioSource& source)
 	{
 		if (!m_initialized || m_active || m_ara == nullptr || m_araDocument)
@@ -1545,13 +1583,16 @@ namespace gnubase::pluginhost::clap
 		m_host.requestCallback();
 		return m_araDocument != nullptr;
 	}
+#endif
 
 	// With an audio source, the state is the plugin's edits of it: what else the plugin saves is for its use as an
 	// insert effect.
 	bool ClapPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
 		if (m_araDocument)
 			return m_araDocument->save(data);
+#endif
 		data.clear();
 		const clap_ostream_t stream{&data, writeState};
 		if (m_stateContext != nullptr)
@@ -1561,8 +1602,10 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
 		if (m_araDocument)
 			return m_araDocument->load(data, size);
+#endif
 		StateReader reader{data, size, 0};
 		const clap_istream_t stream{&reader, readState};
 		if (m_stateContext != nullptr)
@@ -1947,6 +1990,16 @@ namespace gnubase::pluginhost::clap
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
 	}
 
+	bool ClapPlugin::setLowLatency(bool enabled)
+	{
+		return m_lowLatency != nullptr && !m_active && m_lowLatency->set(m_plugin, enabled);
+	}
+
+	bool ClapPlugin::lowLatency() const
+	{
+		return m_lowLatency != nullptr && m_lowLatency->get(m_plugin);
+	}
+
 	void ClapPlugin::trackInfoChanged()
 	{
 		if (m_trackInfo != nullptr && m_trackInfo->changed != nullptr)
@@ -2239,13 +2292,11 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Editors ----
 
-	// Embedded editors need a frame window of the host process, which it has on Windows only so far
-	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
 		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
@@ -2255,7 +2306,7 @@ namespace gnubase::pluginhost::clap
 	{
 		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)

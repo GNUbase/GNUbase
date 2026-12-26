@@ -7,11 +7,15 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginbinary.h"
 #include "engine/plugins/pluginscanner.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/store.h"
 #include "platform/files.h"
 #include "platform/log.h"
+#include "platform/systeminfo.h"
+#include "platform/text.h"
+#include "plugin/extensions.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +27,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -65,7 +70,9 @@ namespace gnubase::engine::plugins
 						{"name", {{"type", "string"}}}, {"vendor", {{"type", "string"}}},
 						{"version", {{"type", "string"}}}, {"path", {{"type", "string"}}}, {"kind", kindSchema()},
 						{"features", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-						{"hidden", {{"type", "boolean"}}}, {"blocklisted", {{"type", "boolean"}}},
+						{"category", {{"type", "string"}}}, {"hidden", {{"type", "boolean"}}},
+						{"blocklisted", {{"type", "boolean"}}}, {"doublePrecision", {{"type", "boolean"}}},
+						{"inProject", {{"type", "boolean"}}},
 						{"collections", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"instances", {{"type", "integer"}, {"minimum", 0}}}}},
 				{"required", Json::array({"id", "format", "name", "kind", "hidden", "blocklisted", "collections"})},
@@ -164,6 +171,40 @@ namespace gnubase::engine::plugins
 			return std::find(ids.begin(), ids.end(), id) != ids.end();
 		}
 
+		// The feature that says what a built-in processor does, for Sort By Category; none for the test processors.
+		std::string builtinCategory(const std::string& id)
+		{
+			static const std::map<std::string, std::string> categories = {{"compressor", "compressor"},
+				{"delay", "delay"}, {"dither", "mastering"}, {"drumMachine", "drum-machine"}, {"eq", "equalizer"},
+				{"gainPan", "utility"}, {"gate", "gate"}, {"limiter", "limiter"}, {"reverb", "reverb"},
+				{"sampler", "sampler"}, {"testSynth", "synthesizer"}};
+			const auto found = categories.find(id);
+			return found != categories.end() ? found->second : std::string();
+		}
+
+		// A plugin's category, as Sort By Category names its folder: the first of its features that says more than its
+		// kind and its channels, "pitch-shifter" as "Pitch Shifter"; "Other" for a plugin without one.
+		std::string categoryOf(const plugin::Descriptor& descriptor)
+		{
+			static const std::set<std::string> general = {
+				"instrument", "audio-effect", "note-effect", "mono", "stereo", "surround", "ambisonic"};
+			const auto found = std::find_if(descriptor.features.begin(), descriptor.features.end(),
+				[](const std::string& feature) { return !feature.empty() && general.count(feature) == 0; });
+			if (found == descriptor.features.end())
+				return "Other";
+			std::string category = *found;
+			bool first = true; // the next character starts a word
+			for (char& c : category)
+			{
+				if (c == '-')
+					c = ' ';
+				else if (first)
+					c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+				first = c == ' ';
+			}
+			return category;
+		}
+
 		// Whether a collection's entries hold a plugin, directly or in a folder.
 		bool holdsPlugin(const Json& entries, const std::string& id)
 		{
@@ -179,7 +220,7 @@ namespace gnubase::engine::plugins
 		{
 			return {{"id", descriptor.id}, {"format", descriptor.format}, {"formatId", descriptor.formatId},
 				{"name", descriptor.name}, {"vendor", descriptor.vendor}, {"version", descriptor.version},
-				{"features", descriptor.features}};
+				{"features", descriptor.features}, {"doublePrecision", descriptor.doublePrecision}};
 		}
 
 		std::optional<plugin::Descriptor> descriptorFromJson(const Json& value)
@@ -199,6 +240,12 @@ namespace gnubase::engine::plugins
 				!read("formatId", descriptor.formatId) || !read("name", descriptor.name) ||
 				!read("vendor", descriptor.vendor) || !read("version", descriptor.version))
 				return std::nullopt;
+			if (const auto precise = value.find("doublePrecision"); precise != value.end())
+			{
+				if (!precise->is_boolean())
+					return std::nullopt;
+				descriptor.doublePrecision = precise->get<bool>();
+			}
 			if (const auto features = value.find("features"); features != value.end())
 			{
 				if (!features->is_array())
@@ -275,6 +322,13 @@ namespace gnubase::engine::plugins
 				size->get<uint64_t>() == stamp.size;
 		}
 
+		// Whether an entry of the scan cache is for a file that needs a plugin bridge.
+		bool isBridged(const Json& entry)
+		{
+			const auto bridged = entry.find("bridged");
+			return bridged != entry.end() && bridged->is_boolean() && bridged->get<bool>();
+		}
+
 		// What an entry of the scan cache says its file has, or nothing if the entry is broken.
 		std::optional<plugin::remote::ScanResult> scanResultFromJson(const Json& entry)
 		{
@@ -283,28 +337,46 @@ namespace gnubase::engine::plugins
 			if (entryFormat == entry.end() || !entryFormat->is_string() || entryPlugins == entry.end() ||
 				!entryPlugins->is_array())
 				return std::nullopt;
+			const bool bridged = isBridged(entry);
 			plugin::remote::ScanResult result;
 			result.format = entryFormat->get<std::string>();
-			for (const Json& plugin : *entryPlugins)
+			for (const Json& item : *entryPlugins)
 			{
-				std::optional<plugin::Descriptor> descriptor = descriptorFromJson(plugin);
+				std::optional<plugin::Descriptor> descriptor = descriptorFromJson(item);
 				if (!descriptor)
 					return std::nullopt;
+				if (bridged)
+				{
+					auto& features = descriptor->features;
+					features.erase(
+						std::remove(features.begin(), features.end(), plugin::g_randomAccessFeature), features.end());
+				}
 				result.plugins.push_back(std::move(*descriptor));
 			}
 			return result;
 		}
 
-		// What the cache found in this file with that stamp, or nothing, also if an older version of the scan found it.
-		std::optional<plugin::remote::ScanResult> cachedScan(
+		// Whether an entry of the scan cache is from before the scan asked for 64-bit float processing (#117).
+		bool lacksPrecision(const Json& entry)
+		{
+			const auto plugins = entry.find("plugins");
+			return plugins != entry.end() && plugins->is_array() &&
+				std::any_of(plugins->begin(), plugins->end(),
+					[](const Json& plugin) { return plugin.is_object() && !plugin.contains("doublePrecision"); });
+		}
+
+		// What the cache found in this file and whether the file needs a bridge. Entries from older scans or
+		// without the result of the sample precision check are scanned again.
+		std::optional<std::pair<plugin::remote::ScanResult, bool>> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
 				return std::nullopt;
 			for (const Json& entry : cache)
-				if (isEntryFor(entry, path, stamp) && entry.value("version", Json()) == g_scanVersion)
+				if (isEntryFor(entry, path, stamp) && entry.value("version", Json()) == g_scanVersion &&
+					!lacksPrecision(entry))
 					if (std::optional<plugin::remote::ScanResult> result = scanResultFromJson(entry))
-						return result;
+						return std::pair(std::move(*result), isBridged(entry));
 			return std::nullopt;
 		}
 
@@ -319,8 +391,8 @@ namespace gnubase::engine::plugins
 				});
 		}
 
-		Json withScanCache(
-			Json cache, const std::string& path, const FileStamp& stamp, const plugin::remote::ScanResult& result)
+		Json withScanCache(Json cache, const std::string& path, const FileStamp& stamp,
+			const plugin::remote::ScanResult& result, bool bridged)
 		{
 			if (!cache.is_array())
 				cache = Json::array();
@@ -329,6 +401,8 @@ namespace gnubase::engine::plugins
 				plugins.push_back(descriptorJson(descriptor));
 			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size},
 				{"version", g_scanVersion}, {"format", result.format}, {"plugins", std::move(plugins)}};
+			if (bridged)
+				entry["bridged"] = true;
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())
@@ -382,20 +456,22 @@ namespace gnubase::engine::plugins
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					const bool wanted = std::find(extensions.begin(), extensions.end(), extension) != extensions.end();
-					if (!wanted && extension != ".clap" && extension != ".vst3")
+					// LV2 plugins and Audio Units are always bundles.
+					const bool bundleOnly = extension == ".lv2" || extension == ".component";
+					if (!wanted && extension != ".clap" && extension != ".vst3" && !bundleOnly)
 						continue;
 					std::error_code typeError;
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					if (wanted && (bundle || it->is_regular_file(typeError)))
+					if (wanted && (bundle || (!bundleOnly && it->is_regular_file(typeError))))
 						files.insert(path.u8string());
 				}
 			}
 		}
 
-		// The plugin files of a scan without paths, sorted: .clap and .vst3 files and bundles, and in the FST folders
-		// the files that may be FST plugins.
+		// The plugin files of a scan without paths, sorted: .clap and .vst3 files and bundles, on Linux .lv2 bundles,
+		// and in the FST folders the files that may be FST plugins.
 		std::vector<std::string> collectPluginFiles(const ScanFolders& folders)
 		{
 			const files::Os os = files::currentOs();
@@ -404,8 +480,13 @@ namespace gnubase::engine::plugins
 				fst = ".dll";
 			else if (os == files::Os::MacOs)
 				fst = ".vst";
+			std::vector<std::string> extensions{".clap", ".vst3"};
+			if (os == files::Os::Linux)
+				extensions.emplace_back(".lv2");
+			else if (os == files::Os::MacOs)
+				extensions.emplace_back(".component"); // Audio Units
 			std::set<std::string> files;
-			collectPluginFiles(folders.folders, {".clap", ".vst3"}, files);
+			collectPluginFiles(folders.folders, extensions, files);
 			collectPluginFiles(folders.fst, {fst}, files);
 			return {files.begin(), files.end()};
 		}
@@ -466,11 +547,13 @@ namespace gnubase::engine::plugins
 				if (!common)
 					if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
 						common = *programs / "Common Files";
-				if (common)
-				{
-					folders.push_back(*common / "CLAP");
-					folders.push_back(*common / "VST3");
-				}
+				// 32-bit plugins have theirs in the 32-bit programs' folder.
+				for (const std::optional<std::filesystem::path>& files : {common, variable("COMMONPROGRAMFILES(X86)")})
+					if (files)
+					{
+						folders.push_back(*files / "CLAP");
+						folders.push_back(*files / "VST3");
+					}
 				if (const std::optional<std::filesystem::path> local = variable("LOCALAPPDATA"))
 				{
 					folders.push_back(*local / "Programs" / "Common" / "CLAP");
@@ -481,10 +564,13 @@ namespace gnubase::engine::plugins
 			{
 				folders.emplace_back("/Library/Audio/Plug-Ins/CLAP");
 				folders.emplace_back("/Library/Audio/Plug-Ins/VST3");
+				folders.emplace_back("/Library/Audio/Plug-Ins/Components");
+				folders.emplace_back("/System/Library/Components"); // the system's own Audio Units
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
 					folders.push_back(*home / "Library/Audio/Plug-Ins/CLAP");
 					folders.push_back(*home / "Library/Audio/Plug-Ins/VST3");
+					folders.push_back(*home / "Library/Audio/Plug-Ins/Components");
 				}
 			}
 			else
@@ -492,17 +578,34 @@ namespace gnubase::engine::plugins
 				folders.emplace_back("/usr/lib/clap");
 				folders.emplace_back("/usr/local/lib/clap");
 				folders.emplace_back("/usr/lib/vst3");
+				folders.emplace_back("/usr/lib32/clap");
+				folders.emplace_back("/usr/lib32/vst3");
+				for (const char* const libraries : {"/usr/lib", "/usr/lib64", "/usr/lib32", "/usr/local/lib"})
+					folders.push_back(std::filesystem::path(libraries) / "lv2");
 				folders.emplace_back("/usr/local/lib/vst3");
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
 					folders.push_back(*home / ".clap");
 					folders.push_back(*home / ".vst3");
+					folders.push_back(*home / ".lv2");
 				}
 			}
 			addListed(variable("CLAP_PATH"), os, folders);
+			if (os == files::Os::Linux)
+				addListed(variable("LV2_PATH"), os, folders);
 		}
 		addConfigured(configured, folders);
-		return folders;
+		// Two paths may be one folder: Arch Linux's /usr/lib64 is a link to /usr/lib.
+		std::vector<std::filesystem::path> different;
+		for (std::filesystem::path& folder : folders)
+			if (std::none_of(different.begin(), different.end(),
+					[&folder](const std::filesystem::path& other)
+					{
+						std::error_code error;
+						return std::filesystem::equivalent(folder, other, error);
+					}))
+				different.push_back(std::move(folder));
+		return different;
 	}
 
 	std::vector<std::filesystem::path> fstPluginFolders(
@@ -553,6 +656,7 @@ namespace gnubase::engine::plugins
 			bool hasStamp = false; // stamp holds the file's modification time and size
 			FileStamp stamp;
 			bool cached = false;
+			bool bridged = false; // it needs a plugin bridge
 		};
 
 		// A file that a scan is done with, or that the scan itself is done (no file), waiting for the command thread.
@@ -588,9 +692,9 @@ namespace gnubase::engine::plugins
 				}
 				if (useCache && stamp)
 				{
-					if (const auto hit = cachedScan(cache, path, *stamp))
+					if (auto hit = cachedScan(cache, path, *stamp))
 					{
-						file.result = *hit;
+						std::tie(file.result, file.bridged) = std::move(*hit);
 						file.found = true;
 						file.cached = true;
 					}
@@ -604,6 +708,7 @@ namespace gnubase::engine::plugins
 					{
 						file.result = *scanned.found;
 						file.found = true;
+						file.bridged = scanned.bridged;
 					}
 					else
 					{
@@ -645,6 +750,8 @@ namespace gnubase::engine::plugins
 			descriptor.name = info.name;
 			descriptor.vendor = "GNUbase";
 			descriptor.features = {info.instrument ? "instrument" : "audio-effect"};
+			if (std::string category = builtinCategory(info.id); !category.empty())
+				descriptor.features.push_back(std::move(category));
 			m_known.emplace(descriptor.id, Known{descriptor, {}, {}, false});
 		}
 		m_scanThread = std::thread([this] { scanJobs(); });
@@ -688,10 +795,20 @@ namespace gnubase::engine::plugins
 
 	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor)
 	{
+		return noteLoaded(ref, descriptor, !bridgeFor(std::filesystem::u8path(ref.path)).empty());
+	}
+
+	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor, bool bridged)
+	{
+		const Known loaded{descriptor, ref.path, {}, false, bridged};
 		const std::scoped_lock lock(m_mutex);
-		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}, false});
-		if (!inserted && it->second.path.empty() && !ref.path.empty())
-			it->second.path = ref.path; // the scan's entry had no file yet
+		const auto [it, inserted] = m_known.try_emplace(ref.id, loaded);
+		Known& known = it->second;
+		// The scan's entry had no file yet; or it is of the plugin's file for another architecture, which needs a
+		// bridge, and this one doesn't. The two may be different versions.
+		if (!inserted && !ref.path.empty() && known.path != ref.path &&
+			(known.path.empty() || (known.bridged && !bridged)))
+			known = loaded;
 		return inserted;
 	}
 
@@ -813,8 +930,17 @@ namespace gnubase::engine::plugins
 		return {{"id", id}, {"format", known.descriptor.format}, {"formatId", known.descriptor.formatId},
 			{"name", known.descriptor.name}, {"vendor", known.descriptor.vendor}, {"version", known.descriptor.version},
 			{"path", known.path}, {"kind", kind}, {"features", known.descriptor.features},
-			{"hidden", contains(hidden, id)}, {"blocklisted", contains(Json(blocklisted(blocklist)), id)},
-			{"collections", std::move(names)}};
+			{"category", categoryOf(known.descriptor)}, {"hidden", contains(hidden, id)},
+			{"blocklisted", contains(Json(blocklisted(blocklist)), id)},
+			{"doublePrecision", known.descriptor.doublePrecision},
+			{"inProject", contains(settingsValue.at("inProject"), id)}, {"collections", std::move(names)}};
+	}
+
+	Json PluginManager::entryState() const
+	{
+		return {{"hidden", m_store.value(g_hiddenKey)}, {"blocklist", m_store.value(g_blocklistKey)},
+			{"collections", m_store.value(g_collectionsKey)},
+			{"inProject", m_inProject ? Json(m_inProject()) : Json::array()}};
 	}
 
 	Json PluginManager::entry(const std::string& id) const
@@ -822,9 +948,7 @@ namespace gnubase::engine::plugins
 		const auto known = lookup(id);
 		if (!known)
 			return nullptr;
-		const Json settingsValue = Json{{"hidden", m_store.value(g_hiddenKey)},
-			{"blocklist", m_store.value(g_blocklistKey)}, {"collections", m_store.value(g_collectionsKey)}};
-		return entryJson(id, *known, settingsValue);
+		return entryJson(id, *known, entryState());
 	}
 
 	std::optional<PluginRef> PluginManager::ref(const std::string& id) const
@@ -868,8 +992,7 @@ namespace gnubase::engine::plugins
 
 	Json PluginManager::get() const
 	{
-		const Json settingsValue = Json{{"hidden", m_store.value(g_hiddenKey)},
-			{"blocklist", m_store.value(g_blocklistKey)}, {"collections", m_store.value(g_collectionsKey)}};
+		const Json settingsValue = entryState();
 		std::map<std::string, Known> known;
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -941,7 +1064,8 @@ namespace gnubase::engine::plugins
 			{
 				const std::scoped_lock lock(m_mutex);
 				for (const plugin::Descriptor& descriptor : result->plugins)
-					m_known.try_emplace(descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true});
+					m_known.try_emplace(
+						descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true, isBridged(entry)});
 			}
 		}
 	}
@@ -978,8 +1102,8 @@ namespace gnubase::engine::plugins
 	void PluginManager::startScan(std::vector<std::string> paths, ScanFolders folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
-		const PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
-		const Json cache = m_store.value(g_scanCacheKey);
+		PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
+		Json cache = m_store.value(g_scanCacheKey);
 		// Only a file that is still on the blocklist is left out: without its entry nothing would say why.
 		Json failures = Json::array();
 		if (startup)
@@ -992,9 +1116,9 @@ namespace gnubase::engine::plugins
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
 		const std::atomic<bool>* stop = &m_scanStopping;
-		std::function<void()> job = [stop, pending, engine, scanner, paths = std::move(paths), timeout, useCache, cache,
-										failures = std::move(failures), startup, folders = std::move(folders),
-										scan = ++m_scans]
+		std::function<void()> job = [stop, pending, engine, scanner = std::move(scanner), paths = std::move(paths),
+										timeout, useCache, cache = std::move(cache), failures = std::move(failures),
+										startup, folders = std::move(folders), scan = ++m_scans]
 		{
 			bool any = false;
 			try
@@ -1094,7 +1218,7 @@ namespace gnubase::engine::plugins
 				Json ids = Json::array();
 				for (const plugin::Descriptor& descriptor : file.result.plugins)
 				{
-					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
+					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor, file.bridged))
 					{
 						added.push_back(descriptor.id);
 						found = true;
@@ -1102,7 +1226,8 @@ namespace gnubase::engine::plugins
 					if (file.hasStamp)
 					{
 						const std::scoped_lock lock(m_mutex);
-						if (const auto known = m_known.find(descriptor.id); known != m_known.end())
+						if (const auto known = m_known.find(descriptor.id);
+							known != m_known.end() && known->second.path == file.path)
 							known->second.stamp = file.stamp;
 					}
 					ids.push_back(descriptor.id);
@@ -1113,7 +1238,7 @@ namespace gnubase::engine::plugins
 				unblocklistFile(context, file.path);
 				if (!file.cached && file.hasStamp)
 				{
-					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result);
+					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result, file.bridged);
 					cacheChanged = true;
 				}
 			}
@@ -1188,15 +1313,142 @@ namespace gnubase::engine::plugins
 		return result;
 	}
 
+	Json PluginManager::sortedEntries(const std::string& kind, bool byVendor) const
+	{
+		// By folder, then by name, both without regard to case; the id keeps plugins of the same name apart.
+		std::set<std::tuple<std::string, std::string, std::string, std::string>> plugins;
+		const std::vector<std::string> blocked = blocklisted(m_store.value(g_blocklistKey));
+		{
+			const std::scoped_lock lock(m_mutex);
+			for (const auto& [id, known] : m_known)
+			{
+				if (kindOf(known.descriptor) != kind || std::find(blocked.begin(), blocked.end(), id) != blocked.end())
+					continue;
+				std::string folder = byVendor ? known.descriptor.vendor : categoryOf(known.descriptor);
+				if (folder.empty())
+					folder = "Other";
+				std::string sortKey = text::asciiLower(folder);
+				plugins.emplace(std::move(sortKey), std::move(folder), text::asciiLower(known.descriptor.name), id);
+			}
+		}
+		Json entries = Json::array();
+		for (const auto& [folderKey, folder, nameKey, id] : plugins)
+		{
+			if (entries.empty() || entries.back().at("name") != folder)
+				entries.push_back({{"type", "folder"}, {"name", folder}, {"plugins", Json::array()}});
+			entries.back().at("plugins").push_back(id);
+		}
+		return entries;
+	}
+
+	Json PluginManager::removeUnavailable(CommandContext& context)
+	{
+		// Both would take plugins out of the collections that are only missing for now.
+		require(!m_hosts.deactivated(), "third-party plugins are deactivated, so they are all unavailable");
+		require(!scanning(), "a plugin scan runs, which may still find plugins");
+		const std::vector<std::string> blocked = blocklisted(m_store.value(g_blocklistKey));
+		const auto unavailable = [this, &blocked](const std::string& id)
+		{ return !lookup(id) || std::find(blocked.begin(), blocked.end(), id) != blocked.end(); };
+		std::set<std::string> removed;
+		const Json value = m_engine.modifySetting(context, g_collectionsKey,
+			[&removed, &unavailable](const Json& current)
+			{
+				Json value = current;
+				removed.clear();
+				const auto gone = [&removed, &unavailable](const Json& id)
+				{
+					if (!unavailable(id.get<std::string>()))
+						return false;
+					removed.insert(id.get<std::string>());
+					return true;
+				};
+				for (Json& state : value)
+					for (const auto& collection : state.at("collections").items())
+					{
+						if (collection.key() == g_defaultCollection)
+							continue;
+						Json& entries = collection.value();
+						entries.erase(std::remove_if(entries.begin(), entries.end(), [&gone](const Json& entry)
+										  { return entry.at("type") == "plugin" && gone(entry.at("id")); }),
+							entries.end());
+						for (Json& entry : entries)
+							if (entry.at("type") == "folder")
+							{
+								Json& ids = entry.at("plugins");
+								ids.erase(std::remove_if(ids.begin(), ids.end(), gone), ids.end());
+							}
+					}
+				return value;
+			});
+		if (!removed.empty())
+		{
+			Json collections = Json::object();
+			for (const char* kind : g_kinds)
+				collections[kind] = kindState(kindValue(value, kind), kind);
+			context.emit("plugins.changed", {{"collections", std::move(collections)}});
+		}
+		return {{"removed", Json(removed)}};
+	}
+
+	std::string PluginManager::report() const
+	{
+		const Json state = get();
+		std::string text =
+			"GNUbase plug-in report\n\nGNUbase " + std::string(version()) + "\n" + describeSystem() + "\n";
+		if (m_hosts.deactivated())
+			text += "Third-party plug-ins are deactivated.\n";
+		const auto line = [&text](const char* label, const std::string& value)
+		{
+			if (!value.empty())
+				text += std::string("  ") + label + ": " + value + "\n";
+		};
+		text += "\nPlug-ins: " + std::to_string(state.at("plugins").size()) + "\n";
+		for (const Json& plugin : state.at("plugins"))
+		{
+			text += "\n" + plugin.at("name").get<std::string>() + "\n";
+			line("Id", plugin.at("id").get<std::string>());
+			line("Vendor", plugin.at("vendor").get<std::string>());
+			line("Version", plugin.at("version").get<std::string>());
+			line("Format", plugin.at("format").get<std::string>());
+			line("Kind", plugin.at("kind").get<std::string>());
+			line("File", plugin.at("path").get<std::string>());
+			std::string features;
+			for (const Json& feature : plugin.at("features"))
+				features += (features.empty() ? "" : ", ") + feature.get<std::string>();
+			line("Features", features);
+			for (const auto& [key, label] :
+				{std::pair{"doublePrecision", "64-bit float processing"}, std::pair{"hidden", "Hidden"},
+					std::pair{"blocklisted", "On the blocklist"}, std::pair{"inProject", "Used in the project"}})
+				if (plugin.at(key).get<bool>())
+					line(label, "yes");
+		}
+		text += "\nBlocklist: " + std::to_string(state.at("blocklist").size()) + "\n";
+		for (const Json& blocked : state.at("blocklist"))
+		{
+			text += "\n" + blocked.at("id").get<std::string>() + "\n";
+			line("File", blocked.value("path", std::string()));
+			line("Reason", blocked.value("reason", std::string()));
+		}
+		return text;
+	}
+
 	void PluginManager::registerCommands(Engine& engine)
+	{
+		registerListCommands(engine);
+		registerCollectionCommands(engine);
+	}
+
+	void PluginManager::registerListCommands(Engine& engine)
 	{
 		engine.registerCommand(
 			{"plugins.get", 1,
 				"The plugin manager window's data (reference manual pp. 999-1006): formats, the plugins the engine "
 				"knows per format with their hidden and blocklisted flags and the collections of their kind they are "
 				"in, the blocklist, and the collections with the active one, per kind (effect, instrument, "
-				"note-effect, other). The built-in plugins are always known; third-party ones are the plugin scan's "
-				"(#66) and, until then, the ones a host process created.",
+				"note-effect, other). category is what Sort By Category goes by (plugins.collectionSort). "
+				"doublePrecision says whether a plugin supports 64-bit float processing, and "
+				"inProject whether the project uses it, in a slot or as an instrument. The built-in plugins are always "
+				"known; third-party ones are the plugin scan's (#66) and, until then, the ones a host process created.",
 				CommandInfo{}.parameters,
 				Json{{"type", "object"},
 					{"properties",
@@ -1213,12 +1465,15 @@ namespace gnubase::engine::plugins
 			{"plugins.scan", 3,
 				"Scans plugin files for their plugins (reference manual pp. 999, 1002): each file in a plugin host "
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
-				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
-				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
-				"bundles, and the standard folders of VST2-compatible (FST) plugins, those in the VST_PATH environment "
-				"variable and those in the plugins.fstFolders user setting for .dll (Windows) or .so (Linux) files or "
-				".vst bundles (macOS), of which a library that is no plugin is reported without plugins; a scan of "
-				"them also runs when GNUbase starts, unless third-party plugins are deactivated, "
+				"paths, scans the standard CLAP, VST3 and, on Linux, LV2 and, on macOS, Audio Unit folders of the OS, "
+				"the folders in the CLAP_PATH and LV2_PATH environment variables and those in the plugins.folders user "
+				"setting, recursively for .clap and .vst3 files and bundles, .lv2 bundles on Linux and .component "
+				"bundles on macOS, and the standard folders of VST2-compatible (FST) plugins, those in the VST_PATH "
+				"environment variable and those in the plugins.fstFolders user setting for .dll (Windows) or .so "
+				"(Linux) "
+				"files or .vst bundles (macOS), of which a library that is no plugin is reported without plugins; a "
+				"scan "
+				"of them also runs when GNUbase starts, unless third-party plugins are deactivated, "
 				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
 				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "
@@ -1403,6 +1658,76 @@ namespace gnubase::engine::plugins
 					startScan(paths, {}, g_reactivateTimeout, false, false);
 				return Json{{"reactivated", Json(ids)}};
 			});
+
+		engine.registerCommand(
+			{"plugins.report", 1,
+				"The plug-in report (reference manual p. 1002), for troubleshooting: a text with the GNUbase version, "
+				"the "
+				"operating system and processor, every known plugin with its id, vendor, version, format, file and "
+				"flags, and the blocklist with why each entry is on it. With path, it also writes the text into that "
+				"file, replacing it.",
+				Json{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"path", {{"type", "string"}, {"minLength", 1}}}}}},
+				Json{{"type", "object"}, {"properties", {{"text", {{"type", "string"}}}}},
+					{"required", Json::array({"text"})}, {"additionalProperties", false}},
+				true, false, true},
+			[this](CommandContext& context)
+			{
+				std::string text = report();
+				if (const auto path = context.parameters().find("path"); path != context.parameters().end())
+				{
+					try
+					{
+						files::writeAtomically(std::filesystem::u8path(path->get<std::string>()), text);
+					}
+					catch (const std::exception& error)
+					{
+						throw CommandError(error.what());
+					}
+				}
+				return Json{{"text", std::move(text)}};
+			});
+	}
+
+	void PluginManager::registerCollectionCommands(Engine& engine)
+	{
+		engine.registerCommand(
+			{"plugins.collectionSort", 1,
+				"Sort By Category and Sort By Vendor (reference manual p. 1003), for the Default collection of a kind "
+				"only: its plugins go into a folder per category or vendor, folders and plugins by name in any case. A "
+				"plugin's "
+				"category is the first of its features that says more than its kind, \"Other\" without one. Plugins "
+				"found later follow at the end until it is sorted again. Emits plugins.changed.",
+				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"kind", "by"})},
+					{"properties",
+						{{"kind", kindSchema()},
+							{"by", {{"type", "string"}, {"enum", Json::array({"category", "vendor"})}}}}}},
+				collectionsResultSchema(), false},
+			[this](CommandContext& context)
+			{
+				const std::string& kind = context.parameters().at("kind").get<std::string>();
+				const bool byVendor = context.parameters().at("by") == "vendor";
+				return setCollections(context, kind,
+					[this, &kind, byVendor](Json& value)
+					{
+						value.at("collections")[g_defaultCollection] = sortedEntries(kind, byVendor);
+						return value;
+					});
+			});
+
+		engine.registerCommand(
+			{"plugins.removeUnavailable", 1,
+				"Remove Unavailable Plug-ins from All Collections (reference manual p. 1003): takes the plugins that "
+				"aren't known or are blocklisted out of every collection of every kind except the Default ones, also "
+				"out of their folders, and returns their ids (removed). Refused while a plugin scan runs or "
+				"third-party plugins are deactivated, as the plugins may only be missing for now. Emits "
+				"plugins.changed if it removed any.",
+				CommandInfo{}.parameters,
+				Json{{"type", "object"},
+					{"properties", {{"removed", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
+					{"required", Json::array({"removed"})}, {"additionalProperties", false}},
+				false},
+			[this](CommandContext& context) { return removeUnavailable(context); });
 
 		engine.registerCommand(
 			{"plugins.collectionAdd", 1,

@@ -31,6 +31,26 @@ set(GNUBASE_CLANG_TIDY_CACHE "" CACHE PATH "Folder for clang-tidy's passes to re
 option(GNUBASE_LTO "Link-time optimization in Release builds, where the compiler supports it" ON)
 option(GNUBASE_TEST_PLUGINS "Build the test plugins (tests/plugins) and the tests that load them" ON)
 option(GNUBASE_RENDER_SPIKE "Build the render backend spike (spikes/render-backend, #47)" OFF)
+# The plugin hosts for plugins of another architecture that this build adds (docs/features/plugin-bridges.md). A
+# sanitizer build has none, as they would need the sanitizers' libraries for that architecture; on Linux the 32-bit one
+# needs the 32-bit C++ libraries (g++-multilib), so it is off until asked for.
+set(defaultBridges "")
+if(WIN32 AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+	set(defaultBridges x86)
+elseif(WIN32 AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+	set(defaultBridges x64 x86)
+elseif(APPLE AND NOT GNUBASE_SANITIZERS AND
+		("arm64" IN_LIST CMAKE_OSX_ARCHITECTURES OR
+			(NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
+	set(defaultBridges x64)
+endif()
+set(GNUBASE_BRIDGES "${defaultBridges}" CACHE STRING "Plugin hosts to add for other architectures: x86, x64")
+# Set in the build of such a host, which cmake/bridges.cmake starts: its architecture. That build has nothing else.
+set(GNUBASE_BRIDGE_HOST "" CACHE STRING "Build only the plugin host, for this architecture: x86 or x64")
+set(GNUBASE_BRIDGE_OUTPUT "" CACHE PATH "Folder for the programs of a GNUBASE_BRIDGE_HOST build")
+if(GNUBASE_BRIDGE_HOST)
+	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${GNUBASE_BRIDGE_OUTPUT}")
+endif()
 
 if(GNUBASE_SANITIZERS AND MSVC)
 	message(FATAL_ERROR "GNUBASE_SANITIZERS is only supported with GCC and Clang")
@@ -54,7 +74,11 @@ endif()
 # --parallel 4 ran up to 94 cl at once with /MP and took 271 s; with the shared limit it ran at most 32 and took 269 s.
 # To lower the limit, pass -p:MultiProcMaxCount=<n> to MSBuild. Ninja runs one cl per file already.
 if(CMAKE_GENERATOR MATCHES "^Visual Studio")
-	list(APPEND CMAKE_VS_GLOBALS UseMultiToolTask=true EnforceProcessCountAcrossBuilds=true)
+	list(APPEND CMAKE_VS_GLOBALS UseMultiToolTask=true)
+	# Not in the build of a bridge, which runs inside the main build and would wait for its share of the limit.
+	if(NOT GNUBASE_BRIDGE_HOST)
+		list(APPEND CMAKE_VS_GLOBALS EnforceProcessCountAcrossBuilds=true)
+	endif()
 endif()
 
 if(GNUBASE_LTO)
@@ -63,6 +87,21 @@ if(GNUBASE_LTO)
 	if(GNUBASE_IPO_SUPPORTED)
 		set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 	endif()
+endif()
+
+include(cmake/targetdefaults.cmake)
+include(cmake/pluginsdks.cmake)
+
+# The build of a bridge ends here: the plugin host with what it links, and the test plugins it is tested with.
+if(GNUBASE_BRIDGE_HOST)
+	add_subdirectory(src/platform)
+	add_subdirectory(src/ipc)
+	add_subdirectory(src/plugin)
+	add_subdirectory(src/pluginhost)
+	if(GNUBASE_TEST_PLUGINS)
+		add_subdirectory(tests/plugins)
+	endif()
+	return()
 endif()
 
 # Third-party code: static libraries, no tests or samples. SYSTEM keeps their warnings out of our builds.
@@ -131,42 +170,6 @@ add_library(cpp-httplib INTERFACE)
 target_include_directories(cpp-httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/cpp-httplib)
 find_package(Threads REQUIRED)
 target_link_libraries(cpp-httplib INTERFACE Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
-# The CLAP SDK, header-only: the plugin host's CLAP adapter needs it in every build, the CLAP test plugins too.
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
-	message(FATAL_ERROR "The CLAP SDK is missing. Fetch it with\n  git submodule update --init ext/clap")
-endif()
-add_library(clap-sdk INTERFACE)
-target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
-# The ARA SDK (Audio Random Access, docs/features/extensions.md): its interfaces and the C++ classes for its host side,
-# for the plugin host, and with the ARA test plugin those for a plugin's side, which check every call of the host.
-set(ara "${PROJECT_SOURCE_DIR}/ext/ara")
-if(NOT EXISTS "${ara}/ARA_API/ARAInterface.h" OR NOT EXISTS "${ara}/ARA_Library/Dispatch/ARAHostDispatch.h")
-	message(FATAL_ERROR "The ARA SDK is missing. Fetch it with\n"
-		"  git submodule update --init ext/ara/ARA_API ext/ara/ARA_Library")
-endif()
-add_library(ara-host STATIC ${ara}/ARA_Library/Dispatch/ARAHostDispatch.cpp)
-target_compile_definitions(ara-host PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
-	ARA_VALIDATE_API_CALLS=0)
-add_library(ara-plugin STATIC EXCLUDE_FROM_ALL
-	${ara}/ARA_Library/Debug/ARADebug.c
-	${ara}/ARA_Library/Dispatch/ARAPlugInDispatch.cpp
-	${ara}/ARA_Library/PlugIn/ARAPlug.cpp
-	${ara}/ARA_Library/Utilities/ARAChannelFormat.cpp)
-target_compile_definitions(ara-plugin PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
-	ARA_VALIDATE_API_CALLS=1)
-foreach(library ara-host ara-plugin)
-	target_include_directories(${library} SYSTEM PUBLIC ${ara})
-	set_target_properties(${library} PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden
-		CXX_VISIBILITY_PRESET hidden)
-endforeach()
-
-# The FST header, a free description of the VST2-compatible plugin interface: the plugin host's FST adapter needs it in
-# every build, the FST test plugins too.
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/fst/fst/fst.h")
-	message(FATAL_ERROR "The FST header is missing. Fetch it with\n  git submodule update --init ext/fst")
-endif()
-add_library(fst-sdk INTERFACE)
-target_include_directories(fst-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/fst/fst)
 # Ableton Link, header-only, with the standalone Asio it bundles in a namespace of its own (not the ASIO audio driver SDK).
 # Link's own CMake files do the same with IMPORTED targets, whose headers would get GNUbase's warnings.
 if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include/asio.hpp")
@@ -186,77 +189,6 @@ target_compile_definitions(ableton-link INTERFACE
 	"$<$<PLATFORM_ID:Windows>:LINK_PLATFORM_WINDOWS=1;INCL_EXTRA_HTON_FUNCTIONS=1;_WIN32_WINNT=0x0A00>")
 target_link_libraries(ableton-link INTERFACE Threads::Threads $<$<PLATFORM_ID:Linux>:atomic>
 	"$<$<PLATFORM_ID:Windows>:iphlpapi;ws2_32>")
-# The VST3 SDK's interfaces, header-only: GNUbase implements and calls the interfaces itself. The SDK's C++ namespace
-# is read from its header and passed as GNUBASE_VST3_NS, so GNUbase code refers to it only through the alias in
-# src/pluginhost/vst3/vst3ns.h (docs/dependencies.md). The plugin host's VST3 adapter needs it in every build.
-set(vst3Header "${PROJECT_SOURCE_DIR}/ext/vst3sdk/pluginterfaces/base/funknown.h")
-if(NOT EXISTS "${vst3Header}")
-	message(FATAL_ERROR "The VST3 SDK is missing. Fetch it with\n"
-		"  git submodule update --init --checkout ext/vst3sdk\n"
-		"  git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk")
-endif()
-file(STRINGS "${vst3Header}" vst3Namespace REGEX "^namespace [A-Za-z_][A-Za-z0-9_]* *{")
-list(GET vst3Namespace 0 vst3Namespace)
-string(REGEX REPLACE "^namespace ([A-Za-z0-9_]+).*" "\\1" vst3Namespace "${vst3Namespace}")
-add_library(vst3-sdk INTERFACE)
-target_include_directories(vst3-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/vst3sdk)
-target_compile_definitions(vst3-sdk INTERFACE GNUBASE_VST3_NS=${vst3Namespace})
-# The parts of the SDK the VST3 adapter of the plugin host builds: the interface ids, and the module loader and host
-# classes. Test plugins built against the interfaces alone link vst3-interfaces too.
-set(vst3sdk ${PROJECT_SOURCE_DIR}/ext/vst3sdk)
-add_library(vst3-interfaces STATIC
-	${vst3sdk}/pluginterfaces/base/coreiids.cpp
-	${vst3sdk}/pluginterfaces/base/funknown.cpp
-	${vst3sdk}/public.sdk/source/common/commoniids.cpp
-	${vst3sdk}/public.sdk/source/vst/vstinitiids.cpp
-	src/pluginhost/vst3/runloopids.cpp)
-target_link_libraries(vst3-interfaces PUBLIC vst3-sdk)
-# Linked into plugin modules too: position-independent, and exporting nothing.
-set_target_properties(vst3-interfaces PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
-if(APPLE)
-	set(vst3ModuleLoader ${vst3sdk}/public.sdk/source/vst/hosting/module_mac.mm)
-	set_source_files_properties(${vst3ModuleLoader} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-elseif(WIN32)
-	set(vst3ModuleLoader ${vst3sdk}/public.sdk/source/vst/hosting/module_win32.cpp)
-else()
-	set(vst3ModuleLoader ${vst3sdk}/public.sdk/source/vst/hosting/module_linux.cpp)
-endif()
-add_library(vst3-hosting STATIC
-	${vst3ModuleLoader}
-	${vst3sdk}/public.sdk/source/vst/hosting/hostclasses.cpp
-	${vst3sdk}/public.sdk/source/vst/hosting/module.cpp
-	${vst3sdk}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
-	${vst3sdk}/public.sdk/source/common/commonstringconvert.cpp
-	${vst3sdk}/public.sdk/source/vst/utility/stringconvert.cpp)
-target_link_libraries(vst3-hosting PUBLIC vst3-interfaces ${CMAKE_DL_LIBS})
-if(APPLE)
-	target_link_libraries(vst3-hosting PUBLIC "-framework Cocoa")
-elseif(WIN32)
-	target_link_libraries(vst3-hosting PUBLIC ole32 shell32)
-endif()
-
-# Settings for every GNUbase target; third-party code is not affected.
-function(gnubase_target_defaults target)
-	if(MSVC)
-		# /bigobj: Debug builds of large files such as projectmodel.cpp pass the default 2^16 sections (C1128).
-		target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /bigobj $<$<BOOL:${GNUBASE_WARNINGS_AS_ERRORS}>:/WX>)
-	else()
-		target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${GNUBASE_WARNINGS_AS_ERRORS}>:-Werror>)
-		# No fused multiply-adds where the source has none: they round differently, and rendering must give the same
-		# samples on every platform (CLAUDE.md, rule 6). GCC fuses by default on ARM64.
-		target_compile_options(${target} PRIVATE -ffp-contract=off)
-	endif()
-	if(GNUBASE_SANITIZERS)
-		target_compile_options(${target} PRIVATE -fsanitize=${GNUBASE_SANITIZERS} -fno-sanitize-recover=all -fno-omit-frame-pointer)
-		target_link_options(${target} PRIVATE -fsanitize=${GNUBASE_SANITIZERS})
-		# Lets code wait longer for what sanitizers slow down, such as engine::g_callTimeout, and tests skip benchmarks.
-		target_compile_definitions(${target} PRIVATE GNUBASE_SANITIZED)
-	endif()
-	if(GNUBASE_CLANG_TIDY)
-		set_target_properties(${target} PROPERTIES CXX_CLANG_TIDY "${clangTidy}")
-	endif()
-endfunction()
-
 add_subdirectory(src/platform)
 add_subdirectory(src/ipc)
 add_subdirectory(src/plugin)
@@ -266,6 +198,7 @@ add_subdirectory(src/scripting)
 add_subdirectory(src/ui)
 add_subdirectory(src/app)
 add_subdirectory(src/pluginhost)
+include(cmake/bridges.cmake)
 if(GNUBASE_RENDER_SPIKE)
 	add_subdirectory(spikes/render-backend)
 endif()

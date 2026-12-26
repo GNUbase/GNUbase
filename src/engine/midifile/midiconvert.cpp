@@ -2,10 +2,12 @@
 #include "engine/midifile/midiconvert.h"
 
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/trackchannel.h"
 #include "engine/processors/midieffects.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <array>
@@ -515,7 +517,10 @@ namespace gnubase::engine::midifile
 				std::stable_sort(parts.begin(), parts.end(),
 					[&start](const MidiPart* a, const MidiPart* b) { return start(a) < start(b); });
 				for (const MidiPart* part : parts)
-					addPart(*part, content);
+				{
+					const std::optional<MidiPart> dynamics = midi::playedDynamics(m_project, *part);
+					addPart(dynamics.has_value() ? *dynamics : *part, content);
+				}
 				return content;
 			}
 
@@ -670,6 +675,7 @@ namespace gnubase::engine::midifile
 					}
 					break;
 				case ControllerType::Articulation: // MIDI files have no articulations
+				case ControllerType::Dynamics:     // nor dynamics but as their track's mapping plays them (addPart)
 					break;
 				case ControllerType::Text: // ranked as the events around them, so that a type 0 file has them too
 					events.push_back({Rank::Other, metaEvent(tick, g_metaText, controller.data)});
@@ -694,57 +700,6 @@ namespace gnubase::engine::midifile
 			Ticks m_lastPartEnd = 0;
 			std::optional<Project> m_working; // a copy for midi.merge, when effects play
 		};
-
-		// The length of the UTF-8 sequence at bytes[at], or 0 where it isn't valid UTF-8: cut short, overlong, a
-		// surrogate or above U+10FFFF.
-		size_t utf8Length(const std::vector<uint8_t>& bytes, size_t at)
-		{
-			const uint8_t first = bytes[at];
-			if (first < 0x80)
-				return 1;
-			size_t length = 4;
-			uint32_t codePoint = first & 0x07U;
-			uint32_t smallest = 0x10000;
-			if ((first & 0xE0U) == 0xC0)
-			{
-				length = 2;
-				codePoint = first & 0x1FU;
-				smallest = 0x80;
-			}
-			else if ((first & 0xF0U) == 0xE0)
-			{
-				length = 3;
-				codePoint = first & 0x0FU;
-				smallest = 0x800;
-			}
-			else if ((first & 0xF8U) != 0xF0)
-			{
-				return 0;
-			}
-			if (length > bytes.size() - at)
-				return 0;
-			for (size_t i = 1; i < length; ++i)
-			{
-				const uint8_t next = bytes[at + i];
-				if ((next & 0xC0U) != 0x80)
-					return 0;
-				codePoint = (codePoint << 6) | (next & 0x3FU);
-			}
-			const bool surrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
-			return codePoint < smallest || codePoint > 0x10FFFF || surrogate ? 0 : length;
-		}
-
-		bool isUtf8(const std::vector<uint8_t>& bytes)
-		{
-			for (size_t at = 0; at < bytes.size();)
-			{
-				const size_t length = utf8Length(bytes, at);
-				if (length == 0)
-					return false;
-				at += length;
-			}
-			return true;
-		}
 
 		// Appends a code point below U+10000.
 		void appendUtf8(std::string& text, uint32_t codePoint)
@@ -778,8 +733,8 @@ namespace gnubase::engine::midifile
 		// it is, anything else is read as Windows-1252, the superset of Latin-1 that most such files use.
 		std::string fileText(const std::vector<uint8_t>& bytes)
 		{
-			if (isUtf8(bytes))
-				return {bytes.begin(), bytes.end()};
+			if (std::string valid(bytes.begin(), bytes.end()); text::isUtf8(valid))
+				return valid;
 			std::string text;
 			text.reserve(bytes.size() * 2);
 			for (const uint8_t byte : bytes)

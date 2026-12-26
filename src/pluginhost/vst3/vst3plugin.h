@@ -5,7 +5,6 @@
 #include "platform/rt/spscqueue.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
-#include "pluginhost/ara/aradocument.h"
 #include "pluginhost/vst3/editor.h"
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3ns.h"
@@ -21,13 +20,18 @@
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/module.h"
 
+#ifdef GNUBASE_PLUGINHOST_ARA
+#include "pluginhost/ara/aradocument.h"
+
 #include <ARA_API/ARAVST3.h>
+#endif
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -59,7 +63,11 @@ namespace gnubase::pluginhost::vst3
 	// - The state is a .vstpreset with the component's and the controller's state. For a component without a state
 	//   (kNotImplemented) it has the parameters' values instead.
 	// - The controller's editor view is the Gui extension (Editor).
+	// - The parameter that the controller names as its low-latency mode is the LowLatency extension.
 	class Vst3Plugin final : public plugin::Plugin,
+#ifdef GNUBASE_PLUGINHOST_ARA
+							 public plugin::RandomAccess,
+#endif
 							 public plugin::AudioPorts,
 							 public plugin::ConfigurableAudioPorts,
 							 public plugin::AudioPortsActivation,
@@ -74,7 +82,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::NoteExpressions,
 							 public plugin::TrackInfoListener,
 							 public plugin::MenuPopup,
-							 public plugin::RandomAccess,
+							 public plugin::LowLatency,
 							 private ComponentHandlerListener
 	{
 	public:
@@ -132,6 +140,11 @@ namespace gnubase::pluginhost::vst3
 		bool loadPreset(const plugin::PresetInfo& preset) override;
 		// Latency, Tail
 		uint32_t latency() const override;
+		// LowLatency: the parameter that the controller names for it (IParameterFunctionName), if it does. Turned off,
+		// the parameter gets back the value it had, unless it was switched off meanwhile; a saved state has that value
+		// too.
+		bool setLowLatency(bool enabled) override;
+		bool lowLatency() const override;
 		uint32_t tail() const noexcept override;
 		// NoteNames
 		std::vector<plugin::NoteName> noteNames() override;
@@ -145,8 +158,10 @@ namespace gnubase::pluginhost::vst3
 		// TrackInfoListener
 		void trackInfoChanged() override;
 
+#ifdef GNUBASE_PLUGINHOST_ARA
 		// RandomAccess: the component's ARA entry points
 		bool openAudioSource(const plugin::AudioSource& source) override;
+#endif
 		// MenuPopup
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
 		{
@@ -278,6 +293,11 @@ namespace gnubase::pluginhost::vst3
 		void stopComponent() noexcept;
 		// [main] Has the processor learn the value with its next block.
 		void tellProcessor(vst::Vst::ParamID id, double normalized);
+		bool lowLatencyParamOn() const;
+		void setLowLatencyParam(double normalized);
+		// After a state was loaded: the low-latency mode is as the user had it (own, or what the state set), or on
+		// while the host has it on.
+		void loadedLowLatency(std::optional<double> own);
 		// [main] The controller learns the values that the processor got or reported.
 		void updateController();
 		void readBuses();
@@ -343,9 +363,11 @@ namespace gnubase::pluginhost::vst3
 		plugin::Descriptor m_descriptor;
 		plugin::Host& m_host;
 		const std::thread::id m_mainThread = std::this_thread::get_id();
+#ifdef GNUBASE_PLUGINHOST_ARA
 		vst::IPtr<ARA::IPlugInEntryPoint> m_ara; // with m_araEntry, or neither
 		vst::IPtr<ARA::IPlugInEntryPoint2> m_araEntry;
 		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
+#endif
 		plugin::HostParams* m_hostParams = nullptr;
 		plugin::HostLatency* m_hostLatency = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
@@ -367,6 +389,9 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
 		vst::IPtr<vst::Vst::INoteExpressionController> m_noteExpressions;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
+		std::optional<vst::Vst::ParamID> m_lowLatencyParam;
+		bool m_lowLatency = false;             // the host turned the mode on
+		std::optional<double> m_ownLowLatency; // what the parameter had, if the host switched it on
 		bool m_separateController = false;
 		bool m_initialized = false;
 		bool m_hasContextRequirements = false;

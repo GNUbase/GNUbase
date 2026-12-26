@@ -4,6 +4,9 @@ An extension is a plug-in that edits an audio clip as a whole, such as a melody 
 processing what plays through it (#185, reference manual pp. 703-709). Plug-ins offer this through ARA 2 (Audio Random
 Access), on top of their CLAP or VST3 format. As every plug-in, they run in a plug-in host process.
 
+Extensions require a native plug-in host. [Bridges](plugin-bridges.md) omit the ARA host and its audio-file library,
+so CLAP and VST3 plug-ins that run in a bridge can be used as ordinary plug-ins.
+
 ## How it works
 
 The extension is the last process of the clip's [offline processing](offline-processing.md), of the type `extension`,
@@ -79,7 +82,8 @@ An event with an extension has a mark in its upper right corner. A failed edit s
 - `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension,
   shared clips, saving and opening the project with and without the plug-in, and making the edits permanent; edits that
   a lock or a frozen track refuses, or that come during a job; an editor opened right after another one of the clip,
-  after a crash, or for edits the plug-in doesn't take.
+  after a crash, or for edits the plug-in doesn't take. An extension receives the full output of a length-changing
+  process and preserves its new length when applied, edited or removed.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark.
 
 ## Not yet

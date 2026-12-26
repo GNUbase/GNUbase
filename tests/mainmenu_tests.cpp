@@ -34,6 +34,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -262,6 +263,32 @@ TEST_CASE("Transport > Audio Record Mode sets the transport's audio record mode"
 	CHECK(checked(app, "#audio-record-mode-keep-history"));
 	CHECK(!checked(app, "#lock-record")); // Lock and Unlock Record are commands, not a state
 	CHECK(!checked(app, "#unlock-record"));
+}
+
+TEST_CASE("Transport > Common Record Modes sets what Record does and where recording starts (#2893)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto open = [&]
+	{
+		click(app, "#menu-bar button[menu=transport-menu]");
+		app.ui().move(std::nullopt, {"#common-record-modes-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	open();
+	CHECK(checked(app, "#record-mode-punch-in-out"));
+	CHECK(checked(app, "#record-start-cursor"));
+	click(app, "#record-mode-re-record");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("recordMode") == "reRecord"; }));
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#record-mode-re-record"); }));
+	CHECK(!checked(app, "#record-mode-punch-in-out"));
+	CHECK(checked(app, "#record-start-cursor"));
+	open();
+	click(app, "#record-start-left-locator");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("recordStart") == "leftLocator"; }));
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#record-start-left-locator"); }));
+	CHECK(checked(app, "#record-mode-re-record"));
 }
 
 TEST_CASE("Transport > MIDI Record Mode sets the transport's MIDI record mode", "[ui]")
@@ -677,6 +704,195 @@ TEST_CASE("the main menu asks each command once per update and writes keys only 
 		CHECK(second->GetInnerRML().empty());
 	}
 	document->Close();
+}
+
+// For the OS's menu bar, which every window shares (#443).
+TEST_CASE("with a bar window, the menu bar's items run there in its focus zone and the other items in the menu's own",
+	"[unit]")
+{
+	engine::Engine engine;
+	test::FakeUi fake({{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}});
+	ui::Window& own = fake.shell.open(ui::WindowSpec{});
+	ui::Window& other = fake.shell.open(ui::WindowSpec{});
+	ui::EngineBinding binding(engine);
+	ui::KeyCommands keys(engine, binding);
+	std::vector<std::string> ran;
+	const auto place = [&own](const ui::Window& window, const Rml::Element* zone)
+	{
+		return std::string(&window == &own ? "own " : "other ") +
+			(zone != nullptr ? zone->GetAttribute<Rml::String>("focuszone", "") : "none");
+	};
+	keys.add({"test.command", "A test command.",
+		[&](ui::Window& window, Rml::Element* zone) { ran.push_back(place(window, zone)); }});
+	bool enabledInOther = true;
+	keys.enableWhen(
+		"test.command", [&](ui::Window& window, Rml::Element* /*zone*/) { return &window == &own || enabledInOther; });
+	keys.bind({"Mod+1", "test.command"});
+	Rml::ElementDocument* document = own.context().LoadDocumentFromMemory(
+		R"(<rml><head/><body focuszone="project"><menubar><button menu="bar-menu">Bar</button></menubar>)"
+		R"(<menu id="bar-menu"><menuseparator/><menuitem id="in-bar" command="test.command"> In  <span>Bar</span>)"
+		R"(</menuitem><menuseparator/><menuseparator/><menuitem class="hidden">Hidden</menuitem>)"
+		R"(<menuitem checked="">More<menu><menuitem disabled="">Inner</menuitem></menu></menuitem><menuseparator/>)"
+		R"(</menu><menuitem id="outside" command="test.command"/></body></rml>)");
+	REQUIRE(document != nullptr);
+	document->Show();
+	Rml::ElementDocument* editor = other.context().LoadDocumentFromMemory(
+		R"(<rml><head/><body><div focuszone="editor"><button id="note"/></div></body></rml>)");
+	REQUIRE(editor != nullptr);
+	editor->Show();
+	REQUIRE(editor->GetElementById("note")->Focus());
+	{
+		ui::Window* focused = &other;
+		ui::MainMenu menu(keys, own, *document, [&focused]() -> ui::Window& { return *focused; });
+		const auto disabled = [document](const char* id)
+		{ return document->GetElementById(id)->HasAttribute("disabled"); };
+		CHECK(!disabled("in-bar"));
+		enabledInOther = false;
+		menu.update();
+		CHECK(disabled("in-bar"));
+		CHECK(!disabled("outside"));
+		enabledInOther = true;
+
+		std::vector<std::function<void()>> posted;
+		const auto later = [&posted](std::function<void()> task) { posted.push_back(std::move(task)); };
+		const std::vector<ui::SystemMenuBar::Menu> menus = menu.systemMenus();
+		REQUIRE(menus.size() == 2);
+		CHECK(menus[1].id == "bar-menu");
+		CHECK(menus[1].title == "Bar");
+		const std::vector<ui::SystemMenuItem> items = menu.systemItems("bar-menu", later);
+		REQUIRE(items.size() == 3);
+		CHECK(items[0].text == "In Bar"); // without its keys, and the separator before it
+		CHECK(items[0].enabled);
+		CHECK(items[0].key == std::optional(ui::parseKeys("Mod+1")));
+		CHECK(items[1].text.empty()); // one separator, not two and one for the hidden item
+		CHECK(items[2].text == "More");
+		CHECK(items[2].checked);
+		CHECK(!items[2].choose);
+		REQUIRE(items[2].items.size() == 1); // and none at the end
+		CHECK(items[2].items[0].text == "Inner");
+		CHECK(!items[2].items[0].enabled);
+		CHECK(menu.systemItems("no-menu", later).empty());
+
+		items[0].choose();
+		CHECK(ran.empty()); // it only posts
+		REQUIRE(posted.size() == 1);
+		posted[0]();
+		CHECK(ran == std::vector<std::string>{"other editor"});
+		document->GetElementById("outside")->Click();
+		CHECK(ran.back() == "own project");
+		focused = &own;
+		posted[0]();
+		CHECK(ran.back() == "own project");
+		CHECK(ran.size() == 3);
+
+		// Key commands don't run while a modal document has the focus, so neither do the items.
+		editor->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
+		focused = &other;
+		CHECK(!menu.systemItems("bar-menu", later).at(0).enabled);
+	}
+	editor->Close();
+	document->Close();
+}
+
+// What macOS shows in its menu bar (macmenubar_tests.mm has the menu bar itself).
+TEST_CASE("the OS's menu bar takes over the project window's menus and hides the windows' menu bars (#443)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	CHECK_THROWS(app.ui().menuBar({}));
+	app.appUi().useSystemMenuBar();
+	app.shell().step(std::chrono::milliseconds(0));
+
+	CHECK(!shown(app, "#menu-bar"));
+	CHECK(!app.keys().canRun("window.menuBar", app.main(), nullptr));
+	click(app, "#window-layout");
+	REQUIRE(shown(app, "#window-layout-menu"));
+	CHECK(!shown(app, "menuitem[toggle=menuBar]"));
+	CHECK(!shown(app, "#window-layout-menu > menuseparator:nth-child(2)"));
+	CHECK(shown(app, "menuitem[toggle=channel]"));
+	app.ui().key(std::nullopt, "Escape");
+
+	const Json menus = app.ui().menuBar({}).at("menus");
+	std::vector<std::string> titles;
+	for (const Json& menu : menus)
+		titles.push_back(menu.at("text").get<std::string>());
+	CHECK(titles ==
+		std::vector<std::string>{"GNUbase", "File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
+			"Workspaces", "Window"});
+	const auto item = [&app](size_t menu, const std::string& text)
+	{
+		const Json shown = app.ui().menuBar({}).at("menus").at(menu).at("items");
+		const auto found = std::find_if(shown.begin(), shown.end(),
+			[&text](const Json& entry) { return entry.value("text", std::string()) == text; });
+		return found == shown.end() ? Json() : *found;
+	};
+	// Preferences and Quit are in the application menu only.
+	CHECK(menus.at(0).at("items").size() == 2);
+	CHECK(item(0, "Preferences...").at("enabled") == true);
+	CHECK(item(0, "Quit").at("key") == keyName("Mod+Q"));
+	CHECK(item(1, "Quit").is_null());
+	CHECK(item(2, "Preferences...").is_null());
+	CHECK(item(1, "Import").at("items").at(0).at("text") == "Audio File...");
+	CHECK(item(8, "Studio Setup...").at("enabled") == true);
+
+	// Items follow what their command can do, and what the user has.
+	CHECK(item(2, "Undo").at("enabled") == false);
+	CHECK(item(2, "Undo").at("key") == keyName("Mod+Z"));
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&] { return item(2, "Undo").at("enabled") == true; }));
+	app.ui().menuBar({"Edit", "Undo"});
+	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").empty(); }));
+	CHECK_THROWS_WITH(app.ui().menuBar({"Edit", "Undone"}), ContainsSubstring("Undone"));
+	CHECK_THROWS_WITH(app.ui().menuBar({"File", "Import"}), ContainsSubstring("Import"));
+
+	app.ui().menuBar({"Studio", "Studio Setup..."});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr &&
+				!app.ui().dom(settings, "#studio-setup", 0).at("elements").empty();
+		}));
+	app.ui().close(app.appUi().settingsWindow(), false);
+	REQUIRE(app.waitUntil([&app] { return app.shell().windows().size() == 1; }));
+
+	// Nor does an item run on the project behind a file dialog, until it is answered.
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&] { return item(2, "Undo").at("enabled") == true; }));
+	CHECK(item(1, "Save").at("enabled") == true);
+	app.shell().showOsFileDialogs(false);
+	app.ui().menuBar({"File", "Open..."});
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(item(1, "Save").at("enabled") == false);
+	CHECK(item(1, "Import").at("items").at(0).at("enabled") == false);
+	CHECK(item(2, "Undo").at("enabled") == false);
+	CHECK(item(0, "Quit").at("enabled") == false);
+	REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
+	CHECK(item(1, "Save").at("enabled") == true);
+	CHECK(item(2, "Undo").at("enabled") == true);
+
+	// A mixer window has no menu bar either, nor the button that shows one.
+	app.ui().menuBar({"Studio", "Mixer"});
+	REQUIRE(app.waitUntil([&app] { return app.shell().windows().size() == 2; }));
+	const ui::WindowId mixer = app.shell().windows().back()->id();
+	const auto hidden = [&app, mixer](const std::string& selector)
+	{
+		const Json found = app.ui().dom(mixer, selector, 0).at("elements");
+		return found.size() == 1 && found[0].at("visible") == false;
+	};
+	REQUIRE(app.waitUntil([&] { return hidden("#menu-bar"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = app.ui().dom(mixer, "button[toggle=menuBar].hidden", 0).at("elements");
+			return found.size() == 1;
+		}));
+
+	// Quit asks about the changed project, and no item runs until the question is answered.
+	app.ui().menuBar({"GNUbase", "Quit"});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+	CHECK(item(1, "Save").at("enabled") == false);
+	CHECK(item(0, "Quit").at("enabled") == false);
 }
 
 TEST_CASE("the main menu's update reports its time per frame", "[ui][slow][benchmark]")

@@ -63,6 +63,7 @@ namespace gnubase::testplugins
 
 			bool doStoreObjectsToArchive(
 				ARA::PlugIn::HostArchiveWriter* writer, const ARA::PlugIn::StoreObjectsFilter* filter) noexcept override
+			try
 			{
 				size_t position = 0;
 				const auto write = [&](const void* data, size_t size)
@@ -81,9 +82,14 @@ namespace gnubase::testplugins
 				}
 				return true;
 			}
+			catch (...)
+			{
+				return false;
+			}
 
 			bool doRestoreObjectsFromArchive(ARA::PlugIn::HostArchiveReader* reader,
 				const ARA::PlugIn::RestoreObjectsFilter* filter) noexcept override
+			try
 			{
 				size_t position = 0;
 				const auto read = [&](void* data, size_t size)
@@ -109,6 +115,10 @@ namespace gnubase::testplugins
 					}
 				}
 				return true;
+			}
+			catch (...)
+			{
+				return false;
 			}
 		};
 
@@ -240,7 +250,7 @@ namespace gnubase::testplugins
 	const Descriptor& pluginDescriptor()
 	{
 		static const Descriptor descriptor{"org.gnubase.test.ara", "GNUbase Test ARA",
-			"Edits an audio source through ARA: a gain", false, false, false, araFactory};
+			"Edits an audio source through ARA: a gain", false, false, false, false, araFactory};
 		return descriptor;
 	}
 

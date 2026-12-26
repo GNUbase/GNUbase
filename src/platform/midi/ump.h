@@ -16,6 +16,44 @@ namespace gnubase::midi
 	// written.
 	size_t decodeMidi2Voice(uint32_t word0, uint32_t word1, std::array<audio::MidiMessage, 4>& out) noexcept;
 
+	// The same for an input: each message has the packet (MidiMessage::packet) where it carries all of it, so bank
+	// selects and the control changes of a registered or assignable controller have none, and a per-note controller or
+	// pitch bend, which MIDI 1.0 doesn't have, is one message without bytes.
+	size_t receiveMidi2Voice(uint32_t word0, uint32_t word1, std::array<audio::MidiMessage, 4>& out) noexcept;
+
+	// A message as a packet of group 0 for a MIDI 2.0 port, a MIDI 1.0 one scaled up; and for a MIDI 1.0 port, in one
+	// word. System messages are the same in both. Zeros for a message that the protocol doesn't have.
+	std::array<uint32_t, 2> midi2Packet(const audio::MidiMessage& message) noexcept;
+	std::array<uint32_t, 2> midi1Packet(const audio::MidiMessage& message) noexcept;
+
+	// Words in a Universal MIDI Packet, by message type.
+	inline constexpr std::array<uint32_t, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
+
+	// The messages of a system (UMP type 1) or MIDI 1.0 channel voice (type 2) packet: one, or none for the others.
+	bool decodeMidi1(uint32_t word, audio::MidiMessage& message) noexcept;
+
+	// Calls handle(group, message) for each message of whole packets. SysEx (types 3 and 5) isn't carried.
+	template <typename Handle> void readPackets(const uint32_t* words, size_t count, Handle&& handle)
+	{
+		for (size_t i = 0; i < count;)
+		{
+			const uint32_t type = words[i] >> 28U;
+			const size_t size = g_packetWords.at(type);
+			if (size > count - i)
+				return;
+			const auto group = static_cast<uint8_t>((words[i] >> 24U) & 0xFU);
+			std::array<audio::MidiMessage, 4> messages;
+			size_t made = 0;
+			if (type == 1 || type == 2)
+				made = decodeMidi1(words[i], messages[0]) ? 1 : 0;
+			else if (type == 4)
+				made = receiveMidi2Voice(words[i], words[i + 1], messages);
+			for (size_t each = 0; each < made; ++each)
+				handle(group, messages.at(each));
+			i += size;
+		}
+	}
+
 	// A value of fromBits bits with toBits, where fromBits < toBits <= 32, by the MIDI 2.0 specification's
 	// min-center-max scaling: 0, the center and the maximum stay where they are.
 	uint32_t scaleUp(uint32_t value, int fromBits, int toBits) noexcept;

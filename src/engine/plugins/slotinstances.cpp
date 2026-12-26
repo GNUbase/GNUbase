@@ -25,7 +25,7 @@ namespace gnubase::engine::plugins
 		{
 			Deactivate,
 			Reactivate,
-			LowLatency, // switches the plugin's low-latency mode to Instance::lowLatency and activates it again
+			LowLatency, // switches the plugin's low-latency mode to Instance::askedLowLatency and activates it again
 			Destroy,
 		};
 	}
@@ -243,8 +243,9 @@ namespace gnubase::engine::plugins
 		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
 		// brings the loaded parameters into the document.
 		std::atomic<uint32_t> pendingLoads{0};
-		std::atomic<bool> dirty{false};    // the plugin marked its state as changed, for takeStateDirty
-		std::atomic<bool> flushing{false}; // a job that flushes the inactive plugin's parameters waits (postFlush)
+		std::atomic<bool> dirty{false};      // the plugin marked its state as changed, for takeStateDirty
+		std::atomic<bool> flushing{false};   // a job that flushes the inactive plugin's parameters waits (postFlush)
+		std::atomic<bool> lowLatency{false}; // the plugin is in its low-latency mode
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
@@ -263,8 +264,10 @@ namespace gnubase::engine::plugins
 		bool inGraph = false;
 		bool leaving = false;            // waits for retire
 		Action action = Action::Destroy; // what retire does with it
-		bool lowLatency = false;         // the low-latency mode Action::LowLatency switches to
-		double triedRate = 0.0;          // what it was last activated for: a plugin that failed isn't tried again
+		// The low-latency mode the plugin was last asked for. It differs from lowLatency while the job that switches it
+		// waits, which reads it, and after the plugin refused.
+		bool askedLowLatency = false;
+		double triedRate = 0.0; // what it was last activated for: a plugin that failed isn't tried again
 		uint32_t triedFrames = 0;
 		std::map<uint32_t, double> inactive; // inactiveParameters, for the jobs that save its state
 
@@ -326,8 +329,15 @@ namespace gnubase::engine::plugins
 					return current->failed(); // meanwhile, such as a crash
 				if (data.empty())
 					return true;
-				LiveState saved{
-					plugin, base, std::make_shared<const std::vector<uint8_t>>(std::move(data)), std::move(delivered)};
+				// The same as last time stays the same buffer: every render of a command keeps the states it asked for
+				// until the last one is done, and they can be megabytes (#3055). SlotInstances::update makes a plugin
+				// again when its slot's state is another buffer, so code that puts a saved state back into the same
+				// slot must copy it to force a new instance.
+				const std::optional<LiveState> last = savedLast();
+				LiveState::State blob = last && last->state && *last->state == data
+					? last->state
+					: std::make_shared<const std::vector<uint8_t>>(std::move(data));
+				LiveState saved{plugin, base, std::move(blob), std::move(delivered)};
 				const std::scoped_lock lock(mutex);
 				live = std::move(saved);
 				return true;
@@ -398,8 +408,12 @@ namespace gnubase::engine::plugins
 					break;
 				case Action::LowLatency:
 					current->deactivate();
-					if (auto* low = plugin::extension<plugin::LowLatency>(current->plugin()))
-						low->setLowLatency(lowLatency);
+					if (auto* low = plugin::extension<plugin::LowLatency>(current->plugin());
+						low != nullptr && low->setLowLatency(askedLowLatency))
+						lowLatency = askedLowLatency;
+					else
+						logging::warning("Plugin slot {}: {} doesn't turn its low-latency mode {}", slot, plugin,
+							askedLowLatency ? "on" : "off");
 					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
 					break;
 				}
@@ -811,9 +825,16 @@ namespace gnubase::engine::plugins
 		if (found == m_instances.end())
 			return;
 		const std::shared_ptr<Instance>& instance = found->second;
-		if (instance->lowLatency == enabled || instance->leaving)
-			return; // retire comes first
-		instance->lowLatency = enabled;
+		if (instance->leaving || instance->askedLowLatency == enabled)
+			return; // retire comes first, or it was asked already
+		{
+			const std::scoped_lock lock(instance->mutex);
+			if (instance->status == "loading")
+				return; // a job is on it, and the graph is built again after
+		}
+		instance->askedLowLatency = enabled;
+		if (instance->lowLatency == enabled)
+			return; // it refused to leave this mode
 		instance->action = Action::LowLatency;
 		// Out of the graph first, if it is in one: retire acts once the audio thread runs a graph without it.
 		instance->inGraph = false;
@@ -825,6 +846,12 @@ namespace gnubase::engine::plugins
 	{
 		const auto found = m_instances.find(slot);
 		return found != m_instances.end() && found->second->lowLatency;
+	}
+
+	bool SlotInstances::refusedLowLatency(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		return found != m_instances.end() && found->second->askedLowLatency && !found->second->lowLatency;
 	}
 
 	bool SlotInstances::hasLowLatency(uint64_t slot) const
@@ -1292,6 +1319,118 @@ namespace gnubase::engine::plugins
 							}
 						}
 						result.changed = true;
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
+	SlotInstances::PendingEditor SlotInstances::setEditorShown(uint64_t slot, bool shown)
+	{
+		auto promise = std::make_shared<std::promise<EditorResult>>();
+		std::future<EditorResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			EditorResult failed;
+			failed.error = "the slot has no plugin";
+			promise->set_value(std::move(failed));
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, shown]() mutable
+				{
+					try
+					{
+						EditorResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						if (!processor)
+						{
+							result.error = "the slot has no plugin";
+						}
+						else if (processor->failed())
+						{
+							result.error = "the plugin failed";
+						}
+						else if (gui == nullptr)
+						{
+							result.error = "the plugin has no editor";
+						}
+						else
+						{
+							bool open = false;
+							bool currentShown = false;
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (instance->editor && instance->guiOpen)
+								{
+									open = true;
+									currentShown = instance->editor->shown;
+								}
+							}
+							if (!open)
+							{
+								result.error = "the slot's editor isn't open";
+							}
+							else if (currentShown == shown)
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (!instance->editor)
+								{
+									result.error = "the slot's editor isn't open";
+								}
+								else
+								{
+									result.ok = true;
+									result.changed = false;
+									result.floating = instance->editor->floating;
+									result.width = instance->editor->width;
+									result.height = instance->editor->height;
+									result.canResize = instance->editor->canResize;
+									result.shown = instance->editor->shown;
+								}
+							}
+							else if (!(shown ? gui->guiShow() : gui->guiHide()))
+							{
+								result.error =
+									shown ? "the plugin cannot show its editor" : "the plugin cannot hide its editor";
+							}
+							else
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (!instance->editor)
+								{
+									result.error = "the slot's editor isn't open";
+								}
+								else
+								{
+									instance->editor->shown = shown;
+									result.ok = true;
+									result.changed = true;
+									result.floating = instance->editor->floating;
+									result.width = instance->editor->width;
+									result.height = instance->editor->height;
+									result.canResize = instance->editor->canResize;
+									result.shown = shown;
+								}
+							}
+						}
 						promise->set_value(std::move(result));
 					}
 					catch (...)
