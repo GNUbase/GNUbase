@@ -2,6 +2,7 @@
 #include "uiapp.h"
 
 #include "app/headless.h"
+#include "ui/eventdisplay.h"
 #include "ui/rmlui.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
@@ -433,5 +434,10 @@ namespace gnubase::test
 			m_app.shell().step(std::chrono::milliseconds(0));
 			CHECK(value() == dragged);
 		}
+	}
+
+	bool hasCrossfade(const ui::EventDisplay& display)
+	{
+		return display.project().contains(engine::Json::json_pointer("/audioEvents/1/crossfade/from"));
 	}
 }

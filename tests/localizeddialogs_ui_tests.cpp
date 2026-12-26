@@ -2229,7 +2229,7 @@ TEST_CASE("the crossfade editor has no untranslated text in pseudo mode", "[ui]"
 	const uint64_t second = addEvent(36000);
 	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {first, second}}});
-	REQUIRE(app.waitUntil([&] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&] { return test::hasCrossfade(display); }));
 	display.select({first, second});
 	app.shell().step(std::chrono::milliseconds(0));
 	app.keys().run("audio.crossfade", Json::object(), app.main(), nullptr);

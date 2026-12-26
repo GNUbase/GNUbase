@@ -309,7 +309,7 @@ TEST_CASE("Crossfade crossfades the selected events, then opens the crossfade ed
 	CHECK(eventOf(app, events.second).at("crossfade").at("from") == events.first);
 
 	// Now the editor: the crossfade over the whole overlap of 250 ms.
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	run(app, "audio.crossfade", "#crossfade-editor");
 	CHECK(element(app, "#crossfade-mode").at("value") == "equalGain");
 	CHECK(element(app, "#crossfade-in-length").at("value") == "250.0");
@@ -359,11 +359,7 @@ TEST_CASE("Crossfade opens the editor only for a crossfade that plays between se
 	const uint64_t third = addEvent(app, events.track, eventOf(app, events.first).at("clip"), 72000);
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
 	REQUIRE(app.waitUntil(
-		[&display]
-		{
-			return display.project().at("audioEvents").size() == 3 &&
-				display.project().at("audioEvents")[1].at("crossfade").is_object();
-		}));
+		[&display] { return display.project().at("audioEvents").size() == 3 && test::hasCrossfade(display); }));
 
 	// The second and the third: the crossfade from the first one doesn't open, they crossfade.
 	display.select({events.second, third});
@@ -632,7 +628,7 @@ TEST_CASE("As Default in the crossfade editor sets the default crossfade, which 
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	choose(app, "#crossfade-mode", 2);      // custom
@@ -683,7 +679,7 @@ TEST_CASE("the crossfade editor's Play buttons audition the crossfade's parts", 
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	// A default crossfade takes the whole overlap, 36000 to 48000 samples: all three buttons play that range, each
@@ -782,7 +778,7 @@ TEST_CASE("the crossfade editor saves what it shows as a preset, which it then s
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	choose(app, "#crossfade-mode", 2);      // custom
@@ -873,7 +869,7 @@ TEST_CASE("the crossfade editor's As Default and presets keep curves drawn with 
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	choose(app, "#crossfade-mode", 2); // custom
@@ -920,7 +916,7 @@ TEST_CASE("Symmetric Fades in the crossfade editor links the fade out's and the 
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	choose(app, "#crossfade-mode", 2); // custom
@@ -952,7 +948,7 @@ TEST_CASE("the crossfade editor's displays draw the fade out's and the fade in's
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 
 	// Custom: a point in each display; the fade out's shows its curve backwards, as the fade dialog's does.
@@ -1020,7 +1016,7 @@ TEST_CASE(
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	CHECK(element(app, "#crossfade-mode").at("value") == "equalGain");
@@ -1110,7 +1106,7 @@ TEST_CASE(
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	const auto overlap = [&app](const char* side)
@@ -1223,7 +1219,7 @@ TEST_CASE("the crossfade editor's As Default and presets keep the splice points"
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	choose(app, "#crossfade-mode", 2); // custom
@@ -1279,7 +1275,7 @@ TEST_CASE("the crossfade editor's Equal Power mode disables the curve fields and
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	app.ui().click(std::nullopt, pointIn(app, "#crossfade-in-display", 0.5, 0.8), ui::MouseButton::Left, 1, {});
@@ -1353,7 +1349,7 @@ TEST_CASE("the crossfade editor's Nudge buttons move the crossfade's area or the
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	CHECK(element(app, "#crossfade-nudge-range").at("value") == "1ms");
@@ -1479,7 +1475,7 @@ TEST_CASE("the fade dialog's and the crossfade editor's displays show the wavefo
 	// The crossfade editor: the fade out's stretch of the event fading out, up to its end, and the fade in's of the
 	// event fading in, from its start, both over the whole overlap here.
 	app.call("event.crossfade", {{"events", {first, second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({first, second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	REQUIRE(app.waitUntil([&app] { return waveIn(app, "#crossfade-in-display waveform.unfaded") != nullptr; }));
@@ -1545,7 +1541,7 @@ TEST_CASE("the fade displays show an event's own clip frames at any sample rate 
 	closes(app, "#fade-editor");
 
 	app.call("event.crossfade", {{"events", {first, second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({first, second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	CHECK(app.waitUntil([&app] { return lastPeakIs(app, "#crossfade-out-display", 0.5); }));
@@ -1606,7 +1602,7 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&app, &media]
 		{ return app.call("media.peaks", {{"media", media}, {"pixels", 16}}).at("status") == "ready"; }));
 	app.call("event.crossfade", {{"events", {first, second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({first, second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	const std::string area = "#crossfade-area-display";
@@ -1703,7 +1699,7 @@ TEST_CASE("a drag of a splice point's handle in the crossfade display edits its 
 	const Events events(app);
 	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 2; }));
 	app.call("event.crossfade", {{"events", {events.first, events.second}}});
-	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+	REQUIRE(app.waitUntil([&display] { return test::hasCrossfade(display); }));
 	display.select({events.first, events.second});
 	run(app, "audio.crossfade", "#crossfade-editor");
 	const std::string area = "#crossfade-area-display";
@@ -1759,8 +1755,7 @@ namespace
 		{
 			REQUIRE(app.waitUntil([this] { return display.project().at("audioEvents").size() == 2; }));
 			app.call("event.crossfade", {{"events", {events.first, events.second}}});
-			REQUIRE(
-				app.waitUntil([this] { return display.project().at("audioEvents")[1].at("crossfade").is_object(); }));
+			REQUIRE(app.waitUntil([this] { return test::hasCrossfade(display); }));
 			display.select({events.first, events.second});
 			run(app, "audio.crossfade", "#crossfade-editor");
 		}

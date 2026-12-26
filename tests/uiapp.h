@@ -157,6 +157,10 @@ namespace gnubase::test
 	// The text of that drop-down list's selected option, empty if none is.
 	std::string selectedOption(UiApp& app, const std::string& selector);
 
+	// Whether the project that a display shows has its second audio event, with a crossfade. The display gets both
+	// later than the engine.
+	bool hasCrossfade(const ui::EventDisplay& display);
+
 	// Changes a value control step by step while the engine answers late (#716): after each step the engine has done
 	// what the UI sent, and the UI hands the answers on only after the next step sent its commands, so that the
 	// answers to earlier steps arrive during the gesture. Checks after every step that the control is where the step
