@@ -124,8 +124,9 @@ values.
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         .mixer-automation              R, W and T (button[control=read], [control=write], [control=trim], automation.md)
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
-      .mixer-latency[section=latency]  Channel Latency (audio channels and busses), hidden by default: .mixer-latency-value,
-        the total in ms, and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
+      .mixer-latency[section=latency]  Channel Latency (audio channels and busses), hidden by default:
+        .mixer-latency-value, the total in ms, and button.mixer-latency-overview, Open Channel Latency Overview (#119,
+        latency-and-monitoring.md)
 ```
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
