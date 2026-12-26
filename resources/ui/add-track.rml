@@ -92,6 +92,7 @@
 			arranger = {}, -- one per project (reference manual p. 164)
 			transpose = {}, -- one per project (reference manual p. 165)
 			chord = {}, -- one per project (reference manual p. 1319)
+			video = {"name", "count"}, -- at most two per project (reference manual p. 166)
 			vca = {"projectFolder", "name", "count"}, -- reference manual p. 154
 		}
 
@@ -557,6 +558,7 @@
 				<listitem id="type-arranger" value="arranger" data-i18n="addTrack.typeArranger"/>
 				<listitem id="type-transpose" value="transpose" data-i18n="addTrack.typeTranspose"/>
 				<listitem id="type-chord" value="chord" data-i18n="addTrack.typeChord"/>
+				<listitem id="type-video" value="video" data-i18n="addTrack.typeVideo"/>
 				<listitem id="type-vca" value="vca" data-i18n="addTrack.typeVca"/>
 			</listview>
 			<div id="track-fields"/>

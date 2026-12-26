@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1280,6 +1281,22 @@ namespace gnubase::ui
 				m_trackContents[lane->second].parts.push_back(contents);
 			if (const std::optional<size_t> taken = takeLane(part))
 				m_trackContents[*taken].parts.push_back(contents);
+		}
+		// Video events (#198): a block on the video track, named after its media file. The pictures themselves come
+		// when a codec library decodes them.
+		std::map<uint64_t, std::string> mediaNames;
+		for (const Json& poolEntry : project.at("media"))
+			mediaNames[poolEntry.at("id").get<uint64_t>()] =
+				std::filesystem::path(poolEntry.at("path").get<std::string>()).filename().u8string();
+		for (const Json& item : project.value("videoEvents", Json::array()))
+		{
+			Json event = item;
+			event["name"] = mediaNames[item.at("media").get<uint64_t>()];
+			event["color"] = nullptr;
+			const auto track = event.at("track").get<uint64_t>();
+			const double start = seconds(event.at("position").get<int64_t>(), linear[track]);
+			const double end = seconds(event.at("end").get<int64_t>(), linear[track]);
+			addEvent(event, start, end, true);
 		}
 		for (std::vector<EventLanes::Lane>* list : {&m_tracks, &m_folderData})
 			for (EventLanes::Lane& lane : *list)
