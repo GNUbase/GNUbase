@@ -325,6 +325,8 @@ add_executable(gnubase-tests
 	transportstate_tests.cpp
 	transpose_tests.cpp
 	transpose_ui_tests.cpp
+	videotrack_tests.cpp
+	video_ui_tests.cpp
 	uiapp.cpp
 	uiapp.h
 	uiapp_tests.cpp

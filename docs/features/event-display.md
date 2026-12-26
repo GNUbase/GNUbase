@@ -61,7 +61,8 @@ attributes show the view to MCP's `ui_dom`.
   file's rate, and a warped event's by its `playedLength`, where its warp ends it, its waveform stretched evenly over
   it ([warp.md](warp.md)). The project cursor follows `transport.changed`, and while playing
   `Engine::playbackPosition` once a frame. Reading the whole project after each change is simple; reading only what
-  the events name can come when projects get large.
+  the events name can come when projects get large. A video track's video events draw as blocks named after the
+  media file ([video.md](video.md)).
 - **Recording takes.** While a recording runs (`recording.changed`, or `recording.get` when the display opens), the
   display draws each track's growing files as events over its lanes with their waveforms in the track's color, from the
   take positions and file frames the recorder reports, and each MIDI and instrument track's takes as parts with their
