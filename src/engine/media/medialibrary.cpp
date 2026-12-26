@@ -349,6 +349,35 @@ namespace gnubase::engine
 			return found == attributes.end() ? Json(nullptr) : *found;
 		}
 
+		// A tag as it is compared: ASCII letters and digits only, in lower case, so that "Drum&Percussion",
+		// "Drum & Percussion" and "drum percussion" are one.
+		std::string foldedTag(const std::string& value)
+		{
+			std::string folded;
+			for (const char c : text::asciiLower(value))
+				if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+					folded += c;
+			return folded;
+		}
+
+		// Whether a media file's category or sub category tags it as drums or effects (reference manual pp. 421, 782):
+		// Drum&Percussion, Drums, Percussion, FX, Effects and the like.
+		bool drumsOrEffects(const Json& attributes)
+		{
+			for (const char* name : {"category", "subCategory"})
+			{
+				const auto found = attributes.find(name);
+				if (found == attributes.end() || !found->is_string())
+					continue;
+				const std::string tag = foldedTag(found->get<std::string>());
+				const bool fx = tag.size() >= 2 && tag.compare(tag.size() - 2, 2, "fx") == 0;
+				if (tag.find("drum") != std::string::npos || tag.find("percussion") != std::string::npos ||
+					tag.find("effect") != std::string::npos || fx)
+					return true;
+			}
+			return false;
+		}
+
 		// A file as the commands return it. entry is what the library keeps of it, or null.
 		Json media(const std::string& path, const char* type, const Json* entry)
 		{
@@ -711,6 +740,31 @@ namespace gnubase::engine
 					return after;
 				});
 		}
+	}
+
+	std::vector<std::string> independentMediaFiles(
+		const fs::path& settingsDirectory, const std::vector<std::string>& files)
+	{
+		std::vector<std::string> independent;
+		if (settingsDirectory.empty() || files.empty())
+			return independent;
+		const Library library(settingsDirectory);
+		const Json& entries = library.files();
+		const Paths paths(entries);
+		for (const std::string& file : files)
+		{
+			std::string name = file;
+			std::error_code error;
+			if (const fs::path path = fs::absolute(fs::u8path(file), error); !error)
+				name = path.lexically_normal().u8string();
+			const auto entry = entries.find(paths.find(name));
+			if (entry == entries.end())
+				continue;
+			const auto attributes = entry->find("attributes");
+			if (attributes != entry->end() && drumsOrEffects(*attributes))
+				independent.push_back(file);
+		}
+		return independent;
 	}
 
 	TextSearch::TextSearch(const std::string& search)

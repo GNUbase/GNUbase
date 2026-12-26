@@ -27,6 +27,11 @@ transpose events and controls, and MIDI parts and audio events that follow it or
   global transposition as a MIDI part's transpose does, also while the event is Independent, and Keep Transpose in
   Octave Range folds it with the rest. `project.get` gives each audio event `rootKeyTranspose` too, as each part.
   `event.glue` refuses audio events that transpose differently by their own Transpose.
+- **Media library tags** (p. 421): an audio event that `audioFile.import` makes from a file that the
+  [media library](media-library.md) tags as drums or effects (its `category` or `subCategory` names drums, percussion,
+  effects or FX) starts with Global Transpose Independent. `audioEvent.add` takes `globalTranspose` too, so that the
+  import sets it as it adds the event; the tags come from the library in the settings folder, and a file the library
+  doesn't know or doesn't tag follows.
 - **The pool's Key column** (#1555, p. 417): `clip.set` `rootKey` gives every audio event that plays the clip that
   root key, also those in inactive track versions; `pool.get` gives each clip `rootKey`, the root key its audio events
   share (`""` when they have none or differ), `rootKeysDiffer` (they differ) and `audioEvents`, how many play it
@@ -156,10 +161,12 @@ Independent; a MIDI part and an audio event in different keys selected together 
 key shown changes and after its undo.
 `tests/poolpanel_tests.cpp`: the pool's Key column, its options filled once it is used, differing keys cleared with
 "-", and disabled for a clip without audio events; View/Attributes' Root Key showing it.
+`tests/audioimport_tests.cpp`: audio events imported from files the media library tags as drums or effects, by category
+or subCategory, start Independent, and those whose tag is taken away or says something else follow.
+`tests/mediarack_ui_tests.cpp`: files tagged as drums or effects go into the project Independent by double click and by
+drag and drop, while an untagged file follows.
 
 ## Not yet
 
-Ready-made events tagged as drums or effects set to Independent (p. 421), which waits for media files to have tags (the
-media browser, #196, then #1735); live
-MIDI input through the transpose track; the transpose track's controls in the
-track controls dialog; selecting several transpose events and the Delete key.
+Live MIDI input through the transpose track; the transpose track's controls in the track controls dialog; selecting
+several transpose events and the Delete key.

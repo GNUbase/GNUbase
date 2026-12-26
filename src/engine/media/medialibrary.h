@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,12 @@ namespace gnubase::engine
 	class Jobs;
 
 	void registerMediaLibraryCommands(Engine& engine, Jobs& jobs);
+
+	// The files among files that the media library in settingsDirectory tags as drums or effects (reference manual
+	// p. 421), by their category or sub category: audio events made from them start with Global Transpose Independent.
+	// Returns the paths as given. Without a settings folder or a library, none.
+	std::vector<std::string> independentMediaFiles(
+		const std::filesystem::path& settingsDirectory, const std::vector<std::string>& files);
 
 	// A text search (reference manual pp. 782-783): words that must all be there, with "and" or +, "or" or a comma,
 	// "not" or -, parentheses, and quotation marks around a sequence of words. An operator without anything after it,

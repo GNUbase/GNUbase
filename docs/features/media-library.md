@@ -36,7 +36,10 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
 `mediaLibrary.setAttributes` gives files `category`, `subCategory`, `style`, `subStyle`, `character`, `key`, `author` and
 `comment` as text, a `rating` from 1 to 5 and a `tempo` in BPM (pp. 796-798); null or an empty text takes one away. The
 names are those that sound presets have attributes under (`instrument.savePreset`). They are kept in the library, not
-written into the files. A MIDI file shows its own first tempo until the user gives it another.
+written into the files. A MIDI file shows its own first tempo until the user gives it another. An audio event that
+`audioFile.import` makes from a file tagged as drums or effects by its `category` or `subCategory` (Drum&Percussion,
+Drums, Percussion, FX, Effects and the like) starts with Global Transpose Independent (p. 421,
+[transpose.md](transpose.md)).
 
 ## Search
 
