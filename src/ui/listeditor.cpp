@@ -1762,12 +1762,18 @@ namespace gnubase::ui
 			// Every command of a gesture does the same: add, remove or set.
 			const std::string& command = changes.begin()->first.second;
 			const std::string verb = command.substr(command.find('.') + 1);
-			const std::string action = m_strings.text(verb == "add" ? "undo.add"
-					: verb == "remove"                              ? "undo.remove"
-																	: "undo.change");
-			const std::string target = m_strings.text(notes && controllers ? "undo.events"
-					: notes                                                ? "undo.notes"
-																		   : "undo.controllers");
+			const char* actionId = "undo.change";
+			if (verb == "add")
+				actionId = "undo.add";
+			else if (verb == "remove")
+				actionId = "undo.remove";
+			const std::string action = m_strings.text(actionId);
+			const char* targetId = "undo.controllers";
+			if (notes)
+				targetId = "undo.notes";
+			if (notes && controllers)
+				targetId = "undo.events";
+			const std::string target = m_strings.text(targetId);
 			const std::string description = m_strings.text("undo.listEdit", {{"action", action}, {"target", target}});
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
 				std::move(done));
