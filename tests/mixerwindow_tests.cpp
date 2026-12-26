@@ -2364,8 +2364,7 @@ TEST_CASE(
 		window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return send().at("level") == -12.0; }));
 	// Ctrl-click gives every default send level that track.add gives a send: up to the project's maximum volume, to
-	// which the knob goes, and below the knob's -60 dB, which stays its lowest level, so that a drag changes the level
-	// as fast whatever the default is.
+	// which the knob goes, and down to silence, its lowest level.
 	app.call("project.set", {{"maxVolume", 12.0}});
 	app.call("settings.set", {{"key", "audio.defaultSendLevel"}, {"value", 10.0}});
 	REQUIRE(app.waitUntil(
@@ -2385,14 +2384,13 @@ TEST_CASE(
 					   .at("attributes")
 					   .value("default", "") == "-144";
 		}));
-	CHECK(element(app, window, control(guitar.channel, "sends.2.level")).at("attributes").value("min", "") == "-60");
+	CHECK(element(app, window, control(guitar.channel, "sends.2.level")).at("attributes").value("min", "") == "-144");
 	app.ui().click(
 		window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return send().at("level") == -144.0; }));
-	// The wheel turns it up from the knob's lowest level.
+	// The wheel turns it up from silence to -60 dB.
 	app.ui().wheel(window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, 0.0F, -1.0F);
-	REQUIRE(app.waitUntil([&] { return send().at("level") > -60.0; }));
-	CHECK(send().at("level") < -59.0);
+	REQUIRE(app.waitUntil([&] { return send().at("level") == -60.0; }));
 
 	// What another client changes shows.
 	app.call(
@@ -3253,7 +3251,7 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 		const int64_t position = historyPosition(app);
 		test::LateDrag drag(app, window, fader);
 		const double dragged = drag.move(30, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		// Then the control and the engine agree, on where the mouse left it, in one undo step.
 		REQUIRE(app.waitUntil([&] { return channel().at("volume") == Catch::Approx(dragged).margin(0.001); }));
@@ -3319,7 +3317,7 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 		const int64_t position = historyPosition(app);
 		test::LateDrag drag(app, window, knob);
 		const double dragged = drag.move(30, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		REQUIRE(app.waitUntil(
 			[&] { return channel().at("sends")[0].at("level") == Catch::Approx(dragged).margin(0.001); }));
@@ -5464,6 +5462,8 @@ TEST_CASE("bus strip section gestures keep one undo step without full project re
 			REQUIRE(elements(app, window, selector).size() == 1);
 			const double before = valueOf(app, window, selector);
 			const int64_t position = historyPosition(app);
+			// The Equalizer section scrolls in this window: the mouse goes there, which brings the knob into view.
+			app.ui().move(window, {selector, 0, std::nullopt});
 			const Drag moved = drag(app, window, selector, 4);
 			CHECK(moved.reads == 0);
 			CHECK(moved.value != before);

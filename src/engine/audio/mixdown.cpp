@@ -1467,12 +1467,20 @@ namespace gnubase::engine
 						for (const auto& [id, state] : m_channelStates)
 						{
 							int node = graph.find(id);
-							// A VCA fader's meter, and what an output bus's inserts come after (#2911).
-							if (const int source = sourceNode(id); node < 0 || (input && source >= 0))
-								node = source;
-							if (node >= 0)
-								state->meter.startAfter(
-									lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
+							const int source = sourceNode(id);
+							if (node < 0)
+								node = source; // a VCA fader's meter
+							if (node < 0)
+								continue;
+							// Behind the limiter's look-ahead whatever the meters' position, so that its gain for what
+							// comes before the range stays out, but before an output bus's post-fader inserts.
+							const auto fader = m_busFaderNodes.find(id);
+							state->sections.reductions().startAfter(
+								lead + graph.pathLatency(fader != m_busFaderNodes.end() ? fader->second : node));
+							if (input && source >= 0)
+								node = source; // what an output bus's inserts come after (#2911)
+							state->meter.startAfter(
+								lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
 						}
 						if (input) // a channel's source and inserts come before its strip's node or in it
 							for (const RenderChannel& channel : renderedSnapshot.channels)

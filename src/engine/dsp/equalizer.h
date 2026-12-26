@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 namespace gnubase::engine::dsp
 {
@@ -97,6 +98,10 @@ namespace gnubase::engine::dsp
 		void process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept;
 
 		const BandSettings& band(int index) const { return m_bands[static_cast<size_t>(index)]; }
+
+		// The gain in dB at each of the frequencies (Hz), from the coefficients its settings design once every glide
+		// is over, for curve displays. Not on the audio thread.
+		std::vector<double> response(const std::vector<double>& frequencies) const;
 
 	private:
 		static constexpr int g_maxSections = 4; // order 8

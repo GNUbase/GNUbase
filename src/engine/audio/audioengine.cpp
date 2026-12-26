@@ -1269,6 +1269,7 @@ namespace gnubase::engine
 				desc = graph::describe(snapshot, fading);
 			}
 		m_sourceNodes.clear();
+		m_busFaderNodes.clear();
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 		{
 			const graph::NodeDesc& node = desc.nodes[n];
@@ -1276,6 +1277,8 @@ namespace gnubase::engine
 				m_sourceNodes[node.object] = static_cast<int>(n);
 			else if (node.kind == graph::NodeKind::Channel || node.kind == graph::NodeKind::VcaMeter)
 				m_sourceNodes.emplace(node.object, static_cast<int>(n)); // unless it has a source node
+			else if (node.kind == graph::NodeKind::BusFader)
+				m_busFaderNodes[node.object] = static_cast<int>(n);
 		}
 
 		// Audio tracks play their playlists.

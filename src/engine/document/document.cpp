@@ -293,6 +293,12 @@ namespace gnubase::engine
 			to.volume = std::clamp(to.volume + moved, g_minChannelVolume, project.maxVolume);
 	}
 
+	double linkedLevelMove(double from, double to)
+	{
+		constexpr double lowest = -60.0;
+		return std::max(to, lowest) - std::max(from, lowest);
+	}
+
 	time::Ticks longestProjectTicks(const Project& project)
 	{
 		return project.tempo.toTicks(

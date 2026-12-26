@@ -1232,7 +1232,54 @@
 	{
 		background-color: #c92d42;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-reduction
+	{
+		background-color: #eef1f5;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #9a6500;
+	}
+	eqdisplay
+	{
+		background-color: #eef1f5;
+		border-radius: 3dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #b9c1cc;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #0969da;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #566273;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #eef1f5;
+		background-color: #6554c0;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #17202d;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #566273;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #566273;
+		font-size: 8dp;
+	}
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -2605,7 +2652,7 @@
 	.mixer-channel button.mixer-edit:active
 	{
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 	}
 	.info-line .info-field textdisplay

@@ -1115,10 +1115,11 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel, VCA fader and bus with slots
-		Transport m_transport;                  // advanced by the audio thread
-		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
-		double m_transportRate = 0.0;           // 0 before the first sync
+		std::map<ObjectId, int> m_sourceNodes;   // rebuild: per channel, VCA fader and bus with slots
+		std::map<ObjectId, int> m_busFaderNodes; // rebuild: per bus with post-fader slots, the node with its strip
+		Transport m_transport;                   // advanced by the audio thread
+		time::TempoMap m_transportTempo{120.0};  // what its positions are in, with the sample rate; command thread
+		double m_transportRate = 0.0;            // 0 before the first sync
 		std::optional<TransportState> m_restoredTransport;
 		bool m_transportMoved = false; // takeTransportMove
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command

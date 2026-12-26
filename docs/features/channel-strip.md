@@ -60,6 +60,12 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   applied from that sample on, so the level steps up by the reduction it was doing. A limiter that `channel.set` turns
   on changes the channel's latency, and the new graph's delay compensation starts it with its look-ahead (1 ms) of
   silence.
+- **Gain reduction** (#2925): after each block the strip publishes by how many dB its gate, its compressor (without the
+  makeup gain) and its limiter reduced the level at most in it (`ReductionMeter`, [metering.md](metering.md)), which
+  `meter.get` returns as a channel's or bus's `gainReduction`.
+- **The equalizer's response** (#2922): `engine::eqResponse` (`src/engine/audio/eqresponse.h`) gives the gain of a strip's
+  bands and cuts that are on at any frequencies, from the same `dsp::Equalizer` designs that filter the sound, for the
+  curve display.
 - **Parameters and automation** (#658): every setting is a parameter with a target of type `strip` and an id
   (`StripParameter`, `src/engine/document/stripparameters.h`), in `parameter.list`, `parameter.get` and
   `parameter.set` with its range, unit and options, and a target of automation lanes ([automation.md](automation.md),
@@ -120,6 +126,13 @@ sends `channel.set` for a track channel or `bus.set` for a bus with that value, 
 turns or held arrow key as one undo step (`EngineBinding::sendStep`, #716); the strip shows the engine's values after
 every undo step, whichever client changed them.
 
+The knobs' tooltips show their values, and a double click types one ([widgets.md](widgets.md), #2919). The Equalizer
+section has the curve display `<eqdisplay>` above its bands ([widgets.md](widgets.md), #2922), larger and with labels in
+the channel settings window: a click, drag or double click in it sends `channel.set` or `bus.set` with the band's
+changes, a press and its drag as one undo step, and it follows the engine's settings and the automation as the knobs
+do. In the Strip section a bar under each module's controls (`.mixer-reduction`, #2925) shows its gain reduction, full
+at 30 dB, falling back by `meter.fallback` as the meters do and empty while the module is off.
+
 Bus controls follow `bus.sections.changed` and `bus.volume.changed` in place, so each drag step needs no full project
 read. Bus strips have the same section defaults, cut slopes, EQ types and controls as audio channels. Their sends,
 panner and channel state buttons stay absent. MIDI and VCA strips have no Pre/EQ/Strip controls. A bus strip has the
@@ -133,9 +146,9 @@ Sections shows them, with the same settings, ranges, choices and `channel.set` p
 ## Not yet
 
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
-maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
-reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, and pre-fader
-and post-fader insert slots. The channel settings window shows them for one channel
+maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, the
+gate's state LED, the EQ curve in the inspector, enlarged by a click and with a spectrum behind it, Invert EQ Settings,
+note names for frequencies, EQ and strip presets, and pre-fader and post-fader insert slots. The channel settings window shows them for one channel
 ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
 sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
 devices.
@@ -151,8 +164,12 @@ devices.
   one turned on with new settings, or whose settings changed while it was off, comes in at them; the bands' Q, band 1 as
   a low cut, and the attack and release times of the dynamics; the pre section drives a plugin slot and the EQ lifts
   what comes out of it; the limiter's latency, and that the limiter delays its channel only while that latency counts
-  its look-ahead; and that a change takes effect at once, not glides, while the user setting `audio.eqTransition` is
-  quick.
+  its look-ahead; that a change takes effect at once, not glides, while the user setting `audio.eqTransition` is
+  quick; that `engine::eqResponse` is what the bands and cuts do to sines from 50 Hz to 14 kHz; and the gain reductions
+  that `meter.get` returns for a channel and an output bus.
+- `tests/mixercontrols_ui_tests.cpp`: the knobs' values in their tooltips and typed; the curve display's clicks, drags
+  with and without modifiers and double clicks, that it follows other clients also during a drag, and its golden image
+  `equalizer-curve.png`; and the gain reduction bars.
 - `tests/busautomation_tests.cpp`: a bus's lanes: added, refused (twice, other targets, a track and a bus, no such bus,
   values out of range), listed, listed as targets, undone and redone, saved and loaded, and taken away with their bus;
   an output bus's pre gain lane steps the level of the sine it passes and the static value plays again with reading off,

@@ -2273,17 +2273,21 @@ TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo
 		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
 	};
 
-	// Volume: a drag to the left end is -60 dB and one undo step.
+	// Volume: a drag to the left end is silence and one undo step.
 	int64_t before = position();
 	drag(audio, "volume", -400);
-	REQUIRE(tracks.app.waitUntil(
-		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(audio).at("volume") == -144.0; }));
 	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
 	CHECK(lastAction() == "Change Volume");
 	tracks.app.call("history.undo");
 	REQUIRE(
 		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
 	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+	// The slider has the mixer faders' scale: -6 dB is at 0.55.
+	const std::string slider = row(audio) + " slider[control=volume]";
+	CHECK(std::abs((tracks.box(slider + " .slider-fill").at("width").get<double>() /
+					   tracks.box(slider + " .slider-track").at("width").get<double>()) -
+			  0.55) < 0.03);
 
 	// Pan: a drag to the right end is 1, one undo step.
 	before = position();

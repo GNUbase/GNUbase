@@ -1234,7 +1234,54 @@
 	{
 		background-color: #ff5270;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-reduction
+	{
+		background-color: #090b18;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #ffc44d;
+	}
+	eqdisplay
+	{
+		background-color: #090b18;
+		border-radius: 3dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #303754;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #10dff2;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #aeb7d0;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #090b18;
+		background-color: #e12ad8;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #f1f4ff;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #aeb7d0;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #aeb7d0;
+		font-size: 8dp;
+	}
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -2694,7 +2741,7 @@
 	{
 		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 		color: #aeb7d0;
 	}

@@ -221,9 +221,8 @@ were, and gives way to the fader in a short window down to 100 dp, scrolling ins
 the channel, which the engine would refuse as a loop: `ui::routesTo`), Pre for a pre-fader send and a knob for its
 level, whose drag is one undo step (#716). They send `channel.set` and show the engine's values after every undo step,
 as the strip's other sections do ([channel-strip.md](channel-strip.md)). Ctrl-click on a send's knob sets the default
-send level, also one below the knob's range, so it gives a send the level `track.add` gives it. The knob goes from -60
-dB to the project's maximum volume, as the fader does, whatever the default send level is, so a drag changes the level
-as fast; a knob whose send is below -60 dB stands at its lowest level, and a drag or the wheel takes it on from there.
+send level, so it gives a send the level `track.add` gives it. The knob goes from silence to the project's maximum
+volume on the faders' volume scale ([widgets.md](widgets.md)).
 The destination list ends with Add Effect Track to Send (p. 554), which opens the add track dialog's effect page for
 that send, as in the channel settings window ([channel-settings.md](channel-settings.md)). Output lists in the
 inspector and the add track dialog offer effect channels too; the inspector's leaves out the channels that would close
@@ -528,8 +527,8 @@ release and belong to milestone M19.
 - `tests/dawproject_tests.cpp` saves and loads sends, and reads them and outputs into effect channels from `project.xml`
   alone, including normalized independent and linked send Pan and pan bypass.
 - `tests/mixerwindow_tests.cpp`: the Sends section picks a destination, switches a send on and before the fader,
-  turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and below -60 dB too,
-  where the knob still starts at -60 dB, and shows another client's change; the destination lists leave out the
+  turns its level with the wheel, gives it the default send level with Ctrl-click, above +6 dB and silence too,
+  and shows another client's change; the destination lists leave out the
   channels whose audio comes back, through sends and outputs, also after another client's change to another strip's
   channel; the Routing section's input list takes an output bus as the track's input, and follows the loops as the
   track's output changes.

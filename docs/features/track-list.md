@@ -241,8 +241,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
   MIDI and instrument tracks, where it is among their default controls ([midi-recording.md](midi-recording.md)).
 - **Volume and Pan** (pp. 192–193). `volume` and `pan` are track controls of tracks with a channel: audio, instrument,
-  group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from -60 at the slider's left
-  end to the project's `maxVolume` on the right, 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
+  group, effect and folder tracks with a group channel use `channel.set` `volume` (dB, from silence at the slider's left
+  end to the project's `maxVolume` on the right on the volume scale of [widgets.md](widgets.md), 0.1 dB steps) and `pan` (-1 to 1, 0.01 steps); MIDI tracks use
   `midiVolume` (0 to 127, 127 while none is set) and `midiPan` (0 to 127, 64 while none is set). The rows show the
   sliders `slider[control=volume]` and `slider[control=pan]`, compact and side by side
   (`resources/styles/tracklist.rcss`), and follow `channel.changed` directly, so a drag's latest value shows without a

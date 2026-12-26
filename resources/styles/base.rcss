@@ -118,6 +118,62 @@ fadedisplay waveform.unfaded, crossfadedisplay waveform.unfaded
 	opacity: 0.4;
 }
 
+/* The equalizer's curve display (ui/eqdisplay.h): documents give it its size, code draws its grid and curves in <curve>
+   elements over it and places a point for each band that is on, and the axes' labels where it has some. */
+eqdisplay
+{
+	display: block;
+	position: relative;
+	overflow: hidden;
+	drag: drag;
+}
+
+eqdisplay curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+eqdisplay .eq-point
+{
+	position: absolute;
+	width: 12dp;
+	height: 12dp;
+	margin-left: -6dp;
+	margin-top: -6dp;
+	line-height: 12dp;
+	text-align: center;
+	cursor: move;
+}
+
+eqdisplay .eq-point.hidden
+{
+	display: none;
+}
+
+eqdisplay .eq-frequency, eqdisplay .eq-gain
+{
+	position: absolute;
+	line-height: 10dp;
+	pointer-events: none;
+}
+
+eqdisplay .eq-frequency
+{
+	bottom: 1dp;
+	margin-left: 2dp;
+}
+
+eqdisplay .eq-gain
+{
+	left: 2dp;
+	margin-top: -5dp;
+}
+
 /* The crossfade display (ui/widgets.h): both events of a crossfade in one display, the area where they overlap
    shaded behind their waveforms and the fades' curves, with the splice points' handles, over them. The waveforms and
    curves leave the mouse to it. */
@@ -531,6 +587,33 @@ knob .knob, knob .knob-pointer
 	top: 0;
 	width: 100%;
 	height: 100%;
+}
+
+/* A double click types the value into a text field over the knob, wider than it and not cut off by the strip or the
+   section around it. */
+knob input.text
+{
+	display: none;
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 52dp;
+	height: 18dp;
+	margin-left: -26dp;
+	margin-top: -9dp;
+	text-align: center;
+	clip: none;
+	z-index: 1;
+}
+
+knob.editing
+{
+	drag: none;
+}
+
+knob.editing input.text
+{
+	display: block;
 }
 
 fader

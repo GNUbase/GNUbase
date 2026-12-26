@@ -263,6 +263,7 @@ add_library(gnubase-engine STATIC
 	audio/automation.cpp audio/automation.h
 	audio/controlroom.cpp audio/controlroom.h
 	audio/cuedchase.cpp audio/cuedchase.h
+	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h

@@ -180,7 +180,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   private engine measures the bus itself, as its file gets it: in the bus's format, whatever device ports it is
   connected to, and without the listen bus and its dim. What the render plays before the range (#2860, above)
   isn't measured: each meter starts, with an empty RMS window, at the sample where the range reaches it behind its
-  path's latency (`LevelMeter::startAfter`), as the files do. Afterwards the meters show the live levels again, but the
+  path's latency (`LevelMeter::startAfter`), as the files do, and the strips' gain reductions there too
+  (`ReductionMeter::startAfter`). Afterwards the meters show the live levels again, but the
   maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping indicators still tell whether it
   clipped, until `meter.reset` or another project; `meter.resetOnStart` starts the main mix's over when playback starts
   ([metering.md](metering.md)).

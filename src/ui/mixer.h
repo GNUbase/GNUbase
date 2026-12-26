@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/meters.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "ui/devicepanels.h"
@@ -309,6 +310,10 @@ namespace gnubase::ui
 		// A strip's fader and one of its toggles, as the automation plays them if it does.
 		void showFader(Rml::Element& strip, const MixerChannel& channel);
 		void showButton(Rml::Element& strip, uint64_t channel, const engine::Json& json, const std::string& control);
+		// A strip's equalizer curve display, as the automation plays the equalizer and the cuts if it does.
+		void showEqualizer(Rml::Element& strip, const MixerChannel& channel);
+		// What the mouse changed in a curve display.
+		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
 		// The controls that the last automation.values moved.
 		void showPlaying();
 		void requestHardwarePorts();
@@ -585,7 +590,9 @@ namespace gnubase::ui
 			std::chrono::steady_clock::time_point at;
 			float bar = 0.0f; // the level the bar shows, which falls back from the peaks
 		};
-		std::map<uint64_t, std::vector<HeldPeak>> m_held;   // each metered channel's peak marks and bars, per side
+		std::map<uint64_t, std::vector<HeldPeak>> m_held; // each metered channel's peak marks and bars, per side
+		// The dB that each metered channel's gain reduction bars show, which fall back as the meters' do.
+		std::map<uint64_t, std::array<float, engine::StripModuleCount>> m_reductions;
 		std::chrono::steady_clock::time_point m_metersRead; // when readMeters read them last
 		Rml::ObserverPtr<Rml::Element> m_meterMenu;
 

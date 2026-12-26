@@ -484,11 +484,11 @@ namespace gnubase::ui
 			if (control == "volume")
 				return R"(<slider class="volume" control="volume" title=")" +
 					encode(strings.text("trackControls.control.volume")) +
-					R"(" min="-60" max="6" default="0" step="0.1"/>)";
+					R"(" scale="volume" unit="dB" decimals="1" min="-144" max="6" default="0" step="0.1"/>)";
 			if (control == "pan")
 				return R"(<slider class="pan" control="pan" title=")" +
 					encode(strings.text("trackControls.control.pan")) +
-					R"(" min="-1" max="1" default="0" step="0.01"/>)";
+					R"(" unit="pan" min="-1" max="1" default="0" step="0.01"/>)";
 			if (control == "timeOffset")
 				return R"(<textdisplay class="display time-offset" control="timeOffset" title=")" +
 					encode(strings.text("trackControls.control.timeOffset")) + R"("/>)";
@@ -2267,7 +2267,7 @@ namespace gnubase::ui
 		}
 		else if (isVolume)
 		{
-			low = "-60";
+			low = widgets::format(widgets::g_silence);
 			high = widgets::format(project.value("maxVolume", 6.0F));
 			fallback = "0";
 			step = "0.1";
@@ -2284,6 +2284,13 @@ namespace gnubase::ui
 			if (slider.GetAttribute<Rml::String>(key, "") != value)
 				slider.SetAttribute(key, value);
 		};
+		// A MIDI volume is a controller value; the others have the mixer faders' scale.
+		if (isVolume)
+		{
+			set("scale", midi ? "" : "volume");
+			set("unit", midi ? "" : "dB");
+			set("decimals", midi ? "0" : "1");
+		}
 		set("min", low);
 		set("max", high);
 		set("default", fallback);

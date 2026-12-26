@@ -3054,7 +3054,7 @@ namespace gnubase::engine
 				if (item.contains("level"))
 				{
 					const auto index = static_cast<size_t>(number - 1);
-					const double moved = after.sends[index].level - before.sends[index].level;
+					const double moved = linkedLevelMove(before.sends[index].level, after.sends[index].level);
 					// Like the fader, the level stops at its ends.
 					send.level = absolute ? after.sends[index].level
 										  : std::clamp(send.level + moved, g_minChannelVolume, project.maxVolume);
@@ -3110,12 +3110,14 @@ namespace gnubase::engine
 			std::set<ObjectId> soloed;
 			for (const auto& [key, member] : {std::pair{"volume", &Channel::volume}, std::pair{"pan", &Channel::pan}})
 			{
-				const double moved = channel.*member - before.*member;
-				if (parameters.contains(key) && moved != 0.0)
+				if (parameters.contains(key) && channel.*member != before.*member)
 					for (const ObjectId other : targets(key))
 					{
 						Channel& to = follower(other);
-						followLinkedMove(project, to, key, absolute ? channel.*member - to.*member : moved);
+						double moved = channel.*member - (absolute ? to : before).*member;
+						if (!absolute && member == &Channel::volume)
+							moved = linkedLevelMove(before.volume, channel.volume);
+						followLinkedMove(project, to, key, moved);
 					}
 			}
 			// The combined panner's sides, by as much as they moved, and its bypass as it is now: Q-Link only.
@@ -3188,9 +3190,9 @@ namespace gnubase::engine
 					if (item.contains("preFader"))
 						send.preFader = now.preFader;
 					if (item.contains("level"))
-						send.level = absolute
-							? now.level
-							: std::clamp(send.level + now.level - then.level, g_minChannelVolume, project.maxVolume);
+						send.level = absolute ? now.level
+											  : std::clamp(send.level + linkedLevelMove(then.level, now.level),
+													g_minChannelVolume, project.maxVolume);
 					if (item.contains("pan"))
 						send.pan = absolute ? now.pan : std::clamp(send.pan + now.pan - then.pan, -1.0, 1.0);
 				}
@@ -8895,7 +8897,8 @@ namespace gnubase::engine
 				"volume, mute, solo, "
 				"soloDefeat, listen, "
 				"monitor and recordEnable only. On a channel in a link group (linkGroup.add) the changes the group "
-				"links go on to its other channels, the fader and the pan by as much as they moved, unless linked is "
+				"links go on to its other channels, the fader and the pan by as much as they moved (a volume or a send "
+				"level below -60 dB counts as -60 dB, so that offsets last through silence), unless linked is "
 				"false; a VCA fader's buttons go on to the channels of the group it controls, all in the same undo "
 				"step. from, an object with volume, pan, panLeft, panRight, midiPan, sends (send and level), pre, eq "
 				"and strip as in the command, gives the values that they move from there in place of the static ones: "

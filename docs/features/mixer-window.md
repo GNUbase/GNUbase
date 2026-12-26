@@ -135,10 +135,13 @@ values.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
-  have a fader but no mute or solo (p. 440). The fader goes from -60 dB to the project's maximum volume, linear in dB
-  until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
-  (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
-  [busses.md](busses.md)).
+  have a fader but no mute or solo (p. 440). The fader goes from silence to the project's maximum volume on the
+  volume scale ([widgets.md](widgets.md), #2916), with 0 dB at three quarters of its travel. Its marks
+  (`.mixer-fader-scale`: the maximum volume, 0, -6, -12, -24 and -48 dB) stand to its left at the heights of its cap,
+  except on the narrowest strips, which have no room for them; the marks to its right are the meter's, on the meter's
+  own scale. Its value and dB text show the channel's volume, and a bus's its bus volume (`bus.set` `volume`, which the
+  engine applies to the bus in the graph and saves with the project, [busses.md](busses.md)). A double click on the dB
+  text types the volume, -inf for silence, as one undo step (#2919).
 - **Read, Write and Trim Automation** (pp. 870–871, 888, #122): the strip of a channel of a track has R, W and T
   (`.mixer-automation button[control=read]`, `[control=write]` and `[control=trim]`, icons `track-read-automation.svg`,
   `track-write-automation.svg` and `track-trim-automation.svg`). R shows `.checked` while every automation lane of the
@@ -478,7 +481,11 @@ workspaces ([workspaces.md](workspaces.md)).
   where the first one's visible channels end, scrolling either one moves the other by the same amount, hiding a
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
-
+- `tests/mixercontrols_ui_tests.cpp`: the volume scale (#2916): the fader's cap at a few levels, drags to the bottom,
+  which render silence, its marks at the cap's heights, the wheel around it, Ctrl-click and Shift, and the same for a
+  send level knob; linked channels' offsets through silence; a knob's tooltip with its value at rest, dragged, turned
+  and changed with the keyboard, and values typed into knobs and under the fader (#2919); the equalizer's curve display
+  and the gain reduction bars ([channel-strip.md](channel-strip.md)).
 - `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
   upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
   the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from

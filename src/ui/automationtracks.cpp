@@ -32,7 +32,7 @@ namespace gnubase::ui
 		constexpr double g_editorEdge = 6.0;    // dp either side of the automation event editor's borders
 		constexpr double g_editorCorner = 12.0; // dp: its top corners tilt, the middle of its top scales
 		constexpr double g_editorMargin = 10.0; // dp between the editor's box and the points in it
-		constexpr double g_volumeFloor = -60.0; // dB at the bottom of a volume lane, as the mixer's fader shows it
+		constexpr double g_volumeFloor = -60.0; // dB at the bottom of a volume lane
 		constexpr double g_reduction = 2.0;     // dp that a drawn curve may stray from the points it keeps
 		constexpr int g_sinePoints = 16;        // points per period of the line tool's sine
 		constexpr double g_pi = 3.14159265358979323846;
@@ -176,8 +176,8 @@ namespace gnubase::ui
 		}
 	}
 
-	// ponytail: a volume lane shows -60 dB to the maximum in a straight line, as the mixer's fader does; a fader law
-	// can come with the mixer's.
+	// ponytail: a volume lane shows -60 dB to the maximum in a straight line; the mixer faders' scale
+	// (widgets::volumePosition) when lanes should follow it.
 	double EventDisplay::displayValue(const Json& info, double value)
 	{
 		if (!info.is_object())
