@@ -145,7 +145,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
     players take its channels for those of the layout that Vorbis has with as many. GNUbase doesn't: where the order isn't
     that layout's, the comment `GNUBASE_CHANNEL_ORDER` has, for each channel of the exported format, the file's channel
     it is (from 0), and the reader goes by it (#3117). So After Export and a later import play every layout on the speakers
-    it was exported from. Files of such layouts exported before #3117 don't have the comment.
+    it was exported from. Files of such layouts exported before #3117 don't have the comment. A program that changes the
+    channels but keeps the comments leaves a wrong one, and of a file of chained streams only the first stream's counts.
   - `tags` has the texts `title`, `artist`, `album`, `year`, `genre`, `track` and `comment`, for both formats: an
     ID3v2.4 tag with UTF-8 texts in MP3 files, comments (`TITLE`, `DATE`, `TRACKNUMBER` and so on) in Ogg Vorbis files.
     Empty ones are left out. Other formats refuse them.

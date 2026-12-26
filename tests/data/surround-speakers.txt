@@ -18,3 +18,13 @@ ffmpeg -f lavfi -i "aevalsrc=0.05*sin(2*PI*60*t)|0.1*sin(2*PI*60*t)|0.15*sin(2*P
 (AAC: -c:a aac -aac_pns 0 -aac_coder fast -b:a 192k instead of the Vorbis options; 7.1: |0.3*...|0.35*..., c=7.1 and
   -b:a 600k. libvorbis makes the LFE channel of a 5.1 file some 20 % louder.)
 ffmpeg -i aac-surround-51.m4a -c copy -f adts aac-surround-51.aac
+
+aac-surround-51-side.m4a, aac-surround-51-side.aac, aac-surround-50-side.m4a and aac-surround-31.m4a are the same for
+the layouts 5.1(side), 5.0(side) (0.05 L, 0.1 R, 0.15 C, 0.2 Ls, 0.25 Rs) and 3.1, for which FFmpeg 7.1 writes a program
+config element and stores the channels in WAVE's order, and aac-surround-71.aac is aac-surround-71.m4a as an ADTS stream:
+
+ffmpeg -f lavfi -i "aevalsrc=0.05*sin(2*PI*60*t)|...:s=48000:c=5.1(side):d=1" -c:a aac -aac_pns 0 -aac_coder fast
+  -b:a 192k -threads 1 -map_metadata -1 -fflags +bitexact aac-surround-51-side.m4a
+(5.0(side) and 3.1 likewise.)
+ffmpeg -i aac-surround-51-side.m4a -c copy -f adts aac-surround-51-side.aac
+ffmpeg -i aac-surround-71.m4a -c copy -f adts aac-surround-71.aac

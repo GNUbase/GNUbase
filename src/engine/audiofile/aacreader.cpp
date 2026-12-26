@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/aacreader.h"
 
+#include "engine/audiofile/aacchannels.h"
 #include "engine/audiofile/channelorder.h"
 #include "engine/audiofile/moviereader.h"
 
@@ -910,6 +911,11 @@ namespace gnubase::engine::detail
 			AacReader(File file, const std::string& path, Stream stream)
 				: m_file(std::move(file)), m_stream(std::move(stream))
 			{
+				const std::optional<AacLayout> layout = m_stream.adts
+					? (readUnit(0) ? adtsLayout(m_bytes.data(), m_bytes.size()) : std::nullopt)
+					: aacConfigLayout(m_stream.config.data(), m_stream.config.size());
+				if (layout && !layout->decoderConfig.empty())
+					m_stream.config = layout->decoderConfig;
 				openDecoder(path);
 				// FAAD2 gives no samples for the first block it decodes, which only fills the transform's overlap: it
 				// stands for the encoder's first 1024 frames of priming. The second says what a block holds.
@@ -935,14 +941,20 @@ namespace gnubase::engine::detail
 				m_order = sameOrder(frame.channels);
 				if (frame.channels <= 8)
 				{
+					// The channels come in the stream's order, for the channel configurations C first (ISO/IEC
+					// 14496-3), and go into WAVE's (#3117). FAAD2's channel_position is right for the configurations
+					// and for mono and stereo, and only a guess for more channels with a program config element: see
+					// aacchannels.h.
 					std::array<uint32_t, 8> speakers{};
-					for (size_t i = 0; i < frame.channels; ++i)
-						speakers[i] = speakerOf(frame.channel_position[i]);
-					// FAAD2 gives the channels in the order of the stream, C first (ISO/IEC 14496-3's channel
-					// configurations, or the stream's program config element), and each one's speaker in
-					// channel_position: they go into WAVE's order (#3117).
+					if (!layout || frame.channels <= 2)
+						for (size_t i = 0; i < frame.channels; ++i)
+							speakers[i] = speakerOf(frame.channel_position[i]);
+					else if (layout->channels == frame.channels)
+						speakers = layout->speakers;
 					m_order = waveOrder(speakers, frame.channels);
-					m_info.channelSpeakers = inOrder(speakers, m_order);
+					if (std::find(speakers.begin(), speakers.begin() + frame.channels, 0U) ==
+						speakers.begin() + frame.channels)
+						m_info.channelSpeakers = inOrder(speakers, m_order);
 				}
 
 				// The audio is what the file's metadata says, less what can't be decoded: the first block. A file

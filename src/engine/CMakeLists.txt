@@ -302,6 +302,7 @@ add_library(gnubase-engine STATIC
 	audio/transporthistory.h
 	audio/transportjumps.h
 	audio/warploader.cpp audio/warploader.h
+	audiofile/aacchannels.cpp audiofile/aacchannels.h
 	audiofile/aacreader.cpp
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h

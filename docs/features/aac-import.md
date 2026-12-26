@@ -4,10 +4,29 @@
 takes): in M4A and MP4 containers (`.m4a`, `.mp4`, and `.aac` files that are one) and as raw ADTS streams (`.aac`). Like
 the other formats it is recognized by content, whatever the file is called, and import, `media.add` and the disk
 streams read it through the same reader. `AudioFileInfo::format` is `Aac`, the samples are 32-bit float, and the speakers
-come from the stream's channel positions (mono is the center, stereo left and right, the rest as far as the stream
-names them). Surround channels, which AAC stores from the center on, come in WAVE's order (#3117,
-[file-import.md](file-import.md)). Channel configuration 7 is taken as FAAD2 does, for 7.1 with side and rear speakers,
-as FFmpeg's encoder writes it, though the standard has the second pair in front.
+come from the stream (mono is the center, stereo left and right, more as below).
+
+## Surround
+
+Surround channels come in WAVE's order (#3117, [file-import.md](file-import.md)). Where the stream says their speakers:
+
+- **A channel configuration** from 1 to 7 stores them from the center on, such as C L R Ls Rs LFE for 5.1. 7 is taken as
+  FAAD2 does, for 7.1 with side and rear speakers, as FFmpeg's encoder writes it, though the standard has the second pair
+  in front. FAAD2 doesn't take the later ones, such as 11 and 12.
+- **A program config element** (PCE) lists single and paired elements in front, at the sides, in the back and for LFE,
+  for every other layout. FAAD2 tells only how many channels each group has and guesses the rest, so
+  `src/engine/audiofile/aacchannels.cpp` reads the PCE itself, from the M4A file's decoder configuration or the first
+  block of an ADTS stream. The standard lists the front from the center outwards and the back towards the center.
+  FFmpeg's encoder up to 8.1 doesn't: it stores WAVE's order, cut into elements so that LFE is a single side element and
+  the front pair comes before C (5.1(side), the layout of audio decoded from AC-3, is such a file). A front pair before
+  a front single tells these files, and their channels stay as they are stored.
+
+Some of FFmpeg's layouts have the same elements (6.1, 6.1(back) and 6.1(front); 7.0 and 7.0(front); 7.1 with a PCE,
+7.1(wide) and 7.1(wide-side)): their order is right, but `channelSpeakers` is absent, so `clip.statistics` weights them
+as the default format of their channel count. The same goes for a PCE that is damaged or lists something else, such as
+height speakers or, in an ADTS stream, elements that aren't in the order of their tags: the channels keep the stored
+order. FAAD2 loses the center of a file whose center and LFE elements have the same tag unless the center comes first
+(FFmpeg's 3.1), so there it gets the decoder configuration without the PCE.
 
 ## Import
 
@@ -88,5 +107,6 @@ them, 16-bit) within a tolerance, checks the lengths (a quarter second is 11025 
 edit list or tag), seeking against a sequential read across the grid, cut off and damaged files (including a `co64`
 offset near 2^64 and an out-of-range iTunSMPB length), an unreadable or QuickTime-style tag falling back to the edit
 list, and an ADTS stream with APEv2 and ID3v1 tags appended. Their encoding is in the comment at the top of the test
-file. It also reads 5.1 and 7.1 files with a level of its own on each speaker, which come in WAVE's order, also after a
-seek (#3117). `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.
+file. It also reads 3.1, 5.0, 5.1 and 7.1 files with a level of its own on each speaker, with and without a program config
+element, which come in WAVE's order, also after a seek, and checks the speakers of such elements in the standard's order,
+FFmpeg's and others, and damaged ones (#3117). `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.

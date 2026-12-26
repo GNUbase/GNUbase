@@ -31,13 +31,15 @@ such place, with recordings left out.
 
 Surround Ogg Vorbis and AAC files come in the order of the [channel formats](channel-formats.md), which is WAVE's: a 5.1
 file is L R C LFE Ls Rs, though it is stored as L C R Ls Rs LFE in Ogg Vorbis ([Vorbis I, section
-4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)) and as C L R Ls Rs LFE in AAC (the channel configurations of
-ISO/IEC 14496-3). `AudioFileReader` reorders them (#3117, `src/engine/audiofile/channelorder.h`), so everything that reads a
-file gets the same order: the import and its split files, playback of a file used where it is, waveforms, previews and
-statistics. Channels keep the order of the file if one has no known speaker or two have the same, or if there are more than
-eight. The 6.1 layout of Ogg Vorbis becomes WAVE's, L R C LFE Cs Sl Sr, for which there is no channel format. WAV files
-converted by an import before #3117 keep the codec's order: import the file again. The other formats' channels, such as those
-of an AIFF file with a layout of its own, come as they are stored.
+4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)) and mostly as C L R Ls Rs LFE in AAC (the channel
+configurations of ISO/IEC 14496-3; [aac-import.md](aac-import.md) has the others). `AudioFileReader` reorders them
+(#3117, `src/engine/audiofile/channelorder.h`), so everything that reads a file gets the same order: the import and its
+split files, playback of a file used where it is, waveforms, previews and statistics. Channels keep the order of the
+file if one has no known speaker or two have the same, or if there are more than eight. The 6.1 layout of Ogg Vorbis
+becomes WAVE's, L R C LFE Cs Sl Sr, for which there is no channel format. WAV files converted by an import before #3117
+keep the codec's order: import the file again. So do the WAV files that offline processing, sample editor edits and the
+like made before #3117 of an Ogg Vorbis or AAC file used where it is, until they are rendered again. The other formats'
+channels, such as those of an AIFF file with a layout of its own, come as they are stored.
 
 The options of the reference's Import Options dialog:
 

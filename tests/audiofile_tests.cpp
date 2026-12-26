@@ -367,6 +367,53 @@ TEST_CASE("surround Ogg Vorbis files are read in WAVE's speaker order (#3117)", 
 	}
 }
 
+TEST_CASE(
+	"an Ogg Vorbis file with a channel order that isn't one of its channels has Vorbis's (#3117)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string path = utf8(dir.path() / "comment.ogg");
+	test::Audio audio;
+	audio.channels = 3;
+	audio.sampleRate = 48000;
+	for (size_t frame = 0; frame < 9600; ++frame)
+		for (size_t c = 0; c < 3; ++c)
+			audio.samples.push_back(static_cast<float>(0.2 * static_cast<double>(c + 1) *
+				std::sin(2.0 * g_pi * 200.0 * static_cast<double>(frame) / 48000.0)));
+	for (const char* order : {"0 1 1", "0 1 7", "0,1,2", "0 1", "0 1 2 3 4 5", ""})
+	{
+		CAPTURE(order);
+		// The writer refuses such an order: the title's comment becomes the order's, which is as long.
+		const std::string comment = std::string("GNUBASE_CHANNEL_ORDER=") + order;
+		WriteOptions options;
+		options.format = AudioFormat::OggVorbis;
+		options.oggQuality = 8;
+		options.tags.emplace();
+		options.tags->title = std::string(comment.size() - 6, 'x');
+		writeFile(path, audio, options);
+		std::string bytes = allBytes(path);
+		const size_t at = bytes.find("TITLE=x");
+		REQUIRE(at != std::string::npos);
+		bytes.replace(at, comment.size(), comment);
+		const std::vector<size_t> pages = oggPages(bytes);
+		REQUIRE(at > pages.at(1));
+		REQUIRE(at + comment.size() < pages.at(2));
+		setGranule(bytes, pages.at(1), pages.at(2), 0); // for the checksum
+		writeBytes(path, bytes);
+
+		const auto reader = AudioFileReader::open(path);
+		CHECK(reader->info().channelSpeakers == std::array<uint32_t, 8>{1, 2, 4});
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.frames() == 9600);
+		for (const auto& [channel, source] : {std::pair<size_t, size_t>{0, 0}, {1, 2}, {2, 1}})
+		{
+			double sum = 0.0;
+			for (size_t frame = 1200; frame < 8400; ++frame) // 30 periods
+				sum += std::pow(static_cast<double>(read.samples[(frame * 3) + channel]), 2.0);
+			CHECK(std::abs(std::sqrt(sum / 3600.0) - (0.2 * static_cast<double>(source + 1))) < 0.05);
+		}
+	}
+}
+
 TEST_CASE("channels whose speakers aren't all known and different keep their order (#3117)", "[unit]")
 {
 	using Order = detail::ChannelOrder;

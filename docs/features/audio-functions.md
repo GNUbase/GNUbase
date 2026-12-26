@@ -57,7 +57,7 @@ if the document changes meanwhile.
   9639](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.6.2), or its standard layout without a usable tag. FLAC
   masks can leave trailing channels unassigned, including every channel with a zero mask; these have unit weight. Ogg
   Vorbis files of one to eight channels have the speakers of [Vorbis I, section
-  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html), AAC files those that the decoder names. Both are decoded
+  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html), AAC files those that the stream says. Both are decoded
   into WAVE's order ([file-import.md](file-import.md), #3117), so the statistics list their channels as L R C LFE Ls Rs,
   not in the codec's order; Ogg Vorbis files exported from a layout that Vorbis doesn't have count as files without a
   usable layout. AIFF reads the
