@@ -68,4 +68,5 @@ the view with edits in both directions, with the audio thread under the RT check
 frame through a plugin host process. "the system's own Audio Units are found by a scan, process and keep their state"
 does that with every unit of the system's `CoreAudio.component`. The bridges' tests run the Audio Units in the x86_64 host too.
 `.github/workflows/macos-plugins.yml` runs all of them (tags `[au]` and `[bridge]`) on Apple Silicon once a week and for
-pull requests that change the adapter, the frames or the bridges.
+pull requests that change the adapter, the frames or the bridges. It builds only their two test files
+(`GNUBASE_TEST_FILES` in `tests/CMakeLists.txt`): a new file with these tags has to be added there.
