@@ -444,9 +444,8 @@ namespace gnubase::engine
 		startParameters["properties"]["sections"] = Json::parse(R"({"type":"array", "maxItems":65536,
 			"items":{"type":"object", "additionalProperties":false, "required":["start","end"],
 			"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":0}}}})");
-		const Json cdSchema =
-			Json::parse(R"({"type":"object","additionalProperties":false,"required":["drive","track"],
-			"properties":{"drive":{"type":"string"},"track":{"type":"integer"}}})");
+		const Json cdSchema = Json::parse(R"({"type":"object","additionalProperties":false,
+			"required":["drive","track"],"properties":{"drive":{"type":"string"},"track":{"type":"integer"}}})");
 		startParameters["properties"]["cd"] = cdSchema;
 		status["properties"]["cd"] = cdSchema;
 		Json scrubParameters = parameters;
