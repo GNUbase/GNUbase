@@ -760,7 +760,9 @@ namespace gnubase::engine
 		for (const char c : text::asciiLower(tag))
 		{
 			if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+			{
 				word += c;
+			}
 			else if (!word.empty())
 			{
 				words.push_back(word);
