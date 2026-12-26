@@ -242,7 +242,7 @@ namespace gnubase::engine
 			time::Samples previous = warp.gridStart;
 			for (const BeatEdit& edit : warp.beats)
 			{
-				const double frame = static_cast<double>(edit.frame);
+				const auto frame = static_cast<double>(edit.frame);
 				if (!insertion && frame >= heardStart && frame < heardEnd)
 					continue;
 				const auto next = static_cast<time::Samples>(std::llround(moved(frame)));
@@ -327,7 +327,7 @@ namespace gnubase::engine
 					for (size_t i = 0; i < behind.size(); ++i)
 					{
 						const WarpMarker& marker = behind[i];
-						if (marker.position <= range.start || marker.target <= heardStart ||
+						if (marker.position <= range.start || static_cast<double>(marker.target) <= heardStart ||
 							marker.position >= length || marker.target >= length)
 							continue;
 						const double slope = (static_cast<double>(marker.target) - heardStart) /
