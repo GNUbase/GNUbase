@@ -188,7 +188,7 @@ namespace gnubase::engine
 		if (!json.is_object())
 		{
 			if (warnings != nullptr)
-				warnings->push_back("the ADM object structure was dropped: it is no object");
+				warnings->emplace_back("the ADM object structure was dropped: it is no object");
 			return structure;
 		}
 		if (json.contains("groups"))
@@ -197,7 +197,7 @@ namespace gnubase::engine
 			if (!json.at("groups").is_array())
 			{
 				if (warnings != nullptr)
-					warnings->push_back("the ADM object groups were dropped: groups is no array");
+					warnings->emplace_back("the ADM object groups were dropped: groups is no array");
 			}
 			else
 			{
@@ -208,10 +208,11 @@ namespace gnubase::engine
 						!seen.insert(item.get<std::string>()).second)
 					{
 						if (warnings != nullptr)
-							warnings->push_back("an ADM object group was dropped: groups have unique, non-empty names");
+							warnings->emplace_back(
+								"an ADM object group was dropped: groups have unique, non-empty names");
 						continue;
 					}
-					structure.groups.push_back(item.get<std::string>());
+					structure.groups.emplace_back(item.get<std::string>());
 				}
 			}
 		}
@@ -230,7 +231,7 @@ namespace gnubase::engine
 				item.at("id").get<ObjectId>() == 0)
 			{
 				if (warnings != nullptr)
-					warnings->push_back("an ADM object was dropped: it has no usable id");
+					warnings->emplace_back("an ADM object was dropped: it has no usable id");
 				continue;
 			}
 			Staged entry;
@@ -238,7 +239,7 @@ namespace gnubase::engine
 			if (!entries.insert(entry.object.id).second)
 			{
 				if (warnings != nullptr)
-					warnings->push_back(
+					warnings->emplace_back(
 						"ADM object " + std::to_string(entry.object.id) + " was dropped: its id is used twice");
 				continue;
 			}
@@ -246,33 +247,34 @@ namespace gnubase::engine
 			if (entry.object.bed && bed)
 			{
 				if (warnings != nullptr)
-					warnings->push_back("ADM object " + std::to_string(entry.object.id) +
+					warnings->emplace_back("ADM object " + std::to_string(entry.object.id) +
 						" was dropped: the project already has a bed");
 				continue;
 			}
 			bed = bed || entry.object.bed;
 			if (item.contains("name") && item.at("name").is_string() && !item.at("name").get<std::string>().empty())
+			{
 				entry.object.name = item.at("name").get<std::string>();
+			}
 			else
-				entry.object.name = entry.object.bed ? "Bed"
-													 : defaultObjectName(
-														   [&]
-														   {
-															   std::vector<AdmObject> existing;
-															   existing.reserve(staged.size());
-															   for (const Staged& each : staged)
-																   existing.push_back(each.object);
-															   return existing;
-														   }());
+			{
+				std::vector<AdmObject> existing;
+				existing.reserve(staged.size());
+				for (const Staged& each : staged)
+					existing.push_back(each.object);
+				entry.object.name = entry.object.bed ? "Bed" : defaultObjectName(existing);
+			}
 			const ObjectId track =
 				item.contains("track") && item.at("track").is_number_integer() ? item.at("track").get<ObjectId>() : 0;
 			if (track != 0 && project.trackById.count(track) != 0 && usableSource(project, track) &&
 				tracks.insert(track).second)
+			{
 				entry.object.track = track;
+			}
 			else if (track != 0)
 			{
 				if (warnings != nullptr)
-					warnings->push_back(
+					warnings->emplace_back(
 						"ADM object " + entry.object.name + " lost its source track " + std::to_string(track));
 			}
 			if (item.contains("group") && item.at("group").is_string())
@@ -283,7 +285,7 @@ namespace gnubase::engine
 						structure.groups.end())
 				{
 					if (warnings != nullptr)
-						warnings->push_back(
+						warnings->emplace_back(
 							"ADM object " + entry.object.name + " lost its group " + entry.object.group);
 					entry.object.group.clear();
 				}
@@ -307,14 +309,15 @@ namespace gnubase::engine
 				if (free > g_maxAdmObjectId)
 				{
 					if (warnings != nullptr)
-						warnings->push_back("ADM object " + entry.object.name +
+						warnings->emplace_back("ADM object " + entry.object.name +
 							" was dropped: there is no free object ID from 1 to " + std::to_string(g_maxAdmObjectId));
 					continue;
 				}
 				entry.object.objectId = free;
 				ids.insert(free);
 				if (warnings != nullptr)
-					warnings->push_back("ADM object " + entry.object.name + " got object ID " + std::to_string(free));
+					warnings->emplace_back(
+						"ADM object " + entry.object.name + " got object ID " + std::to_string(free));
 			}
 			structure.objects.push_back(std::move(entry.object));
 		}
@@ -325,7 +328,7 @@ namespace gnubase::engine
 										{
 											const bool drop = !object.bed && objectCount(structure) > g_maxAdmObjects;
 											if (warnings != nullptr && drop)
-												warnings->push_back("ADM object " + object.name +
+												warnings->emplace_back("ADM object " + object.name +
 													" was dropped: a project has at most " +
 													std::to_string(g_maxAdmObjects) + " audio objects");
 											return drop;
