@@ -262,6 +262,13 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	REQUIRE(basics != nullptr);
 	CHECK(ui::helpFor(*basics, app.keys()).description == app.appUi().strings().text("help.inspector.basics"));
 
+	// One of the inspector's pop-up menus, whose help text is on the <menu> itself.
+	const Rml::Element* sendMenu = project->GetElementById("inspector-send-menu");
+	REQUIRE(sendMenu != nullptr);
+	const std::string sendMenuId = "help.inspector.sendMenu";
+	CHECK(ui::helpFor(*sendMenu, app.keys()).description == app.appUi().strings().text(sendMenuId));
+	CHECK(ui::helpFor(*sendMenu, app.keys()).description != sendMenuId);
+
 	// The mixer's strips, in a mixer window: the sections and their buttons.
 	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
@@ -284,7 +291,10 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	{
 		const auto name = section->GetAttribute<Rml::String>("section", "");
 		INFO(name);
-		CHECK(ui::helpFor(*section, app.keys()).description == app.appUi().strings().text("help.mixer." + name));
+		const std::string id = "help.mixer." + name;
+		const ui::Help help = ui::helpFor(*section, app.keys());
+		CHECK(help.description == app.appUi().strings().text(id));
+		CHECK(help.description != id); // an unknown id returns the id itself
 	}
 	const Rml::Element* fader = mixerDoc->QuerySelector(".mixer-channel fader");
 	REQUIRE(fader != nullptr);
@@ -314,7 +324,10 @@ TEST_CASE("the editors' C++-built toolbars and menus have help texts", "[ui]")
 	{
 		const auto name = section->GetAttribute<Rml::String>("section", "");
 		INFO(name);
-		CHECK(ui::helpFor(*section, app.keys()).description == app.appUi().strings().text("help.keyEditor." + name));
+		const std::string id = "help.keyEditor." + name;
+		const ui::Help help = ui::helpFor(*section, app.keys());
+		CHECK(help.description == app.appUi().strings().text(id));
+		CHECK(help.description != id); // an unknown id returns the id itself
 	}
 	// A button that runs a command shows the command's description; the rest of a section's buttons take its text.
 	const Rml::Element* snap = editor->QuerySelector(".key-editor-toolbar [setting=snap]");
@@ -333,6 +346,13 @@ TEST_CASE("the editors' C++-built toolbars and menus have help texts", "[ui]")
 			noteMenu = menu;
 	REQUIRE(noteMenu != nullptr);
 	CHECK(ui::helpFor(*noteMenu, app.keys()).description == app.appUi().strings().text("help.keyEditor.menu"));
+
+	// One of the MIDI editor's pop-up menus, whose help text is on the <menu> itself.
+	const Rml::Element* editingModeMenu = editor->GetElementById("editor-editing-mode-menu");
+	REQUIRE(editingModeMenu != nullptr);
+	const std::string menuId = "help.midiEditor.menu";
+	CHECK(ui::helpFor(*editingModeMenu, app.keys()).description == app.appUi().strings().text(menuId));
+	CHECK(ui::helpFor(*editingModeMenu, app.keys()).description != menuId); // an unknown id returns the id itself
 }
 
 namespace

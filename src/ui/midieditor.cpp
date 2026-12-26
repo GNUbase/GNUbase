@@ -119,6 +119,8 @@ namespace gnubase::ui
 				const Rml::ElementPtr holder = document->CreateElement("div");
 				holder->SetInnerRML(
 					std::string(R"(<menu id=")") + menu + R"(" data-i18n-help="help.midiEditor.menu"/>)");
+				localize(
+					*holder, m_strings); // the menu's own help text: localize skips the element it starts from (#1869)
 				Rml::Element* added = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				added->AddEventListener(Rml::EventId::Click, this);
 				added->AddEventListener(Rml::EventId::Change, this);

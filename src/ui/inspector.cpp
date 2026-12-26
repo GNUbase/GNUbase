@@ -1012,13 +1012,16 @@ namespace gnubase::ui
 				R"(</menu><menu id="inspector-quickcontrols-targets" data-i18n-help="help.inspector.quickControlsMenu"/><menu id="inspector-send-menu" data-i18n-help="help.inspector.sendMenu">)"
 				R"(<menuitem class="send-pre">Move to Pre-Fader</menuitem>)"
 				R"(<menuitem class="send-add-effect">Add Effect Track to Send...</menuitem></menu>)");
+			// The menus' own help texts, while they are still in the holder: localize skips the element it starts
+			// from, so the <menu> itself would keep no help after it moves out (#1869). The rest of the document
+			// is the app's own.
+			localize(*holder, m_strings);
 			for (Rml::ObserverPtr<Rml::Element>* kept :
 				{&m_stepMenu, &m_retrospectiveMenu, &m_expressionMenu, &m_quickMenu, &m_quickTargetMenu, &m_sendMenu})
 			{
 				Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				menu->AddEventListener(Rml::EventId::Click, this);
 				menu->AddEventListener(Rml::EventId::Change, this);
-				localize(*menu, m_strings); // its own help text (#1869); the rest of the document is the app's own
 				*kept = menu->GetObserverPtr();
 			}
 		}
