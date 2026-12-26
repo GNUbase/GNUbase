@@ -389,7 +389,9 @@ namespace gnubase::lv2test
 							}
 						}
 						else if (object->body.otype == self.position)
+						{
 							logged.kind = 4;
+						}
 					}
 				}
 				if (event->body.type != self.atomObject)
