@@ -448,9 +448,11 @@
 				clock = field(gnubase.ui.translate{id="studioSetup.clockSource"},
 					'<select id="clock-source">' .. table.concat(options) .. "</select>")
 			end
+			-- On macOS, the application that configures the hardware (reference manual p. 21).
+			local controlPanel = device.backend == "coreaudio" and "studioSetup.openConfigApp" or "studioSetup.controlPanel"
 			return '<div class="field"><button id="control-panel" onclick="StudioSetup.controlPanel(document)"' ..
 				(device.controlPanel and "" or " disabled") .. ">" ..
-				escape(gnubase.ui.translate{id="studioSetup.controlPanel"}) .. "</button></div>" ..
+				escape(gnubase.ui.translate{id=controlPanel}) .. "</button></div>" ..
 				field(gnubase.ui.translate{id="studioSetup.inputLatency"},
 					"<span>" .. milliseconds(device.inputLatency, device.sampleRate) .. "</span>") ..
 				field(gnubase.ui.translate{id="studioSetup.outputLatency"},

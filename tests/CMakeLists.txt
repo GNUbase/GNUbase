@@ -333,6 +333,13 @@ target_link_libraries(gnubase-tests PRIVATE
 	gnubase-testutils
 	pugixml::pugixml)
 
+if(APPLE)
+	target_sources(gnubase-tests PRIVATE coreaudiosettings_tests.cpp macmenubar_tests.mm)
+	set_source_files_properties(macmenubar_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-tests PRIVATE
+		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
+endif()
+
 # The UI's tests (#48, #49) use SDL directly.
 target_link_libraries(gnubase-tests PRIVATE gnubase-ui SDL3::SDL3)
 # The effects test (#285) draws the render spike's features document, with its waveform elements.

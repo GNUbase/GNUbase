@@ -17,11 +17,12 @@ MCP and Lua scripts can do all it does.
     [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples and multi-processing
     (`audio.setProcessing`).
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
-    none), the latencies, the sample rate, buffer size and clock source the driver offers, Externally Clocked
-    (`externallyClocked`, [audio-devices.md](audio-devices.md)), direct monitoring (disabled when the driver can't)
-    and the ports: input or output, system name, Show As, Visible and State. When the driver
-    lists clock sources but flags none as current, as some ASIO drivers do, the Clock Source list shows an empty
-    entry, which Apply and OK don't send, so they don't reopen the device with a source the user didn't pick (#398).
+    none; Open Config App for a CoreAudio device, [coreaudio.md](coreaudio.md)), the latencies, the sample rate, buffer
+    size and clock source the driver offers, Externally Clocked (`externallyClocked`,
+    [audio-devices.md](audio-devices.md)), direct monitoring (disabled when the driver can't) and the ports: input or
+    output, system name, Show As, Visible and State. When the driver lists clock sources but flags none as current, as
+    some ASIO drivers do, the Clock Source list shows an empty entry, which Apply and OK don't send, so they don't
+    reopen the device with a source the user didn't pick (#398).
   - *MIDI Port Setup*: the ports of every MIDI backend (`midi.ports`) with Show As, Visible, State (active, inactive or
     not present) and, for inputs, In 'All MIDI Inputs'.
   - *Note Expression Input* (#1514, reference manual pp. 1295-1298): the MIDI Input list picks an input, and below it

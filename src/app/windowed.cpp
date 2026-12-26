@@ -92,6 +92,8 @@ namespace gnubase::app
 			appUi = std::make_unique<AppUi>(
 				engine, *resources, main, out, ui::g_defaultMsaaSamples, options.pseudoLocalized);
 			appUi->showProject();
+			if (appUi->shell().windowSystem().hasSystemMenuBar())
+				appUi->useSystemMenuBar();
 			if (options.project.empty())
 				appUi->openStartup();
 			else

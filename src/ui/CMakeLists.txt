@@ -193,5 +193,9 @@ target_link_libraries(gnubase-ui
 	PRIVATE Freetype::Freetype gnubase-ui-thirdparty lunasvg::lunasvg SDL3::SDL3)
 if(WIN32)
 	target_link_libraries(gnubase-ui PRIVATE comctl32) # SetWindowSubclass, for the system menu's Show Menu Bar
+elseif(APPLE)
+	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm)
+	set_source_files_properties(macmenubar.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-ui PRIVATE "-framework Cocoa")
 endif()
 gnubase_target_defaults(gnubase-ui)
