@@ -16,7 +16,7 @@ namespace gnubase::engine
 // transport buttons. Several devices (a main unit and extenders) form one continuous surface.
 namespace gnubase::engine::midi
 {
-	// Registers mackieControl.list, .add, .remove, .set, .reset, mackieControl.remoteInput and the edit
+	// Registers mackieControl.list, .add, .remove, .set, .reset, .select, mackieControl.remoteInput and the edit
 	// mackieControl.setChannels. setInputs opens the MIDI input ports of the devices' inputs (keys backend/in/id,
 	// empty for none) for the devices' messages; registering calls it with the saved devices' inputs.
 	void registerMackieControlCommands(

@@ -5,6 +5,7 @@
 // button LEDs following on the output.
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/volumescale.h"
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
@@ -246,13 +247,10 @@ TEST_CASE("the Mackie Control's faders, V-pots and buttons drive the channel set
 	CHECK(volumeOf(client, tracks[0]) == Approx(volumeMin(client, tracks[0])));
 	input(client, Json::array({message(0xE0, 0, 0, 64)})); // 8192 of 16383
 	CHECK(volumeOf(client, tracks[0]) ==
-		Approx(volumeMin(client, tracks[0]) +
-			((8192.0 / 16383.0) * (volumeMax(client, tracks[0]) - volumeMin(client, tracks[0])))));
+		Approx(volumeAt(8192.0 / 16383.0, volumeMax(client, tracks[0])))); // on the mixer's fader scale
 	input(client, Json::array({message(0xE0, 3, 127, 127)}));
 	CHECK(volumeOf(client, tracks[3]) == Approx(volumeMax(client, tracks[3])));
-	CHECK(volumeOf(client, tracks[0]) ==
-		Approx(volumeMin(client, tracks[0]) +
-			((8192.0 / 16383.0) * (volumeMax(client, tracks[0]) - volumeMin(client, tracks[0])))));
+	CHECK(volumeOf(client, tracks[0]) == Approx(volumeAt(8192.0 / 16383.0, volumeMax(client, tracks[0]))));
 
 	// A V-pot (a control change 16 to 23) moves its channel's pan by its clicks.
 	CHECK(panOf(client, tracks[0]) == Approx(0.0));
@@ -431,24 +429,22 @@ TEST_CASE("the Mackie Control's output follows the channels: faders, rings and L
 	const auto has = [&](const Bytes& expected) { return std::find(all.begin(), all.end(), expected) != all.end(); };
 	const auto faderOf = [&](const TestTrack& track, int strip)
 	{
-		const double position = (volumeOf(client, track) - volumeMin(client, track)) /
-			(volumeMax(client, track) - volumeMin(client, track));
-		const int value = static_cast<int>(std::lround(position * 16383));
+		// The fader stands where the mixer's fader does, on the volume scale (0 dB at three quarters).
+		const double maximum = volumeMax(client, track);
+		const int value = static_cast<int>(std::lround(volumePosition(volumeOf(client, track), maximum) * 16383));
 		return Bytes{0xE0 | strip, value & 0x7F, value >> 7};
 	};
 	CHECK(has(faderOf(tracks[0], 0)));
 	const double maxVolume = run(client, "project.get").at("maxVolume").get<double>();
-	const int master =
-		static_cast<int>(std::lround((0.0 - g_minChannelVolume) / (maxVolume - g_minChannelVolume) * 16383));
+	const int master = static_cast<int>(std::lround(volumePosition(0.0, maxVolume) * 16383));
 	CHECK(has({0xE8, master & 0x7F, master >> 7})); // the master fader at 0 dB
-	CHECK(has({0xB0, 48, 0x30 | 6}));               // the first ring at the center (pan 0)
+	CHECK(has({0xB0, 48, 0x40 | 6}));               // the first ring at the center (pan 0), center LED lit
 	CHECK(has({0x90, 16, 0}));                      // the first MUTE's LED off
 
 	// A parameter change from anywhere moves the fader, a button's LED follows, only what changed goes out.
 	run(client, "parameter.set",
 		{{"channel", tracks[2].channel}, {"target", {{"type", "volume"}}}, {"value", -60.0}, {"held", false}});
-	const int moved = static_cast<int>(std::lround((-60.0 - volumeMin(client, tracks[2])) /
-		(volumeMax(client, tracks[2]) - volumeMin(client, tracks[2])) * 16383));
+	const int moved = static_cast<int>(std::lround(volumePosition(-60.0, maxVolume) * 16383));
 	const auto afterMove = device.sent();
 	CHECK(afterMove.size() == 1);
 	CHECK(afterMove.front() == Bytes({0xE2, moved & 0x7F, moved >> 7}));
@@ -459,10 +455,10 @@ TEST_CASE("the Mackie Control's output follows the channels: faders, rings and L
 	run(client, "channel.set", {{"channel", tracks[3].channel}, {"recordEnable", true}});
 	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 127}});
 
-	// The V-pot's ring follows the pan.
+	// The V-pot's ring follows the pan as a single dot, 1 to 11 around the center.
 	run(client, "parameter.set",
 		{{"channel", tracks[1].channel}, {"target", {{"type", "pan"}}}, {"value", 1.0}, {"held", false}});
-	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 49, 0x30 | 11}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 49, 11}});
 
 	// Selecting a channel lights its SELECT, and the channel set's shift sends everything again.
 	input(client, Json::array({message(0x90, 0, 24 + 5, 127)}));
@@ -525,4 +521,167 @@ TEST_CASE("touching a fader selects its channel when the device has Enable Auto 
 	// The master fader's touch (note 112) selects nothing.
 	input(client, Json::array({message(0x90, 0, 112, 127)}));
 	CHECK(list(client).at("selected") == 3);
+}
+
+TEST_CASE("the Mackie Control echoes the fader messages back, as its servo loop asks", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 2; ++index)
+		tracks.push_back(addTrack(client));
+	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	device.sent(); // the initial full send
+
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+
+	// A fader move is sent back with the position the channel really has on the mixer's scale, which is not the
+	// fader's own position.
+	input(client, Json::array({message(0xE0, 0, 0, 64)})); // 8192 of 16383
+	CHECK(volumeOf(client, tracks[0]) == Approx(volumeAt(8192.0 / 16383.0, maximum)));
+	const int echo = static_cast<int>(std::lround(volumePosition(volumeOf(client, tracks[0]), maximum) * 16383));
+	CHECK(echo != 8192);
+	CHECK(device.sent() == std::vector<Bytes>{{0xE0, echo & 0x7F, echo >> 7}});
+
+	// Sent again when the command changed nothing.
+	input(client, Json::array({message(0xE0, 0, echo & 0x7F, echo >> 7)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0xE0, echo & 0x7F, echo >> 7}});
+
+	// The master fader is echoed too.
+	input(client, Json::array({message(0xE8, 127, 127)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0xE8, 127, 127}});
+
+	// A fader whose strip has no channel goes back to 0.
+	input(client, Json::array({message(0xE0, 5, 127, 127)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0xE5, 0, 0}});
+}
+
+TEST_CASE("the Mackie Control's SELECT announces every press and follows the project window's selection", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 6; ++index)
+		tracks.push_back(addTrack(client));
+	addDevice(client);
+	Client listener(engine);
+	while (listener.poll())
+	{
+	}
+
+	const auto announced = [&]
+	{
+		std::vector<uint64_t> selected;
+		while (const auto polled = listener.poll())
+			if (const auto* event = std::get_if<Event>(&*polled);
+				event != nullptr && event->name == "mackieControl.selected")
+				selected.push_back(event->data.at("track").get<uint64_t>());
+		return selected;
+	};
+
+	// SELECT on strip 1 selects its channel and announces the track.
+	input(client, Json::array({message(0x90, 0, 24 + 0, 127)}));
+	CHECK(list(client).at("selected") == 0);
+	CHECK(announced() == std::vector<uint64_t>{tracks[0].track});
+
+	// The project window selects another track (mackieControl.select, as the app calls it when the track selection
+	// changes): the surface follows, without announcing a press.
+	run(client, "mackieControl.select", {{"track", tracks[4].track}});
+	CHECK(list(client).at("selected") == 4);
+	CHECK(announced().empty());
+
+	// SELECT on strip 1 again: the press is announced again, whatever the selection is now.
+	input(client, Json::array({message(0x90, 0, 24 + 0, 127)}));
+	CHECK(list(client).at("selected") == 0);
+	CHECK(announced() == std::vector<uint64_t>{tracks[0].track});
+
+	// A track before the selected one is removed: the selection follows the channel.
+	input(client, Json::array({message(0x90, 0, 24 + 2, 127)}));
+	CHECK(list(client).at("selected") == 2);
+	announced();
+	run(client, "track.remove", {{"track", tracks[0].track}});
+	CHECK(list(client).at("selected") == 1); // the same channel, one position up
+
+	// An empty project window selection selects nothing; a track that isn't there is refused.
+	run(client, "mackieControl.select", {{"track", nullptr}});
+	CHECK(list(client).at("selected").is_null());
+	CHECK_THAT(reject(client, "mackieControl.select", {{"track", 99}}), ContainsSubstring("no track 99"));
+}
+
+TEST_CASE("the Mackie Control's SELECT LED follows its channel", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 4; ++index)
+		tracks.push_back(addTrack(client));
+	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	device.sent(); // the initial full send
+
+	// SELECT on strip 2 lights its LED.
+	input(client, Json::array({message(0x90, 0, 24 + 2, 127)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 24 + 2, 127}});
+
+	// A track before the selected one is removed: the LED moves with the channel to the strip before.
+	run(client, "track.remove", {{"track", tracks[0].track}});
+	CHECK(list(client).at("selected") == 1);
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 24 + 1, 127}, {0x90, 24 + 2, 0}});
+}
+
+TEST_CASE("the Mackie Control's channel set is held when channels go away", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 10; ++index)
+		tracks.push_back(addTrack(client));
+	const int unit = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+	device.sent(); // the initial full send
+
+	// Shift to the last channel set: bank 2 of 10 channels and 8 strips.
+	input(client, Json::array({message(0x90, 0, 47, 127)}));
+	CHECK(list(client).at("bank") == 2);
+	device.sent();
+
+	// Tracks removed down to 5 channels: the bank stops at the last channels, here 0.
+	for (int index = 0; index < 5; ++index)
+		run(client, "track.remove", {{"track", tracks[index].track}});
+	CHECK(list(client).at("bank") == 0);
+
+	// The strips without a channel show fader 0 and ring 0, as the faders and LEDs do.
+	run(client, "mackieControl.reset", {{"device", unit}});
+	const auto all = device.sent();
+	const auto has = [&](const Bytes& expected) { return std::find(all.begin(), all.end(), expected) != all.end(); };
+	CHECK(all.size() == (8 + 8 + (8 * 4) + 1));
+	CHECK(has({0xE5, 0, 0}));
+	CHECK(has({0xB0, 48 + 5, 0}));
+	CHECK(!has({0xB0, 48 + 5, 0x40 | 6}));
+}
+
+TEST_CASE("a refused button on a Mackie Control strip loses none of the batch", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "track.add", {{"type", "group"}}); // strip 0: a group channel has no record arm
+	std::vector<TestTrack> tracks;
+	for (int index = 0; index < 10; ++index)
+		tracks.push_back(addTrack(client)); // strips 1 to 8, 11 channels in all
+	addDevice(client);
+	run(client, "transport.play");
+
+	// REC on the group's strip is refused by channel.set, and loses none of the batch: the fader move before it and
+	// the MUTE and STOP after it still apply.
+	input(client,
+		Json::array({message(0xE0, 1, 127, 127), message(0x90, 0, 0, 127), message(0x90, 0, 16 + 1, 127),
+			message(0x90, 0, 93, 127)}));
+	CHECK(volumeOf(client, tracks[0]) == Approx(volumeMax(client, tracks[0])));
+	CHECK(channelOf(client, 1).at("mute") == true);
+	CHECK(channelOf(client, 0).at("recordEnable") == false); // unchanged, and no error
+	CHECK(run(client, "transport.get").at("playing") == false);
+
+	// The release of SHIFT after a refused button is taken too: BANK RIGHT now shifts by 8, held at the last
+	// channels (11 channels, 8 strips: bank 3), not by 1.
+	input(client, Json::array({message(0x90, 0, 70, 127), message(0x90, 0, 0, 127), message(0x80, 0, 70, 0)}));
+	input(client, Json::array({message(0x90, 0, 47, 127)}));
+	CHECK(list(client).at("bank") == 3);
 }

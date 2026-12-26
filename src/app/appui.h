@@ -537,7 +537,8 @@ namespace gnubase::app
 		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
 		void followGenericRemote();
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
-		// the channel's track in the project window.
+		// the channel's track in the project window. The other way round, the track list's onSelected sends
+		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
 		void followMackieControl();
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);

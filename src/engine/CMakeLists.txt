@@ -379,6 +379,7 @@ add_library(gnubase-engine STATIC
 	document/trackvisibility.cpp document/trackvisibility.h
 	document/transpose.cpp
 	document/volumecurves.cpp document/volumecurves.h
+	document/volumescale.cpp document/volumescale.h
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
 	dsp/biquad.cpp dsp/biquad.h

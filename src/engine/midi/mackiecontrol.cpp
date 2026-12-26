@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/volumescale.h"
 #include "engine/engine.h"
 #include "engine/settings/store.h"
 
@@ -109,42 +110,17 @@ namespace gnubase::engine::midi
 
 			settings::Store store;
 			std::vector<Device>
-				devices;        // in the order they were added; device i's strips are the surface's 8*i to 8*i+7
-			int bank = 0;       // the channel set's first channel, as a position among the mixer's channels
-			int selected = -1;  // the selected channel's position, -1 for none
-			bool shift = false; // the SHIFT button is held
+				devices;           // in the order they were added; device i's strips are the surface's 8*i to 8*i+7
+			int bank = 0;          // the channel set's first channel, as a position among the mixer's channels
+			ObjectId selected = 0; // the selected channel's id, 0 for none, so that the surface follows it when
+								   // tracks are added, moved or removed around it
+			bool shift = false;    // the SHIFT button is held
 		};
 
 		Json deviceToJson(const Device& device)
 		{
 			return {{"id", device.id}, {"name", device.name}, {"input", device.input}, {"output", device.output},
 				{"autoSelect", device.autoSelect}};
-		}
-
-		// What mackieControl.list returns: the devices and the session state.
-		Json listOf(const MackieControl& mackie)
-		{
-			Json devices = Json::array();
-			for (const Device& device : mackie.devices)
-				devices.push_back(deviceToJson(device));
-			return {{"devices", std::move(devices)}, {"bank", mackie.bank},
-				{"selected", mackie.selected >= 0 ? Json(mackie.selected) : Json(nullptr)}};
-		}
-
-		Device* findDevice(MackieControl& mackie, int id)
-		{
-			for (Device& device : mackie.devices)
-				if (device.id == id)
-					return &device;
-			return nullptr;
-		}
-
-		int nextId(const MackieControl& mackie)
-		{
-			int id = 1;
-			for (const Device& device : mackie.devices)
-				id = std::max(id, device.id + 1);
-			return id;
 		}
 
 		// The mixer's channels, in the track list's order: the tracks that have a channel.
@@ -164,13 +140,48 @@ namespace gnubase::engine::midi
 			return position < channels.size() ? channels[position] : 0;
 		}
 
-		void save(MackieControl& mackie, CommandContext& context)
+		// What mackieControl.list returns: the devices and the session state.
+		Json listOf(const MackieControl& mackie, const Project& project)
+		{
+			Json devices = Json::array();
+			for (const Device& device : mackie.devices)
+				devices.push_back(deviceToJson(device));
+			// The selected channel's position among the mixer's channels, or null when it isn't among them.
+			int position = -1;
+			if (mackie.selected != 0)
+			{
+				const std::vector<ObjectId> channels = mixerChannels(project);
+				const auto found = std::find(channels.begin(), channels.end(), mackie.selected);
+				if (found != channels.end())
+					position = static_cast<int>(found - channels.begin());
+			}
+			return {{"devices", std::move(devices)}, {"bank", mackie.bank},
+				{"selected", position >= 0 ? Json(position) : Json(nullptr)}};
+		}
+
+		Device* findDevice(MackieControl& mackie, int id)
+		{
+			for (Device& device : mackie.devices)
+				if (device.id == id)
+					return &device;
+			return nullptr;
+		}
+
+		int nextId(const MackieControl& mackie)
+		{
+			int id = 1;
+			for (const Device& device : mackie.devices)
+				id = std::max(id, device.id + 1);
+			return id;
+		}
+
+		void save(MackieControl& mackie, const Project& project, CommandContext& context)
 		{
 			Json devices = Json::array();
 			for (const Device& device : mackie.devices)
 				devices.push_back(deviceToJson(device));
 			mackie.store.set("mackieControl.devices", std::move(devices));
-			context.emit("mackieControl.changed", listOf(mackie));
+			context.emit("mackieControl.changed", listOf(mackie, project));
 		}
 
 		std::vector<std::string> inputKeys(const MackieControl& mackie)
@@ -208,12 +219,23 @@ namespace gnubase::engine::midi
 		// channel set, the master fader the main mix bus's volume. Only what changed since the device last got it.
 		void sendFeedback(ProjectModel& model, MackieControl& mackie, CommandContext& context)
 		{
+			// Nothing to send without a device that has an output.
+			bool anyOutput = false;
+			for (const Device& device : mackie.devices)
+				if (!device.output.empty())
+					anyOutput = true;
+			if (!anyOutput)
+				return;
 			for (const std::string& event : context.eventNames())
 				if (event == "midi.changed")
 					for (Device& device : mackie.devices)
 						device.sent.clear(); // the device may be back, without what it was sent before
 			const Project& project = model.project();
 			const std::vector<ObjectId> channels = mixerChannels(project);
+			// The channel set is held when channels go away: the bank stops at the last channels.
+			const size_t width = g_strips * mackie.devices.size();
+			const int most = channels.size() > width ? static_cast<int>(channels.size() - width) : 0;
+			mackie.bank = std::clamp(mackie.bank, 0, most);
 			for (size_t index = 0; index < mackie.devices.size(); ++index)
 			{
 				Device& device = mackie.devices[index];
@@ -225,32 +247,39 @@ namespace gnubase::engine::midi
 					const size_t position = base + static_cast<size_t>(strip);
 					const ObjectId channelId = position < channels.size() ? channels[position] : 0;
 					const auto channel = channelId != 0 ? project.channels.find(channelId) : project.channels.end();
-					// The fader shows the channel's volume, 0 for a channel that isn't there.
+					// The fader shows the channel's volume on the mixer's fader scale, 0 for a channel that isn't
+					// there. The faders are a closed servo loop: the host sends each fader message back, or the fader
+					// returns to its old place, so a fader that just moved gets no entry here and is sent again.
 					int fader = 0;
 					if (channel != project.channels.end())
 						if (const auto volume = model.controlPosition(channel->second, {{"type", "volume"}}))
-							fader = static_cast<int>(std::lround(*volume * g_faderRange));
+						{
+							const double maximum = project.maxVolume;
+							const double decibels = g_minChannelVolume + (*volume * (maximum - g_minChannelVolume));
+							fader = static_cast<int>(std::lround(volumePosition(decibels, maximum) * g_faderRange));
+						}
 					sendIfChanged(model, device, "fader:" + std::to_string(strip), fader,
 						static_cast<uint8_t>(0xE0 | strip), fader & 0x7F, fader >> 7);
-					// The V-pot's ring shows the channel's pan around the center, mode 3 of the ring's modes.
+					// The V-pot's ring shows the channel's pan as a single dot, 1 to 11 around the center, with the
+					// center LED (bit 6) lit at the center; 0 for a channel that isn't there or has no pan.
+					int ring = 0;
 					if (channel != project.channels.end())
 						if (const auto pan = model.controlPosition(channel->second, {{"type", "pan"}}))
-						{
-							const int ring = 1 + static_cast<int>(std::lround(*pan * 10.0));
-							sendIfChanged(model, device, "ring:" + std::to_string(strip), ring, 0xB0,
-								g_ccVpotRing + strip, 0x30 | ring);
-						}
+							ring = 1 + static_cast<int>(std::lround(*pan * 10.0));
+					const int ringValue = (ring == 6 ? 0x40 : 0x00) | ring;
+					sendIfChanged(model, device, "ring:" + std::to_string(strip), ringValue, 0xB0, g_ccVpotRing + strip,
+						ringValue);
 					// The buttons' LEDs: record arm, solo, mute, and the selected channel's select.
 					const bool there = channel != project.channels.end();
 					const int leds[] = {
 						(g_noteRec + strip), (g_noteSolo + strip), (g_noteMute + strip), (g_noteSelect + strip)};
 					const bool on[] = {there && channel->second.recordEnable, there && channel->second.solo,
-						there && channel->second.mute, mackie.selected == static_cast<int>(position)};
+						there && channel->second.mute, mackie.selected == channelId};
 					for (int led = 0; led < 4; ++led)
 						sendIfChanged(model, device, "led:" + std::to_string(leds[led]), on[led] ? 127 : 0, 0x90,
 							leds[led], on[led] ? 127 : 0);
 				}
-				// The main unit's master fader shows the main mix bus's volume.
+				// The main unit's master fader shows the main mix bus's volume, on the same scale.
 				if (index == 0)
 				{
 					const ObjectId busId = mainMix(project);
@@ -258,8 +287,8 @@ namespace gnubase::engine::midi
 					for (const Bus& bus : project.busses)
 						if (bus.id == busId && project.maxVolume > g_minChannelVolume)
 							fader = static_cast<int>(std::lround(
-								std::clamp((bus.volume - g_minChannelVolume) / (project.maxVolume - g_minChannelVolume),
-									0.0, 1.0) *
+								volumePosition(
+									std::clamp(bus.volume, g_minChannelVolume, project.maxVolume), project.maxVolume) *
 								g_faderRange));
 					sendIfChanged(model, device, "master", fader, 0xE8, fader & 0x7F, fader >> 7);
 				}
@@ -284,9 +313,10 @@ namespace gnubase::engine::midi
 						{
 							const double minimum = g_minChannelVolume;
 							const double maximum = project.maxVolume;
-							double target = minimum + (amount * (maximum - minimum));
-							if (mode == "relative")
-								target = std::clamp(bus.volume + (amount * (maximum - minimum)), minimum, maximum);
+							// A fader's position is on the mixer's fader scale, not linear in dB.
+							double target = mode == "absolute"
+								? volumeAt(amount, maximum)
+								: std::clamp(bus.volume + (amount * (maximum - minimum)), minimum, maximum);
 							model.runEdit("bus.set", project, {{"bus", busId}, {"volume", target}}, context);
 							++applied;
 							return;
@@ -312,7 +342,9 @@ namespace gnubase::engine::midi
 				const double maximum = described.at("maximum").get<double>();
 				if (!(maximum > minimum))
 					return;
-				double value = minimum + (amount * (maximum - minimum));
+				// A fader's position is on the mixer's fader scale, not linear in dB.
+				double value = mode == "absolute" && parameter == "volume" ? volumeAt(amount, maximum)
+																		   : minimum + (amount * (maximum - minimum));
 				if (mode == "relative")
 					value = std::clamp(
 						described.at("value").get<double>() + (amount * (maximum - minimum)), minimum, maximum);
@@ -328,9 +360,17 @@ namespace gnubase::engine::midi
 			if (channel == project.channels.end())
 				return;
 			const std::string state = change.at("state").get<std::string>();
-			model.runEdit(
-				"channel.set", project, {{"channel", channelId}, {state, change.at("value").get<bool>()}}, context);
-			++applied;
+			try
+			{
+				model.runEdit(
+					"channel.set", project, {{"channel", channelId}, {state, change.at("value").get<bool>()}}, context);
+				++applied;
+			}
+			catch (const CommandError&)
+			{
+				// The channel doesn't have that state (record arm on a group or effect channel, listen on a MIDI
+				// channel): skip it, as a parameter that is gone, so that the rest of the batch still applies.
+			}
 		}
 	}
 
@@ -354,7 +394,7 @@ namespace gnubase::engine::midi
 				"order, from 0); and selected, the selected channel's position or null. The devices' setups are saved "
 				"globally in the settings folder; bank and selected are session state.",
 				objectSchema(Json::object()), listResult, true},
-			[mackie](CommandContext&) { return listOf(*mackie); });
+			[mackie, &model](CommandContext&) { return listOf(*mackie, model.project()); });
 		engine.registerCommand(
 			{"mackieControl.add", 1,
 				"Adds a Mackie Control device (a main unit or an extender: its eight strips follow the devices before "
@@ -366,7 +406,7 @@ namespace gnubase::engine::midi
 					{{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}}, {"name", {{"type", "string"}}}},
 					{}),
 				listResult, false},
-			[mackie, setInputs](CommandContext& context)
+			[mackie, setInputs, &model](CommandContext& context)
 			{
 				require(mackie->devices.size() < g_maxDevices, "at most " + std::to_string(g_maxDevices) + " devices");
 				const Json& parameters = context.parameters();
@@ -376,16 +416,16 @@ namespace gnubase::engine::midi
 				device.input = parameters.value("input", "");
 				device.output = parameters.value("output", "");
 				mackie->devices.push_back(device);
-				save(*mackie, context);
+				save(*mackie, model.project(), context);
 				setInputs(inputKeys(*mackie));
-				return listOf(*mackie);
+				return listOf(*mackie, model.project());
 			});
 		engine.registerCommand(
 			{"mackieControl.remove", 1,
 				"Removes the Mackie Control device with this id. It is saved globally in the settings folder; emits "
 				"mackieControl.changed and returns the list (mackieControl.list).",
 				objectSchema({{"device", deviceParameter}}, {"device"}), listResult, false},
-			[mackie, setInputs](CommandContext& context)
+			[mackie, setInputs, &model](CommandContext& context)
 			{
 				const int id = context.parameters().at("device").get<int>();
 				const Device* found = findDevice(*mackie, id);
@@ -396,10 +436,10 @@ namespace gnubase::engine::midi
 				for (Device& device : mackie->devices)
 					device.sent.clear();
 				mackie->bank = 0;
-				mackie->selected = -1;
-				save(*mackie, context);
+				mackie->selected = 0;
+				save(*mackie, model.project(), context);
 				setInputs(inputKeys(*mackie));
-				return listOf(*mackie);
+				return listOf(*mackie, model.project());
 			});
 		engine.registerCommand(
 			{"mackieControl.set", 1,
@@ -414,7 +454,7 @@ namespace gnubase::engine::midi
 						{"output", {{"type", "string"}}}, {"autoSelect", {{"type", "boolean"}}}},
 					{"device"}),
 				listResult, false},
-			[mackie, setInputs](CommandContext& context)
+			[mackie, setInputs, &model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const int id = parameters.at("device").get<int>();
@@ -430,10 +470,10 @@ namespace gnubase::engine::midi
 				if (parameters.contains("autoSelect"))
 					device->autoSelect = parameters.at("autoSelect").get<bool>();
 				device->sent.clear();
-				save(*mackie, context);
+				save(*mackie, model.project(), context);
 				if (inputChanged)
 					setInputs(inputKeys(*mackie));
-				return listOf(*mackie);
+				return listOf(*mackie, model.project());
 			});
 		engine.registerCommand(
 			{"mackieControl.reset", 1,
@@ -441,14 +481,39 @@ namespace gnubase::engine::midi
 				"(reference manual p. 1080): everything the channel set shows is sent to its output again. Emits "
 				"mackieControl.changed and returns the list (mackieControl.list).",
 				objectSchema({{"device", deviceParameter}}, {"device"}), listResult, false},
-			[mackie](CommandContext& context)
+			[mackie, &model](CommandContext& context)
 			{
 				const int id = context.parameters().at("device").get<int>();
 				Device* device = findDevice(*mackie, id);
 				require(device != nullptr, "no device " + std::to_string(id));
 				device->sent.clear();
-				context.emit("mackieControl.changed", listOf(*mackie));
-				return listOf(*mackie);
+				context.emit("mackieControl.changed", listOf(*mackie, model.project()));
+				return listOf(*mackie, model.project());
+			});
+		engine.registerCommand(
+			{"mackieControl.select", 1,
+				"Selects the channel of this track on the Mackie Control devices (docs/features/mackie-control.md), as "
+				"the project window does, so that the SELECT buttons' LEDs follow the selection made there: the app "
+				"calls it when the track selection changes. track is the selected track, or null for none; a track "
+				"without a channel selects nothing. A SELECT button press announces mackieControl.selected again, "
+				"whatever the selection is now. Emits mackieControl.changed and returns the list "
+				"(mackieControl.list).",
+				objectSchema({{"track", {{"type", {"integer", "null"}}, {"minimum", 1}}}}, {}), listResult, false},
+			[mackie, &model](CommandContext& context)
+			{
+				const Project& project = model.project();
+				const Json& parameters = context.parameters();
+				ObjectId channel = 0;
+				if (parameters.contains("track") && !parameters.at("track").is_null())
+				{
+					const ObjectId track = parameters.at("track").get<ObjectId>();
+					const auto found = project.trackById.find(track);
+					require(found != project.trackById.end(), "no track " + std::to_string(track));
+					channel = found->second.channel;
+				}
+				mackie->selected = channel;
+				context.emit("mackieControl.changed", listOf(*mackie, project));
+				return listOf(*mackie, project);
 			});
 		const Json eventSchema = objectSchema({{"status", {{"type", "integer"}, {"minimum", 0x80}, {"maximum", 0xE0}}},
 												  {"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
@@ -464,7 +529,8 @@ namespace gnubase::engine::midi
 				"from, as the audio engine tags it. Each device takes the messages of its input port (a message "
 				"without a port goes to the first device). A fader (a pitch bend on a strip's channel, 0 to 7; the "
 				"master fader on 8 of the first device) sets the volume of the strip's channel of the current channel "
-				"set (bank, from mackieControl.list) absolutely, over the fader's 14-bit range; a V-pot (a control "
+				"set (bank, from mackieControl.list) absolutely, at the fader's position on the mixer's fader scale "
+				"(0 to 16383, where 0 dB is at three quarters, engine/document/volumescale.h); a V-pot (a control "
 				"change 16 to 23) moves its channel's pan by the clicks (bit 6 of the value is the direction, the "
 				"lower "
 				"six bits the number of clicks); the REC, SOLO, MUTE and SELECT buttons (notes 0 to 7, 8 to 15, 16 to "
@@ -494,21 +560,19 @@ namespace gnubase::engine::midi
 					}
 					pending = Json::array();
 				};
-				// Selects the channel at this position among the mixer's channels: the selected channel of the surface,
-				// announced for the project window to select.
+				// Selects the channel at this position among the mixer's channels: the selected channel of the
+				// surface, kept by its id so that it stays the selected one when tracks come and go around it, and
+				// announced for the project window to select, on every press.
 				const auto select = [&](size_t position)
 				{
 					const ObjectId channel = channelAt(project, position);
 					if (channel == 0)
 						return;
-					const int at = static_cast<int>(position);
-					if (mackie->selected == at)
-						return;
-					mackie->selected = at;
+					mackie->selected = channel;
 					const auto found = project.channels.find(channel);
 					if (found != project.channels.end() && found->second.track != 0)
 					{
-						context.emit("mackieControl.changed", listOf(*mackie));
+						context.emit("mackieControl.changed", listOf(*mackie, project));
 						context.emit("mackieControl.selected", {{"track", found->second.track}});
 					}
 				};
@@ -524,7 +588,7 @@ namespace gnubase::engine::midi
 					mackie->bank = bank;
 					for (Device& device : mackie->devices)
 						device.sent.clear(); // the strips show other channels now
-					context.emit("mackieControl.changed", listOf(*mackie));
+					context.emit("mackieControl.changed", listOf(*mackie, project));
 				};
 				for (const Json& event : context.parameters().at("events"))
 				{
@@ -557,18 +621,26 @@ namespace gnubase::engine::midi
 						const int value = data1 | (data2 << 7);
 						if (channel < static_cast<int>(g_strips))
 						{
+							const std::string key = "fader:" + std::to_string(channel);
 							const ObjectId channelId = channelOf(channel);
 							if (channelId == 0)
+							{
+								// A strip without a channel has no volume to set: its fader goes back to 0.
+								send(model, device, key, 0, static_cast<uint8_t>(0xE0 | channel), 0, 0);
 								break;
+							}
 							pending.push_back({{"channel", channelId}, {"parameter", "volume"}, {"mode", "absolute"},
 								{"amount", static_cast<double>(value) / g_faderRange}});
-							device.sent["fader:" + std::to_string(channel)] = value; // no echo of its own move
+							// The faders are a closed servo loop: the host sends each fader message back, so
+							// forget what the device last got and let the feedback send the position the channel
+							// really has, also when this changed nothing.
+							device.sent.erase(key);
 						}
 						else if (channel == 8 && index == 0)
 						{
 							pending.push_back({{"bus", mainMix(project)}, {"parameter", "volume"}, {"mode", "absolute"},
 								{"amount", static_cast<double>(value) / g_faderRange}});
-							device.sent["master"] = value;
+							device.sent.erase("master");
 						}
 						break;
 					}
@@ -681,11 +753,14 @@ namespace gnubase::engine::midi
 				"Changes the mixer's channels and the main mix bus for a Mackie Control device: each change has "
 				"channel "
 				"(a channel id) with parameter (volume or pan), mode (absolute, with amount the position in the "
-				"parameter's range from 0 to 1; or relative, with amount the share of the range to move by) or state "
+				"parameter's range from 0 to 1, for volume on the mixer's fader scale, where 0 dB is at three "
+				"quarters; "
+				"or relative, with amount the share of the range to move by) or state "
 				"(mute, solo, recordEnable or listen, with value the state to set), or bus (a bus id) with parameter "
-				"volume, mode and amount for the master fader. Changes of channels that don't exist or parameters that "
-				"no longer exist are skipped. Each is a parameter.set, channel.set or bus.set. Returns how many it "
-				"applied. " +
+				"volume, mode and amount for the master fader. Changes of channels that don't exist, of parameters "
+				"that no longer exist and of states the channel doesn't have (record arm on a group or effect "
+				"channel, listen on a MIDI channel) are skipped. Each is a parameter.set, channel.set or bus.set. "
+				"Returns how many it applied. " +
 					std::string(g_remoteMovementText),
 				objectSchema(
 					{{"changes",

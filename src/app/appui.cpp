@@ -3682,6 +3682,10 @@ namespace gnubase::app
 					m_syncedTracks.reset();
 					m_followEvents = false;
 					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+					// The Mackie Control surfaces' SELECT LEDs follow the project window's selection (#194).
+					const std::vector<uint64_t> tracks = m_trackList->selection();
+					m_binding.send("mackieControl.select",
+						{{"track", tracks.empty() ? engine::Json(nullptr) : engine::Json(tracks.front())}});
 				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
 			m_trackList->onEditInstrument(
