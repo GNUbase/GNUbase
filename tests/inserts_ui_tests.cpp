@@ -391,6 +391,9 @@ TEST_CASE("the insert rack's preset browser loads, renames and sets the default 
 	setValue(3.0);
 	click(app, window, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return value(slotId) == -6.0; }));
+	// The load job applies the value before job.finished reaches the browser, so wait until it can act again.
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, window, "#instrument-preset-load").at("attributes").contains("disabled"); }));
 	// The browser stays open after loading, so Revert to Last Setting can return to the setting it opened with.
 	CHECK(!closed());
 	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("text") == "Quiet & soft"; }));
@@ -1408,6 +1411,11 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
 
 	const auto options = [&] { return test::selectOptions(app, "#instrument-preset-list", window); };
+	const auto ready = [&]
+	{
+		const Json load = elements(app, window, "#instrument-preset-load");
+		return load.size() == 1 && !load.at(0).at("attributes").contains("disabled");
+	};
 	const auto names = [&]
 	{
 		std::vector<std::string> result;
@@ -1493,6 +1501,7 @@ TEST_CASE(
 	// Loading keeps the browser open; Revert to Last Setting returns to the preset selected when it opened.
 	click(app, window, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == -12.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return ready(); }));
 	CHECK(elements(app, window, dialog).size() == 1);
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
@@ -1503,6 +1512,7 @@ TEST_CASE(
 	choose("#instrument-preset-list", "2"); // Loud
 	click(app, window, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return ready(); }));
 	CHECK(elements(app, window, dialog).size() == 1);
 	click(app, window, "#instrument-preset-revert");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == -12.0; }, std::chrono::seconds(30)));
@@ -1513,6 +1523,7 @@ TEST_CASE(
 	choose("#instrument-preset-list", "4"); // Warm
 	click(app, window, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == 0.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return ready(); }));
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 	click(app, window, field);
@@ -1534,6 +1545,7 @@ TEST_CASE(
 	choose("#instrument-preset-list", "2"); // Loud
 	click(app, window, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return ready(); }));
 	click(app, window, "#instrument-preset-revert");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == 0.0; }, std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return selectedValue("#instrument-preset-list") == "4"; }));

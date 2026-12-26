@@ -1885,6 +1885,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		},
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	// The load job applies the value before job.finished reaches the browser, so wait until it can act again.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 
 	// Saving the live state as a user preset sends the attributes and lists the preset.
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
@@ -1923,6 +1925,7 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -24.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	choosePreset("Mine");
 	CHECK(!disabled("#instrument-preset-remove"));
@@ -1964,6 +1967,7 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -6.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 
 	// The open browser follows presets saved and removed by another client.
