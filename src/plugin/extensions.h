@@ -272,7 +272,7 @@ namespace gnubase::plugin
 	};
 
 	// The state is the format's own preset file: a .vstpreset for VST3, an .aupreset for AU, a state blob for CLAP,
-	// Turtle for LV2, an .fxp for FST. DAWproject stores it as it is (#72).
+	// Turtle for LV2, an .fxb with all programs or an .fxp for FST. DAWproject stores it as it is (#72).
 	class State
 	{
 	public:
@@ -601,6 +601,28 @@ namespace gnubase::plugin
 
 	protected:
 		~HostGui() = default;
+	};
+
+	// The pixels of a plugin's editor: rows from the top, 4 bytes per pixel (red, green, blue, an alpha of 255).
+	struct EditorImage
+	{
+		uint32_t width = 0;
+		uint32_t height = 0;
+		std::vector<uint8_t> pixels;
+	};
+
+	// A picture of the plugin's editor in its frame window. Plugin processes provide it, as the frame is theirs; a
+	// plugin itself doesn't.
+	class GuiCapture
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.gui-capture"; }
+
+		// [main] False with the reason: no editor is open, it has no frame window (a floating one) or is hidden.
+		virtual bool guiCapture(EditorImage& image, std::string& error) const = 0;
+
+	protected:
+		~GuiCapture() = default;
 	};
 
 	// ---- Timers and file descriptors ----

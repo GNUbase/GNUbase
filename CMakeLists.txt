@@ -137,6 +137,32 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
 endif()
 add_library(clap-sdk INTERFACE)
 target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
+# The FST header, a free description of the VST2-compatible plugin interface: the plugin host's FST adapter needs it in
+# every build, the FST test plugins too.
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/fst/fst/fst.h")
+	message(FATAL_ERROR "The FST header is missing. Fetch it with\n  git submodule update --init ext/fst")
+endif()
+add_library(fst-sdk INTERFACE)
+target_include_directories(fst-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/fst/fst)
+# Ableton Link, header-only, with the standalone Asio it bundles in a namespace of its own (not the ASIO audio driver SDK).
+# Link's own CMake files do the same with IMPORTED targets, whose headers would get GNUbase's warnings.
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include/asio.hpp")
+	message(FATAL_ERROR "Ableton Link is missing. Fetch it with\n  git submodule update --init --recursive ext/link")
+endif()
+add_library(ableton-link INTERFACE)
+target_include_directories(ableton-link SYSTEM INTERFACE
+	${PROJECT_SOURCE_DIR}/ext/link/include
+	${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include)
+target_compile_definitions(ableton-link INTERFACE
+	ASIO_NO_TYPEID=1
+	ASIO_STANDALONE=1
+	ASIO_VERSION_NAMESPACE=link_asio
+	$<$<PLATFORM_ID:Darwin,Linux>:LINK_PLATFORM_UNIX=1>
+	$<$<PLATFORM_ID:Darwin>:LINK_PLATFORM_MACOSX=1>
+	$<$<PLATFORM_ID:Linux>:LINK_PLATFORM_LINUX=1>
+	"$<$<PLATFORM_ID:Windows>:LINK_PLATFORM_WINDOWS=1;INCL_EXTRA_HTON_FUNCTIONS=1;_WIN32_WINNT=0x0A00>")
+target_link_libraries(ableton-link INTERFACE Threads::Threads $<$<PLATFORM_ID:Linux>:atomic>
+	"$<$<PLATFORM_ID:Windows>:iphlpapi;ws2_32>")
 # The VST3 SDK's interfaces, header-only: GNUbase implements and calls the interfaces itself. The SDK's C++ namespace
 # is read from its header and passed as GNUBASE_VST3_NS, so GNUbase code refers to it only through the alias in
 # src/pluginhost/vst3/vst3ns.h (docs/dependencies.md). The plugin host's VST3 adapter needs it in every build.

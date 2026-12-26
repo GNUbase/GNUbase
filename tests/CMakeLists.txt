@@ -63,8 +63,11 @@ add_executable(gnubase-tests
 	automationvalues_tests.cpp
 	automationwrite_tests.cpp
 	backup_tests.cpp
+	bounce_tests.cpp
+	bounce_ui_tests.cpp
 	bus_tests.cpp
 	busautomation_tests.cpp
+	businserts_tests.cpp
 	canvas_tests.cpp
 	ccautomation_tests.cpp
 	ccautomation_ui_tests.cpp
@@ -97,6 +100,7 @@ add_executable(gnubase-tests
 	drummachine_ui_tests.cpp
 	drummaps_tests.cpp
 	editors_tests.cpp
+	effectchains_tests.cpp
 	effects_tests.cpp
 	emptytracks_tests.cpp
 	engine_tests.cpp
@@ -117,6 +121,8 @@ add_executable(gnubase-tests
 	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
+	harmonyvoices_tests.cpp
+	harmonyvoices_ui_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
@@ -138,6 +144,7 @@ add_executable(gnubase-tests
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
 	layered_tests.cpp
+	link_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
@@ -267,6 +274,7 @@ add_executable(gnubase-tests
 	stylerules_tests.cpp
 	svg_tests.cpp
 	syncinput_tests.cpp
+	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
 	tempodetection_tests.cpp
@@ -384,6 +392,9 @@ if(GNUBASE_TEST_PLUGINS)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-clap)
+	# The FST adapter's tests: the FST test plugins and one that the test defines.
+	target_sources(gnubase-tests PRIVATE fst_adapter_tests.cpp)
+	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
 	add_dependencies(gnubase-tests gnubase-testpluginhost gnubase-pluginhost)
 else()

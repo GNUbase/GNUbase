@@ -189,6 +189,11 @@ namespace gnubase::engine
 	// part copies of its events, and a copy without others is no longer shared.
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context);
 
+	// Removes audio events and parts, as event.remove does, for a command that puts others in their place
+	// (eventedits.cpp): unlike a nested event.remove, it leaves the shared copies of the part they are in to the sync
+	// after that command.
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context);
+
 	// After a rewrite of every position, such as a new time base or sample rate, which rounds each one by itself
 	// (eventedits.cpp): the shared audio copies an inactive version of the track holds become alike again, as
 	// syncSharedParts makes those that play, each copy's events where the first copy's are from its start (#2148).
@@ -417,6 +422,19 @@ namespace gnubase::engine
 		{
 			return m_slotRemoteControls;
 		}
+		// The key switches of the preset a slot's running plugin has loaded, none while it isn't this one, wired here
+		// (AudioEngine::slotKeySwitches): Import Key Switches asks a hosted instrument for them. Only on the command
+		// thread.
+		void setSlotKeySwitches(
+			std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> keySwitches)
+		{
+			m_slotKeySwitches = std::move(keySwitches);
+		}
+		const std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)>&
+		slotKeySwitches() const
+		{
+			return m_slotKeySwitches;
+		}
 		// A new track that plays a hosted instrument gets its default quick controls once the audio engine's plugin
 		// reports its parameters (plugin.parameters): track.add marks it, plugin.parameters gives them and clears the
 		// mark. Changing the track's quick controls cancels it. Only on the command thread.
@@ -520,13 +538,15 @@ namespace gnubase::engine
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
+		// plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
+			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
@@ -651,6 +671,7 @@ namespace gnubase::engine
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
+		void registerSlotEditorCommands(Engine& engine);   // slotcommands.cpp: the plugin.* commands of plugin editors
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
 		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
@@ -1021,6 +1042,7 @@ namespace gnubase::engine
 		std::function<std::string(const std::string&)> m_pluginName;
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
+		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
 		struct PendingDefaultQuickControls
 		{

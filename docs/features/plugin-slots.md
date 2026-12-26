@@ -1,7 +1,7 @@
 # Plugin slots
 
-Each channel with audio has up to 16 plugin slots (#282). The `plugin.*` commands change them in the document; the
-audio engine makes and runs their plugins from the render snapshot.
+Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands
+change them in the document; the audio engine makes and runs their plugins from the render snapshot.
 
 ## Plugins in the engine
 
@@ -45,6 +45,39 @@ The processing graph puts a channel's source node and pre-fader slot nodes befor
 slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
 leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
 `preFaderSlots` with the inserts.
+
+## Output busses: master effects (#2911)
+
+A top-level output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545); input busses
+and child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The
+commands take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a
+bus), `plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only
+the plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
+`bus.changed` where a channel's announces `channel.changed`.
+
+The order is a channel's: the pre section, the slots before the fader, the equalizer and dynamics, the fader, the slots
+after it. In the graph a bus with slots gets a `busSource` node, which everything that plays into the bus reaches, the
+metronome's click too, then its slot nodes, with a `busFader` node before the first post-fader one. The bus's own node
+comes last and is what the device, recordings of the bus and exports take; without post-fader slots it runs the fader
+itself. The plugins' latency counts in the bus's path, so every output that plays on the device is as late. The bus's
+meter shows its output, after the post-fader slots, with `meter.position` `postPanner`.
+
+The slots go with their bus (`bus.remove`, `bus.applyPreset`; presets keep no inserts) and come back with undo. Reset
+Mixer Channels empties them, and mixer snapshots keep and recall them. A complete signal path rendered in place has them
+only with + Master FX. In `project.xml` they are devices of the bus's master channel.
+
+A plugin on a bus can take side-chain sources (`plugin.set` `sideChain`), but nothing is routed to its side-chain input
+as an output or send, its output can't be split, and its parameters have no automation lanes (#3045).
+
+## Moving and copying (#2914)
+
+`plugin.move` takes a slot to an index of its own or another channel; the slots from there on move down (reference manual
+pp. 546-547). A move to another channel drops the plugin's automation and side-chain connections, and a split output
+that would close a loop from there or be on a bus.
+
+`plugin.copy` puts a copy there. A hosted plugin is asked for its state, as `track.duplicate` does, since its own editor
+may have changed it. The copy keeps bypass, active and the A/B settings, and has no split, side-chain connections or
+automation.
 
 ## Instrument slots (#73)
 
@@ -365,6 +398,8 @@ it itself. Requests for a slot without an open editor are ignored. A plugin that
 `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
 instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
 insert slot's, follows its plugin's visibility and closes once when another instrument loads.
+`plugin.saveEditorScreenshot` saves a picture of the open editor as a PNG file
+([plugin-editor-windows.md](plugin-editor-windows.md#pictures-75)).
 
 ## What a plugin changes by itself (#2937)
 
@@ -437,7 +472,8 @@ which `channel.changed` carries.
 ## Plugins that couldn't be loaded
 
 A project may name plugins that aren't installed on this computer, or that don't start (#2933). `plugin.problems` lists
-them, in slots and as instruments: slot, channel, track and its name, plugin id and name, `status`, and the `reason`:
+them, in slots and as instruments: slot, channel, track and its name (for an insert of an output bus the bus, 0 and the
+bus's name), plugin id and name, `status`, and the `reason`:
 
 - `missing`: this computer doesn't have the plugin, or no scan found it;
 - `safeMode`: GNUbase runs without third-party plugins;
@@ -467,7 +503,8 @@ after its prefix: `#inspector-effect-menu`, `#inspector-insert-menu`, `#inspecto
 chain menu, with the FX chain presets, is the context menu of the section's header: the inspector section's, or
 `.mixer-inserts-header` on top of the rack in a mixer strip and in the channel settings window. The mixer hides the
 Inserts section unless Set up Window Layout shows it (reference manual p. 477); the channel settings window shows it by
-default, and busses, MIDI channels and VCA faders have no section.
+default. The mixer's strips of top-level output busses have the rack too (#2913), without the split row and the quick
+control menu items, which need a track. Input busses, child busses, MIDI channels and VCA faders have no rack.
 
 A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
 built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
@@ -499,13 +536,7 @@ The field above the pop-up (`.insert-preset-field`) shows the preset that the sl
 loads, renames and removes presets, saves them with attributes and sets or clears the default one, and closes when the
 slot goes.
 
-**Moving and copying inserts** (pp. 546–547): a loaded slot's name dragged onto another slot, of the same channel or
-another in the window, moves the effect there (`plugin.move`), and with Alt/Opt held as it is dropped copies it
-(`plugin.copy`), one undo step each; the slot under the mouse has the state class `.drop-target`. The slots are packed:
-the effect takes the slot it is dropped on, and below the last one it becomes the last. `plugin.copy` puts a copy of a
-slot at an `index` of any channel with audio, whose effects from there on move down: with the plugin as it is now, also
-what its editor changed, its bypass, active and A/B settings, but without automation, and without side-chain
-connections (p. 558) or a split. Alt/Opt-click on Bypass sends `plugin.set` `active` instead (p. 547).
+Alt/Opt-click on a slot's Bypass sends `plugin.set` `active` instead (p. 547).
 
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
@@ -521,8 +552,21 @@ pre-fader slot's context menu has Set as Last Pre-Fader Slot (`.insert-menu-last
 both are one undo step. The effect selector still inserts at the end of the packed slot list, below the divider unless
 the divider is after every slot.
 
+Dragging a loaded slot's name onto another slot moves the effect there (`plugin.move`, #2914), and with Alt (Option)
+held at the release copies it (`plugin.copy`): within the channel or onto another strip of the same window, an output
+bus's too. A line (`.insert-divider.drop`) shows the gap it will land in; below the last effect that is the next free
+slot. Where nothing would change or can take it (its own slot, a channel with 16 slots, a strip without a rack) there is
+no line, and the drop does nothing.
+
 ## Checks
 
+- `tests/businserts_tests.cpp`: inserts on the main output bus before and after its fader and around the strip's
+  sections; their latency with tracks, the metronome and another output, sample for sample and with 1 and 8 threads; an
+  export against playback; the commands, events, undo and refusals on a bus; removing and replacing a bus; FX chain
+  presets and mixer snapshots; saving, also from `project.xml` alone; render in place with and without Master FX; a
+  side-chain source; `plugin.copy`; a split that a move turns off; and that a new order is what plays.
+- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on an output bus's strip, and dragging inserts:
+  the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
   alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
   GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every
@@ -743,7 +787,7 @@ the divider is after every slot.
 
 - Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
   automation lane moved its parameters since.
-- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
+- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
@@ -766,16 +810,16 @@ plugin's id without the format prefix and its `deviceName` the slot's name. A bu
 for each parameter set on it, with the unit DAWproject requires: dB `decibel`, Hz `hertz`, s `seconds`, %
 `percent`, and `linear` for the others, such as milliseconds and plain numbers. The device's `State` element refers
 to the plugin's state file in the container, under `plugins/`: the format's own preset file (`.vstpreset` for VST3,
-`.clap-preset` for CLAP, `.aupreset` for AU, `.fxp` for FST), and `.state` for a built-in processor's blob. The
-state is always embedded, as DAWproject requires, and a plugin this build doesn't have keeps its slot and state, so
-saving the project again doesn't lose it (#72). An external state that another application wrote is read only from the
-project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
-save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
-project container. FX chain presets are JSON files in `FX Chain Presets` in the settings folder: `version`,
-`preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain connections
-or A/B banks, each with its live plugin state in base64.
+`.clap-preset` for CLAP, `.aupreset` for AU, for FST `.fxb` with all programs or `.fxp` with one), and `.state` for a
+built-in processor's blob. The state is always embedded, as DAWproject requires, and a plugin this build doesn't have
+keeps its slot and state, so saving the project again doesn't lose it (#72). An external state that another application
+wrote is read only from the project's folder, by a relative path without `..`, so that a project can't copy a file from
+elsewhere into its next save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings
+folder rather than the project container. FX chain presets are JSON files in `FX Chain Presets` in the settings folder:
+`version`, `preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain
+connections or A/B banks, each with its live plugin state in base64.
 
-The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
+The pre-/post-fader divider of a channel's or bus's inserts is in GNUbase's entry only, as `preFaderSlots`;
 DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
 fader. A hosted plugin instrument is a device of its channel with `deviceRole="instrument"` and the same state file
 under `plugins/`, named after the channel's id, which is its slot id.

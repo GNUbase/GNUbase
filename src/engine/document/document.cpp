@@ -348,6 +348,7 @@ namespace gnubase::engine
 					{
 						within(note.position);
 						cut(time::TimeBase::Musical, note.length);
+						cut(time::TimeBase::Musical, note.releaseLength);
 						for (ExpressionPoint& point : note.expressions) // from the note's start (#1831)
 							cut(time::TimeBase::Musical, point.position);
 						if (note.origin)
@@ -581,10 +582,35 @@ namespace gnubase::engine
 		return type == TrackType::Group || type == TrackType::Effect || type == TrackType::Folder;
 	}
 
+	namespace
+	{
+		template <typename Chain, typename AnyProject> Chain chainOf(AnyProject& project, ObjectId owner)
+		{
+			if (const auto channel = project.channels.find(owner); channel != project.channels.end())
+				return channel->second.format != ChannelFormat::None
+					? Chain{&channel->second.slots, &channel->second.preFaderSlots}
+					: Chain{};
+			for (auto& bus : project.busses)
+				if (bus.id == owner && bus.direction == BusDirection::Output && bus.parent == 0)
+					return Chain{&bus.slots, &bus.preFaderSlots};
+			return Chain{};
+		}
+	}
+
+	InsertChain insertChain(Project& project, ObjectId owner)
+	{
+		return chainOf<InsertChain>(project, owner);
+	}
+
+	ConstInsertChain insertChain(const Project& project, ObjectId owner)
+	{
+		return chainOf<ConstInsertChain>(project, owner);
+	}
+
 	bool isSideChainDestination(const Project& project, ObjectId destination)
 	{
-		if (project.slots.count(destination) != 0)
-			return true;
+		if (const auto slot = project.slots.find(destination); slot != project.slots.end())
+			return !isBus(project, slot->second.channel);
 		const auto found = project.channels.find(destination);
 		return found != project.channels.end() && isPluginId(found->second.instrument) &&
 			processors::findBuiltin(found->second.instrument) == nullptr &&
@@ -881,6 +907,7 @@ namespace gnubase::engine
 		rest.lyric = {};
 		rest.lyric.extender = !note.lyric.text.empty() || note.lyric.extender;
 		note.length = at;
+		note.releaseLength = 0; // the rest's
 		note.origin.reset();
 		note.expressions.erase(std::remove_if(note.expressions.begin(), note.expressions.end(),
 								   [at](const ExpressionPoint& point) { return point.position >= at; }),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio > Processes, Remove Processing and Make Processing Permanent (#2867, docs/features/offline-processing.md,
-// reference manual pp. 575-595) on the selected audio events, the pool's selected clips or the sample editor's range.
+// reference manual pp. 575-595) on the selected audio events, the pool's selected clips or the sample editor's range,
+// and Audio > Generate Harmony Voices.
 #include "app/appui.h"
 #include "ui/audioparteditor.h"
 #include "ui/poolpanel.h"
@@ -179,5 +180,25 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("audio.makeProcessingPermanent", [this](ui::Window& window, Rml::Element* zone)
 			{ return canProcess("remove", processTarget(window, zone)); });
+	}
+
+	void AppUi::addHarmonyVoices()
+	{
+		// One audio event at a time (p. 690).
+		const auto eventOf = [this](ui::Window& window, Rml::Element* zone)
+		{
+			const ProcessTarget target = processTarget(window, zone);
+			return target.events.size() == 1 && target.clips.empty() ? target.events.front() : uint64_t{0};
+		};
+		m_keys.add({"audio.generateHarmonyVoices",
+			"Opens Generate Harmony Voices for the selected audio event: up to four copies of monophonic audio on new "
+			"tracks, moved to the voices of the chord track's chords.",
+			[this, eventOf](ui::Window& window, Rml::Element* zone)
+			{
+				if (const uint64_t event = eventOf(window, zone); event != 0)
+					openOnce(window, "harmony-voices.rml", m_harmonyVoices, {{"events", std::to_string(event)}});
+			}});
+		m_keys.enableWhen("audio.generateHarmonyVoices",
+			[eventOf](ui::Window& window, Rml::Element* zone) { return eventOf(window, zone) != 0; });
 	}
 }

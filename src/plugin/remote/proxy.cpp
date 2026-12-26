@@ -751,6 +751,8 @@ namespace gnubase::plugin::remote
 			return static_cast<TrackInfoListener*>(this);
 		if (id == ParamTextQuery::extensionId())
 			return static_cast<ParamTextQuery*>(this);
+		if (id == GuiCapture::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiCapture*>(this) : nullptr;
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -1736,6 +1738,25 @@ namespace gnubase::plugin::remote
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
 
+	bool RemotePlugin::guiCapture(EditorImage& image, std::string& error) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCapture");
+		// A job, as the editor paints itself.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCapture, {}, m_deadlines.job);
+		error = reply.error;
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		image.width = reader.u32();
+		image.height = reader.u32();
+		image.pixels = reader.bytes();
+		if (reader.ok() && !image.pixels.empty() &&
+			image.pixels.size() == static_cast<uint64_t>(image.width) * image.height * 4)
+			return true;
+		error = "the plugin host sent an invalid picture of the editor";
+		return false;
+	}
+
 	void RemotePlugin::trackInfoChanged()
 	{
 		rt::assertNotRealtime("RemotePlugin::trackInfoChanged");
@@ -2087,7 +2108,10 @@ namespace gnubase::plugin::remote
 		data = reader.bytes();
 		if (!reader.ok())
 			return false;
-		// The engine keeps the last state it saved of every remote plugin, to reload a failed one with it.
+		// A preset may leave data out, such as an FST plugin's other programs, so a reload can't start from one.
+		if (context == StateContext::Preset)
+			return true;
+		// The engine keeps the last whole state it saved of every remote plugin, to reload a failed one with it.
 		m_lastState = data;
 		m_lastUnprocessed = unprocessedValues(processed); // after the state, so none is older than the state's
 		m_hasState = true;

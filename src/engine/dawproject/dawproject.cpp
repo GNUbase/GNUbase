@@ -150,7 +150,7 @@ namespace gnubase::engine
 		}
 
 		// The extension of a plugin's state file: the format's own preset file (#72).
-		const char* stateExtension(std::string_view format)
+		const char* stateExtension(std::string_view format, const std::vector<uint8_t>& state)
 		{
 			if (format == "vst3")
 				return ".vstpreset";
@@ -159,7 +159,11 @@ namespace gnubase::engine
 			if (format == "au")
 				return ".aupreset";
 			if (format == "fst")
-				return ".fxp";
+			{
+				// The file says after eight bytes whether it has a bank of programs or one program.
+				const std::string kind = state.size() < 12 ? "" : std::string(state.begin() + 8, state.begin() + 12);
+				return kind == "FBCh" || kind == "FxBk" ? ".fxb" : ".fxp";
+			}
 			return ".state";
 		}
 
@@ -834,6 +838,7 @@ namespace gnubase::engine
 					channel.append_attribute("id") = xmlId("o", bus->id).c_str();
 					channel.append_attribute("role") = "master";
 					channel.append_attribute("audioChannels") = channelCount(bus->format);
+					writeSlots(channel, {}, bus->slots);
 				}
 
 				pugi::xml_node arrangement = root.append_child("Arrangement");
@@ -1036,13 +1041,20 @@ namespace gnubase::engine
 						enabled.append_attribute("value") = true;
 						if (channel.instrumentState && !channel.instrumentState->empty())
 						{
-							const std::string path = "plugins/" + std::to_string(channel.id) + stateExtension(format);
+							const std::string path = "plugins/" + std::to_string(channel.id) +
+								stateExtension(format, *channel.instrumentState);
 							device.append_child("State").append_attribute("path") = path.c_str();
 							m_stateFiles[path] = channel.instrumentState;
 						}
 					}
 				}
-				for (const ObjectId id : channel.slots)
+				writeSlots(channelNode, devices, channel.slots);
+			}
+
+			// The insert slots of a channel or an output bus, into devices or else a new Devices element.
+			void writeSlots(pugi::xml_node channelNode, pugi::xml_node devices, const std::vector<ObjectId>& slots)
+			{
+				for (const ObjectId id : slots)
 				{
 					const Slot& slot = m_project.slots.at(id);
 					const char* element = deviceElement(slot.plugin);
@@ -1089,7 +1101,8 @@ namespace gnubase::engine
 					enabled.append_attribute("value") = !slot.bypass;
 					if (slot.state && !slot.state->empty())
 					{
-						const std::string path = "plugins/" + std::to_string(slot.id) + stateExtension(format);
+						const std::string path =
+							"plugins/" + std::to_string(slot.id) + stateExtension(format, *slot.state);
 						device.append_child("State").append_attribute("path") = path.c_str();
 						m_stateFiles[path] = slot.state;
 					}
@@ -1683,6 +1696,7 @@ namespace gnubase::engine
 						: Bus{m_project.newId(), "", BusDirection::Output, ChannelFormat::Stereo, {}, 0, {}, false};
 					bus.name = node.attribute("name").as_string("Stereo Out");
 					bus.format = importedFormat(audioChannels);
+					readSlots(channelNode.child("Devices"), bus.id, bus.slots);
 					if (m_firstMaster)
 						mainOutput() = bus;
 					else
@@ -1814,42 +1828,47 @@ namespace gnubase::engine
 				return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
 			}
 
-			// A channel's devices into its slots: built-in ones, which another application may have kept, with their
+			// A channel's devices: its hosted instrument and its slots.
+			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
+			{
+				// A hosted plugin instrument (#73): its id and state file, which other applications keep in the
+				// channel's Devices with the instrument role. Only a track that plays instruments takes it; elsewhere
+				// it is ignored, like any instrument of another format.
+				for (const pugi::xml_node device : devices.children())
+				{
+					const std::string deviceId = device.attribute("deviceID").as_string("");
+					if (deviceId.empty() || !hostsInstrument(type) || !channel.instrument.empty() ||
+						std::string_view(device.attribute("deviceRole").as_string("")) != "instrument")
+						continue;
+					const std::string_view element = device.name();
+					const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
+					if (prefix == nullptr)
+						continue;
+					channel.instrument = std::string(prefix) + deviceId;
+					if (const std::string name = device.attribute("deviceName").as_string(""); !name.empty())
+						m_project.instrumentNames[channel.instrument] = name;
+					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
+						channel.instrumentState = state;
+				}
+				readSlots(devices, channel.id, channel.slots);
+			}
+
+			// The effects of a channel or a master channel into the slots of the channel or bus owner: built-in ones,
+			// which another application may have kept, with their
 			// parameters as far as the plugin has them and within their ranges, and plugins of other formats with
 			// their state. A plugin this build doesn't have stays too, so that saving the project again keeps its
 			// state (#72).
-			void readDevices(pugi::xml_node devices, Channel& channel, TrackType type)
+			void readSlots(pugi::xml_node devices, ObjectId owner, std::vector<ObjectId>& slots)
 			{
 				for (const pugi::xml_node device : devices.children())
 				{
 					const std::string_view element = device.name();
 					const std::string deviceId = device.attribute("deviceID").as_string("");
-					if (deviceId.empty() || channel.slots.size() >= g_maxSlots)
+					if (deviceId.empty() || slots.size() >= g_maxSlots)
 						continue;
-					// A channel's Devices of an instrument or a note effect of another application aren't slots;
-					// instruments of other formats come later (#73).
+					// A channel's Devices of an instrument or a note effect of another application aren't slots.
 					const std::string_view role = device.attribute("deviceRole").as_string("");
-					if (role == "instrument")
-					{
-						// A hosted plugin instrument (#73): its id and state file, which other applications keep in
-						// the channel's Devices with the instrument role. Only a track that plays instruments takes
-						// it; elsewhere it is ignored, like any instrument of another format.
-						if (hostsInstrument(type))
-						{
-							const char* prefix = element == "BuiltinDevice" ? nullptr : pluginPrefix(element);
-							if (prefix != nullptr && channel.instrument.empty())
-							{
-								channel.instrument = std::string(prefix) + deviceId;
-								if (const std::string name = device.attribute("deviceName").as_string("");
-									!name.empty())
-									m_project.instrumentNames[channel.instrument] = name;
-								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
-									channel.instrumentState = state;
-							}
-						}
-						continue;
-					}
-					if (role == "noteFX")
+					if (role == "instrument" || role == "noteFX")
 						continue;
 					Slot slot;
 					const processors::BuiltinInfo* info = nullptr;
@@ -1868,7 +1887,7 @@ namespace gnubase::engine
 						slot.plugin = std::string(prefix) + deviceId;
 					}
 					slot.id = m_project.newId();
-					slot.channel = channel.id;
+					slot.channel = owner;
 					slot.name = info != nullptr ? info->name : device.attribute("deviceName").as_string("");
 					if (slot.name.empty())
 						slot.name = slot.plugin;
@@ -1889,7 +1908,7 @@ namespace gnubase::engine
 						}
 					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
 						slot.state = state;
-					channel.slots.push_back(slot.id);
+					slots.push_back(slot.id);
 					m_project.slots[slot.id] = std::move(slot);
 				}
 			}

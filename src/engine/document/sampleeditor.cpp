@@ -434,6 +434,11 @@ namespace gnubase::engine
 				point.position =
 					point.position == range.start ? range.start + range.inserted : range.move(point.position);
 			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
+			// A new start or end of the file doesn't have the bounced one's fade.
+			if (parameters.at("start") == 0)
+				clip.fadedIn = false;
+			if (parameters.at("end") == oldLength)
+				clip.fadedOut = false;
 			clip.fadeIn.length = range.move(clip.fadeIn.length);
 			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
 			if (clip.snapPoint.has_value())

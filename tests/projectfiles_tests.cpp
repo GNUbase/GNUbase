@@ -3468,6 +3468,7 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	type("#hub-folder-name", "Sessions");
 	click(app, "#hub-show-paths");
 	click(app, "#hub-show-location");
+	click(app, "#hub-open-when-closing"); // on by default
 	click(app, "#hub-settings-ok");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#start-recent listitem").size() == 1; }));
 	CHECK(setting("hub.useDefaultLocation") == true);
@@ -3475,6 +3476,7 @@ TEST_CASE("the Hub Settings dialog and the start screen's Project Location set t
 	CHECK(setting("hub.projectFolderName") == "Sessions");
 	CHECK(setting("hub.showFilePaths") == true);
 	CHECK(setting("hub.showProjectLocation") == true);
+	CHECK(setting("hub.openWhenClosingProjects") == false);
 
 	// Display File Paths shows the recent project's file under its name; Show Project Location the location's fields,
 	// which closing the start screen sets before it acts.
@@ -5458,6 +5460,15 @@ TEST_CASE("File > Close Project asks about unsaved changes and shows the start s
 	app.ui().click(panel, {"#discard-changes", 0, std::nullopt}, gnubase::ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	CHECK(tracks() == 0);
+	closeStartScreen();
+
+	// Without Open Hub When Closing Projects (reference manual p. 125) the empty project is all that is left.
+	app.call("settings.set", {{"key", "hub.openWhenClosingProjects"}, {"value", false}});
+	app.call("project.load", {{"path", utf8(file)}});
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return tracks() == 0 && app.appUi().binding().waiting() == 0; }));
+	CHECK(location(app).is_null());
+	CHECK(!shown(app, "#start-screen"));
 }
 
 TEST_CASE("Revert asks whether to delete or keep new audio files only when there are some", "[ui]")

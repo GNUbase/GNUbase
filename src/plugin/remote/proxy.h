@@ -115,6 +115,7 @@ namespace gnubase::plugin::remote
 							   public NoteNames,
 							   public Params,
 							   public ParamTextQuery,
+							   public GuiCapture,
 							   public State,
 							   public Presets,
 							   public Latency,
@@ -188,6 +189,9 @@ namespace gnubase::plugin::remote
 		bool guiSetTransient(const WindowHandle& owner) override;
 		bool guiShow() override;
 		bool guiHide() override;
+
+		// GuiCapture: the frame window of the host process that the editor is in.
+		bool guiCapture(EditorImage& image, std::string& error) const override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;
@@ -406,7 +410,8 @@ namespace gnubase::plugin::remote
 		std::shared_ptr<Binding> m_binding;
 		Descriptor m_descriptor;
 		PluginInfo m_info;
-		// The last state the engine saved of the instance, for reloading it after a failure (#65). Under m_callMutex.
+		// The last state the engine saved of the instance, for reloading it after a failure (#65), but none saved as a
+		// preset. Under m_callMutex.
 		std::vector<uint8_t> m_lastState;
 		bool m_hasState = false;
 		std::map<uint32_t, double> m_lastUnprocessed; // the values that state may lack
