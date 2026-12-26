@@ -2,6 +2,7 @@
 #include "pluginhost/formats.h"
 
 #include "pluginhost/clap/clapformat.h"
+#include "pluginhost/fst/fstformat.h"
 #include "pluginhost/vst3/vst3format.h"
 
 #include <stdexcept>
@@ -82,6 +83,7 @@ namespace gnubase::pluginhost
 		Formats formats;
 		formats.add(makeClapFormat());
 		formats.add(makeVst3Format());
+		formats.add(makeFstFormat());
 		return formats;
 	}
 }

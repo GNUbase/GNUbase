@@ -151,7 +151,7 @@ namespace gnubase::engine
 		}
 
 		// The extension of a plugin's state file: the format's own preset file (#72).
-		const char* stateExtension(std::string_view format)
+		const char* stateExtension(std::string_view format, const std::vector<uint8_t>& state)
 		{
 			if (format == "vst3")
 				return ".vstpreset";
@@ -160,7 +160,11 @@ namespace gnubase::engine
 			if (format == "au")
 				return ".aupreset";
 			if (format == "fst")
-				return ".fxp";
+			{
+				// The file says after eight bytes whether it has a bank of programs or one program.
+				const std::string kind = state.size() < 12 ? "" : std::string(state.begin() + 8, state.begin() + 12);
+				return kind == "FBCh" || kind == "FxBk" ? ".fxb" : ".fxp";
+			}
 			return ".state";
 		}
 
@@ -1038,7 +1042,8 @@ namespace gnubase::engine
 						enabled.append_attribute("value") = true;
 						if (channel.instrumentState && !channel.instrumentState->empty())
 						{
-							const std::string path = "plugins/" + std::to_string(channel.id) + stateExtension(format);
+							const std::string path = "plugins/" + std::to_string(channel.id) +
+								stateExtension(format, *channel.instrumentState);
 							device.append_child("State").append_attribute("path") = path.c_str();
 							m_stateFiles[path] = channel.instrumentState;
 						}
@@ -1097,7 +1102,8 @@ namespace gnubase::engine
 					enabled.append_attribute("value") = !slot.bypass;
 					if (slot.state && !slot.state->empty())
 					{
-						const std::string path = "plugins/" + std::to_string(slot.id) + stateExtension(format);
+						const std::string path =
+							"plugins/" + std::to_string(slot.id) + stateExtension(format, *slot.state);
 						device.append_child("State").append_attribute("path") = path.c_str();
 						m_stateFiles[path] = slot.state;
 					}
