@@ -651,6 +651,11 @@ namespace gnubase::ui
 						rename(tracks.front());
 				}},
 			{"track.removeSelected", [this] { removeSelected(); }},
+			{"track.muteSelected", [this] { toggleSelected("mute", "Mute Tracks"); }},
+			{"track.soloSelected", [this] { toggleSelected("solo", "Solo Tracks"); }},
+			{"track.recordEnableSelected", [this] { toggleSelected("record", "Record Enable Tracks"); }},
+			{"track.monitorSelected", [this] { toggleSelected("monitor", "Monitor Tracks"); }},
+			{"track.writeSelected", [this] { toggleSelected("write", "Write Automation of Tracks"); }},
 			{"track.duplicateSelected",
 				[this, selected]
 				{
@@ -2161,9 +2166,7 @@ namespace gnubase::ui
 					continue;
 				}
 				bool on = false;
-				if (name == "record")
-					on = channel != nullptr && channel->at("recordEnable").get<bool>();
-				else if (name == "timeBase")
+				if (name == "timeBase")
 					on = track.at("timeBase") == "linear";
 				else if (name == "tempoTrack")
 					on = project.value("tempoTrackActive", false);
@@ -2175,24 +2178,16 @@ namespace gnubase::ui
 					on = track.value("lock", false);
 				else if (name == "activateMarkerTrack")
 					on = markers.active == row.id;
-				else if (transposeControl(name))
-					on = project.at("transpose").value(transposeKey(name), false);
-				else if (chordControl(name))
-					on = project.at("chords").value(chordKey(name), false);
 				else if (name == "arrangerMode")
 					on = arranger.value("mode", false);
 				else if (name == "read")
 					on = !lanes.empty() && std::all_of(lanes.begin(), lanes.end(), [](bool read) { return read; });
-				else if (name == "write")
-					on = track.value("writeAutomation", false);
 				else if (name == "trim")
 					on = track.value("trimAutomation", false);
 				else if (name == "editInPlace")
 					on = m_display.inPlaceTracks().count(row.id) != 0;
-				else if (channel == nullptr && (name == "mute" || name == "solo"))
-					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
-					on = channel != nullptr && m_binding.playing(*channel, name).value(name, false);
+					on = switchedOn(row, track, name);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
 				// A click whose command is out shows what it sent: this read may be from before it (#1852).
 				if (const PendingClick* pending = pendingClick(row.id, name))
@@ -3334,6 +3329,102 @@ namespace gnubase::ui
 		setClass(button, "checked", checked);
 		if (name == "solo")
 			setClass(button, "defeated", defeated);
+		return switchSent(track, name, checked, defeated);
+	}
+
+	bool TrackList::switchedOn(const Row& row, const Json& track, const std::string& name) const
+	{
+		const Json& project = m_display.project();
+		if (transposeControl(name))
+			return project.at("transpose").value(transposeKey(name), false);
+		if (chordControl(name))
+			return project.at("chords").value(chordKey(name), false);
+		if (name == "write")
+			return track.value("writeAutomation", false);
+		const Json* channel = channelOf(row);
+		if (channel == nullptr) // a folder without a group channel (#2726)
+			return (name == "mute" || name == "solo") && track.value(name, false);
+		if (name == "record")
+			return channel->at("recordEnable").get<bool>();
+		return m_binding.playing(*channel, name).value(name, false);
+	}
+
+	void TrackList::toggleSelected(const std::string& name, const std::string& description)
+	{
+		const Json& project = m_display.project();
+		if (!alive() || !project.is_object())
+			return;
+		struct Switch
+		{
+			const Row* row = nullptr;
+			std::string control;
+			bool on = false;
+			bool defeated = false;
+		};
+		std::vector<Switch> switches;
+		for (const uint64_t id : selection())
+		{
+			const size_t index = m_index.at(id);
+			const Row& row = m_tracks[index];
+			// The chord and transpose tracks have switches of their own.
+			std::string control = name;
+			if (row.type == "chord" && (name == "mute" || name == "record"))
+				control = name == "mute" ? "chordMute" : "chordRecord";
+			else if (row.type == "transpose" && name == "mute")
+				control = "transposeMute";
+			if (!applies(control, row.type, row.channel != 0) || (name == "write" && row.channel == 0) ||
+				((name == "record" || name == "monitor") && lockedByFreeze(project, id)))
+				continue;
+			const Json* channel = channelOf(row);
+			Switch found{&row, control, switchedOn(row, project.at("tracks").at(index), control),
+				channel != nullptr && channel->value("soloDefeat", false)};
+			if (const PendingClick* pending = pendingClick(id, control)) // pressed again before the project came
+			{
+				found.on = pending->checked;
+				found.defeated = pending->defeated;
+			}
+			switches.push_back(std::move(found));
+		}
+		const bool on = std::any_of(switches.begin(), switches.end(), [](const Switch& each) { return !each.on; });
+		Json commands = Json::array();
+		std::vector<std::function<void(const engine::Result&)>> answered;
+		for (const Switch& each : switches)
+		{
+			if (each.on == on)
+				continue;
+			const std::string key = name == "record" ? "recordEnable" : name;
+			std::string command = "channel.set";
+			Json parameters = {{"channel", each.row->channel}, {key, on}};
+			if (chordControl(each.control))
+			{
+				command = "chord.setTrack";
+				parameters = {{chordKey(each.control), on}};
+			}
+			else if (transposeControl(each.control))
+			{
+				command = "transpose.setTrack";
+				parameters = {{transposeKey(each.control), on}};
+			}
+			else if (name == "write" || each.row->channel == 0)
+			{
+				command = "track.set";
+				parameters = {{"track", each.row->id}, {name == "write" ? "writeAutomation" : key, on}};
+			}
+			commands.push_back({{"command", command}, {"parameters", std::move(parameters)}});
+			answered.push_back(switchSent(each.row->id, each.control, on, each.defeated));
+		}
+		transaction(description, std::move(commands),
+			[answered = std::move(answered)](const engine::Result& result)
+			{
+				for (const auto& each : answered)
+					each(result);
+			});
+		showState(); // the buttons as sent
+	}
+
+	std::function<void(const engine::Result&)> TrackList::switchSent(
+		uint64_t track, const std::string& name, bool checked, bool defeated)
+	{
 		PendingClick& pending = m_pendingClicks[{track, name}];
 		++pending.out;
 		pending.checked = checked;
@@ -4225,8 +4316,12 @@ namespace gnubase::ui
 			m_binding.send("track.add", parameters,
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
-					if (!alive.expired() && result.ok())
+					if (alive.expired())
+						return;
+					if (result.ok())
 						selectAdded({result.value.at("track").at("id").get<uint64_t>()});
+					else
+						logging::warning("The track list can't add a track: {}", result.error);
 				});
 			return;
 		}

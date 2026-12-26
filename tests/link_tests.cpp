@@ -198,7 +198,7 @@ TEST_CASE("a stop ends a held start, and a count-in waits so that playback start
 
 	graph::CountIn countIn;
 	countIn.length = 960;
-	REQUIRE(transport.record(true, countIn, 42));
+	REQUIRE(transport.record(true, countIn, -1, 42));
 	transport.update();
 	CHECK(transport.takeStartAt() == 42);
 	transport.hold(1000); // two whole blocks before the count-in, 40 frames after it
@@ -474,22 +474,23 @@ TEST_CASE("a locate before a held start and a new count-in give the start anothe
 	const HostTime second = first + (g_second / 4);
 	SECTION("a recording without a count-in")
 	{
-		REQUIRE(player.transport.record(true, {}, first));
+		REQUIRE(player.transport.record(true, {}, -1, first));
 		if (GENERATE(false, true)) // else the audio thread takes both with one block
 			player.play(10);
 		REQUIRE(player.transport.locate(12000, second));
 		player.play(200);
 		CHECK(player.recordedFrom == 12000);
+		CHECK(player.transport.recordedFrom() == 12000); // where Re-Record starts again
 		CHECK(std::abs(player.started - second) < 30000);
 	}
 	SECTION("a count-in")
 	{
 		graph::CountIn countIn;
 		countIn.length = 24000;
-		REQUIRE(player.transport.record(true, countIn, first));
+		REQUIRE(player.transport.record(true, countIn, -1, first));
 		player.play(GENERATE(0, 10, 120));
 		REQUIRE(player.transport.locate(12000));
-		REQUIRE(player.transport.record(true, countIn, second + g_second));
+		REQUIRE(player.transport.record(true, countIn, -1, second + g_second));
 		player.play(400);
 		CHECK(player.recordedFrom == 12000);
 		CHECK(std::abs(player.started - (second + (3 * g_second / 2))) < 30000);
@@ -672,6 +673,30 @@ TEST_CASE("the peers start when playback does after a count-in", "[integration]"
 	CHECK(run(client, "transport.get").at("playing") == false);
 	if (peer != nullptr)
 		CHECK_FALSE(peer->state().playing);
+}
+
+TEST_CASE("a recording from the left locator and a Re-Record start in the peers' phase", "[integration]")
+{
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 256}});
+	run(client, "audio.start");
+	run(client, "project.set", {{"tempo", 20.0}});
+	const std::unique_ptr<LinkSession> peer = network.join(20.0);
+	run(client, "link.set", {{"enabled", true}, {"startStopSync", true}});
+	run(client, "transport.set",
+		{{"left", 216000}, {"right", 432000}, {"recordStart", "leftLocator"}, {"recordMode", "reRecord"}});
+	for (int recording = 0; recording < 2; ++recording)
+	{
+		run(client, "transport.record");
+		CHECK(run(client, "transport.get").at("recording") == true);
+		CHECK(peer->state().playing);
+		CHECK(peer->phaseAt(peer->state().playingAt, 4.0) == Catch::Approx(1.5).margin(0.001));
+	}
+	run(client, "transport.stop");
+	CHECK_FALSE(peer->state().playing);
 }
 
 TEST_CASE("playback alone in its session gives a peer that joins its beats", "[integration]")

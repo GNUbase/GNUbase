@@ -304,6 +304,7 @@ namespace gnubase::engine
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
+		m_project->setRecords([this] { return m_audio->records(); });
 		const auto recordSetup = [this]
 		{
 			// Into the project's media folder, or for a project without a project folder one of the user's.
@@ -340,10 +341,10 @@ namespace gnubase::engine
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
 				if (notes && channel->second.noteExpression.latchBuffer)
 					setup.latchBuffers.insert(track.channel);
-				const bool locked = channel->second.recordEnable && track.lock; // nothing is added to it (#2929)
+				const bool locked = channel->second.armed() && track.lock; // nothing is added to it (#2929)
 				if (locked)
 					setup.locked.push_back(track.name);
-				if (!channel->second.recordEnable || locked)
+				if (!channel->second.armed() || locked)
 				{
 					if (notes && chords && (locked || channel->second.monitor))
 						setup.midiTracks.push_back({id, track.channel, true, {}, false});
@@ -427,8 +428,15 @@ namespace gnubase::engine
 				"files so far with the temporary media id media.peaks answers under while the file grows (media), "
 				"path, "
 				"channels, sampleRate and takes (position in project samples, offset and length in the file's frames, "
-				"continues when a take goes on in the next file). The engine announces recording.changed as the takes "
-				"grow and on new takes; recording.added or recording.failed ends them.",
+				"continues when a take goes on in the next file). Each MIDI and instrument track that records a part "
+				"lists its takes (position and length in project samples) and what they hold so far, as recording.add "
+				"takes "
+				"it: notes, those still held with held true and the length they have now, and controllers; recording "
+				"is whether its last take goes on. The engine announces recording.changed as the takes grow, as MIDI "
+				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
+				"they go on to where the transport plays. recording.added or recording.failed ends them, or "
+				"recording.changed without tracks if a MIDI recording recorded nothing or Re-Record threw the "
+				"recording away.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
 					"type": "object", "properties": {
@@ -442,8 +450,15 @@ namespace gnubase::engine
 										"position": {"type": "integer"}, "offset": {"type": "integer"},
 										"length": {"type": "integer"}, "continues": {"type": "boolean"}},
 									"required": ["position", "offset", "length"]}}},
-							"required": ["media", "path", "channels", "sampleRate", "takes"]}}},
-					"required": ["track", "files"]}}},
+							"required": ["media", "path", "channels", "sampleRate", "takes"]}},
+						"recording": {"type": "boolean"},
+						"takes": {"type": "array", "items": {
+							"type": "object", "properties": {
+								"position": {"type": "integer"}, "length": {"type": "integer"}},
+							"required": ["position", "length"]}},
+						"notes": {"type": "array", "items": {"type": "object"}},
+						"controllers": {"type": "array", "items": {"type": "object"}}},
+					"required": ["track"]}}},
 					"required": ["tracks"]})"),
 				true},
 			[this](CommandContext&) { return m_audio->recordingState(); });

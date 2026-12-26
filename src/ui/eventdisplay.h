@@ -1554,12 +1554,19 @@ namespace gnubase::ui
 		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
 		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
-		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
-		// recording.failed: its temporary media ids and stable display event ids for each file and take.
+		// The recording in progress (recording.changed / recording.get), shown as events until recording.added,
+		// recording.failed or a recording.changed without tracks: its temporary media ids and stable display event ids
+		// for each file and take.
 		engine::Json m_recording = engine::Json{{"tracks", engine::Json::array()}};
 		bool m_recordingFresh = false;
 		std::map<std::pair<uint64_t, size_t>, uint64_t> m_recordingEventIds;
 		uint64_t m_nextRecordingEventId = uint64_t{1} << 62;
+		int64_t m_recordingShown = 0; // the project cursor when showProject last drew them
+		// Draws a MIDI or instrument track's takes as parts with their notes and controller events onto its lane; the
+		// one that records, and its held notes, end at the project cursor.
+		void showMidiTakes(const engine::Json& recorded, size_t lane, uint32_t color, const std::vector<int>* drumRows,
+			const std::shared_ptr<const std::vector<PartContents::DrumNotation>>& percussion);
+		void growMidiTakes();                // shows them again once the project cursor has moved on
 		std::string m_partMarksRml;          // what m_partMarks holds
 		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers

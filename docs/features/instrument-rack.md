@@ -87,8 +87,8 @@ Add Track Instrument opens the existing add-track dialog on its Instrument page,
 Count, placement and undo behavior are those of [the add-track dialog](add-track.md).
 
 Add MIDI Track on an entry adds a MIDI track with that instrument track's name and its channel as the output, through
-one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
-added, for example if another client removed the instrument while the rack was still showing it.
+one `track.add`, and selects it. Undo removes that MIDI track in one step. The rack shows the engine's error if the
+track cannot be added, for example if another client removed the instrument while the rack was still showing it.
 
 ## Input options and freeze
 

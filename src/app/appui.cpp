@@ -502,7 +502,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 53> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -517,6 +517,15 @@ namespace gnubase::app
 				"is off.",
 				nullptr},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
+			// The selected tracks' switches (reference manual pp. 1563-1564).
+			{"track.muteSelected", "Mutes the selected tracks, or unmutes them if every one is muted.", "M"},
+			{"track.soloSelected", "Solos the selected tracks, or turns their solo off if every one is soloed.", "S"},
+			{"track.recordEnableSelected",
+				"Record-enables the selected tracks, or turns their record enable off if every one has it on.", "R"},
+			{"track.monitorSelected",
+				"Turns monitoring on for the selected tracks, or off if every one of them monitors.", nullptr},
+			{"track.writeSelected",
+				"Turns writing automation on for the selected tracks, or off if every one of them writes.", "W"},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
 			// Render in place and freeze (docs/features/render-in-place.md).
@@ -696,7 +705,7 @@ namespace gnubase::app
 							[this, track]
 							{
 								if (m_trackList)
-									m_trackList->select({track});
+									m_trackList->selectAdded({track}); // the rack may have just added it
 							});
 					},
 					[this](Rml::Element& from, uint64_t track)
@@ -1132,6 +1141,12 @@ namespace gnubase::app
 							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
+					}
+					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
+					if (tracks != m_recordFocus)
+					{
+						m_recordFocus = tracks;
+						m_binding.sendState("recording.followSelection", {{"tracks", tracks}});
 					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
@@ -2293,7 +2308,7 @@ namespace gnubase::app
 					return false;
 				const std::string key = parameters.begin().key();
 				return (key == "audioRecordMode" || key == "midiRecordMode" || key == "midiCycleRecordMode" ||
-						   key == "startMode") &&
+						   key == "recordMode" || key == "recordStart" || key == "startMode") &&
 					m_transport.value(key, engine::Json()) == parameters.begin().value();
 			});
 		// Play Project Range acts on the project window's current selection.
@@ -2851,6 +2866,9 @@ namespace gnubase::app
 				const engine::Json& values = event.data.at("values");
 				if (const auto value = values.find("mixer.snapshotRecall"); value != values.end())
 					*m_snapshotRecall = *value;
+				// Whether the selected tracks are record-enabled changes with these at once.
+				if (values.contains("editing.recordSelectedMidi") || values.contains("editing.recordSelectedAudio"))
+					m_recordFocus.reset();
 			}));
 	}
 

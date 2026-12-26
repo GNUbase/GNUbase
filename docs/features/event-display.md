@@ -64,8 +64,11 @@ attributes show the view to MCP's `ui_dom`.
   the events name can come when projects get large.
 - **Recording takes.** While a recording runs (`recording.changed`, or `recording.get` when the display opens), the
   display draws each track's growing files as events over its lanes with their waveforms in the track's color, from the
-  take positions and file frames the recorder reports. `recording.added` or `recording.failed` ends them, and the
-  project's events show in their place (#2709).
+  take positions and file frames the recorder reports, and each MIDI and instrument track's takes as parts with their
+  notes and controller events, the one that goes on and its held notes up to the project cursor (#2884).
+  `recording.added` or `recording.failed` ends them, and the project's events show in their place (#2709); a
+  `recording.changed` without tracks ends them too, when a MIDI recording recorded nothing or Re-Record threw the
+  recording away.
 - **Time axis.** Seconds from the project start, so that the view keeps its time when the sample rate changes. Nothing
   scrolls before the project start.
 - **Live reload** loads `project.rml` again without the display in it; reopen the app.

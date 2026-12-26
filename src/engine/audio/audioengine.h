@@ -192,6 +192,14 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Command thread: whether the transport records, or counts in to a recording.
+		bool records() const
+		{
+			// In a cycle that punches in again the recording stays open while it is punched out.
+			const TransportSettings& settings = m_transport.settings();
+			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
+				(m_transport.playing() && settings.cycle && settings.punchIn);
+		}
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
@@ -309,7 +317,7 @@ namespace gnubase::engine
 		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
 		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
 		// Command thread: the recording in progress, for recording.get.
-		Json recordingState() const { return m_recorder.state(); }
+		Json recordingState() const;
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it
@@ -353,15 +361,16 @@ namespace gnubase::engine
 		// of them, after the device's inputs).
 		struct GraphFeed
 		{
-			int node = 0;
+			int node = -1; // -1: silence
 			int channel = 0;
 		};
 
 		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
 		struct RecordSource
 		{
-			ObjectId channel = 0;     // the channel of the track that records it
-			int node = -1;            // the node of the channel or bus whose audio it records
+			ObjectId channel = 0;     // the channel of the track that records it, 0 if none is armed any longer
+			ObjectId source = 0;      // the channel or bus whose audio it records
+			int node = -1;            // its node, or -1 once it is gone
 			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
 			int channels = 0;         // how many of them it takes
 			bool deviceInput = false; // input bus feeds already arrived through the device latency
@@ -661,16 +670,22 @@ namespace gnubase::engine
 		// As the user or a peer asked: Ableton Link's peers start and stop too.
 		void startPlayback(time::Samples from = -1, time::Samples stopAt = -1);
 		void stop();
+		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
+		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
+		time::Samples recordFrom() const;
 		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
 		// count-in that lasts counted; 0 for at once.
 		HostTime linkStart(time::Samples position, HostTime counted = 0) const;
-		// Records from stop, or starts the count-in again. Returns when playback starts, 0 for at once.
-		HostTime sendRecord(const graph::CountIn& countIn);
-		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
-		graph::CountIn cueCountIn();
-		// The count-in of a recording whose playback starts at from (length 0 for none).
-		graph::CountIn countInAt(time::Samples from) const;
+		// Records from stop, from from or where play would start, or starts the count-in again. Returns when playback
+		// starts, 0 for at once.
+		HostTime sendRecord(const graph::CountIn& countIn, time::Samples from = -1);
+		// Cues where a recording from stop starts playback, less the pre-roll before from or where play would start,
+		// and returns its count-in (length 0 for none).
+		graph::CountIn cueCountIn(time::Samples from = -1);
+		// The count-in of a recording whose playback starts at first, with the pre-roll before from (length 0 for
+		// none).
+		graph::CountIn countInAt(time::Samples first, time::Samples from = -1) const;
 		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
 		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.
@@ -834,7 +849,10 @@ namespace gnubase::engine
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
+		// While a recording runs, the feeds it started with stay on their graph channels (#2998).
 		std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot) const;
+		// Whether audio is recorded now, or what was recorded is still on its way to the recorder.
+		bool recordsAudio() const { return m_transport.recordingNow() || m_recorder.sending(); }
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;
@@ -932,6 +950,8 @@ namespace gnubase::engine
 		std::array<const float*, g_graphChannels> m_recordGraph{};
 		Recorder m_recorder;                              // records the record-enabled audio tracks
 		RecordSetup m_recordSetup;                        // what it was told last
+		std::vector<RecordSource> m_recordSources;        // what the latest program feeds it
+		bool m_recordSourcesHeld = false;                 // ... made while a recording ran: rebuilt after it
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;

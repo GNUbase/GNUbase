@@ -236,6 +236,26 @@ TEST_CASE("the audio thread takes a new tempo with the program that brings it", 
 	CHECK(transport.position() == 48320);
 }
 
+TEST_CASE(
+	"a count-in to a recording from a position of its own ends at the same musical position in a new tempo", "[unit]")
+{
+	Transport transport(64);
+	graph::CountIn countIn;
+	countIn.length = 128;
+	REQUIRE(transport.record(true, countIn, 24000)); // as from the left locator
+	transport.advance(64, nullptr, 1);
+	REQUIRE(transport.countingIn());
+	REQUIRE(transport.retime(std::make_shared<const Retiming>(
+		Retiming{timing::TempoMap(120.0), 48000.0, timing::TempoMap(60.0), 48000.0, 2})));
+	CHECK(transport.playStart() == 48000);
+	transport.advance(64, nullptr, 2);
+	const graph::TransportBlock& block = transport.advance(64, nullptr, 2);
+	REQUIRE(block.segmentCount == 1);
+	CHECK(block.segments[0].position == 48000);
+	CHECK(transport.recordingNow());
+	CHECK(transport.recordedFrom() == 48000);
+}
+
 TEST_CASE("the start mode, return to start and the record modes are kept over a restart", "[integration]")
 {
 	const test::TempDir dir;

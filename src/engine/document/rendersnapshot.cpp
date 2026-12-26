@@ -1838,7 +1838,7 @@ namespace gnubase::engine
 					if (module.on)
 						render.inputTransformer.push_back(module.rules);
 			render.monitor = channel.monitor;
-			render.recordEnable = channel.recordEnable;
+			render.recordEnable = channel.armed();
 			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
@@ -1849,11 +1849,11 @@ namespace gnubase::engine
 							CcRecordDestination::AutomationTrack);
 			render.listen = channel.listen;
 			render.midiThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput == "all" && (channel.monitor || channel.recordEnable);
+				channel.midiInput == "all" && (channel.monitor || channel.armed());
 			render.padThru = (track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput == "chordPads" && (channel.monitor || channel.recordEnable);
+				channel.midiInput == "chordPads" && (channel.monitor || channel.armed());
 			if ((track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
-				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.recordEnable))
+				channel.midiInput.find("/in/") != std::string::npos && (channel.monitor || channel.armed()))
 				render.midiPort = chordPadPortHash(channel.midiInput);
 			for (size_t player = 0; player < project.chordPads.players.size(); ++player)
 				if (project.chordPads.players[player].track == track.id && track.id != 0)

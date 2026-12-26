@@ -148,6 +148,8 @@ namespace gnubase::engine
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
+				"recordMode": {"type": "string", "enum": ["punchInOut", "reRecord"]},
+				"recordStart": {"type": "string", "enum": ["cursor", "leftLocator", "selection"]},
 				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
 				"locates": {"type": "integer"}, "arrangerJumps": {"type": "integer"},
 				"arrangerJumpFrom": {"type": "integer"},
@@ -156,8 +158,8 @@ namespace gnubase::engine
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
 				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
-				"midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting", "laps", "locates",
-				"arrangerJumps", "arrangerJumpFrom", "arranger"]})");
+				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting",
+				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -902,7 +904,8 @@ namespace gnubase::engine
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
-				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
+				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
+				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
 		if (const std::optional<TransportState> restored = std::exchange(m_restoredTransport, std::nullopt))
 			placeTransport(*restored);
@@ -1041,7 +1044,6 @@ namespace gnubase::engine
 			if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
 				setup.midiLatencyCompensation[channel.id] = channel.latencyCompensation;
 		const std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
-		const std::vector<RecordSource> sources = recordSources(snapshot);
 		const int deviceChannels = m_device->format().inputChannels;
 		std::vector<RecordTrack> tracks;
 		bool crowded = false; // a track that records a channel or bus the graph's channels had no room for
@@ -1053,9 +1055,9 @@ namespace gnubase::engine
 				continue;
 			const int channels = channelCount(channel->format);
 			const int first = std::max(channel->busChannel, 0);
-			const auto source = std::find_if(sources.begin(), sources.end(),
+			const auto source = std::find_if(m_recordSources.begin(), m_recordSources.end(),
 				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
-			const bool missing = source == sources.end() || source->channels == 0;
+			const bool missing = source == m_recordSources.end();
 			if (channel->input >= 0 && missing)
 			{
 				// An input bus that cannot fit still records its device ports, without bus processing.
@@ -1103,7 +1105,29 @@ namespace gnubase::engine
 	std::vector<AudioEngine::RecordSource> AudioEngine::recordSources(const RenderSnapshot& snapshot) const
 	{
 		std::vector<RecordSource> sources;
-		int base = 0; // the graph channel the next source's first channel takes
+		std::bitset<g_graphChannels> taken; // the graph channels that a source has
+		const auto take = [&taken](const RecordSource& source)
+		{
+			for (int c = 0; c < source.channels; ++c)
+				taken.set(static_cast<size_t>(source.base) + static_cast<size_t>(c));
+		};
+		if (recordsAudio())
+			for (RecordSource held : m_recordSources)
+			{
+				if (std::any_of(sources.begin(), sources.end(),
+						[&held](const RecordSource& previous) { return previous.source == held.source; }))
+					continue; // tracks that share it
+				held.channel = 0;
+				held.node = -1;
+				for (size_t b = 0; b < snapshot.busses.size(); ++b)
+					if (snapshot.busses[b].id == held.source)
+						held.node = static_cast<int>(b);
+				for (size_t c = 0; c < snapshot.channels.size(); ++c)
+					if (snapshot.channels[c].id == held.source)
+						held.node = static_cast<int>(snapshot.busses.size() + c);
+				take(held);
+				sources.push_back(held);
+			}
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
@@ -1119,18 +1143,21 @@ namespace gnubase::engine
 			{
 				// Input and output busses are recorded after their sections and faders.
 				source.node = channel.input >= 0 ? channel.input : channel.inputMix.index;
-				channels = channelCount(snapshot.busses[static_cast<size_t>(source.node)].format);
+				const RenderBus& bus = snapshot.busses[static_cast<size_t>(source.node)];
+				source.source = bus.id;
+				channels = channelCount(bus.format);
 			}
 			else
 			{
 				// The node of the channel it records, after its fader: its panner's output if that is wider.
 				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
 				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
+				source.source = played.id;
 				channels = channelCount(played.format);
 				channels = std::max(channels, channelCount(played.panned));
 			}
 			const auto shared = std::find_if(sources.begin(), sources.end(),
-				[&source](const RecordSource& previous) { return previous.node == source.node; });
+				[&source](const RecordSource& previous) { return previous.source == source.source; });
 			if (shared != sources.end())
 			{
 				source.base = shared->base;
@@ -1138,11 +1165,23 @@ namespace gnubase::engine
 				sources.push_back(source);
 				continue;
 			}
+			// The first graph channels free in a row for all of its channels.
+			int base = 0;
+			for (int free = 0; free < channels && base + channels <= g_graphChannels;)
+				if (taken.test(static_cast<size_t>(base) + static_cast<size_t>(free)))
+				{
+					base += free + 1;
+					free = 0;
+				}
+				else
+				{
+					++free;
+				}
 			if (channels == 0 || base + channels > g_graphChannels)
 				continue; // updateRecorder falls back to device input; other sources record nothing
 			source.base = base;
 			source.channels = channels;
-			base += channels;
+			take(source);
 			sources.push_back(source);
 		}
 		return sources;
@@ -1368,16 +1407,19 @@ namespace gnubase::engine
 		program->releases = releases();
 		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
 		// chunks (updateRecorder reads the same list for the tracks' ports).
-		for (const RecordSource& source : recordSources(snapshot))
-			if (source.base == static_cast<int>(program->recordSources.size()))
-				for (int c = 0; c < source.channels; ++c)
-				{
-					const size_t slot = program->recordSources.size();
-					program->recordInputs.set(slot, source.deviceInput);
-					program->recordSources.push_back({source.node, c});
-					program->recordLatencies[slot] =
-						m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
-				}
+		m_recordSourcesHeld = recordsAudio();
+		m_recordSources = recordSources(snapshot);
+		for (const RecordSource& source : m_recordSources)
+			for (int c = 0; c < source.channels; ++c)
+			{
+				const size_t slot = static_cast<size_t>(source.base) + static_cast<size_t>(c);
+				if (program->recordSources.size() <= slot)
+					program->recordSources.resize(slot + 1);
+				program->recordInputs.set(slot, source.deviceInput);
+				program->recordSources[slot] = {source.node, c};
+				program->recordLatencies[slot] =
+					m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
+			}
 		if (m_adjustRecordLatency)
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.type == TrackType::Audio && channel.input >= 0)
@@ -3577,7 +3619,7 @@ namespace gnubase::engine
 		for (size_t s = 0; s < program.recordSources.size(); ++s)
 		{
 			const GraphFeed& feed = program.recordSources[s];
-			m_recordGraph[s] = feed.channel < program.graph.outputChannels(feed.node)
+			m_recordGraph[s] = feed.node >= 0 && feed.channel < program.graph.outputChannels(feed.node)
 				? program.graph.audio(feed.node)[feed.channel]
 				: nullptr;
 		}
@@ -5691,12 +5733,12 @@ namespace gnubase::engine
 				nanoseconds((3.0 * format.blockSize) + m_outputLatency.load(std::memory_order_relaxed)));
 	}
 
-	HostTime AudioEngine::sendRecord(const graph::CountIn& countIn)
+	HostTime AudioEngine::sendRecord(const graph::CountIn& countIn, time::Samples from)
 	{
 		const HostTime counted =
 			m_device ? std::llround(static_cast<double>(countIn.length) * 1e9 / m_device->format().sampleRate) : 0;
-		const HostTime at = linkStart(m_transport.startPosition(), counted);
-		sent(m_transport.record(true, countIn, at != 0 ? at - counted : 0));
+		const HostTime at = linkStart(m_transport.startPosition(from), counted);
+		sent(m_transport.record(true, countIn, from, at != 0 ? at - counted : 0));
 		return at == 0 && counted > 0 ? hostTime() + counted : at;
 	}
 
@@ -5743,22 +5785,41 @@ namespace gnubase::engine
 		return countIn;
 	}
 
-	graph::CountIn AudioEngine::cueCountIn()
+	graph::CountIn AudioEngine::cueCountIn(time::Samples from)
 	{
-		const time::Samples from = m_transport.startPosition();
+		const time::Samples first = m_transport.startPosition(from);
 		if (m_device)
 		{
 			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
-			cueStart(from, -1);
-			cue(from, false, m_device->format().blockSize, true, -1, on);
+			cueStart(first, -1);
+			cue(first, false, m_device->format().blockSize, true, -1, on);
 		}
-		return countInAt(from);
+		return countInAt(first, from);
 	}
 
-	graph::CountIn AudioEngine::countInAt(time::Samples from) const
+	graph::CountIn AudioEngine::countInAt(time::Samples first, time::Samples from) const
 	{
 		const TransportSettings& settings = m_transport.settings();
-		return countInFrom(from, Transport::recordStart(settings, m_transport.playStart(), from));
+		return countInFrom(first, Transport::recordStart(settings, m_transport.playStart(from), first));
+	}
+
+	time::Samples AudioEngine::recordFrom() const
+	{
+		const TransportSettings& settings = m_transport.settings();
+		switch (settings.recordStart)
+		{
+		case RecordStart::LeftLocator:
+			return settings.punchIn ? settings.punchInPoint() : settings.left;
+		case RecordStart::Selection:
+			if (m_selectionStart < 0)
+				throw CommandError("recordStart selection needs a selection");
+			return m_selectionStart;
+		case RecordStart::Cursor:
+			break;
+		}
+		if (settings.startMode == StartMode::Selection && m_selectionStart < 0)
+			throw CommandError("startMode selection needs a selection");
+		return -1;
 	}
 
 	void AudioEngine::restartCountIn()
@@ -5773,17 +5834,28 @@ namespace gnubase::engine
 	{
 		if (on && m_transport.countingIn())
 			return; // already on its way
-		if (on && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
-			m_selectionStart < 0)
-			throw CommandError("startMode selection needs a selection");
 		if (on && m_describeRecording)
 			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
 				throw CommandError(
 					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
+		time::Samples from = -1;
+		if (on && !m_transport.playing())
+		{
+			from = recordFrom();
+		}
+		else if (on && m_transport.recording() && m_transport.settings().recordMode == RecordMode::ReRecord)
+		{
+			// From the exact same position, with the pre-roll and the count-in (reference manual p. 339). One from the
+			// cursor that the audio thread hasn't started yet starts where a new one does.
+			from = m_transport.recordedFrom();
+			if (from < 0)
+				from = recordFrom();
+			sent(m_transport.stop(true));
+		}
 		graph::CountIn countIn;
 		if (on && !m_transport.playing())
 		{
-			countIn = cueCountIn();
+			countIn = cueCountIn(from);
 			// Playback that starts at once waits for the samplers' samples, as with play; a count-in doesn't (#1200).
 			if (m_device && countIn.length == 0)
 				waitForSamples(g_startWait);
@@ -5792,7 +5864,7 @@ namespace gnubase::engine
 		const bool played = m_transport.playing();
 		if (on && !played)
 		{
-			m_link.started(sendRecord(countIn));
+			m_link.started(sendRecord(countIn, from)); // the peers play on through a Re-Record
 			return;
 		}
 		sent(m_transport.record(on));
@@ -5806,6 +5878,30 @@ namespace gnubase::engine
 		sent(m_transport.set(settings));
 		if (m_transport.countingIn() && m_transport.startPosition() != before)
 			restartCountIn();
+	}
+
+	Json AudioEngine::recordingState() const
+	{
+		Json state = m_recorder.state();
+		if (!m_transport.recordingNow())
+			return state;
+		// The recorder hears of a MIDI take only when input comes: it goes on to where the transport plays now, and
+		// so do the notes still held in it.
+		const time::Samples now = m_transport.position();
+		const auto extend = [now](Json& item)
+		{
+			item["length"] =
+				std::max(item.at("length").get<time::Samples>(), now - item.at("position").get<time::Samples>());
+		};
+		for (Json& track : state.at("tracks"))
+			if (track.value("recording", false) && !track.at("takes").empty())
+			{
+				extend(track.at("takes").back());
+				for (Json& note : track.at("notes"))
+					if (note.value("held", false))
+						extend(note);
+			}
+		return state;
 	}
 
 	Json AudioEngine::transportStatus() const
@@ -5823,6 +5919,8 @@ namespace gnubase::engine
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
+			{"recordMode", g_recordModes.at(static_cast<size_t>(settings.recordMode))},
+			{"recordStart", g_recordStarts.at(static_cast<size_t>(settings.recordStart))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
 			{"locates", m_transport.locates()},
@@ -6346,6 +6444,22 @@ namespace gnubase::engine
 				"midiCycleRecordMode must be mix, overwrite, keepLast, stacked or mixStacked");
 			settings.midiCycleRecordMode = static_cast<MidiCycleRecordMode>(index);
 		}
+		if (const auto mode = parameters.find("recordMode"); mode != parameters.end())
+		{
+			const auto index =
+				static_cast<size_t>(std::find(g_recordModes.begin(), g_recordModes.end(), mode->get<std::string>()) -
+					g_recordModes.begin());
+			require(index < g_recordModes.size(), "recordMode must be punchInOut or reRecord");
+			settings.recordMode = static_cast<RecordMode>(index);
+		}
+		if (const auto start = parameters.find("recordStart"); start != parameters.end())
+		{
+			const auto index =
+				static_cast<size_t>(std::find(g_recordStarts.begin(), g_recordStarts.end(), start->get<std::string>()) -
+					g_recordStarts.begin());
+			require(index < g_recordStarts.size(), "recordStart must be cursor, leftLocator or selection");
+			settings.recordStart = static_cast<RecordStart>(index);
+		}
 		setTransportSettings(settings);
 	}
 
@@ -6528,7 +6642,10 @@ namespace gnubase::engine
 		command("transport.record",
 			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "
 			"lock): playback starts as with transport.play if it stood, and "
-			"recording where playback would start without the pre-roll; or recording punches in where it plays. With "
+			"recording where playback would start without the pre-roll, or where recordStart (transport.set) says; or "
+			"recording punches in where it plays. While a recording runs it does nothing, or with recordMode reRecord "
+			"throws that recording away and starts it again from where it started, with the pre-roll and the count-in; "
+			"its files stay in the pool (recording.discarded). With "
 			"punchIn before the punch in position, recording starts at the punch in position instead. From stop, with "
 			"the metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "
 			"the exact sample where the count-in ends; transport.stop ends a count-in. record false punches out "
@@ -6541,7 +6658,7 @@ namespace gnubase::engine
 			[this, unlocked](const Json& parameters)
 			{
 				const bool on = parameters.value("record", true);
-				if (!on)
+				if (!on || m_transport.settings().recordMode == RecordMode::ReRecord)
 					unlocked(parameters, true);
 				record(on);
 			});
@@ -6551,7 +6668,8 @@ namespace gnubase::engine
 			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
 			"or record (on "
 			"as transport.record, "
-			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
+			"off punches out, or with recordMode reRecord starts the recording again as transport.record does, or "
+			"cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
@@ -6567,7 +6685,10 @@ namespace gnubase::engine
 					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits();
 					if (on)
 						unlocked(parameters, true);
-					record(!on);
+					// Re-Record: Record starts the recording that runs again.
+					const bool again = m_transport.recording() && !m_transport.countingIn() &&
+						m_transport.settings().recordMode == RecordMode::ReRecord;
+					record(!on || again);
 					return;
 				}
 				if (!setting.empty())
@@ -6639,14 +6760,20 @@ namespace gnubase::engine
 			"recording.add): keepHistory (the default), cycleHistoryReplace or replace. midiRecordMode: what a MIDI "
 			"recording does to the MIDI parts it overlaps (see recording.add): newParts (the default), merge or "
 			"replace. midiCycleRecordMode: what a MIDI cycle recording makes of its laps (see recording.add): mix "
-			"(the default), overwrite, keepLast, stacked or mixStacked. lockRecord: Lock Record, which "
+			"(the default), overwrite, keepLast, stacked or mixStacked. recordMode: what Record does while a recording "
+			"runs: punchInOut (the default) punches out, reRecord starts it again (see transport.record). recordStart: "
+			"where a recording from stop starts, less the pre-roll: cursor (the default: where startMode starts "
+			"playback, the project cursor), leftLocator (the left locator, or the punch in position with punchIn) or "
+			"selection (the selection's start, transport.setSelection; recording is refused without one). "
+			"lockRecord: Lock Record, which "
 			"keeps a recording from stopping or punching out by accident: transport.stop, transport.record and "
 			"transport.toggle stop it or punch out only with confirmed, and recording ignores the automatic punch out; "
 			"it stays on until it is set off. A count-in isn't a recording yet: they end it without confirmed. The "
 			"project file keeps the cursor, the locators, cycle, the punch points and their lock, punch in and out and "
 			"the pre-roll and post-roll (project.save), which are no undo steps and don't make the project count as "
-			"modified, and a new tempo keeps them at their musical positions; startMode, returnToStart and the record "
-			"modes are kept in the user settings of those names (transport.startMode).",
+			"modified, and a new tempo keeps them at their musical positions; startMode, returnToStart, "
+			"audioRecordMode, midiRecordMode and midiCycleRecordMode are kept in the user settings of those names "
+			"(transport.startMode).",
 			R"({"type": "object", "additionalProperties": false, "properties": {
 				"left": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
 				"right": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
@@ -6660,6 +6787,7 @@ namespace gnubase::engine
 				"metronome": {"type": "boolean"},
 				"audioRecordMode": {"type": "string"}, "midiRecordMode": {"type": "string"},
 				"midiCycleRecordMode": {"type": "string"},
+				"recordMode": {"type": "string"}, "recordStart": {"type": "string"},
 				"lockRecord": {"type": "boolean"}}})",
 			[this](const Json& parameters) { setTransport(parameters); });
 		command("transport.exchangeLocators", "Swaps the left and right locators.", nullptr,

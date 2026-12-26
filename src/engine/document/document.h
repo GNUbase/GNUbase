@@ -536,6 +536,10 @@ namespace gnubase::engine
 		// (docs/features/latency-and-monitoring.md, docs/features/midi-recording.md).
 		bool monitor = false;
 		bool recordEnable = false;
+		// Whether the track is record-enabled because it is selected (recording.followSelection,
+		// docs/features/midi-recording.md). Not saved and not compared (operator==), so that no undo step has it.
+		bool recordFollows = false;
+		bool armed() const { return recordEnable || recordFollows; }
 		// MIDI and instrument tracks: where their MIDI input comes from, "all" (all MIDI inputs), "chordPads" (only
 		// the chord pads, reference manual p. 1367), "none", or a single MIDI input port, by its midi.portSettings key
 		// such as "dummy/in/Keys" (p. 348, #641).

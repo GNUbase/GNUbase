@@ -1159,6 +1159,8 @@ TEST_CASE("the default theme's inspector, info line and status line look as the 
 	// pixels wide.
 	Window window(1000);
 	window.app.appUi().docking().setVisible("project", "statusLine", true);
+	// The image has Record Enable off.
+	window.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const uint64_t keys = window.addTrack({{"type", "midi"}, {"name", "Keys"}, {"color", "#e12ad8"}});
 	const uint64_t verse = window.addPart(keys, 4 * g_quarter, 8 * g_quarter, "Verse");
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 1; }));
@@ -2143,6 +2145,8 @@ namespace
 TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and instrument tracks", "[ui]")
 {
 	Window window;
+	// Only the buttons switch them, not the selection.
+	window.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	const uint64_t instrument = window.addTrack({{"type", "instrument"}, {"name", "Synth"}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));

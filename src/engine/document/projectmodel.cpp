@@ -6509,6 +6509,8 @@ namespace gnubase::engine
 
 	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
 	{
+		for (auto& entry : project.channels)
+			entry.second.recordFollows = false; // the selection's, never a file's (#2887)
 		std::map<std::string, std::string> names;
 		for (const auto& [id, channel] : project.channels)
 			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
@@ -6798,11 +6800,20 @@ namespace gnubase::engine
 		const bool stopped = !transport.at("playing").get<bool>();
 		if (stopped)
 			restoreSelectionSolo(context);
+		if (!(m_records && m_records()))
+			if (const std::optional<std::set<ObjectId>> waiting = std::exchange(m_waitingSelection, std::nullopt))
+				followSelection(*waiting, context);
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
 		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";
+		// Re-Record (p. 339) jumps back to where the recording started.
+		const Json& parameters = context.parameters();
+		const bool again = before.at("recording").get<bool>() && !before.at("countingIn").get<bool>() &&
+			transport.at("recordMode") == "reRecord" &&
+			((command == "transport.record" && parameters.value("record", true)) ||
+				(command == "transport.toggle" && parameters.value("setting", "") == "record"));
 		const bool jumped =
-			(command == "transport.locate" || arrangerJump) && before.at("playing").get<bool>() && !stopped;
+			(command == "transport.locate" || arrangerJump || again) && before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
 		// Controller input and the parameter changes a plugin made itself that playback played before the stop or jump
@@ -7487,6 +7498,7 @@ namespace gnubase::engine
 
 	void ProjectModel::publish()
 	{
+		showFollowed(nullptr); // an undo or a freeze can have changed the channels
 		if (m_soloNotesSource)
 			m_project.soloNotes = m_soloNotesSource();
 		if (m_soloPartsSource)
@@ -8967,20 +8979,41 @@ namespace gnubase::engine
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrumentPlugin(manager, hosts, instrument);
+				const ObjectId channel = context.parameters().at("channel").get<ObjectId>();
 				std::optional<Channel> before; // for the automation it writes
-				if (const auto found = project.channels.find(context.parameters().at("channel").get<ObjectId>());
+				if (const auto found = project.channels.find(channel);
 					found != project.channels.end() && writesAutomation(project))
 					before = found->second;
+				// The Record Enable button decides: the track no longer follows the selection (#2887), nor do those
+				// that a link group, a VCA fader or quickLink passes the button on to.
+				std::set<ObjectId> decided;
+				if (context.parameters().contains("recordEnable") && project.channels.count(channel) != 0)
+				{
+					auto quick = context.parameters().value("quickLink", std::vector<ObjectId>{});
+					quick.erase(std::remove_if(quick.begin(), quick.end(),
+									[&project](ObjectId id) { return project.channels.count(id) == 0; }),
+						quick.end()); // setChannel refuses them
+					const std::vector<ObjectId> linked =
+						linkedTo(project, channel, "recordEnable", context.parameters().value("linked", true), quick);
+					decided.insert(linked.begin(), linked.end());
+					decided.insert(channel);
+				}
+				bool followed = false;
+				for (const ObjectId id : decided)
+					followed = std::exchange(project.channels.at(id).recordFollows, false) || followed;
 				std::map<ObjectId, uint8_t> actives;
 				if (context.parameters().contains("directRouting"))
 					for (const auto& [id, each] : project.channels)
 						actives[id] = each.directRouting.actives;
 				Json result = setChannel(project, context);
+				for (const ObjectId id : decided)
+					m_followedTracks.erase(project.channels.at(id).track);
+				if (followed)
+					announceHistory(context, true); // no undo step tells of it
 				// The last touched parameters (automation.touched): the keys channel.set automates, as the mixer's
 				// fader, pan knob and mute button send them, announced once per call that touched any, so that a
 				// touch shows even when the parameter was the last touched one already (QC Learn Mode, p. 1009).
 				const Json& parameters = context.parameters();
-				const ObjectId channel = parameters.at("channel").get<ObjectId>();
 				bool touched = false;
 				for (const char* key : {"volume", "pan", "panLeft", "panRight", "mute"})
 					if (parameters.contains(key))
@@ -9374,6 +9407,7 @@ namespace gnubase::engine
 		registerMidiFileCommands(engine);
 		registerAudioFileCommands(engine, jobs);
 		registerRecordingCommands(engine, jobs);
+		registerSelectionCommands(engine);
 		registerRenderCommands(engine);
 		registerExportQueueCommands(*this, engine);
 		registerMixdownResultCommand(*this, engine);

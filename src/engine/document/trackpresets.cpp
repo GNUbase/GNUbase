@@ -373,7 +373,7 @@ namespace gnubase::engine
 				for (CueSend& send : channel.cueSends)
 					send.level = std::min(send.level, m_to.maxVolume);
 				channel.monitor = false;
-				channel.recordEnable = false;
+				channel.recordEnable = channel.recordFollows = false;
 				channel.mute = false;
 				channel.solo = false;
 				channel.listen = false;

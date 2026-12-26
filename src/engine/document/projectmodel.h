@@ -355,6 +355,8 @@ namespace gnubase::engine
 		{
 			m_changeFollower = std::move(follower);
 		}
+		// Whether the transport records: recording.followSelection waits for the recording's end.
+		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
 		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
 		// when they change: Solo Instrument, Solo Editor and Independent Track Loop change what plays, not the project,
 		// so it publishes a render snapshot but leaves the project as saved and auto saved as it was. Only on the
@@ -669,6 +671,14 @@ namespace gnubase::engine
 		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
 		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
 		void announceStored(ObjectId id, CommandContext& context) const;
+
+		// Enable Record on Selected MIDI/Audio Track (recording.followSelection, reference manual pp. 336, 1600).
+		void registerSelectionCommands(Engine& engine);
+		void followSelection(const std::set<ObjectId>& tracks, CommandContext& context);
+		// Puts m_followedTracks into the channels (Channel::recordFollows), announcing them with a context; whether
+		// a channel's record enable changed.
+		bool showFollowed(CommandContext* context);
+
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
@@ -1131,6 +1141,14 @@ namespace gnubase::engine
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
 		std::map<ObjectId, bool> m_selectionSoloBefore;
 		bool m_selectionSoloActive = false;
+		// recording.followSelection: the tracks selected, those of them that it record-enabled, whether each kind
+		// followed then, and the selection that waits for a recording to end.
+		std::set<ObjectId> m_selectedTracks;
+		std::set<ObjectId> m_followedTracks;
+		bool m_midiFollows = false;
+		bool m_audioFollows = false;
+		std::optional<std::set<ObjectId>> m_waitingSelection;
+		std::function<bool()> m_records; // setRecords
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
 	};
