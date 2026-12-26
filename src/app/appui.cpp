@@ -16,6 +16,7 @@
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/poolpanel.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/widgets.h"
 
@@ -225,14 +226,14 @@ namespace gnubase::app
 		};
 
 		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
-			{"channel", "Channel", "channel"},
-			{"inspector", "Inspector", "left"},
-			{"visibility", "Visibility", "left"},
-			{"lowerEditorInspector", "Editor", "left"},
-			{"editor", "Editor", "lower"},
-			{"media", "Media", "right"},
-			{"meter", "Meter", "right"},
-			{"automation", "Automation", "right"},
+			{"channel", "panel.channel", "channel"},
+			{"inspector", "panel.inspector", "left"},
+			{"visibility", "panel.visibility", "left"},
+			{"lowerEditorInspector", "panel.editor", "left"},
+			{"editor", "panel.editor", "lower"},
+			{"media", "panel.media", "right"},
+			{"meter", "panel.meter", "right"},
+			{"automation", "panel.automation", "right"},
 		}};
 
 		// The event display's commands (ui::EventDisplay::actions) and the reference's keys for them in the project
@@ -673,7 +674,7 @@ namespace gnubase::app
 				m_shell.post([this, channel] { openInstrumentPanel(channel); });
 				return engine::Json::object();
 			});
-		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
+		m_docking.add({"instruments", "panel.instruments", "project", "right", [this, presets](Rml::Element& element)
 			{
 				auto rack = std::make_shared<ui::InstrumentRack>(
 					m_binding, m_meters, m_projectReads, m_strings, element,
@@ -1214,7 +1215,7 @@ namespace gnubase::app
 		addEditors();
 		// The help panel (#1869, docs/features/context-help.md): what the element under the mouse does. Its tab starts
 		// hidden: Window > Context Help shows it.
-		m_docking.add({"help", "Help", "project", "left",
+		m_docking.add({"help", "panel.help", "project", "left",
 			[this](Rml::Element& element)
 			{
 				return std::make_shared<ui::HelpPanel>(m_contextHelp, m_strings, element,
@@ -1226,7 +1227,7 @@ namespace gnubase::app
 			},
 			true});
 		// The edit history (reference manual pp. 110-111), a dialog there, which Edit > History opens.
-		m_docking.add({"history", "History", "project", "right",
+		m_docking.add({"history", "panel.history", "project", "right",
 			[this](Rml::Element& element) { return std::make_shared<ui::HistoryPanel>(m_binding, element); }});
 		addStrips();
 		addQuantize();
@@ -1234,7 +1235,7 @@ namespace gnubase::app
 		addOmf();
 		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
-		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"chordPads", "panel.chordPads", "project", "lower", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::ChordPadsPanel>(
 					m_binding, element,
@@ -1264,7 +1265,7 @@ namespace gnubase::app
 			}});
 		// The sampler panel (reference manual pp. 710-730, docs/features/sampler-track.md) in the lower zone, for the
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
-		m_docking.add({"sampler", "Sampler", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"sampler", "panel.sampler", "project", "lower", [this](Rml::Element& element)
 			{
 				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, element,
 					[this](uint64_t track, bool keepSettings)
@@ -1294,7 +1295,7 @@ namespace gnubase::app
 		// The drum machine (reference manual pp. 938-977, docs/features/drum-track.md) in the lower zone, for the
 		// selected drum track. Load asks for the file in the window it shows in, Add Drum Track opens the add track
 		// dialog there.
-		m_docking.add({"drumMachine", "Drum Machine", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"drumMachine", "panel.drumMachine", "project", "lower", [this](Rml::Element& element)
 			{
 				auto drums = std::make_shared<ui::DrumMachinePanel>(
 					m_binding, element,
@@ -2426,7 +2427,7 @@ namespace gnubase::app
 	{
 		// The pool (reference manual pp. 739-760, docs/features/pool.md), a window of its own there. Its file dialogs
 		// belong to the window it shows in, and it reads the pool only while it shows.
-		m_docking.add({"pool", "Pool", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"pool", "panel.pool", "project", "lower", [this](Rml::Element& element)
 			{
 				auto pool = std::make_shared<ui::PoolPanel>(
 					m_binding, m_strings, element,
@@ -2458,7 +2459,7 @@ namespace gnubase::app
 		// The project window's strips dock at its top or bottom (#1322) and float in windows of their own, their
 		// context menus getting the dock items from the docking system. A floating toolbar's controls are the ones its
 		// own window's document has, which fillFloatingToolbar fills.
-		m_docking.addStrip({"toolbar", "project", "Toolbar", [this](Rml::Element& element)
+		m_docking.addStrip({"toolbar", "project", "windowLayout.toolbar", [this](Rml::Element& element)
 			{
 				auto floating = std::make_shared<FloatingToolbar>();
 				floating->element = element.GetObserverPtr();
@@ -2466,7 +2467,7 @@ namespace gnubase::app
 				fillFloatingToolbar();
 				return floating;
 			}});
-		m_docking.addStrip({"infoLine", "project", "Info Line", [this](Rml::Element& element)
+		m_docking.addStrip({"infoLine", "project", "windowLayout.infoLine", [this](Rml::Element& element)
 			{
 				auto floating = std::make_shared<FloatingInfoLine>();
 				floating->element = element.GetObserverPtr();
@@ -2474,14 +2475,14 @@ namespace gnubase::app
 				fillFloatingInfoLine();
 				return floating;
 			}});
-		m_docking.addStrip({"statusLine", "project", "Status Line", [this](Rml::Element& element)
+		m_docking.addStrip({"statusLine", "project", "windowLayout.statusLine", [this](Rml::Element& element)
 			{
 				// Its fields, which the docking system copied from the docked status line.
 				auto line = std::make_shared<ui::StatusLine>(m_binding, m_strings, element);
 				m_floatingStatusLine = line;
 				return line;
 			}});
-		m_docking.addStrip({"transportBar", "project", "Transport Bar", [this](Rml::Element& element)
+		m_docking.addStrip({"transportBar", "project", "windowLayout.transportBar", [this](Rml::Element& element)
 			{
 				ui::Window* window = nullptr;
 				for (ui::Window* each : m_shell.windows())
@@ -3533,7 +3534,7 @@ namespace gnubase::app
 			return nullptr;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Markers";
+		spec.title = m_strings.text("markers.title");
 		spec.size = {720, 360};
 		spec.bounds = m_docking.bounds("markers");
 		spec.hidden = m_hidden;
@@ -3586,7 +3587,7 @@ namespace gnubase::app
 			return nullptr;
 		}
 		ui::WindowSpec spec;
-		spec.title = "On-Screen Keyboard";
+		spec.title = m_strings.text("onscreenKeyboard.title");
 		spec.size = {640, 200};
 		spec.bounds = m_docking.bounds("onScreenKeyboard");
 		spec.hidden = m_hidden;
@@ -3626,7 +3627,7 @@ namespace gnubase::app
 			return nullptr;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Tempo Track";
+		spec.title = m_strings.text("tempoEditor.title");
 		spec.size = {800, 400};
 		spec.bounds = m_docking.bounds("tempoTrack");
 		spec.hidden = m_hidden;
@@ -3640,7 +3641,7 @@ namespace gnubase::app
 			throw std::runtime_error("cannot load the tempo track editor from " + file.u8string());
 		}
 		document->Show();
-		m_tempoEditor = std::make_unique<ui::TempoEditor>(m_engine, m_binding, *document);
+		m_tempoEditor = std::make_unique<ui::TempoEditor>(m_engine, m_binding, m_strings, *document);
 		m_docking.saveWindows();
 		return m_tempoEditor.get();
 	}
@@ -3662,7 +3663,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Arranger";
+		spec.title = m_strings.text("arrangerEditor.title");
 		spec.size = {640, 360};
 		spec.bounds = m_docking.bounds("arranger");
 		spec.hidden = m_hidden;
@@ -3739,7 +3740,7 @@ namespace gnubase::app
 	void AppUi::addMixers()
 	{
 		// The mixer in the lower zone (reference manual pp. 434-436), with a view of its own.
-		m_docking.add({"mixer", "Mixer", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"mixer", "panel.mixer", "project", "lower", [this](Rml::Element& element)
 			{
 				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
 					ui::MixerKind::LowerZone, mixerActions());
@@ -3763,25 +3764,25 @@ namespace gnubase::app
 		for (int number = 1; number <= static_cast<int>(m_mixers.size()); ++number)
 		{
 			const std::string name = "mixer" + std::to_string(number);
-			m_docking.add({name + "Visibility", "Visibility", name, "left", [this, number](Rml::Element& element)
+			m_docking.add({name + "Visibility", "panel.visibility", name, "left", [this, number](Rml::Element& element)
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showVisibility(element);
 					return std::shared_ptr<void>();
 				}});
-			m_docking.add({name + "History", "History", name, "left", [this, number](Rml::Element& element)
+			m_docking.add({name + "History", "panel.history", name, "left", [this, number](Rml::Element& element)
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showHistory(element);
 					return std::shared_ptr<void>();
 				}});
-			m_docking.add({name + "Snapshots", "Snapshots", name, "left", [this, number](Rml::Element& element)
+			m_docking.add({name + "Snapshots", "panel.snapshots", name, "left", [this, number](Rml::Element& element)
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showSnapshots(element);
 					return std::shared_ptr<void>();
 				}});
-			m_docking.add({name + "Zones", "Zones", name, "left", [this, number](Rml::Element& element)
+			m_docking.add({name + "Zones", "panel.zones", name, "left", [this, number](Rml::Element& element)
 				{
 					if (ui::Mixer* found = mixer(number))
 						found->showZones(element);
@@ -4015,7 +4016,7 @@ namespace gnubase::app
 			const std::string name = number == 1 ? "channelSettings" : "channelSettings" + std::to_string(number);
 			shown->mixer.reset();
 			ui::WindowSpec spec;
-			spec.title = "Channel Settings";
+			spec.title = m_strings.text("channelSettings.title");
 			spec.size = {1000, 560};
 			spec.bounds = m_docking.bounds(name);
 			spec.hidden = m_hidden;
@@ -4055,12 +4056,12 @@ namespace gnubase::app
 	void AppUi::addEditors()
 	{
 		// The editor window's left zone: the Visibility tab and the inspector's Global Tracks section (pp. 1144-1149).
-		m_docking.add({"editorVisibility", "Visibility", "editorWindow", "left", [this](Rml::Element& element)
+		m_docking.add({"editorVisibility", "panel.visibility", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
 					m_binding, m_strings, m_projectReads, element, "window", ui::EditorPart::Visibility);
 			}});
-		m_docking.add({"editorInspector", "Inspector", "editorWindow", "left", [this](Rml::Element& element)
+		m_docking.add({"editorInspector", "panel.inspector", "editorWindow", "left", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::MidiEditor>(
 					m_binding, m_strings, m_projectReads, element, "window", ui::EditorPart::GlobalTracks);
@@ -4342,7 +4343,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Sample Editor";
+		spec.title = m_strings.text("sampleEditor.title");
 		spec.size = {1000, 600};
 		spec.bounds = m_docking.bounds("sampleEditor");
 		spec.hidden = m_hidden;
@@ -4359,8 +4360,8 @@ namespace gnubase::app
 			return;
 		}
 		document->Show();
-		m_sampleEditor.editor =
-			std::make_unique<ui::SampleEditor>(m_binding, *root, [this] { return m_engine.playbackPosition(); });
+		m_sampleEditor.editor = std::make_unique<ui::SampleEditor>(
+			m_binding, m_strings, *root, [this] { return m_engine.playbackPosition(); });
 		m_sampleEditor.editor->onRegionDrop(
 			[this](const engine::Json& region, float x, float y) { dropSampleRegion(region, x, y); });
 		m_sampleEditor.editor->onSelectedTracks(
@@ -4414,7 +4415,7 @@ namespace gnubase::app
 			return;
 		}
 		ui::WindowSpec spec;
-		spec.title = "Editor";
+		spec.title = m_strings.text("editor.window");
 		spec.size = {1000, 600};
 		spec.bounds = m_docking.bounds("editor");
 		spec.hidden = m_hidden;
@@ -4590,7 +4591,8 @@ namespace gnubase::app
 			return nullptr;
 		}
 		ui::WindowSpec spec;
-		spec.title = number == 1 ? std::string("Mixer") : "Mixer " + std::to_string(number);
+		spec.title = number == 1 ? m_strings.text("mixer.title")
+								 : m_strings.text("mixer.titleNumbered", {{"number", std::to_string(number)}});
 		spec.size = {1000, 560};
 		spec.bounds = m_docking.bounds("mixer" + std::to_string(number));
 		spec.hidden = m_hidden;
