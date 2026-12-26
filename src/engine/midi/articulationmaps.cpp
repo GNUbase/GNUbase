@@ -260,8 +260,10 @@ namespace gnubase::engine::midi
 
 		// Import Key Switches (p. 1284): a direction and a sound slot for each key switch that the instrument of a
 		// MIDI or instrument track reports through the plugin wrapper, triggered by its key and sending it. A MIDI
-		// track's instrument is that of the instrument track it plays.
-		void importKeySwitches(const Project& project, ObjectId trackId, ArticulationMap& map)
+		// track's instrument is that of the instrument track it plays. A plugin's are those of the preset the running
+		// instance has now; a built-in instrument has the same ones whatever it plays, so a new one tells them.
+		void importKeySwitches(
+			const ProjectModel& model, const Project& project, ObjectId trackId, ArticulationMap& map)
 		{
 			const auto track = project.trackById.find(trackId);
 			require(track != project.trackById.end() &&
@@ -284,6 +286,11 @@ namespace gnubase::engine::midi
 				if (extension != nullptr)
 					keySwitches = extension->keySwitches();
 			}
+			else if (channel != nullptr && model.slotKeySwitches())
+			{
+				// Its slot has the channel's id (#73).
+				keySwitches = model.slotKeySwitches()(channel->id, channel->instrument);
+			}
 			require(
 				!keySwitches.empty(), "the instrument of track " + std::to_string(trackId) + " has no key switches");
 			for (const plugin::KeySwitch& each : keySwitches)
@@ -300,7 +307,7 @@ namespace gnubase::engine::midi
 			}
 		}
 
-		Json addMap(Project& project, CommandContext& context)
+		Json addMap(const ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			ArticulationMap map = newArticulationMap();
@@ -310,7 +317,7 @@ namespace gnubase::engine::midi
 				map.name += " Copy";
 			}
 			if (parameters.contains("keySwitches"))
-				importKeySwitches(project, parameters.at("keySwitches").get<ObjectId>(), map);
+				importKeySwitches(model, project, parameters.at("keySwitches").get<ObjectId>(), map);
 			Json changes = parameters;
 			changes.erase("copy");
 			changes.erase("keySwitches");
@@ -1066,11 +1073,14 @@ namespace gnubase::engine::midi
 				"(p. 1267). With keySwitches, a MIDI or instrument track, Import Key Switches (p. 1284) adds a "
 				"direction of the first group and a sound slot for each key switch its instrument reports (a MIDI "
 				"track's: the instrument track's it plays), named after it, with the key as its remote trigger and "
-				"a note on it at velocity 100 as its output mapping; refused if the instrument reports none. Then "
+				"a note on it at velocity 100 as its output mapping; a plugin instrument's are those of the preset it "
+				"has "
+				"loaded now; refused if the instrument reports none, as one that isn't running does. Then "
 				"changed by what is given. " +
 					mapText + " Emits articulationMap.added and returns the map.",
 				object(addProperties, {}), mapResult, false},
-			"Add articulation map", addMap);
+			"Add articulation map",
+			[&model](Project& project, CommandContext& context) { return addMap(model, project, context); });
 		Json setProperties = settings;
 		setProperties["map"] = idSchema;
 		model.addEdit(engine,

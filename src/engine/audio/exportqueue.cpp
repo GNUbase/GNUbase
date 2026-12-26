@@ -138,6 +138,7 @@ namespace gnubase::engine
 				const Json project = context.call("project.get");
 				const double rate = project.at("sampleRate").get<double>();
 				const auto files = std::make_shared<MixdownFiles>();
+				std::shared_ptr<const Project> document; // the entries share it
 				std::vector<Jobs::Work> work;
 				std::vector<std::function<void(JobContext&, Json&)>> after;
 				std::vector<std::string> names;
@@ -157,7 +158,7 @@ namespace gnubase::engine
 					names.push_back(settings.at("name").get<std::string>());
 					if (settings.at("conflicts") == "ask")
 						settings["conflicts"] = context.parameters().value("conflicts", std::string("ask"));
-					work.push_back(exportWork(settings, project, files));
+					work.push_back(exportWork(settings, project, document, files));
 					after.push_back(afterExport(settings, project, context));
 				}
 				return engine.startJob("mixdown.queueExport",

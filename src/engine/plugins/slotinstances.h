@@ -111,6 +111,9 @@ namespace gnubase::engine::plugins
 		// preset or a state, asked for a parameter rescan or said they changed (HostNoteNames); empty for no slot, an
 		// insert effect or a plugin that names none. Never asks the plugin.
 		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
+		// [command thread] The key switches of the preset the slot's plugin has loaded, asked now; none for no slot,
+		// while it runs another plugin than this or none, or for a plugin without the KeySwitches extension.
+		std::vector<plugin::KeySwitch> keySwitches(uint64_t slot, const std::string& plugin) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();
@@ -223,21 +226,24 @@ namespace gnubase::engine::plugins
 			// [command thread] The same, for as long as a command waits (plugin::remote::Deadlines::states).
 			bool wait() const { return wait(m_patience); }
 			// [any thread] The states so far. A plugin that failed, can't save or hasn't yet has the one it saved
-			// last, if any. outdated gets the slots whose plugin runs but hasn't saved its state, as it wasn't its turn
-			// yet or saving failed: what it changed since may be missing.
+			// last, if any. Once wait returned true they stay the same, whatever the plugins save later for others.
+			// outdated gets the slots whose plugin runs but hasn't saved its state, as it wasn't its turn yet or saving
+			// failed: what it changed since may be missing.
 			LiveStates get(std::vector<uint64_t>* outdated = nullptr) const;
 
 		private:
 			friend class SlotInstances;
-			// The slots whose plugin still has to save, shared with the job.
-			struct Waiting
+			// Shared with the job.
+			struct Saves
 			{
 				std::mutex mutex;
-				std::set<uint64_t> slots;
+				std::set<uint64_t> waiting; // the slots whose plugin still has to save
+				// Of the slots whose turn is over; none for a plugin that never saved one.
+				std::map<uint64_t, std::optional<LiveState>> states;
 			};
 			std::shared_future<void> m_saved; // not valid with no plugin to ask
 			std::chrono::milliseconds m_patience{0};
-			std::shared_ptr<Waiting> m_waiting = std::make_shared<Waiting>();
+			std::shared_ptr<Saves> m_saves = std::make_shared<Saves>();
 			std::vector<std::shared_ptr<Instance>> m_instances;
 		};
 		// [command thread] Starts saving the states of the hosted plugins of these slots, or of all, on the plugin job
@@ -245,6 +251,14 @@ namespace gnubase::engine::plugins
 		PendingStates saveStates(const std::optional<std::vector<uint64_t>>& slots = std::nullopt) const;
 		// [command thread] Whether a plugin marked its state as changed (HostState) since the last call.
 		bool takeStateDirty();
+		// A picture of a slot's plugin editor, or why there is none.
+		struct EditorCapture
+		{
+			plugin::EditorImage image;
+			std::string error; // empty with an image
+		};
+		// [command thread] Starts taking it on the plugin job thread.
+		std::future<EditorCapture> captureEditor(uint64_t slot) const;
 		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
@@ -297,6 +311,9 @@ namespace gnubase::engine::plugins
 		// [command thread] A state the slot's plugin was just loaded with, which the slot's instance keeps so that the
 		// next graph build doesn't make the plugin again.
 		void adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// [command thread] Gives the slot's plugin the state back that it had before the last load, on the plugin job
+		// thread, and reports its values as a rescan does: the document takes them as the plugin's own.
+		void restoreState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// [any thread] Lists a plugin's presets on the plugin job thread, making a temporary instance for it. Cached
 		// per plugin by the caller, so it runs once per plugin, not per slot instance.
 		std::future<std::vector<plugin::PresetInfo>> discoverPresets(const std::string& plugin);

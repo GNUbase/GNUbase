@@ -55,6 +55,10 @@ namespace gnubase::engine::graph
 			return "vcaMeter";
 		case NodeKind::DirectRoute:
 			return "directRoute";
+		case NodeKind::BusSource:
+			return "busSource";
+		case NodeKind::BusFader:
+			return "busFader";
 		}
 		return "unknown";
 	}
@@ -76,6 +80,37 @@ namespace gnubase::engine::graph
 			graph.nodes.push_back(
 				{NodeKind::Channel, channel.id, channel.format, nullptr, pannerOutput(channel.panner)});
 		graph.centerGain = panGains(snapshot.panLaw, 0.0).first;
+		std::map<ObjectId, int> slotNodes; // a slot's node, for its side-chain sources (#74)
+		// An output bus with plugin slots (#2911): its source node, its pre-fader slot nodes, then with post-fader
+		// slots its fader node and those, and its own node at the end. What plays into the bus reaches its first node.
+		std::vector<int> busEntry(snapshot.busses.size());
+		for (size_t i = 0; i < snapshot.busses.size(); ++i)
+		{
+			const RenderBus& bus = snapshot.busses[i];
+			busEntry[i] = static_cast<int>(i);
+			if (bus.slots.empty())
+				continue;
+			int previous = -1;
+			const auto add = [&](NodeKind kind, ObjectId object)
+			{
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({kind, object, bus.format, nullptr});
+				graph.nodes.back().toDevice = graph.nodes[i].toDevice;
+				if (previous >= 0)
+					graph.audio.push_back({previous, node});
+				previous = node;
+				return node;
+			};
+			busEntry[i] = add(NodeKind::BusSource, bus.id);
+			bool faded = false;
+			for (const RenderSlot& slot : bus.slots) // the pre-fader ones come first
+			{
+				if (!slot.preFader && !std::exchange(faded, true))
+					add(NodeKind::BusFader, bus.id);
+				slotNodes[slot.id] = add(NodeKind::PluginSlot, slot.id);
+			}
+			graph.audio.push_back({previous, static_cast<int>(i)});
+		}
 		for (size_t i = 0; i < snapshot.busses.size(); ++i)
 		{
 			const RenderBus& bus = snapshot.busses[i];
@@ -84,8 +119,9 @@ namespace gnubase::engine::graph
 			const int child = static_cast<int>(i);
 			if (bus.direction == BusDirection::Output)
 			{
-				graph.audio.push_back({child, bus.parent});
-				graph.channelMaps.push_back({child, bus.parent, bus.parentChannels});
+				const int parent = busEntry[static_cast<size_t>(bus.parent)];
+				graph.audio.push_back({child, parent});
+				graph.channelMaps.push_back({child, parent, bus.parentChannels});
 				continue;
 			}
 			std::vector<int> channels(
@@ -109,7 +145,6 @@ namespace gnubase::engine::graph
 			int right = 0;
 		};
 		std::vector<SplitOutput> splits;
-		std::map<ObjectId, int> slotNodes; // a slot's node, for its side-chain sources (#74)
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
@@ -125,6 +160,8 @@ namespace gnubase::engine::graph
 				const ChannelFormat base = postFader ? channelOutputFormat(channel) : channel.format;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::PluginSlot, slot.id, slotNodeFormat(base, slot), nullptr});
+				if (!splitOutput(slot)) // what a split plays into other channels isn't the channel's output
+					graph.nodes.back().chainOf = channel.id;
 				slotNodes[slot.id] = node;
 				if (!splitBefore)
 					graph.audio.push_back({previous, node});
@@ -135,6 +172,7 @@ namespace gnubase::engine::graph
 			};
 			int previous = static_cast<int>(graph.nodes.size());
 			graph.nodes.push_back({NodeKind::ChannelSource, channel.id, channel.format, nullptr});
+			graph.nodes.back().chainOf = channel.id;
 			entry[i] = previous;
 			bool splitBefore = false; // the slot before this one split its output: this one gets no audio from it
 			for (const RenderSlot& slot : channel.slots)
@@ -242,7 +280,7 @@ namespace gnubase::engine::graph
 					break;
 				case RenderTarget::Kind::Bus:
 					if (node >= 0)
-						graph.audio.push_back({node, channel.output.index});
+						graph.audio.push_back({node, busEntry[static_cast<size_t>(channel.output.index)]});
 					break;
 				case RenderTarget::Kind::Channel:
 					if (node >= 0)
@@ -267,7 +305,7 @@ namespace gnubase::engine::graph
 						break;
 					case RenderTarget::Kind::Bus:
 						if (node >= 0)
-							graph.audio.push_back({node, target.index});
+							graph.audio.push_back({node, busEntry[static_cast<size_t>(target.index)]});
 						break;
 					case RenderTarget::Kind::Channel:
 						if (node >= 0)
@@ -315,7 +353,7 @@ namespace gnubase::engine::graph
 					else
 						graph.audio.push_back({node,
 							route.target.kind == RenderTarget::Kind::Bus
-								? route.target.index
+								? busEntry[static_cast<size_t>(route.target.index)]
 								: entry[static_cast<size_t>(route.target.index)]});
 				}
 			for (const RenderSend& send : channel.sends)
@@ -371,6 +409,9 @@ namespace gnubase::engine::graph
 				if (destination.instrumentSlot)
 					addSideChain(destination.instrumentSlot->sideChain, entry[d]);
 			}
+			for (const RenderBus& destination : snapshot.busses)
+				for (const RenderSlot& slot : destination.slots)
+					addSideChain(slot.sideChain, slotNodes.at(slot.id));
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
@@ -656,6 +697,7 @@ namespace gnubase::engine::graph
 			node.kind = desc.kind;
 			node.object = desc.object;
 			node.identity = desc.identity;
+			node.chainOf = desc.chainOf;
 			node.toDevice = desc.toDevice;
 			node.channels = channelCount(desc.format);
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
@@ -790,18 +832,27 @@ namespace gnubase::engine::graph
 		// Every output bus that plays on the device is late by the longest of them, so the device's outputs stay
 		// aligned with each other: the first pass finds each node's own path latency, the second raises those busses
 		// to the longest one, and what follows them with it (#71). Child busses feed their parent and are not raised.
-		// A bus's inputs are at least as late as its output is, less what its own processor delays.
-		const auto inputFloor = [](const Node& node, uint32_t outputFloor) noexcept
+		// A bus's inputs are at least as late as its output is, less what its own nodes from there on delay: with
+		// inserts the delay sits on what plays into its first node, where no change of the slots moves it (#2911).
+		std::vector<uint32_t> toOutput(m_nodes.size(), 0); // the latency from a bus's node to the end of its output
+		for (auto index = m_order.rbegin(); index != m_order.rend(); ++index)
 		{
-			const uint32_t own = node.processor != nullptr ? node.processor->latency() : 0;
-			return node.toDevice && outputFloor > own ? outputFloor - own : 0;
-		};
+			const Node& node = m_nodes[static_cast<size_t>(*index)];
+			if (!node.toDevice)
+				continue;
+			uint32_t after = 0;
+			for (const int receiver : node.receivers)
+				after = std::max(after, toOutput[static_cast<size_t>(receiver)]);
+			toOutput[static_cast<size_t>(*index)] = after + (node.processor != nullptr ? node.processor->latency() : 0);
+		}
+		const auto inputFloor = [this, &toOutput](size_t index, uint32_t outputFloor)
+		{ return m_nodes[index].toDevice && outputFloor > toOutput[index] ? outputFloor - toOutput[index] : 0; };
 		const auto computeLatencies = [this, &inputFloor](uint32_t outputFloor)
 		{
 			for (const int index : m_order)
 			{
 				Node& node = m_nodes[static_cast<size_t>(index)];
-				uint32_t latency = inputFloor(node, outputFloor);
+				uint32_t latency = inputFloor(static_cast<size_t>(index), outputFloor);
 				// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows
 				// that channel by an event connection, so both kinds of input count.
 				for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
@@ -834,7 +885,7 @@ namespace gnubase::engine::graph
 		for (size_t index = 0; index < m_nodes.size(); ++index)
 		{
 			Node& node = m_nodes[index];
-			uint32_t longest = inputFloor(node, m_outputLatency);
+			uint32_t longest = inputFloor(index, m_outputLatency);
 			for (const int input : node.audioInputs)
 				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
 			for (const SideChainBus& bus : node.sideChains)
@@ -847,13 +898,14 @@ namespace gnubase::engine::graph
 				std::shared_ptr<const DelayState> source;
 				if (previous != nullptr)
 					source = previous->findDelay(
-						{m_identities[index], m_identities[static_cast<size_t>(fromIndex)], sideChain});
+						{m_identities[index], m_senders[static_cast<size_t>(fromIndex)], sideChain});
 				if (from.pathLatency >= longest)
 				{
 					// The input arrives with the longest path: no line. One it had is faded out at the swap.
 					if (source != nullptr)
 					{
 						auto state = std::make_shared<DelayState>();
+						state->channels = std::max(0, from.outputChannels);
 						state->previous = std::move(source);
 						state->pending.store(true, std::memory_order_relaxed);
 						delay.state = std::move(state);
@@ -870,13 +922,11 @@ namespace gnubase::engine::graph
 				state->frames = frames;
 				state->channels = channels;
 				delaySamples += size_t{frames} * static_cast<size_t>(channels);
-				if (source != nullptr)
-				{
-					// The line it held, or held before it changed length, is taken over at the swap.
-					state->previous = std::move(source);
-					state->pending.store(true, std::memory_order_relaxed);
-					m_carryPending = true;
-				}
+				// The line it held, or held before it changed length, is taken over at the swap. Without one it is
+				// pending too, which tells a graph after this one whether this line ever played.
+				state->previous = std::move(source);
+				state->pending.store(true, std::memory_order_relaxed);
+				m_carryPending = true;
 				delay.state = std::move(state);
 			};
 			node.delays.resize(node.audioInputs.size());
@@ -978,6 +1028,7 @@ namespace gnubase::engine::graph
 	void CompiledGraph::assignIdentities()
 	{
 		m_identities.resize(m_nodes.size());
+		m_senders.resize(m_nodes.size());
 		std::map<std::pair<NodeKind, ObjectId>, uint32_t> ordinals;
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
@@ -986,28 +1037,41 @@ namespace gnubase::engine::graph
 			if (ordinal == g_autoIdentity)
 				ordinal = ordinals.try_emplace({node.kind, node.object}, 0).first->second++;
 			m_identities[i] = {node.kind, node.object, ordinal};
+			m_senders[i] = node.chainOf != 0 ? NodeIdentity{NodeKind::Channel, node.chainOf, 0} : m_identities[i];
 		}
 	}
 
 	std::shared_ptr<const CompiledGraph::DelayState> CompiledGraph::findDelay(const DelayKey& key) const
 	{
+		// What plays into a channel or an output bus reaches its source node once it has plugin slots, so for the
+		// receiving node both kinds are one: the first insert added and the last one removed keep the lines (#2911).
+		// The input tells an object's two nodes apart, as none sends to both.
+		const auto receiver = [](NodeIdentity identity)
+		{
+			if (identity.kind == NodeKind::ChannelSource)
+				identity.kind = NodeKind::Channel;
+			else if (identity.kind == NodeKind::BusSource)
+				identity.kind = NodeKind::OutputBus;
+			return identity;
+		};
+		const NodeIdentity target = receiver(key.target);
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
-			if (!(m_identities[i] == key.target))
+			if (!(receiver(m_identities[i]) == target))
 				continue;
 			const Node& node = m_nodes[i];
 			if (key.sideChain < 0)
 			{
 				for (size_t input = 0; input < node.audioInputs.size(); ++input)
 					if (node.delays[input].state != nullptr &&
-						m_identities[static_cast<size_t>(node.audioInputs[input])] == key.input)
+						m_senders[static_cast<size_t>(node.audioInputs[input])] == key.input)
 						return node.delays[input].state;
 				continue;
 			}
 			if (static_cast<size_t>(key.sideChain) >= node.sideChains.size())
 				continue;
 			for (const SideChainSource& source : node.sideChains[static_cast<size_t>(key.sideChain)].inputs)
-				if (source.delay.state != nullptr && m_identities[static_cast<size_t>(source.from)] == key.input)
+				if (source.delay.state != nullptr && m_senders[static_cast<size_t>(source.from)] == key.input)
 					return source.delay.state;
 		}
 		return nullptr;
@@ -1050,74 +1114,31 @@ namespace gnubase::engine::graph
 		// one of the graph before it that did play. Follow that chain to it.
 		while (previous->pending.load(std::memory_order_acquire) && previous->previous != nullptr)
 			previous = previous->previous.get();
-		const bool played = !previous->pending.load(std::memory_order_acquire);
-		// The line that is playing: its own when it has one (zero-filled if it never played), otherwise the old line
-		// it is fading out.
-		const bool sourceFading = previous->frames == 0;
-		std::shared_ptr<const DelayStorage> sourceStorage;
-		size_t sourceFirst = 0;
-		uint32_t sourceFrames = 0;
-		int sourceChannels = 0;
-		uint32_t sourceRead = 0;
-		if (sourceFading)
-		{
-			sourceStorage = previous->origin;
-			sourceFirst = previous->originFirstSample;
-			sourceFrames = previous->originFrames;
-			sourceChannels = previous->originChannels;
-			sourceRead = previous->carryRead;
-		}
-		else
-		{
-			sourceStorage = previous->storage;
-			sourceFirst = previous->firstSample;
-			sourceFrames = previous->frames;
-			sourceChannels = previous->channels;
-			if (sourceStorage != nullptr)
-				sourceRead = sourceStorage->positions[previous->positionSlot];
-		}
-		if (sourceStorage == nullptr || sourceFrames == 0 || sourceChannels <= 0)
-			return;
-		const float* sourceSamples = sourceStorage->samples.data() + sourceFirst;
+		if (previous->pending.load(std::memory_order_acquire))
+			return; // no graph with this line has played: the input was playing without a delay
 
-		if (state.frames == 0)
-		{
-			// The compensation dropped to zero: fade the old line out into the undelayed input, over at most a block.
-			state.origin = std::move(sourceStorage);
-			state.originFirstSample = sourceFirst;
-			state.originFrames = sourceFrames;
-			state.originChannels = sourceChannels;
-			state.shift = 0;
-			state.hold = 0;
-			if (sourceFading)
-			{
-				// The graph that played was fading a line out too: continue where that fade was.
-				state.carryRead = previous->carryRead;
-				state.fadeLeft = previous->fadeLeft;
-				state.fadeTotal = previous->fadeTotal;
-			}
-			else
-			{
-				state.carryRead = sourceRead;
-				state.fadeTotal = std::min(m_maxFrames, sourceFrames);
-				state.fadeLeft = state.fadeTotal;
-			}
+		// The line that is playing: the last length samples that arrived, in a ring of size samples per channel, the
+		// oldest at read. A line that fades out is one until its fade is over: then the ring gets no input anymore,
+		// and what it holds is old. While a line that grew still holds the old delay, only that many samples count.
+		const bool fadingOut = previous->frames == 0;
+		const uint32_t size = fadingOut ? previous->originFrames : previous->frames;
+		const std::shared_ptr<DelayStorage>& storage = fadingOut ? previous->origin : previous->storage;
+		const int lineChannels = fadingOut ? previous->originChannels : previous->channels;
+		if (storage == nullptr || size == 0 || lineChannels <= 0 || lineChannels != state.channels ||
+			(fadingOut && previous->fadeLeft == 0))
 			return;
-		}
-
-		DelayStorage& out = *state.storage;
-		if (state.channels <= 0 || state.channels != sourceChannels)
-			return;
-		const auto channels = static_cast<size_t>(state.channels);
-		float* outSamples = out.samples.data() + state.firstSample;
-		if (state.frames == sourceFrames)
+		const size_t first = fadingOut ? previous->originFirstSample : previous->firstSample;
+		const uint32_t position = fadingOut ? previous->carryRead : storage->positions[previous->positionSlot];
+		const float* samples = storage->samples.data() + first;
+		const auto channels = static_cast<size_t>(lineChannels);
+		if (!fadingOut && state.frames == size)
 		{
 			// The compensation stayed the same: the line carries on where it was, including a crossfade or hold the
 			// graph that played was still in.
-			std::copy(sourceSamples, sourceSamples + (static_cast<size_t>(state.frames) * channels), outSamples);
-			out.positions[state.positionSlot] = sourceRead;
-			if (played && !sourceFading && (previous->hold > 0 || previous->fadeLeft > 0) &&
-				previous->origin != nullptr)
+			std::copy(samples, samples + (size_t{size} * channels),
+				state.storage->samples.data() + static_cast<ptrdiff_t>(state.firstSample));
+			state.storage->positions[state.positionSlot] = position;
+			if (previous->hold > 0 || previous->fadeLeft > 0)
 			{
 				state.origin = previous->origin;
 				state.originFirstSample = previous->originFirstSample;
@@ -1131,44 +1152,52 @@ namespace gnubase::engine::graph
 			}
 			return;
 		}
-		if (sourceFrames > state.frames)
+		const uint32_t unused = fadingOut || previous->hold > 0 ? previous->shift : 0;
+		const uint32_t length = size - unused;
+		const uint32_t read = fadingOut ? position : (position + unused) % size;
+		const auto fadeOutOld = [&]
 		{
-			// The delay shrank: every sample the new line needs is there, so keep the newest ones, and crossfade the
-			// old line out into them over at most a block.
-			const uint32_t excess = sourceFrames - state.frames;
-			for (size_t c = 0; c < channels; ++c)
-				for (uint32_t frame = 0; frame < state.frames; ++frame)
-					outSamples[(c * state.frames) + frame] =
-						sourceSamples[(c * sourceFrames) + ((sourceRead + excess + frame) % sourceFrames)];
-			out.positions[state.positionSlot] = 0;
-			state.origin = std::move(sourceStorage);
-			state.originFirstSample = sourceFirst;
-			state.originFrames = sourceFrames;
-			state.originChannels = sourceChannels;
-			state.carryRead = sourceRead;
-			state.shift = 0;
-			state.hold = 0;
-			state.fadeTotal = std::min(m_maxFrames, sourceFrames);
-			state.fadeLeft = state.fadeTotal;
+			state.origin = storage;
+			state.originFirstSample = first;
+			state.originFrames = size;
+			state.originChannels = lineChannels;
+			state.carryRead = read;
+			state.fadeTotal = fadingOut && state.frames == 0 ? previous->fadeTotal : std::min(m_maxFrames, length);
+			state.fadeLeft = fadingOut && state.frames == 0 ? previous->fadeLeft : state.fadeTotal;
+		};
+		if (state.frames == 0)
+		{
+			// The compensation dropped to zero: fade the old line out into the undelayed input, over at most a block.
+			// If the graph that played was fading it out too, that fade goes on where it was.
+			fadeOutOld();
+			state.shift = unused;
 			return;
 		}
-		// The delay grew: the newest samples go where the longer delay will read them, and the older ones it would
-		// need are not there. The old delay plays on for the whole growth, then it crossfades into the new one.
-		const uint32_t growth = state.frames - sourceFrames;
+
+		// The newest samples go where the new delay will read them last.
+		const uint32_t kept = std::min(length, state.frames);
+		const uint32_t growth = state.frames - kept;
+		float* out = state.storage->samples.data() + state.firstSample;
 		for (size_t c = 0; c < channels; ++c)
-			for (uint32_t frame = 0; frame < sourceFrames; ++frame)
-				outSamples[(c * state.frames) + growth + frame] =
-					sourceSamples[(c * sourceFrames) + ((sourceRead + frame) % sourceFrames)];
-		out.positions[state.positionSlot] = 0;
-		state.origin = std::move(sourceStorage);
-		state.originFirstSample = sourceFirst;
-		state.originFrames = sourceFrames;
-		state.originChannels = sourceChannels;
-		state.carryRead = 0;
-		state.shift = growth;
-		state.hold = growth;
-		state.fadeTotal = std::min(m_maxFrames, state.frames);
-		state.fadeLeft = state.fadeTotal;
+			for (uint32_t frame = 0; frame < kept; ++frame)
+				out[(c * state.frames) + growth + frame] =
+					samples[(c * size) + ((size_t{read} + (length - kept) + frame) % size)];
+		state.storage->positions[state.positionSlot] = 0;
+		if (length > state.frames)
+		{
+			// The delay shrank: every sample the new line needs is there, and the old line crossfades out into them
+			// over at most a block.
+			fadeOutOld();
+		}
+		else if (growth > 0)
+		{
+			// The delay grew: the older samples it would need are not there. The old delay plays on for the whole
+			// growth, from the new line, then it crossfades into the new one.
+			state.shift = growth;
+			state.hold = growth;
+			state.fadeTotal = std::min(m_maxFrames, state.frames);
+			state.fadeLeft = state.fadeTotal;
+		}
 	}
 
 	int CompiledGraph::find(ObjectId object) const
@@ -1407,11 +1436,12 @@ namespace gnubase::engine::graph
 			state->fadeLeft > 0 && state->fadeTotal > 0)
 		{
 			// The compensation dropped to zero: the old line fades out into the input as it is, over at most a
-			// block, so the path doesn't jump forward with a click.
-			const DelayStorage& old = *state->origin;
-			const float* oldSamples = old.samples.data() + state->originFirstSample;
+			// block, so the path doesn't jump forward with a click. The line still takes the input meanwhile, so
+			// that a graph that needs it again before the fade is over finds it complete.
+			float* oldSamples = state->origin->samples.data() + state->originFirstSample;
 			const size_t length = state->originFrames;
 			uint32_t read = state->carryRead;
+			size_t write = (read + length - state->shift) % length;
 			for (uint32_t i = 0; i < frames; ++i)
 			{
 				for (const Tap& tap : taps)
@@ -1430,6 +1460,9 @@ namespace gnubase::engine::graph
 				}
 				if (state->fadeLeft > 0)
 				{
+					for (int c = 0; c < from.outputChannels; ++c)
+						oldSamples[(static_cast<size_t>(c) * length) + write] = source[c][i];
+					write = write + 1 == length ? 0 : write + 1;
 					read = read + 1 == length ? 0 : read + 1;
 					--state->fadeLeft;
 				}

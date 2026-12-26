@@ -529,6 +529,45 @@ TEST_CASE("track.export and track.import round-trip tracks with their events, se
 		ContainsSubstring("123456"));
 }
 
+TEST_CASE("track archives and presets leave out the inserts on the output busses", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string archive = (dir.path() / "Vocals.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
+	run(client, "plugin.insert", {{"channel", vocals.channel}, {"plugin", "builtin:eq"}});
+	const Json main = channelJson(client, vocals.channel).at("output");
+	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:limiter"}});
+	run(client, "bus.set", {{"bus", main}, {"preFaderSlots", 0}});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
+	run(client, "track.export", {{"tracks", {vocals.track}}, {"path", archive}});
+
+	// Both bring the track with its own insert, and the project's bus keeps its one.
+	run(client, "track.import", {{"path", archive}});
+	run(client, "track.addFromPreset", {{"name", "Vox"}});
+	Json project = run(client, "project.get");
+	REQUIRE(project.at("channels").size() == 3);
+	for (const Json& channel : project.at("channels"))
+	{
+		CHECK(slotPlugins(project, channel) == std::vector<std::string>{"builtin:eq"});
+		CHECK(channel.at("output") == main);
+	}
+	const Json slots = run(client, "plugin.list", {{"channel", main}}).at("slots");
+	REQUIRE(slots.size() == 1);
+	CHECK(slots[0].at("plugin") == "builtin:limiter");
+
+	run(client, "project.load", {{"path", archive}});
+	project = run(client, "project.get");
+	CHECK(project.at("slots").size() == 1); // the track's
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+		{
+			CHECK(bus.at("slots").empty());
+			CHECK(bus.at("preFaderSlots") == 16);
+		}
+}
+
 TEST_CASE("track.import takes tracks from a project file", "[integration]")
 {
 	const test::TempDir dir;
@@ -1895,10 +1934,17 @@ TEST_CASE("Import Options copies the imported media into the project folder, con
 	REQUIRE(archiveTracks[0].at("name") == "Low");
 	const std::string lowRow = "#import-source-" + std::to_string(archiveTracks[0].at("id").get<ObjectId>());
 
-	app.call("project.new"); // at 48 kHz
 	const fs::path song = dir.path() / "song" / "Song.dawproject";
-	fs::create_directories(song.parent_path());
-	app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	if (GENERATE(true, false))
+	{
+		app.call("project.new"); // at 48 kHz
+		fs::create_directories(song.parent_path());
+		app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	}
+	else // it has a project folder without a file too
+	{
+		app.call("project.new", {{"folder", song.parent_path().u8string()}});
+	}
 	app.keys().run("file.importTracks", Json::object(), app.main(), nullptr);
 	answer(app, archive);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-import-dialog"); }));
@@ -2286,6 +2332,9 @@ TEST_CASE("the track preset dialog saves, loads and adds track presets", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 4; }));
 	CHECK(outline(app.call("project.get")) ==
 		std::vector<std::string>{"Vocals:audio", "Keys:midi", "Other:audio", "Keys:midi"});
+	// The new track is selected (#2920).
+	const auto added = app.call("project.get").at("tracks").back().at("id").get<ObjectId>();
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<ObjectId>{added}; }));
 }
 
 TEST_CASE("the track preset dialog renames and removes user track presets", "[ui]")

@@ -434,6 +434,11 @@ namespace gnubase::engine
 				point.position =
 					point.position == range.start ? range.start + range.inserted : range.move(point.position);
 			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
+			// A new start or end of the file doesn't have the bounced one's fade.
+			if (parameters.at("start") == 0)
+				clip.fadedIn = false;
+			if (parameters.at("end") == oldLength)
+				clip.fadedOut = false;
 			clip.fadeIn.length = range.move(clip.fadeIn.length);
 			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
 			if (clip.snapPoint.has_value())
@@ -672,8 +677,7 @@ namespace gnubase::engine
 					parameters["end"] = range.end;
 					parameters["inserted"] = range.inserted;
 					parameters["revision"] = context.call("project.revision").at("revision");
-					const auto folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-															 : mediaFolderFor(std::filesystem::u8path(model.file()));
+					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 					return engine.startJob("sampleEditor.process",
 						[source = source, range, paste, operation = operation, folder = folder,

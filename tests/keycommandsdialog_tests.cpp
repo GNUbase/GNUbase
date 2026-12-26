@@ -129,7 +129,7 @@ namespace
 
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.keyCommands", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.keyCommands", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -1064,7 +1064,7 @@ TEST_CASE("tool modifiers ask before an action takes another's keys, from Assign
 	// the Drag & Drop tool (ui/eventtools.cpp); the modifier list's choices are None, Ctrl, Alt, Shift, Ctrl-Alt,
 	// Ctrl-Shift, Alt-Shift, Ctrl-Alt-Shift, in that order.
 	test::UiApp app({1000, 760});
-	app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#preferences").empty(); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, "#pages-editing-tool-modifiers");
