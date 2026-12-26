@@ -24,48 +24,6 @@ namespace gnubase::text
 		return text;
 	}
 
-	// The length of the UTF-8 character at the start of a text that isn't empty, 0 if it isn't valid.
-	inline size_t utf8Length(std::string_view text) noexcept
-	{
-		const auto byte = [text](size_t i) { return static_cast<unsigned char>(text[i]); };
-		const unsigned char first = byte(0);
-		if (first < 0x80)
-			return 1;
-		if (first < 0xc2 || first > 0xf4)
-			return 0;
-		size_t length = 2;
-		if (first >= 0xf0)
-			length = 4;
-		else if (first >= 0xe0)
-			length = 3;
-		if (text.size() < length)
-			return 0;
-		for (size_t i = 1; i < length; ++i)
-		{
-			if ((byte(i) & 0xc0) != 0x80)
-				return 0;
-		}
-		// Overlong forms, surrogates and what is beyond Unicode.
-		const unsigned char second = byte(1);
-		if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f) || (first == 0xf0 && second < 0x90) ||
-			(first == 0xf4 && second > 0x8f))
-			return 0;
-		return length;
-	}
-
-	// Whether text is valid UTF-8.
-	inline bool isUtf8(std::string_view text) noexcept
-	{
-		while (!text.empty())
-		{
-			const size_t length = utf8Length(text);
-			if (length == 0)
-				return false;
-			text.remove_prefix(length);
-		}
-		return true;
-	}
-
 	// Whether text ends with end, ignoring the case of ASCII letters.
 	inline bool endsWith(const std::string& text, const std::string& end)
 	{
@@ -80,7 +38,7 @@ namespace gnubase::text
 
 	// The length of the UTF-8 sequence at text[at], or 0 where it isn't valid UTF-8: cut short, overlong, a surrogate
 	// or above U+10FFFF.
-	inline size_t utf8Length(const std::string& text, size_t at)
+	inline size_t utf8Length(std::string_view text, size_t at = 0) noexcept
 	{
 		const auto byte = [&text](size_t i) { return static_cast<uint8_t>(text[i]); };
 		const uint8_t first = byte(at);
@@ -120,7 +78,7 @@ namespace gnubase::text
 
 	// Whether text is valid UTF-8, which text from outside, such as a file's name or content, needn't be. JSON takes
 	// nothing else.
-	inline bool isUtf8(const std::string& text)
+	inline bool isUtf8(std::string_view text) noexcept
 	{
 		for (size_t at = 0; at < text.size();)
 		{
