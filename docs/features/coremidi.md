@@ -8,13 +8,14 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   is the endpoint's CoreMIDI unique id, which stays the same across runs. A port's `midi2` is set when the endpoint
   speaks MIDI 2.0 (CoreMIDI's protocol property).
 - **Universal MIDI Packets.** Every supported macOS (11 and later) has CoreMIDI's UMP interface, so ports use it only:
-  an input port of an endpoint that speaks MIDI 2.0 (`PortInfo::midi2`) uses the MIDI 2.0 protocol, so its note-on
-  attributes reach the engine in `audio::MidiMessage`, and the other inputs and the output ports use MIDI 1.0; CoreMIDI
-  translates for endpoints of the other protocol. Channel messages are UMP type 2 (MIDI 1.0) or type 4 (MIDI 2.0), and
-  the type 4 translation is in `src/platform/midi/ump.cpp`: a program change with a valid bank becomes bank select MSB
-  and LSB before the program change, a registered or assignable (RPN or NRPN) controller becomes its four control
-  changes, and a note-on with a 16-bit velocity below 512 becomes velocity 1. System common and real-time messages are
-  type 1; SysEx isn't carried yet.
+  an input port of an endpoint that speaks MIDI 2.0 (`PortInfo::midi2`) uses the MIDI 2.0 protocol, so its messages
+  reach the engine at full resolution
+  ([windows-midi-services.md](windows-midi-services.md#midi-20-messages)), and the other inputs and the output ports use
+  MIDI 1.0; CoreMIDI translates for endpoints of the other protocol. Channel messages are UMP type 2 (MIDI 1.0) or type
+  4 (MIDI 2.0), system common and real-time messages type 1; `src/platform/midi/ump.h` reads them all. Beside the packet
+  each message has its MIDI 1.0 translation: a program change with a valid bank becomes bank select MSB and LSB before
+  the program change, a registered or assignable (RPN or NRPN) controller becomes its four control changes, and a note-on
+  with a 16-bit velocity below 512 becomes velocity 1. SysEx isn't carried yet.
 - **Time.** CoreMIDI stamps input with mach absolute time; the backend turns it into host time. The two clocks drift
   apart by the time the Mac slept, so each conversion reads both clocks. Outputs stamp what is sent for later with its
   mach time and leave the scheduling to CoreMIDI. It doesn't tell when a message is out, so before a port closes on

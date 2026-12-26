@@ -533,7 +533,8 @@ namespace gnubase::engine
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
-		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
+		m_audio->portSettingsChanged(
+			context, changed("audio.portSettings"), changed("midi.portSettings"), changed("midi.windowsMidiServices"));
 	}
 
 	const Json& Engine::setting(std::string_view key) const

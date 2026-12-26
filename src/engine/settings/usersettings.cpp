@@ -1426,6 +1426,12 @@ namespace gnubase::engine::settings
 					Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 100000}}, 10000, true},
 				{"midi.snapPartsToBars", "Recorded MIDI parts start and end at whole bars.", Json{{"type", "boolean"}},
 					true, true},
+				{"midi.windowsMidiServices",
+					"Use Windows MIDI Services (the MIDI backend wms) instead of WinMM where Windows has it: MIDI 2.0 "
+					"devices keep their full resolution and per-note controllers. The ports get other ids, so their "
+					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
+					"by default. midi.ports tells which of the two is used. Windows only.",
+					Json{{"type", "boolean"}}, false},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
@@ -2306,7 +2312,8 @@ namespace gnubase::engine::settings
 		// The engine emits these events (Engine::settingsChanged).
 		const std::string portEvents =
 			"A change of audio.portSettings also sends audio.ports as the event audio.portsChanged, one of "
-			"midi.portSettings midi.ports as midi.changed, once the MIDI ports are listed.";
+			"midi.portSettings or midi.windowsMidiServices midi.ports as midi.changed, once the MIDI ports are "
+			"listed.";
 		const Json keyAndValue = {{"type", "object"},
 			{"properties", {{"key", {{"type", "string"}}}, {"value", {{"description", "The setting's value."}}}}},
 			{"required", Json::array({"key", "value"})}};

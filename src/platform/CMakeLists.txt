@@ -38,6 +38,7 @@ if(WIN32)
 		audio/asiohost.cpp audio/asiohost.h
 		audio/wasapi.cpp audio/wasapi.h
 		midi/winmm.cpp midi/winmm.h
+		midi/wms.cpp midi/wms.h midi/wmsabi.h
 		winutf8.h)
 	target_include_directories(gnubase-platform SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/asio/common)
 elseif(APPLE)
@@ -85,7 +86,7 @@ target_include_directories(gnubase-platform PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-platform PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 # shm_open is in librt on glibc before 2.34.
 target_link_libraries(gnubase-platform PUBLIC Threads::Threads PRIVATE
-	"$<$<PLATFORM_ID:Windows>:avrt;cfgmgr32;dbghelp;ole32;shell32;winmm>" $<$<PLATFORM_ID:Linux>:rt>)
+	"$<$<PLATFORM_ID:Windows>:avrt;cfgmgr32;dbghelp;ole32;runtimeobject;shell32;winmm>" $<$<PLATFORM_ID:Linux>:rt>)
 gnubase_target_defaults(gnubase-platform)
 
 # Windows: writes a crashed process's minidump from outside it (crashhandler.cpp, #1883). The crash handler starts it
