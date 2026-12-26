@@ -606,6 +606,9 @@
 		<!-- Volume curves (reference manual p. 401, docs/features/volume-curves.md) -->
 		<menuitem command="audio.removeVolumeCurve" data-i18n="menu.audio.removeVolumeCurve">Remove Volume Curve</menuitem>
 		<menuseparator/>
+		<!-- Harmony voices (reference manual pp. 690-691, docs/features/harmony-voices.md) -->
+		<menuitem command="audio.generateHarmonyVoices" data-i18n="menu.audio.generateHarmonyVoices">Generate Harmony Voices...</menuitem>
+		<menuseparator/>
 		<!-- The audio functions (reference manual pp. 603-609, docs/features/audio-functions.md) -->
 		<menuitem data-i18n-help="help.audioAdvanced" id="audio-advanced-submenu"><span data-i18n="menu.audio.advanced">Advanced</span>
 			<menu>
