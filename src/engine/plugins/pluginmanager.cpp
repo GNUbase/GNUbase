@@ -1102,7 +1102,7 @@ namespace gnubase::engine::plugins
 	void PluginManager::startScan(std::vector<std::string> paths, ScanFolders folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
-		const PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
+		const auto scanner = std::make_shared<const PluginScanner>(m_hosts.executable(), m_hosts.launchTimeout());
 		const Json cache = m_store.value(g_scanCacheKey);
 		// Only a file that is still on the blocklist is left out: without its entry nothing would say why.
 		Json failures = Json::array();
@@ -1123,7 +1123,7 @@ namespace gnubase::engine::plugins
 			bool any = false;
 			try
 			{
-				PendingScans::scan(scanner, paths, folders, timeout, useCache, cache, failures, stop,
+				PendingScans::scan(*scanner, paths, folders, timeout, useCache, cache, failures, stop,
 					[&any, &pending, engine, scan](PendingScans::File file)
 					{
 						any = true;
