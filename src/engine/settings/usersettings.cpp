@@ -35,21 +35,10 @@ namespace gnubase::engine::settings
 			return path.empty() ? Json(nullptr) : Json(path.u8string());
 		}
 
-		// midi.portSettings' mpe: every member that midi.setPort takes, by its type only, so that a later GNUbase's
-		// values stay.
-		Json mpeSettingSchema()
+		// midi.portSettings' mpe and mpeOutput, from midi.setPort's schema: every member it takes, by its type only, so
+		// that a later GNUbase's values stay.
+		Json mpeSettingSchema(const Json& mpe)
 		{
-			const Json mpe = midi::mpeSchema();
-			Json properties = Json::object();
-			for (const auto& member : mpe.at("properties").items())
-				properties[member.key()] = {{"type", member.value().at("type")}};
-			return {{"type", "object"}, {"properties", std::move(properties)}};
-		}
-
-		// The same of its mpeOutput.
-		Json mpeOutputSettingSchema()
-		{
-			const Json mpe = midi::mpeOutputSchema();
 			Json properties = Json::object();
 			for (const auto& member : mpe.at("properties").items())
 				properties[member.key()] = {{"type", member.value().at("type")}};
@@ -1401,8 +1390,9 @@ namespace gnubase::engine::settings
 							{{"type", "object"},
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
-										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()},
-										{"mpeOutput", mpeOutputSettingSchema()}}}}}},
+										{"inAllInputs", {{"type", "boolean"}}},
+										{"mpe", mpeSettingSchema(midi::mpeSchema())},
+										{"mpeOutput", mpeSettingSchema(midi::mpeOutputSchema())}}}}}},
 					Json::object()},
 				{"midi.latencyCompensationDefault",
 					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
