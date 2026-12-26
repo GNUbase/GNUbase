@@ -1717,7 +1717,8 @@ namespace gnubase::ui
 		setClass(m_root->QuerySelector(".ape-auto-scroll"), "checked", m_autoScroll.on());
 		setClass(m_root->QuerySelector(".ape-auto-scroll"), "suspended", m_autoScrollSuspended);
 		Rml::ElementDocument* document = m_root->GetOwnerDocument();
-		Rml::Element* menu = document != nullptr ? document->GetElementById("ape-auto-scroll-menu-" + m_name) : nullptr;
+		const Rml::Element* menu =
+			document != nullptr ? document->GetElementById("ape-auto-scroll-menu-" + m_name) : nullptr;
 		if (menu == nullptr)
 			return;
 		const std::string mode = m_autoScroll.mode() == AutoScrollMode::Stationary ? "stationary" : "page";
