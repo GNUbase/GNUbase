@@ -1,0 +1,625 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/pannerview.h"
+
+#include "engine/document/serialize.h"
+#include "engine/schema.h"
+#include "ui/canvas.h"
+#include "ui/enginebinding.h"
+#include "ui/rmlui.h"
+#include "ui/widgetutils.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Factory.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	namespace
+	{
+		constexpr double g_pi = 3.14159265358979323846;
+		constexpr float g_grabRadius = 10.0F; // dp around a handle where a press takes it
+		constexpr double g_fine = 0.1;        // Shift scales the drag to this share of it (p. 823)
+
+		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick};
+
+		bool rearView(const Rml::Element& element)
+		{
+			return element.GetAttribute<Rml::String>("view", "top") == "rear";
+		}
+
+		bool overview(const Rml::Element& element)
+		{
+			return element.HasAttribute("overview");
+		}
+
+		Curve* appendCurve(Rml::Element& parent, const char* classes)
+		{
+			Rml::XMLAttributes attributes;
+			attributes["start"] = 0;
+			attributes["end"] = 1;
+			attributes["class"] = classes;
+			return dynamic_cast<Curve*>(
+				parent.AppendChild(Rml::Factory::InstanceElement(&parent, "curve", "curve", attributes)));
+		}
+
+		// The room's two axes this view shows: x and y (front) from the top, x and z (height) from the rear.
+		std::pair<double, double> axes(const Rml::Element& element, const engine::RoomPosition& at)
+		{
+			return rearView(element) ? std::pair{at.x, at.z} : std::pair{at.x, at.y};
+		}
+
+		std::string attribute(const Rml::Element& element, const char* name)
+		{
+			return element.GetAttribute<Rml::String>(name, "");
+		}
+
+		std::string stepKey(const std::string& owner, uint64_t channel, const std::string& param)
+		{
+			return owner + "channel " + std::to_string(channel) + " " + param;
+		}
+	}
+
+	engine::SpeakerStates speakerStatesOf(const engine::Json& channel)
+	{
+		engine::SpeakerStates states;
+		const engine::Json given = channel.value("speakerStates", engine::Json::object());
+		for (const auto& [name, state] : given.items())
+		{
+			const std::optional<engine::Speaker> speaker = engine::speakerFromName(name);
+			if (speaker.has_value() && state.is_object())
+			{
+				uint8_t& flags = states.at(*speaker);
+				if (state.value("solo", false))
+					flags |= engine::SpeakerStates::Solo;
+				if (state.value("mute", false))
+					flags |= engine::SpeakerStates::Mute;
+				if (state.value("disabled", false))
+					flags |= engine::SpeakerStates::Disabled;
+			}
+		}
+		return states;
+	}
+
+	void PannerView::listen(Rml::Event& event)
+	{
+		switch (event.GetId())
+		{
+			case Rml::EventId::Mousedown:
+				if (event.GetParameter("button", 0) == 0 || event.GetParameter("button", 0) == 1)
+					press(event);
+				break;
+			case Rml::EventId::Drag:
+				if (m_dragging)
+					drag(event);
+				break;
+			case Rml::EventId::Dragend:
+			case Rml::EventId::Mouseup:
+				letGo();
+				break;
+			case Rml::EventId::Dblclick:
+				letGo();
+				break;
+			default:
+				break;
+		}
+	}
+
+	PannerView::PannerView(const Rml::String& tag) : Rml::Element(tag)
+	{
+		m_room = appendCurve(*this, "panner-room");
+		m_lines = appendCurve(*this, "panner-overview-lines");
+		m_handle = widgets::appendPart(*this, "panner-handle");
+		m_left = widgets::appendPart(*this, "panner-side left");
+		m_right = widgets::appendPart(*this, "panner-side right");
+		m_effective = widgets::appendPart(*this, "panner-effective");
+		for (const Rml::EventId id : g_events)
+			AddEventListener(id, &m_listener);
+	}
+
+	PannerView::~PannerView()
+	{
+		for (const Rml::EventId id : g_events)
+			RemoveEventListener(id, &m_listener);
+		if (m_gesture != 0) // it went in the middle of a drag
+			EngineBinding::gestureEnded(m_gesture);
+	}
+
+	void PannerView::show(const PannerState& state)
+	{
+		PannerState shown = state;
+		if (m_gesture != 0) // a drag is out: the position it dragged to stays ahead of the engine
+		{
+			shown.pan = m_state.pan;
+			shown.settings.front = m_state.settings.front;
+			shown.settings.height = m_state.settings.height;
+		}
+		const bool sameLayout = m_state.destination == state.destination;
+		m_state = shown;
+		if (!sameLayout)
+			rebuild();
+		layout();
+	}
+
+	void PannerView::rebuild()
+	{
+		for (Rml::Element* button : m_speakers)
+			RemoveChild(button);
+		m_speakers.clear();
+		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
+		for (const engine::Speaker speaker : layout)
+		{
+			const std::string name = engine::speakerName(speaker);
+			Rml::XMLAttributes attributes;
+			attributes["speaker"] = name;
+			attributes["class"] = "panner-speaker";
+			Rml::ElementPtr button = Rml::Factory::InstanceElement(this, "button", "button", attributes);
+			button->SetInnerRML(name);
+			button->SetAttribute("title", name);
+			m_speakers.push_back(AppendChild(std::move(button)));
+		}
+	}
+
+	Rml::Vector2<double> PannerView::screenOf(double x, double y) const
+	{
+		// Overview mode zooms out so that handles outside the room stay in the view (p. 825).
+		double scale = 1.0;
+		if (overview(*this))
+		{
+			double extent = 1.0;
+			const int channels = m_state.stereo ? 2 : 1;
+			for (int source = 0; source < channels; ++source)
+			{
+				const auto [ax, ay] = axes(*this, engine::sourcePosition(channels, source, m_state.pan, m_state.settings));
+				extent = std::max({extent, std::abs(ax), std::abs(ay)});
+			}
+			scale = 1.0 / extent;
+		}
+		return {0.5 + (0.5 * scale * x), 0.5 + (0.5 * scale * y)};
+	}
+
+	void PannerView::layout()
+	{
+		if (m_room == nullptr || m_handle == nullptr)
+			return;
+		// The room's outline, scaled as the handles are in overview mode.
+		const Rml::Vector2<double> corner = screenOf(1.0, 1.0);
+		const Rml::Vector2<double> other = screenOf(-1.0, -1.0);
+		m_room->SetClass("overview", overview(*this));
+		static_cast<Curve*>(m_room)->setPoints({{other.x, other.y},
+			{corner.x, other.y},
+			{corner.x, corner.y},
+			{other.x, corner.y},
+			{other.x, other.y}});
+
+		const bool rear = rearView(*this);
+		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
+		const bool ambisonics = engine::ambisonicsOrder(m_state.destination) > 0;
+		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
+		{
+			Rml::Element* button = m_speakers[i];
+			const uint8_t flags = m_state.speakers.at(layout[i]);
+			button->SetClass("solo", (flags & engine::SpeakerStates::Solo) != 0);
+			button->SetClass("muted", (flags & engine::SpeakerStates::Mute) != 0);
+			button->SetClass("disabled", (flags & engine::SpeakerStates::Disabled) != 0);
+			Rml::Vector2<double> at;
+			if (ambisonics) // the components in a row along the bottom, they have no place in the room
+				at = {static_cast<double>(i) / std::max<size_t>(layout.size() - 1, 1) * 2.0 - 1.0, -1.0};
+			else
+			{
+				const auto [ax, ay] = axes(*this, engine::speakerPosition(layout[i]));
+				at = screenOf(ax, ay);
+			}
+			button->SetProperty("left", std::to_string(at.x * 100.0) + "%");
+			button->SetProperty("top", std::to_string((1.0 - at.y) * 100.0) + "%");
+		}
+
+		const int channels = m_state.stereo ? 2 : 1;
+		std::vector<CurvePoint> lines;
+		bool anyOutside = false;
+		for (int source = 0; source < channels; ++source)
+		{
+			Rml::Element* handle = m_state.stereo ? (source == 0 ? m_left : m_right) : m_handle;
+			const engine::RoomPosition at = engine::sourcePosition(channels, source, m_state.pan, m_state.settings);
+			const auto [ax, ay] = axes(*this, at);
+			const Rml::Vector2<double> where = screenOf(ax, ay);
+			handle->SetProperty("left", std::to_string(where.x * 100.0) + "%");
+			handle->SetProperty("top", std::to_string((1.0 - where.y) * 100.0) + "%");
+			// In the top view the handle's size shows the height, in the rear view how far to the rear it is
+			// (pp. 819-820).
+			const double size = rear ? 14.0 - (4.0 * at.y) : 10.0 + (8.0 * at.z);
+			handle->SetProperty("width", std::to_string(size) + "dp");
+			handle->SetProperty("height", std::to_string(size) + "dp");
+			handle->SetClass("hidden", false);
+			// Outside the room, where it plays on the wall: shown in overview mode with a line to it (p. 825).
+			const bool outside = overview(*this) && (std::abs(ax) > 1.0 || std::abs(ay) > 1.0);
+			if (outside)
+			{
+				anyOutside = true;
+				const Rml::Vector2<double> effective = screenOf(std::clamp(ax, -1.0, 1.0), std::clamp(ay, -1.0, 1.0));
+				lines.push_back({where.x, where.y});
+				lines.push_back({effective.x, effective.y});
+				if (!m_state.stereo) // the position handle: where it plays, as a gray circle
+				{
+					m_effective->SetProperty("left", std::to_string(effective.x * 100.0) + "%");
+					m_effective->SetProperty("top", std::to_string((1.0 - effective.y) * 100.0) + "%");
+				}
+			}
+		}
+		m_handle->SetClass("hidden", m_state.stereo);
+		m_left->SetClass("hidden", !m_state.stereo);
+		m_right->SetClass("hidden", !m_state.stereo);
+		m_effective->SetClass("hidden", !(anyOutside && !m_state.stereo));
+		if (Curve* curve = static_cast<Curve*>(m_lines))
+			curve->setPoints(std::move(lines));
+	}
+
+	Rml::Vector2<double> PannerView::roomAt(const Rml::Event& event)
+	{
+		const Rml::Vector2f origin = GetAbsoluteOffset(Rml::BoxArea::Content);
+		const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+		const double x = static_cast<double>(event.GetParameter("mouse_x", 0.0F) - origin.x) /
+			std::max(static_cast<double>(size.x), 1.0);
+		const double y = static_cast<double>(event.GetParameter("mouse_y", 0.0F) - origin.y) /
+			std::max(static_cast<double>(size.y), 1.0);
+		// The room's coordinates, -1 to 1 across and from the rear (or bottom) to the front (or top); the drag
+		// clamps them to the room, whose walls the source plays on outside of it.
+		return {2.0 * x - 1.0, 1.0 - (2.0 * y)};
+	}
+
+	void PannerView::press(const Rml::Event& event)
+	{
+		letGo();
+		m_button = event.GetParameter("button", 0);
+		const Rml::Vector2<double> at = roomAt(event);
+		m_at = {m_state.pan, rearView(*this) ? m_state.settings.height : m_state.settings.front};
+		m_dragging = true;
+		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
+		if (m_button == 0 && held("ctrl_key") && held("alt_key") && held("shift_key"))
+			return; // Jump to Positioning Handle (p. 823): the drag starts at the handle, wherever the mouse is
+		if (m_button != 0)
+			return;
+		// A click anywhere else places the source there (p. 823).
+		moveTo(std::clamp(at.x, -1.0, 1.0), std::clamp(at.y, -1.0, 1.0), m_state.settings.height);
+	}
+
+	void PannerView::drag(const Rml::Event& event)
+	{
+		const Rml::Vector2<double> at = roomAt(event);
+		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
+		double x = std::clamp(at.x, -1.0, 1.0);
+		double y = std::clamp(at.y, -1.0, 1.0);
+		// The movement restriction (p. 823): a modifier key while dragging, else the view's restriction attribute.
+		std::string restriction = GetAttribute<Rml::String>("restriction", "none");
+		if (held("ctrl_key") || held("meta_key"))
+			restriction = held("shift_key") ? "vertical" : "horizontal";
+		else if (held("alt_key"))
+			restriction = held("shift_key") ? "antidiagonal" : "diagonal";
+		else if (held("shift_key"))
+			restriction = "fine";
+		if (restriction == "horizontal")
+			y = m_at.y;
+		else if (restriction == "vertical")
+			x = m_at.x;
+		else if (restriction == "diagonal")
+			y = x;
+		else if (restriction == "antidiagonal")
+			y = -x;
+		else if (restriction == "fine")
+		{
+			x = m_at.x + ((x - m_at.x) * g_fine);
+			y = m_at.y + ((y - m_at.y) * g_fine);
+		}
+		if (m_button == 1) // a middle-button drag: the height in the top view, the front in the rear view (p. 819)
+		{
+			const double along = std::clamp(at.y, -1.0, 1.0);
+			if (rearView(*this))
+				moveTo(m_state.pan, along, m_state.settings.height);
+			else
+				moveTo(m_state.pan, m_state.settings.front, along);
+			return;
+		}
+		if (rearView(*this))
+			moveTo(x, m_state.settings.front, y);
+		else
+			moveTo(x, y, m_state.settings.height);
+	}
+
+	void PannerView::letGo()
+	{
+		m_dragging = false;
+		m_changed.clear();
+		if (const int gesture = std::exchange(m_gesture, 0); gesture != 0)
+			EngineBinding::gestureEnded(gesture);
+	}
+
+	void PannerView::moveTo(double pan, double front, double height)
+	{
+		if (pan == m_state.pan && front == m_state.settings.front && height == m_state.settings.height)
+			return;
+		if (m_gesture == 0)
+			m_gesture = widgets::nextGesture();
+		if (pan != m_state.pan)
+			m_changed["pan"] = pan;
+		if (front != m_state.settings.front)
+			m_changed["front"] = front;
+		if (height != m_state.settings.height)
+			m_changed["height"] = height;
+		m_state.pan = pan;
+		m_state.settings.front = front;
+		m_state.settings.height = height;
+		layout();
+		dispatch();
+	}
+
+	void PannerView::dispatch()
+	{
+		Rml::Dictionary parameters;
+		for (const auto& [axis, value] : m_changed)
+			parameters[axis] = value;
+		parameters["gesture"] = m_gesture;
+		DispatchEvent(Rml::EventId::Change, parameters);
+	}
+
+	double PannerView::angle() const
+	{
+		return std::atan2(m_state.pan, m_state.settings.front) * 180.0 / g_pi;
+	}
+
+	void PannerView::orbit(double degrees)
+	{
+		const double radius = std::hypot(m_state.pan, m_state.settings.front);
+		const double radians = degrees * g_pi / 180.0;
+		moveTo(std::clamp(radius * std::sin(radians), -1.0, 1.0),
+			std::clamp(radius * std::cos(radians), -1.0, 1.0), m_state.settings.height);
+	}
+
+	void PannerView::radius(double share)
+	{
+		moveTo(std::clamp(m_state.pan * share, -1.0, 1.0),
+			std::clamp(m_state.settings.front * share, -1.0, 1.0), m_state.settings.height);
+	}
+
+	PannerPanel::PannerPanel(EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root)
+		: m_binding(binding), m_strings(strings), m_reads(reads), m_stepOwner(binding.stepOwner("panner")),
+		  m_root(root.GetObserverPtr()),
+		  m_reset(binding.on("project.reset",
+			  [this](const engine::Event&)
+			  {
+				  m_channel = 0;
+				  m_project = engine::Json();
+				  fill();
+			  }))
+	{
+		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
+			root.AddEventListener(id, this, true);
+	}
+
+	PannerPanel::~PannerPanel()
+	{
+		*m_alive = false;
+		if (m_root)
+			for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
+				m_root->RemoveEventListener(id, this, true);
+	}
+
+	void PannerPanel::show(uint64_t channel)
+	{
+		m_channel = channel;
+		m_reads.read(
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+				{
+					m_project = result.value;
+					fill();
+				}
+			});
+	}
+
+	void PannerPanel::update(const engine::Json& project)
+	{
+		m_project = project;
+		fill();
+	}
+
+	PannerState PannerPanel::stateOf(const engine::Json& channel) const
+	{
+		PannerState state;
+		if (const auto destination = destinationFormatOf(m_project, channel))
+			state.destination = *destination;
+		state.stereo = channel.at("format").get<std::string>() == "stereo";
+		state.pan = channel.value("pan", 0.0);
+		state.settings = engine::sectionsFromJson({{"surround", channel.value("surround", engine::Json::object())}})
+							 .surround;
+		state.speakers = speakerStatesOf(channel);
+		return state;
+	}
+
+	void PannerPanel::fill()
+	{
+		if (!m_root)
+			return;
+		Rml::Element& root = *m_root.get();
+		const engine::Json* channel = nullptr;
+		if (m_channel != 0)
+			for (const engine::Json& each : m_project.value("channels", engine::Json::array()))
+				if (each.at("id") == m_channel)
+					channel = &each;
+		const bool has = channel != nullptr && pannerOf(m_project, *channel) == engine::Panner::Surround;
+		root.SetClass("no-panner", !has);
+		if (!has || channel == nullptr)
+			return;
+		const PannerState state = stateOf(*channel);
+		auto* top = dynamic_cast<PannerView*>(root.QuerySelector("#panner-top"));
+		auto* rear = dynamic_cast<PannerView*>(root.QuerySelector("#panner-rear"));
+		if (top != nullptr)
+			top->show(state);
+		if (rear != nullptr)
+			rear->show(state);
+		// The Orbit Center control shows the source's angle from the front (p. 826).
+		if (top != nullptr)
+			if (Rml::Element* orbit = root.QuerySelector("#panner-orbit"))
+				orbit->SetAttribute("value", widgets::format(static_cast<float>(top->angle())));
+		// The Rear View pan area comes with the extended display (p. 819).
+		if (Rml::Element* extended = root.QuerySelector("[control=extended]"))
+			root.SetClass("extended", extended->IsClassSet("checked"));
+	}
+
+	void PannerPanel::ProcessEvent(Rml::Event& event)
+	{
+		Rml::Element* target = event.GetTargetElement();
+		if (target == nullptr || !m_root || !m_root->Contains(target))
+			return;
+		switch (event.GetId())
+		{
+			case Rml::EventId::Change:
+				if (target->GetTagName() == "panner")
+					changePanner(*target, event);
+				else if (attribute(*target, "id") == "panner-orbit")
+				{
+					// Orbit Center (p. 826): the source goes to the angle the control shows.
+					if (auto* top = dynamic_cast<PannerView*>(m_root->QuerySelector("#panner-top")))
+						top->orbit(event.GetParameter<double>("value", 0.0));
+				}
+				else if (attribute(*target, "id") == "panner-radius")
+				{
+					// Radius (p. 826): the share of the distance from the center.
+					if (auto* top = dynamic_cast<PannerView*>(m_root->QuerySelector("#panner-top")))
+						top->radius(event.GetParameter<double>("value", 100.0) / 100.0);
+				}
+				break;
+			case Rml::EventId::Click:
+				if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
+					clickSpeaker(*target, event);
+				else if (target->HasAttribute("restriction"))
+					setRestriction(attribute(*target, "restriction"));
+				else if (attribute(*target, "control") == "overview")
+				{
+					const bool on = !target->IsClassSet("checked");
+					target->SetClass("checked", on);
+					for (const char* id : {"panner-top", "panner-rear"})
+						if (Rml::Element* view = m_root->QuerySelector(std::string("#") + id))
+						{
+							if (on)
+								view->SetAttribute("overview", "");
+							else
+								view->RemoveAttribute("overview");
+						}
+					fill();
+				}
+				else if (attribute(*target, "control") == "extended")
+				{
+					target->SetClass("checked", !target->IsClassSet("checked"));
+					fill();
+				}
+				else if (attribute(*target, "id") == "panner-counter-shot")
+					if (auto* top = dynamic_cast<PannerView*>(m_root->QuerySelector("#panner-top")))
+						top->counterShot();
+				break;
+			default:
+				break;
+		}
+	}
+
+	void PannerPanel::setRestriction(const std::string& restriction)
+	{
+		if (!m_root)
+			return;
+		for (const char* id : {"panner-top", "panner-rear"})
+			if (Rml::Element* view = m_root->QuerySelector(std::string("#") + id))
+			{
+				if (restriction == "none")
+					view->RemoveAttribute("restriction");
+				else
+					view->SetAttribute("restriction", restriction);
+			}
+		Rml::ElementList buttons;
+		m_root->QuerySelectorAll(buttons, "[restriction]");
+		for (Rml::Element* button : buttons)
+			button->SetClass("checked", attribute(*button, "restriction") == restriction);
+	}
+
+	void PannerPanel::changePanner(Rml::Element&, const Rml::Event& event)
+	{
+		if (m_channel == 0)
+			return;
+		Json parameters = {{"channel", m_channel}};
+		if (event.GetParameters().count("pan") != 0)
+			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
+		Json surround = Json::object();
+		for (const char* axis : {"front", "height"})
+			if (event.GetParameters().count(axis) != 0)
+				surround[axis] = event.GetParameter<double>(axis, 0.0);
+		if (!surround.empty())
+			parameters["surround"] = std::move(surround);
+		// A press and its drag are one undo step.
+		const std::string what = stepKey(m_stepOwner, m_channel, "panner");
+		m_binding.sendStep(event.GetParameter("gesture", 0), what, "Pan in Surround",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
+			{
+				if (!alive.expired())
+					m_reads.read(
+						[this, alive](const engine::Result& result)
+						{
+							if (!alive.expired() && result.ok())
+							{
+								m_project = result.value;
+								fill();
+							}
+						});
+			});
+	}
+
+	void PannerPanel::clickSpeaker(Rml::Element& button, const Rml::Event& event)
+	{
+		if (m_channel == 0)
+			return;
+		const std::string name = attribute(button, "speaker");
+		const Json* channel = nullptr;
+		for (const Json& each : m_project.value("channels", Json::array()))
+			if (each.at("id") == m_channel)
+				channel = &each;
+		if (channel == nullptr)
+			return;
+		const Json& states = channel->value("speakerStates", Json::object());
+		const Json mine = states.value(name, Json::object());
+		bool solo = mine.value("solo", false);
+		bool mute = mine.value("mute", false);
+		bool disabled = mine.value("disabled", false);
+		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
+		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
+		const bool shift = event.GetParameter("shift_key", false);
+		const bool alt = event.GetParameter("alt_key", false);
+		if (alt)
+			disabled = !disabled;
+		else if (shift)
+			mute = !mute;
+		else
+			solo = !solo;
+		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
+		if (ctrl && !alt && !shift && solo)
+			if (const auto destination = destinationFormatOf(m_project, *channel))
+				for (const engine::Speaker speaker : engine::speakers(*destination))
+				{
+					const std::string other = engine::speakerName(speaker);
+					if (other != name)
+						speakers[other] = {{"solo", false}};
+				}
+		m_binding.send("channel.set", {{"channel", m_channel}, {"speakerStates", std::move(speakers)}});
+	}
+
+	void registerPannerView(RmlUi& rmlui)
+	{
+		rmlui.registerElement<PannerView>("panner");
+	}
+}

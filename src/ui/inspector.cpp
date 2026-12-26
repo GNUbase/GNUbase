@@ -9,7 +9,10 @@
 #include "ui/channelstrip.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
+#include "engine/document/serialize.h"
+
 #include "ui/midipatches.h"
+#include "ui/pannerview.h"
 #include "ui/signaturetrack.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
@@ -133,6 +136,7 @@ namespace gnubase::ui
 			R"(<div class="inspector-section" section="pre" label="Pre" default="hidden"/>)"
 			R"(<div class="inspector-section" section="eq" label="Equalizer" default="hidden"/>)"
 			R"(<div class="inspector-section" section="strip" label="Strip" default="hidden"/>)"
+			R"(<div class="inspector-section" section="surround" label="Surround Pan" default="hidden"/>)"
 			R"(<div class="inspector-section collapsed" section="sends" label="Sends"/>)"
 			R"(<div class="inspector-section" section="modifiers" label="MIDI Modifiers"/>)"
 			R"(<div class="inspector-section" section="midiInserts" label="MIDI Inserts"/>)"
@@ -832,10 +836,12 @@ namespace gnubase::ui
 
 	Inspector::Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
 		std::function<void(uint64_t track)> editChannel, std::function<void(uint64_t track)> setupArticulations,
-		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger)
+		std::function<void(uint64_t track, bool project)> openInputTransformer, std::function<void()> openArranger,
+		std::function<void(uint64_t channel)> openPanner)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
 		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
 		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
+		  m_openPanner(std::move(openPanner)),
 		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
@@ -975,6 +981,12 @@ namespace gnubase::ui
 		for (const char* name : {"pre", "eq", "strip"})
 			if (Rml::Element* section = root.QuerySelector(std::string("[section=") + name + "]"))
 				section->SetInnerRML(channelStripSectionRml(name));
+		if (Rml::Element* section = root.QuerySelector("[section=surround]"))
+			// The Surround Pan section (reference manual p. 820): the panner's miniature view, where the channel has
+			// the surround panner. A double click on it opens the panner's window (p. 815).
+			section->SetInnerRML(
+				R"(<button class="section-header">Surround Pan</button><div class="section-body">)"
+				R"(<panner class="inspector-panner"/></div>)");
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
@@ -1243,6 +1255,8 @@ namespace gnubase::ui
 			showSends();
 		if (any({"pre", "eq", "strip"}))
 			showChannelStrip(m_channel);
+		if (any({"pan", "surround", "speakerStates"}))
+			showPanner();
 		for (const char* section : {"midiInserts", "midiSends"})
 			if (any({section}))
 				showMidiEffects(section, m_binding.playing(m_channel, section).at(section));
@@ -1463,6 +1477,82 @@ namespace gnubase::ui
 			document->RemoveEventListener(Rml::EventId::Keydown, this);
 			document->RemoveEventListener(Rml::EventId::Keyup, this);
 		}
+	}
+
+	void Inspector::showPanner()
+	{
+		if (!m_root || !m_channel.is_object())
+			return;
+		auto* view = dynamic_cast<PannerView*>(m_root->QuerySelector("panner.inspector-panner"));
+		if (view == nullptr || pannerOf(*m_project, m_channel) != engine::Panner::Surround)
+			return;
+		PannerState state;
+		if (const auto destination = destinationFormatOf(*m_project, m_channel))
+			state.destination = *destination;
+		state.stereo = m_channel.at("format").get<std::string>() == "stereo";
+		state.pan = m_binding.playing(m_channel, "pan").at("pan").get<double>();
+		state.settings =
+			engine::sectionsFromJson({{"surround", m_binding.playing(m_channel, "surround").at("surround")}}).surround;
+		state.speakers = speakerStatesOf(m_channel);
+		view->show(state);
+	}
+
+	void Inspector::changePanner(Rml::Element&, const Rml::Event& event)
+	{
+		if (!m_channel.is_object())
+			return;
+		Json parameters = {{"channel", m_channel.at("id")}};
+		Json shown = Json::object();
+		if (event.GetParameters().count("pan") != 0)
+		{
+			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
+			shown["pan"] = event.GetParameter<double>("pan", 0.0);
+		}
+		Json surround = Json::object();
+		for (const char* axis : {"front", "height"})
+			if (event.GetParameters().count(axis) != 0)
+			{
+				surround[axis] = event.GetParameter<double>(axis, 0.0);
+				shown[axis] = event.GetParameter<double>(axis, 0.0);
+			}
+		if (!surround.empty())
+			parameters["surround"] = std::move(surround);
+		const std::string key = stepKey(m_stepOwner, m_channel.at("id"), "panner");
+		sendControlStep(event.GetParameter<int>("gesture", 0), key, std::move(shown), "Pan in Surround",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}));
+	}
+
+	void Inspector::clickSpeaker(Rml::Element& button, const Rml::Event& event)
+	{
+		if (!m_channel.is_object())
+			return;
+		const std::string name = button.GetAttribute<Rml::String>("speaker", "");
+		const Json& states = m_channel.value("speakerStates", Json::object());
+		const Json mine = states.value(name, Json::object());
+		bool solo = mine.value("solo", false);
+		bool mute = mine.value("mute", false);
+		bool disabled = mine.value("disabled", false);
+		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
+		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
+		const bool shift = event.GetParameter("shift_key", false);
+		const bool alt = event.GetParameter("alt_key", false);
+		if (alt)
+			disabled = !disabled;
+		else if (shift)
+			mute = !mute;
+		else
+			solo = !solo;
+		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
+		if (ctrl && !alt && !shift && solo)
+			if (const auto destination = destinationFormatOf(*m_project, m_channel))
+				for (const engine::Speaker speaker : engine::speakers(*destination))
+				{
+					const std::string other = engine::speakerName(speaker);
+					if (other != name)
+						speakers[other] = {{"solo", false}};
+				}
+		m_binding.send("channel.set",
+			{{"channel", m_channel.at("id")}, {"speakerStates", std::move(speakers)}}, whenRefused());
 	}
 
 	void Inspector::update(const std::vector<uint64_t>& tracks, const Json& project, uint64_t loads, uint64_t read)
@@ -1926,6 +2016,8 @@ namespace gnubase::ui
 		available("[section=strip]", audio);
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
+		available("[section=surround]",
+			channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
 		available("[section=modifiers]", noteTrack);
 		available("[section=midiInserts]", noteTrack);
@@ -2261,6 +2353,7 @@ namespace gnubase::ui
 			{
 				showSends();
 				showChannelStrip(*channel);
+				showPanner();
 			}
 
 			// The inserts: the channel's plugin slots, with their control panels, bypass and deactivate.
@@ -3504,6 +3597,9 @@ namespace gnubase::ui
 				m_editInstrument(m_channel.at("id").get<uint64_t>());
 			if (target->IsClassSet("inspector-edit") && m_editChannel && m_track != 0)
 				m_editChannel(m_track); // Edit Channel Settings (reference manual p. 500)
+			// A speaker button in the panner miniature (p. 829): solo, mute or disable that speaker.
+			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker") && m_channel.is_object())
+				clickSpeaker(*target, event);
 			if (target->IsClassSet("inspector-articulation-setup") && m_setupArticulations && m_track != 0)
 				m_setupArticulations(m_track);
 			// The Arranger Track section: Open Arranger Editor, a step's arrow plays from it, an event's triggers it.
@@ -3703,6 +3799,10 @@ namespace gnubase::ui
 				}
 			break;
 		case Rml::EventId::Dblclick:
+			// A double click on the panner miniature opens the panner's window (p. 815).
+			if (target->Closest("panner") != nullptr)
+				if (m_channel.is_object() && m_openPanner)
+					m_openPanner(m_channel.at("id").get<uint64_t>());
 			// A time signature event's pattern opens the Click Pattern Editor on its own pattern (pp. 183, 321).
 			if (const Rml::Element* pattern = target->IsClassSet("signature-event-pattern")
 					? target
@@ -3727,7 +3827,9 @@ namespace gnubase::ui
 			dropOnChain(event);
 			break;
 		case Rml::EventId::Change:
-			if (!m_showing && !m_dropping && (target->HasAttribute("control") || target->HasAttribute("param")))
+			if (target->GetTagName() == "panner")
+				changePanner(*target, event);
+			else if (!m_showing && !m_dropping && (target->HasAttribute("control") || target->HasAttribute("param")))
 			{
 				change(*target, event);
 			}

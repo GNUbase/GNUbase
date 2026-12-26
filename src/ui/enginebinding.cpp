@@ -840,4 +840,38 @@ namespace gnubase::ui
 		if (Rml::Context* context = shows->GetContext())
 			context->RequestNextUpdate(0);
 	}
+// The channel that an output or a send to an object reaches (engine::routedObject): a slot's own channel, or
+// the object itself.
+Json routedObject(const Json& project, const Json& destination)
+{
+	if (const auto slots = project.find("slots"); slots != project.end())
+		for (const Json& slot : *slots)
+			if (slot.at("id") == destination)
+				return slot.at("channel");
+	return destination;
+}
+
+// The format of the channel's output destination (an output bus or a group or effect channel), or none.
+std::optional<engine::ChannelFormat> destinationFormatOf(const Json& project, const Json& channel)
+{
+	const Json output = routedObject(project, channel.value("output", Json(0)));
+	// Without a copy of the lists: every strip asks for each of its sends' panner controls.
+	for (const char* list : {"busses", "channels", "cueMixes"})
+		if (const auto found = project.find(list); found != project.end())
+			for (const Json& each : *found)
+				if (each.at("id") == output)
+					return engine::formatFromName(each.at("format").get<std::string>());
+	return std::nullopt;
+}
+
+// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
+// stereo, nor without a destination. A cue mix is a destination too, for its cue sends.
+engine::Panner pannerOf(const Json& project, const Json& channel)
+{
+	const std::optional<engine::ChannelFormat> destination = destinationFormatOf(project, channel);
+	const std::optional<engine::ChannelFormat> format =
+		engine::formatFromName(channel.at("format").get<std::string>());
+	return format && destination ? engine::pannerFor(*format, *destination) : engine::Panner::None;
+}
+
 }

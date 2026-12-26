@@ -13,6 +13,7 @@
 #include "ui/insertrack.h"
 #include "ui/localization.h"
 #include "ui/metercolors.h"
+#include "ui/pannerview.h"
 #include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -272,34 +273,6 @@ namespace gnubase::ui
 			for (std::string key; std::getline(text, key, '.');)
 				keys.push_back(key);
 			return keys;
-		}
-
-		// The channel that an output or a send to an object reaches (engine::routedObject): a slot's own channel, or
-		// the object itself.
-		Json routedObject(const Json& project, const Json& destination)
-		{
-			if (const auto slots = project.find("slots"); slots != project.end())
-				for (const Json& slot : *slots)
-					if (slot.at("id") == destination)
-						return slot.at("channel");
-			return destination;
-		}
-
-		// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
-		// stereo, nor without a destination. A cue mix is a destination too, for its cue sends.
-		engine::Panner pannerOf(const Json& project, const Json& channel)
-		{
-			const Json output = routedObject(project, channel.value("output", Json(0)));
-			std::optional<engine::ChannelFormat> destination;
-			// Without a copy of the lists: every strip asks for each of its sends' panner controls.
-			for (const char* list : {"busses", "channels", "cueMixes"})
-				if (const auto found = project.find(list); found != project.end())
-					for (const Json& each : *found)
-						if (each.at("id") == output)
-							destination = engine::formatFromName(each.at("format").get<std::string>());
-			const std::optional<engine::ChannelFormat> format =
-				engine::formatFromName(channel.at("format").get<std::string>());
-			return format && destination ? engine::pannerFor(*format, *destination) : engine::Panner::None;
 		}
 
 		// Whether a send of a channel, whose output is the send's destination, has panner controls.
@@ -2658,6 +2631,10 @@ namespace gnubase::ui
 					R"(max="127" default="64" step="1"/></div>)";
 			if (audio)
 			{
+				// The panner's miniature view at the top of the fader section (reference manual p. 820), while the
+				// strip is .surround: the room from the top, with the speaker buttons around it. A double click opens
+				// the panner's window (p. 815).
+				rml += R"(<panner class="mixer-panner-view"/>)";
 				const std::string pannerMenu =
 					channel->channel->at("format") == "stereo" ? R"( contextmenu="mixer-panner-menu")" : "";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" )"
@@ -3063,6 +3040,79 @@ namespace gnubase::ui
 			whenAnswered(what, channel->id));
 	}
 
+	void Mixer::showPanner(Rml::Element& strip, const MixerChannel& channel, const Json& json, engine::Panner panner)
+	{
+		auto* view = dynamic_cast<PannerView*>(strip.QuerySelector("panner"));
+		if (view == nullptr || channel.channel == nullptr || panner != engine::Panner::Surround)
+			return;
+		PannerState state;
+		if (const auto destination = destinationFormatOf(m_project, json))
+			state.destination = *destination;
+		state.stereo = json.at("format").get<std::string>() == "stereo";
+		state.pan = m_binding.playing(json, "pan").at("pan").get<double>();
+		state.settings = engine::sectionsFromJson({{"surround", m_binding.playing(json, "surround").at("surround")}})
+							 .surround;
+		state.speakers = speakerStatesOf(json);
+		view->show(state);
+	}
+
+	void Mixer::changePanner(Rml::Element& view, const Rml::Event& event)
+	{
+		const MixerChannel* channel = channelOf(&view);
+		if (channel == nullptr || channel->channel == nullptr)
+			return;
+		Json parameters = {{"channel", channel->id}};
+		if (event.GetParameters().count("pan") != 0)
+			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
+		Json surround = Json::object();
+		for (const char* axis : {"front", "height"})
+			if (event.GetParameters().count(axis) != 0)
+				surround[axis] = event.GetParameter<double>(axis, 0.0);
+		if (!surround.empty())
+			parameters["surround"] = std::move(surround);
+		applyLinkModes(parameters);
+		// A press and its drag are one undo step.
+		const std::string what = stepKey(m_stepOwner, channel->id, "panner");
+		m_binding.sendStep(event.GetParameter("gesture", 0), what, "Pan in Surround",
+			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
+			whenAnswered(what, channel->id));
+	}
+
+	void Mixer::clickSpeaker(Rml::Element& button, const Rml::Event& event)
+	{
+		const MixerChannel* channel = channelOf(&button);
+		if (channel == nullptr || channel->channel == nullptr)
+			return;
+		const std::string name = attribute(button, "speaker");
+		const Json& states = channel->channel->value("speakerStates", Json::object());
+		const Json mine = states.value(name, Json::object());
+		bool solo = mine.value("solo", false);
+		bool mute = mine.value("mute", false);
+		bool disabled = mine.value("disabled", false);
+		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
+		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
+		const bool shift = event.GetParameter("shift_key", false);
+		const bool alt = event.GetParameter("alt_key", false);
+		if (alt)
+			disabled = !disabled;
+		else if (shift)
+			mute = !mute;
+		else
+			solo = !solo;
+		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
+		if (ctrl && !alt && !shift && solo)
+			if (const auto destination = destinationFormatOf(m_project, *channel->channel))
+				for (const engine::Speaker speaker : engine::speakers(*destination))
+				{
+					const std::string other = engine::speakerName(speaker);
+					if (other != name)
+						speakers[other] = {{"solo", false}};
+				}
+		Json parameters = {{"channel", channel->id}, {"speakerStates", std::move(speakers)}};
+		applyLinkModes(parameters);
+		m_binding.send("channel.set", std::move(parameters));
+	}
+
 	void Mixer::showButton(Rml::Element& strip, uint64_t channel, const Json& json, const std::string& control)
 	{
 		Rml::Element* button = strip.QuerySelector("button[control=" + control + "]");
@@ -3230,6 +3280,7 @@ namespace gnubase::ui
 		strip.SetClass(
 			"no-panner", channel.channel != nullptr && json.at("format") != "none" && panner == engine::Panner::None);
 		strip.SetClass("surround", panner == engine::Panner::Surround);
+		showPanner(strip, channel, json, panner);
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
 			const Json& sends = json.at("sends");
@@ -4879,6 +4930,10 @@ namespace gnubase::ui
 			{
 				changeEqualizer(*target, event);
 			}
+			else if (target->GetTagName() == "panner")
+			{
+				changePanner(*target, event);
+			}
 			else if (target->HasAttribute("param") && !m_updating)
 			{
 				if (const MixerChannel* channel = channelOf(target))
@@ -5089,6 +5144,11 @@ namespace gnubase::ui
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
 			}
+			else if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
+			{
+				// A speaker button in a panner view (p. 829): solo, mute or disable that speaker.
+				clickSpeaker(*target, event);
+			}
 			else if (target->HasAttribute("panner-mode"))
 			{
 				Rml::Element* source = m_pannerSource.get();
@@ -5264,9 +5324,16 @@ namespace gnubase::ui
 				break;
 			}
 			if (closest(target, "mixer-picture", m_root.get()) != nullptr)
+			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->track != 0)
 					if (m_actions.choosePicture)
 						m_actions.choosePicture(*target, channel->track);
+			}
+			// A double click on a strip's panner miniature opens the panner's window (p. 815).
+			else if (closest(target, "mixer-panner-view", m_root.get()) != nullptr)
+				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+					if (m_actions.openPanner)
+						m_actions.openPanner(channel->id);
 			break;
 		case Rml::EventId::Mousedown:
 		{

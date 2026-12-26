@@ -56,12 +56,14 @@ namespace gnubase::ui
 	public:
 		// editChannel opens a track's channel settings, setupArticulations the articulation map setup (#175),
 		// openInputTransformer the project input transformer (project) or the track's (#966), openArranger the
-		// arranger editor (Open Arranger Editor on the Arranger Track section).
+		// arranger editor (Open Arranger Editor on the Arranger Track section), openPanner the panner's window for a
+		// channel (a double click on the Surround Pan section's panner miniature, reference manual p. 815).
 		Inspector(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
 			std::function<void(uint64_t track)> editChannel = {},
 			std::function<void(uint64_t track)> setupArticulations = {},
 			std::function<void(uint64_t track, bool project)> openInputTransformer = {},
-			std::function<void()> openArranger = {});
+			std::function<void()> openArranger = {},
+			std::function<void(uint64_t channel)> openPanner = {});
 		~Inspector() override;
 		Inspector(const Inspector&) = delete;
 		Inspector& operator=(const Inspector&) = delete;
@@ -117,6 +119,13 @@ namespace gnubase::ui
 		void showPlaying();
 		void showChannelStrip(const engine::Json& channel);
 		void changeChannelStrip(Rml::Element& control, const Rml::Event& event);
+		// The Surround Pan section's panner miniature (reference manual p. 820), where the channel has the surround
+		// panner.
+		void showPanner();
+		// What a drag in the panner miniature changed.
+		void changePanner(Rml::Element& view, const Rml::Event& event);
+		// A click on the panner miniature's speaker button (p. 829): solo, mute or disable that speaker.
+		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void changeSend(Rml::Element& control, const Rml::Event& event);
 		void setSend(
 			uint64_t channel, int number, const std::string& field, const engine::Json& value, int gesture = 0);
@@ -251,6 +260,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		const std::string m_arrangerDrop; // custom event name, constructed before teardown removes the listener
 		std::function<void(uint64_t track)> m_editChannel;
+		std::function<void(uint64_t channel)> m_openPanner;
 		std::function<void(uint64_t track)> m_setupArticulations;
 		std::function<void(uint64_t track, bool project)> m_openInputTransformer;
 		std::function<void()> m_openArranger;

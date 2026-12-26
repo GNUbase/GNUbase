@@ -1649,6 +1649,41 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	}
 }
 
+TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and its speaker buttons", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							.at("bus")
+							.at("id")
+							.get<uint64_t>();
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	const std::string section = ".inspector [sections=inspector] > [section=surround]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
+	CHECK_FALSE(hasClass(window.app, section, "unavailable"));
+	// It starts hidden; Set up Sections shows it (p. 167).
+	CHECK(hasClass(window.app, section, "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	window.click("#inspector-setup [setup-section=surround]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	// The miniature (p. 820) with the destination's speakers around the room and the source's handle.
+	const std::string view = section + " panner.inspector-panner";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-speaker").size() == 6; }));
+	CHECK(elements(window.app, view + " .panner-handle").size() == 1);
+	// A speaker button solos the speaker (p. 829).
+	window.click(view + " .panner-speaker[speaker=C]");
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("speakerStates").at("C").at("solo") == true; }));
+	CHECK(hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"));
+	// Without the surround panner, on a MIDI track, the section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
+}
+
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
 		  "removes them",
 	"[ui]")

@@ -139,6 +139,9 @@ namespace gnubase::ui
 		std::function<void(const Rml::Element& from, uint64_t track)> choosePicture;
 		// Edit Channel Settings (reference manual p. 500): open the channel settings window for the track's channel.
 		std::function<void(uint64_t track)> editChannel;
+		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
+		// channel.
+		std::function<void(uint64_t channel)> openPanner;
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
@@ -314,6 +317,14 @@ namespace gnubase::ui
 		void showEqualizer(Rml::Element& strip, const MixerChannel& channel);
 		// What the mouse changed in a curve display.
 		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
+		// A strip's panner miniature (the room from the top, reference manual pp. 815-820), where the strip's channel
+		// has the surround panner.
+		void showPanner(Rml::Element& strip, const MixerChannel& channel, const engine::Json& json,
+			engine::Panner panner);
+		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
+		void changePanner(Rml::Element& view, const Rml::Event& event);
+		// A click on a panner miniature's speaker button (p. 829): solo, mute or disable that speaker.
+		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		// The controls that the last automation.values moved.
 		void showPlaying();
 		void requestHardwarePorts();

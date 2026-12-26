@@ -45,6 +45,7 @@
 #include <vector>
 
 using namespace gnubase;
+using Catch::Approx;
 using engine::Json;
 
 namespace
@@ -1970,6 +1971,84 @@ TEST_CASE("a strip on a surround output has the surround panner's knobs and sect
 	app.call("channel.set", {{"channel", guitar.channel}, {"output", bus(app, "output")}});
 	REQUIRE(app.waitUntil([&] { return !front().at("visible").get<bool>() && shown("panLeft"); }));
 	CHECK(!shown("surround.width"));
+}
+
+TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panner's window", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(guitar.channel)).size() == 1; }));
+	const std::string view = strip(guitar.channel) + " panner.mixer-panner-view";
+	// The miniature at the top of the fader section (p. 820) shows only while the strip has the surround panner.
+	CHECK(!element(app, window, view).at("visible").get<bool>());
+	app.call("channel.set", {{"channel", guitar.channel}, {"output", room}});
+	REQUIRE(app.waitUntil([&] { return element(app, window, view).at("visible").get<bool>(); }));
+	// The destination's six speakers around the room, and the source's handle in it.
+	REQUIRE(app.waitUntil([&] { return elements(app, window, view + " .panner-speaker").size() == 6; }));
+	CHECK(elements(app, window, view + " .panner-handle").size() == 1);
+
+	// The speaker buttons (p. 829): click solos, Shift-click mutes, Alt/Opt-click disables.
+	click(app, window, view + " .panner-speaker[speaker=C]");
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == true; }));
+	CHECK(has(element(app, window, view + " .panner-speaker[speaker=C]"), "solo"));
+	app.ui().click(window, {view + " .panner-speaker[speaker=L]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("L").at("mute") == true; }));
+	CHECK(has(element(app, window, view + " .panner-speaker[speaker=L]"), "muted"));
+	app.ui().click(window, {view + " .panner-speaker[speaker=R]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"alt"});
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("R").at("disabled") == true; }));
+	CHECK(has(element(app, window, view + " .panner-speaker[speaker=R]"), "disabled"));
+	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
+	app.ui().click(window, {view + " .panner-speaker[speaker=Ls]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("Ls").at("solo") == true; }));
+	CHECK(channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == false);
+
+	// A drag in the miniature pans the source (p. 823): the press and its drag are one undo step.
+	const Json box = element(app, window, view).at("box");
+	const int x = box.at("x").get<int>();
+	const int y = box.at("y").get<int>();
+	const int w = box.at("width").get<int>();
+	const int h = box.at("height").get<int>();
+	app.ui().drag(window, {"", 0, ui::Point{x + w / 4, y + h / 4}}, {"", 0, ui::Point{x + (3 * w) / 4, y + h / 4}});
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("pan").get<double>() > 0.4; }));
+	CHECK(channelJson(app, guitar.channel).at("surround").at("front").get<double>() == Approx(0.5).margin(0.05));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("pan").get<double>() == 0.0; }));
+
+	// A double click on the miniature opens the panner's window (p. 815).
+	const size_t windowsBefore = app.shell().windows().size();
+	app.ui().click(window, {view, 0, ui::Point{x + w / 2, y + h / 2}}, ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
+	const Window pannerWindow = app.shell().windows().back()->id();
+	// The window shows the room from the top and from the rear, with the speakers and the controls.
+	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	CHECK(element(app, pannerWindow, "#panner-rear").at("visible").get<bool>());
+	CHECK(elements(app, pannerWindow, "#panner-top .panner-handle").size() == 1);
+	// Its speaker buttons work too, and the restriction buttons set the views' restriction.
+	click(app, pannerWindow, "#panner-top .panner-speaker[speaker=Rs]");
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("Rs").at("solo") == true; }));
+	click(app, pannerWindow, ".panner-restriction[restriction=horizontal]");
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, pannerWindow, "#panner-top").at("attributes").value("restriction", std::string()) == "horizontal"; }));
+	// The window follows the channel: a pan change from the engine moves the handle (the Orbit knob shows the angle).
+	app.call("channel.set", {{"channel", guitar.channel}, {"pan", -1.0}, {"surround", {{"front", 0.0}}}});
+	REQUIRE(app.waitUntil([&]
+		{
+			return element(app, pannerWindow, "#panner-orbit").at("attributes").value("value", std::string()) == "-90";
+		}));
+	// Counter Shot turns the source by 180 degrees (p. 826).
+	click(app, pannerWindow, "#panner-counter-shot");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("pan").get<double>() == Approx(1.0).margin(0.01); }));
 }
 
 TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
