@@ -142,6 +142,9 @@ namespace gnubase::engine::plugins
 		// [main] The names of the plugin's keys (NoteNames::noteNames), or none without the extension or once the
 		// plugin failed.
 		std::vector<plugin::NoteName> noteNames() const;
+		// [main] The key switches of the preset the plugin has loaded (KeySwitches::keySwitches), asked each time, or
+		// none without the extension or once the plugin failed.
+		std::vector<plugin::KeySwitch> keySwitches() const;
 
 		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
 		// one that plays as the node's audio is flagged Main, whatever the plugin flags.

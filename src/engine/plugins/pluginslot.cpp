@@ -213,6 +213,17 @@ namespace gnubase::engine::plugins
 		return names != nullptr ? names->noteNames() : std::vector<plugin::NoteName>{};
 	}
 
+	std::vector<plugin::KeySwitch> PluginSlot::keySwitches() const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* switches = plugin::extension<plugin::KeySwitches>(*m_plugin);
+		return switches != nullptr ? switches->keySwitches() : std::vector<plugin::KeySwitch>{};
+	}
+
 	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
 	{
 		parameters.clear();

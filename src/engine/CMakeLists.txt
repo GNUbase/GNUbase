@@ -363,6 +363,7 @@ add_library(gnubase-engine STATIC
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
 	dsp/biquad.cpp dsp/biquad.h
+	dsp/chains.cpp dsp/chains.h
 	dsp/delay.cpp dsp/delay.h
 	dsp/dither.cpp dsp/dither.h
 	dsp/dsp.h
