@@ -592,6 +592,7 @@ TEST_CASE("the Ambisonics Rotator turns an Ambisonics group channel", "[integrat
 			.at("slot")
 			.at("id")
 			.get<ObjectId>();
+	gnubase::test::waitForPlugin(room.client, slot); // until then the slot passes the audio on unchanged
 	run(room.client, "parameter.set",
 		{{"channel", group.at("id")}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
 			{"value", 90.0}});
