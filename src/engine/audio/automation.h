@@ -247,8 +247,10 @@ namespace gnubase::engine
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
 		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
-		// are connected to. processors: those of play (ModulationPlayer::process).
-		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+		// are connected to. processors: those of play (ModulationPlayer::process). audio and sideChain: the node's
+		// audio and its side-chain input buses, for the modulators that take an audio input (#187, pp. 1051, 1062).
+		void modulate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
 			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
@@ -530,8 +532,9 @@ namespace gnubase::engine
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
-		// g_maxSlots.
-		std::array<SendGain, (g_maxSlots + 1) * g_maxSideChainSources> sideChainSends;
+		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
+		// channel's times g_maxSideChainSources plus the source's index.
+		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip

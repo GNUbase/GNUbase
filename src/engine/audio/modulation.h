@@ -37,6 +37,7 @@ namespace gnubase::engine
 		std::array<double, g_modulatorParameters> values{}; // by ModulatorParameter
 		std::vector<ModulatorNode> nodes;
 		std::vector<int64_t> triggers; // the note starts that retrigger it (RenderModulator::triggers)
+		int sideChainPort = -1; // its side-chain input's port on the channel's node, or -1 for the track's own audio
 	};
 
 	// A parameter of the channel that modulators move.
@@ -92,9 +93,12 @@ namespace gnubase::engine
 		// automation: what plays, with the plan; its revision tells a new one. slots and delays: as for
 		// AutomationPlayer::play; a target whose audio arrives late gets the signal of that many frames ago.
 		// processors: the source and the slots' plugins, in the order of slots, whose parameters get their moved values
-		// again when graph::Processor::settingsSerial says so. fresh: the channel's first block, in which nothing
-		// glides, as the fader has no value yet.
+		// again when graph::Processor::settingsSerial says so. audio, audioChannels, sideChain, sideChainCount: the
+		// channel's node's audio and side-chain input buses, which an Envelope Follower or a side-chained Sample & Hold
+		// takes its input from. fresh: the channel's first block, in which nothing glides, as the fader has no value
+		// yet.
 		void process(const ChannelAutomation& automation, bool fresh, const graph::TransportBlock& transport,
+			const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
 			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
 			const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
 			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
@@ -113,6 +117,7 @@ namespace gnubase::engine
 			double from = 0.5;              // Random's drift
 			double to = 0.5;
 			double output = 0.0; // 0 to 1
+			double envelope = 0.0; // an Envelope Follower's smoothed level
 			int64_t since = 0;   // the frame it started at (Step::begin), and its output there, which it has before
 			double first = 0.0;
 		};
@@ -143,9 +148,11 @@ namespace gnubase::engine
 			const ChannelAutomation& automation, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept;
 		static double play(const PlayedModulator& modulator, const std::array<double, g_modulatorParameters>& values,
 			State& state, const graph::TransportBlock& transport, uint32_t at, int64_t position, uint32_t frames,
-			double sampleRate) noexcept;
-		// Runs the modulators over the block, step by step.
-		void run(const ModulationPlan& plan, const graph::TransportBlock& transport, uint32_t frames,
+			double sampleRate, double input) noexcept;
+		// Runs the modulators over the block, step by step. audio, audioChannels, sideChain, sideChainCount: the
+		// channel's node's audio and side-chain buses, for the modulators that take an audio input.
+		void run(const ModulationPlan& plan, const graph::TransportBlock& transport, const float* const* audio,
+			int audioChannels, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames,
 			double sampleRate) noexcept;
 		// Follows a target's events over a block of frames frames, delay frames after the steps, and puts out the moved
 		// values.

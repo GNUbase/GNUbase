@@ -423,6 +423,10 @@ namespace gnubase::engine::graph
 				}
 				if (destination.instrumentSlot)
 					addSideChain(destination.instrumentSlot->sideChain, entry[d]);
+				// A modulator's side-chain sources (#187, pp. 1075-1076): sends into the channel's own first node, at
+				// the ports of the modulators' places, past the instrument's 0.
+				for (const RenderModulator& modulator : destination.modulators)
+					addSideChain(modulator.sideChain, entry[d]);
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (const RenderSlot& slot : destination.slots)

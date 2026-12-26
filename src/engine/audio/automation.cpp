@@ -614,14 +614,17 @@ namespace gnubase::engine
 		ModulationPlan modulationPlan(const RenderChannel& channel, const std::vector<PlayedLane>& lanes)
 		{
 			ModulationPlan plan;
-			for (const RenderModulator& render : channel.modulators)
+			for (size_t place = 0; place < channel.modulators.size(); ++place)
 			{
+				const RenderModulator& render = channel.modulators[place];
 				const Modulator& modulator = render.modulator;
 				PlayedModulator played;
 				played.id = modulator.id;
 				played.type = modulatorType(modulator.type).value_or(ModulatorType::Lfo);
 				played.nodes = modulator.nodes;
 				played.triggers = render.triggers;
+				// Its side-chain input's port on the channel's node, past the hosted instrument's 0.
+				played.sideChainPort = render.sideChain.empty() ? -1 : static_cast<int>(place) + 1;
 				// The types without a Sync Mode have a Note, but for Random, which has a speed.
 				played.values.at(ModulatorParameter::SyncMode) = played.type == ModulatorType::Random ? 0.0 : 1.0;
 				for (const processors::ParameterInfo& parameter :
@@ -1106,14 +1109,15 @@ namespace gnubase::engine
 		m_automation.publish(std::move(automation), blocks);
 	}
 
-	void AutomationPlayer::modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+	void AutomationPlayer::modulate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+		const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
 		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		if (automation.modulator)
-			automation.modulator->process(automation, m_fresh, transport, frames, sampleRate, slots, processors,
-				m_delays, source, fader, plugins);
+			automation.modulator->process(automation, m_fresh, transport, audio, audioChannels, sideChain,
+				sideChainCount, frames, sampleRate, slots, processors, m_delays, source, fader, plugins);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
@@ -1808,8 +1812,9 @@ namespace gnubase::engine
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
 			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
-		m_state->automation.modulate(context.transport, context.frames, m_sampleRate, m_slots, m_plugins,
-			m_sourceEvents, m_faderEvents, m_state->pluginEvents);
+		m_state->automation.modulate(context.transport, context.audio, context.channels, context.sideChain,
+			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_sourceEvents, m_faderEvents,
+			m_state->pluginEvents);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from

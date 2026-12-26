@@ -234,7 +234,7 @@ namespace gnubase::engine
 
 		auto fields(const PlayedModulator& m)
 		{
-			return std::tie(m.id, m.type, m.values, m.nodes, m.triggers);
+			return std::tie(m.id, m.type, m.values, m.nodes, m.triggers, m.sideChainPort);
 		}
 		// Not a reported value (ModulationPlan::sameButReported).
 		auto fields(const ModulationTarget& t)
@@ -350,9 +350,43 @@ namespace gnubase::engine
 			}
 	}
 
+	// The peak level of a bus over the frames of a step, as the audio input of an Envelope Follower or a
+	// side-chained Sample & Hold.
+	double peakLevel(const float* const* audio, int channels, uint32_t at, uint32_t frames) noexcept
+	{
+		double peak = 0.0;
+		for (int c = 0; c < channels; ++c)
+		{
+			const float* channel = audio[c];
+			for (uint32_t f = at; f < at + frames; ++f)
+			{
+				const double level = std::abs(static_cast<double>(channel[f]));
+				if (level > peak)
+					peak = level;
+			}
+		}
+		return peak;
+	}
+
+	// The audio input of a modulator for a step: its side-chain bus at its port, or the channel's own audio.
+	double inputLevel(const PlayedModulator& modulator, const float* const* audio, int audioChannels,
+		const graph::AudioBus* sideChain, int sideChainCount, uint32_t at, uint32_t frames) noexcept
+	{
+		if (modulator.sideChainPort >= 0)
+		{
+			if (modulator.sideChainPort < sideChainCount && sideChain != nullptr)
+			{
+				const graph::AudioBus& bus = sideChain[modulator.sideChainPort];
+				return peakLevel(bus.audio, bus.channels, at, frames);
+			}
+			return 0.0;
+		}
+		return peakLevel(audio, audioChannels, at, frames);
+	}
+
 	double ModulationPlayer::play(const PlayedModulator& modulator,
 		const std::array<double, g_modulatorParameters>& values, State& state, const graph::TransportBlock& transport,
-		uint32_t at, int64_t position, uint32_t frames, double sampleRate) noexcept
+		uint32_t at, int64_t position, uint32_t frames, double sampleRate, double input) noexcept
 	{
 		using P = ModulatorParameter;
 		const auto mode = static_cast<RetriggerMode>(std::lround(values[P::Retriggering]));
@@ -457,7 +491,23 @@ namespace gnubase::engine
 		case ModulatorType::Crossfader:
 			return lerp(values[P::CrossfaderInput2], values[P::CrossfaderInput1], values[P::CrossfaderFade]);
 		case ModulatorType::SampleHold:
-			return newCycle ? values[P::SampleHoldInput] : state.output;
+			// With a side-chain input, it takes the side-chain signal once per cycle; without one, its Input
+			// parameter (reference manual p. 1062).
+			return newCycle ? (modulator.sideChainPort >= 0 ? input : values[P::SampleHoldInput]) : state.output;
+		case ModulatorType::EnvelopeFollower:
+		{
+			// A control signal from the envelope of the audio input (reference manual pp. 1051-1052): only levels
+			// above the threshold are processed, the attack and release smooth the rest, and the gain scales it.
+			const double attack = std::max(values[P::EnvelopeAttack], 0.01) / 1000.0;    // s
+			const double release = std::max(values[P::EnvelopeRelease], 0.01) / 1000.0; // s
+			const double levelDb = 20.0 * std::log10(std::max(input, 1e-9));
+			const double target = levelDb >= values[P::EnvelopeThreshold] ? std::min(input, 1.0) : 0.0;
+			const double stepSeconds = static_cast<double>(frames) / sampleRate;
+			const double rising = 1.0 - std::exp(-stepSeconds / attack);
+			const double falling = 1.0 - std::exp(-stepSeconds / release);
+			state.envelope += (target - state.envelope) * (target > state.envelope ? rising : falling);
+			return state.envelope * values[P::EnvelopeGain];
+		}
 		}
 		return 0.0;
 	}
@@ -497,8 +547,9 @@ namespace gnubase::engine
 		return sum * (target.maximum - target.minimum);
 	}
 
-	void ModulationPlayer::run(
-		const ModulationPlan& plan, const graph::TransportBlock& transport, uint32_t frames, double sampleRate) noexcept
+	void ModulationPlayer::run(const ModulationPlan& plan, const graph::TransportBlock& transport,
+		const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
+		uint32_t frames, double sampleRate) noexcept
 	{
 		const size_t count = std::min(plan.modulators.size(), m_states.size());
 		for (uint32_t at = 0; at < frames; at += g_modulationInterval)
@@ -511,7 +562,8 @@ namespace gnubase::engine
 			step.frames = length;
 			for (size_t i = 0; i < count; ++i)
 			{
-				std::array<double, g_modulatorParameters> values = plan.modulators[i].values;
+				const PlayedModulator& played = plan.modulators[i];
+				std::array<double, g_modulatorParameters> values = played.values;
 				for (const ModulationLink& link : plan.links)
 					if (link.target < 0 && link.modulated == i) // a later modulator's output is the last step's
 					{
@@ -521,9 +573,15 @@ namespace gnubase::engine
 							value + (link.amount * signal(output, link.bipolar) * (link.maximum - link.minimum)),
 							link.minimum, link.maximum);
 					}
+				// The audio input of an Envelope Follower, or of a Sample & Hold with a side-chain source.
+				const double input =
+					played.type == ModulatorType::EnvelopeFollower ||
+							(played.type == ModulatorType::SampleHold && played.sideChainPort >= 0)
+						? inputLevel(played, audio, audioChannels, sideChain, sideChainCount, at, length)
+						: 0.0;
 				State& state = m_states.at(m_running.at(i));
 				state.output = std::clamp(
-					play(plan.modulators[i], values, state, transport, at, position, length, sampleRate), 0.0, 1.0);
+					play(played, values, state, transport, at, position, length, sampleRate, input), 0.0, 1.0);
 				if (step.begin == state.since)
 					state.first = state.output;
 				step.outputs.at(m_running.at(i)) = state.output;
@@ -638,9 +696,11 @@ namespace gnubase::engine
 	}
 
 	void ModulationPlayer::process(const ChannelAutomation& automation, bool fresh,
-		const graph::TransportBlock& transport, uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
-		const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
-		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
+		const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+		const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
+		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+		const AutomationDelays& delays, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
 	{
 		const ModulationPlan& plan = automation.modulation;
 		const Buffers buffers = {&fader, &source, &plugins};
@@ -653,7 +713,7 @@ namespace gnubase::engine
 		if (plan.modulators.empty())
 			return;
 		m_out.clear();
-		run(plan, transport, frames, sampleRate);
+		run(plan, transport, audio, audioChannels, sideChain, sideChainCount, frames, sampleRate);
 		std::array<int, g_maxModulatorConnections> keys{};
 		for (size_t t = 0; t < m_movedCount; ++t)
 		{

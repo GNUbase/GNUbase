@@ -810,6 +810,11 @@ namespace gnubase::engine
 				if (const ObjectId instrument = chained.instrumentOutput.channel; instrument != 0)
 					sideChained[instrument].push_back(id);
 			}
+			// A modulator's side-chain source feeds its channel (#187, pp. 1075-1076).
+			for (const Modulator& modulator : project.modulators)
+				if (!modulator.bypass)
+					for (const SideChainSource& source : modulator.sideChain)
+						sideChained[source.channel].push_back(project.trackById.at(modulator.track).channel);
 			// A layered instrument's source plays its parts into the layers (#1854).
 			for (const LayeredInstrument& layered : project.layered)
 				for (const InstrumentLayer& layer : layered.layers)
