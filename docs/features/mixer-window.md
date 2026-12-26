@@ -312,8 +312,8 @@ values.
   slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
   (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
   button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
-  source of its `channel.latency` — its name (marked `(*)` in its low-latency mode, `(**)` turned off by latency
-  constraining), its type (insert effect, channel strip module or panner), its latency in ms and in samples — and a
+  source of its `channel.latency` — its name, its type (insert effect, channel strip module or panner), its latency in
+  ms (an insert's marked `(*)` if its plugin has a low-latency mode, `(**)` if not) and in samples — and a
   Total Channel Latency row.
 
 ## Windows and the lower zone

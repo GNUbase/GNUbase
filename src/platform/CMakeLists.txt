@@ -30,6 +30,7 @@ add_library(gnubase-platform STATIC
 	rt/triplebuffer.h
 	rt/workerpool.h
 	sharedmemory.cpp sharedmemory.h
+	systeminfo.cpp systeminfo.h
 	text.h
 	thread.cpp thread.h)
 if(WIN32)

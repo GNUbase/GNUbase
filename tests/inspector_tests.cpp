@@ -2386,8 +2386,8 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	ui::Docking& docking = window.app.appUi().docking();
 	const std::vector<std::string> defaults = docking.sections("project", "toolbar");
 	CHECK(defaults ==
-		std::vector<std::string>{"tools", "automationMode", "autoScroll", "zoomPresets", "snap", "gridType", "quantize",
-			"color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
+		std::vector<std::string>{"constrainLatency", "tools", "automationMode", "autoScroll", "zoomPresets", "snap",
+			"gridType", "quantize", "color", "nudge", "trackVisibility", "states", "rootKey", "zones"});
 	const auto openPane = [&window]
 	{
 		if (!hasClass(window.app, "#toolbar-setup", "open"))
@@ -2471,7 +2471,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	openPane();
 	window.click("#toolbar-setup [setup-reset]");
 	REQUIRE(window.app.waitUntil([&] { return !snapHidden(); }));
-	docking.moveSection("project", "toolbar", "quantize", "tools");
+	docking.moveSection("project", "toolbar", "quantize", defaults.front());
 	const std::vector<std::string> quantizeFirst = docking.sections("project", "toolbar");
 	REQUIRE(quantizeFirst.front() == "quantize");
 	atEdges(quantizeFirst);
@@ -2784,14 +2784,15 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 				CHECK(shown.size() < defaults.size());
 
 			// Quantize first: its controls have no gap of their own before them.
-			docking.moveSection("project", "toolbar", "quantize", "tools");
+			docking.moveSection("project", "toolbar", "quantize", defaults.front());
 			checkToolbarRoom(window, docking.sections("project", "toolbar"), reference);
 
 			// The sections that go first in the default order, in places in the middle.
 			docking.moveSection("project", "toolbar", "rootKey", "tools");
 			docking.moveSection("project", "toolbar", "trackVisibility", "autoScroll");
 			const std::vector<std::string> inside = docking.sections("project", "toolbar");
-			REQUIRE(inside.at(1) == "rootKey");
+			// After Constrain Delay Compensation, hidden by default, and quantize.
+			REQUIRE(inside.at(2) == "rootKey");
 			checkToolbarRoom(window, inside, reference);
 		}
 	}

@@ -1538,6 +1538,27 @@ namespace gnubase::app
 			"edits the plug-in collections.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "plugin-manager.rml", m_pluginManager); }});
+		m_keys.add({"pluginManager.report",
+			"Saves the plug-in report, a text about the system and the known plugins, into a file that the user "
+			"chooses.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				exportFile(window, m_strings.text("pluginManager.report"), {"Text files", "txt"}, "Plug-in Report.txt",
+					"plugins.report", "notices.exportPluginReport");
+			}});
+		m_keys.add({"window.systemComponents",
+			"Opens the System Component Information, which lists the MIDI effects, audio codecs and project formats "
+			"that "
+			"GNUbase has, and activates MIDI effects.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{ openOnce(window, "system-components.rml", m_systemComponents); }});
+		m_keys.add({"systemComponents.export",
+			"Exports the system component information into an XML file that the user chooses.",
+			[this](ui::Window& window, Rml::Element* /*zone*/)
+			{
+				exportFile(window, m_strings.text("systemComponents.title"), {"XML files", "xml"},
+					"System Components.xml", "system.exportComponents", "notices.exportSystemComponents");
+			}});
 		m_keys.add({"window.midiDeviceManager",
 			"Opens the MIDI device manager, which installs and removes MIDI devices and shows their patch banks.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -5042,6 +5063,35 @@ namespace gnubase::app
 			{
 				if (result.ok() && !result.value.at("missingMedia").empty())
 					openMissingFiles(m_main);
+			});
+	}
+
+	void AppUi::exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
+		const std::string& name, const std::string& command, const std::string& notice)
+	{
+		ui::FileDialog dialog;
+		dialog.kind = ui::FileDialogKind::Save;
+		dialog.title = title;
+		dialog.filters = {filter};
+		dialog.location = name;
+		dialog.parent = window.id();
+		m_shell.showFileDialog(dialog,
+			[this, id = window.id(), extension = "." + filter.extensions, command, notice](
+				const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+					logging::warning("The file dialog failed: {}", result.error);
+				if (result.files.empty())
+					return;
+				std::filesystem::path file = result.files.front();
+				if (file.extension().empty())
+					file += extension;
+				m_binding.send(command, {{"path", file.u8string()}},
+					[this, id, notice](const engine::Result& written)
+					{
+						if (!written.ok())
+							m_files.showNotice(id, notice, written.error);
+					});
 			});
 	}
 

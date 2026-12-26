@@ -108,6 +108,10 @@
 	</menubar>
 	<!-- The toolbar's sections, which its setup pane #toolbar-setup shows, hides and orders (reference manual p. 1575). -->
 	<div id="toolbar" class="toolbar" strip="toolbar" sections="toolbar" fit="room" contextmenu="toolbar-setup">
+		<!-- Constrain Delay Compensation (reference manual pp. 57, 994, docs/features/latency-and-monitoring.md) -->
+		<div data-i18n-help="help.constrainLatency" help-link="latency-and-monitoring.md" class="toolbar-section" section="constrainLatency" data-i18n-label="toolbar.section.constrainLatency" default="hidden">
+			<button id="constrain-latency" type="toggle" class="icon-only" data-i18n-title="toolbar.section.constrainLatency"><svg class="icon" src="../icons/transport-constrain-latency.svg"/></button>
+		</div>
 		<div data-i18n-help="help.toolbarTools" class="toolbar-section" section="tools" data-i18n-label="toolbar.section.tools">
 			<button id="combine-selection-tools" command="tool.combineSelectionTools" type="toggle" class="icon-only" data-i18n-title="toolbar.combineTools"><svg class="icon" src="../icons/tool-combine-selection.svg"/></button>
 			<button tool="objectSelection" tool-menu="object-selection-menu" class="icon-only" data-i18n-title="toolbar.objectSelection"><svg class="icon" src="../icons/tool-pointer.svg"/></button>
@@ -901,6 +905,7 @@
 			<menu>
 				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
 				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.systemComponents" data-i18n="menu.studio.systemComponents">System Component Information</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem command="window.pluginManager" data-i18n="menu.studio.pluginManager">Plug-in Manager</menuitem>

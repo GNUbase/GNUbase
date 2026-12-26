@@ -273,6 +273,7 @@ add_executable(gnubase-tests
 	stylerules_tests.cpp
 	svg_tests.cpp
 	syncinput_tests.cpp
+	systemcomponents_tests.cpp
 	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp

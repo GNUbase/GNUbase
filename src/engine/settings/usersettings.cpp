@@ -1527,6 +1527,11 @@ namespace gnubase::engine::settings
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.inactiveMidiEffects",
+					"The built-in MIDI effects that the System Component Information window deactivated (reference "
+					"manual pp. 573-574), by id: the selectors of the MIDI inserts and sends leave them out "
+					"(system.setComponentActive).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				// The hub's settings (docs/features/project-files.md, reference manual pp. 122-125).
 				{"hub.useDefaultLocation",
 					"Use Default Location: the projects that the start screen creates go into hub.projectFolderName "

@@ -35,6 +35,12 @@ using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using gnubase::test::waitForPlugin;
 
+// CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file
+// on its own.
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
 namespace
 {
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
@@ -212,6 +218,55 @@ TEST_CASE("channel.latency reports the slots' plugins' latency, the strip's limi
 	// An unknown channel is refused.
 	CHECK_THAT(client.call("channel.latency", {{"channels", {999999}}}).error, ContainsSubstring("no channel"));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("channel.latency shows what the latency test plugin reports from its host process", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60)); // on a loaded machine
+	Client client(engine);
+	const ObjectId channel = audioTrack(client);
+	// Loaded once, so that the engine knows the plugin.
+	REQUIRE(engine.pluginHosts().load({"test:latency", "", "GNUbase"}).get() != nullptr);
+	const ObjectId slot = insert(client, channel, "test:latency");
+	waitForPlugin(client, slot, "active");
+
+	// The plugin's default, 64 samples.
+	Json latency = latencyOf(client, channel);
+	CHECK(sourceOf(latency, "insert").at("name") == "GNUbase Test Latency");
+	CHECK(sourceOf(latency, "insert").at("latency") == 64);
+	CHECK(latency.at("total") == 64);
+	CHECK_THAT(latency.at("totalMs").get<double>(), WithinAbs(64.0 / 48.0, 0.001));
+
+	// Set to 480 samples, it asks for a restart and reports them after it.
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", 480.0}});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (latencyOf(client, channel).at("total") != 480 && std::chrono::steady_clock::now() < deadline)
+	{
+		run(client, "audio.render", {{"frames", 128}}); // the plugin takes the value with a block
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	CHECK(latencyOf(client, channel).at("total") == 480);
+
+	// The test format gives every plugin a low-latency mode, which constraining switches on a live path. The channel
+	// that goes live, and the switch, start the plugin again.
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	waitForPlugin(client, slot, "active");
+	CHECK(sourceOf(latencyOf(client, channel), "insert").at("hasLowLatency") == true);
+	for (const bool constrained : {true, false})
+	{
+		CAPTURE(constrained);
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", constrained}});
+		waitForPlugin(client, slot, "active");
+		latency = latencyOf(client, channel);
+		CHECK(sourceOf(latency, "insert").at("lowLatency") == constrained);
+		CHECK(sourceOf(latency, "insert").at("off") == false);
+		CHECK(latency.at("total") == 480); // the mode changes nothing in this plugin
+	}
+}
+#endif
 
 TEST_CASE(
 	"latency constraining turns the slots of live-path channels above the threshold off and back on", "[integration]")

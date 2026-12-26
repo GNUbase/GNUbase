@@ -1228,6 +1228,8 @@ namespace gnubase::testformat
 				descriptor.features = {"analyzer"};
 			else
 				descriptor.features = {"audio-effect"};
+			// The gain says that it supports 64-bit float processing, which hosts ask of an instance (#117).
+			descriptor.doublePrecision = std::string_view(entry.name) == "gain";
 			return descriptor;
 		}
 
@@ -1899,7 +1901,8 @@ namespace gnubase::testformat
 					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
 			}
 
-			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter for tests.
+			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter and so in its state, for
+			// tests.
 			bool setLowLatency(bool enabled) override
 			{
 				m_core->setLowLatency(enabled);

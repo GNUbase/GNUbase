@@ -314,6 +314,39 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	REQUIRE(findFile(again, path).at("cached") == true);
 }
 
+TEST_CASE(
+	"a scan asks whether plugins support 64-bit float processing, also of files cached before it did", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "gain");
+	const std::string path = file.string();
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const auto cachedPrecision = [&client]
+	{
+		return run(client, "settings.get", {{"key", "plugins.scanCache"}})
+			.at("value")
+			.at(0)
+			.at("plugins")
+			.at(0)
+			.at("doublePrecision");
+	};
+
+	scanAndWait(client, {path}, 30000);
+	CHECK(findPlugin(run(client, "plugins.get"), "test:gain").at("doublePrecision") == true);
+	CHECK(cachedPrecision() == true);
+
+	// An entry that doesn't say it, as an older GNUbase wrote them, doesn't answer: the file is scanned once more.
+	Json cache = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	cache.at(0).at("plugins").at(0).erase("doublePrecision");
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", cache}});
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == false);
+	CHECK(cachedPrecision() == true);
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == true);
+}
+
 TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "[integration]")
 {
 	const test::TempDir dir;
@@ -379,6 +412,47 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	const Json blocked = findBlocked(run(client, "plugins.get"), hang);
 	REQUIRE(!blocked.is_null());
 	CHECK(blocked.at("reason") == "hung");
+}
+
+TEST_CASE("Remove Unavailable Plug-ins is refused while a scan runs", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = scanPath(dir.path(), "gain.test");
+	test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
+	Engine engine;
+	const test::ReleaseHolds releaseHolds{holds};
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	Client client(engine);
+	run(client, "plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	run(client, "plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Mine"}, {"entries", Json::array({{{"type", "plugin"}, {"id", "test:gone"}}})}});
+
+	// The command comes right after the scan started: what the scan finds is applied by a later command.
+	client.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	client.send("plugins.scan", {{"paths", {gain}}});
+	const RequestId removal = client.send("plugins.removeUnavailable");
+	holds.release(1);
+	std::string refused;
+	bool scanned = false;
+	while (refused.empty() || !scanned)
+	{
+		const std::optional<Message> message = client.wait(test::g_waitTimeout);
+		REQUIRE(message.has_value());
+		if (const auto* result = message ? std::get_if<Result>(&*message) : nullptr;
+			result != nullptr && result->request == removal)
+			refused = result->error;
+		if (const auto* event = message ? std::get_if<Event>(&*message) : nullptr;
+			event != nullptr && event->name == "plugins.scanned")
+			scanned = true;
+	}
+	CHECK(refused == "a plugin scan runs, which may still find plugins");
+
+	// Once it is done, the plugin that it didn't find goes.
+	CHECK(run(client, "plugins.removeUnavailable").at("removed") == Json::array({"test:gone"}));
 }
 
 TEST_CASE("a scan's timeout is for its plugin and not for starting its host", "[integration]")

@@ -27,12 +27,30 @@ namespace gnubase::pluginhost::vst3
 			out.insert(out.end(), id, id + 4);
 		}
 
+		void putDouble(std::vector<uint8_t>& out, double value)
+		{
+			uint64_t bits = 0;
+			std::memcpy(&bits, &value, sizeof(bits));
+			put(out, bits, 8);
+		}
+
 		uint64_t get(const uint8_t* data, size_t bytes)
 		{
 			uint64_t value = 0;
 			for (size_t i = 0; i < bytes; ++i)
 				value |= uint64_t{data[i]} << (8 * i);
 			return value;
+		}
+
+		// A normalized value, or nothing if it is damaged.
+		std::optional<double> getNormalized(const uint8_t* data)
+		{
+			const uint64_t bits = get(data, 8);
+			double value = 0.0;
+			std::memcpy(&value, &bits, sizeof(value));
+			if (value >= 0.0 && value <= 1.0)
+				return value;
+			return std::nullopt;
 		}
 	}
 
@@ -60,6 +78,11 @@ namespace gnubase::pluginhost::vst3
 		{
 			entries.push_back({"Cont", out.size(), preset.controller.size()});
 			out.insert(out.end(), preset.controller.begin(), preset.controller.end());
+		}
+		if (preset.lowLatency)
+		{
+			entries.push_back({"GNUl", out.size(), 8});
+			putDouble(out, *preset.lowLatency);
 		}
 
 		const uint64_t listOffset = out.size(); // not size_t, which a 32-bit host can't shift that far
@@ -107,6 +130,10 @@ namespace gnubase::pluginhost::vst3
 				preset.controller.assign(begin, begin + length);
 				preset.hasController = true;
 			}
+			else if (std::memcmp(entry, "GNUl", 4) == 0 && length == 8)
+			{
+				preset.lowLatency = getNormalized(begin);
+			}
 		}
 		return hasComponent;
 	}
@@ -117,10 +144,8 @@ namespace gnubase::pluginhost::vst3
 		out.reserve(out.size() + (values.size() * g_valueSize));
 		for (const auto& [id, value] : values)
 		{
-			uint64_t bits = 0;
-			std::memcpy(&bits, &value, sizeof(bits));
 			put(out, id, 4);
-			put(out, bits, 8);
+			putDouble(out, value);
 		}
 		return out;
 	}
@@ -133,13 +158,8 @@ namespace gnubase::pluginhost::vst3
 			return std::nullopt;
 		ParameterValues values;
 		for (size_t at = magic; at < component.size(); at += g_valueSize)
-		{
-			const uint64_t bits = get(component.data() + at + 4, 8);
-			double value = 0.0;
-			std::memcpy(&value, &bits, sizeof(value));
-			if (value >= 0.0 && value <= 1.0) // damaged otherwise
-				values.emplace_back(static_cast<uint32_t>(get(component.data() + at, 4)), value);
-		}
+			if (const std::optional<double> value = getNormalized(component.data() + at + 4))
+				values.emplace_back(static_cast<uint32_t>(get(component.data() + at, 4)), *value);
 		return values;
 	}
 }

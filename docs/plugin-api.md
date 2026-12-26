@@ -45,7 +45,7 @@ The API is the header-only module `src/plugin` (CMake target `gnubase-plugin`), 
 
 | Type | Role |
 |---|---|
-| `Descriptor` | id (`<format>:<format id>`), format, the format's own id, name, vendor, version, CLAP's feature names (`instrument`, `audio-effect`, `note-effect`, `analyzer`, ...). DAWproject's plugin elements need the format and its id separately. |
+| `Descriptor` | id (`<format>:<format id>`), format, the format's own id, name, vendor, version, CLAP's feature names (`instrument`, `audio-effect`, `note-effect`, `analyzer`, ...). DAWproject's plugin elements need the format and its id separately. After `init`, an instance's descriptor also says whether the plugin supports 64-bit float processing (`doublePrecision`: `canProcessSampleSize(kSample64)`, or CLAP's `CLAP_AUDIO_PORT_SUPPORTS_64BITS` on every audio port), for information. |
 | `Factory` | lists the descriptors of one plugin file (or of the built-ins) and creates instances. The scanner (#66) uses it. |
 | `Plugin` | an instance: `init`, `setProcessMode`, `activate(sampleRate, minFrames, maxFrames)`, `deactivate`, `startProcessing`, `stopProcessing`, `reset`, `process`, `extension(id)`, `onMainThread`. |
 | `Host` | what the plugin may ask: `requestRestart`, `requestProcess`, `requestCallback`, `extension(id)`. |
@@ -432,6 +432,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | none | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 | `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
+| `LowLatency` | none | the parameter that `IParameterFunctionName` names for `kLowLatencyMode` | none | none | none |
 
 ### Parameters
 
@@ -487,6 +488,9 @@ Features beyond any single format go into extensions under the same mechanism. B
   their latency again; plugins without it, or that refuse it, are bypassed on those paths, as in the reference. Effects
   on send channels are left alone. The proxy and stub carry it to plugins in host processes, including across moves and
   reloads. CLAP plugins opt in with `org.gnubase.low-latency/1` ([plugin-extensions.md](plugin-extensions.md)).
+  It is the host's switch on top of the plugin's own setting: turned off, the plugin is as the user had it, and so is an
+  instance that loads a state saved while it was on. The VST3 adapter keeps the parameter's own value for that, in the
+  `.vstpreset` in a chunk of its own (`GNUl`).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches asks the running instance of the track's plugin instrument.
 - **Inline display** (proposed): a small display that the mixer draws in the plugin's slot, such as a compressor's curve. The plugin hands over the curves' points, as in CLAP's draft `mini-curve-display`, which maps to it, and the UI draws them in the theme's colors; the LV2 inline-display extension maps to it with a bitmap.
 - **Controller hints** (proposed): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.

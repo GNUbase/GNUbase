@@ -18,6 +18,7 @@
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/plugins/systemcomponents.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/profiles.h"
 #include "engine/settings/usersettings.h"
@@ -32,6 +33,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace gnubase::engine
@@ -124,6 +127,23 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The ids of the plugins that the project has in slots and as instruments.
+		std::set<std::string> pluginsIn(const Project& project)
+		{
+			std::set<std::string> plugins;
+			for (const auto& [id, slot] : project.slots)
+				plugins.insert(slot.plugin);
+			// A built-in instrument goes by its bare id there.
+			for (const auto& [id, channel] : project.channels)
+				if (!channel.instrument.empty())
+					plugins.insert(channel.instrument.find(':') == std::string::npos ? "builtin:" + channel.instrument
+																					 : channel.instrument);
+			return plugins;
+		}
+	}
+
 	const char* version()
 	{
 		return GNUBASE_VERSION;
@@ -191,6 +211,8 @@ namespace gnubase::engine
 		// The first project gets the last used bus configuration, as project.new gives it (#2218).
 		m_project = std::make_unique<ProjectModel>(m_settings->value("audio.lastBusConfiguration"));
 		m_project->registerCommands(*this, *m_jobs);
+		registerSystemComponentCommands(*this, *m_project);
+		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
 		settings::registerCommands(*this, *m_settings,

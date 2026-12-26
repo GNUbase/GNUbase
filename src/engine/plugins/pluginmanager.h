@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -84,6 +85,8 @@ namespace gnubase::engine::plugins
 		// Called on the command thread when a scan found plugins that were not known, and when a scan starts or is done
 		// (scanning). Set it before the first scan.
 		void onFound(std::function<void()> handler) { m_onFound = std::move(handler); }
+		// What tells the ids of the plugins that the project uses, asked on the command thread.
+		void onInProject(std::function<std::set<std::string>()> handler) { m_inProject = std::move(handler); }
 		// [command thread] Whether a scan runs or waits, which may still find a plugin.
 		bool scanning() const { return m_unfinishedScans != 0; }
 
@@ -162,7 +165,16 @@ namespace gnubase::engine::plugins
 		std::vector<std::pair<std::string, Json>> collectionList(
 			const Json& kindSetting, const std::string& kind) const;
 		Json defaultEntries(const std::string& kind, const Json& stored) const;
+		// What entryJson needs besides the plugin: the hidden plugins, the blocklist, the collections and the plugins
+		// that the project uses.
+		Json entryState() const;
 		Json entryJson(const std::string& id, const Known& known, const Json& settingsValue) const;
+		// The Default collection's entries for Sort By Category or By Vendor: a folder for each, sorted by name.
+		Json sortedEntries(const std::string& kind, bool byVendor) const;
+		Json removeUnavailable(CommandContext& context);
+		std::string report() const; // the plug-in report's text
+		void registerListCommands(Engine& engine);
+		void registerCollectionCommands(Engine& engine);
 		Json setCollections(CommandContext& context, const std::string& kind, const std::function<Json(Json&)>& change);
 		static void checkEntry(const Json& entry);
 		static std::string kindOf(const plugin::Descriptor& descriptor);
@@ -174,6 +186,7 @@ namespace gnubase::engine::plugins
 		std::map<std::string, Known> m_known; // by plugin id
 		std::shared_ptr<PendingScans> m_pendingScans;
 		std::function<void()> m_onFound;
+		std::function<std::set<std::string>()> m_inProject;
 		uint64_t m_scans = 0;                   // started so far: command thread
 		uint64_t m_unfinishedScans = 0;         // of these: command thread
 		std::map<uint64_t, Json> m_scanReports; // plugins.scanned's data of the scans that still run: command thread

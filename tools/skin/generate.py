@@ -738,6 +738,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-item:hover, listitem:hover, listview tbody tr:hover", {"decorator": skin("list-item-hover")}),
         (".list-item.selected, listitem.selected, listview tr.selected, select selectbox option:checked",
          {"decorator": skin("list-item-selected")}),
+        # Where a drop goes in a list: before or after a row, or into a folder's (docs/features/plugin-manager.md)
+        ("listitem.drop-before", {"border-top-color": c["accent"]}),
+        ("listitem.drop-after", {"border-bottom-color": c["accent"]}),
+        ("listitem.drop-into", {"background-color": mix(c["surface"], c["accent"], .4)}),
         # What the settings window's search found (docs/features/settings-window.md), and where, in its results
         (".search-match", {"background-color": mix(c["surface"], c["accent"], .35)}),
         ("#settings-results .result-place", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),

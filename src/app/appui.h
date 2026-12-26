@@ -713,10 +713,15 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
 
-		Rml::ObserverPtr<Rml::Element> m_studioSetup;         // the open studio setup dialog's document
-		uint64_t m_quickControlRemoteFocus = 0;               // the track last sent to quickControl.remoteFocus
-		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
-		Rml::ObserverPtr<Rml::Element> m_pluginManager;       // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_studioSetup;      // the open studio setup dialog's document
+		uint64_t m_quickControlRemoteFocus = 0;            // the track last sent to quickControl.remoteFocus
+		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_pluginManager;    // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_systemComponents; // the open System Component Information's
+		// Asks for the file to save under title, suggesting name (with its extension), and has the engine's command
+		// write it (path). A failure shows as the notice.
+		void exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
+			const std::string& name, const std::string& command, const std::string& notice);
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document

@@ -301,7 +301,7 @@ no editor is displayed in the lower zone.
   slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
   or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
   also one without a channel), switched-off slots dimmed, and the sends' Pre/Post MIDI Modifiers and Inserts, and per
-  slot Activate, Select Effect Type (No Effect and the effects `midiEffect.list` lists), the sends' output (Track Output
+  slot Activate, Select Effect Type (No Effect and the active effects of `midiEffect.list`), the sends' output (Track Output
   or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
   control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
   with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
