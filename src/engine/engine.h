@@ -405,6 +405,7 @@ namespace gnubase::engine
 
 		void run();
 		void execute(Request& request);
+		void sendRemoteFeedback(CommandContext& context); // ProjectModel::sendRemoteFeedback, logging a failure
 		std::shared_ptr<const Command> find(const std::string& name) const; // throws CommandError if unknown
 		Json runInside(const std::string& command, const Json& parameters, CommandContext& outer);
 		// Hands the user settings to the parts of the engine that use them; with context, announces the events they

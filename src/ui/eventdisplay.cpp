@@ -631,9 +631,9 @@ namespace gnubase::ui
 	}
 
 	// Reads the whole project after every change but the channels' (#1881), through the shared reads, so that the
-	// views that read it too (the marker lines, the markers window, the MIDI editors) share one project.get per
-	// change (#378); while one read is out, a newer change only marks a re-read, so each answer loads the project
-	// once. Read only what the events name if large projects lag.
+	// views that read it too share one project.get per change (#378, #1880); while one read is out, a newer change
+	// only marks a re-read, so each answer loads the project once. Read only what the events name if large projects
+	// lag.
 	void EventDisplay::requestProject()
 	{
 		if (m_loading)

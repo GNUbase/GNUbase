@@ -8,11 +8,20 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
+#include <pugixml.hpp>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -50,6 +59,15 @@ namespace gnubase::engine::midi
 			return g_statusNames.at(static_cast<size_t>(status));
 		}
 
+		// The status of a control, whose name the schema has checked.
+		Status statusOf(const std::string& name)
+		{
+			size_t index = 0;
+			while (index + 1 < g_statusNames.size() && name != g_statusNames.at(index))
+				++index;
+			return static_cast<Status>(index);
+		}
+
 		// Whether the control's Address says which controller, note, program or parameter it is.
 		bool usesAddress(Status status)
 		{
@@ -80,26 +98,32 @@ namespace gnubase::engine::midi
 								 {"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
 								 {"address", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxData14}}},
 								 {"maxValue", {{"type", "integer"}, {"minimum", 1}, {"maximum", g_maxData14}}},
-								 {"receive", {{"type", "boolean"}}}, {"relative", {{"type", "boolean"}}},
-								 {"pickup", {{"type", "boolean"}}}},
+								 {"receive", {{"type", "boolean"}}}, {"transmit", {{"type", "boolean"}}},
+								 {"relative", {{"type", "boolean"}}}, {"pickup", {{"type", "boolean"}}}},
 					{"name", "status", "channel", "address", "maxValue", "receive", "relative", "pickup"});
 			return schema;
 		}
 
 		// What a control does: change a channel's parameter (parameter.list names the target; channel is the
 		// channel's position among the mixer's channels, resolved when a message comes in because the setup is
-		// global and track ids are not; null is the focused track) or run an engine command.
+		// global and track ids are not; null is the focused track), change a global quick control's parameter, or run
+		// an engine command or a UI command.
 		const Json& assignmentSchema()
 		{
 			static const Json schema = {{"type", {"object", "null"}},
 				{"properties",
 					{{"target",
-						 objectSchema({{"type", {{"type", "string"}, {"enum", {"parameter", "command"}}}},
-										  {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
-										  {"target", {{"type", "object"}}}, {"command", {{"type", "string"}}},
-										  {"parameters", {{"type", "object"}}}},
+						 objectSchema(
+							 {{"type",
+								  {{"type", "string"},
+									  {"enum", {"parameter", "quickControl", "command", "uiCommand"}}}},
+								 {"slot", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}},
+								 {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+								 {"target", {{"type", "object"}}}, {"command", {{"type", "string"}}},
+								 {"parameters", {{"type", "object"}}}},
 							 {"type"})},
-						{"pushButton", {{"type", "boolean"}}}, {"toggle", {{"type", "boolean"}}}}},
+						{"pushButton", {{"type", "boolean"}}}, {"toggle", {{"type", "boolean"}}},
+						{"notAutomated", {{"type", "boolean"}}}}},
 				{"required", {"target", "pushButton", "toggle"}}, {"additionalProperties", false}};
 			return schema;
 		}
@@ -120,11 +144,18 @@ namespace gnubase::engine::midi
 			return schema;
 		}
 
+		Json setupProperties()
+		{
+			return {{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}},
+				{"smartSwitchDelay", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
+				{"autoSelect", {{"type", "boolean"}}}, {"controls", controlsSchema()}, {"banks", banksSchema()},
+				{"bank", {{"type", "integer"}, {"minimum", 0}}}};
+		}
+
+		// Of a saved setup; those from before the output and its flags lack them (complete adds them).
 		Json setupSchema()
 		{
-			return objectSchema({{"input", {{"type", "string"}}}, {"controls", controlsSchema()},
-									{"banks", banksSchema()}, {"bank", {{"type", "integer"}, {"minimum", 0}}}},
-				{"input", "controls", "banks", "bank"});
+			return objectSchema(setupProperties(), {"input", "controls", "banks", "bank"});
 		}
 
 		// What the commands return: the setup, with the session state learn and track.
@@ -133,15 +164,33 @@ namespace gnubase::engine::midi
 			Json schema = setupSchema();
 			schema.at("properties")["learn"] = {{"type", {"integer", "null"}}};
 			schema.at("properties")["track"] = {{"type", {"integer", "null"}}};
-			schema.at("required").push_back("learn");
-			schema.at("required").push_back("track");
+			for (const char* key : {"output", "smartSwitchDelay", "autoSelect", "learn", "track"})
+				schema.at("required").push_back(key);
 			return schema;
 		}
 
 		Json defaultSetup()
 		{
-			return {{"input", ""}, {"controls", Json::array()},
-				{"banks", {{{"name", "Bank 1"}, {"assignments", Json::array()}}}}, {"bank", 0}};
+			return {{"input", ""}, {"output", ""}, {"smartSwitchDelay", 0}, {"autoSelect", false},
+				{"controls", Json::array()}, {"banks", {{{"name", "Bank 1"}, {"assignments", Json::array()}}}},
+				{"bank", 0}};
+		}
+
+		// Gives a setup the members and flags that a client or an older file left out.
+		Json complete(Json setup)
+		{
+			const Json defaults = defaultSetup();
+			for (const auto& [key, value] : defaults.items())
+				if (!setup.contains(key))
+					setup[key] = value;
+			for (Json& control : setup.at("controls"))
+				if (!control.contains("transmit"))
+					control["transmit"] = false;
+			for (Json& bank : setup.at("banks"))
+				for (Json& assignment : bank.at("assignments"))
+					if (assignment.is_object() && !assignment.contains("notAutomated"))
+						assignment["notAutomated"] = false;
+			return setup;
 		}
 
 		const settings::Format& genericRemoteFormat()
@@ -149,7 +198,7 @@ namespace gnubase::engine::midi
 			static const settings::Format format{"generic-remote", 1,
 				{{"genericRemote.setup",
 					"The generic remote's setup (genericRemote.set, reference manual pp. 1091-1095): the MIDI input "
-					"port, the table of controls and the banks of assignments.",
+					"and output ports, the table of controls, the banks of assignments and the options.",
 					setupSchema(), defaultSetup()}},
 				{}};
 			return format;
@@ -185,7 +234,7 @@ namespace gnubase::engine::midi
 		{
 			explicit GenericRemote(const std::filesystem::path& directory) : store(genericRemoteFormat(), directory)
 			{
-				setup = store.value("genericRemote.setup");
+				setup = complete(store.value("genericRemote.setup"));
 			}
 
 			settings::Store store;
@@ -194,7 +243,15 @@ namespace gnubase::engine::midi
 			ObjectId track = 0; // the focused track, 0 for none
 			std::array<ParameterNumber, 16> numbers{};
 			std::map<size_t, PickupState> pickups;
+			std::map<size_t, int> sent;       // the value each control of the device shows, as far as known
+			std::map<size_t, double> pressed; // when a button that toggles a parameter went down, in ms
 		};
+
+		// The assignment of a control in the bank in use, or null.
+		const Json& assignmentOf(const GenericRemote& remote, size_t control)
+		{
+			return remote.setup.at("banks").at(remote.setup.at("bank").get<size_t>()).at("assignments").at(control);
+		}
 
 		Json stateOf(const GenericRemote& remote)
 		{
@@ -220,6 +277,8 @@ namespace gnubase::engine::midi
 						const Json& target = assignment.at("target");
 						if (target.at("type") == "parameter")
 							require(target.contains("target"), "a parameter assignment names its target");
+						else if (target.at("type") == "quickControl")
+							require(target.contains("slot"), "a quick control assignment names its slot");
 						else
 							require(target.contains("command"), "a command assignment names its command");
 					}
@@ -326,32 +385,240 @@ namespace gnubase::engine::midi
 			context.emit("genericRemote.changed", stateOf(remote));
 		}
 
+		// The channel that an assignment or a change names by its position among the mixer's channels: the tracks with
+		// a channel, in the track list's order. Null is the focused track's; 0 for none.
+		ObjectId channelAt(const GenericRemote& remote, const Project& project, const Json& position)
+		{
+			if (position.is_null())
+			{
+				const auto track = project.trackById.find(remote.track);
+				return track == project.trackById.end() ? 0 : track->second.channel;
+			}
+			auto left = position.get<size_t>();
+			for (const ObjectId id : project.trackOrder())
+				if (const ObjectId channel = project.trackById.at(id).channel; channel != 0 && left-- == 0)
+					return channel;
+			return 0;
+		}
+
+		// The parameter that an assignment's target, or a change, names now.
+		struct Parameter
+		{
+			ObjectId channel = 0; // 0 for none
+			Json target;
+		};
+		Parameter parameterOf(
+			const GenericRemote& remote, const Project& project, CommandContext& context, const Json& named)
+		{
+			if (!named.contains("slot"))
+				return {channelAt(remote, project, named.contains("channel") ? named.at("channel") : Json(nullptr)),
+					named.at("target")};
+			// A global quick control of the instrument that has the remote-control focus.
+			const Json track = context.call("quickControl.globalRemote").at("track");
+			if (track.is_null() || project.trackById.count(track.get<ObjectId>()) == 0)
+				return {};
+			try
+			{
+				const Json slot = context.call("quickControl.globalList", {{"track", track}})
+									  .at("quickControls")
+									  .at(named.at("slot").get<size_t>());
+				if (slot.contains("channel"))
+					return {slot.at("channel").get<ObjectId>(), slot.at("target")};
+			}
+			catch (const CommandError&)
+			{
+				return {}; // the track plays no instrument any more
+			}
+			return {};
+		}
+
+		// Another track has the focus: what follows the focused track picks up its parameters anew.
+		void focusTrack(GenericRemote& remote, ObjectId track)
+		{
+			if (remote.track == track)
+				return;
+			remote.track = track;
+			for (auto state = remote.pickups.begin(); state != remote.pickups.end();)
+			{
+				const Json& assignment = assignmentOf(remote, state->first);
+				const bool fixed = assignment.is_object() && assignment.at("target").contains("channel") &&
+					!assignment.at("target").at("channel").is_null();
+				state = fixed ? std::next(state) : remote.pickups.erase(state);
+			}
+		}
+
+		// Sends a control of the device the message it would send at this value itself. False if the output isn't
+		// there.
+		bool transmit(const ProjectModel& model, const std::string& output, const Json& control, int value)
+		{
+			const auto send = [&](int status, int data1, int data2, uint8_t size = 3)
+			{
+				audio::MidiMessage message;
+				message.size = size;
+				message.bytes = {static_cast<uint8_t>(status | control.at("channel").get<int>()),
+					static_cast<uint8_t>(data1 & 0x7F), static_cast<uint8_t>(size == 3 ? data2 & 0x7F : 0)};
+				return model.playMidiOutput(output, message);
+			};
+			const int address = control.at("address").get<int>();
+			const Status status = statusOf(control.at("status").get<std::string>());
+			const int data = std::min(value, 127);
+			switch (status)
+			{
+			case Status::Cc:
+				return send(0xB0, address, data);
+			case Status::NoteOn:
+				return send(0x90, address, data);
+			case Status::NoteOff:
+				return send(0x80, address, data);
+			case Status::PolyPressure:
+				return send(0xA0, address, data);
+			case Status::ProgramChange:
+				return send(0xC0, data, 0, 2);
+			case Status::ProgramChangeTrigger:
+				return true; // stands for one program, not for a value to show
+			case Status::ChannelPressure:
+				return send(0xD0, data, 0, 2);
+			case Status::PitchBend:
+				return send(0xE0, value, value >> 7);
+			case Status::Nrpn:
+			case Status::Rpn:
+			{
+				const int select = status == Status::Nrpn ? 99 : 101;
+				return send(0xB0, select, address >> 7) && send(0xB0, select - 1, address) &&
+					send(0xB0, 6, value >> 7) && send(0xB0, 38, value);
+			}
+			}
+			return true;
+		}
+
+		// Feedback (the Transmit flag, p. 1092): each control with transmit gets the value its parameter shows when it
+		// changed since the device last got it or sent it, 0 for a channel or a quick control that isn't there.
+		// ponytail: looks every transmitting control's parameter up after each command with an event; index them by
+		// channel if setups of hundreds of controls make automation playback busy.
+		void sendFeedback(const ProjectModel& model, GenericRemote& remote, CommandContext& context)
+		{
+			const auto output = remote.setup.at("output").get<std::string>();
+			if (output.empty())
+				return;
+			for (const std::string& event : context.eventNames())
+				if (event == "midi.changed")
+					remote.sent.clear(); // the device may be back, without what it was sent before
+			const Project& project = model.project();
+			const Json& controls = remote.setup.at("controls");
+			for (size_t index = 0; index < controls.size(); ++index)
+			{
+				const Json& control = controls.at(index);
+				const Json& assignment = assignmentOf(remote, index);
+				if (!control.at("transmit").get<bool>() || assignment.is_null())
+					continue;
+				const auto type = assignment.at("target").at("type").get<std::string>();
+				if (type != "parameter" && type != "quickControl")
+					continue; // a command has no value
+				const Parameter parameter = parameterOf(remote, project, context, assignment.at("target"));
+				const auto channel = project.channels.find(parameter.channel);
+				const double position = channel == project.channels.end()
+					? 0.0
+					: model.controlPosition(channel->second, parameter.target).value_or(0.0);
+				const int value = static_cast<int>(std::lround(position * control.at("maxValue").get<int>()));
+				const auto sent = remote.sent.find(index);
+				if (sent != remote.sent.end() && sent->second == value)
+					continue;
+				if (transmit(model, output, control, value))
+					remote.sent[index] = value;
+				else
+					remote.sent.erase(index);
+			}
+		}
+
+		// The setup files of Import and Export (p. 1092): the controls and banks, without the ports, which are this
+		// machine's, as XML of GNUbase's own. What an assignment acts on is the JSON of its target.
+		constexpr std::array<const char*, 4> g_controlFlags = {"receive", "transmit", "relative", "pickup"};
+		constexpr std::array<const char*, 3> g_assignmentFlags = {"pushButton", "toggle", "notAutomated"};
+
+		std::string writeSetup(const Json& setup)
+		{
+			pugi::xml_document document;
+			pugi::xml_node root = document.append_child("GenericRemote");
+			for (const Json& control : setup.at("controls"))
+			{
+				pugi::xml_node node = root.append_child("Control");
+				for (const char* key : {"name", "status"})
+					node.append_attribute(key) = control.at(key).get<std::string>().c_str();
+				for (const char* key : {"channel", "address", "maxValue"})
+					node.append_attribute(key) = control.at(key).get<int>();
+				for (const char* key : g_controlFlags)
+					node.append_attribute(key) = control.at(key).get<bool>();
+			}
+			for (const Json& bank : setup.at("banks"))
+			{
+				pugi::xml_node node = root.append_child("Bank");
+				node.append_attribute("name") = bank.at("name").get<std::string>().c_str();
+				for (const Json& assignment : bank.at("assignments"))
+				{
+					pugi::xml_node assigned = node.append_child("Assignment");
+					if (assignment.is_null())
+						continue;
+					assigned.append_attribute("target") = assignment.at("target").dump().c_str();
+					for (const char* key : g_assignmentFlags)
+						assigned.append_attribute(key) = assignment.at(key).get<bool>();
+				}
+			}
+			std::ostringstream out;
+			document.save(out, "\t");
+			return out.str();
+		}
+
+		// What genericRemote.set takes, which checks it.
+		Json readSetup(const std::string& path)
+		{
+			std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+			require(static_cast<bool>(in), "can't open " + path);
+			const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+			pugi::xml_document document;
+			const pugi::xml_node root =
+				document.load_string(text.c_str()) ? document.child("GenericRemote") : pugi::xml_node();
+			require(static_cast<bool>(root), path + " isn't a generic remote setup");
+			Json controls = Json::array();
+			for (const pugi::xml_node node : root.children("Control"))
+			{
+				Json control = {{"name", node.attribute("name").value()}, {"status", node.attribute("status").value()}};
+				for (const char* key : {"channel", "address", "maxValue"})
+					control[key] = node.attribute(key).as_int(-1);
+				for (const char* key : g_controlFlags)
+					control[key] = node.attribute(key).as_bool();
+				controls.push_back(std::move(control));
+			}
+			Json banks = Json::array();
+			for (const pugi::xml_node node : root.children("Bank"))
+			{
+				Json assignments = Json::array();
+				for (const pugi::xml_node assigned : node.children("Assignment"))
+				{
+					const pugi::xml_attribute target = assigned.attribute("target");
+					if (!target)
+					{
+						assignments.push_back(nullptr);
+						continue;
+					}
+					Json assignment = {{"target", Json::parse(target.value(), nullptr, false)}};
+					require(!assignment.at("target").is_discarded(), path + " has an assignment that can't be read");
+					for (const char* key : g_assignmentFlags)
+						assignment[key] = assigned.attribute(key).as_bool();
+					assignments.push_back(std::move(assignment));
+				}
+				banks.push_back({{"name", node.attribute("name").value()}, {"assignments", std::move(assignments)}});
+			}
+			return {{"controls", std::move(controls)}, {"banks", std::move(banks)}, {"bank", 0}};
+		}
+
 		// One remote control change of a parameter, in the one undo step that setParameters records.
 		void changeParameter(ProjectModel& model, GenericRemote& remote, Project& project, CommandContext& context,
 			const Json& change, int& applied)
 		{
-			ObjectId channel = 0;
-			if (change.at("channel").is_null())
-			{
-				const auto track = project.trackById.find(remote.track);
-				if (track != project.trackById.end())
-					channel = track->second.channel;
-			}
-			else
-			{
-				// The channel's position among the mixer's channels: the tracks with a channel, in the track list's
-				// order.
-				auto position = change.at("channel").get<size_t>();
-				for (const ObjectId id : project.trackOrder())
-					if (const ObjectId candidate = project.trackById.at(id).channel; candidate != 0 && position-- == 0)
-					{
-						channel = candidate;
-						break;
-					}
-			}
-			if (channel == 0)
+			const Parameter changed = parameterOf(remote, project, context, change);
+			if (changed.channel == 0)
 				return;
-			const Json parameters = {{"channel", channel}, {"target", change.at("target")}};
+			const Json parameters = {{"channel", changed.channel}, {"target", changed.target}};
 			Json got;
 			try
 			{
@@ -370,7 +637,8 @@ namespace gnubase::engine::midi
 			const double position = (current - minimum) / (maximum - minimum);
 			const auto amount = change.at("amount").get<double>();
 			const auto mode = change.at("mode").get<std::string>();
-			PickupState& state = remote.pickups[change.at("control").get<size_t>()];
+			const auto control = change.at("control").get<size_t>();
+			PickupState& state = remote.pickups[control];
 			double target = amount;
 			if (mode == "relative")
 			{
@@ -399,10 +667,14 @@ namespace gnubase::engine::midi
 			Json set = parameters;
 			set["value"] = minimum + (target * (maximum - minimum));
 			set["held"] = false; // a MIDI control has no release: a jump must not block the lanes it writes (#2873)
+			set["automate"] = !change.value("notAutomated", false);
 			const Json result = model.runEdit("parameter.set", project, set, context);
 			state.tracking = true;
 			state.hardware = amount;
 			state.value = result.at("parameter").at("value").get<double>();
+			if (mode == "absolute" && control < remote.setup.at("controls").size())
+				remote.sent[control] = static_cast<int>(
+					std::lround(amount * remote.setup.at("controls").at(control).at("maxValue").get<int>()));
 			++applied;
 		}
 	}
@@ -416,19 +688,29 @@ namespace gnubase::engine::midi
 		engine.registerCommand(
 			{"genericRemote.setup", 1,
 				"The generic remote's setup (reference manual pp. 1091-1095): input, the MIDI input port its "
-				"messages come from (an input key, backend/in/id, or empty for none); controls, the table of "
+				"messages come from (an input key, backend/in/id, or empty for none); output, the MIDI output port "
+				"that the controls with transmit get their parameters' values on, for motor faders and LEDs (an "
+				"output key, backend/out/id, or empty for none); smartSwitchDelay, how many ms a button that toggles "
+				"a parameter must be held for its release to switch the parameter back, 0 for never; autoSelect, "
+				"whether a control that changes a channel gives that channel's track the focus and announces it for "
+				"the project window to select (genericRemote.autoSelected); controls, the table of "
 				"controls, each with its name, status (cc, noteOn, noteOff, polyPressure, programChange, "
 				"programChangeTrigger, channelPressure, pitchBend, nrpn or rpn), channel (0 to 15), address (the "
 				"controller, note, program or parameter number, unused by programChange, channelPressure and "
-				"pitchBend), maxValue (the value that stands for the top of the range), receive, relative (an "
-				"endless encoder) and pickup flags; banks, each with a name and one assignment, or null, for each "
+				"pitchBend), maxValue (the value that stands for the top of the range), receive, transmit, relative "
+				"(an endless encoder) and pickup flags; banks, each with a name and one assignment, or null, for each "
 				"control; bank, the index of the bank in use; learn, the control waiting for a message "
 				"(genericRemote.learn) or null; and track, the track whose channel an assignment without a track "
-				"changes (genericRemote.focus) or null. An assignment has a target, pushButton and toggle; the "
+				"changes (genericRemote.focus) or null. An assignment has a target, pushButton, toggle and "
+				"notAutomated (its changes write no automation); the "
 				"target is {type: \"parameter\", channel, target}, a channel parameter as parameter.list names it "
 				"with channel the channel's position among the mixer's channels (the tracks that have a channel, in "
-				"the track list's order, from 0; null for the focused track), or {type: \"command\", command, "
-				"parameters}, any engine command. The setup is saved globally in the settings folder, so a channel "
+				"the track list's order, from 0; null for the focused track), {type: \"quickControl\", slot}, a "
+				"global quick control (0 to 7) of the instrument with the remote-control focus "
+				"(quickControl.globalRemoteFocus), {type: \"command\", command, parameters}, any engine command, or "
+				"{type: \"uiCommand\", command, parameters}, a command of the user interface that a key command can "
+				"run, which the event genericRemote.uiCommand hands on. The setup is saved globally in the settings "
+				"folder, so a channel "
 				"is named by its position, which is looked up when a message comes in, and not by an id of the "
 				"project; learn and track are session state.",
 				objectSchema(Json::object()), stateResult, true},
@@ -444,17 +726,15 @@ namespace gnubase::engine::midi
 				"amount of the turns (bit 6 of the value is the direction, the lower 6 bits the number of turns). An "
 				"assignment with toggle switches a parameter between its minimum and maximum, one with pushButton "
 				"acts on a value other than 0 only, and a command assignment runs its command for each message. "
-				"Absolute controls with pickup wait until they reach the parameter's value.",
-				objectSchema({{"input", {{"type", "string"}}}, {"controls", controlsSchema()}, {"banks", banksSchema()},
-					{"bank", {{"type", "integer"}, {"minimum", 0}}}}),
-				stateResult, false},
+				"Absolute controls with pickup wait until they reach the parameter's value. The flags transmit and "
+				"notAutomated are off when left out.",
+				objectSchema(setupProperties()), stateResult, false},
 			[remote, setInput](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Json next = remote->setup;
-				for (const char* key : {"input", "controls", "banks", "bank"})
-					if (parameters.contains(key))
-						next[key] = parameters.at(key);
+				for (const auto& [key, value] : parameters.items())
+					next[key] = value;
 				if (parameters.contains("controls") && !parameters.contains("banks"))
 				{
 					const size_t count = next.at("controls").size();
@@ -468,15 +748,47 @@ namespace gnubase::engine::midi
 					}
 				}
 				checkSetup(next);
+				next = complete(std::move(next));
+				if (next.at("output") != remote->setup.at("output") ||
+					next.at("controls") != remote->setup.at("controls"))
+					remote->sent.clear();
 				const bool inputChanged = next.at("input") != remote->setup.at("input");
 				remote->setup = std::move(next);
 				if (remote->learn >= static_cast<int>(remote->setup.at("controls").size()))
 					remote->learn = -1;
 				remote->pickups.clear();
+				remote->pressed.clear();
 				save(*remote, context);
 				if (inputChanged)
 					setInput(remote->setup.at("input").get<std::string>());
 				return stateOf(*remote);
+			});
+		const Json pathSchema = objectSchema({{"path", {{"type", "string"}}}}, {"path"});
+		engine.registerCommand(
+			{"genericRemote.export", 1,
+				"Export (reference manual p. 1092): writes the generic remote's controls and banks into a setup file "
+				"at "
+				"path, XML that genericRemote.import reads. The ports and options are left out, as they belong to this "
+				"machine.",
+				pathSchema, objectSchema(Json::object()), true, false, true},
+			[remote](CommandContext& context)
+			{
+				const std::string path = context.parameters().at("path").get<std::string>();
+				std::ofstream out(std::filesystem::u8path(path), std::ios::binary | std::ios::trunc);
+				out << writeSetup(remote->setup);
+				out.close();
+				require(static_cast<bool>(out), "can't write " + path);
+				return Json::object();
+			});
+		engine.registerCommand(
+			{"genericRemote.import", 1,
+				"Import (reference manual p. 1092): replaces the generic remote's controls and banks with those of the "
+				"setup file at path (genericRemote.export) and uses its first bank; a file that doesn't fit changes "
+				"nothing. Emits genericRemote.changed and returns the setup.",
+				pathSchema, stateResult, false},
+			[](CommandContext& context)
+			{
+				return context.call("genericRemote.set", readSetup(context.parameters().at("path").get<std::string>()));
 			});
 		engine.registerCommand(
 			{"genericRemote.focus", 1,
@@ -494,11 +806,7 @@ namespace gnubase::engine::midi
 					id = track.get<ObjectId>();
 					require(model.project().trackById.count(id) != 0, "no track " + std::to_string(id));
 				}
-				if (remote->track != id)
-				{
-					remote->track = id;
-					remote->pickups.clear();
-				}
+				focusTrack(*remote, id);
 				context.emit("genericRemote.changed", stateOf(*remote));
 				return stateOf(*remote);
 			});
@@ -523,6 +831,7 @@ namespace gnubase::engine::midi
 						"control must be an index into the controls");
 				}
 				remote->learn = learn;
+				remote->pressed.clear();
 				remote->numbers = {};
 				context.emit("genericRemote.changed", stateOf(*remote));
 				return stateOf(*remote);
@@ -542,12 +851,18 @@ namespace gnubase::engine::midi
 				"ignored. While a control is learning (genericRemote.learn), the first message that can be learned "
 				"is set on it; otherwise the controls that match a message act on the current bank's assignment: "
 				"parameter changes are undo steps of genericRemote.setParameters, which gets the time, a command "
-				"runs as if called, and one that fails announces genericRemote.failed and leaves the rest.",
+				"runs as if called, and one that fails announces genericRemote.failed and leaves the rest. A command "
+				"of the user interface is announced as genericRemote.uiCommand with its control, command and "
+				"parameters. time, in ms, is when the messages came in (now when left out), for the smart switch.",
 				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}, {"time", {{"type", "number"}}}},
 					{"events"}),
 				objectSchema(Json::object()), false},
-			[remote](CommandContext& context)
+			[remote, &model](CommandContext& context)
 			{
+				const double now = context.parameters().value("time",
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+						.count());
+				const double smartSwitch = remote->setup.at("smartSwitchDelay").get<double>();
 				Json pending = Json::array();
 				const auto flush = [&]
 				{
@@ -580,6 +895,7 @@ namespace gnubase::engine::midi
 							control["channel"] = message.channel;
 							control["address"] = usesAddress(message.status) ? message.address : 0;
 							control["maxValue"] = defaultMax(message.status);
+							remote->sent.clear();
 							remote->learn = -1;
 							learned = true;
 							break;
@@ -588,19 +904,39 @@ namespace gnubase::engine::midi
 						for (size_t index = 0; index < controls; ++index)
 						{
 							const Json control = remote->setup.at("controls").at(index);
-							const Json assignment = remote->setup.at("banks")
-														.at(remote->setup.at("bank").get<size_t>())
-														.at("assignments")
-														.at(index);
+							const Json assignment = assignmentOf(*remote, index);
 							if (!control.at("receive").get<bool>() || !matches(control, message) ||
 								assignment.is_null())
 								continue;
 							const int maxValue = control.at("maxValue").get<int>();
 							const int raw = message.value < 0 ? maxValue : std::min(message.value, maxValue);
-							if (assignment.at("pushButton").get<bool>() && raw == 0)
-								continue;
 							const Json& target = assignment.at("target");
-							if (target.at("type") == "command")
+							const auto type = target.at("type").get<std::string>();
+							const bool pushButton = assignment.at("pushButton").get<bool>();
+							const bool toggle = assignment.at("toggle").get<bool>();
+							if (pushButton && raw == 0)
+							{
+								// A smart switch held long enough switches back when it is released (p. 1081).
+								const auto pressed = remote->pressed.find(index);
+								const bool back = smartSwitch > 0.0 && pressed != remote->pressed.end() &&
+									now - pressed->second >= smartSwitch;
+								if (pressed != remote->pressed.end())
+									remote->pressed.erase(pressed);
+								if (!back)
+									continue;
+							}
+							else if (pushButton && toggle && (type == "parameter" || type == "quickControl"))
+							{
+								remote->pressed.try_emplace(index, now);
+							}
+							if (type == "uiCommand")
+							{
+								context.emit("genericRemote.uiCommand",
+									{{"control", index}, {"command", target.at("command")},
+										{"parameters", target.value("parameters", Json::object())}});
+								continue;
+							}
+							if (type == "command")
 							{
 								flush();
 								const std::string command = target.at("command").get<std::string>();
@@ -615,9 +951,28 @@ namespace gnubase::engine::midi
 								}
 								continue;
 							}
-							Json change = {{"control", index},
-								{"channel", target.contains("channel") ? target.at("channel") : Json(nullptr)},
-								{"target", target.at("target")}, {"pickup", control.at("pickup")}};
+							Json change = {{"control", index}, {"pickup", control.at("pickup")},
+								{"notAutomated", assignment.at("notAutomated")}};
+							for (const char* key : {"channel", "target", "slot"})
+								if (target.contains(key))
+									change[key] = target.at(key);
+							if (remote->setup.at("autoSelect").get<bool>() && type == "parameter" &&
+								!target.value("channel", Json(nullptr)).is_null())
+							{
+								const Project& project = model.project();
+								const auto channel =
+									project.channels.find(channelAt(*remote, project, target.at("channel")));
+								if (channel != project.channels.end() && channel->second.track != remote->track &&
+									project.trackById.count(channel->second.track) != 0)
+								{
+									// Selected changes before this one belong to the track selected until now.
+									const ObjectId track = channel->second.track;
+									flush();
+									focusTrack(*remote, track);
+									context.emit("genericRemote.changed", stateOf(*remote));
+									context.emit("genericRemote.autoSelected", {{"track", remote->track}});
+								}
+							}
 							if (control.at("relative").get<bool>())
 							{
 								const int turns = raw & 0x7F;
@@ -627,7 +982,7 @@ namespace gnubase::engine::midi
 							}
 							else
 							{
-								change["mode"] = assignment.at("toggle").get<bool>() ? "toggle" : "absolute";
+								change["mode"] = toggle ? "toggle" : "absolute";
 								change["amount"] = static_cast<double>(raw) / maxValue;
 							}
 							pending.push_back(std::move(change));
@@ -644,10 +999,12 @@ namespace gnubase::engine::midi
 			{"genericRemote.setParameters", 1,
 				"Changes channel parameters for the generic remote: each change names the "
 				"control it came from, channel (the channel's position among the mixer's channels, from 0, or null "
-				"for the focused track, genericRemote.focus), the parameter's "
-				"target as parameter.list names it, mode (absolute, with amount the position in the parameter's "
+				"or left out for the focused track, genericRemote.focus) and the parameter's "
+				"target as parameter.list names it, or slot, a global quick control as in genericRemote.setup, mode "
+				"(absolute, with amount the position in the parameter's "
 				"range from 0 to 1; relative, with amount the share of the range to move by; or toggle, which "
-				"switches between minimum and maximum) and whether the control picks up. Changes of channels "
+				"switches between minimum and maximum), whether the control picks up and whether the change is "
+				"notAutomated. Changes of channels "
 				"that don't exist or parameters that no longer exist are skipped, and pick-up holds back an "
 				"absolute change until the control reaches the parameter. Each is a parameter.set. Returns how "
 				"many it applied. " +
@@ -660,9 +1017,13 @@ namespace gnubase::engine::midi
 									 {{"control", {{"type", "integer"}, {"minimum", 0}}},
 										 {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
 										 {"target", {{"type", "object"}}},
+										 {"slot",
+											 {{"type", "integer"}, {"minimum", 0},
+												 {"maximum", g_maxQuickControls - 1}}},
+										 {"notAutomated", {{"type", "boolean"}}},
 										 {"mode", {{"type", "string"}, {"enum", {"absolute", "relative", "toggle"}}}},
 										 {"amount", {{"type", "number"}}}, {"pickup", {{"type", "boolean"}}}},
-									 {"control", "channel", "target", "mode", "amount", "pickup"})}}},
+									 {"control", "mode", "amount", "pickup"})}}},
 						{"time", {{"type", "number"}}}},
 					{"changes"}),
 				objectSchema({{"applied", {{"type", "integer"}}}}, {"applied"}), false},
@@ -671,11 +1032,14 @@ namespace gnubase::engine::midi
 			{
 				int applied = 0;
 				for (const Json& change : context.parameters().at("changes"))
+					require(change.contains("target") || change.contains("slot"), "a change names its target or slot");
+				for (const Json& change : context.parameters().at("changes"))
 					changeParameter(model, *remote, project, context, change, applied);
 				if (applied == 0)
 					context.markUnchanged();
 				return Json{{"applied", applied}};
 			},
 			[&model](const Json& parameters) { return model.remoteMovement(parameters); });
+		model.addRemoteFeedback([&model, remote](CommandContext& context) { sendFeedback(model, *remote, context); });
 	}
 }
