@@ -258,6 +258,9 @@ namespace gnubase::engine
 		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
+		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
+		// doesn't run this plugin or without the extension.
+		std::vector<plugin::KeySwitch> slotKeySwitches(ObjectId slot, const std::string& plugin) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
 		// starts a background job.
 		struct PluginPresetList

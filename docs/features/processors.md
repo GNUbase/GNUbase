@@ -18,6 +18,22 @@ GNUbase's own processors, which run inside the engine (#114).
   reverb lines by changing their length smoothly and reading between samples. Values set before the first block after a
   reset apply at once. `processors::Effect<Core>` runs a core as a processor, and the channel strip will use the cores
   directly.
+- The **drum chain** and the **voice chain** (#1873, `dsp::DrumChain` and `dsp::VoiceChain` in `src/engine/dsp/chains.h`)
+  have the usual processing for drums and for vocals in one effect each, for quick results without an insert chain. The
+  drum chain has a transient shaper (attack and sustain, whatever the level), a compressor, saturation, an equalizer
+  (low shelf, bell, high shelf) and a second compressor mixed with the signal (parallel compression), and a mix between
+  its input and all of that. The voice chain has a low cut, a de-esser (a high shelf that follows a compressor's
+  reduction of the high band), a compressor, the same equalizer, saturation, and sends to a short delay and then, with
+  its echoes, to a reverb; its tail is theirs. The compressors, equalizers, delay and reverb are the cores above; the
+  transient shaper, the saturation (tanh, not oversampled) and the de-esser are the chains' own. Every section has a
+  switch that fades it; one that is off costs nothing, a chain with all of them off passes the audio unchanged, and a
+  section that comes back starts anew. Neither chain adds latency. Each has four factory presets
+  (`processors::builtinPrograms`): Punchy Kit, Tight and Dry, Crushed Room and Warm Vintage for drums, Clear Lead, Warm
+  Ballad, Voice-over and Airy Backing for vocals. `plugin.presets` lists them and `plugin.loadPreset` loads them like
+  any plugin's, beside the user's own preset files ([plugin-slots.md](plugin-slots.md#presets-72)).
+  `tests/effectchains_tests.cpp` checks each section, the switches, the tail, golden files of a drum loop and a vocal
+  phrase through three presets each, the same render with one and four processing threads, and presets through the
+  engine; `tests/effects_tests.cpp` and `tests/rtcheck_tests.cpp` have both chains in their checks of every effect.
 - **Built-in plugins:** `processors::BuiltinFactory` and `BuiltinPlugin` (`builtinplugin.h`) offer every built-in processor through the plugin API ([plugin-api.md](../plugin-api.md)), ids `builtin:<processor id>`: ports, parameters with sample-accurate changes and value names, state, latency and tail. Plugin slots host them like any other plugin, inside the engine. The MIDI effects are `builtin:` plugins too, with a note port in and out instead of audio ports, which the MIDI insert and send slots host ([midi-effects.md](midi-effects.md)).
 - **Drum machine:** the drum track's instrument (`processors::DrumMachine`, `drummachine.h`), 128 pads that play samples or percussion synths, with a global delay and reverb: [drum-track.md](drum-track.md).
 - **Sampler:** the sampler track's instrument (`processors::Sampler`, `sampler.h`), which plays a pool clip chromatically or in slices: [sampler-track.md](sampler-track.md).
