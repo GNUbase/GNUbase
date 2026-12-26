@@ -1394,6 +1394,7 @@
 	"instrumentRack.findTrack": "Track: {name}",
 	"instrumentRack.freeze": "Freeze",
 	"instrumentRack.freezeTip": "Freeze/Unfreeze Instrument",
+	"instrumentRack.genericEditor": "Switch to Generic Editor",
 	"instrumentRack.inputMute": "Mute: {name}",
 	"instrumentRack.inputOptions": "Input Options",
 	"instrumentRack.inputSelect": "Select: {name}",

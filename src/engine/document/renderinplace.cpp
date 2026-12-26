@@ -478,6 +478,28 @@ namespace gnubase::engine
 			return ids;
 		}
 
+		// Freeze and unfreeze the instrument and its output returns together, whichever of them was selected.
+		std::vector<std::vector<ObjectId>> freezeGroups(const Project& project, const Json& parameters)
+		{
+			std::vector<std::vector<ObjectId>> groups;
+			std::set<ObjectId> owners;
+			for (const ObjectId id : trackList(parameters))
+			{
+				const Track& track = renderable(project, id, true);
+				const Channel& channel = project.channels.at(track.channel);
+				const ObjectId owner =
+					channel.instrumentOutput.channel == 0 ? channel.id : channel.instrumentOutput.channel;
+				if (!owners.insert(owner).second)
+					continue;
+				std::vector<ObjectId> group{project.channels.at(owner).track};
+				for (const auto& [returnId, output] : project.channels)
+					if (output.instrumentOutput.channel == owner)
+						group.push_back(output.track);
+				groups.push_back(std::move(group));
+			}
+			return groups;
+		}
+
 		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
 		// Settings those before the fader.
 		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
@@ -707,7 +729,7 @@ namespace gnubase::engine
 				channel.erase("strip");
 			}
 			input["channels"].push_back(channel);
-			// A frozen instrument has no further outputs active (track.freeze).
+			// Detect changes to the set of returns even when the new return wasn't locked at the start.
 			if (render.freeze)
 				for (const auto& [returnId, played] : project.channels)
 					if (played.instrumentOutput.channel == track.channel)
@@ -913,9 +935,12 @@ namespace gnubase::engine
 						{
 							job.checkCancelled();
 							StepProgress progress(job, i, work.size());
-							Json file = work[i](progress).at("files").at(0);
-							written.push_back(file.at("path").get<std::string>());
-							render->files.push_back(std::move(file));
+							Json result = work[i](progress);
+							for (Json& file : result.at("files"))
+							{
+								written.push_back(file.at("path").get<std::string>());
+								render->files.push_back(std::move(file));
+							}
 						}
 						job.checkCancelled();
 						if (!render->mixdown.empty())
@@ -1095,8 +1120,9 @@ namespace gnubase::engine
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
 				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
-				"a frozen or disabled track, for one with nothing to play and for an instrument with further outputs "
-				"active (instrument.setOutputActive). One undo step. "
+				"a frozen or disabled track or for one with nothing to play. For a hosted instrument with further "
+				"active outputs, the outputs are captured in one pass into one file per return as well as the "
+				"instrument's file. Selecting any of these tracks freezes the whole instrument. One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
 				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
@@ -1112,38 +1138,37 @@ namespace gnubase::engine
 			{
 				const Project& project = m_project;
 				const Json& parameters = context.parameters();
-				const std::vector<ObjectId> tracks = trackList(parameters);
+				const auto groups = freezeGroups(project, parameters);
 				const double seconds = parameters.value("tail", 30.0);
 				const bool inserts = parameters.value("includeInserts", true);
 				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
 				const RenderSnapshot& snapshot = *unsoloed.snapshot;
-				std::vector<Span> spans;
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(!track.frozen, track.name + " is frozen already");
-					require(track.enabled, track.name + " is disabled");
-					// The freeze file holds the main output only, and the instrument is unloaded.
-					require(std::none_of(project.channels.begin(), project.channels.end(), [&track](const auto& entry)
-								{ return entry.second.instrumentOutput.channel == track.channel; }),
-						track.name + " has active instrument outputs: deactivate them to freeze it");
-					spans.push_back(spanOf(snapshot, track.channel));
-					require(spans.back().start.has_value(), track.name + " has nothing to freeze");
-				}
 				const fs::path folder = freezeFolder();
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
 				render->freeze = true;
-				render->tracks = tracks;
-				for (size_t i = 0; i < tracks.size(); ++i)
+				for (const std::vector<ObjectId>& group : groups)
 				{
-					const Track& track = project.trackById.at(tracks[i]);
-					render->starts.push_back(0);
-					render->ends.push_back(spans[i].end);
+					const Track& source = project.trackById.at(group.front());
+					const Span span = spanOf(snapshot, source.channel);
+					Json exports = Json::array();
+					std::vector<ObjectId> channels;
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(!track.frozen, track.name + " is frozen already");
+						require(track.enabled, track.name + " is disabled");
+						render->tracks.push_back(id);
+						render->starts.push_back(0);
+						render->ends.push_back(span.end);
+						channels.push_back(track.channel);
+						exports.push_back({{"channel", track.channel}, {"stem", fileNameOf(track)}});
+					}
+					require(span.start.has_value(), source.name + " has nothing to freeze");
 					render->work.push_back(engine.prepareMixdown(
-						{{"folder", folder.u8string()}, {"name", fileNameOf(track)}, {"channels", {track.channel}},
-							{"start", 0}, {"end", spans[i].end},
-							{"point", inserts || !hostsInstrument(track.type) ? "inserts" : "source"},
+						{{"folder", folder.u8string()}, {"channels", channels}, {"exports", std::move(exports)},
+							{"start", 0}, {"end", span.end},
+							{"point", inserts || !hostsInstrument(source.type) ? "inserts" : "source"},
 							{"tail", seconds}, {"sampleFormat", "float32"}},
 						unsoloed.project));
 				}
@@ -1151,7 +1176,8 @@ namespace gnubase::engine
 			});
 		addEdit(engine,
 			{"track.unfreeze", 1,
-				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Their freeze "
+				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Selecting any "
+				"output of a frozen instrument unfreezes all of its outputs as one step. Their freeze "
 				"files stay, so the step can be undone. deleteFiles true (Delete Freeze Files, reference manual "
 				"p. 993; default false) deletes them once the step can't be undone anymore: when it is dropped from "
 				"the history or the project is closed with it done, unless a track plays them then. One undo step. "
@@ -1164,22 +1190,25 @@ namespace gnubase::engine
 			"Unfreeze",
 			[this](Project& project, CommandContext& context)
 			{
-				const std::vector<ObjectId> tracks = trackList(context.parameters());
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(track.frozen.has_value(), track.name + " isn't frozen");
-				}
+				const auto groups = freezeGroups(project, context.parameters());
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(track.frozen.has_value(), track.name + " isn't frozen");
+					}
 				Json result = Json::array();
-				for (const ObjectId id : tracks)
-				{
-					Track& track = project.trackById.at(id);
-					if (context.parameters().value("deleteFiles", false))
-						m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the step that record makes
-					track.frozen.reset();
-					result.push_back(toJson(track));
-					context.emit("track.changed", {{"track", result.back()}});
-				}
+				const bool deleteFiles = context.parameters().value("deleteFiles", false);
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						Track& track = project.trackById.at(id);
+						if (deleteFiles)
+							m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the history step
+						track.frozen.reset();
+						result.push_back(toJson(track));
+						context.emit("track.changed", {{"track", result.back()}});
+					}
 				return Json{{"tracks", std::move(result)}};
 			});
 		const Json relinkEntry = {{"type", "object"}, {"additionalProperties", false},
@@ -1571,6 +1600,7 @@ namespace gnubase::engine
 				require(!engine.jobCancelled(render->job), "render cancelled");
 				if (render->freeze)
 				{
+					require(files.size() == tracks.size(), "freeze did not render a file for every track");
 					Json result = Json::array();
 					for (size_t i = 0; i < tracks.size(); ++i)
 					{

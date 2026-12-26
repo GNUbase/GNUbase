@@ -562,6 +562,7 @@ namespace
 		Engine engine;
 		Client client{engine};
 		ObjectId track = 0;
+		ObjectId channel = 0;
 
 		HostedSong()
 		{
@@ -572,8 +573,8 @@ namespace
 				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
 			const Json added = run(client, "track.add", {{"type", "instrument"}});
 			track = added.at("track").at("id").get<ObjectId>();
-			run(client, "channel.set",
-				{{"channel", added.at("channel").at("id").get<ObjectId>()}, {"instrument", "test:synth"}});
+			channel = added.at("channel").at("id").get<ObjectId>();
+			run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
 			const ObjectId part =
 				run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", ticks(24000)}})
 					.at("part")
@@ -600,6 +601,53 @@ namespace
 			return samples;
 		}
 	};
+}
+
+TEST_CASE("a hosted instrument compares and copies its A/B settings through the plugin host", "[integration]")
+{
+	HostedSong song;
+	Client& client = song.client;
+	const ObjectId channel = song.channel;
+	const Json target = volumeTarget(client, channel);
+	const auto volume = [&]
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto set = [&](double value)
+	{ run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", value}}); };
+	const auto finish = [&](const char* command)
+	{
+		const Json started = run(client, command, {{"slot", channel}});
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result").at("channel").at("settingsB").get<bool>();
+	};
+	set(-18.0);
+	CHECK(finish("plugin.compare"));
+	CHECK(volume() == -18.0);
+	set(-36.0);
+	CHECK_FALSE(finish("plugin.compare"));
+	CHECK(volume() == -18.0);
+	run(client, "history.undo");
+	CHECK(volume() == -36.0);
+	run(client, "history.redo");
+	CHECK(volume() == -18.0);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "banks.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	song.engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	CHECK(finish("plugin.compare"));
+	CHECK(volume() == -36.0);
+	CHECK(finish("plugin.applyCompare"));
+	CHECK_FALSE(finish("plugin.compare"));
+	CHECK(volume() == -36.0);
 }
 
 TEST_CASE("exporting a hosted instrument track renders the plugin through the remote factory", "[integration]")
@@ -900,9 +948,6 @@ TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and di
 	CHECK(song.refuse("instrument.setSideChain", {{"channel", song.channel}, {"sideChain", loop}}).find("loop") !=
 		std::string::npos);
 	CHECK(song.refuse("channel.set", {{"channel", bass}, {"output", song.channel}}).find("loop") != std::string::npos);
-	CHECK(
-		song.refuse("track.freeze", {{"tracks", {song.track}}}).find("active instrument outputs") != std::string::npos);
-
 	// Deactivating removes the return, and undo and redo follow it.
 	CHECK(song.activate(1, false) == 0);
 	CHECK(song.play() == alone);
@@ -921,6 +966,70 @@ TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and di
 		channels.begin(), channels.end(), [click](const Json& channel) { return channel.at("id") == click; });
 	REQUIRE(left != channels.end());
 	CHECK_FALSE(left->contains("instrumentOutput"));
+}
+
+TEST_CASE("freezing a hosted instrument renders each active output and keeps its return controls live", "[integration]")
+{
+	const bool rack = GENERATE(true, false);
+	const bool inserts = GENERATE(true, false);
+	const gnubase::test::TempDir dir;
+	MultiOutputSong song(true, "multioutput", rack, dir.path() / "settings");
+	Client& client = song.client;
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const ObjectId click = song.activate(2);
+	const ObjectId bassTrack = song.channelOf(bass).at("track").get<ObjectId>();
+	const ObjectId clickTrack = song.channelOf(click).at("track").get<ObjectId>();
+	const auto tracks = {song.track, bassTrack, clickTrack};
+	const auto frozen = [&](ObjectId track) { return song.trackOf(track).at("frozen"); };
+	run(client, "channel.set", {{"channel", bass}, {"pre", {{"gain", -6.0}}}});
+	const auto before = song.play();
+	song.solo(bass, true);
+	const auto solo = song.play();
+	song.solo(bass, false);
+	REQUIRE(audible(solo));
+	const std::string path = (dir.path() / "outputs.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	const Json started =
+		run(client, "track.freeze", {{"tracks", {song.track, bassTrack}}, {"tail", 0}, {"includeInserts", inserts}});
+	const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	REQUIRE(job.at("result").at("tracks").size() == tracks.size());
+	std::vector<std::string> paths;
+	for (const ObjectId track : tracks)
+	{
+		const Json state = frozen(track);
+		REQUIRE(state.is_object());
+		CHECK(state.at("inserts") == inserts);
+		paths.push_back(state.at("path").get<std::string>());
+		CHECK(audible(HostedSong::read(paths.back())));
+	}
+	std::sort(paths.begin(), paths.end());
+	CHECK(std::adjacent_find(paths.begin(), paths.end()) == paths.end());
+	CHECK(song.play() == before);
+	song.solo(bass, true);
+	CHECK(song.play() == solo);
+	song.solo(bass, false);
+	song.solo(song.channel, true);
+	CHECK(song.play() == before);
+	song.solo(song.channel, false);
+	song.mute(bass, true);
+	CHECK(song.play() != before);
+	song.mute(bass, false);
+
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.load", {{"path", path}});
+	CHECK(song.play() == before);
+	run(client, "track.unfreeze", {{"tracks", {bassTrack}}});
+	for (const ObjectId track : tracks)
+		CHECK(frozen(track).is_null());
+	song.settle();
+	CHECK(song.play() == before);
+	run(client, "history.undo");
+	CHECK(song.play() == before);
+	for (const ObjectId track : tracks)
+		CHECK(!frozen(track).is_null());
 }
 
 TEST_CASE("a return refuses a track preset with an instrument and keeps its output with one without", "[integration]")

@@ -6,7 +6,8 @@
 		InstrumentPanels = InstrumentPanels or {}
 		local panels = InstrumentPanels
 		local events = {"channel.changed", "track.changed", "track.removed", "project.reset",
-			"automationLane.added", "automationLane.changed", "automationLane.removed", "automation.values"}
+			"automationLane.added", "automationLane.changed", "automationLane.removed", "automation.values",
+			"instrument.parametersChanged", "job.finished"}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
@@ -52,6 +53,18 @@
 		local function title(st)
 			st.document:GetElementById("instrument-title").inner_rml = escape(st.name .. " — " .. st.instrument.name)
 		end
+		local function parameterList(st)
+			local list = {}
+			for _, parameter in ipairs(gnubase.parameter.list{channel = st.channel.id}.parameters) do
+				if parameter.target.type == "instrument" then list[#list + 1] = parameter end
+			end
+			return list
+		end
+		local function hostedValues(st)
+			local current = {}
+			for _, parameter in ipairs(parameterList(st)) do current[parameter.target.parameter] = parameter.value end
+			st.hostedValues = current
+		end
 		local function values(st)
 			st.updating = true
 			checked(st.document:GetElementById("instrument-active"), st.channel.instrumentActive)
@@ -59,6 +72,9 @@
 			local current = {}
 			for _, parameter in ipairs(st.parameters) do current[parameter.target.parameter] = parameter.default end
 			for _, parameter in ipairs(st.channel.instrumentParameters) do current[parameter.parameter] = parameter.value end
+			if st.hosted then
+				for id, value in pairs(st.hostedValues) do current[id] = value end
+			end
 			for _, parameter in ipairs(st.parameters) do
 				st.document:GetElementById("instrument-parameter-" .. parameter.target.parameter):SetAttribute("value",
 					tostring(st.playing[parameter.target.parameter] or current[parameter.target.parameter]))
@@ -103,35 +119,46 @@
 			for _, instrument in ipairs(gnubase.processor.list().processors) do
 				if instrument.id == st.channel.instrument then st.instrument = instrument end
 			end
-			if not st.instrument then close(st); return end
-			st.parameters = {}
-			local controls = {}
-			for _, parameter in ipairs(gnubase.parameter.list{channel = st.channel.id}.parameters) do
-				if parameter.target.type == "instrument" then
-					st.parameters[#st.parameters + 1] = parameter
-					local id = parameter.target.parameter
-					local attributes = ' id="instrument-parameter-' .. id .. '" parameter="' .. id ..
-						'" onchange="InstrumentPanels.change(document, element, event)"' ..
-						' ongestureend="InstrumentPanels.release(document)"'
-					local field
-					if #parameter.options > 0 then
-						local options = {}
-						for index, option in ipairs(parameter.options) do
-							options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) ..
-								'" data-i18n-user="">' .. escape(option) .. '</option>'
-						end
-						field = '<select' .. attributes .. '>' .. table.concat(options) .. '</select>'
-					else
-						field = '<valuefield' .. attributes .. ' min="' .. parameter.minimum .. '" max="' .. parameter.maximum ..
-							'" default="' .. parameter.default .. '" step="' .. (parameter.stepped and 1 or 0.01) ..
-							'" decimals="' .. (parameter.stepped and 0 or 3) .. '" unit="' .. escape(parameter.unit) ..
-							'" data-i18n-user=""/>'
-					end
-					controls[#controls + 1] = '<div class="parameter-row" parameter="' .. id ..
-						'" contextmenu="instrument-parameter-menu" ' ..
-						'onmousedown="InstrumentPanels.pressParameter(document, element, event)">' ..
-						'<label data-i18n-user="">' .. escape(parameter.name) .. '</label>' .. field .. '</div>'
+			st.hosted = st.instrument == nil
+			if st.hosted then
+				st.instrument = {name = st.channel.instrument}
+				for _, plugin in ipairs(gnubase.plugins.get().plugins) do
+					if plugin.id == st.channel.instrument then st.instrument = plugin; break end
 				end
+			end
+			st.parameters = parameterList(st)
+			st.hostedValues = {}
+			st.parameterMenu = nil
+			local controls = {}
+			for _, parameter in ipairs(st.parameters) do
+				local id = parameter.target.parameter
+				st.hostedValues[id] = parameter.value
+				local attributes = ' id="instrument-parameter-' .. id .. '" parameter="' .. id ..
+					'" onchange="InstrumentPanels.change(document, element, event)"' ..
+					' ongestureend="InstrumentPanels.release(document)"'
+				local field
+				if #parameter.options > 0 then
+					local options = {}
+					for index, option in ipairs(parameter.options) do
+						options[#options + 1] = '<option value="' .. (parameter.minimum + index - 1) ..
+							'" data-i18n-user="">' .. escape(option) .. '</option>'
+					end
+					field = '<select' .. attributes .. '>' .. table.concat(options) .. '</select>'
+				else
+					local step = parameter.stepped and 1 or 0.01
+					local decimals = parameter.stepped and 0 or 3
+					if st.hosted and parameter.stepCount > 0 then
+						step = (parameter.maximum - parameter.minimum) / parameter.stepCount
+						decimals = step == math.floor(step) and 0 or 6
+					end
+					field = '<valuefield' .. attributes .. ' min="' .. parameter.minimum .. '" max="' ..
+						parameter.maximum .. '" default="' .. parameter.default .. '" step="' .. step ..
+						'" decimals="' .. decimals .. '" unit="' .. escape(parameter.unit) .. '" data-i18n-user=""/>'
+				end
+				controls[#controls + 1] = '<div class="parameter-row" parameter="' .. id ..
+					'" contextmenu="instrument-parameter-menu" ' ..
+					'onmousedown="InstrumentPanels.pressParameter(document, element, event)">' ..
+					'<label data-i18n-user="">' .. escape(parameter.name) .. '</label>' .. field .. '</div>'
 			end
 			st.document:GetElementById("instrument-parameters").inner_rml = table.concat(controls)
 			-- A select's inner_rml would add the options to those it has.
@@ -223,13 +250,23 @@
 			local st = state(document)
 			call(st, gnubase.instrument.setActive, {channel = st.channel.id, active = not st.channel.instrumentActive})
 		end
-		function panels.switchSettings(document)
+		local function changeBanks(document, builtIn, hosted)
 			local st = state(document)
-			call(st, gnubase.instrument.switchSettings, {channel = st.channel.id})
+			if not st.hosted then
+				call(st, builtIn, {channel = st.channel.id})
+				return
+			end
+			local ok, result = call(st, hosted, {slot = st.channel.id})
+			if not ok then return end
+			st.jobs[result.job.id] = true
+			local job = gnubase.job.get{job = result.job.id}.job
+			if job.state ~= "running" then st.follow{name = "job.finished", data = {job = job}} end
+		end
+		function panels.switchSettings(document)
+			changeBanks(document, gnubase.instrument.switchSettings, gnubase.plugin.compare)
 		end
 		function panels.copyBanks(document)
-			local st = state(document)
-			call(st, gnubase.instrument.copySettingsToOther, {channel = st.channel.id})
+			changeBanks(document, gnubase.instrument.copySettingsToOther, gnubase.plugin.applyCompare)
 		end
 		function panels.program(document, element)
 			local st = state(document)
@@ -298,7 +335,7 @@
 			if panels[key] then return end
 			-- Looked up here, not in values(): a call into gnubase.ui lets a newer event's handler run first, and
 			-- values() would then write the older state over the newer one.
-			local st = {document = document, window = tonumber(key), playing = {},
+			local st = {document = document, window = tonumber(key), playing = {}, jobs = {},
 				settingsA = gnubase.ui.translate{id="instrumentPanel.settingsA"},
 				settingsB = gnubase.ui.translate{id="instrumentPanel.settingsB"}}
 			panels[key] = st
@@ -322,7 +359,21 @@
 					st.channel = event.data.channel
 					if st.channel.instrument == "" then close(st)
 					elseif replaced then parameters(st); automation(st)
-					else values(st) end
+					else
+						if st.hosted then hostedValues(st) end
+						values(st)
+					end
+				elseif event.name == "instrument.parametersChanged" and event.data.channel == channel and st.hosted then
+					if event.data.metadata then parameters(st)
+					else hostedValues(st); values(st) end
+				elseif event.name == "job.finished" then
+					local job = event.data.job
+					if st.jobs[job.id] then
+						st.jobs[job.id] = nil
+						if job.state == "failed" then
+							document:GetElementById("instrument-message").inner_rml = escape(job.error)
+						end
+					end
 				elseif event.name == "track.changed" and event.data.track.id == st.track then
 					st.name = event.data.track.name
 					title(st)

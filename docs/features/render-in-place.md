@@ -76,6 +76,11 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   up to `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
   freezing. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the
   project's GNUbase entry. One undo step.
+- **Active instrument outputs** freeze together with their instrument. One offline pass captures the main output and
+  every active return to separate files, from the instrument's first project sample through its notes and tail. Include
+  Inserts for Instrument Tracks applies to each of those channels. Their faders, pans, EQ, sends, mute and solo remain
+  live. Either the instrument or one of its returns can select the whole instrument for freezing or unfreezing. A native
+  project saves the individual freeze files along with their output relationships.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders a track instrument or rack
   return at `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its
   pre section, pre-fader slots and post-fader slots on the file, with their automation, so they stay editable and the
@@ -352,3 +357,7 @@ The standalone-return freeze regressions also cover routed MIDI outputs and send
 tail, source monitor/record flags, protected input edits during a held job, cancellation without document/history
 changes or leftover files, saved-project restoration and undo/redo. The null tests with and without inserts run for both
 instrument types.
+
+`tests/instrumenthosting_tests.cpp` also freezes three active outputs of a hosted track and of a standalone rack
+instrument, with Include Inserts on and off. It checks the three files, compares frozen playback and solos with the live
+instrument, and checks return mute, save/load, unfreeze from a return and undo.

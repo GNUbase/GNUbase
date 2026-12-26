@@ -89,7 +89,7 @@ namespace gnubase::ui
 
 	InstrumentRack::InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads,
 		const StringTable& strings, Rml::Element& element, std::function<void()> addTrack,
-		std::function<void()> addRack, std::function<void(uint64_t)> editInstrument,
+		std::function<void()> addRack, std::function<void(uint64_t, bool)> editInstrument,
 		std::function<void(uint64_t)> selectTrack, std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 		std::function<void(Rml::Element&, uint64_t)> presetInstrument)
 		: m_binding(binding), m_reads(reads), m_strings(strings), m_addTrack(std::move(addTrack)),
@@ -117,6 +117,7 @@ namespace gnubase::ui
 		m_view = element.GetFirstChild()->GetObserverPtr();
 		m_view->AddEventListener(Rml::EventId::Click, this);
 		m_view->AddEventListener(Rml::EventId::Change, this);
+		m_view->AddEventListener(Rml::EventId::Mousedown, this);
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
@@ -125,6 +126,11 @@ namespace gnubase::ui
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menu = menu->GetObserverPtr();
+			holder->SetInnerRML(R"(<menu id="instrument-editor-menu"><menuitem id="instrument-generic-editor">)" +
+				text("instrumentRack.genericEditor") + "</menuitem></menu>");
+			Rml::Element* editor = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+			editor->AddEventListener(Rml::EventId::Click, this);
+			m_editorMenu = editor->GetObserverPtr();
 			const Rml::ElementPtr inputs = document->CreateElement("div");
 			inputs->SetInnerRML(R"(<menu id="instrument-input-menu"/>)");
 			Rml::Element* inputMenu = document->AppendChild(inputs->RemoveChild(inputs->GetFirstChild()));
@@ -199,6 +205,8 @@ namespace gnubase::ui
 						m_selection.clear();
 						m_located = 0;
 						m_inputsFor = 0;
+						m_editorFor = 0;
+						m_compareJobs.clear();
 						m_outputs = Json::array();
 						m_inputsShown.clear();
 						if (m_inputsMenu)
@@ -212,6 +220,8 @@ namespace gnubase::ui
 			binding.on("channel.changed", [this](const engine::Event& changed) { m_channelSteps.keep(changed); }));
 		m_changed.push_back(binding.on("plugins.changed", [this](const engine::Event&) { processors(); }));
 		m_changed.push_back(binding.on("automation.values", [this](const engine::Event&) { showPlaying(); }));
+		m_changed.push_back(
+			binding.on("job.finished", [this](const engine::Event& event) { compareJobEnded(event.data.at("job")); }));
 		processors();
 		request();
 	}
@@ -222,8 +232,9 @@ namespace gnubase::ui
 		{
 			m_view->RemoveEventListener(Rml::EventId::Click, this);
 			m_view->RemoveEventListener(Rml::EventId::Change, this);
+			m_view->RemoveEventListener(Rml::EventId::Mousedown, this);
 		}
-		for (const auto& menu : {m_menu, m_inputsMenu, m_selectorMenu, m_globalSettingsMenu})
+		for (const auto& menu : {m_menu, m_editorMenu, m_inputsMenu, m_selectorMenu, m_globalSettingsMenu})
 			if (menu)
 			{
 				menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -447,6 +458,7 @@ namespace gnubase::ui
 				if (entry.at("kind") != kind)
 					continue;
 				const auto instrument = entry.at("instrument").get<std::string>();
+				const bool hosted = instrument.find(':') != std::string::npos && m_processorInfo.count(instrument) == 0;
 				const Json* problem = m_problems.find(entry.at("channel").get<uint64_t>(), instrument);
 				const std::string instrumentName =
 					problem != nullptr ? problem->at("name").get<std::string>() : displayName(instrument);
@@ -472,12 +484,13 @@ namespace gnubase::ui
 					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
 					R"(">)" + localizedText(m_strings, "instrumentPanel.active") +
 					R"(</button><button class="instrument-ab")" + std::string(instrument.empty() ? " disabled" : "") +
-					R"( channel=")" + entry.at("channel").dump() + R"(" title=")" +
+					(hosted ? " hosted" : "") + R"( channel=")" + entry.at("channel").dump() + R"(" title=")" +
 					localizedText(m_strings, "instrumentPanel.abTip") + R"(">)" +
 					localizedText(m_strings,
 						entry.at("settingsB").get<bool>() ? "instrumentPanel.settingsB" : "instrumentPanel.settingsA") +
 					R"(</button><button class="instrument-edit")" + std::string(instrument.empty() ? " disabled" : "") +
-					R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) + R"(">)" +
+					(hosted ? R"( contextmenu="instrument-editor-menu")" : "") + R"( channel=")" +
+					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">)" +
 					localizedText(m_strings, "instrumentRack.edit") + R"(</button><button class="instrument-presets")" +
 					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
 					R"(">)" + localizedText(m_strings, "instrumentPanel.presets") +
@@ -1076,6 +1089,13 @@ namespace gnubase::ui
 		}
 	}
 
+	void InstrumentRack::compareJobEnded(const Json& job)
+	{
+		if (job.at("state") != "running" && m_compareJobs.erase(job.at("id").get<uint64_t>()) != 0 &&
+			job.at("state") == "failed")
+			message(job.value("error", std::string()));
+	}
+
 	void InstrumentRack::ProcessEvent(Rml::Event& event)
 	{
 		if (m_showing)
@@ -1187,6 +1207,17 @@ namespace gnubase::ui
 			button = button->GetParentNode();
 		if (button == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Mousedown)
+		{
+			if (event.GetParameter("button", 0) == 1 && button->IsClassSet("instrument-edit"))
+				m_editorFor = button->GetAttribute<uint64_t>("channel", 0);
+			return;
+		}
+		if (button->GetId() == "instrument-generic-editor" && m_editorFor != 0)
+		{
+			m_editInstrument(m_editorFor, true);
+			return;
+		}
 		if (button->IsClassSet("instrument-selector"))
 		{
 			m_selectorFor = button->GetAttribute<uint64_t>("channel", 0);
@@ -1396,20 +1427,38 @@ namespace gnubase::ui
 		if (button->IsClassSet("instrument-active") || button->IsClassSet("instrument-ab"))
 		{
 			const bool active = button->IsClassSet("instrument-active");
-			Json parameters = {{"channel", button->GetAttribute<uint64_t>("channel", 0)}};
+			const auto channel = button->GetAttribute<uint64_t>("channel", 0);
+			const bool compare = !active && button->HasAttribute("hosted");
+			Json parameters = {{compare ? "slot" : "channel", channel}};
+			const char* command = compare ? "plugin.compare" : "instrument.switchSettings";
 			if (active)
+			{
 				parameters["active"] = !button->HasAttribute("checked");
-			m_binding.send(active ? "instrument.setActive" : "instrument.switchSettings", parameters,
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				command = "instrument.setActive";
+			}
+			m_binding.send(command, parameters,
+				[this, alive = std::weak_ptr<bool>(m_alive), compare](const engine::Result& result)
 				{
-					if (!alive.expired())
-						message(result.error);
+					if (alive.expired())
+						return;
+					message(result.error);
+					if (compare && result.ok())
+					{
+						const auto id = result.value.at("job").at("id").get<uint64_t>();
+						m_compareJobs.insert(id);
+						m_binding.send("job.get", {{"job", id}},
+							[this, alive](const engine::Result& state)
+							{
+								if (!alive.expired() && state.ok())
+									compareJobEnded(state.value.at("job"));
+							});
+					}
 				});
 			return;
 		}
 		if (button->IsClassSet("instrument-edit"))
 		{
-			m_editInstrument(button->GetAttribute<uint64_t>("channel", 0));
+			m_editInstrument(button->GetAttribute<uint64_t>("channel", 0), false);
 			return;
 		}
 		if (!button->IsClassSet("instrument-add-midi"))

@@ -143,13 +143,14 @@ the `output`; it has inserts, sends, fader, routing and automation like any othe
 MIDI. Deactivating the output removes the track. Each is one undo step.
 
 The returns keep their outputs when another instrument is loaded; one whose output that instrument doesn't have, or
-plays as its main one, is silent. Removing the instrument's track leaves its returns as unloaded ones, and a return
-duplicated without its instrument or one from a track preset is unloaded too; duplicating a folder with both connects
-the copied returns to the copied instrument. A return whose audio comes back to the instrument, e.g. through a side-chain, is refused as a
-loop. An instrument with active outputs can't be frozen, nor an output activated while its instrument is being frozen:
-the freeze file has only the main output. A soloed return is heard without the instrument's own channel
-([solo-mute-listen.md](solo-mute-listen.md)). The returns are saved
-in GNUbase's entry of the project file; on loading, one without its instrument or that would close a loop is unloaded.
+plays as its main one, is silent. Removing the instrument's track leaves its returns unloaded. A return duplicated
+without its instrument or one from a track preset is unloaded too. Duplicating a folder with both connects the copied
+returns to the copied instrument. A return whose audio comes back to the instrument, e.g. through a side-chain, is
+refused as a loop. Freeze captures all active outputs together, with a freeze file for the main channel and each return
+([render-in-place.md](render-in-place.md)). An instrument's output activation cannot change during a freeze or while its
+files are playing. A soloed return is heard without the instrument's own channel, including while frozen
+([solo-mute-listen.md](solo-mute-listen.md)). The returns are saved in GNUbase's entry of the project file. On loading,
+one without its instrument or that would close a loop is unloaded.
 
 In the render snapshot a return has the instrument's channel index and port (`RenderChannel::outputOf`), and the
 instrument's slot the set of active ports (`RenderSlot::outputs`). `PluginSlot` switches the ports with
@@ -325,6 +326,10 @@ active bank's parameters as before. `plugin.compare` keeps a bank's parameters s
 `plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
 live state, so switching plays the settings of the bank it shows: a set value that the plugin changed itself since
 counts as the plugin's (#2973).
+
+For a hosted instrument, both A/B commands take the instrument channel's id as `slot` (reference manual pp. 982, 988).
+The jobs emit `channel.changed` and return the `channel`. The inactive bank's state is saved as `otherInstrumentState`
+alongside `otherParameters` in the native project data. Replacing the instrument starts its replacement in bank A.
 
 The jobs that save or load a slot's settings (`plugin.compare`, `plugin.applyCompare`, `plugin.loadPreset`,
 `plugin.stepPreset`, `plugin.savePreset`, `plugin.copySettings`, `plugin.pasteSettings` and
@@ -716,9 +721,11 @@ no line, and the drop does nothing.
   return after it, and refuses an effect, an unknown plugin and a hidden one. An instrument with three outputs plays
   the active ones on returns of their own, in process and through a host process: each return's level and first frame
   behind the instrument's latency, 1 and 8 threads, saving and loading, exporting a return alone, undo and redo,
-  deactivating, the refused outputs, routings and freeze, and removing the instrument. Also covered: soloing a return
-  of an instrument track and of a rack instrument played by a MIDI track, returns inside a folder and duplicating it,
-  plugins that flag all outputs, none or another than the first as main, and activating an output during a freeze.
+  deactivating, refused output and routing changes, and removing the instrument. The tests solo a return of an
+  instrument track and of a rack instrument played by a MIDI track, check returns inside a folder and duplicate it,
+  exercise plugins that flag all outputs, none or another than the first as main, and refuse activating an output
+  during a freeze. They also check multichannel freeze playback and saved files, and A/B compare and apply through the
+  plugin host with parameter edits, undo, redo and a project round trip.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.

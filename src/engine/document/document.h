@@ -528,6 +528,9 @@ namespace gnubase::engine
 		// which starts B as a copy of A.
 		bool settingsB = false;
 		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
+		// The inactive bank's plugin state. Built-in instruments only keep their parameter values.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> otherInstrumentState = {};
 		// Drum tracks, instrument tracks that play the built-in drum machine (#182): the pads with a name or a
 		// sample, by pad, which is the MIDI note that plays it (docs/features/drum-track.md).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -3079,7 +3082,9 @@ namespace gnubase::engine
 	{
 		const bool sameInstrumentState = a.instrumentState == b.instrumentState ||
 			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
-		return sameInstrumentState &&
+		const bool sameOtherState = a.otherInstrumentState == b.otherInstrumentState ||
+			(a.otherInstrumentState && b.otherInstrumentState && *a.otherInstrumentState == *b.otherInstrumentState);
+		return sameInstrumentState && sameOtherState &&
 			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
 				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
 				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,

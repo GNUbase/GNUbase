@@ -1113,6 +1113,8 @@ namespace gnubase::engine
 				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
 		if (channel.instrumentState)
 			json["instrumentState"] = toBase64(*channel.instrumentState);
+		if (channel.otherInstrumentState)
+			json["otherInstrumentState"] = toBase64(*channel.otherInstrumentState);
 		return json;
 	}
 
@@ -2294,18 +2296,18 @@ namespace gnubase::engine
 
 		// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has none.
 		std::shared_ptr<const std::vector<uint8_t>> instrumentStateFromJson(
-			const Json& json, const std::string& instrument, const std::string& name)
+			const Json& json, const std::string& instrument, const std::string& name, const char* field)
 		{
 			if (!isPluginId(instrument) || processors::findBuiltin(instrument) != nullptr)
 				return nullptr;
-			const auto stored = json.find("instrumentState");
+			const auto stored = json.find(field);
 			if (stored == json.end() || stored->is_null())
 				return nullptr;
 			if (!stored->is_string())
-				throw std::invalid_argument(name + " instrumentState must be base64 text");
+				throw std::invalid_argument(name + " " + field + " must be base64 text");
 			std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
 			if (!state.has_value())
-				throw std::invalid_argument(name + " instrumentState isn't base64");
+				throw std::invalid_argument(name + " " + field + " isn't base64");
 			return std::make_shared<const std::vector<uint8_t>>(std::move(*state));
 		}
 
@@ -3938,7 +3940,7 @@ namespace gnubase::engine
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
 			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
 				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
-			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
+			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name, "instrumentState");
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
@@ -3949,6 +3951,20 @@ namespace gnubase::engine
 			if (const Json other = item.value("otherParameters", Json());
 				!channel.instrument.empty() && !other.is_null())
 				channel.otherParameters = instrumentParametersFromJson(other, channel.instrument, name);
+			channel.otherInstrumentState =
+				instrumentStateFromJson(item, channel.instrument, name, "otherInstrumentState");
+			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
+			{
+				if (channel.otherInstrumentState && !channel.otherParameters)
+				{
+					channel.otherParameters.emplace();
+				}
+				else if (!channel.otherInstrumentState)
+				{
+					channel.settingsB = false;
+					channel.otherParameters.reset();
+				}
+			}
 			// Only the drum machine has pads (#182); their clips too are checked once the clips are read.
 			channel.pads.clear();
 			if (channel.instrument == "drumMachine")

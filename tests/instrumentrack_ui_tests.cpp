@@ -1943,6 +1943,88 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	CHECK(disabled("#instrument-preset-remove"));
 }
 
+TEST_CASE("a hosted instrument's generic editor edits parameters and assigns track quick controls", "[ui]")
+{
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, 600});
+	useTestInstrument(app, "synth");
+	const Json synth = app.call("track.add", {{"type", type}, {"name", "Lead"}, {"instrument", "test:synth"}});
+	const Json track = synth.at("track").at("id");
+	const Json channel = synth.at("channel").at("id");
+	const Json volume = {{"type", "instrument"}, {"parameter", 1}};
+	const Json release = {{"type", "instrument"}, {"parameter", 2}};
+	app.call("quickControl.clear", {{"track", track}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters = app.call("parameter.list", {{"channel", channel}}).at("parameters");
+			return std::any_of(
+				parameters.begin(), parameters.end(), [&](const Json& item) { return item.at("target") == release; });
+		}));
+	open(app);
+	const std::string editButton = row(synth) + " .instrument-edit";
+	REQUIRE(app.waitUntil([&] { return elements(app, editButton).size() == 1; }));
+	rightClick(app, editButton);
+	const std::string generic = "#instrument-editor-menu.open #instrument-generic-editor";
+	REQUIRE(app.waitUntil([&] { return elements(app, generic).size() == 1; }));
+	click(app, generic);
+	ui::WindowId window{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, channel);
+			if (!found.has_value())
+				return false;
+			window = *found;
+			return true;
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-parameter-1", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-title", window).at(0).at("text") == "Lead — GNUbase Test synth");
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(app.waitUntil(
+		[&] { return test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(-24.0); }));
+	app.ui().wheel(window, {"#instrument-parameter-1", 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("parameter.get", {{"channel", channel}, {"target", volume}}).at("parameter").at("value") !=
+				-24.0;
+		}));
+
+	const auto assigned = [&](int slot)
+	{ return app.call("quickControl.list", {{"track", track}}).at("quickControls").at(slot).at("target"); };
+	const std::string menu = "#instrument-parameter-menu.open ";
+	rightClick(app, "#instrument-parameter-1", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-add-qc", window).size() == 1; }));
+	CHECK(elements(app, menu + ".insert-menu-add-qc .qc-label", window).at(0).at("text") ==
+		"Add \"Volume\" to Quick Controls");
+	click(app, menu + ".insert-menu-add-qc", window);
+	REQUIRE(app.waitUntil([&] { return assigned(0) == volume; }));
+
+	rightClick(app, "#instrument-parameter-2", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-qc-slot", window).size() == 1; }));
+	app.ui().move(window, {menu + ".insert-menu-qc-slot", 0, std::nullopt});
+	const std::string sixth = menu + "menuitem[qc-insert-slot=\"5\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, sixth, window);
+			return found.size() == 1 && found.at(0).at("visible") == true;
+		}));
+	click(app, sixth, window);
+	REQUIRE(app.waitUntil([&] { return assigned(5) == release; }));
+
+	rightClick(app, "#instrument-title", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
+	click(app, "#instrument-copy-ab", window);
+	const std::string rackCompare = row(synth) + " .instrument-ab";
+	click(app, rackCompare);
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
+	click(app, "#instrument-ab", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
+}
+
 TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")
 {
 	test::UiApp app({1080, 684});

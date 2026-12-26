@@ -2003,6 +2003,7 @@ namespace gnubase::engine
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
+					changed.otherInstrumentState.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
@@ -2381,7 +2382,15 @@ namespace gnubase::engine
 				const bool instrument =
 					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
 				if (instrument)
+				{
 					channel.instrumentOutput = {};
+					if (const auto output = project.trackById.find(channel.track);
+						output != project.trackById.end() && output->second.frozen)
+					{
+						output->second.frozen.reset();
+						context.emit("track.changed", {{"track", toJson(output->second)}});
+					}
+				}
 				if (input || routes || send || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
@@ -6013,6 +6022,7 @@ namespace gnubase::engine
 					const auto set = slot->second.parameters.find(target.parameter);
 					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
 				}
+		bool valueChanged = false;
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -6021,10 +6031,13 @@ namespace gnubase::engine
 					for (PluginParameter& each : reported->second)
 						if (each.id == target.parameter)
 						{
+							valueChanged = valueChanged || each.value != value || !each.fromPlugin;
 							each.value = value;
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
+		if (hosted != nullptr && valueChanged)
+			context.emit("instrument.parametersChanged", {{"channel", owner}, {"metadata", false}});
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -10356,9 +10369,12 @@ namespace gnubase::engine
 								parameter.fromPlugin = before.fromPlugin;
 							}
 					}
-					changed = changed || old == project.pluginParameters.end() ||
+					const bool listChanged = old == project.pluginParameters.end() ||
 						old->second.size() != parameters.size() ||
 						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);
+					if (instrumentSlot && listChanged)
+						context.emit("instrument.parametersChanged", {{"channel", id}, {"metadata", true}});
+					changed = changed || listChanged;
 					stored = std::move(parameters);
 				}
 				if (resolvePendingDefaultQuickControls(project, context))

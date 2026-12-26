@@ -715,7 +715,17 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
+					[this](uint64_t channel, bool generic)
+					{
+						m_shell.post(
+							[this, channel, generic]
+							{
+								if (generic)
+									openInstrumentPanel(channel);
+								else
+									editInstrument(channel);
+							});
+					},
 					[this](uint64_t track)
 					{
 						m_shell.post(

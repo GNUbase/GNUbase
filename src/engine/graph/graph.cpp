@@ -200,7 +200,8 @@ namespace gnubase::engine::graph
 		// A return that plays a further output of an instrument reads it from the instrument's processor, which it
 		// follows by an event connection, as a pre-fader send follows its channel.
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+			if (const int instrument = snapshot.channels[i].outputOf;
+				instrument >= 0 && snapshot.channels[static_cast<size_t>(instrument)].instrumentSlot)
 				graph.events.push_back({entry[static_cast<size_t>(instrument)], entry[i]});
 		// Routes a node's audio to the first side-chain input of a plugin on a channel (#74): one in a slot, or the
 		// instrument the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
