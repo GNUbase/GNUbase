@@ -782,22 +782,23 @@ namespace
 		void mute(ObjectId id, bool on) { run(client, "channel.set", {{"channel", id}, {"mute", on}}); }
 		void solo(ObjectId id, bool on) { run(client, "channel.set", {{"channel", id}, {"solo", on}}); }
 
-		// The left output channel, played from the project's start, once the block before let the last play and the
-		// changes since fade out.
-		std::vector<float> play()
+		// The left output channel from the project start, after letting the previous play fade out. A capture can
+		// skip the live path's latency to compare it with a freeze file, which is already aligned to the timeline.
+		std::vector<float> play(int64_t skipLatency = 0)
 		{
-			run(client, "audio.render", {{"frames", 4800}});
-			played += 4800;
+			constexpr int64_t frames = 4800;
+			run(client, "audio.render", {{"frames", frames}});
+			played += frames;
 			run(client, "transport.locate", {{"position", 0}});
 			run(client, "transport.play");
-			run(client, "audio.render", {{"frames", 4800}});
+			run(client, "audio.render", {{"frames", frames + skipLatency}});
 			run(client, "transport.stop");
 			std::vector<float> samples =
-				run(client, "audio.capture", {{"channel", 0}, {"start", played}, {"frames", 4800}})
+				run(client, "audio.capture", {{"channel", 0}, {"start", played + skipLatency}, {"frames", frames}})
 					.at("samples")
 					.get<std::vector<float>>();
-			REQUIRE(samples.size() == 4800);
-			played += 4800;
+			REQUIRE(samples.size() == frames);
+			played += frames + skipLatency;
 			return samples;
 		}
 	};
@@ -972,8 +973,9 @@ TEST_CASE("freezing a hosted instrument renders each active output and keeps its
 {
 	const bool rack = GENERATE(true, false);
 	const bool inserts = GENERATE(true, false);
+	CAPTURE(rack, inserts);
 	const gnubase::test::TempDir dir;
-	MultiOutputSong song(true, "multioutput", rack, dir.path() / "settings");
+	MultiOutputSong song(false, "multioutput", rack, dir.path() / "settings");
 	Client& client = song.client;
 	song.settle();
 	const ObjectId bass = song.activate(1);
@@ -983,9 +985,11 @@ TEST_CASE("freezing a hosted instrument renders each active output and keeps its
 	const auto tracks = {song.track, bassTrack, clickTrack};
 	const auto frozen = [&](ObjectId track) { return song.trackOf(track).at("frozen"); };
 	run(client, "channel.set", {{"channel", bass}, {"pre", {{"gain", -6.0}}}});
-	const auto before = song.play();
+	const int64_t latency = song.recordOffset() - song.silentOffset;
+	REQUIRE(latency > 0);
+	const auto before = song.play(latency);
 	song.solo(bass, true);
-	const auto solo = song.play();
+	const auto solo = song.play(latency);
 	song.solo(bass, false);
 	REQUIRE(audible(solo));
 	const std::string path = (dir.path() / "outputs.dawproject").u8string();
@@ -993,7 +997,7 @@ TEST_CASE("freezing a hosted instrument renders each active output and keeps its
 	const Json started =
 		run(client, "track.freeze", {{"tracks", {song.track, bassTrack}}, {"tail", 0}, {"includeInserts", inserts}});
 	const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
-	INFO(job.dump());
+	INFO(job.at("error").dump());
 	REQUIRE(job.at("state") == "done");
 	REQUIRE(job.at("result").at("tracks").size() == tracks.size());
 	std::vector<std::string> paths;
@@ -1025,7 +1029,7 @@ TEST_CASE("freezing a hosted instrument renders each active output and keeps its
 	for (const ObjectId track : tracks)
 		CHECK(frozen(track).is_null());
 	song.settle();
-	CHECK(song.play() == before);
+	CHECK(song.play(latency) == before);
 	run(client, "history.undo");
 	CHECK(song.play() == before);
 	for (const ObjectId track : tracks)
