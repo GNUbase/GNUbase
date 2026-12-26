@@ -371,6 +371,7 @@ add_library(gnubase-engine STATIC
 	dsp/equalizer.cpp dsp/equalizer.h
 	dsp/pitchvoice.cpp dsp/pitchvoice.h
 	dsp/reverb.cpp dsp/reverb.h
+	dsp/spectralstretch.cpp dsp/spectralstretch.h
 	dsp/timestretch.cpp dsp/timestretch.h
 	dsp/warp.cpp dsp/warp.h
 	engine.cpp engine.h
@@ -381,6 +382,7 @@ add_library(gnubase-engine STATIC
 	media/audiocd.cpp media/audiocd.h
 	media/backup.cpp media/backup.h
 	media/diskspace.cpp media/diskspace.h
+	media/medialibrary.cpp media/medialibrary.h
 	media/png.cpp media/png.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h

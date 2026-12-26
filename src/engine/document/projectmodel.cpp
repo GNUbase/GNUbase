@@ -4456,13 +4456,15 @@ namespace gnubase::engine
 			settings.semitones = parameters.value("semitones", 0.0);
 			settings.cents = parameters.value("cents", 0.0);
 			settings.preserveFormants = parameters.value("formants", false);
-			// The schema only lets known names through.
-			settings.preset = dsp::stretchPresetFromString(parameters.value("preset", "quality"))
-								  .value_or(dsp::StretchPreset::Quality);
+			const dsp::StretchAlgorithm algorithm = stretchAlgorithmFrom(parameters, {});
+			settings.preset = algorithm.preset;
+			settings.spectral = algorithm.spectral;
+			settings.formantShift = algorithm.formantShift;
 			settings.mode =
 				dsp::stretchModeFromString(parameters.value("mode", "offline")).value_or(dsp::StretchMode::Offline);
-			require(settings.ratio >= dsp::g_minStretchRatio && settings.ratio <= dsp::g_maxStretchRatio,
-				"ratio must be between 0.1 and 10");
+			const dsp::StretchLimits limits = dsp::stretchLimits(settings.preset, dsp::StretchMode::Offline);
+			require(settings.ratio >= limits.minRatio && settings.ratio <= limits.maxRatio,
+				"ratio must be between 0.1 and " + std::to_string(std::lround(limits.maxRatio)));
 			require(std::abs(settings.semitones + (settings.cents / 100.0)) <= dsp::g_maxPitchSemitones,
 				"the pitch shift must be within 48 semitones either way");
 			try
@@ -8971,18 +8973,22 @@ namespace gnubase::engine
 			{"media.stretch", 1,
 				"Time-stretches and pitch-shifts a media file, writes the result to path as a 32-bit float WAV file "
 				"and adds it as a new media file; path must not be one of the project's media files. ratio is the new "
-				"length over the old one, from 0.1 to 10 (default 1: "
+				"length over the old one, from 0.1 to 10, or 100 with the presets spectral and smear (default 1: "
 				"unchanged); semitones and cents shift the pitch, together within 48 semitones either way (default 0). "
 				"preset picks the algorithm: quality (default) and efficient for any material, drums, plucked, pads, "
-				"vocals, mix and solo tuned for kinds of material at a lower CPU cost. formants keeps the spectral "
-				"envelope when the pitch shifts, e.g. for voices. mode offline (default) analyzes the whole file first "
-				"for the best result; realtime processes it the way playback does, with ratios from 0.25 to 4 and "
-				"pitch "
-				"shifts within 24 semitones.",
+				"vocals, mix and solo tuned for kinds of material at a lower CPU cost, spectral and smear. " +
+					std::string(g_stretchParametersText) +
+					"formants keeps the spectral "
+					"envelope when the pitch shifts, e.g. for voices. mode offline (default) analyzes the whole file "
+					"first "
+					"for the best result; realtime processes it the way playback does, with ratios from 0.25 to 4 and "
+					"pitch "
+					"shifts within 24 semitones, but for the spectral presets, which are the same in both.",
 				objectSchema(
 					{{"media", idSchema}, {"path", stringSchema}, {"ratio", numberSchema}, {"semitones", numberSchema},
 						{"cents", numberSchema}, {"preset", enumSchema(dsp::stretchPresetNames())},
-						{"formants", booleanSchema}, {"mode", enumSchema(dsp::stretchModeNames())}},
+						{"formants", booleanSchema}, {"window", numberSchema}, {"smear", numberSchema},
+						{"formantShift", numberSchema}, {"mode", enumSchema(dsp::stretchModeNames())}},
 					{"media", "path"}),
 				resultSchema({"media"}), false},
 			stretchMedia);

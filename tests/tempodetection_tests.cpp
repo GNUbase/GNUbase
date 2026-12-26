@@ -326,6 +326,50 @@ TEST_CASE("tempo detection makes the tempo track follow a drum loop", "[integrat
 	}
 }
 
+TEST_CASE("the detected beats show before they change the tempo, and go on from a corrected one", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	const std::vector<double> truth = beatsOf(0.0, 104.0, 104.0, 21);
+	const int64_t event = addLoop(client, dir, drumLoop(truth, 12.0));
+	const Json before = run(client, "project.get");
+	const Json found = run(client, "tempo.detectBeats", {{"event", event}});
+	CHECK(run(client, "project.get") == before);
+	CHECK(found.at("start") == 0);
+	CHECK(found.at("end") == int64_t{12} * 48000);
+	const auto positions = found.at("positions").get<std::vector<int64_t>>();
+	REQUIRE(positions.size() >= 18);
+	for (size_t i = 0; i < 18; ++i)
+		CHECK(std::abs((static_cast<double>(positions[i]) / 48000.0) - truth[i]) < 0.005);
+	CHECK(found.at("sounds").size() >= 40); // kicks and hi-hats
+
+	// The third beat dragged to the hi-hat after it: the two before it stay, the ones after it are on the hi-hats.
+	const std::vector<int64_t> keep{positions[0], positions[1], (positions[2] + positions[3]) / 2};
+	const Json corrected = run(client, "tempo.detect", {{"event", event}, {"keep", keep}});
+	const auto beats = corrected.at("positions").get<std::vector<int64_t>>();
+	CHECK(corrected.at("beats") == beats.size());
+	REQUIRE(beats.size() > keep.size() + 5);
+	CHECK(std::equal(keep.begin(), keep.end(), beats.begin()));
+	const time::TempoMap map = tempoMap(corrected.at("tempo"));
+	for (size_t i = 0; i < beats.size(); ++i)
+	{
+		INFO("beat " << i);
+		CHECK(std::abs(map.toSeconds(static_cast<time::Ticks>(i) * g_ticksPerQuarter) -
+				  (static_cast<double>(beats[i]) / 48000.0)) < 0.001);
+		if (i > keep.size())
+			CHECK(std::abs((static_cast<double>(beats[i] - beats[i - 1]) / 48000.0) - (60.0 / 104.0)) < 0.02);
+	}
+	// Both commands find the same.
+	CHECK(run(client, "tempo.detectBeats", {{"event", event}, {"keep", keep}}).at("positions") ==
+		corrected.at("positions"));
+
+	CHECK_THAT(reject(client, "tempo.detectBeats", {{"event", event}, {"keep", {48000, 24000}}}),
+		ContainsSubstring("in order"));
+	CHECK_THAT(reject(client, "tempo.detectBeats", {{"event", event}, {"keep", {int64_t{13} * 48000}}}),
+		ContainsSubstring("within the event"));
+}
+
 TEST_CASE("tempo detection keeps musical content after old tempo events where it plays", "[integration]")
 {
 	const test::TempDir dir;

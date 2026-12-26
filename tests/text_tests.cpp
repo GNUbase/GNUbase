@@ -19,4 +19,18 @@ namespace
 		const std::string bytes = {'\xc3', '\x9c', '\xc4', 'A', '\x80', '\xff'};
 		CHECK(asciiLower(bytes) == std::string{'\xc3', '\x9c', '\xc4', 'a', '\x80', '\xff'});
 	}
+
+	TEST_CASE("isUtf8 tells valid UTF-8 from other bytes", "[unit]")
+	{
+		using gnubase::text::isUtf8;
+		CHECK(isUtf8(""));
+		CHECK(isUtf8("Cafe"));
+		CHECK(isUtf8("Caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x8E\xB5"));
+		CHECK_FALSE(isUtf8("Caf\xE9"));          // Latin-1, cut short
+		CHECK_FALSE(isUtf8("Caf\xE9.wav"));      // Latin-1
+		CHECK_FALSE(isUtf8("\x80"));             // a sequence's second byte
+		CHECK_FALSE(isUtf8("\xC1\x81"));         // overlong
+		CHECK_FALSE(isUtf8("\xED\xA0\x80"));     // a surrogate
+		CHECK_FALSE(isUtf8("\xF4\x90\x80\x80")); // above U+10FFFF
+	}
 }

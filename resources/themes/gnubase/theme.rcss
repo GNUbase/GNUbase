@@ -1881,6 +1881,14 @@
 	{
 		background-color: #e12ad8;
 	}
+	.td-beat-line
+	{
+		background-color: #10dff2;
+	}
+	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
+	{
+		background-color: #e12ad8;
+	}
 	.sa-bar
 	{
 		background-color: #10dff2;
@@ -2111,6 +2119,18 @@
 		background-color: #10dff2;
 	}
 	.pool-message.error
+	{
+		color: #ff5270;
+	}
+	.media-list span.detail
+	{
+		color: #aeb7d0;
+	}
+	.media-list listitem.folder.scanned span.name
+	{
+		color: #10dff2;
+	}
+	.media-message.error
 	{
 		color: #ff5270;
 	}

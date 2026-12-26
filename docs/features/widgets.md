@@ -145,10 +145,19 @@ attributes, through a data model or directly.
   focused item's submenu (with the state class `.open`) and focuses its first item, unless all its items are disabled;
   Left closes the submenu and goes back to its item. A submenu that keys opened closes when the mouse goes to another
   item of its menu or moves within one, and with its menu. Escape closes the innermost submenu that keys opened and,
-  with none open, every open menu. A menu that closes with the focus in it gives the focus to its item, if it is a
-  submenu, or else back to the element that had it when the menu opened (a text field or list that keeps its keys and
-  its focus zone), or to its document if that is gone, hidden, disabled, or the title that opened the menu, whose Space
-  and Enter would open it again. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+  with none open, every open menu. In a menu that scrolls, the keys scroll the item they focus into view (#1933).
+- The focus after a menu: a menu that closes with the focus in it gives the focus to its item, if it is a submenu, or
+  else back to the element that had it before the menu opened (a text field or list that keeps its keys and its focus
+  zone). A press on a title or button with a `menu` attribute takes the focus before the click opens the menu, so the
+  menu gives it back to the element that had it before the press (#3048), also when a click on the button closes the
+  menu, and when the press or the mouse goes from one menu's title to another's. If that element is gone, hidden or
+  disabled, the focus goes to the nearest element around it that is still there and takes it, so that its focus zone
+  keeps the keys, and at last to the document; never to a button with a menu, whose Space and Enter would open the menu
+  again. What took the focus meanwhile keeps it: the element that a click elsewhere hit, the one that the item's
+  command focused, or a dialog that opens during the item's click. When such a dialog closes, the menu gives the focus
+  back then, unless something else took it; with another modal dialog still open, that one has the focus, and the menu
+  waits until it closes too. A dialog that an item opens later, after a file dialog or an answer from the engine, isn't
+  covered. A docking zone that the item's command hid gives the focus to the main zone ([docking.md](docking.md)).
 - `<menubar>` holds the titles of menus: elements with a `menu` attribute, usually buttons. While one title's menu is
   open, the mouse over another title opens that one's menu instead; in a title's menu (and its submenus) Right and
   Left open the next and previous title's menu where they don't go into or out of a submenu, with its first item
@@ -333,7 +342,12 @@ and Left move between the open menus, also from a submenu, skipping a disabled t
 menu, closing a context menu, and closes it, leaving the focus out of the closed menu (not on macOS, nor with another
 key, a click, a mouse button going up or the wheel, nor when SDL releases Alt as the window loses the keyboard or
 presses it as the window gets it, nor when the window moves or resizes meanwhile, nor for AltGr, nor behind a
-modal dialog; `tests/menubaralt_tests.cpp`). A right click with each modifier key opens the
+modal dialog; `tests/menubaralt_tests.cpp`). A closed menu gives the focus back to the text field that had it before
+the press on its button, closed by an item, Escape, the button or a press on another menu's button, along the menu bar,
+from a submenu and after a press let go elsewhere; to what is around the field when that is gone or disabled; not when
+a click elsewhere or an item's listener moved the focus; and after the dialog that an item opened closed, by a button,
+Enter or Escape, modal or not, with another dialog over it or not (#3048). A
+right click with each modifier key opens the
 `modifiercontextmenu`, and the `contextmenu` where an element has no other. Tooltips show after a rest, a shown one
 stays when its element is rendered anew with the same title, and they go with the mouse. Notifications show for their
 duration, again when set again. Dialogs open in the middle, move by their title bar, and close with Enter, Escape and

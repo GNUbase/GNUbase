@@ -9,6 +9,7 @@
 #include "engine/media/audiocd.h"
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
+#include "engine/media/medialibrary.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
@@ -193,6 +194,7 @@ namespace gnubase::engine
 		m_project->registerCommands(*this, *m_jobs);
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
+		registerMediaLibraryCommands(*this, *m_jobs);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);

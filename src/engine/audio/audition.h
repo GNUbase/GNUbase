@@ -28,17 +28,18 @@ namespace gnubase::engine
 	class Audition
 	{
 	public:
-		// What is auditioned: an audio track, or a media file, with the clip whose fades it plays it with (0 for
-		// what isn't).
+		// What is auditioned: an audio track, a media file, with the clip whose fades it plays it with (0 for
+		// what isn't), or an audio file that isn't the project's, by its path (empty for none).
 		struct Subject
 		{
 			ObjectId track = 0;
 			ObjectId media = 0;
 			ObjectId clip = 0;
+			std::string file;
 
 			bool operator==(const Subject& other) const
 			{
-				return track == other.track && media == other.media && clip == other.clip;
+				return track == other.track && media == other.media && clip == other.clip && file == other.file;
 			}
 			bool operator!=(const Subject& other) const { return !(*this == other); }
 		};
