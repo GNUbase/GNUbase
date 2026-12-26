@@ -72,6 +72,10 @@ namespace gnubase::midi
 
 		virtual std::string name() const = 0; // e.g. "dummy", "winmm"
 
+		// The name of another backend, after this one in makeBackends, that has the same devices: one of the two is
+		// used, this one where the user chose it and its ports can be listed. Empty for a backend that stands alone.
+		virtual std::string replaces() const { return {}; }
+
 		// The ports there are now. Throws std::runtime_error if the driver can't list them.
 		virtual std::vector<PortInfo> ports() = 0;
 
