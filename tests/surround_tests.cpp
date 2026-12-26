@@ -355,7 +355,7 @@ TEST_CASE("Ambisonics converts between AmbiX and FuMa up to the third order", "[
 		RotationGains back{};
 		ambisonicsFuMaGains(order, false, forward);
 		ambisonicsFuMaGains(order, true, back);
-		const size_t count = static_cast<size_t>((order + 1) * (order + 1));
+		const auto count = static_cast<size_t>(order + 1) * static_cast<size_t>(order + 1);
 		for (size_t to = 0; to < count; ++to)
 			for (size_t from = 0; from < count; ++from)
 			{

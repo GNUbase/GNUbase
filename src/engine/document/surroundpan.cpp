@@ -378,7 +378,7 @@ namespace gnubase::engine
 		const std::array<double, 16> sn3dToFuMa = {1.0 / std::sqrt(2.0), 1.0, 1.0, 1.0, 2.0 / std::sqrt(3.0),
 			2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), sqrt8of5,
 			threeOverSqrt5, threeSqrt10Over8, 1.0, threeSqrt10Over8, threeOverSqrt5, sqrt8of5};
-		const size_t count = static_cast<size_t>((order + 1) * (order + 1));
+		const auto count = static_cast<size_t>(order + 1) * static_cast<size_t>(order + 1);
 		for (size_t fuMa = 0; fuMa < count; ++fuMa)
 		{
 			const size_t acn = fuMaToAcn[fuMa];

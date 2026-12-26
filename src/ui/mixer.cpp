@@ -498,7 +498,7 @@ namespace gnubase::ui
 					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
 					surroundRow += knob(std::string("surround.") + key, info.name.c_str(),
 						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
-					if (surroundRow.size() > 0 && info.id % 3 == 2)
+					if (!surroundRow.empty() && info.id % 3 == 2)
 						surroundPan += row(std::exchange(surroundRow, {}));
 				}
 			if (!surroundRow.empty())
@@ -516,17 +516,23 @@ namespace gnubase::ui
 					if (field.flag)
 					{
 						const std::string key = field.key;
-						const char* label = key == "decoderFlipLeftRight" ? "L/R"
-							: key == "decoderFlipFrontBack"               ? "F/B"
-							: key == "decoderFlipTopBottom"               ? "T/B"
-							: key == "decoderFrontFocus"                  ? "Focus"
-																		  : "Head";
+						const char* label = "Head";
+						if (key == "decoderFlipLeftRight")
+							label = "L/R";
+						else if (key == "decoderFlipFrontBack")
+							label = "F/B";
+						else if (key == "decoderFlipTopBottom")
+							label = "T/B";
+						else if (key == "decoderFrontFocus")
+							label = "Focus";
 						decoderRow += toggle(param, info.name.c_str(), label);
 					}
 					else
+					{
 						decoderRow += knob(param, info.name.c_str(), {info.minimum, info.maximum, info.defaultValue},
 							info.unit.c_str());
-					if (decoderRow.size() > 0 && (info.id - engine::StripParameter::DecoderFlipLeftRight) % 3 == 2)
+					}
+					if (!decoderRow.empty() && (info.id - engine::StripParameter::DecoderFlipLeftRight) % 3 == 2)
 						decoderPan += row(std::exchange(decoderRow, {}));
 				}
 			if (!decoderRow.empty())

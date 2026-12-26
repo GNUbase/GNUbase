@@ -1470,10 +1470,11 @@ namespace gnubase::engine
 				const bool topBottom = settings.decoderFlipTopBottom >= 0.5;
 				std::array<float, g_maxFormatSpeakers> signs{};
 				for (size_t s = 0; s < from; ++s)
-					signs[s] = ((leftRight && (parity[s] & 2U) != 0) ^ (frontBack && (parity[s] & 1U) != 0) ^
-								   (topBottom && (parity[s] & 4U) != 0))
-						? -1.0f
-						: 1.0f;
+				{
+					const int flips = (leftRight && (parity[s] & 2U) != 0 ? 1 : 0) +
+						(frontBack && (parity[s] & 1U) != 0 ? 1 : 0) + (topBottom && (parity[s] & 4U) != 0 ? 1 : 0);
+					signs[s] = flips % 2 != 0 ? -1.0f : 1.0f;
+				}
 				std::array<float, g_maxFormatSpeakers> focus{};
 				focus.fill(1.0f);
 				const bool focused = settings.decoderFrontFocus >= 0.5;
@@ -1506,7 +1507,7 @@ namespace gnubase::engine
 					? static_cast<float>(
 						  std::clamp(settings.decoderLfe, 0.0, 100.0) / 100.0 / static_cast<double>(nonLfeSpeakers))
 					: 0.0f;
-				const float faderGain = static_cast<float>(volume * audible);
+				const auto faderGain = static_cast<float>(volume * audible);
 				std::array<float, g_maxFormatSpeakers> input{};
 				std::array<float, g_maxFormatSpeakers> decoded{};
 				for (uint32_t frame = i; frame < until; ++frame)
@@ -1865,7 +1866,7 @@ namespace gnubase::engine
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law}, m_pan(pan)
+		  m_panning{panner, StereoPanner::Balance, false, law, {}}, m_pan(pan)
 	{
 	}
 

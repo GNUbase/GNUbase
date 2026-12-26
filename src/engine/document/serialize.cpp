@@ -3167,8 +3167,12 @@ namespace gnubase::engine
 				const Json& value = surround.at(field.key);
 				if (!value.is_boolean() && !value.is_number())
 					throw std::invalid_argument(std::string("surround.") + field.key + " must be true or false");
-				sections.surround.*field.member =
-					(value.is_boolean() ? value.get<bool>() : value.get<double>() >= 0.5) ? 1.0 : 0.0;
+				bool on = false;
+				if (value.is_boolean())
+					on = value.get<bool>();
+				else
+					on = value.get<double>() >= 0.5;
+				sections.surround.*field.member = on ? 1.0 : 0.0;
 			}
 		return sections;
 	}

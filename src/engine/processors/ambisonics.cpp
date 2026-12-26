@@ -80,7 +80,13 @@ namespace gnubase::engine::processors
 	void AmbisonicsConverter::process(const graph::ProcessContext& context) noexcept
 	{
 		const size_t channels = static_cast<size_t>(std::max(context.channels, 0));
-		const int order = channels == 4 ? 1 : channels == 9 ? 2 : channels == 16 ? 3 : 0;
+		int order = 0;
+		if (channels == 4)
+			order = 1;
+		else if (channels == 9)
+			order = 2;
+		else if (channels == 16)
+			order = 3;
 		splitAtEvents(
 			context,
 			[this](const graph::ProcessEvent& event)
