@@ -263,7 +263,7 @@ TEST_CASE("channel.latency shows what the latency test plugin reports from its h
 		latency = latencyOf(client, channel);
 		CHECK(sourceOf(latency, "insert").at("lowLatency") == constrained);
 		CHECK(sourceOf(latency, "insert").at("off") == false);
-		CHECK(latency.at("total") == 480); // the mode changes nothing in this plugin
+		CHECK(latency.at("total") == (constrained ? 120 : 480)); // the mode leaves a quarter
 	}
 }
 #endif

@@ -1191,9 +1191,9 @@ TEST_CASE("auditioning a media file plays its frames, also outside the events th
 	CHECK_THAT(song.client.call("audition.start", {{"media", media}, {"position", 4001}}).error,
 		ContainsSubstring("position must be 0 to 4000"));
 	CHECK_THAT(song.client.call("audition.scrub", {{"media", media}, {"track", track.id}, {"position", 0}}).error,
-		ContainsSubstring("track, tracks, media, clip or file"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 	CHECK_THAT(song.client.call("audition.start", {{"position", 0}}).error,
-		ContainsSubstring("track, tracks, media, clip or file"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 
 	// Positions are the file's frames: the last 500 frames of a file at half the project's rate play for 1000
 	// samples.
@@ -1294,7 +1294,7 @@ TEST_CASE("auditioning a file outside the project plays it without adding it", "
 	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"position", 4001}}).error,
 		ContainsSubstring("position must be 0 to 4000"));
 	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"media", 1}, {"position", 0}}).error,
-		ContainsSubstring("track, tracks, media, clip or file"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 }
 
 TEST_CASE("auditioning a clip plays its media file with the clip's fades", "[integration]")
@@ -1346,7 +1346,7 @@ TEST_CASE("auditioning a clip plays its media file with the clip's fades", "[int
 	// Its errors: a clip that isn't there, a clip and a media file.
 	CHECK(song.client.call("audition.start", {{"clip", 999}, {"position", 0}}).error == "no clip 999");
 	CHECK_THAT(song.client.call("audition.scrub", {{"clip", clip}, {"media", media}, {"position", 0}}).error,
-		ContainsSubstring("track, tracks, media, clip or file"));
+		ContainsSubstring("track, tracks, media, clip, file or cd"));
 }
 
 TEST_CASE("auditioning a media file needs its sample rate and length", "[integration]")
