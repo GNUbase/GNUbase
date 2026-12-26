@@ -81,7 +81,7 @@ namespace gnubase::audio
 		double pan = -1.0;
 	};
 
-	// A MIDI 1.0 channel message at a frame within a block.
+	// A MIDI channel message at a frame within a block.
 	struct MidiMessage
 	{
 		uint32_t offset = 0;
@@ -91,11 +91,15 @@ namespace gnubase::audio
 		// (0x10-0x1F) and its 16-bit data; type 0 for none. Backends that receive MIDI 2.0 set it.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// The MIDI 2.0 channel voice packet (UMP type 4, without its group) that the message is, at full resolution
+		// (#1871); zeros for a MIDI 1.0 message. bytes are its translation to MIDI 1.0. What MIDI 1.0 doesn't have, a
+		// per-note controller or pitch bend, has a packet and size 0.
+		std::array<uint32_t, 2> packet{};
 
 		bool operator==(const MidiMessage& other) const
 		{
 			return offset == other.offset && size == other.size && bytes == other.bytes &&
-				attributeType == other.attributeType && attributeData == other.attributeData;
+				attributeType == other.attributeType && attributeData == other.attributeData && packet == other.packet;
 		}
 	};
 

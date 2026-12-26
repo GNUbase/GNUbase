@@ -110,9 +110,6 @@ namespace gnubase::midi
 			throw std::runtime_error(std::string(input ? "no MIDI input " : "no MIDI output ") + id);
 		}
 
-		// Words in a Universal MIDI Packet, by message type.
-		constexpr std::array<UInt32, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
-
 		class CoreMidiInput : public Input
 		{
 		public:
@@ -141,46 +138,16 @@ namespace gnubase::midi
 			CoreMidiInput& operator=(const CoreMidiInput&) = delete;
 
 		private:
-			// CoreMIDI's thread. Channel messages are type 2 (MIDI 1.0) or type 4 (MIDI 2.0, whose note-on carries an
-			// attribute), system messages type 1; SysEx (type 3) isn't carried.
+			// CoreMIDI's thread. Channel messages are type 2 (MIDI 1.0) or type 4 (MIDI 2.0), system messages type 1.
 			void received(const MIDIEventList& list) const
 			{
 				const MIDIEventPacket* packet = list.packet;
 				for (UInt32 p = 0; p < list.numPackets; ++p, packet = MIDIEventPacketNext(packet))
 				{
 					const HostTime time = fromMach(packet->timeStamp);
-					for (UInt32 w = 0; w < packet->wordCount;)
-					{
-						const UInt32 type = packet->words[w] >> 28U;
-						const UInt32 words = g_packetWords[type];
-						if (w + words > packet->wordCount)
-							break;
-						audio::MidiMessage message;
-						if (type == 1 || type == 2)
-						{
-							const UInt32 word = packet->words[w];
-							message.bytes = {static_cast<uint8_t>(word >> 16U),
-								static_cast<uint8_t>((word >> 8U) & 0x7fU), static_cast<uint8_t>(word & 0x7fU)};
-							const int size = messageSize(message.bytes[0]);
-							if (size == 0)
-							{
-								w += words;
-								continue;
-							}
-							message.size = static_cast<uint8_t>(size);
-							for (size_t i = message.size; i < message.bytes.size(); ++i)
-								message.bytes[i] = 0;
-							m_receiver(message, time);
-						}
-						else if (type == 4)
-						{
-							std::array<audio::MidiMessage, 4> messages;
-							const size_t count = decodeMidi2Voice(packet->words[w], packet->words[w + 1], messages);
-							for (size_t i = 0; i < count; ++i)
-								m_receiver(messages[i], time);
-						}
-						w += words;
-					}
+					readPackets(packet->words, packet->wordCount,
+						[this, time](uint8_t /*group*/, const audio::MidiMessage& message)
+						{ m_receiver(message, time); });
 				}
 			}
 

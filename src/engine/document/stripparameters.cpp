@@ -77,6 +77,20 @@ namespace gnubase::engine
 					onOff(P::LimiterOn, "Limiter"),
 					number(P::LimiterThreshold, "Limiter Threshold", -30.0, 0.0, limiter.threshold, "dB"),
 					number(P::LimiterRelease, "Limiter Release", 1.0, 1000.0, limiter.release, "ms")});
+			// The names are the reference's (pp. 816-817, 819-820, 857).
+			const auto percent = [](P::Id id, const char* name, double defaultValue = 0.0)
+			{ return number(id, name, 0.0, 100.0, defaultValue, "%"); };
+			list.insert(list.end(),
+				{number(P::SurroundFront, "Rear-Front Pan", -1.0, 1.0, defaults.surround.front),
+					number(P::SurroundHeight, "Bottom-Top Pan", -1.0, 1.0, defaults.surround.height),
+					percent(P::SurroundWidth, "Signal Width", defaults.surround.width),
+					number(P::SurroundRotation, "Rotate Signal", -180.0, 180.0, defaults.surround.rotation, "°"),
+					percent(P::SurroundCenterDistribution, "Center Distribution"),
+					percent(P::SurroundFrontDivergence, "Front Divergence"),
+					percent(P::SurroundSideDivergence, "Front/Rear Divergence"),
+					percent(P::SurroundRearDivergence, "Rear Divergence"),
+					percent(P::SurroundHeightDivergence, "Height Divergence"), percent(P::SurroundLfe, "LFE Level"),
+					percent(P::SurroundSourceSize, "Source Size")});
 			return list;
 		}
 
@@ -156,6 +170,8 @@ namespace gnubase::engine
 		case AutomationTargetType::Strip:
 			if (isPreSection(target.parameter))
 				return "others";
+			if (isSurroundPan(target.parameter))
+				return "pan";
 			return target.parameter < StripParameter::GateOn ? "eq" : "dynamics";
 		case AutomationTargetType::Instrument:
 		case AutomationTargetType::MidiEffect:
@@ -181,6 +197,11 @@ namespace gnubase::engine
 	{
 		using P = StripParameter;
 		const auto flag = [](bool on) { return on ? 1.0 : 0.0; };
+		if (isSurroundPan(id))
+		{
+			const size_t field = id - P::SurroundFront;
+			return field < g_surroundFields.size() ? sections.surround.*g_surroundFields[field].member : 0.0;
+		}
 		switch (id)
 		{
 		case P::PreGain:
@@ -255,6 +276,12 @@ namespace gnubase::engine
 	{
 		using P = StripParameter;
 		const bool on = value >= 0.5;
+		if (isSurroundPan(id))
+		{
+			if (const size_t field = id - P::SurroundFront; field < g_surroundFields.size())
+				sections.surround.*g_surroundFields[field].member = value;
+			return;
+		}
 		switch (id)
 		{
 		case P::PreGain:

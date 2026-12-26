@@ -73,14 +73,13 @@ namespace gnubase::engine
 						[id](const RenderChannel& item) { return item.id == id; });
 					require(channel != snapshot.channels.end(), "there is no audio channel " + std::to_string(id));
 					format = channel->format;
-					const auto panned = pannerOutput(channel->panner);
+					const ChannelFormat panned = channel->panned;
 					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
 						format = panned;
 				}
 				require(channelCount(format) > 0, "channel has no audio");
-				require(settings.at("format") != "mp3" || settings.at("channelMode") != "interleaved" ||
-						channelCount(format) <= 2 || complete,
-					"MP3 files have at most two channels; choose another channelMode");
+				if (!complete)
+					checkFileChannels(settings, channelCount(format), "the channel or bus");
 				if (settings.at("channelMode") == "leftRight" && !complete)
 				{
 					const auto& layout = speakers(format);

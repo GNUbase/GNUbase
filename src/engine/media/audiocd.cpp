@@ -57,6 +57,66 @@ namespace gnubase::engine
 			}
 		}
 
+		class CdTrackReader final : public AudioFileReader
+		{
+		public:
+			explicit CdTrackReader(CdTrack track) : m_track(std::move(track))
+			{
+				m_info.sampleFormat = SampleFormat::Int16;
+				m_info.sampleRate = cd::g_sampleRate;
+				m_info.channels = 2;
+				m_info.frames = m_track.track.sectors * cd::g_framesPerSector;
+			}
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				frames = std::min(frames, static_cast<size_t>(m_info.frames - m_position));
+				size_t done = 0;
+				while (done < frames)
+				{
+					const int64_t sector = m_position / cd::g_framesPerSector;
+					const auto skip = static_cast<size_t>(m_position % cd::g_framesPerSector);
+					const auto sectors = static_cast<int>(
+						std::min<size_t>(g_sectorsPerRead, ((skip + frames - done - 1) / cd::g_framesPerSector) + 1));
+					m_samples.assign(static_cast<size_t>(sectors) * cd::g_framesPerSector * 2, 0);
+					try
+					{
+						m_track.drive->read(m_track.track.start + sector, sectors, m_samples.data());
+					}
+					catch (const std::runtime_error&)
+					{
+						m_samples.assign(m_samples.size(), 0); // a scratch: go on after it
+					}
+					const size_t take = std::min(frames - done, (m_samples.size() / 2) - skip);
+					for (size_t i = 0; i < take * 2; ++i)
+						buffer[(done * 2) + i] = static_cast<float>(m_samples[(skip * 2) + i]) / 32768.0F;
+					done += take;
+					m_position += static_cast<int64_t>(take);
+				}
+				return done;
+			}
+
+		protected:
+			bool seekTo(time::Samples frame) override
+			{
+				m_position = frame;
+				return true;
+			}
+
+		private:
+			CdTrack m_track;
+			int64_t m_position = 0;
+			std::vector<int16_t> m_samples;
+		};
+
+		// The name a track's file gets without another: its title in the CD-Text, or Track and its number.
+		std::string defaultName(const cd::Track& track)
+		{
+			if (!track.name.empty())
+				return safeFileName(track.name);
+			return std::string(track.number < 10 ? "Track 0" : "Track ") + std::to_string(track.number);
+		}
+
 		// A section of a CD track to copy into a file.
 		struct Copy
 		{
@@ -152,6 +212,18 @@ namespace gnubase::engine
 					"sector " + std::to_string(unsettled.front()) + " reads differently every time");
 		}
 
+		// Lets the drive read as fast as it can again, for the preview and other programs.
+		void resetSpeed(cd::Drive& drive)
+		{
+			try
+			{
+				drive.setSpeed(0);
+			}
+			catch (const std::runtime_error&) // NOLINT(bugprone-empty-catch): the drive is gone, and its speed with it
+			{
+			}
+		}
+
 		// Writes the sections into WAV files in folder, adding each file to written as it is made.
 		void copyTracks(cd::Drive& drive, const Audio& audio, const std::vector<Copy>& copies, const fs::path& folder,
 			bool secure, JobContext& job, std::vector<std::string>& written)
@@ -200,6 +272,23 @@ namespace gnubase::engine
 		}
 	}
 
+	CdTrack findCdTrack(const CdDrives& drives, const std::string& drive, int number)
+	{
+		CdTrack result{findDrive(drives, drive), {}};
+		for (const cd::Track& track : tracksOf(*result.drive))
+			if (track.number == number)
+			{
+				result.track = track;
+				return result;
+			}
+		throw CommandError("the CD has no audio track " + std::to_string(number));
+	}
+
+	std::unique_ptr<AudioFileReader> openCdTrack(const CdTrack& track)
+	{
+		return std::make_unique<CdTrackReader>(track);
+	}
+
 	void registerAudioCdCommands(Engine& engine, Jobs& jobs, const ProjectModel& project, const CdDrives& drives)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -208,28 +297,49 @@ namespace gnubase::engine
 		const Json frames = {{"type", "integer"}, {"minimum", 0}};
 
 		engine.registerCommand(
-			{"audioCd.drives", 1, "The CD drives there are, by id (such as D: or /dev/sr0); none on macOS yet.",
+			{"audioCd.drives", 1,
+				"The CD drives there are, by id (such as D: or /dev/sr0); none on macOS yet. folder is where "
+				"audioCd.import copies tracks without another folder, empty without one.",
 				CommandInfo{}.parameters,
 				{{"type", "object"},
 					{"properties",
 						{{"drives",
-							{{"type", "array"},
-								{"items",
-									{{"type", "object"}, {"properties", {{"id", text}}}, {"required", {"id"}}}}}}}},
-					{"required", {"drives"}}},
+							 {{"type", "array"},
+								 {"items",
+									 {{"type", "object"}, {"properties", {{"id", text}}}, {"required", {"id"}}}}}},
+							{"folder", text}}},
+					{"required", {"drives", "folder"}}},
 				true},
-			[&drives](CommandContext&)
+			[&drives, &project](CommandContext&)
 			{
 				Json list = Json::array();
 				for (const std::shared_ptr<cd::Drive>& drive : drives())
 					list.push_back({{"id", drive->id()}});
-				return Json{{"drives", std::move(list)}};
+				return Json{{"drives", std::move(list)}, {"folder", project.writeFolder().u8string()}};
+			});
+
+		engine.registerCommand({"audioCd.eject", 1, "Opens the tray of drive (an id from audioCd.drives).",
+								   {{"type", "object"}, {"additionalProperties", false},
+									   {"properties", {{"drive", text}}}, {"required", {"drive"}}},
+								   CommandInfo{}.parameters, false},
+			[&drives](CommandContext& context)
+			{
+				try
+				{
+					findDrive(drives, context.parameters().at("drive").get<std::string>())->eject();
+				}
+				catch (const std::runtime_error& error)
+				{
+					throw CommandError(error.what());
+				}
+				return Json::object();
 			});
 
 		engine.registerCommand(
 			{"audioCd.tracks", 1,
-				"The audio tracks of the CD in drive (an id from audioCd.drives): their numbers and lengths in sample "
-				"frames at 44.1 kHz (4 bytes each in the files audioCd.import writes). Fails without a disc.",
+				"The audio tracks of the CD in drive (an id from audioCd.drives): their numbers, lengths in sample "
+				"frames at 44.1 kHz (4 bytes each in the files audioCd.import writes) and names, the titles in the "
+				"disc's CD-Text as file names, or empty. Fails without a disc.",
 				{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"drive", text}}},
 					{"required", {"drive"}}},
 				{{"type", "object"},
@@ -237,8 +347,9 @@ namespace gnubase::engine
 						{{"tracks",
 							{{"type", "array"},
 								{"items",
-									{{"type", "object"}, {"properties", {{"number", integer}, {"length", integer}}},
-										{"required", {"number", "length"}}}}}}}},
+									{{"type", "object"},
+										{"properties", {{"number", integer}, {"length", integer}, {"name", text}}},
+										{"required", {"number", "length", "name"}}}}}}}},
 					{"required", {"tracks"}}},
 				true},
 			[&drives](CommandContext& context)
@@ -246,7 +357,8 @@ namespace gnubase::engine
 				const auto drive = findDrive(drives, context.parameters().at("drive").get<std::string>());
 				Json list = Json::array();
 				for (const cd::Track& track : tracksOf(*drive))
-					list.push_back({{"number", track.number}, {"length", track.sectors * cd::g_framesPerSector}});
+					list.push_back({{"number", track.number}, {"length", track.sectors * cd::g_framesPerSector},
+						{"name", track.name.empty() ? track.name : safeFileName(track.name)}});
 				return Json{{"tracks", std::move(list)}};
 			});
 
@@ -258,12 +370,14 @@ namespace gnubase::engine
 				"at 44.1 kHz from the track's start (default: the whole track), as File > Import > Audio CD does. A "
 				"job reads them into 16-bit stereo WAV files at 44.1 kHz in folder (default: the project's media "
 				"folder, or for a project without a file the folder its recordings go to), named name (default "
-				"Track and its number, two digits) or a free name after it. With secure, each chunk is read again "
+				"the track's title in the CD-Text, else Track and its number, two digits) or a free name after it. "
+				"speed limits how fast the drive reads, as a multiple of playback (default 0: as fast as it can). "
+				"With secure, each chunk is read again "
 				"until two reads agree (error checking and correction), and the job fails where they never do. Then it "
 				"imports the files with audioFile.import at position, in sample frames from the project start "
-				"(default 0), each on a new track, or with clipsOnly into the pool only: one undo step. Returns the "
-				"job "
-				"at once; its result is audioFile.import's with the files it wrote. job.cancel stops it, and a job "
+				"(default 0), each on a new track, or with clipsOnly into the pool only: one undo step. With "
+				"copyOnly it only writes the files, for audioFile.import later. Returns the job at once; its result is "
+				"audioFile.import's with the files it wrote. job.cancel stops it, and a job "
 				"that doesn't complete removes the files it wrote.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
@@ -276,7 +390,8 @@ namespace gnubase::engine
 												{{"number", integer}, {"start", frames}, {"end", frames},
 													{"name", text}}},
 											{"required", {"number"}}}}}},
-							{"folder", text}, {"secure", boolean}, {"position", frames}, {"clipsOnly", boolean}}},
+							{"folder", text}, {"secure", boolean}, {"position", frames}, {"clipsOnly", boolean},
+							{"copyOnly", boolean}, {"speed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}}},
 					{"required", {"drive", "tracks"}}},
 				{{"type", "object"}, {"properties", {{"job", jobSchema}}}, {"required", {"job"}}}, false},
 			[&jobs, &project, &drives](CommandContext& context)
@@ -299,8 +414,7 @@ namespace gnubase::engine
 					require(start < end && end <= length,
 						"track " + std::to_string(number) + " has " + std::to_string(length) +
 							" frames: start must come before end, and end can't be after it");
-					std::string name =
-						chosen.value("name", std::string(number < 10 ? "Track 0" : "Track ") + std::to_string(number));
+					std::string name = chosen.value("name", defaultName(*track));
 					const std::string problem = fileNameProblem(name);
 					require(problem.empty(), problem);
 					copies.push_back({track->start + (start / cd::g_framesPerSector), start % cd::g_framesPerSector,
@@ -318,13 +432,18 @@ namespace gnubase::engine
 					jobs.start(
 						"audioCd.import",
 						[drive = std::move(drive), audio, copies = std::move(copies), folder,
-							secure = parameters.value("secure", false), import = std::move(import),
+							secure = parameters.value("secure", false), speed = parameters.value("speed", 0),
+							copyOnly = parameters.value("copyOnly", false), import = std::move(import),
 							revision = project.openedRevision()](JobContext& job) mutable
 						{
 							std::vector<std::string> written;
 							try
 							{
+								drive->setSpeed(speed);
 								copyTracks(*drive, audio, copies, folder, secure, job, written);
+								resetSpeed(*drive);
+								if (copyOnly)
+									return Json{{"files", written}};
 								if (!projectStillOpen(job, revision))
 									throw std::runtime_error("another project was opened meanwhile");
 								import["files"] = written;
@@ -339,6 +458,7 @@ namespace gnubase::engine
 							}
 							catch (...)
 							{
+								resetSpeed(*drive);
 								removeFiles(written);
 								throw;
 							}

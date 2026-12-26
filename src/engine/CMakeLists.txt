@@ -73,6 +73,15 @@ if(NOT MSVC)
 	target_compile_options(gnubase-faad2 PRIVATE -ffp-contract=off)
 endif()
 
+# VelociLoops (public domain) reads REX loops for audiofile/rexfile.cpp (#479). Third-party code, as above.
+set(velociloops ${PROJECT_SOURCE_DIR}/ext/velociloops)
+add_library(gnubase-velociloops STATIC ${velociloops}/src/velociloops.cpp)
+target_include_directories(gnubase-velociloops SYSTEM PUBLIC ${velociloops}/include)
+target_compile_features(gnubase-velociloops PRIVATE cxx_std_17)
+if(NOT MSVC)
+	target_compile_options(gnubase-velociloops PRIVATE -ffp-contract=off)
+endif()
+
 # libvorbis (BSD-3-Clause) with libogg reads and writes Ogg Vorbis files, and LAME (LGPL-2.0-or-later) writes MP3 files
 # (#2412). Third-party code, without GNUbase's warnings and clang-tidy checks. LAME is plain C here, without its
 # assembler, SSE and decoder parts; what its configure script finds out is given below.
@@ -254,12 +263,16 @@ add_library(gnubase-engine STATIC
 	analysis/pitch.cpp analysis/pitch.h
 	analysis/statistics.cpp analysis/statistics.h
 	analysis/tempodetect.cpp analysis/tempodetect.h
+	audio/admdocument.cpp audio/admdocument.h
+	audio/admexport.cpp
 	audio/analysiscommands.cpp
 	audio/arranger.cpp audio/arranger.h
 	audio/audioengine.cpp audio/audioengine.h
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
+	audio/controlroom.cpp audio/controlroom.h
 	audio/cuedchase.cpp audio/cuedchase.h
+	audio/eqresponse.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
@@ -275,6 +288,7 @@ add_library(gnubase-engine STATIC
 	audio/mixdownchunks.cpp
 	audio/mixdownchunks.h
 	audio/mixdownfiles.h
+	audio/modulation.cpp audio/modulation.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
 	audio/preview.cpp audio/preview.h
@@ -292,8 +306,10 @@ add_library(gnubase-engine STATIC
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
+	audiofile/moviereader.cpp audiofile/moviereader.h
 	audiofile/reader.cpp
 	audiofile/resampler.cpp audiofile/resampler.h
+	audiofile/rexfile.cpp audiofile/rexfile.h
 	audiofile/writer.cpp
 	automationstamp.h
 	clock.cpp clock.h
@@ -311,6 +327,7 @@ add_library(gnubase-engine STATIC
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
 	document/chordtrack.cpp document/chordtrack.h
+	document/clipframes.cpp document/clipframes.h
 	document/document.cpp document/document.h
 	document/drumtrack.cpp document/drumtrack.h
 	document/editors.cpp document/editors.h
@@ -333,6 +350,7 @@ add_library(gnubase-engine STATIC
 	document/mixerfunctions.cpp document/mixerfunctions.h
 	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/mixerviews.cpp document/mixerviews.h
+	document/modulators.cpp document/modulators.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
 	document/offlineprocessing.cpp document/offlineprocessing.h
@@ -353,6 +371,7 @@ add_library(gnubase-engine STATIC
 	document/signature.cpp
 	document/snap.cpp document/snap.h
 	document/stripparameters.cpp document/stripparameters.h
+	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
 	document/trackpresets.cpp document/trackpresets.h
@@ -397,6 +416,7 @@ add_library(gnubase-engine STATIC
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/drumscore.cpp midi/drumscore.h
+	midi/dynamics.cpp midi/dynamics.h
 	midi/effects.h
 	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h
@@ -415,6 +435,7 @@ add_library(gnubase-engine STATIC
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
 	midi/trackchannel.h
+	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
 	omf/omf.cpp omf/omf.h
@@ -423,10 +444,13 @@ add_library(gnubase-engine STATIC
 	peaks/peaks.cpp peaks/peaks.h
 	plugins/effectevents.cpp plugins/effectevents.h
 	plugins/hostmanager.cpp plugins/hostmanager.h
+	plugins/pluginbinary.cpp plugins/pluginbinary.h
 	plugins/pluginmanager.cpp plugins/pluginmanager.h
 	plugins/pluginscanner.cpp plugins/pluginscanner.h
 	plugins/pluginslot.cpp plugins/pluginslot.h
 	plugins/slotinstances.cpp plugins/slotinstances.h
+	plugins/systemcomponents.cpp plugins/systemcomponents.h
+	processors/ambisonics.cpp processors/ambisonics.h
 	processors/builtin.cpp processors/builtin.h
 	processors/builtinplugin.cpp processors/builtinplugin.h
 	processors/drummachine.cpp processors/drummachine.h
@@ -447,5 +471,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-velociloops gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)

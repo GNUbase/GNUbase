@@ -272,9 +272,9 @@ namespace gnubase::test
 		return cropped;
 	}
 
-	void UiApp::checkGolden(const std::string& name, const ui::Image& image)
+	void UiApp::checkGolden(const std::string& name, const ui::Image& image, size_t oneIn)
 	{
-		const ImageDiff diff = compareWithGolden("ui/" + name, image, {8, image.pixels.size() / 4 / 500});
+		const ImageDiff diff = compareWithGolden("ui/" + name, image, {8, image.pixels.size() / 4 / oneIn});
 		INFO(diff.report);
 		CHECK(diff.equal);
 	}

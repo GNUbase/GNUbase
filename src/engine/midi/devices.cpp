@@ -95,18 +95,18 @@ namespace gnubase::engine::midi
 		}
 
 		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-17): each a name, the MIDI channel it
-		// sends on (1 to 16, 1 if left out) and its controls, each a name, a kind (knob, the default, fader or switch)
-		// and the MIDI controller it sends, with a range from min (0) to max (127) and the default value it starts at
-		// (min). A switch sends only min and max.
+		// sends on (1 to 16, 1 if left out) and its controls, each a name, a kind (knob, the default, fader, dataEntry
+		// or switch) and the MIDI controller it sends, with a range from min (0) to max (127) and the default value it
+		// starts at (min). A switch sends only min and max, and a label is only its name.
 		Json panelsSchema()
 		{
 			const Json value = {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}};
 			const Json control = {{"type", "object"},
 				{"properties",
 					{{"name", {{"type", "string"}}},
-						{"kind", {{"type", "string"}, {"enum", {"knob", "fader", "switch"}}}}, {"controller", value},
-						{"min", value}, {"max", value}, {"default", value}}},
-				{"required", {"name", "controller"}}, {"additionalProperties", false}};
+						{"kind", {{"type", "string"}, {"enum", {"knob", "fader", "dataEntry", "switch", "label"}}}},
+						{"controller", value}, {"min", value}, {"max", value}, {"default", value}}},
+				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
 				{"properties",
 					{{"name", {{"type", "string"}}},
@@ -117,8 +117,8 @@ namespace gnubase::engine::midi
 		}
 
 		// What the schema can't say: panels and the controls of a panel have names of their own, by which
-		// midiDevice.sendControl finds them, a control's default lies within its range, and a switch's default is its
-		// min or its max, the only values it sends.
+		// midiDevice.sendControl finds them, every control but a label has a controller, a control's default lies
+		// within its range, and a switch's default is its min or its max, the only values it sends.
 		void checkPanels(const Json& panels, const std::string& device)
 		{
 			std::set<std::string> names;
@@ -138,6 +138,15 @@ namespace gnubase::engine::midi
 								.append(device)
 								.append(" has two controls ")
 								.append(controlName));
+					const auto kind = control.value("kind", std::string("knob"));
+					if (control.contains("controller") == (kind == "label"))
+						throw CommandError(std::string(kind == "label" ? "the label " : "the control ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(kind == "label" ? " can't have a controller" : " needs a controller"));
 					const int min = control.value("min", 0);
 					const int max = control.value("max", 127);
 					const int start = control.value("default", min);
@@ -149,7 +158,7 @@ namespace gnubase::engine::midi
 								.append(" of ")
 								.append(device)
 								.append(" needs min <= default <= max"));
-					if (control.value("kind", "knob") == "switch" && start != min && start != max)
+					if (kind == "switch" && start != min && start != max)
 						throw CommandError(std::string("the switch ")
 								.append(controlName)
 								.append(" of ")
@@ -430,9 +439,10 @@ namespace gnubase::engine::midi
 				"names the device and plays to neither an instrument nor a port of its own plays there. "
 				"panels, the device panels (pp. 1115-1117), replaces them, kept when left out: each a unique name, "
 				"the MIDI channel it sends on (1 to 16, 1 if left out) and its controls, each a unique name, a kind "
-				"(knob, the default, fader or switch), the MIDI controller it sends (0 to 127), a range from min (0) "
-				"to max (127) and a default (min) within it, a switch's its min or its max; midiDevice.sendControl "
-				"sends a control's value. "
+				"(knob, the default, fader, dataEntry, switch or label), the MIDI controller it sends (0 to 127), a "
+				"range from min (0) to max (127) and a default (min) within it, a switch's its min or its max; a label "
+				"is only its name and has no controller. midiDevice.sendControl sends a control's value and "
+				"midiDevice.panelValues returns the values. "
 				"controllerNames replaces the device's names of MIDI controllers (docs/features/controller-names.md, "
 				"midiController.setName), kept when left out. "
 				"Edits only this device in the user setting midi.devices, "

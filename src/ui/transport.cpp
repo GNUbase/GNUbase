@@ -31,6 +31,7 @@ namespace gnubase::ui
 		constexpr const char* g_formatsKey = "ui.timeFormats";
 		constexpr const char* g_timeDisplayKey = "ui.timeDisplay";
 		constexpr const char* g_tapModeKey = "transport.tapTempoMode";
+		constexpr const char* g_constrainLatencyKey = "audio.constrainLatency";
 		constexpr std::array<Rml::EventId, 7> g_events{Rml::EventId::Click, Rml::EventId::Change,
 			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Mouseout, Rml::EventId::Dragstart,
 			Rml::EventId::Dragend};
@@ -183,6 +184,12 @@ namespace gnubase::ui
 					followTapMode(*mode);
 				if (const auto rate = values.find(g_userFramesPerSecondKey); rate != values.end())
 					followUserFrames(*rate);
+				if (const auto constrain = values.find(g_constrainLatencyKey); constrain != values.end())
+				{
+					m_constrainLatency = constrain->get<bool>();
+					m_constrainLatencyKnown = true;
+					show();
+				}
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
@@ -229,6 +236,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					followTapMode(result.value.at("value"));
+			});
+		m_binding.send("settings.get", {{"key", g_constrainLatencyKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_constrainLatencyKnown)
+					return;
+				m_constrainLatency = result.value.at("value").get<bool>();
+				show();
 			});
 		m_binding.send("settings.get", {{"key", g_userFramesPerSecondKey}},
 			[this, alive](const engine::Result& result)
@@ -319,7 +334,9 @@ namespace gnubase::ui
 		for (Rml::Element* element : all(time ? "[time=" + field + "]" : "[field=" + field + "]"))
 			if (element->IsVisible(true) && (!time || attribute(*element, "format", "primary") == "primary"))
 			{
+				// A whole double click: a value field, such as the tempo, starts editing with the click that ends it.
 				element->DispatchEvent(Rml::EventId::Dblclick, Rml::Dictionary());
+				element->DispatchEvent(Rml::EventId::Click, Rml::Dictionary());
 				return true;
 			}
 		return false;
@@ -732,6 +749,13 @@ namespace gnubase::ui
 					show();
 					return;
 				}
+				if (attribute(*field, "field") == "constrainLatency")
+				{
+					m_constrainLatency = !m_constrainLatency; // until settings.changed says so
+					m_binding.send("settings.set", {{"key", g_constrainLatencyKey}, {"value", m_constrainLatency}});
+					show();
+					return;
+				}
 				if (attribute(*field, "field") == "externalSync")
 				{
 					// Ctrl-click, or Cmd on macOS, opens the setup instead (reference manual p. 1507).
@@ -1031,6 +1055,8 @@ namespace gnubase::ui
 			setChecked(*element, m_autoQuantize);
 		for (Rml::Element* element : all("[field=countIn]"))
 			setChecked(*element, m_countIn);
+		for (Rml::Element* element : all("[field=constrainLatency]"))
+			setChecked(*element, m_constrainLatency);
 		for (Rml::Element* element : all("[field=externalSync]"))
 			setChecked(*element, m_externalSync);
 		for (Rml::Element* element : all("[field=syncStatus]"))

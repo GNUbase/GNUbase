@@ -6,6 +6,7 @@
 
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
@@ -410,6 +411,7 @@ namespace gnubase::pluginhost::vst3
 			terminate();
 			return false;
 		}
+		m_descriptor.doublePrecision = m_processor->canProcessSampleSize(vst::Vst::kSample64) == kResultOk;
 		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
 		// all the context the host has.
 		m_hasContextRequirements = false;
@@ -446,6 +448,13 @@ namespace gnubase::pluginhost::vst3
 			m_keySwitches = vst::U::cast<vst::Vst::IKeyswitchController>(m_controller);
 			m_noteExpressions = vst::U::cast<vst::Vst::INoteExpressionController>(m_controller);
 			m_infoListener = vst::U::cast<vst::Vst::ChannelContext::IInfoListener>(m_controller);
+			// The parameter that switches the plugin's low-latency mode, if it names one.
+			vst::Vst::ParamID lowLatency = 0;
+			if (const auto functions = vst::U::cast<vst::Vst::IParameterFunctionName>(m_controller);
+				functions != nullptr &&
+				succeeded(functions->getParameterIDFromFunctionName(
+					vst::Vst::kRootUnitId, vst::Vst::FunctionNameType::kLowLatencyMode, lowLatency)))
+				m_lowLatencyParam = lowLatency;
 			sendTrackInfo();
 		}
 		readBuses();
@@ -819,6 +828,9 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::LowLatency::extensionId() &&
+			(!m_lowLatencyParam.has_value() || findParam(*m_lowLatencyParam) == nullptr))
+			return nullptr;
 		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
 			return nullptr;
 		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
@@ -833,7 +845,7 @@ namespace gnubase::pluginhost::vst3
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::NoteNames, plugin::KeySwitches, plugin::NoteExpressions, plugin::TrackInfoListener,
-			plugin::MenuPopup>(this, id);
+			plugin::MenuPopup, plugin::LowLatency>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -2197,6 +2209,9 @@ namespace gnubase::pluginhost::vst3
 				preset.hasController = true;
 			}
 		}
+		// The states have the mode that the host switched on.
+		if (m_ownLowLatency && lowLatencyParamOn())
+			preset.lowLatency = m_ownLowLatency;
 		data = writePresetFile(preset);
 		return true;
 	}
@@ -2208,6 +2223,9 @@ namespace gnubase::pluginhost::vst3
 			!sameClassId(preset.classId, classIdText(m_classId)))
 			return false;
 		updateController(); // so that older values don't come after the state's
+		// The user's value for the state to replace, in case it has none for the low-latency mode.
+		if (m_lowLatencyParam && m_ownLowLatency && lowLatencyParamOn())
+			m_controller->setParamNormalized(*m_lowLatencyParam, *m_ownLowLatency);
 		if (const std::optional<ParameterValues> values = readParameterValues(preset.component))
 		{
 			setParameterValues(*values);
@@ -2218,7 +2236,10 @@ namespace gnubase::pluginhost::vst3
 			const vst::tresult loaded = m_component->setState(&component);
 			// Another host's preset of a plugin without a component state may still have the controller's.
 			if (!succeeded(loaded) && loaded != vst::kNotImplemented)
+			{
+				loadedLowLatency(std::nullopt);
 				return false;
+			}
 			if (succeeded(loaded))
 			{
 				m_waitingValues.clear(); // set before the state, which has its own
@@ -2234,6 +2255,7 @@ namespace gnubase::pluginhost::vst3
 			MemoryStream controller(preset.controller.data(), preset.controller.size());
 			m_controller->setState(&controller);
 		}
+		loadedLowLatency(preset.lowLatency);
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;
@@ -2438,6 +2460,79 @@ namespace gnubase::pluginhost::vst3
 	}
 
 	// ---- Latency and tail ----
+
+	bool Vst3Plugin::setLowLatency(bool enabled)
+	{
+		if (m_active || !m_lowLatencyParam.has_value() || m_controller == nullptr)
+			return false;
+		if (enabled == m_lowLatency)
+			return true;
+		const vst::Vst::ParamID param = *m_lowLatencyParam;
+		updateController(); // the value to come back to may be one that a block took
+		m_lowLatency = enabled;
+		if (enabled)
+		{
+			if (!lowLatencyParamOn())
+			{
+				m_ownLowLatency = m_controller->getParamNormalized(param);
+				setLowLatencyParam(1.0);
+			}
+			return true;
+		}
+		if (m_ownLowLatency && lowLatencyParamOn())
+			setLowLatencyParam(*m_ownLowLatency);
+		m_ownLowLatency.reset();
+		return true;
+	}
+
+	bool Vst3Plugin::lowLatency() const
+	{
+		return m_lowLatency;
+	}
+
+	bool Vst3Plugin::lowLatencyParamOn() const
+	{
+		return m_lowLatencyParam.has_value() && m_controller != nullptr &&
+			m_controller->getParamNormalized(*m_lowLatencyParam) >= 0.5;
+	}
+
+	void Vst3Plugin::setLowLatencyParam(double normalized)
+	{
+		if (!m_lowLatencyParam.has_value() || m_controller == nullptr)
+			return;
+		m_controller->setParamNormalized(*m_lowLatencyParam, normalized);
+		tellProcessor(*m_lowLatencyParam, normalized);
+		// The processor only learns values with a block: while inactive it gets one without audio now, so that it has
+		// the mode's latency when the host activates it next.
+		if (m_active || !activate(m_sampleRate > 0.0 ? m_sampleRate : 48000.0, 1, std::max(m_maxFrames, 1U)))
+			return;
+		if (startProcessing())
+		{
+			const plugin::EventList none;
+			plugin::EventList out;
+			flushParams(none, out);
+			stopProcessing();
+		}
+		deactivate();
+	}
+
+	void Vst3Plugin::loadedLowLatency(std::optional<double> own)
+	{
+		if (!m_lowLatencyParam.has_value() || m_controller == nullptr)
+			return;
+		const double loaded = m_controller->getParamNormalized(*m_lowLatencyParam);
+		const double user = own.value_or(loaded);
+		m_ownLowLatency.reset();
+		if (m_lowLatency && user < 0.5)
+		{
+			m_ownLowLatency = user;
+			setLowLatencyParam(1.0);
+		}
+		else if (user != loaded)
+		{
+			setLowLatencyParam(user);
+		}
+	}
 
 	uint32_t Vst3Plugin::latency() const
 	{

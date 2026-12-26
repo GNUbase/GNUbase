@@ -9,21 +9,24 @@ transport's record state and the record mode setting.
   and it has an input that plays: an input bus, or an output bus, group or effect channel, whose audio it records to
   record a downmix ([routing.md](routing.md)). It records what its input plays, not its channel, so monitoring, the
   fader and plugins never change what is recorded. Each channel of the track's file records the channel of what its
-  input plays with the same number, the source's after its fader; input-bus Pre/EQ/Strip settings are printed into the
-  file (#636). A source with fewer channels gives the others its last one, so a mono input fills both channels of a
-  stereo track. The tracks are those armed when recording starts; arming one during a recording takes effect with the
-  next one.
+  input plays with the same number, the source's after its fader, or a mono track the one channel of its input bus that
+  it takes (`inputChannel`, #2912); input-bus Pre/EQ/Strip settings and its inserts are printed into the file (#636,
+  #3045). A source with fewer channels gives the others its last one, so a mono input fills both channels of a stereo
+  track. The tracks are those armed when recording starts; arming one during a recording takes effect with the next one. While a recording runs, and until its last input has come in, what the graph feeds its tracks stays on the
+  graph channels it started on, whatever is armed, disarmed or removed meanwhile (`AudioEngine::recordSources`): other
+  tracks' sources go onto free ones, and a source that is removed feeds silence (#2998). Disarming every track ends the
+  recording there; disarming them right after a stop doesn't cut off the input still on its way.
 - **Where each frame goes.** The audio thread places input as `audio.captureInput` does: an input frame belongs where
   the transport played the frame the record offset before it, and it is recorded only if the transport recorded then
   (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take, and
   input that comes back after a cycle jump goes to the lap it was played in. Processed input-bus feeds already incurred
-  the device latency and use the same frame as the raw input, later by the bus's own latency with
-  `adjustRecordLatency` on. Feeds from output busses or channels arrive where the
-  transport plays them, without the device latency: the audio thread keeps it the record offset as well, and reads it
-  back from there, so a take of a channel or an output bus holds what the source played where it played it, as a take of
-  a device input does. The acceptance test records a ramp through the dummy device's loopback, with latency, and finds
-  it in the file at the very sample it was played (`tests/recording_tests.cpp`), and does the same with a group channel
-  and with an output bus as the track's input. With `adjustRecordLatency` on (the reference's Adjust for Record Latency,
+  the device latency and use the same frame as the raw input, later by the bus's own latency, its sections' and its
+  inserts' with `adjustRecordLatency` on. Feeds from output busses or channels arrive where the transport plays them,
+  without the device latency: the audio thread keeps it the record offset as well, and reads it back from there, so a
+  take of a channel or an output bus holds what the source played where it played it, as a take of a device input does.
+  The acceptance test records a ramp through the dummy device's loopback, with latency, and finds it in the file at the
+  very sample it was played (`tests/recording_tests.cpp`), and does the same with a group channel and with an output bus
+  as the track's input. With `adjustRecordLatency` on (the reference's Adjust for Record Latency,
   [latency-and-monitoring.md](latency-and-monitoring.md)), the main mix's path latency shifts takes earlier, so a take
   lines up with what the performer heard; `tests/recording_tests.cpp` records a group channel through a limiter's
   look-ahead with the option on and off.
@@ -129,8 +132,9 @@ transport's record state and the record mode setting.
   with that id, path, channels, sample rate and takes, in the same positions and offsets `recording.add` uses. The event
   display draws those takes on their tracks with their growing waveforms, for normal, punch-in and cycle recordings,
   without putting events into the project; `recording.added` or `recording.failed` ends them and the project's own
-  events take over. Tests: `tests/recording_tests.cpp` (growing takes and peaks, cycle and punch-in takes) and
-  `tests/eventdisplay_tests.cpp` (the growing take and waveform in the display).
+  events take over, or `recording.changed` without tracks if Re-Record threw the recording away. Tests:
+  `tests/recording_tests.cpp` (growing takes and peaks, cycle and punch-in takes) and `tests/eventdisplay_tests.cpp`
+  (the growing take and waveform in the display).
 - **Audio record modes** (p. 345). `transport.set` with `audioRecordMode`, which `transport.get` reports and the
   Transport menu's Audio Record Mode sets, decides what happens to the unlocked events of the track that the takes
   overlap: `keepHistory` (the default) keeps them, and the newest event plays where they overlap; `cycleHistoryReplace`
@@ -174,18 +178,32 @@ transport's record state and the record mode setting.
   and `seconds` and `availableBytes` are null while there is none. It starts no second measurement while one runs. Tests: `tests/statusline_tests.cpp`. The
   status line shows it, and the Max. Record Time window ([status-line.md](status-line.md)).
 
+- **Common record modes** (#2893, pp. 339-340), transport settings that the Transport menu's Common Record Modes sets.
+  `transport.set` with `recordMode` decides what Record (`transport.toggle` with `record`, `transport.record`) does
+  while a recording runs: `punchInOut` (the default) punches out, `reRecord` throws the recording away and starts it
+  again from where it started, with the pre-roll and the count-in. The command thread sends a stop that discards
+  (`Transport::stop`) and a record request with the position; the audio thread counts the discard
+  (`TransportBlock::discards`), and the recorder ends the recording there (`Recorder::Chunk::discard`) and records
+  nothing more of its input still on its way. Nothing of it lands in the project but its files, which stay in the pool:
+  `recording.add` with `discarded` adds them as media files and clips without an undo step and announces
+  `recording.discarded`. While Lock Record is on, Re-Record needs `confirmed`; the dialog that asks offers to punch out.
+  Record during a count-in or while the recording waits for its start still cancels it.
+  `recordStart` decides where a recording from stop starts: `cursor` (the default: where the start mode starts
+  playback), `leftLocator` (the left locator, or the punch in position with punch in) or `selection` (the start of the
+  selection that `transport.setSelection` tells; refused without one). Tests: `tests/recording_tests.cpp`,
+  `tests/mainmenu_tests.cpp`.
+
 ## Not yet
 
-Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
+Record folders per track (p. 343); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
 record time of the fullest disk (p. 356).
 
 ## Checks
 
-Tests in `tests/recording_tests.cpp` check processed input-bus recording with and without device latency, two tracks
-sharing its source, gain ramps when settings return to defaults, processed input/output bus pre-record history, and that
-a recording of an unsaved project stays in `Recordings` when it closes without saving (#611). The capture-limit
-regression arms 24 mono input busses, with lowered faders or changed Pre gain, and checks that every track records
-audio: processing for the 16 sources that fit and raw device input for the rest. They also check that a recording's
-growing takes and peaks can be read through `recording.get` and `media.peaks` while it records, and that
-`recording.changed` reports cycle and punch-in takes.
+Tests in `tests/recording_tests.cpp` check processed input-bus recording with and without device latency, through its
+inserts with their latency compensated, two tracks sharing its source, gain ramps when settings return to defaults,
+processed input/output bus pre-record history, and that a recording of an unsaved project stays in `Recordings` when it
+closes without saving (#611). The capture-limit regression arms 24 mono input busses, with lowered faders or changed Pre
+gain, and checks that every track records audio: processing for the 16 sources that fit and raw device input for the
+rest. They also check that a recording's growing takes and peaks can be read through `recording.get` and `media.peaks`
+while it records, and that `recording.changed` reports cycle and punch-in takes.

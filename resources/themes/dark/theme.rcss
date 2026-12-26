@@ -141,6 +141,18 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	listitem.drop-before
+	{
+		border-top-color: #5ea7b3;
+	}
+	listitem.drop-after
+	{
+		border-bottom-color: #5ea7b3;
+	}
+	listitem.drop-into
+	{
+		background-color: #38565c;
+	}
 	.search-match
 	{
 		background-color: #344f55;
@@ -656,7 +668,7 @@
 	{
 		background-color: #1e2022;
 	}
-	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor
 	{
 		background-color: #f3f4f5;
 	}
@@ -1212,15 +1224,62 @@
 	{
 		color: #000000;
 	}
-	.mixer-clip
+	.mixer-clip, .track-clip
 	{
 		background-color: #484c50;
 	}
-	.mixer-clip.clipped
+	.mixer-clip.clipped, .track-clip.clipped
 	{
 		background-color: #d76a73;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-reduction
+	{
+		background-color: #151617;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #cda85f;
+	}
+	eqdisplay
+	{
+		background-color: #151617;
+		border-radius: 3dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #484c50;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #5ea7b3;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #b7bbc0;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #151617;
+		background-color: #7896bd;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #f3f4f5;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #b7bbc0;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #b7bbc0;
+		font-size: 8dp;
+	}
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -1305,6 +1364,11 @@
 		border-width: 1px;
 		border-color: #5ea7b3;
 	}
+	.key-note.other-part
+	{
+		background-color: #4c4e51;
+		border-color: #b7bbc0;
+	}
 	.key-note.selected
 	{
 		background-color: #7896bd;
@@ -1363,6 +1427,64 @@
 	{
 		width: 1dp;
 		background-color: #46566a;
+	}
+	.editor-grid .grid-bars
+	{
+		color: #7a7d81;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-beats
+	{
+		color: #4f5255;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-steps
+	{
+		color: #36393b;
+		stroke-color: transparent;
+	}
+	.key-editor-ruler ruler
+	{
+		background-color: #1e2022;
+	}
+	.ruler-locator
+	{
+		background-color: #b7bbc0;
+	}
+	.ruler-locator.cycle
+	{
+		background-color: #5ea7b3;
+	}
+	.ruler-locator.reversed
+	{
+		background-color: #d76a73;
+	}
+	.ruler-locator-range, .key-editor-locators
+	{
+		background-color: #b7bbc040;
+	}
+	.ruler-locator-range.cycle, .key-editor-locators.cycle
+	{
+		background-color: #5ea7b34d;
+	}
+	.ruler-locator-range.reversed, .key-editor-locators.reversed
+	{
+		background-color: #d76a734d;
+	}
+	.part-border
+	{
+		color: #151617;
+		background-color: #5ea7b3;
+		font-size: 8dp;
+	}
+	.part-border-line
+	{
+		width: 1dp;
+		background-color: #5ea7b3;
+	}
+	.part-outside
+	{
+		background-color: #15161799;
 	}
 	.key-expression-step
 	{
@@ -1438,6 +1560,12 @@
 	.controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive
 	{
 		background-color: #4c4e51;
+	}
+	.controller-step.symbol
+	{
+		font-size: 8dp;
+		border-left-width: 1px;
+		border-left-color: #484c50;
 	}
 	.controller-curve-handle
 	{
@@ -1981,6 +2109,10 @@
 	.list-editor-body
 	{
 		background-color: #1e2022;
+	}
+	.ruler-track-loop
+	{
+		background-color: #7896bd80;
 	}
 	.list-row.selected
 	{
@@ -2595,7 +2727,7 @@
 	.mixer-channel button.mixer-edit:active
 	{
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 	}
 	.info-line .info-field textdisplay

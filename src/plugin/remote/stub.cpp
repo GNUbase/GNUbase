@@ -163,9 +163,14 @@ namespace gnubase::plugin::remote
 			return false;
 		m_framed = false;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
-		if (!floating && m_frames && !m_frame && api == WindowApi::Win32)
+#ifdef __APPLE__
+		constexpr WindowApi own = WindowApi::Cocoa;
+#else
+		constexpr WindowApi own = WindowApi::Win32;
+#endif
+		if (!floating && m_frames && !m_frame && api == own)
 		{
-			gui.guiDestroy(); // Windows gave the host no window
+			gui.guiDestroy(); // the OS gave the host no window
 			return false;
 		}
 		return true;

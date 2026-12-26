@@ -3345,6 +3345,11 @@ TEST_CASE("a file that can't be deleted with a discarded project shows before an
 	app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
 	app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
 	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+	// The empty project between keeps the busses, whose ports the device doesn't have: Missing Ports doesn't ask yet.
+	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 2}});
+	const Json busses = app.call("project.get").at("busses");
+	REQUIRE(!busses.empty());
+	app.call("bus.set", {{"bus", busses.at(0).at("id")}, {"ports", {"Studio 1", "Studio 2"}}});
 	fileMenu(app, "file.close");
 	click(app, "#discard-changes");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
@@ -3360,10 +3365,16 @@ TEST_CASE("a file that can't be deleted with a discarded project shows before an
 #endif
 	REQUIRE(told);
 	CHECK_THAT(errorMessage(app), ContainsSubstring("take.wav"));
+	settle(app);
 	CHECK(!shown(app, "#start-screen"));
+	CHECK(!shown(app, "#missing-ports-dialog"));
 	closeError(app);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#start-screen"); }));
 	CHECK(fs::exists(copy));
+	settle(app);
+	CHECK(!shown(app, "#missing-ports-dialog"));
+	click(app, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#missing-ports-dialog"); }));
 }
 
 TEST_CASE("a save without the media says so if the file it replaces had the last copy of a missing one", "[ui]")

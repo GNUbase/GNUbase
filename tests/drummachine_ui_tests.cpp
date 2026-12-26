@@ -8,6 +8,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
@@ -47,7 +48,7 @@ namespace
 	// A project with a drum track and an audio track, the project window shown.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudoLocalized = false) : app({1200, 800}, pseudoLocalized)
 		{
 			app.appUi().showProject();
 			test::Audio tick;
@@ -138,7 +139,7 @@ namespace
 
 		test::TempDir folder;
 		std::filesystem::path file = folder.path() / "tick.wav";
-		test::UiApp app{{1200, 800}};
+		test::UiApp app;
 		uint64_t audio = 0;
 		uint64_t track = 0;
 		uint64_t channel = 0;
@@ -535,4 +536,28 @@ TEST_CASE("Add Drum Track opens the add track dialog on its Drum page", "[ui]")
 	CHECK(f.elements("#track-types").at(0).at("attributes").at("value") == "drum");
 	f.click("#add-track-confirm");
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("project.get").at("tracks").size() == 4; }));
+}
+
+TEST_CASE("the drum machine panel has no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	f.open();
+	audit("#drum-machine");
+	for (const char* page : {"delay", "reverb"})
+	{
+		f.click(std::string(".drum-page-tab[page=") + page + "]");
+		REQUIRE(f.app.waitUntil([&] { return !f.elements("#drum-page-content .drum-control").empty(); }));
+		audit("#drum-page-content");
+	}
+	f.select(f.audio);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#drum-machine", "empty"); }));
+	audit("#drum-machine");
 }

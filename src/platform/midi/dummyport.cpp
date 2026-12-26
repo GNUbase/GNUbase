@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/midi/dummyport.h"
 
+#include "platform/midi/ump.h"
+
 #include <algorithm>
+#include <array>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -67,15 +70,23 @@ namespace gnubase::midi
 				const std::scoped_lock lock(m_state->mutex);
 				if (!m_state->has(m_name) || m_state->unplugged[m_name] != m_unplugged)
 					return;
-				audio::MidiMessage forwarded = message;
-				if (!m_midi2)
+				std::array<audio::MidiMessage, 4> messages{message};
+				size_t count = 1;
+				if (m_midi2 && message.packet[0] != 0)
 				{
-					forwarded.attributeType = 0;
-					forwarded.attributeData = 0;
+					count = receiveMidi2Voice(message.packet[0], message.packet[1], messages);
 				}
-				for (const auto& [number, input] : m_state->inputs)
-					if (input.first == m_name)
-						input.second(forwarded, time);
+				else if (!m_midi2)
+				{
+					messages[0].attributeType = 0;
+					messages[0].attributeData = 0;
+					messages[0].packet = {};
+					count = message.size > 0 ? 1 : 0; // MIDI 1.0 has no per-note controllers
+				}
+				for (size_t i = 0; i < count; ++i)
+					for (const auto& [number, input] : m_state->inputs)
+						if (input.first == m_name)
+							input.second(messages.at(i), time);
 			}
 
 		private:

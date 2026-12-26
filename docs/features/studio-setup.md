@@ -24,7 +24,9 @@ MCP and Lua scripts can do all it does.
     some ASIO drivers do, the Clock Source list shows an empty entry, which Apply and OK don't send, so they don't
     reopen the device with a source the user didn't pick (#398).
   - *MIDI Port Setup*: the ports of every MIDI backend (`midi.ports`) with Show As, Visible, State (active, inactive or
-    not present) and, for inputs, In 'All MIDI Inputs'.
+    not present) and, for inputs, In 'All MIDI Inputs'. On Windows, Windows MIDI Services above them changes the
+    backend, and the text beside it tells which one is in use ([windows-midi-services.md](windows-midi-services.md),
+    #1871).
   - *Note Expression Input* (#1514, reference manual pp. 1295-1298): the MIDI Input list picks an input, and below it
     are that input's MPE settings (`mpe` in `midi.ports` and `midi.setPort`, [note-expression.md](note-expression.md)):
     the MIDI Message and Note Expression Assignment of Pressure, Horizontal/X and Vertical/Y (#1674), the Send Initial

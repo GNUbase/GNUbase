@@ -83,7 +83,8 @@ namespace
 		ObjectId channel = 0;
 		ObjectId slot = 0; // a hosted instrument's is its channel's id
 
-		explicit Session(bool asInstrument) : instrument(asInstrument)
+		explicit Session(bool asInstrument, const std::filesystem::path& settings = {})
+			: engine(gnubase::audio::makeBackends(), settings), instrument(asInstrument)
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			setStatesDeadline(test::g_waitTimeout);
@@ -135,14 +136,19 @@ namespace
 			run(client, "audio.updatePlugins");
 		}
 
-		void choosePatch(ObjectId of)
+		void finish(const std::string& command, Json parameters)
 		{
-			const Json opening = run(client, "plugin.openEditor", {{"slot", of}});
-			const Json job = test::waitForJob(client, opening.at("job").at("id").get<uint64_t>());
+			const Json started = run(client, command, std::move(parameters));
+			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 			INFO(job.dump());
 			REQUIRE(job.at("state") == "done");
-			const Json closing = run(client, "plugin.closeEditor", {{"slot", of}});
-			REQUIRE(test::waitForJob(client, closing.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		}
+
+		// Another patch, or the level's knob turned to 0.75, which the plugin tells.
+		void choosePatch(ObjectId of, bool turnLevel = false)
+		{
+			finish("plugin.openEditor", {{"slot", of}, {"floating", turnLevel}});
+			finish("plugin.closeEditor", {{"slot", of}});
 		}
 
 		Json level(ObjectId of) const
@@ -224,6 +230,26 @@ namespace
 			return {effect->second.state ? *effect->second.state : Bytes(), effect->second.parameters};
 		const Channel& channel = project.channels.at(slot);
 		return {channel.instrumentState ? *channel.instrumentState : Bytes(), channel.instrumentParameters};
+	}
+
+	// The id of the VST3 adapter's test plugin (tests/vst3adapter), or of its class without a component state.
+	std::string adapterTest(bool stateless)
+	{
+		return std::string("vst3:") +
+			(stateless ? tests::vst3adapter::g_statelessClassId : tests::vst3adapter::g_classId);
+	}
+
+	// As if a scan had found it.
+	void knowAdapterTest(Session& session, const std::string& id)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "vst3";
+		descriptor.formatId = id.substr(id.find(':') + 1);
+		descriptor.name = "Adapter Test";
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
 	}
 }
 
@@ -328,27 +354,16 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	const bool stateless = GENERATE(false, true);
 	const bool active = GENERATE(false, true);
 	CAPTURE(stateless, active);
-	const std::string id = std::string("vst3:") + (stateless ? g_statelessClassId : g_classId);
+	const std::string id = adapterTest(stateless);
 	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "song.dawproject";
 	ObjectId channel = 0;
 	ObjectId slot = 0;
 	const auto target = [&] { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}; };
-	const auto know = [&id, stateless](Session& session)
-	{
-		plugin::Descriptor descriptor;
-		descriptor.id = id;
-		descriptor.format = "vst3";
-		descriptor.formatId = stateless ? g_statelessClassId : g_classId;
-		descriptor.name = "Adapter Test";
-		descriptor.vendor = "GNUbase";
-		descriptor.features = {"audio-effect"};
-		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
-	};
 	{
 		Session session(false);
 		Client& client = session.client;
-		know(session);
+		knowAdapterTest(session, id);
 		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
 		session.settle();
@@ -369,12 +384,52 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	}
 
 	Session loaded(false);
-	know(loaded);
+	knowAdapterTest(loaded, id);
 	run(loaded.client, "project.load", {{"path", file.u8string()}});
 	loaded.settle();
 	CHECK(
 		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
 		0.75);
+}
+
+TEST_CASE(
+	"a project saved while latency is constrained opens with its plugins' own low-latency setting", "[integration]")
+{
+	const std::string id = adapterTest(GENERATE(false, true));
+	CAPTURE(id);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	ObjectId channel = 0;
+	const auto latency = [&channel](Session& session)
+	{
+		const Json all = run(session.client, "channel.latency", {{"channels", {channel}}});
+		for (const Json& source : all.at("channels").at(0).at("sources"))
+			if (source.at("type") == "insert")
+				return std::pair{source.at("latency").get<int>(), source.at("lowLatency").get<bool>()};
+		return std::pair{-1, false};
+	};
+	const std::pair normal{64, false};
+	{
+		Session session(false);
+		Client& client = session.client;
+		knowAdapterTest(session, id);
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}});
+		run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}}); // on a live path
+		CHECK(eventually([&] { return session.settle(), latency(session) == normal; }));
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+		CHECK(eventually([&] { return session.settle(), latency(session) == std::pair{0, true}; }));
+		run(client, "project.save", {{"path", file.u8string()}});
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+		CHECK(eventually([&] { return session.settle(), latency(session) == normal; }));
+	}
+
+	// The setting is off in the other session, so nothing switches the mode off there.
+	Session loaded(false);
+	knowAdapterTest(loaded, id);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	CHECK(eventually([&] { return loaded.settle(), latency(loaded).first > 0; }));
+	CHECK(latency(loaded) == normal);
 }
 
 TEST_CASE("an FST plugin that the scan found keeps its state in a saved project", "[integration]")
@@ -777,6 +832,202 @@ TEST_CASE("a hosted plugin's automated parameter keeps its static value", "[inte
 	run(loaded.client, "project.load", {{"path", file.u8string()}});
 	loaded.settle();
 	CHECK(loaded.staticLevel(session.track) == value);
+}
+
+TEST_CASE("a hosted plugin's modulated parameter keeps the value it is moved around", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool set = GENERATE(true, false); // otherwise it is what the plugin reported
+	CAPTURE(instrument, set);
+	const double value = set ? 0.8 : 0.5;
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	if (set)
+		session.setLevel(value);
+	run(client, "audio.render", {{"frames", 256}});
+	const std::vector<float> plain = session.exported(dir.path(), "plain");
+	const double level = set ? value : 0.25; // the patch chosen sets it without telling the host
+	REQUIRE(plain[1000] > 0.01f);
+	const Json macro =
+		run(client, "modulator.add", {{"track", session.track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id");
+	// A hosted instrument's parameter may also be named as one of the plugin with the channel's id.
+	Json target = session.ownLevel();
+	if (instrument)
+		target = {{"type", "plugin"}, {"slot", session.slot}, {"parameter", 1}};
+	run(client, "modulator.connect", {{"modulator", macro}, {"target", target}, {"depth", -0.3}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+
+	// The export's plugin gets the state of the live one, whose level the modulator moved already.
+	CHECK(session.exported(dir.path(), "moved")[1000] / plain[1000] == Catch::Approx((value - 0.3) / level));
+
+	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+	session.settle();
+	run(client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, value}});
+	ObjectId copied = copy.at("channel").get<ObjectId>();
+	if (!instrument)
+		copied = run(client, "plugin.list", {{"channel", copied}}).at("slots").at(0).at("id").get<ObjectId>();
+	CHECK(savedIn(file, copied).parameters == std::map<uint32_t, double>{{1, value}});
+
+	// So does what stops the plugin, for the one that undo makes, and a copy of its slot.
+	run(client, "track.remove", {{"track", session.track}});
+	session.settle();
+	run(client, "history.undo");
+	session.settle();
+	if (!instrument)
+		copied = run(client, "plugin.copy", {{"slot", session.slot}, {"index", 1}}).at("slot").at("id").get<ObjectId>();
+	run(client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, value}});
+	CHECK(savedIn(file, copied).parameters == std::map<uint32_t, double>{{1, value}});
+}
+
+TEST_CASE("a modulator moves a hosted plugin's parameter around the value the plugin changed itself", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument, dir.path() / "settings");
+	Client& client = session.client;
+	session.make();
+	const ObjectId slot = session.slot;
+	session.choosePatch(slot); // one patch: the output is the level
+	const auto level = [&]
+	{
+		return run(client, "parameter.get", {{"channel", session.channel}, {"target", session.ownLevel()}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	int64_t rendered = 0;
+	const auto render = [&]
+	{
+		run(client, "audio.render", {{"frames", 256}});
+		rendered += 256;
+	};
+	const auto played = [&]
+	{
+		render(); // the audio thread tells what the plugin changed itself
+		render();
+		return run(client, "audio.capture", {{"channel", 0}, {"start", rendered - 1}, {"frames", 1}})
+			.at("samples")
+			.at(0)
+			.get<double>();
+	};
+	for (const auto& [name, value] : {std::pair("Low", 0.5), std::pair("High", 0.9)})
+	{
+		session.setLevel(value);
+		played();
+		session.finish("plugin.savePreset", {{"slot", slot}, {"name", name}});
+	}
+	const auto load = [&](const char* name)
+	{ session.finish("plugin.loadPreset", {{"slot", slot}, {"name", name}, {"source", "user"}}); };
+	load("Low");
+	const double unit = played() / 0.5; // what a level of 1 plays at
+	REQUIRE(unit > 0.01);
+
+	const Json macro =
+		run(client, "modulator.add", {{"track", session.track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id");
+	const auto connect = [&]
+	{
+		return run(client, "modulator.connect", {{"modulator", macro}, {"target", session.ownLevel()}, {"depth", -0.3}})
+			.at("connection")
+			.at("id");
+	};
+	Json connection = connect();
+	int exports = 0;
+	const auto movedFrom = [&](double value)
+	{
+		INFO("moved from " << value);
+		CHECK(played() / unit == Catch::Approx(value - 0.3));
+		CHECK(level() == Catch::Approx(value));
+		CHECK(session.exported(dir.path(), "moved" + std::to_string(++exports))[1000] / unit ==
+			Catch::Approx(value - 0.3));
+		// The export's saving, and the re-posted parameters, change nothing.
+		CHECK(level() == Catch::Approx(value));
+	};
+	const auto disconnected = [&](double value)
+	{
+		INFO("disconnected at " << value);
+		run(client, "modulator.disconnect", {{"connection", connection}});
+		CHECK(played() / unit == Catch::Approx(value));
+		CHECK(level() == Catch::Approx(value));
+		connection = connect();
+		movedFrom(value);
+	};
+	movedFrom(0.5);
+	load("Low"); // the value it has
+	movedFrom(0.5);
+	load("High");
+	movedFrom(0.9);
+	disconnected(0.9);
+	load("Low");
+	run(client, "history.undo");
+	session.settle();
+	movedFrom(0.9);
+
+	session.choosePatch(slot, true); // turns the level to 0.75
+	movedFrom(0.75);
+	session.choosePatch(slot, true); // and back to it from where the modulator has it
+	movedFrom(0.75);
+	disconnected(0.75);
+
+	// A value that changes while nothing plays, right before the connection goes.
+	load("High");
+	run(client, "modulator.disconnect", {{"connection", connection}});
+	CHECK(played() / unit == Catch::Approx(0.9));
+	connection = connect();
+
+	// The plugin's values read again have the parameter where the signal moved it.
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", slot}, {"rescan", true},
+				{"parameters",
+					{{{"id", 1}, {"name", "Level"}, {"module", ""}, {"unit", ""}, {"minimum", 0.0}, {"maximum", 1.0},
+						{"default", 0.5}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+						{"hidden", false}, {"readOnly", false}, {"value", 0.6}}}}}}}});
+	movedFrom(0.9);
+
+	// Its instance made again after its host crashed.
+	const auto [process, instance] = session.instance();
+	REQUIRE(session.engine.pluginHosts().kill(process));
+	REQUIRE(eventually([id = process] { return !platform::processExists(id); }));
+	render();
+	run(client, "pluginhost.reload", {{"instance", instance}});
+	session.settle();
+	movedFrom(0.9);
+
+	if (instrument)
+		return;
+	const auto compare = [&] { session.finish("plugin.compare", {{"slot", slot}}); };
+	compare();
+	movedFrom(0.9);
+	session.choosePatch(slot, true);
+	movedFrom(0.75); // in B
+	compare();
+	movedFrom(0.9);
+	disconnected(0.9);
+	compare();
+	movedFrom(0.75);
+	// Left while modulated and back without the modulator.
+	run(client, "modulator.disconnect", {{"connection", connection}});
+	compare();
+	CHECK(level() == Catch::Approx(0.9));
+	CHECK(played() / unit == Catch::Approx(0.9));
+	connection = connect();
+	session.finish("plugin.applyCompare", {{"slot", slot}});
+	movedFrom(0.9);
+	compare();
+	movedFrom(0.9);
+	disconnected(0.9);
 }
 
 namespace

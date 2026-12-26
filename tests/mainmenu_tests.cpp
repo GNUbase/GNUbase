@@ -298,6 +298,32 @@ TEST_CASE("Transport > Audio Record Mode sets the transport's audio record mode"
 	CHECK(!checked(app, "#unlock-record"));
 }
 
+TEST_CASE("Transport > Common Record Modes sets what Record does and where recording starts (#2893)", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto open = [&]
+	{
+		click(app, "#menu-bar button[menu=transport-menu]");
+		app.ui().move(std::nullopt, {"#common-record-modes-submenu", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	open();
+	CHECK(checked(app, "#record-mode-punch-in-out"));
+	CHECK(checked(app, "#record-start-cursor"));
+	click(app, "#record-mode-re-record");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("recordMode") == "reRecord"; }));
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#record-mode-re-record"); }));
+	CHECK(!checked(app, "#record-mode-punch-in-out"));
+	CHECK(checked(app, "#record-start-cursor"));
+	open();
+	click(app, "#record-start-left-locator");
+	REQUIRE(app.waitUntil([&app] { return app.call("transport.get").at("recordStart") == "leftLocator"; }));
+	REQUIRE(app.waitUntil([&app] { return checked(app, "#record-start-left-locator"); }));
+	CHECK(checked(app, "#record-mode-re-record"));
+}
+
 TEST_CASE("Transport > MIDI Record Mode sets the transport's MIDI record mode", "[ui]")
 {
 	test::UiApp app({900, 640});

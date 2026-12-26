@@ -28,7 +28,8 @@ namespace gnubase::engine
 
 		Json portsSchema()
 		{
-			return Json::parse(R"({"type": "object", "properties": {"ports": {"type": "array"}},
+			return Json::parse(R"({"type": "object", "properties": {"ports": {"type": "array"},
+				"windowsMidiServices": {"type": "string", "enum": ["off", "used", "unavailable"]}},
 				"required": ["ports"]})");
 		}
 	}
@@ -231,6 +232,37 @@ namespace gnubase::engine
 			m_sendWake.release();
 	}
 
+	Json MidiPorts::panelValues(const std::string& device) const
+	{
+		const Json devices = m_settings.value("midi.devices");
+		if (!devices.contains(device))
+			throw CommandError("there is no MIDI device " + device);
+		const Json kept = m_panelValues.value(device, Json::object());
+		Json panels = Json::object();
+		for (const Json& panel : devices.at(device).value("panels", Json::array()))
+		{
+			const auto name = panel.at("name").get<std::string>();
+			const Json sent = kept.value(name, Json::object());
+			Json values = Json::object();
+			for (const Json& control : panel.at("controls"))
+			{
+				if (!control.contains("controller"))
+					continue; // a label
+				const auto controlName = control.at("name").get<std::string>();
+				const int min = control.value("min", 0);
+				const int max = control.value("max", 127);
+				const int start = control.value("default", min);
+				const int value = sent.value(controlName, start);
+				// The control may have changed since: a value it can't send any more is its default again.
+				const bool fits = control.value("kind", std::string()) == "switch" ? value == min || value == max
+																				   : value >= min && value <= max;
+				values[controlName] = fits ? value : start;
+			}
+			panels[name] = std::move(values);
+		}
+		return panels;
+	}
+
 	bool MidiPorts::sendControl(const Json& parameters)
 	{
 		const auto name = parameters.at("device").get<std::string>();
@@ -251,6 +283,8 @@ namespace gnubase::engine
 		const Json panels = device.value("panels", Json::array());
 		const Json& panel = named(panels, "panel", name);
 		const Json& control = named(panel.at("controls"), "control", "the panel");
+		if (!control.contains("controller"))
+			throw CommandError("a label sends nothing");
 		const int value = parameters.at("value").get<int>();
 		const int min = control.value("min", 0);
 		const int max = control.value("max", 127);
@@ -258,6 +292,8 @@ namespace gnubase::engine
 		if (value < min || value > max || (isSwitch && value != min && value != max))
 			throw CommandError(
 				isSwitch ? "a switch sends its min or its max" : "the value is outside the control's range");
+		m_panelValues[name][parameters.at("panel").get<std::string>()][parameters.at("control").get<std::string>()] =
+			value;
 		const auto output = device.value("output", std::string());
 		if (output.empty())
 			return false;
@@ -285,14 +321,16 @@ namespace gnubase::engine
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 		int64_t onlyOutput, bool ownEnds) noexcept
 	{
-		std::array<audio::MidiMessage, 3> messages;
 		bool queued = false;
 		for (const graph::ProcessEvent& event : events)
 		{
 			if (onlyOutput >= 0 && event.output != static_cast<uint32_t>(onlyOutput))
 				continue;
 			const HostTime due = time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
+			std::array<audio::MidiMessage, 3> messages;
 			const size_t count = MidiTap::toMidi1(event, messages);
+			if (count > 0)
+				messages.at(count - 1).packet = MidiTap::toPacket(event); // a program change's has the bank too
 			for (size_t i = 0; i < count; ++i)
 			{
 				const audio::MidiMessage& message = messages[i];
@@ -397,15 +435,36 @@ namespace gnubase::engine
 		m_listed = true;
 		bool changed = false;
 		std::vector<bool> seen(m_ports.size(), false);
+		std::string replaced; // the backend that another one stands in for
+		m_midiServices.clear();
 		for (const std::unique_ptr<gnubase::midi::Backend>& backend : m_backends)
 		{
+			const std::string replaces = backend->replaces();
+			if (!replaces.empty() && !m_settings.value("midi.windowsMidiServices").get<bool>())
+			{
+				m_midiServices = "off";
+				continue;
+			}
+			if (backend->name() == replaced)
+				continue;
 			std::vector<gnubase::midi::PortInfo> infos;
 			try
 			{
 				infos = backend->ports();
+				if (!replaces.empty())
+				{
+					m_midiServices = "used";
+					replaced = replaces;
+				}
 			}
 			catch (const std::exception& error)
 			{
+				if (!replaces.empty())
+				{
+					m_midiServices = "unavailable";
+					logging::warning("Cannot use Windows MIDI Services, so {} stays: {}", replaces, error.what());
+					continue;
+				}
 				logging::warning("Cannot list the {} MIDI ports: {}", backend->name(), error.what());
 				for (size_t i = 0; i < m_ports.size(); ++i)
 					seen[i] = seen[i] || (m_ports[i].backend == backend.get() && m_ports[i].present); // as they were
@@ -508,6 +567,13 @@ namespace gnubase::engine
 
 	void MidiPorts::addInput(int slot, const audio::MidiMessage& message, graph::EventBuffer& allInputs) noexcept
 	{
+		if (message.size == 0)
+		{
+			// MIDI 2.0's own expression of a note, which needs no MPE input.
+			if (graph::ProcessEvent expression; MidiTap::toExpression(message, expression))
+				allInputs.add(expression);
+			return;
+		}
 		if (message.size != gnubase::midi::messageSize(message.bytes[0]) || message.bytes[0] < 0x80 ||
 			message.bytes[0] >= 0xF0)
 			return; // not a channel message
@@ -647,7 +713,7 @@ namespace gnubase::engine
 				const auto index = static_cast<size_t>(slot);
 				InputHeld& held = m_inputHeld[index];
 				m_usedInputs = std::max(m_usedInputs, index + 1);
-				if (message.size == g_inputClosed.size)
+				if (message.size == g_inputClosed.size && message.packet == g_inputClosed.packet)
 				{
 					// The input closed, or clear() dropped what waited: what is held from it ends, as its releases
 					// can't come any more (#2938).
@@ -720,7 +786,7 @@ namespace gnubase::engine
 				const Received received{slot, block.position + message.offset, message};
 				// Only while someone listens, and without system real-time messages (clock, active sensing), which
 				// some devices send all the time.
-				if (m_activityListen.load(std::memory_order_relaxed) && message.bytes[0] < 0xF8)
+				if (m_activityListen.load(std::memory_order_relaxed) && message.size > 0 && message.bytes[0] < 0xF8)
 				{
 					if (!m_activity.tryPush(received))
 						m_activityDropped.fetch_add(1, std::memory_order_relaxed);
@@ -796,6 +862,7 @@ namespace gnubase::engine
 				note.bytes[0] = static_cast<uint8_t>((on ? 0x90 : 0x80) | channel);
 				note.bytes[1] = pitch;
 				note.bytes[2] = velocity;
+				note.packet = {};
 				buffer.add(note);
 			};
 		};
@@ -873,6 +940,7 @@ namespace gnubase::engine
 								for (size_t player = 0; player < m_padVoices.size(); ++player)
 									m_padVoices.at(player).off(held, emitTo(player));
 								audio::MidiMessage press = message;
+								press.packet = {};
 								press.bytes = {0x90, static_cast<uint8_t>(held), m_sectionHeld.at(held)};
 								playSection(press, keys, pads);
 							}
@@ -1011,6 +1079,7 @@ namespace gnubase::engine
 				{
 					audio::MidiMessage note = message;
 					note.bytes = {static_cast<uint8_t>((on ? 0x90 : 0x80) | channel), pitch, level};
+					note.packet = {};
 					pads.at(player).add(note);
 				};
 				// Overlaps is for another chord's notes (p. 1382): the sections of one pad play together (p. 1383).
@@ -1064,7 +1133,10 @@ namespace gnubase::engine
 		Json ports = Json::array();
 		for (const Port& port : m_ports)
 			ports.push_back(toJson(port));
-		return {{"ports", std::move(ports)}};
+		Json result = {{"ports", std::move(ports)}};
+		if (!m_midiServices.empty())
+			result["windowsMidiServices"] = m_midiServices;
+		return result;
 	}
 
 	size_t MidiPorts::find(const Json& parameters) const
@@ -1089,6 +1161,14 @@ namespace gnubase::engine
 			return; // the first midi command lists the ports with their settings
 		followSettings();
 		context.emit("midi.changed", list()); // also for names, which change nothing else
+	}
+
+	void MidiPorts::backendsChanged(CommandContext& context)
+	{
+		if (!m_listed)
+			return;
+		refresh();
+		context.emit("midi.changed", list()); // also where only windowsMidiServices changed
 	}
 
 	Json MidiPorts::setPort(Engine& engine, CommandContext& context)
@@ -1201,7 +1281,10 @@ namespace gnubase::engine
 				"input's MPE input (mpe, as midi.setPort takes it), for an input that is a known MPE device the "
 				"device's name (mpeDevice), whether the port is present now and open, and whether the system speaks "
 				"MIDI 2.0 with it. Ports that were unplugged stay listed with their "
-				"settings, not present.",
+				"settings, not present. On Windows, windowsMidiServices tells whether Windows MIDI Services (backend "
+				"wms) is used instead of WinMM (backend winmm): off as the user setting midi.windowsMidiServices "
+				"says, used, or unavailable, where WinMM stays because this Windows doesn't have it, is set to its "
+				"older MIDI interfaces or can't start the service.",
 				CommandInfo{}.parameters, portsSchema(), true},
 			[this](CommandContext&)
 			{
@@ -1253,7 +1336,9 @@ namespace gnubase::engine
 				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "
 				"sends value, within the control's range (a switch's min or max), as the control's MIDI controller "
 				"on the panel's MIDI channel to the device's output port, now. sent is false, and nothing goes out, "
-				"for a device without an output; a port that isn't connected drops it.",
+				"for a device without an output; a port that isn't connected drops it. Either way the panel keeps the "
+				"value (midiDevice.panelValues), and the event midiDevice.controlChanged has the device, the panel, "
+				"the control and its value.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
 					"required": ["device", "panel", "control", "value"], "properties": {"device": {"type": "string"},
 					"panel": {"type": "string"}, "control": {"type": "string"},
@@ -1261,7 +1346,27 @@ namespace gnubase::engine
 				Json::parse(R"({"type": "object", "properties": {"sent": {"type": "boolean"}},
 					"required": ["sent"]})"),
 				false},
-			[this](CommandContext& context) { return Json{{"sent", sendControl(context.parameters())}}; });
+			[this](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const bool sent = sendControl(parameters);
+				context.emit("midiDevice.controlChanged",
+					{{"device", parameters.at("device")}, {"panel", parameters.at("panel")},
+						{"control", parameters.at("control")}, {"value", parameters.at("value")}});
+				return Json{{"sent", sent}};
+			});
+		engine.registerCommand(
+			{"midiDevice.panelValues", 1,
+				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
+				"panel and control: the last one midiDevice.sendControl sent since the start, or the control's "
+				"default. Labels have none.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["device"],
+					"properties": {"device": {"type": "string"}}})"),
+				Json::parse(R"({"type": "object", "required": ["panels"], "properties": {"panels": {"type": "object",
+					"additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}}}})"),
+				true},
+			[this](CommandContext& context)
+			{ return Json{{"panels", panelValues(context.parameters().at("device").get<std::string>())}}; });
 		engine.registerCommand(
 			{"midi.refresh", 1,
 				"Lists the MIDI ports again: opens new and returning visible inputs, opens the outputs that something "
@@ -1277,7 +1382,10 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"midi.monitor", 1,
 				"The MIDI input received since the last call from every open input, at most 4096 messages, each with "
-				"its port, its frame position on the audio device and its bytes. dropped counts what didn't fit: "
+				"its port, its frame position on the audio device and its bytes. A message from a MIDI 2.0 port also "
+				"has the packet it came as, two 32-bit words without the group, at full resolution, such as a "
+				"velocity of 16 bits; the bytes are its translation to MIDI 1.0, and a per-note controller or pitch "
+				"bend, which MIDI 1.0 doesn't have, has none. dropped counts what didn't fit: "
 				"while nobody reads, newer messages are dropped. start: true starts afresh; it drops what was "
 				"received so far and returns nothing. Each call empties what it returns. Input reaches the monitor "
 				"while an audio device processes blocks, which places it in time.",
@@ -1302,6 +1410,8 @@ namespace gnubase::engine
 						entry.message.bytes.begin(), entry.message.bytes.begin() + entry.message.size);
 					received.push_back({{"backend", port->backend->name()}, {"id", port->info.id},
 						{"position", entry.position}, {"bytes", bytes}});
+					if (entry.message.packet[0] != 0)
+						received.back()["packet"] = entry.message.packet;
 				}
 				const size_t dropped = m_monitorDropped.exchange(0, std::memory_order_relaxed);
 				return Json{{"received", std::move(received)}, {"dropped", start ? 0 : dropped}};
@@ -1309,7 +1419,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"midi.activity", 1,
 				"Takes the MIDI input that the open inputs received since the last run while midi.activityListen "
-				"was on, at most 256 messages without system real-time messages (0xF8 to 0xFF), each with its port "
+				"was on, at most 256 messages without system real-time messages (0xF8 to 0xFF) and MIDI 2.0's per-note "
+				"controllers, each with its port "
 				"(backend and id) and its bytes, and announces it as the event midi.activity unless there is none: "
 				"the Note Expression Input page's MIDI Activity display (reference manual p. 1298) shows it. The "
 				"engine runs it itself, at most ten times a second, while input arrives and an audio device "

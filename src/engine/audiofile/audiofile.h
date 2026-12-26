@@ -104,6 +104,7 @@ namespace gnubase::engine
 		uint32_t channelMask = 0; // WAVEFORMATEXTENSIBLE speaker bits, in ascending bit order; 0 when unspecified
 		// Speaker bits in source order, e.g. Vorbis; a zero entry is unassigned. Absent when no layout is known.
 		std::optional<std::array<uint32_t, 8>> channelSpeakers;
+		bool movie = false; // PCM or MP3 audio of a video file: an import writes it into a file of its own (#479)
 	};
 
 	class AudioFileError : public std::runtime_error
@@ -147,7 +148,7 @@ namespace gnubase::engine
 	{
 	public:
 		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS) by their content,
-		// whatever the file is called. Throws AudioFileError.
+		// whatever the file is called, and AAC, PCM and MP3 audio in MOV, MP4 and AVI files. Throws AudioFileError.
 		static std::unique_ptr<AudioFileReader> open(const std::string& path);
 
 		virtual ~AudioFileReader() = default;
@@ -190,12 +191,15 @@ namespace gnubase::engine
 		std::optional<FileText> text;           // WAV and AIFF
 		std::vector<FileMarker> markers;        // WAV only: its cue chunk, with the names and lengths in a LIST chunk
 		std::string ixml;                       // WAV and AIFF: the iXML chunk's document; empty for none
-		bool waveExtensible = true;             // WAV: use extensible headers for more than two channels
-		int flacCompression = 5;                // FLAC: 0 (fastest) to 8 (most compression)
-		int mp3BitRate = 128;                   // MP3: kbit/s, constant, one that MP3 has at the sample rate
-		bool mp3HighQuality = false;            // MP3: the encoder's slower, better mode
-		int oggQuality = 3;                     // Ogg Vorbis: -1 (smallest) to 10 (best), the bit rate varies
-		std::optional<FileTags> tags;           // MP3 and Ogg Vorbis
+		// WAV: the axml and chna chunks of an ADM Broadcast Wave file (engine/audio/admdocument.h); empty for none.
+		std::string axml;
+		std::string chna;
+		bool waveExtensible = true;   // WAV: use extensible headers for more than two channels
+		int flacCompression = 5;      // FLAC: 0 (fastest) to 8 (most compression)
+		int mp3BitRate = 128;         // MP3: kbit/s, constant, one that MP3 has at the sample rate
+		bool mp3HighQuality = false;  // MP3: the encoder's slower, better mode
+		int oggQuality = 3;           // Ogg Vorbis: -1 (smallest) to 10 (best), the bit rate varies
+		std::optional<FileTags> tags; // MP3 and Ogg Vorbis
 	};
 
 	// Throws AudioFileError, which says why, if AudioFileWriter can't write files with these options.

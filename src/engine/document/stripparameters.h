@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/processors/builtin.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -46,6 +47,18 @@ namespace gnubase::engine
 			LimiterOn = 70,
 			LimiterThreshold = 71,
 			LimiterRelease = 72,
+			// The surround panner's (SurroundPan), in the order of g_surroundFields.
+			SurroundFront = 80,
+			SurroundHeight = 81,
+			SurroundWidth = 82,
+			SurroundRotation = 83,
+			SurroundCenterDistribution = 84,
+			SurroundFrontDivergence = 85,
+			SurroundSideDivergence = 86,
+			SurroundRearDivergence = 87,
+			SurroundHeightDivergence = 88,
+			SurroundLfe = 89,
+			SurroundSourceSize = 90,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -56,8 +69,8 @@ namespace gnubase::engine
 	};
 
 	// Every section parameter of an audio channel, in the order the mixer shows them: the pre section, the equalizer,
-	// then the gate, the compressor and the limiter. Each one's id is its ParameterInfo::id. A band type's values are
-	// bell, shelf and cut.
+	// then the gate, the compressor and the limiter, then the surround panner, which busses don't have. Each one's id
+	// is its ParameterInfo::id. A band type's values are bell, shelf and cut.
 	const std::vector<processors::ParameterInfo>& stripParameters();
 
 	// The parameter with an id, or null.
@@ -69,11 +82,33 @@ namespace gnubase::engine
 		return id < StripParameter::EqBypass;
 	}
 
-	// The channel.set key a parameter's section is under: pre, eq or strip (the gate, compressor and limiter).
+	// Whether a parameter is the surround panner's, which the fader applies.
+	inline bool isSurroundPan(uint32_t id)
+	{
+		return id >= StripParameter::SurroundFront;
+	}
+
+	// The surround panner's settings by their keys in channel.set's surround, with the ids SurroundFront and up.
+	struct SurroundField
+	{
+		const char* key;
+		double SurroundPan::* member;
+	};
+	inline constexpr std::array<SurroundField, 11> g_surroundFields = {
+		{{"front", &SurroundPan::front}, {"height", &SurroundPan::height}, {"width", &SurroundPan::width},
+			{"rotation", &SurroundPan::rotation}, {"centerDistribution", &SurroundPan::centerDistribution},
+			{"frontDivergence", &SurroundPan::frontDivergence}, {"sideDivergence", &SurroundPan::sideDivergence},
+			{"rearDivergence", &SurroundPan::rearDivergence}, {"heightDivergence", &SurroundPan::heightDivergence},
+			{"lfe", &SurroundPan::lfe}, {"sourceSize", &SurroundPan::sourceSize}}};
+
+	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
+	// surround.
 	inline const char* stripKey(uint32_t id)
 	{
 		if (isPreSection(id))
 			return "pre";
+		if (isSurroundPan(id))
+			return "surround";
 		return id < StripParameter::GateOn ? "eq" : "strip";
 	}
 

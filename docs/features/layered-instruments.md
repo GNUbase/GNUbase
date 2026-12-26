@@ -56,6 +56,26 @@ The source's own mute button and its disabled state silence the layers; a layer'
 track's, and a solo on the source or on any layer keeps the other layers' notes in place while the solo rules decide
 what is heard (the source feeds its layers).
 
+### Live input
+
+What is played into the source reaches the layers too: its MIDI input while it monitors or is record-enabled, the chord
+pads, `midi.inject` and the editors' acoustic feedback. The source's sequencer plays its input, through its MIDI inserts
+above the divider, its input mapping and its modifiers, and each layer's sequencer, which the graph runs after it
+(`graph::NodeKind::LayerInput`), takes what passes the layer's filter into its own input, transposed
+(`MidiSequencer::takeLayerInput`), and plays it through its own channel's modifiers. The layer remembers where each
+note went, so that its note-off, pressure and expression follow it whatever the filter does meanwhile, and a pedal's
+release passes every filter. When the source is muted, disabled or gone, or the layer leaves, the notes and pedals held
+through it end at the next block. A layer that records takes this input as its own, so only the source should be
+record-enabled.
+
+### Copies, presets and archives
+
+`track.duplicate` of the folder makes another layered instrument, when the source is in the folder. A track preset of
+the folder (`track.savePreset`) keeps the folder, the source, also one outside it, and the layers with their filters,
+and `track.addFromPreset` adds them all; `track.loadPreset` refuses such a preset, as it gives existing tracks a sound.
+`track.export` and `track.import` keep a layered instrument whose folder and source are among the tracks. Freezing works
+on each layer, and an export of the group channel has the whole instrument; a MIDI export of the source has the notes.
+
 ### Files
 
 The layered instruments are in GNUbase's entry of the project file (`layered`). The DAWproject part of the file holds
@@ -65,18 +85,24 @@ notes; the source stays as a MIDI track next to them. A copy keeps the part's ow
 source track's modifiers, drum map, chord following or fixed MIDI channel, which only the filter's decision used. A file without the entry loads as that folder of tracks, and the layers then
 play their own copies. Files from before this feature have no `layered` list.
 
+## In the inspector
+
+The section Layered Instrument shows for the folder, the source and each layer: a block per layer with its name, its
+lowest and highest key and velocity and its transposition, whose drags are one undo step, Delete, which removes the
+layer with its track, and Add Layer, which adds one without an instrument for its own track's inspector to choose. A
+range's end that passes the other one takes it along. With instrument tracks selected that are in no layered instrument,
+Create makes one of them, with the selected MIDI track as the source if there is one. The mixer shows the layers'
+channels, which play into the folder's group channel, in the layers' order.
+
 ## Not yet
 
-- Live input (`midi.inject`, MIDI thru, recording) reaches the source's own output only, not the layers.
-- Track presets, freeze, export and MIDI export of a whole layered instrument, and `track.duplicate` of its folder,
-  treat it as the folder of tracks it is; duplicating the folder doesn't make a second layered instrument.
 - An articulation map's key switches are not passed on to the layers, nor is the velocity variance and probability of a
   note (its roll) through the modifiers of a layer's own channel.
-- The source's MIDI inserts (the ticket's MIDI effects), which run on the source's channel and don't reach the layers.
+- The source's MIDI inserts on the notes of its parts, which reach the layers without them; live input passes those
+  above the divider.
 - Automation lanes on the source stay on the source's channel and don't play the layers; each layer's own channel can
   be automated.
-- Importing the tracks of another project as layers (track import).
-- The inspector's layer list with a key and velocity range editor, and the layer channels in the mixer.
+- The MIDI channels of a layer's filter in the inspector (`layered.setLayer` `channels`).
 
 ## Checks
 
@@ -84,5 +110,7 @@ play their own copies. Files from before this feature have no `layered` list.
 transposition and its limits) on a part's notes at the same samples, through the source's modifiers and the layers' own; filter changes, also while notes and a pedal are held (no note or pedal hangs); the mute button and solo; adding,
 moving, replacing and removing layers, each one undo step and undone and redone; `track.remove` and `track.removeEmpty`;
 `layered.split`; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
-sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads. `tests/rtcheck_tests.cpp` adds, filters, moves and removes
-layers while they play.
+sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads; live input through the filters, its
+note-offs and pedals after a filter change, with the source muted and a layer removed; duplicating, presets and
+archives. `tests/rtcheck_tests.cpp` adds, filters, moves and removes layers while they play and get live input.
+`tests/layered_ui_tests.cpp` makes and edits one in the inspector.

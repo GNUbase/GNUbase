@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/document/channelformat.h"
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// The surround panner (#188, #190, docs/features/surround.md, reference manual pp. 814-829, 857): where in the room a
+// mono or stereo channel plays, on a destination in a surround, 3D or Ambisonics format.
+namespace gnubase::engine
+{
+	// The most audio channels a format has: third-order Ambisonics'.
+	inline constexpr size_t g_maxFormatSpeakers = 16;
+
+	// The surround panner's settings; its left-right position is the channel's pan (Channel::pan). The room is a box:
+	// left to right, rear to front and bottom to top from -1 to 1, with the listener at 0, 0, 0 and the speakers on its
+	// walls. Percentages from 0 to 100.
+	struct SurroundPan
+	{
+		double front = 1.0;    // -1 the rear, 1 the front
+		double height = 0.0;   // 0 ear level, 1 the top speakers; below 0 only Ambisonics has anything
+		double width = 100.0;  // how far apart a stereo channel's sides are
+		double rotation = 0.0; // degrees, -180 to 180: turns a stereo channel's sides clockwise around its position
+		double centerDistribution = 0.0; // how much of C goes to L and R instead
+		double frontDivergence = 0.0;    // how evenly a source spreads over the front speakers, wherever it is,
+		double sideDivergence = 0.0;     // over the front and the rear,
+		double rearDivergence = 0.0;     // over the rear speakers
+		double heightDivergence = 0.0;   // and over the bottom and the top
+		double lfe = 0.0;                // the level of the LFE channel
+		double sourceSize = 0.0;         // Ambisonics: how diffuse the source is
+	};
+
+	bool operator==(const SurroundPan& a, const SurroundPan& b);
+
+	// The gains of up to two source channels in up to g_maxFormatSpeakers destination channels.
+	using SurroundGains = std::array<std::array<float, g_maxFormatSpeakers>, 2>;
+
+	// Where a speaker is in the room; the center of the front for M, nothing for LFE and Ambisonics components.
+	struct RoomPosition
+	{
+		double x = 0.0;
+		double y = 0.0;
+		double z = 0.0;
+	};
+	RoomPosition speakerPosition(Speaker speaker);
+
+	// Where a mono (channels 1) or stereo (2) channel's source, 0 or 1, is at pan with the settings; possibly outside
+	// of the room, which plays on its wall.
+	RoomPosition sourcePosition(int channels, int source, double pan, const SurroundPan& settings) noexcept;
+
+	// The gains of a mono (channels 1) or stereo (2) channel at pan with the settings, in the destination's channels.
+	// The power of a source over all speakers but LFE is 1 (constant power panning, p. 814) and in Ambisonics that of
+	// the omnidirectional component. Real-time safe.
+	void surroundGains(ChannelFormat destination, int channels, double pan, const SurroundPan& settings,
+		SurroundGains& gains) noexcept;
+
+	// Encodes and decodes Ambisonics (AmbiX: ACN order, SN3D) for conversionGains; one of the formats is Ambisonics.
+	// Speakers are encoded where they are in the room, LFE without a direction. Decoding samples the sphere's
+	// directions (max-rE weights) and pans each onto the destination's speakers, at the power that a source has on
+	// average over all directions; LFE stays silent. An order meets another component by component.
+	std::vector<float> ambisonicsGains(ChannelFormat from, ChannelFormat to);
+
+	// gains[to][from] for the components of a sound field as a listener hears it whose head turned to the right by yaw,
+	// then up by pitch, then towards the right shoulder by roll, in degrees. Real-time safe.
+	using RotationGains = std::array<std::array<float, g_maxFormatSpeakers>, g_maxFormatSpeakers>;
+	RotationGains ambisonicsRotation(double yaw, double pitch, double roll) noexcept;
+}

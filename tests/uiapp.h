@@ -103,8 +103,9 @@ namespace gnubase::test
 		ui::Image screenshot(const std::string& name, ui::Size dp);
 
 		// Checks the image against tests/golden/ui/<name>.png, allowing what GPUs round differently: one pixel in 500
-		// may differ by more than 8 of 255.
-		static void checkGolden(const std::string& name, const ui::Image& image);
+		// may differ by more than 8 of 255. A small image with many clipped parts passes a smaller oneIn: CI's lavapipe
+		// half covers the pixels left of and above each clip (docs/render-backend.md).
+		static void checkGolden(const std::string& name, const ui::Image& image, size_t oneIn = 500);
 
 		// The sections the main window shows in the container with this id, such as "toolbar", in their order: those
 		// neither hidden nor out of room (docs/features/docking.md). A section cut off at the edge of a container that

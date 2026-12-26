@@ -109,43 +109,10 @@ namespace gnubase::pluginhost
 	bool expressionFromPacket(const Event& packet, Event& expression) noexcept
 	{
 		const uint32_t word = packet.data[0];
-		if (packet.type != EventType::Midi2 || (word >> 28U) != g_midi2Voice)
-			return false;
-		const uint32_t status = (word >> 16U) & 0xF0U;
-		double value = packet.data[1] / 4294967295.0;
 		NoteExpression kind = NoteExpression::Tuning;
-		if (status == 0x60U) // per-note pitch bend, centered at 0x80000000
-		{
-			value = ((packet.data[1] / 2147483648.0) - 1.0) * g_perNoteBendRange;
-		}
-		else if (status == 0x00U) // registered per-note controller
-		{
-			switch (word & 0xFFU)
-			{
-			case 7: // MIDI's volume is the square root of a gain
-				kind = NoteExpression::Volume;
-				value *= value;
-				break;
-			case 10:
-				kind = NoteExpression::Pan;
-				break;
-			case 11:
-				kind = NoteExpression::Expression;
-				break;
-			case 74:
-				kind = NoteExpression::Brightness;
-				break;
-			case 77:
-				kind = NoteExpression::Vibrato;
-				break;
-			default:
-				return false;
-			}
-		}
-		else
-		{
+		double value = 0.0;
+		if (packet.type != EventType::Midi2 || !plugin::perNoteExpression(word, packet.data[1], kind, value))
 			return false;
-		}
 		expression = message(packet, EventType::NoteExpression);
 		expression.expression = plugin::expressionId(kind);
 		expression.channel = static_cast<int16_t>((word >> 16U) & 0x0FU);

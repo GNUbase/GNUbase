@@ -254,3 +254,134 @@ TEST_CASE("a directly monitored track whose mute automation mutes it is silent",
 	run(client, "automationLane.remove", {{"lane", lane}});
 	CHECK(setup.hears());
 }
+
+namespace
+{
+	// The setup's track mono, on the main input bus whose left channel has no port and whose right one has the sine.
+	ObjectId rightOnly(Setup& setup)
+	{
+		Client& client = setup.client;
+		const auto input = run(client, "channel.set", {{"channel", setup.channel}, {"format", "mono"}})
+							   .at("channel")
+							   .at("input")
+							   .get<ObjectId>();
+		run(client, "bus.set", {{"bus", input}, {"ports", {"", "Input 2"}}});
+		return input;
+	}
+
+	Json channelJson(Client& client, ObjectId id)
+	{
+		const Json channels = run(client, "project.get").at("channels");
+		const auto found = std::find_if(
+			channels.begin(), channels.end(), [id](const Json& channel) { return channel.at("id") == id; });
+		REQUIRE(found != channels.end());
+		return *found;
+	}
+}
+
+TEST_CASE("a mono track monitors only the channel of a stereo input bus that it takes", "[integration]")
+{
+	const bool direct = GENERATE(false, true);
+	CAPTURE(direct);
+	Setup setup(direct);
+	Client& client = setup.client;
+	rightOnly(setup);
+	run(client, "channel.set", {{"channel", setup.channel}, {"monitor", true}});
+	if (!direct)
+		CHECK(setup.hears()); // the whole bus, mixed down
+
+	run(client, "channel.set", {{"channel", setup.channel}, {"inputChannel", 0}});
+	setup.render(); // glides out
+	CHECK(!setup.hears());
+	run(client, "channel.set", {{"channel", setup.channel}, {"inputChannel", 1}});
+	CHECK(setup.hears());
+}
+
+TEST_CASE("a mono track's input channel is undone, saved and kept while its bus has it", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId input = rightOnly(setup);
+	const auto single = [&] { return channelJson(client, setup.channel).at("inputChannel"); };
+	CHECK(single().is_null());
+	const Json busses = run(client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("id") == input)
+			CHECK(bus.at("speakers") == Json{"L", "R"});
+
+	run(client, "channel.set", {{"channel", setup.channel}, {"input", input}, {"inputChannel", 1}});
+	CHECK(single() == 1);
+	run(client, "history.undo");
+	CHECK(single().is_null());
+	run(client, "history.redo");
+	CHECK(single() == 1);
+
+	// Saved with the project.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "input.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json loaded = run(client, "project.get").at("channels").at(0);
+	CHECK(loaded.at("inputChannel") == 1);
+	setup.channel = loaded.at("id").get<ObjectId>();
+
+	// An input without a channel is the whole bus.
+	run(client, "channel.set", {{"channel", setup.channel}, {"input", loaded.at("input")}});
+	CHECK(single().is_null());
+
+	// Only a channel that the bus has, and only on a mono track that records an input bus.
+	const auto refused = [&](Json parameters)
+	{
+		parameters["channel"] = setup.channel;
+		CHECK_THAT(reject(client, "channel.set", parameters), ContainsSubstring("inputChannel must be"));
+	};
+	refused({{"inputChannel", 2}});
+	reject(client, "channel.set", {{"channel", setup.channel}, {"inputChannel", -1}});
+	refused({{"input", 0}, {"inputChannel", 0}});
+	refused({{"format", "stereo"}, {"inputChannel", 0}});
+	const Json group = run(client, "track.add", {{"type", "group"}});
+	refused({{"input", group.at("channel").at("id")}, {"inputChannel", 0}});
+
+	// A stereo track takes the whole bus.
+	run(client, "channel.set", {{"channel", setup.channel}, {"inputChannel", 1}});
+	run(client, "channel.set", {{"channel", setup.channel}, {"format", "stereo"}});
+	CHECK(single().is_null());
+	run(client, "history.undo");
+	CHECK(single() == 1);
+
+	// The channel follows the bus: to a preset's bus at the same place if that one has it, and away with it.
+	run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Stereo"}});
+	CHECK(channelJson(client, setup.channel).at("input") != loaded.at("input"));
+	CHECK(single() == 1);
+	run(client, "bus.applyPreset", {{"direction", "input"}, {"name", "Mono"}});
+	CHECK(channelJson(client, setup.channel).at("input") != 0);
+	CHECK(single().is_null());
+	run(client, "history.undo");
+	CHECK(single() == 1);
+	run(client, "bus.remove", {{"bus", channelJson(client, setup.channel).at("input")}});
+	CHECK(channelJson(client, setup.channel).at("input") == 0);
+	CHECK(single().is_null());
+}
+
+TEST_CASE("track.add and Q-Link set a mono track's input channel", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId input = rightOnly(setup);
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"format", "mono"}, {"inputChannel", 1}});
+	CHECK(added.at("channel").at("input") == input);
+	CHECK(added.at("channel").at("inputChannel") == 1);
+	const auto stereo = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+
+	// The linked mono track takes the channel, the stereo one the bus.
+	run(client, "channel.set",
+		{{"channel", added.at("channel").at("id")}, {"input", input}, {"inputChannel", 0},
+			{"quickLink", {setup.channel, stereo}}});
+	CHECK(channelJson(client, setup.channel).at("inputChannel") == 0);
+	CHECK(channelJson(client, stereo).at("input") == input);
+	CHECK(channelJson(client, stereo).at("inputChannel").is_null());
+
+	CHECK_THAT(reject(client, "track.add", {{"type", "marker"}, {"inputChannel", 0}}),
+		ContainsSubstring("this track has no channel"));
+}

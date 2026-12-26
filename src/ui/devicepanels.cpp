@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/devicepanels.h"
+
+#include "platform/log.h"
+#include "ui/stringtable.h"
+#include "ui/widgetutils.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <utility>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	namespace
+	{
+		std::string encode(const std::string& text)
+		{
+			return Rml::StringUtilities::EncodeRml(text);
+		}
+
+		// A control of a panel (midi.devices): its name, its widget at its default and the value it has.
+		std::string controlRml(const Json& control, size_t index)
+		{
+			const auto kind = control.value("kind", std::string("knob"));
+			const std::string name = R"(<span class="device-control-name" data-i18n-user="">)" +
+				encode(control.at("name").get<std::string>()) + "</span>";
+			if (kind == "label")
+				return R"(<div class="device-control device-label">)" + name + "</div>";
+			const int min = control.value("min", 0);
+			const std::string number = std::to_string(index);
+			std::string rml = R"(<div class="device-control">)" + name;
+			if (kind == "switch")
+			{
+				rml += R"(<input type="checkbox" class="checkbox" device-control=")" + number + R"("/>)";
+			}
+			else
+			{
+				const std::string start = std::to_string(control.value("default", min));
+				rml += "<" + (kind == "dataEntry" ? "valuefield" : kind) + R"( device-control=")" + number +
+					R"(" min=")" + std::to_string(min) + R"(" max=")" + std::to_string(control.value("max", 127)) +
+					R"(" step="1" decimals="0" value=")" + start + R"(" default=")" + start + R"("/>)";
+			}
+			if (kind != "dataEntry") // which shows its value itself
+				rml += R"(<span class="device-value" device-value=")" + number + R"("/>)";
+			return rml + "</div>";
+		}
+	}
+
+	DevicePanels::DevicePanels(
+		EngineBinding& binding, const StringTable& strings, std::function<void(const std::string&)> open)
+		: m_binding(binding), m_strings(strings), m_open(std::move(open))
+	{
+		m_subscriptions.push_back(m_binding.on(
+			"settings.changed", [this](const engine::Event& event) { takeSettings(event.data.at("values")); }));
+		m_subscriptions.push_back(m_binding.on("midiDevice.controlChanged",
+			[this](const engine::Event& event)
+			{
+				const auto device = event.data.at("device").get<std::string>();
+				const auto values = m_values.find(device);
+				if (values == m_values.end())
+					return; // read when a section shows the device
+				values->second[event.data.at("panel").get<std::string>()][event.data.at("control").get<std::string>()] =
+					event.data.at("value");
+				if (m_sending == 0)
+					fillAll(device);
+			}));
+		// The settings as they are now; a change that came before the answer wins.
+		for (const char* key : {"midi.devices", "ui.devicePanels"})
+			m_binding.send("settings.get", {{"key", key}},
+				[this, key = std::string(key), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok() && !(key == "midi.devices" ? m_devicesKnown : m_shownKnown))
+						takeSettings({{key, result.value.at("value")}});
+				});
+	}
+
+	DevicePanels::~DevicePanels()
+	{
+		for (const Section& section : m_sections)
+			if (Rml::Element* element = section.element.get())
+				for (const Rml::EventId id : {Rml::EventId::Change, Rml::EventId::Click})
+					element->RemoveEventListener(id, this);
+	}
+
+	void DevicePanels::takeSettings(const Json& values)
+	{
+		const auto devices = values.find("midi.devices");
+		const auto shown = values.find("ui.devicePanels");
+		if (devices != values.end())
+		{
+			m_devices = *devices;
+			m_devicesKnown = true;
+			for (const auto& entry : m_values) // a panel's controls and their ranges may have changed
+				readValues(entry.first);
+		}
+		if (shown != values.end())
+		{
+			m_shown = *shown;
+			m_shownKnown = true;
+		}
+		if (devices != values.end() || shown != values.end())
+			fillAll();
+	}
+
+	void DevicePanels::readValues(const std::string& device)
+	{
+		if (!m_devices.contains(device))
+			return;
+		m_binding.send("midiDevice.panelValues", {{"device", device}},
+			[this, device, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_values[device] = result.value.at("panels");
+				fillAll(device);
+			});
+	}
+
+	const Json& DevicePanels::panels(const std::string& device) const
+	{
+		static const Json none = Json::array();
+		const auto found = m_devices.find(device);
+		if (found == m_devices.end())
+			return none;
+		const auto list = found->find("panels");
+		return list == found->end() ? none : *list;
+	}
+
+	void DevicePanels::show(Rml::Element& element, const std::string& device)
+	{
+		m_sections.erase(std::remove_if(m_sections.begin(), m_sections.end(),
+							 [](const Section& section) { return !section.element; }),
+			m_sections.end());
+		auto section = std::find_if(m_sections.begin(), m_sections.end(),
+			[&element](const Section& each) { return each.element.get() == &element; });
+		if (section == m_sections.end())
+		{
+			element.SetInnerRML(R"(<div class="device-panel-head"><select device-panel="choose" title=")" +
+				encode(m_strings.text("devicePanel.panel")) + R"("/><button device-panel="open" title=")" +
+				encode(m_strings.text("devicePanel.open")) +
+				R"("><svg class="icon" src="../icons/general-settings.svg"/></button></div>)"
+				R"(<div class="device-controls"/>)");
+			for (const Rml::EventId id : {Rml::EventId::Change, Rml::EventId::Click})
+				element.AddEventListener(id, this);
+			m_sections.push_back({element.GetObserverPtr(), device, nullptr});
+			section = std::prev(m_sections.end());
+		}
+		else if (section->device == device)
+		{
+			return;
+		}
+		section->device = device;
+		if (!device.empty() && m_values.count(device) == 0)
+		{
+			m_values[device] = Json::object();
+			readValues(device);
+		}
+		fill(*section);
+	}
+
+	void DevicePanels::fillAll(const std::string& device)
+	{
+		for (Section& section : m_sections)
+			if (section.element && (device.empty() || section.device == device))
+				fill(section);
+	}
+
+	void DevicePanels::fill(Section& section)
+	{
+		Rml::Element& element = *section.element.get();
+		const Json& list = panels(section.device);
+		const std::string chosen = m_shown.value(section.device, std::string());
+		Json panel; // none chosen, or it is gone
+		// The options are numbered, as a panel may have any name.
+		widgets::Options options{{"0", m_strings.text("devicePanel.none")}};
+		std::string value = "0";
+		for (const Json& each : list)
+		{
+			const auto name = each.at("name").get<std::string>();
+			const std::string number = std::to_string(options.size());
+			options.emplace_back(number, name);
+			if (name != chosen)
+				continue;
+			value = number;
+			panel = each;
+		}
+		m_filling = true;
+		if (Rml::Element* select = element.QuerySelector("[device-panel=choose]"))
+		{
+			widgets::fill(*select, options, value);
+			if (list.empty())
+				select->SetAttribute("disabled", "");
+			else
+				select->RemoveAttribute("disabled");
+		}
+		if (Rml::Element* open = element.QuerySelector("[device-panel=open]"))
+		{
+			if (m_devices.contains(section.device))
+				open->RemoveAttribute("disabled");
+			else
+				open->SetAttribute("disabled", "");
+		}
+		if (panel != section.panel)
+		{
+			std::string rml;
+			const Json controls = panel.is_object() ? panel.at("controls") : Json::array();
+			for (size_t i = 0; i < controls.size(); ++i)
+				rml += controlRml(controls[i], i);
+			if (Rml::Element* body = element.QuerySelector(".device-controls"))
+				body->SetInnerRML(rml);
+			section.panel = std::move(panel);
+		}
+		fillValues(section);
+		m_filling = false;
+		if (Rml::Context* context = element.GetContext())
+			context->RequestNextUpdate(0);
+	}
+
+	void DevicePanels::fillValues(const Section& section)
+	{
+		if (m_sending != 0 || !section.panel.is_object())
+			return; // the answer of the last move fills them
+		const auto device = m_values.find(section.device);
+		const Json values = device != m_values.end()
+			? device->second.value(section.panel.at("name").get<std::string>(), Json::object())
+			: Json::object();
+		const Json& controls = section.panel.at("controls");
+		for (size_t i = 0; i < controls.size(); ++i)
+		{
+			const Json& control = controls[i];
+			const std::string number = std::to_string(i);
+			Rml::Element* widget = section.element->QuerySelector("[device-control=\"" + number + "\"]");
+			if (widget == nullptr)
+				continue; // a label
+			const int value =
+				values.value(control.at("name").get<std::string>(), control.value("default", control.value("min", 0)));
+			if (widget->GetTagName() == "input")
+			{
+				if (value == control.value("max", 127))
+					widget->SetAttribute("checked", "");
+				else
+					widget->RemoveAttribute("checked");
+			}
+			else
+			{
+				widget->SetAttribute("value", std::to_string(value));
+			}
+			if (Rml::Element* text = section.element->QuerySelector("[device-value=\"" + number + "\"]"))
+				text->SetInnerRML(std::to_string(value));
+		}
+	}
+
+	void DevicePanels::ProcessEvent(Rml::Event& event)
+	{
+		const auto section = std::find_if(m_sections.begin(), m_sections.end(),
+			[&event](const Section& each) { return each.element.get() == event.GetCurrentElement(); });
+		const Rml::Element* target = event.GetTargetElement();
+		if (section == m_sections.end() || target == nullptr)
+			return;
+		if (event.GetId() == Rml::EventId::Click)
+		{
+			const Rml::Element* button = target->Closest("[device-panel=open]");
+			if (button != nullptr && !button->HasAttribute("disabled") && m_open)
+				m_open(section->device);
+			return;
+		}
+		event.StopPropagation(); // the view's other controls have changes of their own
+		if (m_filling)
+			return;
+		if (target->HasAttribute("device-panel"))
+		{
+			const auto index = std::strtoul(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
+			const Json& list = panels(section->device);
+			Json shown = m_shown;
+			if (index == 0 || index > list.size())
+				shown.erase(section->device);
+			else
+				shown[section->device] = list[index - 1].at("name");
+			m_binding.send("settings.set", {{"key", "ui.devicePanels"}, {"value", std::move(shown)}});
+			return;
+		}
+		if (!target->HasAttribute("device-control") || !section->panel.is_object())
+			return;
+		const auto index = target->GetAttribute<int>("device-control", 0);
+		const Json& control = section->panel.at("controls").at(static_cast<size_t>(index));
+		int value = 0;
+		if (target->GetTagName() == "input")
+			value = target->HasAttribute("checked") ? control.value("max", 127) : control.value("min", 0);
+		else
+			value = static_cast<int>(std::lround(event.GetParameter<float>("value", 0.0F)));
+		if (Rml::Element* text = section->element->QuerySelector("[device-value=\"" + std::to_string(index) + "\"]"))
+			text->SetInnerRML(std::to_string(value));
+		++m_sending;
+		m_binding.send("midiDevice.sendControl",
+			{{"device", section->device}, {"panel", section->panel.at("name")}, {"control", control.at("name")},
+				{"value", value}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+					logging::warning("The device panel cannot send its control: {}", result.error);
+				if (--m_sending == 0)
+					fillAll(); // what the engine has, also after a refused move
+			});
+	}
+}

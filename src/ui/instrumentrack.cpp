@@ -2,6 +2,7 @@
 #include "ui/instrumentrack.h"
 
 #include "platform/text.h"
+#include "ui/collectionmenu.h"
 #include "ui/instrumentchoices.h"
 #include "ui/localization.h"
 #include "ui/stringtable.h"
@@ -286,16 +287,10 @@ namespace gnubase::ui
 		std::map<std::string, const Json*> plugins;
 		for (const Json& plugin : m_plugins.at("plugins"))
 			plugins[plugin.at("id").get<std::string>()] = &plugin;
-		const auto category = [](const Json& plugin)
-		{
-			std::string text;
-			for (const Json& feature : plugin.at("features"))
-				text += (text.empty() ? "" : "|") + feature.get<std::string>();
-			return text;
-		};
+		const auto category = [](const Json& plugin) { return plugin.at("category").get<std::string>(); };
 		// An offered instrument's item, which channel.set can load, or empty for any other plugin. The entries come
-		// from the active collection, so all are in it. The search matches its name and category, as text rather than
-		// RML, where & < > are entities.
+		// from the active collection, so all are in it. The search matches its name, category and features, as
+		// text rather than RML, where & < > are entities.
 		const auto item = [this, &plugins, &category, &loaded](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
@@ -305,25 +300,20 @@ namespace gnubase::ui
 				info != m_processorInfo.end() ? &info->second : nullptr);
 			if (!offered)
 				return std::string();
-			const std::string match = offered->name + "\n" + category(*plugin->second);
+			std::string match = offered->name + "\n" + category(*plugin->second);
+			for (const Json& feature : plugin->second->at("features"))
+				match += "\n" + feature.get<std::string>();
 			return R"(<menuitem class="instrument-choice" instrument=")" +
 				Rml::StringUtilities::EncodeRml(offered->id) + R"(" match=")" +
 				Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
 				(offered->id == loaded ? " checked" : "") + R"( data-i18n-user="">)" +
 				Rml::StringUtilities::EncodeRml(offered->name) + "</menuitem>";
 		};
-		const auto header = [](const std::string& name)
-		{
-			return R"(<menuitem class="instrument-group" disabled data-i18n-user="">)" +
-				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
-		};
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			localizedText(m_strings, "inserts.search") + R"("/><menuitem class="instrument-none">)" +
-			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem><menuseparator/>";
-		const Json* collection = nullptr;
-		for (const Json& each : state.at("collections"))
-			if (each.at("name") == active)
-				collection = &each;
+			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem>";
+		std::string offered; // the active collection's instruments
+		const Json* collection = activeCollection(m_plugins, "instrument");
 		const bool isDefault = collection != nullptr && collection->at("default") == true;
 		if (collection != nullptr && isDefault && !m_sort.empty())
 		{
@@ -344,28 +334,14 @@ namespace gnubase::ui
 						add(id.get<std::string>());
 			for (const auto& [group, items] : groups)
 				if (!items.empty())
-					rml += header(group) + items;
+					offered += collectionHeaderRml("instrument", group) + items;
 		}
 		else if (collection != nullptr)
 		{
-			for (const Json& entry : collection->at("entries"))
-			{
-				if (entry.at("type") == "plugin")
-				{
-					rml += item(entry.at("id").get<std::string>());
-				}
-				else if (entry.at("type") == "separator")
-				{
-					rml += R"(<menuseparator class="instrument-separator"/>)";
-				}
-				else
-				{
-					rml += header(entry.at("name").get<std::string>());
-					for (const Json& id : entry.at("plugins"))
-						rml += item(id.get<std::string>());
-				}
-			}
+			offered = collectionRml(*collection, "instrument", item);
 		}
+		if (!offered.empty())
+			rml += "<menuseparator/>" + offered;
 		rml += R"(<menuseparator/><menuitem submenu="collections"><span>)" +
 			localizedText(m_strings, "instrumentRack.collections") + "</span><menu>";
 		for (const Json& each : state.at("collections"))
@@ -1091,30 +1067,9 @@ namespace gnubase::ui
 				search->IsClassSet("insert-search") && m_selectorMenu &&
 				search->GetParentNode() == m_selectorMenu.get())
 			{
-				// The search keeps the instruments whose name or category has the text, in any case, and the headers
-				// with a kept instrument under them; the collection's separators only show without a search.
-				const std::string text = text::asciiLower(search->GetAttribute<Rml::String>("value", ""));
-				bool below = false; // a kept instrument after this item, up to the next header or separator
-				for (int i = m_selectorMenu->GetNumChildren() - 1; i >= 0; --i)
-				{
-					Rml::Element* item = m_selectorMenu->GetChild(i);
-					if (item->HasAttribute("match"))
-					{
-						const bool kept = item->GetAttribute<Rml::String>("match", "").find(text) != std::string::npos;
-						item->SetClass("hidden", !kept);
-						below = below || kept;
-					}
-					else if (item->IsClassSet("instrument-group"))
-					{
-						item->SetClass("hidden", !below);
-						below = false;
-					}
-					else if (item->GetTagName() == "menuseparator")
-					{
-						item->SetClass("hidden", item->IsClassSet("instrument-separator") && !text.empty());
-						below = false;
-					}
-				}
+				// The search keeps the instruments whose name or category has the text.
+				filterCollectionMenu(
+					*m_selectorMenu.get(), "instrument", search->GetAttribute<Rml::String>("value", ""));
 				return;
 			}
 			if (const Rml::Element* control = event.GetTargetElement(); control != nullptr &&
@@ -1428,8 +1383,11 @@ namespace gnubase::ui
 		m_binding.send("track.add", {{"type", "midi"}, {"name", entry->at("name")}, {"output", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired())
-					message(result.error);
+				if (alive.expired())
+					return;
+				message(result.error);
+				if (result.ok())
+					m_selectTrack(result.value.at("track").at("id").get<uint64_t>());
 			});
 	}
 }

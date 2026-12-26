@@ -22,6 +22,34 @@ namespace gnubase::ui::widgets
 	// The attribute as a number, or the fallback if it's missing or not a number.
 	float number(const Rml::Element& element, const std::string& attribute, float fallback);
 
+	// The scale of volume faders and send levels (scale="volume"): where a level in dB is from the bottom, silence, to
+	// the top, the maximum, 0 to 1, and back. 0 dB is at three quarters, and the scale is finest around it.
+	inline constexpr float g_silence = -144.0F; // engine::g_minChannelVolume
+	float volumePosition(float decibels, float maximum);
+	float volumeAt(float position, float maximum);
+
+	// The number of the next gesture of any widget (the "gesture" of its change events): higher than all before. Only
+	// on the UI thread.
+	int nextGesture();
+
+	// What other code asks of a widget with a number, a dynamic_cast from its element away.
+	class NumberWidget
+	{
+	public:
+		NumberWidget() = default;
+		virtual ~NumberWidget() = default;
+		NumberWidget(const NumberWidget&) = delete;
+		NumberWidget& operator=(const NumberWidget&) = delete;
+		NumberWidget(NumberWidget&&) = delete;
+		NumberWidget& operator=(NumberWidget&&) = delete;
+
+		// The value with its unit, which the widget's tooltip shows after its title, or empty: a value field shows
+		// its value itself, and a widget without a unit or decimals attribute isn't meant to show one.
+		virtual std::string readout() const = 0;
+		// Takes a value the user typed, as one gesture of its own; false for text that isn't one.
+		virtual bool enter(const std::string& typed) = 0;
+	};
+
 	// A part of a widget, which the themes draw by its class, e.g. a knob's pointer.
 	Rml::Element* appendPart(Rml::Element& parent, const std::string& className);
 

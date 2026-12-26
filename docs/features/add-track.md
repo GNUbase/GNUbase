@@ -18,7 +18,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 
 | Page | Settings | `track.add` parameters |
 |---|---|---|
-| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
+| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `inputChannel`, `format`, `output`, `name` |
 | Instrument | Instrument (the offered built-in and third-party instruments from `processor.list` and `plugins.get`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
 | Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Event Type, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `eventType`, `name` |
 | Drum | Output Routing, Event Type, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `eventType`, `name` |
@@ -36,6 +36,8 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts drawn on the track are MIDI parts
   or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio
   01", "Audio 02" and so on).
+- **Audio Inputs** lists each channel of the stereo and surround input busses too while Configuration is Mono ("Stereo
+  In - Left", `inputChannel`, #2912, [routing.md](routing.md)); another configuration takes the bus of the channel chosen.
 - **Add Track** adds Count tracks (1 to 100, as in the reference) with the page's settings, all with the same
   parameters, in one `history.transaction` named "Add Track", so one undo removes them. New tracks go below the selected
   track (p. 198), the lowest one if several are, in its folder and in the order they were added, as `track.add`'s
@@ -46,7 +48,10 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   instrument channels among the outputs, for adding more of another type, below the tracks it just added; tracks that
   went into the project's Group, FX or VCA folder leave `below` where it was, so the next tracks go below the selection, not
   into that folder. A track the engine refuses, such as an eleventh marker track, adds nothing, and the dialog stays
-  open with the engine's message. Cancel and Escape close it.
+  open with the engine's message. Cancel and Escape close it. The tracks added are selected then
+  (`ui::TrackList::selectAdded`), so a new instrument or MIDI track is record-enabled at once
+  ([midi-recording.md](midi-recording.md), #2887). Only an effect track for a send (below) leaves the selection as it
+  is.
 
 - **For selected tracks.** Group Track, Effect Track and VCA Track to Selected Tracks (p. 517) in the track list's
   context menu open the dialog on the group, effect or VCA page with the document attributes `type` and `tracks` (the
@@ -71,7 +76,7 @@ track adds a track, as a double click in the empty part of the reference's track
 - Without a selected track, a MIDI track at the end of the project.
 
 `ui::TrackList` adds it (`EventDisplay::onAddTrack` hands it the event display's double click), with one
-`track.add`; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
+`track.add`, and selects it; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
 which `track.add` doesn't take, in the same undo step (both go as `history.transaction`s whose merge key joins
 them).
 

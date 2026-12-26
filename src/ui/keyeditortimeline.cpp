@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The key editor's time axis (ui/keyeditor.h): the lines of bars, beats and the grid, the ruler with the locators, the
+// part borders, and the project cursor with Auto-Scroll. docs/features/key-editor.md describes them.
+#include "ui/controllerlanes.h"
+#include "ui/editorruler.h"
+#include "ui/keyeditor.h"
+#include "ui/partborders.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::ui
+{
+	using engine::Json;
+
+	namespace
+	{
+		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
+		// dp: the ruler's 20, a row of notes and the lanes' footer's 22; a lower editor hides the ruler
+		constexpr float g_minRulerRoom = 54.0F;
+
+		Rml::Property percent(double share)
+		{
+			return {static_cast<float>(share * 100.0), Rml::Unit::PERCENT};
+		}
+
+		void setClass(Rml::Element* element, const char* name, bool set)
+		{
+			if (element != nullptr && element->IsClassSet(name) != set)
+				element->SetClass(name, set);
+		}
+
+		// Checks the menu's items by the value of the attribute that they have.
+		void checkItems(
+			const Rml::Element* menu, const char* attribute, const std::function<bool(const std::string&)>& checks)
+		{
+			for (int i = 0; menu != nullptr && i < menu->GetNumChildren(); ++i)
+			{
+				Rml::Element* item = menu->GetChild(i);
+				const bool checked = checks(item->GetAttribute<Rml::String>(attribute, ""));
+				if (!item->HasAttribute(attribute) || checked == item->HasAttribute("checked"))
+					continue;
+				if (checked)
+					item->SetAttribute("checked", "");
+				else
+					item->RemoveAttribute("checked");
+			}
+		}
+	}
+
+	float KeyEditor::gridWidth() const
+	{
+		Rml::Element* grid = m_root ? m_root->QuerySelector(".key-editor-grid") : nullptr;
+		const Rml::Context* context = grid != nullptr ? grid->GetContext() : nullptr;
+		return context != nullptr
+			? grid->GetBox().GetSize(Rml::BoxArea::Border).x / context->GetDensityIndependentPixelRatio()
+			: 0.0F;
+	}
+
+	void KeyEditor::placeGrid()
+	{
+		m_gridWidth = gridWidth();
+		Rml::Element* layer = m_root ? m_root->QuerySelector(".key-editor-grid .editor-grid") : nullptr;
+		if (layer == nullptr)
+			return;
+		const double minimum = m_gridWidth > 0.0F ? static_cast<double>(g_minLineDistance / m_gridWidth) : 1.0;
+		EditorGrid grid = editorGrid(m_time.signatures, m_from, m_to, m_tempo, {this->grid()}, minimum);
+		m_lanes->setGrid(grid);
+		// Use Snap from Drum Map (p. 1227): each sound's row has the lines of its own snap. The controller lanes, whose
+		// events snap to the quantize grid, show that one.
+		if (m_drum && m_view.value("gridType", "") == "drumMap" && activeMap() != nullptr)
+		{
+			std::vector<int64_t> steps;
+			steps.reserve(m_order.size());
+			for (const int pitch : m_order)
+				steps.push_back(this->grid(pitch));
+			grid = editorGrid(m_time.signatures, m_from, m_to, m_tempo, steps, minimum);
+			Rml::Element* row = m_root->QuerySelector(".key-editor-row");
+			const Rml::Property* height = row != nullptr ? row->GetProperty(Rml::PropertyId::Height) : nullptr;
+			if (height != nullptr && Rml::Any(height->unit & Rml::Unit::LENGTH) && row->GetContext() != nullptr)
+				grid.rowHeight = row->ResolveLength(height->GetNumericValue()) /
+					row->GetContext()->GetDensityIndependentPixelRatio();
+		}
+		placeEditorGrid(*layer, grid, m_from, m_to, m_tempo);
+	}
+
+	int64_t KeyEditor::snapToProject(double ticks) const
+	{
+		return snap(ticks, !m_snapSettings.on);
+	}
+
+	void KeyEditor::addRuler(Rml::Element& root)
+	{
+		Rml::Element* row = root.QuerySelector(".key-editor-ruler");
+		Rml::Element* lines = root.QuerySelector(".part-border-lines");
+		if (row == nullptr || lines == nullptr)
+			return;
+		m_ruler = std::make_unique<EditorRuler>(m_binding, *row, "key-ruler-format-menu" + m_menuSuffix,
+			EditorRuler::Handlers{[this](double ticks) { return snapToProject(ticks); },
+				[this](double ticks, double fraction, double length) { showRange(ticks, fraction, length); },
+				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); }});
+		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
+		flags->SetClassNames("part-border-flags");
+		m_borders = std::make_unique<PartBorders>(m_binding, *row->AppendChild(std::move(flags)), *lines,
+			[this](double ticks) { return snap(ticks, !snaps()); });
+	}
+
+	void KeyEditor::showRuler()
+	{
+		if (!m_ruler)
+			return;
+		const TimeFormat format = editorTimeFormat(m_view, m_project);
+		m_ruler->show(format, m_time);
+		if (Rml::ElementDocument* document = m_root ? m_root->GetOwnerDocument() : nullptr)
+			checkItems(document->GetElementById("key-ruler-format-menu" + m_menuSuffix), "ruler-time-format",
+				[&](const std::string& name) { return name == timeFormatName(format); });
+	}
+
+	bool KeyEditor::fitRuler()
+	{
+		Rml::Element* root = m_ruler ? m_root.get() : nullptr;
+		Rml::Element* row = root != nullptr ? root->QuerySelector(".key-editor-ruler") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".key-editor-body") : nullptr;
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (row == nullptr || body == nullptr || context == nullptr)
+			return false;
+		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
+		if (height <= 0.0F)
+			return false; // not laid out
+		// From where the ruler is, or would be: the note display's top while it is hidden.
+		const bool hidden = row->IsClassSet("off");
+		const float above = (hidden ? body : row)->GetAbsoluteOffset(Rml::BoxArea::Margin).y -
+			root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		const bool low = height - above < g_minRulerRoom * context->GetDensityIndependentPixelRatio();
+		setClass(row, "off", low);
+		return low != hidden;
+	}
+
+	void KeyEditor::placeRuler()
+	{
+		if (m_ruler)
+			m_ruler->place(m_from, m_to);
+		if (m_borders)
+			m_borders->place(m_from, m_to);
+	}
+
+	void KeyEditor::placeLocators()
+	{
+		Rml::Element* band = m_root ? m_root->QuerySelector(".key-editor-locators") : nullptr;
+		if (band == nullptr || !m_ruler)
+			return;
+		const auto [left, right] = m_ruler->locators();
+		const double from = std::clamp(fraction(std::min(left, right)), 0.0, 1.0);
+		const double to = std::clamp(fraction(std::max(left, right)), 0.0, 1.0);
+		setClass(band, "off", bordersShown() || !(to > from));
+		setClass(band, "cycle", m_ruler->cycle());
+		setClass(band, "reversed", right < left);
+		band->SetProperty(Rml::PropertyId::Left, percent(from));
+		band->SetProperty(Rml::PropertyId::Width, percent(to - from));
+	}
+
+	void KeyEditor::setTimeFormat(const std::string& format, bool primary)
+	{
+		setView({{"timeFormat", format}});
+		if (primary) // with Ctrl (Cmd) for all windows, as in the list editor
+			m_binding.send("project.setTimeFormat", {{"timeFormat", format}});
+	}
+
+	void KeyEditor::setUserFrames(int framesPerSecond)
+	{
+		framesPerSecond = std::max(1, framesPerSecond);
+		if (framesPerSecond == m_userFramesPerSecond)
+			return;
+		m_userFramesPerSecond = framesPerSecond;
+		m_time.userFramesPerSecond = framesPerSecond;
+		if (m_project.empty())
+			return;
+		renderInfo();
+		showRuler();
+	}
+
+	void KeyEditor::cursorMoved()
+	{
+		updatePasteItem();
+		if (!m_lanes->playing() && std::exchange(m_autoScrollSuspended, false))
+			showAutoScroll();
+		followCursor();
+		placeCursor();
+	}
+
+	void KeyEditor::placeCursor()
+	{
+		Rml::Element* cursor = m_root ? m_root->QuerySelector(".key-editor-grid .project-cursor") : nullptr;
+		if (cursor == nullptr || !m_ruler)
+			return;
+		const double at = fraction(m_lanes->cursorTicks());
+		setClass(cursor, "off", m_parts.empty() || at < 0.0 || at > 1.0);
+		cursor->SetProperty(Rml::PropertyId::Left, percent(at));
+	}
+
+	void KeyEditor::followCursor()
+	{
+		if (!m_ruler || m_parts.empty() || !m_autoScroll.on() || m_autoScrollSuspended || !m_lanes->playing())
+			return;
+		const int64_t cursor = m_lanes->cursorTicks();
+		const auto length = static_cast<double>(m_to - m_from);
+		if (m_autoScroll.mode() == AutoScrollMode::Stationary)
+			showRange(static_cast<double>(cursor), 0.5, length);
+		else if (cursor < m_from || cursor >= m_to)
+			showRange(static_cast<double>(cursor), 0.0, length);
+	}
+
+	void KeyEditor::suspendAutoScroll()
+	{
+		if (!m_autoScroll.on() || !m_autoScroll.suspendWhenEditing() || !m_lanes->playing())
+			return;
+		m_autoScrollSuspended = true;
+		showAutoScroll();
+	}
+
+	void KeyEditor::toggleAutoScroll()
+	{
+		m_autoScroll.setOn(std::exchange(m_autoScrollSuspended, false) || !m_autoScroll.on());
+		showAutoScroll();
+		followCursor();
+	}
+
+	void KeyEditor::chooseAutoScroll(const std::string& choice)
+	{
+		if (choice == "on")
+		{
+			toggleAutoScroll();
+			return;
+		}
+		if (choice == "suspend")
+			m_autoScroll.setSuspendWhenEditing(!m_autoScroll.suspendWhenEditing());
+		else
+			m_autoScroll.setMode(choice == "stationary" ? AutoScrollMode::Stationary : AutoScrollMode::Page);
+		showAutoScroll();
+		followCursor();
+	}
+
+	void KeyEditor::showAutoScroll()
+	{
+		if (!m_ruler || !m_root)
+			return;
+		Rml::Element* button = m_root->QuerySelector(".key-auto-scroll");
+		setClass(button, "checked", m_autoScroll.on());
+		setClass(button, "suspended", m_autoScrollSuspended);
+		Rml::ElementDocument* document = m_root->GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		const std::string mode = m_autoScroll.mode() == AutoScrollMode::Stationary ? "stationary" : "page";
+		checkItems(document->GetElementById("key-auto-scroll-menu" + m_menuSuffix), "auto-scroll",
+			[&](const std::string& name)
+			{ return name == "suspend" ? m_autoScroll.suspendWhenEditing() : name == mode; });
+	}
+}

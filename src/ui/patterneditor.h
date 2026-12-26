@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -34,7 +35,7 @@ namespace gnubase::ui
 	class PatternEditor final : private Rml::EventListener
 	{
 	public:
-		PatternEditor(EngineBinding& binding, Rml::Element& root, std::string view);
+		PatternEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view);
 		~PatternEditor() override;
 		PatternEditor(const PatternEditor&) = delete;
 		PatternEditor& operator=(const PatternEditor&) = delete;
@@ -105,6 +106,7 @@ namespace gnubase::ui
 		void doubleLength(bool resolution);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		engine::Json m_project = engine::Json::object();

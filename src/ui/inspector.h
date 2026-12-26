@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/clickpatterneditor.h"
 #include "ui/controllernames.h"
+#include "ui/devicepanels.h"
 #include "ui/enginebinding.h"
 #include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
@@ -84,6 +85,11 @@ namespace gnubase::ui
 		// What the basics section's Freeze Channel button (reference manual pp. 220, 991-993) runs for the track
 		// shown, the active one of the selected tracks (p. 220): opens the freeze or unfreeze options.
 		void setFreezeChannel(std::function<void(uint64_t track)> freeze) { m_freezeChannel = std::move(freeze); }
+		// What Open Device Panels of the Device Panel section (reference manual p. 1116) runs with the device's name.
+		void setOpenDevicePanel(std::function<void(const std::string& device)> open)
+		{
+			m_openDevicePanel = std::move(open);
+		}
 		// What Edit Instrument beside an instrument track's instrument runs: opens the panel of the channel's.
 		void setEditInstrument(std::function<void(uint64_t channel)> edit) { m_editInstrument = std::move(edit); }
 		// Opens Add Effect Track to Send for the selected tracks, in the element's window.
@@ -195,6 +201,12 @@ namespace gnubase::ui
 		// The selected tracks that have versions: a version command lists only those, since the engine refuses one
 		// that names a track without any.
 		std::vector<uint64_t> versioned() const;
+		// The Layered Instrument section (#1854, docs/features/layered-instruments.md) of a layered instrument's
+		// folder, source and layers: a block per layer with its key and velocity range and its transposition; and for
+		// instrument tracks the button that makes one of the selected tracks.
+		void showLayers();
+		void createLayered();
+		void changeLayer(const std::string& control, const Rml::Event& event);
 		// A version command on every selected track that has versions, one undo step.
 		void versionCommand(const char* command);
 		// Shows the MIDI inserts' divider at a place, 0 above the first slot to 4 below the last.
@@ -244,6 +256,7 @@ namespace gnubase::ui
 		std::function<void()> m_openArranger;
 		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
 		std::function<void(uint64_t track)> m_freezeChannel;
+		std::function<void(const std::string&)> m_openDevicePanel;
 		std::function<void(uint64_t channel)> m_editInstrument;
 		std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> m_addEffectTrack;
 		double m_defaultSendLevel = 0.0;
@@ -260,6 +273,7 @@ namespace gnubase::ui
 		engine::Json m_devices = engine::Json::object();    // the user setting midi.devices
 		engine::Json m_channel;                             // the track's, null without one
 		engine::Json m_midiEffects = engine::Json::array(); // midiEffect.list's
+		void requestMidiEffects();
 		bool m_showing = false;  // while show sets the controls, whose changes aren't the user's
 		bool m_dropping = false; // while dropEdits ends edits, which then aren't taken
 		SoloHold m_soloHold;
@@ -340,6 +354,11 @@ namespace gnubase::ui
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::string m_signatureRows; // the Signature Track section's rows, rebuilt only when they change
 		std::unique_ptr<InsertRack> m_insertRack;
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+			{
+				if (m_openDevicePanel)
+					m_openDevicePanel(device);
+			}};
 		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
 		std::set<uint64_t> m_writing; // the automation lanes write passes run on (automation.writing)
 		std::vector<Subscription> m_writingChanged;

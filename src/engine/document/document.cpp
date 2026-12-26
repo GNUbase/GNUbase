@@ -293,6 +293,12 @@ namespace gnubase::engine
 			to.volume = std::clamp(to.volume + moved, g_minChannelVolume, project.maxVolume);
 	}
 
+	double linkedLevelMove(double from, double to)
+	{
+		constexpr double lowest = -60.0;
+		return std::max(to, lowest) - std::max(from, lowest);
+	}
+
 	time::Ticks longestProjectTicks(const Project& project)
 	{
 		return project.tempo.toTicks(
@@ -591,7 +597,7 @@ namespace gnubase::engine
 					? Chain{&channel->second.slots, &channel->second.preFaderSlots}
 					: Chain{};
 			for (auto& bus : project.busses)
-				if (bus.id == owner && bus.direction == BusDirection::Output && bus.parent == 0)
+				if (bus.id == owner && bus.parent == 0)
 					return Chain{&bus.slots, &bus.preFaderSlots};
 			return Chain{};
 		}
@@ -628,12 +634,38 @@ namespace gnubase::engine
 		return slot != project.slots.end() ? slot->second.channel : destination;
 	}
 
+	ChannelFormat destinationFormat(const Project& project, const Channel& channel)
+	{
+		ObjectId output = channel.output;
+		for (size_t slot = 1; output == 0 && slot < g_maxDirectRoutes; ++slot)
+			if (((channel.directRouting.actives >> slot) & 1) != 0)
+				output = channel.directRouting.destinations[slot - 1];
+		if (const auto bus = std::find_if(
+				project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
+			bus != project.busses.end())
+			return bus->format;
+		const auto played = project.channels.find(routedObject(project, output));
+		return played != project.channels.end() ? played->second.format : ChannelFormat::None;
+	}
+
 	bool isInputSource(const Project& project, ObjectId source)
 	{
 		if (std::any_of(
 				project.busses.begin(), project.busses.end(), [source](const Bus& bus) { return bus.id == source; }))
 			return true;
 		return isSendDestination(project, source);
+	}
+
+	std::optional<int> singleInputChannel(const Project& project, const Channel& channel)
+	{
+		if (!channel.inputChannel || channel.format != ChannelFormat::Mono)
+			return std::nullopt;
+		const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+			[&channel](const Bus& each) { return each.id == channel.input && each.direction == BusDirection::Input; });
+		if (bus == project.busses.end() || *channel.inputChannel < 0 ||
+			*channel.inputChannel >= channelCount(bus->format))
+			return std::nullopt;
+		return channel.inputChannel;
 	}
 
 	bool isOutputDestination(const Project& project, ObjectId output)
@@ -753,10 +785,16 @@ namespace gnubase::engine
 			for (const auto& [id, each] : project.channels)
 				if (const Channel* recording = routed(id); recording->input != 0)
 					recorded[recording->input].push_back(id);
-			// An output child feeds its parent, including a group/effect channel before that channel's processing.
+			// An output child feeds its parent, including a group/effect channel before that channel's processing;
+			// an input child receives its parent's audio, processing included.
 			for (const Bus& bus : project.busses)
-				if (bus.direction == BusDirection::Output && bus.parent != 0)
-					recorded[bus.id].push_back(bus.parent);
+				if (bus.parent != 0)
+				{
+					if (bus.direction == BusDirection::Output)
+						recorded[bus.id].push_back(bus.parent);
+					else
+						recorded[bus.parent].push_back(bus.id);
+				}
 			// A side-chain source's channel feeds the slot or the instrument it is a source of (#74), so the source is
 			// upstream of it.
 			std::map<ObjectId, std::vector<ObjectId>> sideChained;
