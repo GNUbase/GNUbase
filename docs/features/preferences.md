@@ -94,7 +94,8 @@ presets to preferences and clients can tell them from the settings that have a p
     (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
     `tests/preferences_tests.cpp`).
   - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
-    which makes Space play or stop the selected pool clip locally instead of toggling playback ([pool.md](pool.md)), and
+    which makes Space play or stop the selected pool clip, or the audio file selected in the
+    [media rack](media-rack.md), locally instead of toggling playback ([pool.md](pool.md)), and
     User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event
     display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
     default ([snap.md](snap.md)).

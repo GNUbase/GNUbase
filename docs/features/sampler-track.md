@@ -183,7 +183,7 @@ How it plays:
   command thread, or waits there for the loader's read of it.
 
 Not yet: Key F (p. 719), the envelope editors' tools, shapes and curves between nodes (pp. 723, 727), Hot Swap Preview
-Sample that restores the sample before (it loads the file selected in the Media Rack, which GNUbase hasn't yet), loading
+Sample that restores the sample before (it loads the file selected in the [media rack](media-rack.md)), loading
 a MIDI part dragged onto the panel (rendered through its instrument, p. 711), and transferring the sample to another
 instrument, which needs a plugin wrapper extension for samples. The toolbar's Write Automation (with the write modes,
 #122) and preset section are open too (#1122), and so are the warp modes' remaining differences (p. 718): the Spectral

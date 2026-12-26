@@ -225,13 +225,12 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
 			{"lowerEditorInspector", "Editor", "left"},
 			{"editor", "Editor", "lower"},
-			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
 			{"automation", "Automation", "right"},
 		}};
@@ -1305,6 +1304,8 @@ namespace gnubase::app
 		for (const ProjectPanel& panel : g_projectPanels)
 		{
 			ui::Panel added{panel.id, panel.title, "project", panel.zone, {}};
+			if (added.id == "meter")
+				addMediaRack(); // the right zone's first tab
 			if (added.id == "inspector")
 				added.create = [this](Rml::Element& element) { return createInspector(element); };
 			// The lower zone's editor (reference manual pp. 1132-1156) and, on the Visibility tab's Editor page, its
@@ -5901,7 +5902,9 @@ namespace gnubase::app
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
+			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
 	}
 

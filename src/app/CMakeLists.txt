@@ -18,6 +18,7 @@ gnubase_target_defaults(gnubase-app)
 add_library(gnubase-app-ui STATIC
 	appaudioprocesses.cpp
 	applocalization.cpp
+	appmedia.cpp
 	appmidifunctions.cpp
 	appomf.cpp
 	appquantize.cpp
