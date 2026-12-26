@@ -2813,8 +2813,10 @@ TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and 
 	f.click(f.at(".list-editor-header .list-ruler", 2.0 / quarters), 1, {"alt"});
 	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, 2 * g_quarter}; }));
 	REQUIRE(f.app.waitUntil([&] { return status("loopStart") == f.cell(row("note", f.high), "start"); }));
-	const Json bar = f.box(".ruler-track-loop");
-	CHECK(std::abs(bar.at("width").get<double>() - (view.at("width").get<double>() / quarters)) < 2.0);
+	// The status line had the start before the end came: only the bar's width shows that the editor has both.
+	const double quarterWidth = view.at("width").get<double>() / quarters;
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ruler-track-loop").at("width").get<double>() - quarterWidth) < 2.0; }));
 
 	// The fields take times, in the ruler's format.
 	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "samples"}});
