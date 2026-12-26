@@ -100,6 +100,8 @@ TEST_CASE("values travel between Lua tables and JSON", "[unit]")
 		assert(#result.list == 3 and result.list[3] == 3)
 		assert(result.nested.inner.deeper == "x")
 		assert(next(result.empty) == nil)
+		assert(#gnubase.fake.echo{list = {gnubase.null, gnubase.null, 3}}.list == 3)
+		assert(gnubase.fake.echo{list = {gnubase.null, 2}}.list[1] == nil)
 	)");
 
 	const std::optional<std::string> cycle = lua.run("local t = {}; t.self = t; gnubase.fake.echo(t)", "cycle.lua");
