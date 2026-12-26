@@ -29,7 +29,7 @@ namespace gnubase::engine
 		Tbr, // top back right
 		Tsl, // top side left
 		Tsr, // top side right
-		// The components of Ambisonics (AmbiX: ACN order, SN3D), up to the third order.
+		// The components of Ambisonics (AmbiX: ACN order, SN3D), up to the fourth order.
 		Acn0,
 		Acn1,
 		Acn2,
@@ -46,6 +46,15 @@ namespace gnubase::engine
 		Acn13,
 		Acn14,
 		Acn15,
+		Acn16,
+		Acn17,
+		Acn18,
+		Acn19,
+		Acn20,
+		Acn21,
+		Acn22,
+		Acn23,
+		Acn24,
 	};
 
 	// A speaker arrangement with a fixed speaker order, Microsoft's (front, then LFE, surround, side and top
@@ -81,6 +90,7 @@ namespace gnubase::engine
 		Ambisonics1, // 4 components
 		Ambisonics2, // 9
 		Ambisonics3, // 16
+		Ambisonics4, // 25
 	};
 
 	// The names commands and project files use: "mono", "stereo", "LRC", ..., "5.1", "7.1.4", "1OA";
@@ -92,7 +102,7 @@ namespace gnubase::engine
 	const std::vector<Speaker>& speakers(ChannelFormat format);
 	const char* speakerName(Speaker speaker); // "L", "LFE", "Ls" and so on
 	int channelCount(ChannelFormat format);
-	// 1 to 3 for the Ambisonics formats, 0 for the others.
+	// 1 to 4 for the Ambisonics formats, 0 for the others.
 	int ambisonicsOrder(ChannelFormat format);
 
 	// The format for a number of audio channels: mono, stereo, LRC, quadro, 5.0, 5.1, 7.0 and 7.1; None for any
@@ -151,10 +161,12 @@ namespace gnubase::engine
 		Mono,     // a mono channel panned onto a stereo destination: its output is stereo
 		Stereo,   // the balance or the combined panner of a stereo channel
 		Surround, // the surround panner of a mono or stereo channel: its output has the destination's format
+		Decoder,  // the Ambisonics decoder of an Ambisonics channel on a speaker destination: its output has its format
 	};
 
 	Panner pannerFor(ChannelFormat channel, ChannelFormat destination);
-	// A send's or cue send's panner: as pannerFor, but None instead of Surround, as sends have no surround panner yet.
+	// A send's or cue send's panner: as pannerFor, but None instead of Surround and Decoder, as sends have no surround
+	// panner or Ambisonics decoder yet.
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination);
 	// What a channel with the panner outputs if it is wider than the channel: stereo for Mono, the destination's format
 	// for Surround, else None.

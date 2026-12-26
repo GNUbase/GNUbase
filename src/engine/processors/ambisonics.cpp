@@ -9,7 +9,8 @@ namespace gnubase::engine::processors
 {
 	void AmbisonicsRotator::process(const graph::ProcessContext& context) noexcept
 	{
-		const bool turns = context.channels == 4 || context.channels == 9 || context.channels == 16;
+		const bool turns =
+			context.channels == 4 || context.channels == 9 || context.channels == 16 || context.channels == 25;
 		const auto channels = static_cast<size_t>(std::max(context.channels, 0));
 		splitAtEvents(
 			context,
@@ -51,6 +52,49 @@ namespace gnubase::engine::processors
 						}
 					}
 				}
+			});
+	}
+
+	namespace
+	{
+		void applyConversion(const graph::ProcessContext& context, const RotationGains& gains, size_t count,
+			uint32_t begin, uint32_t end) noexcept
+		{
+			using Field = std::array<float, g_maxFormatSpeakers>;
+			for (uint32_t i = begin; i < end; ++i)
+			{
+				Field input{};
+				for (size_t c = 0; c < count; ++c)
+					input[c] = context.audio[c][i];
+				for (size_t to = 0; to < count; ++to)
+				{
+					float sum = 0.0f;
+					for (size_t from = 0; from < count; ++from)
+						sum += gains[to][from] * input[from];
+					context.audio[to][i] = sum;
+				}
+			}
+		}
+	}
+
+	void AmbisonicsConverter::process(const graph::ProcessContext& context) noexcept
+	{
+		const size_t channels = static_cast<size_t>(std::max(context.channels, 0));
+		const int order = channels == 4 ? 1 : channels == 9 ? 2 : channels == 16 ? 3 : 0;
+		splitAtEvents(
+			context,
+			[this](const graph::ProcessEvent& event)
+			{
+				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter == Direction)
+					m_direction = event.parameterValue;
+			},
+			[&](uint32_t begin, uint32_t end)
+			{
+				if (order == 0)
+					return;
+				RotationGains gains{};
+				ambisonicsFuMaGains(order, m_direction < 0.5, gains);
+				applyConversion(context, gains, channels, begin, end);
 			});
 	}
 }

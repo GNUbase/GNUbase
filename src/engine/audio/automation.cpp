@@ -789,7 +789,7 @@ namespace gnubase::engine
 		if (channel.format != ChannelFormat::None)
 			for (const processors::ParameterInfo& parameter : stripParameters())
 			{
-				if (isSurroundPan(parameter.id) && channel.panner != Panner::Surround)
+				if (!pannerHasParameter(channel.panner, parameter.id))
 					continue;
 				// The pre gain glides as a linear gain, like the fader's volume.
 				const auto unit = [&parameter](double value)
@@ -1328,6 +1328,24 @@ namespace gnubase::engine
 		const SurroundPan defaults;
 		for (size_t i = 0; i < m_surround.size(); ++i)
 			m_surround[i].set(defaults.*g_surroundFields[i].member, 0);
+		prepare(48000.0);
+	}
+
+	void ChannelFader::prepare(double sampleRate) noexcept
+	{
+		constexpr double pi = 3.14159265358979323846;
+		constexpr double cutoff = 80.0;
+		constexpr double q = 0.7071067811865476;
+		const double w = 2.0 * pi * cutoff / std::max(sampleRate, 1.0);
+		const double alpha = std::sin(w) / (2.0 * q);
+		const double a0 = 1.0 + alpha;
+		m_lfeB0 = static_cast<float>((1.0 - std::cos(w)) / 2.0 / a0);
+		m_lfeB1 = static_cast<float>(m_lfeB0 * 2.0);
+		m_lfeB2 = m_lfeB0;
+		m_lfeA1 = static_cast<float>(-2.0 * std::cos(w) / a0);
+		m_lfeA2 = static_cast<float>((1.0 - alpha) / a0);
+		m_lfeZ1 = 0.0f;
+		m_lfeZ2 = 0.0f;
 	}
 
 	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
@@ -1383,8 +1401,35 @@ namespace gnubase::engine
 		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
 			m_audible.length != 0 || surroundGlides();
 		const bool surround = panning.panner == Panner::Surround;
+		const size_t decodeTo =
+			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
+		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
+		const bool decoder = panning.panner == Panner::Decoder && panning.decodeGains != nullptr && decodeTo > 0 &&
+			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
 		SurroundGains gains{};
 		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
+		// The decoder's speakers and their directions in the room, and the number of them but LFE.
+		const std::vector<Speaker>& layout = speakers(panning.output);
+		std::array<RoomPosition, g_maxFormatSpeakers> speakerDirections{};
+		size_t lfeSpeaker = g_maxFormatSpeakers;
+		size_t nonLfeSpeakers = 0;
+		if (decoder)
+			for (size_t s = 0; s < layout.size() && s < speakerDirections.size(); ++s)
+			{
+				if (layout[s] == Speaker::Lfe)
+				{
+					lfeSpeaker = s;
+					continue;
+				}
+				const RoomPosition at = speakerPosition(layout[s]);
+				const double length = std::sqrt((at.x * at.x) + (at.y * at.y) + (at.z * at.z));
+				speakerDirections[s] =
+					length > 0.0 ? RoomPosition{at.x / length, at.y / length, at.z / length} : RoomPosition{};
+				++nonLfeSpeakers;
+			}
+		// Each real spherical harmonic of ACN 0 to 24 has an axis-reflection parity: 1 odd in x, 2 in y, 4 in z.
+		static constexpr std::array<uint8_t, g_maxFormatSpeakers> parity = {
+			0, 2, 4, 1, 3, 6, 0, 5, 0, 2, 7, 2, 4, 1, 4, 1, 3, 6, 3, 6, 0, 5, 0, 5, 0};
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
@@ -1415,16 +1460,104 @@ namespace gnubase::engine
 				for (size_t c = 0; c < values.size(); ++c)
 					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
 			}
-			if (pannedChannels > 0)
+			if (decoder)
 			{
-				for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
-					std::memcpy(
-						pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
-				apply({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames, context.eventsIn,
-						  context.eventsOut, context.transport},
-					1.0);
+				const size_t from = decodeFrom;
+				const size_t to = decodeTo;
+				const std::vector<float>& base = *panning.decodeGains;
+				const bool leftRight = settings.decoderFlipLeftRight >= 0.5;
+				const bool frontBack = settings.decoderFlipFrontBack >= 0.5;
+				const bool topBottom = settings.decoderFlipTopBottom >= 0.5;
+				std::array<float, g_maxFormatSpeakers> signs{};
+				for (size_t s = 0; s < from; ++s)
+					signs[s] = ((leftRight && (parity[s] & 2U) != 0) ^ (frontBack && (parity[s] & 1U) != 0) ^
+								   (topBottom && (parity[s] & 4U) != 0))
+						? -1.0f
+						: 1.0f;
+				std::array<float, g_maxFormatSpeakers> focus{};
+				focus.fill(1.0f);
+				const bool focused = settings.decoderFrontFocus >= 0.5;
+				if (focused)
+				{
+					RoomPosition axis{0.0, 1.0, 0.0};
+					if (settings.decoderFollowHead < 0.5)
+					{
+						constexpr double pi = 3.14159265358979323846;
+						const double azimuth = settings.decoderAzimuth * pi / 180.0;
+						const double elevation = settings.decoderElevation * pi / 180.0;
+						axis = {std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+							std::sin(elevation)};
+					}
+					constexpr double pi = 3.14159265358979323846;
+					const double cosine = std::cos(std::clamp(settings.decoderSize, 0.0, 180.0) * pi / 180.0);
+					const float off =
+						static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOffFocus, -60.0, 0.0) / 20.0));
+					for (size_t s = 0; s < to; ++s)
+						if (s != lfeSpeaker)
+						{
+							const RoomPosition& direction = speakerDirections[s];
+							const double dot = (direction.x * axis.x) + (direction.y * axis.y) + (direction.z * axis.z);
+							focus[s] = dot >= cosine ? 1.0f : off;
+						}
+				}
+				const float outputGain =
+					static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOutput, -24.0, 24.0) / 20.0));
+				const float lfeGain = nonLfeSpeakers > 0
+					? static_cast<float>(
+						  std::clamp(settings.decoderLfe, 0.0, 100.0) / 100.0 / static_cast<double>(nonLfeSpeakers))
+					: 0.0f;
+				const float faderGain = static_cast<float>(volume * audible);
+				std::array<float, g_maxFormatSpeakers> input{};
+				std::array<float, g_maxFormatSpeakers> decoded{};
+				for (uint32_t frame = i; frame < until; ++frame)
+				{
+					for (size_t s = 0; s < from; ++s)
+						input[s] = context.audio[s][frame] * signs[s];
+					for (size_t t = 0; t < to; ++t)
+					{
+						if (t == lfeSpeaker)
+							continue;
+						float sum = 0.0f;
+						const float* row = base.data() + (t * from);
+						for (size_t s = 0; s < from; ++s)
+							sum += row[s] * input[s];
+						decoded[t] = sum * focus[t];
+					}
+					if (lfeSpeaker < to)
+					{
+						float sum = 0.0f;
+						for (size_t t = 0; t < to; ++t)
+							if (t != lfeSpeaker)
+								sum += decoded[t];
+						const float filtered = (m_lfeB0 * sum) + m_lfeZ1;
+						m_lfeZ1 = (m_lfeB1 * sum) + m_lfeZ2 - (m_lfeA1 * filtered);
+						m_lfeZ2 = (m_lfeB2 * sum) - (m_lfeA2 * filtered);
+						decoded[lfeSpeaker] = filtered * lfeGain;
+					}
+					for (size_t t = 0; t < to; ++t)
+					{
+						const float value = decoded[t] * outputGain;
+						if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
+							pannedAudio[t][frame] = value;
+						context.audio[t][frame] = value * faderGain;
+					}
+				}
+				for (int c = static_cast<int>(to); c < context.channels; ++c)
+					std::fill(context.audio[c] + i, context.audio[c] + until, 0.0f);
 			}
-			apply(context, volume * audible);
+			else
+			{
+				if (pannedChannels > 0)
+				{
+					for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
+						std::memcpy(
+							pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
+					apply({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames,
+							  context.eventsIn, context.eventsOut, context.transport},
+						1.0);
+				}
+				apply(context, volume * audible);
+			}
 			if (muted.tap != nullptr && audible != 1.0)
 				for (uint32_t frame = i; frame < until; ++frame)
 				{
@@ -1596,6 +1729,8 @@ namespace gnubase::engine
 		if (m_source)
 			m_source->prepareFor(sampleRate, maxFrames);
 		m_state->sections.prepare(sampleRate, maxFrames);
+		if (m_state->fader)
+			m_state->fader->prepare(sampleRate);
 		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		m_sampleRate = sampleRate;
 		if (m_tap)

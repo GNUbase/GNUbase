@@ -142,7 +142,7 @@ namespace gnubase::engine
 			}
 		}
 
-		// The real spherical harmonics (ACN order, SN3D) up to the third order in the direction of a point.
+		// The real spherical harmonics (ACN order, SN3D) up to the fourth order in the direction of a point.
 		void encodeDirection(const RoomPosition& at, Gains& gains) noexcept
 		{
 			// Ambisonics' axes: x to the front, y to the left, z up.
@@ -152,11 +152,21 @@ namespace gnubase::engine
 			const double y = -at.x * scale;
 			const double z = at.z * scale;
 			const double r3 = std::sqrt(3.0);
-			gains = {1.0, y, z, x, r3 * x * y, r3 * y * z, ((3.0 * z * z) - 1.0) / 2.0, r3 * x * z,
-				r3 / 2.0 * ((x * x) - (y * y)), std::sqrt(5.0 / 8.0) * y * ((3.0 * x * x) - (y * y)),
-				std::sqrt(15.0) * x * y * z, std::sqrt(3.0 / 8.0) * y * ((5.0 * z * z) - 1.0),
-				z * ((5.0 * z * z) - 3.0) / 2.0, std::sqrt(3.0 / 8.0) * x * ((5.0 * z * z) - 1.0),
-				std::sqrt(15.0) / 2.0 * z * ((x * x) - (y * y)), std::sqrt(5.0 / 8.0) * x * ((x * x) - (3.0 * y * y))};
+			const double z2 = z * z;
+			const double xy = x * y;
+			const double xx = x * x;
+			const double yy = y * y;
+			gains = {1.0, y, z, x, r3 * xy, r3 * y * z, ((3.0 * z2) - 1.0) / 2.0, r3 * x * z, r3 / 2.0 * (xx - yy),
+				std::sqrt(5.0 / 8.0) * y * ((3.0 * xx) - yy), std::sqrt(15.0) * xy * z,
+				std::sqrt(3.0 / 8.0) * y * ((5.0 * z2) - 1.0), z * ((5.0 * z2) - 3.0) / 2.0,
+				std::sqrt(3.0 / 8.0) * x * ((5.0 * z2) - 1.0), std::sqrt(15.0) / 2.0 * z * (xx - yy),
+				std::sqrt(5.0 / 8.0) * x * (xx - (3.0 * yy)), std::sqrt(35.0) / 2.0 * xy * (xx - yy),
+				std::sqrt(35.0 / 8.0) * z * y * ((3.0 * xx) - yy), std::sqrt(5.0) / 2.0 * xy * ((7.0 * z2) - 1.0),
+				std::sqrt(5.0 / 8.0) * y * z * ((7.0 * z2) - 3.0), ((35.0 * z2 * z2) - (30.0 * z2) + 3.0) / 8.0,
+				std::sqrt(5.0 / 8.0) * x * z * ((7.0 * z2) - 3.0),
+				std::sqrt(5.0) / 4.0 * ((7.0 * z2) - 1.0) * (xx - yy),
+				std::sqrt(35.0 / 8.0) * z * x * (xx - (3.0 * yy)),
+				std::sqrt(35.0) / 8.0 * ((xx * xx) - (6.0 * xx * yy) + (yy * yy))};
 		}
 
 		// The components of a source at a point in the room. Closer to the listener than the walls, its direction
@@ -176,7 +186,9 @@ namespace gnubase::engine
 				return 0;
 			if (component < 4)
 				return 1;
-			return component < 9 ? 2 : 3;
+			if (component < 9)
+				return 2;
+			return component < 16 ? 3 : 4;
 		}
 	}
 
@@ -185,7 +197,10 @@ namespace gnubase::engine
 		const auto tie = [](const SurroundPan& pan)
 		{
 			return std::tie(pan.front, pan.height, pan.width, pan.rotation, pan.centerDistribution, pan.frontDivergence,
-				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize);
+				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize,
+				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
+				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
+				pan.decoderAzimuth, pan.decoderElevation);
 		};
 		return tie(a) == tie(b);
 	}
@@ -296,8 +311,9 @@ namespace gnubase::engine
 
 		// The max-rE weights: the Legendre polynomials at the cosine of 137.9 degrees / (order + 1.51).
 		const double e = std::cos(137.9 / (order + 1.51) * g_pi / 180.0);
-		const std::array<double, 4> weights = {
-			1.0, e, ((3.0 * e * e) - 1.0) / 2.0, ((5.0 * e * e * e) - (3.0 * e)) / 2.0};
+		const double eSquared = e * e;
+		const std::array<double, 5> weights = {1.0, e, ((3.0 * eSquared) - 1.0) / 2.0,
+			e * ((5.0 * eSquared) - 3.0) / 2.0, ((35.0 * eSquared * eSquared) - (30.0 * eSquared) + 3.0) / 8.0};
 		constexpr int azimuths = 72;
 		constexpr int elevations = 36;
 		std::vector<double> decoder(gains.size(), 0.0);
@@ -343,6 +359,36 @@ namespace gnubase::engine
 		return gains;
 	}
 
+	void ambisonicsFuMaGains(int order, bool toAmbiX, RotationGains& gains) noexcept
+	{
+		for (RotationGains::value_type& row : gains)
+			row.fill(0.0f);
+		if (order < 1 || order > 3)
+		{
+			for (size_t c = 0; c < gains.size(); ++c)
+				gains[c][c] = 1.0f;
+			return;
+		}
+		// FuMa channel order for orders 1 to 3: W X Y Z | R S T U V | K L M N O P Q, as ACN indices.
+		constexpr std::array<size_t, 16> fuMaToAcn = {0, 3, 1, 2, 6, 7, 5, 8, 4, 12, 13, 11, 14, 10, 15, 9};
+		// SN3D to FuMa (maxN, with W at -3 dB) per ACN component of orders 1 to 3.
+		const double sqrt8of5 = std::sqrt(8.0 / 5.0);
+		const double threeOverSqrt5 = 3.0 / std::sqrt(5.0);
+		const double threeSqrt10Over8 = 3.0 * std::sqrt(10.0) / 8.0;
+		const std::array<double, 16> sn3dToFuMa = {1.0 / std::sqrt(2.0), 1.0, 1.0, 1.0, 2.0 / std::sqrt(3.0),
+			2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), sqrt8of5,
+			threeOverSqrt5, threeSqrt10Over8, 1.0, threeSqrt10Over8, threeOverSqrt5, sqrt8of5};
+		const size_t count = static_cast<size_t>((order + 1) * (order + 1));
+		for (size_t fuMa = 0; fuMa < count; ++fuMa)
+		{
+			const size_t acn = fuMaToAcn[fuMa];
+			if (toAmbiX)
+				gains[acn][fuMa] = static_cast<float>(1.0 / sn3dToFuMa[acn]);
+			else
+				gains[fuMa][acn] = static_cast<float>(sn3dToFuMa[acn]);
+		}
+	}
+
 	RotationGains ambisonicsRotation(double yaw, double pitch, double roll) noexcept
 	{
 		const double toRadians = g_pi / 180.0;
@@ -360,13 +406,13 @@ namespace gnubase::engine
 			turn(at.z, at.x, -roll * toRadians);
 			return at;
 		};
-		// The components are projected onto each other over directions that integrate products of the third order
+		// The components are projected onto each other over directions that integrate products of the fourth order
 		// exactly: Gauss-Legendre points in height, even steps around.
-		constexpr std::array<double, 4> heights = {
-			-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
-		constexpr std::array<double, 4> shares = {
-			0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
-		constexpr int steps = 8;
+		constexpr std::array<double, 5> heights = {
+			-0.906179845938664, -0.538469310105683, 0.0, 0.538469310105683, 0.906179845938664};
+		constexpr std::array<double, 5> shares = {
+			0.236926885056189, 0.478628670499366, 0.568888888888889, 0.478628670499366, 0.236926885056189};
+		constexpr int steps = 10;
 		std::array<std::array<double, g_maxFormatSpeakers>, g_maxFormatSpeakers> sums{};
 		for (size_t h = 0; h < heights.size(); ++h)
 			for (int step = 0; step < steps; ++step)

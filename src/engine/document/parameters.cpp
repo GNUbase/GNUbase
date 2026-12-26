@@ -253,10 +253,9 @@ namespace gnubase::engine
 					}
 			if (channel.format != ChannelFormat::None)
 			{
-				const bool surround =
-					pannerFor(channel.format, destinationFormat(project, channel)) == Panner::Surround;
+				const Panner panner = pannerFor(channel.format, destinationFormat(project, channel));
 				for (const processors::ParameterInfo& parameter : stripParameters())
-					if (surround || !isSurroundPan(parameter.id))
+					if (pannerHasParameter(panner, parameter.id))
 						parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
 				{
@@ -861,7 +860,7 @@ namespace gnubase::engine
 			if (isPreSection(parameter))
 				return "Pre";
 			if (isSurroundPan(parameter))
-				return "Surround Pan";
+				return isSurroundDecoder(parameter) ? "Ambisonics Decoder" : "Surround Pan";
 			return parameter < StripParameter::GateOn ? "Equalizer" : "Strip";
 		}
 

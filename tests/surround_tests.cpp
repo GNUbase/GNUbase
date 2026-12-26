@@ -103,11 +103,11 @@ namespace
 	class Room
 	{
 	public:
-		explicit Room(const std::string& busFormat, const std::string& trackFormat = "mono")
+		explicit Room(const std::string& busFormat, const std::string& trackFormat = "mono", double frequency = 441.0)
 		{
 			run(client, "audio.setDevice",
 				{{"blockSize", 64}, {"inputChannels", 2}, {"outputChannels", 18}, {"captureSeconds", 1},
-					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", frequency}, {"Level", 0.5}}}}}});
 			const Json track = run(client, "track.add", {{"type", "audio"}, {"format", trackFormat}});
 			trackId = track.at("track").at("id").get<ObjectId>();
 			channel = track.at("channel").at("id").get<ObjectId>();
@@ -167,6 +167,21 @@ namespace
 			INFO("channel " << c);
 			CHECK(actual[c] == Approx(expected[c]).margin(2e-3));
 		}
+	}
+
+	// A group channel in an Ambisonics format that takes the room's track and plays into its output bus.
+	ObjectId decodedGroup(Room& room, const std::string& format = "1OA")
+	{
+		const Json group = run(room.client, "track.add", {{"type", "group"}, {"format", format}}).at("channel");
+		const ObjectId id = group.at("id").get<ObjectId>();
+		run(room.client, "channel.set", {{"channel", id}, {"output", room.bus}});
+		room.set({{"output", id}});
+		return id;
+	}
+
+	void setDecoder(Room& room, ObjectId group, Json settings)
+	{
+		run(room.client, "channel.set", {{"channel", group}, {"surround", std::move(settings)}});
 	}
 }
 
@@ -282,12 +297,12 @@ TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 	settings.sourceSize = 100.0;
 	check(panned(ChannelFormat::Ambisonics3, 1.0, settings), {{"ACN0", 1.0}});
 
-	// With SN3D the power of every order's components sums to 1 in every direction.
+	// With SN3D the power of every order's components sums to 1 in every direction, through the fourth order.
 	settings = {0.3, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 	SurroundGains gains{};
-	surroundGains(ChannelFormat::Ambisonics3, 1, -0.7, settings, gains);
-	const size_t orders[] = {0, 1, 4, 9, 16};
-	for (size_t order = 0; order < 4; ++order)
+	surroundGains(ChannelFormat::Ambisonics4, 1, -0.7, settings, gains);
+	const size_t orders[] = {0, 1, 4, 9, 16, 25};
+	for (size_t order = 0; order < 5; ++order)
 	{
 		INFO("order " << order);
 		double sum = 0.0;
@@ -295,6 +310,13 @@ TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 			sum += static_cast<double>(gains[0][c]) * gains[0][c];
 		CHECK(sum == Approx(1.0).margin(1e-6));
 	}
+	// The fourth order's zonal component is P4.
+	settings = {};
+	settings.front = 0.0;
+	settings.height = 1.0;
+	SurroundGains top{};
+	surroundGains(ChannelFormat::Ambisonics4, 1, 0.0, settings, top);
+	CHECK(top[0][20] == Approx(1.0).margin(1e-6));
 
 	// A lower order plays into a higher one component by component.
 	const std::vector<float> wider = conversionGains(ChannelFormat::Ambisonics1, ChannelFormat::Ambisonics2, 1.0);
@@ -303,9 +325,57 @@ TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 		CHECK(wider[i] == (i % 4 == i / 4 ? 1.0f : 0.0f));
 }
 
+TEST_CASE("Ambisonics converts between AmbiX and FuMa up to the third order", "[unit]")
+{
+	RotationGains toAmbiX{};
+	RotationGains toFuMa{};
+	ambisonicsFuMaGains(1, true, toAmbiX);
+	ambisonicsFuMaGains(1, false, toFuMa);
+	// FuMa's W is at -3 dB; X, Y and Z follow W in the order W X Y Z, while AmbiX is W Y Z X.
+	CHECK(toFuMa[0][0] == Approx(std::sqrt(0.5)).margin(1e-6));
+	CHECK(toFuMa[1][3] == Approx(1.0).margin(1e-6));
+	CHECK(toFuMa[2][1] == Approx(1.0).margin(1e-6));
+	CHECK(toFuMa[3][2] == Approx(1.0).margin(1e-6));
+	CHECK(toAmbiX[0][0] == Approx(std::sqrt(2.0)).margin(1e-6));
+	CHECK(toAmbiX[3][1] == Approx(1.0).margin(1e-6));
+	CHECK(toAmbiX[1][2] == Approx(1.0).margin(1e-6));
+	CHECK(toAmbiX[2][3] == Approx(1.0).margin(1e-6));
+	// The second order's R, S, T, U, V map to ACN 6, 7, 5, 8, 4 and are scaled to maxN.
+	ambisonicsFuMaGains(2, false, toFuMa);
+	CHECK(toFuMa[4][6] == Approx(2.0 / std::sqrt(3.0)).margin(1e-6)); // R
+	CHECK(toFuMa[5][7] == Approx(2.0 / std::sqrt(3.0)).margin(1e-6)); // S
+	CHECK(toFuMa[6][5] == Approx(2.0 / std::sqrt(3.0)).margin(1e-6)); // T
+	CHECK(toFuMa[7][8] == Approx(2.0 / std::sqrt(3.0)).margin(1e-6)); // U
+	CHECK(toFuMa[8][4] == Approx(2.0 / std::sqrt(3.0)).margin(1e-6)); // V
+	CHECK(toFuMa[4][6] * toAmbiX[6][4] == 0.0); // the first order's matrix has no second-order gains
+	// AmbiX -> FuMa -> AmbiX is the identity for every order FuMa has.
+	for (const int order : {1, 2, 3})
+	{
+		RotationGains forward{};
+		RotationGains back{};
+		ambisonicsFuMaGains(order, false, forward);
+		ambisonicsFuMaGains(order, true, back);
+		const size_t count = static_cast<size_t>((order + 1) * (order + 1));
+		for (size_t to = 0; to < count; ++to)
+			for (size_t from = 0; from < count; ++from)
+			{
+				double sum = 0.0;
+				for (size_t c = 0; c < count; ++c)
+					sum += static_cast<double>(back[to][c]) * forward[c][from];
+				CHECK(sum == Approx(to == from ? 1.0 : 0.0).margin(1e-6));
+			}
+	}
+	// The fourth order has no FuMa channels and passes unchanged.
+	RotationGains fourth{};
+	ambisonicsFuMaGains(4, false, fourth);
+	for (size_t c = 0; c < 25; ++c)
+		CHECK(fourth[c][c] == Approx(1.0f));
+}
+
 TEST_CASE("decoded Ambisonics plays a source from its direction, more sharply with a higher order", "[unit]")
 {
-	const ChannelFormat orders[] = {ChannelFormat::Ambisonics1, ChannelFormat::Ambisonics2, ChannelFormat::Ambisonics3};
+	const ChannelFormat orders[] = {
+		ChannelFormat::Ambisonics1, ChannelFormat::Ambisonics2, ChannelFormat::Ambisonics3, ChannelFormat::Ambisonics4};
 	const std::vector<Speaker>& layout = speakers(ChannelFormat::Surround51);
 	for (size_t s = 0; s < layout.size(); ++s)
 	{
@@ -381,6 +451,38 @@ TEST_CASE("turning the head turns the sound field the other way, exactly", "[uni
 	same(turned(encoded(1.0, 1.0, 0.0), -45.0, 0.0, 0.0), encoded(1.0, 0.0, 0.0));
 	// Looking to the right and then up: what was above is in front.
 	same(turned(encoded(0.0, 0.0, 1.0), 90.0, 90.0, 0.0), front);
+
+	// The fourth order's components turn into each other exactly as the lower orders do.
+	const auto encoded4 = [](double x, double y, double z)
+	{
+		SurroundPan settings;
+		settings.front = y;
+		settings.height = z;
+		SurroundGains gains{};
+		surroundGains(ChannelFormat::Ambisonics4, 1, x, settings, gains);
+		return gains[0];
+	};
+	const auto turned4 = [](const std::array<float, g_maxFormatSpeakers>& field, double yaw, double pitch)
+	{
+		const RotationGains gains = ambisonicsRotation(yaw, pitch, 0.0);
+		std::array<double, g_maxFormatSpeakers> result{};
+		for (size_t to = 0; to < result.size(); ++to)
+			for (size_t from = 0; from < result.size(); ++from)
+				result[to] += static_cast<double>(gains[to][from]) * field[from];
+		return result;
+	};
+	const auto same4 = [](const std::array<double, g_maxFormatSpeakers>& actual,
+						   const std::array<float, g_maxFormatSpeakers>& expected)
+	{
+		for (size_t c = 0; c < actual.size(); ++c)
+		{
+			INFO("ACN " << c);
+			CHECK(actual[c] == Approx(expected[c]).margin(1e-5));
+		}
+	};
+	same4(turned4(encoded4(0.3, 1.0, -0.6), 0.0, 0.0), encoded4(0.3, 1.0, -0.6));
+	same4(turned4(encoded4(1.0, 0.0, 0.0), 90.0, 0.0), encoded4(0.0, 1.0, 0.0));
+	same4(turned4(encoded4(0.0, 0.0, 1.0), 0.0, 90.0), encoded4(0.0, 1.0, 0.0));
 }
 
 TEST_CASE("a mono channel is panned on a surround bus, a 3D one and an Ambisonics one", "[integration]")
@@ -597,4 +699,176 @@ TEST_CASE("the Ambisonics Rotator turns an Ambisonics group channel", "[integrat
 			{"value", 90.0}});
 	run(room.client, "audio.render", {{"frames", 4000}});
 	checkLevels(room.levels(4, 1500, g_frames), {1.0, 0.0, 0.0, 1.0}); // W and X: in front
+}
+
+TEST_CASE("the Ambisonics Converter converts a group channel between FuMa and AmbiX", "[integration]")
+{
+	const auto rendered = [](bool ambixToFuma)
+	{
+		Room room("1OA");
+		const Json group = run(room.client, "track.add", {{"type", "group"}, {"format", "1OA"}}).at("channel");
+		const ObjectId id = group.at("id").get<ObjectId>();
+		run(room.client, "channel.set", {{"channel", id}, {"output", room.bus}});
+		room.set({{"output", id}, {"pan", 0.0}, {"surround", {{"front", 1.0}}}});
+		const ObjectId slot =
+			run(room.client, "plugin.insert", {{"channel", id}, {"plugin", "builtin:ambisonicsConverter"}})
+				.at("slot")
+				.at("id")
+				.get<ObjectId>();
+		if (ambixToFuma)
+			run(room.client, "parameter.set",
+				{{"channel", id}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"value", 1.0}});
+		run(room.client, "audio.render", {{"frames", 4000}});
+		return room.levels(4, 1500, g_frames);
+	};
+	// The source is AmbiX W=1, X=1. Read as FuMa, its channel 3 is Z: the output is AmbiX W=sqrt(2), Z=1.
+	const std::vector<double> fuMaToAmbiX = rendered(false);
+	checkLevels(fuMaToAmbiX, {std::sqrt(2.0), 0.0, 1.0, 0.0});
+	// Converting AmbiX to FuMa puts W at -3 dB and X second in FuMa's order.
+	const std::vector<double> ambixToFuma = rendered(true);
+	checkLevels(ambixToFuma, {std::sqrt(0.5), 1.0, 0.0, 0.0});
+}
+
+TEST_CASE("the Ambisonics decoder flips the left and right and the front and rear", "[integration]")
+{
+	const auto levels = [](const std::string& busFormat, double pan, double front, double height, bool leftRight,
+							bool frontBack, bool topBottom)
+	{
+		Room room(busFormat);
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", pan}, {"surround", {{"front", front}, {"height", height}}}});
+		setDecoder(room, group,
+			{{"decoderFlipLeftRight", leftRight}, {"decoderFlipFrontBack", frontBack},
+				{"decoderFlipTopBottom", topBottom}});
+		run(room.client, "audio.render", {{"frames", 3000}});
+		return room.levels(channelCount(formatFromName(busFormat).value_or(ChannelFormat::Stereo)), 500, g_frames);
+	};
+	const std::vector<double> left = levels("5.1", -1.0, 0.0, 0.0, false, false, false);
+	const std::vector<double> right = levels("5.1", 1.0, 0.0, 0.0, false, false, false);
+	REQUIRE(left[0] > 0.1);
+	CHECK(left[0] > 10.0 * left[1]);
+	CHECK(right[1] > 10.0 * right[0]);
+	const std::vector<double> flipped = levels("5.1", -1.0, 0.0, 0.0, true, false, false);
+	for (const size_t c : {0, 1, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(flipped[c] == Approx(right[c]).margin(2e-3));
+	}
+	CHECK(flipped[2] == Approx(left[2]).margin(2e-3));
+
+	// Flipping front and back turns a source in front into one at the rear.
+	const std::vector<double> front = levels("5.1", 0.0, 1.0, 0.0, false, false, false);
+	const std::vector<double> rear = levels("5.1", 0.0, -1.0, 0.0, false, false, false);
+	const std::vector<double> turned = levels("5.1", 0.0, 1.0, 0.0, false, true, false);
+	REQUIRE(front[2] > 0.5);
+	CHECK(rear[4] + rear[5] > 0.1);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO("channel " << c);
+		CHECK(turned[c] == Approx(rear[c]).margin(2e-3));
+	}
+
+	// Flipping top and bottom on a 3D layout turns a source above into one below.
+	const std::vector<double> above = levels("7.1.4", 0.0, 1.0, 1.0, false, false, false);
+	const std::vector<double> below = levels("7.1.4", 0.0, 1.0, -1.0, false, false, false);
+	const std::vector<double> upsideDown = levels("7.1.4", 0.0, 1.0, 1.0, false, false, true);
+	for (size_t c = 0; c < above.size(); ++c)
+	{
+		INFO("channel " << c);
+		CHECK(upsideDown[c] == Approx(below[c]).margin(2e-3));
+	}
+}
+
+TEST_CASE("the Ambisonics decoder's output gain, LFE and front focus shape its output", "[integration]")
+{
+	const auto render = [](double lfe, double output, bool focus, double offFocus)
+	{
+		Room room("5.1", "mono", 50.0);
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}}}});
+		setDecoder(room, group,
+			{{"decoderLfe", lfe}, {"decoderOutput", output}, {"decoderFrontFocus", focus},
+				{"decoderOffFocus", offFocus}, {"decoderSize", 60.0}});
+		run(room.client, "audio.render", {{"frames", 4000}});
+		return room.levels(6, 500, g_frames);
+	};
+	const std::vector<double> neutral = render(0.0, 0.0, false, -6.0);
+	CHECK(neutral[2] > 0.1);
+	CHECK(neutral[3] < 1e-4); // no LFE without its gain
+	const std::vector<double> quieter = render(0.0, -6.0206, false, -6.0);
+	for (size_t c = 0; c < 6; ++c)
+	{
+		INFO("channel " << c);
+		CHECK(quieter[c] == Approx(neutral[c] * 0.5).margin(2e-3));
+	}
+	const std::vector<double> lfe = render(100.0, 0.0, false, -6.0);
+	CHECK(lfe[3] > 0.05);
+	for (const size_t c : {0, 1, 2, 4, 5})
+	{
+		INFO("channel " << c);
+		CHECK(lfe[c] == Approx(neutral[c]).margin(2e-3));
+	}
+	// Front Focus keeps the sector in front and turns the rear speakers down.
+	const std::vector<double> focused = render(0.0, 0.0, true, -60.0);
+	CHECK(focused[2] == Approx(neutral[2]).margin(2e-3));
+	CHECK(focused[4] < 0.005);
+	CHECK(focused[5] < 0.005);
+}
+
+TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[integration]")
+{
+	Room room("5.1");
+	const Json trackParameters = run(room.client, "parameter.list", {{"channel", room.channel}}).at("parameters");
+	const auto names = [](const Json& parameters)
+	{
+		std::vector<std::string> result;
+		for (const Json& parameter : parameters)
+			result.push_back(parameter.at("name").get<std::string>());
+		return result;
+	};
+	const std::vector<std::string> decoder = names(trackParameters);
+	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Rear-Front Pan")) == 1);
+	CHECK(std::count(decoder.begin(), decoder.end(), std::string("Flip L/R")) == 0);
+
+	const ObjectId group = decodedGroup(room);
+	const Json groupParameters = run(room.client, "parameter.list", {{"channel", group}}).at("parameters");
+	const std::vector<std::string> ambisonics = names(groupParameters);
+	CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string("Rear-Front Pan")) == 0);
+	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
+			 "Size", "Follow Head", "Azimuth", "Elevation"})
+		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
+}
+
+TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integration]")
+{
+	Room room("5.1");
+	const ObjectId group = decodedGroup(room);
+	setDecoder(room, group, {{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true}});
+	const auto groupJson = [&]
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == group)
+				return channel;
+		return Json();
+	};
+	const Json changed = groupJson();
+	CHECK(changed.at("surround").at("decoderFlipLeftRight") == true);
+	CHECK(changed.at("surround").at("decoderOutput") == -3.0);
+	CHECK(changed.at("surround").at("decoderFrontFocus") == true);
+	run(room.client, "history.undo");
+	const Json undone = groupJson();
+	CHECK(undone.at("surround").at("decoderFlipLeftRight") == false);
+	CHECK(undone.at("surround").at("decoderOutput") == 0.0);
+	CHECK(undone.at("surround").at("decoderFrontFocus") == false);
+	run(room.client, "history.redo");
+	CHECK(groupJson() == changed);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "decoder.dawproject").u8string();
+	const Json project = run(room.client, "project.get");
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == project);
 }

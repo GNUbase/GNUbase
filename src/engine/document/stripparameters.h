@@ -59,6 +59,18 @@ namespace gnubase::engine
 			SurroundHeightDivergence = 88,
 			SurroundLfe = 89,
 			SurroundSourceSize = 90,
+			// The Ambisonics decoder's (SurroundPan's decoder settings), in the order of g_surroundFields.
+			DecoderFlipLeftRight = 91,
+			DecoderFlipFrontBack = 92,
+			DecoderFlipTopBottom = 93,
+			DecoderLfe = 94,
+			DecoderOutput = 95,
+			DecoderFrontFocus = 96,
+			DecoderOffFocus = 97,
+			DecoderSize = 98,
+			DecoderFollowHead = 99,
+			DecoderAzimuth = 100,
+			DecoderElevation = 101,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -82,24 +94,47 @@ namespace gnubase::engine
 		return id < StripParameter::EqBypass;
 	}
 
-	// Whether a parameter is the surround panner's, which the fader applies.
+	// Whether a parameter is the surround panner's or the Ambisonics decoder's, which the fader applies.
 	inline bool isSurroundPan(uint32_t id)
 	{
 		return id >= StripParameter::SurroundFront;
 	}
 
-	// The surround panner's settings by their keys in channel.set's surround, with the ids SurroundFront and up.
+	// Whether a parameter is the Ambisonics decoder's, which decodes an Ambisonics channel into a speaker destination.
+	inline bool isSurroundDecoder(uint32_t id)
+	{
+		return id >= StripParameter::DecoderFlipLeftRight;
+	}
+
+	// Whether a panner has a parameter: the surround panner its encoder settings and the Ambisonics decoder its decoder
+	// settings; all other parameters belong to every channel.
+	inline bool pannerHasParameter(Panner panner, uint32_t id)
+	{
+		if (!isSurroundPan(id))
+			return true;
+		return isSurroundDecoder(id) ? panner == Panner::Decoder : panner == Panner::Surround;
+	}
+
+	// The surround panner's and Ambisonics decoder's settings by their keys in channel.set's surround, with the ids
+	// SurroundFront and up. flag marks a switch, which JSON has as a boolean.
 	struct SurroundField
 	{
 		const char* key;
 		double SurroundPan::* member;
+		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 11> g_surroundFields = {
-		{{"front", &SurroundPan::front}, {"height", &SurroundPan::height}, {"width", &SurroundPan::width},
-			{"rotation", &SurroundPan::rotation}, {"centerDistribution", &SurroundPan::centerDistribution},
-			{"frontDivergence", &SurroundPan::frontDivergence}, {"sideDivergence", &SurroundPan::sideDivergence},
-			{"rearDivergence", &SurroundPan::rearDivergence}, {"heightDivergence", &SurroundPan::heightDivergence},
-			{"lfe", &SurroundPan::lfe}, {"sourceSize", &SurroundPan::sourceSize}}};
+	inline constexpr std::array<SurroundField, 22> g_surroundFields = {{{"front", &SurroundPan::front},
+		{"height", &SurroundPan::height}, {"width", &SurroundPan::width}, {"rotation", &SurroundPan::rotation},
+		{"centerDistribution", &SurroundPan::centerDistribution}, {"frontDivergence", &SurroundPan::frontDivergence},
+		{"sideDivergence", &SurroundPan::sideDivergence}, {"rearDivergence", &SurroundPan::rearDivergence},
+		{"heightDivergence", &SurroundPan::heightDivergence}, {"lfe", &SurroundPan::lfe},
+		{"sourceSize", &SurroundPan::sourceSize}, {"decoderFlipLeftRight", &SurroundPan::decoderFlipLeftRight, true},
+		{"decoderFlipFrontBack", &SurroundPan::decoderFlipFrontBack, true},
+		{"decoderFlipTopBottom", &SurroundPan::decoderFlipTopBottom, true}, {"decoderLfe", &SurroundPan::decoderLfe},
+		{"decoderOutput", &SurroundPan::decoderOutput}, {"decoderFrontFocus", &SurroundPan::decoderFrontFocus, true},
+		{"decoderOffFocus", &SurroundPan::decoderOffFocus}, {"decoderSize", &SurroundPan::decoderSize},
+		{"decoderFollowHead", &SurroundPan::decoderFollowHead, true}, {"decoderAzimuth", &SurroundPan::decoderAzimuth},
+		{"decoderElevation", &SurroundPan::decoderElevation}}};
 
 	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
 	// surround.
