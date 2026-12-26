@@ -51,6 +51,11 @@
 			width: 160dp;
 		}
 
+		#midi-services-status
+		{
+			margin-left: 8dp;
+		}
+
 		.ports
 		{
 			margin-top: 8dp;
@@ -475,7 +480,22 @@
 				portRows(ports.outputs, false) .. "</tbody></table>"
 		end
 
-		local function midiPage(ports)
+		-- services is midi.ports' windowsMidiServices: off, used or unavailable, or nil on systems without the choice.
+		local function midiPage(ports, services)
+			local choice = ""
+			if services ~= nil then
+				local inUse
+				if services == "used" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUsed"}
+				elseif services == "unavailable" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUnavailable"}
+				else
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesOff"}
+				end
+				choice = field(gnubase.ui.translate{id="studioSetup.windowsMidiServices"},
+					checkbox('id="windows-midi-services"', services ~= "off") ..
+					'<span id="midi-services-status">' .. escape(inUse) .. "</span>")
+			end
 			local rows = {}
 			for index, port in ipairs(ports) do
 				local state
@@ -495,7 +515,7 @@
 					state .. "</td><td>" .. (port.input and checkbox('class="all-inputs"', port.inAllInputs) or "") ..
 					"</td></tr>"
 			end
-			return portsTitle("midi-ports") ..
+			return choice .. portsTitle("midi-ports") ..
 				'<table class="ports"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.io"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.portSystemName"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.showAs"} .. "</td><td>" ..
@@ -939,18 +959,21 @@
 			end
 		end
 
-		-- Shows the MIDI ports. keep: with what the user changed and hasn't applied yet.
-		local function showMidi(document, ports, keep)
+		-- Shows the MIDI ports and which backend Windows uses, what midi.ports answered. keep: with what the user changed
+		-- and hasn't applied yet.
+		local function showMidi(document, listed, keep)
+			local ports = listed.ports
 			local kept = {}
 			for _, page in ipairs{"midi", "mpe", "remote", "global-remote"} do
 				kept[page] = keep and edits(document, page) or nil
 			end
 			-- setup.midiPorts changes along with the rows that point into it: MIDI Activity may arrive while the texts are
 			-- translated.
-			local midi, mpe = midiPage(ports), mpePage(ports)
+			local midi, mpe = midiPage(ports, listed.windowsMidiServices), mpePage(ports)
 			local remote = remotePage(setup.remote, ports, false)
 			local globalRemote = remotePage(setup.globalRemote, ports, true)
 			setup.midiPorts = ports
+			setup.midiServices = listed.windowsMidiServices
 			fill(document, "midi", midi, kept.midi)
 			fill(document, "mpe", mpe, kept.mpe)
 			fill(document, "remote", remote, kept.remote)
@@ -999,9 +1022,9 @@
 						report(setup.document, setup.errors)
 					end
 					if missed.midi then
-						local ports = gnubase.midi.ports().ports
-						if not same(ports, setup.midiPorts) then
-							showMidi(setup.document, ports, true)
+						local listed = gnubase.midi.ports()
+						if not same(listed.ports, setup.midiPorts) or listed.windowsMidiServices ~= setup.midiServices then
+							showMidi(setup.document, listed, true)
 						end
 					end
 				end)
@@ -1042,7 +1065,7 @@
 				setup.globalRemote = gnubase.quickControl.globalRemote()
 				setup.learnOn = setup.remote.learn ~= nil
 				setup.globalLearnOn = setup.globalRemote.learn ~= nil
-				showMidi(document, gnubase.midi.ports().ports, false)
+				showMidi(document, gnubase.midi.ports(), false)
 				setup.document = document
 				if not setup.subscribed then
 					setup.subscribed = true
@@ -1439,6 +1462,11 @@
 					{input = globalRemoteInput, output = globalRemoteOutput, pickup = globalRemotePickup})
 			end
 			setup.generic.apply(document, errors)
+			-- Last, as it replaces the ports that the pages show.
+			local services = document:GetElementById("windows-midi-services")
+			if services ~= nil and checked(services) ~= (setup.midiServices ~= "off") then
+				call(errors, gnubase.settings.set, {key = "midi.windowsMidiServices", value = checked(services)})
+			end
 			return errors
 		end
 

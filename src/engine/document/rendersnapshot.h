@@ -165,6 +165,8 @@ namespace gnubase::engine
 		// 16-bit data, type 0 for none.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// A repeat of an editor's Independent Track Loop (#719), which doesn't make the project any longer.
+		bool repeated = false;
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;
@@ -201,7 +203,8 @@ namespace gnubase::engine
 		// The event ramps from the one before it on its lane (reference manual pp. 1181-1182): the snapshot adds
 		// the values playback interpolates between them.
 		bool ramp = false;
-		double bend = 0.0; // the ramp's curve, -1 to 1 (p. 1182)
+		double bend = 0.0;     // the ramp's curve, -1 to 1 (p. 1182)
+		bool repeated = false; // as RenderNote::repeated
 	};
 
 	struct RenderPart
@@ -288,6 +291,7 @@ namespace gnubase::engine
 		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
 		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
+		int cueSlot = 0;               // a cue mix's number, 1 to g_maxCueMixes, else 0
 	};
 
 	// A send with a destination (graph::NodeKind::Send).
@@ -348,6 +352,13 @@ namespace gnubase::engine
 		bool on = false;
 	};
 
+	// A modulator that plays (#187), with its connections that aren't bypassed.
+	struct RenderModulator
+	{
+		Modulator modulator;
+		std::vector<int64_t> triggers; // the starts of the notes that retrigger it, sorted; empty unless they do
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderChannel
 	{
@@ -355,7 +366,8 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		TrackType type = TrackType::Audio;
 		ChannelFormat format = ChannelFormat::Stereo;
-		int input = -1; // the index of an input bus into RenderSnapshot::busses, or -1
+		int input = -1;      // the index of an input bus into RenderSnapshot::busses, or -1
+		int busChannel = -1; // the one channel of that bus that a mono track takes, or -1 for the whole bus
 		// An audio track that records another channel's audio or an output bus's, to record a downmix: what it plays
 		// reaches the track's input from the graph, after the channel's fader (reference manual pp. 472-473).
 		// Kind::None for none, and for an input bus, which input holds: only an output bus reaches the input from the
@@ -374,9 +386,10 @@ namespace gnubase::engine
 		// RenderSnapshot::channels, or -1, and the plugin's output port.
 		int outputOf = -1;
 		uint32_t outputPort = 0;
-		double volume = 1.0;          // the fader's static value, a linear gain
-		double pan = 0.0;             // the static pan, -1 to 1
-		Panner panner = Panner::None; // by its format and its destination's
+		double volume = 1.0;                        // the fader's static value, a linear gain
+		double pan = 0.0;                           // the static pan, -1 to 1
+		Panner panner = Panner::None;               // by its format and its destination's
+		ChannelFormat panned = ChannelFormat::None; // what the panner puts out if it is wider (pannerOutput)
 		StereoPanner stereoPanner = StereoPanner::Balance;
 		double panLeft = -1.0; // the combined panner's static positions
 		double panRight = 1.0;
@@ -444,6 +457,11 @@ namespace gnubase::engine
 		// play the chord pads (#1089).
 		bool padThru = false;
 		int padPlayer = -1; // the chord pads' player whose track it is, or -1 for the selected one
+		// A layered instrument's layer (#1854): the index of its source's channel, whose input it plays through layer's
+		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
+		int layerOf = -1;
+		InstrumentLayer layer;
+		std::vector<RenderModulator> modulators; // in the order they run
 		// Muted, silenced by another channel's solo, or on a disabled track: outputs silence. A quiet MIDI channel
 		// has no notes or controllers, and a disabled track no events or parts.
 		bool silent = false;
@@ -478,12 +496,11 @@ namespace gnubase::engine
 		return !channel.directRoutes.empty() && automatesDirectRoutes(channel.automation);
 	}
 
-	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo
-	// destination.
+	// What a channel node puts out: the channel's format, or its panner's if that is wider: stereo with a mono
+	// channel's onto a stereo destination, or the destination's format with the surround panner.
 	inline ChannelFormat channelOutputFormat(const RenderChannel& channel)
 	{
-		const ChannelFormat panned = pannerOutput(channel.panner);
-		return panned == ChannelFormat::None ? channel.format : panned;
+		return channel.panned == ChannelFormat::None ? channel.format : channel.panned;
 	}
 
 	// A channel volume in dB as a linear gain; the fader's bottom, g_minChannelVolume, is silence.

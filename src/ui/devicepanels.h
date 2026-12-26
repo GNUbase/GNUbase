@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/engine.h"
+#include "ui/enginebinding.h"
+
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Rml
+{
+	class Element;
+}
+
+// The Device Panel sections of the inspector and the mixer (#877, reference manual pp. 1115-1117,
+// docs/features/midi-devices.md).
+namespace gnubase::ui
+{
+	class StringTable;
+
+	// Fills sections with the panels of MIDI devices: a list of the device's panels, of which the user setting
+	// ui.devicePanels names the one shown (none at first), a button that opens the device's panel window, and the
+	// panel's controls, whose moves send midiDevice.sendControl. The sections of one device show the same panel and the
+	// same values, also those that another client sends. Use it on the UI thread; the binding must outlive it.
+	class DevicePanels final : private Rml::EventListener
+	{
+	public:
+		// open opens the panel window of the device by its name.
+		DevicePanels(EngineBinding& binding, const StringTable& strings, std::function<void(const std::string&)> open);
+		~DevicePanels() override;
+		DevicePanels(const DevicePanels&) = delete;
+		DevicePanels& operator=(const DevicePanels&) = delete;
+		DevicePanels(DevicePanels&&) = delete;
+		DevicePanels& operator=(DevicePanels&&) = delete;
+
+		// Shows the device, by its name (empty for none), in the element, which it fills and keeps following until the
+		// element goes or shows another one.
+		void show(Rml::Element& element, const std::string& device);
+
+	private:
+		struct Section
+		{
+			Rml::ObserverPtr<Rml::Element> element;
+			std::string device;
+			engine::Json panel; // whose controls the element has, null for none
+		};
+
+		void ProcessEvent(Rml::Event& event) override;
+		void takeSettings(const engine::Json& values);
+		void readValues(const std::string& device);
+		void fill(Section& section);
+		void fillValues(const Section& section);
+		void fillAll(const std::string& device = {}); // of every device when empty
+		const engine::Json& panels(const std::string& device) const;
+
+		EngineBinding& m_binding;
+		const StringTable& m_strings;
+		std::function<void(const std::string&)> m_open;
+		std::vector<Section> m_sections;
+		engine::Json m_devices = engine::Json::object(); // midi.devices
+		engine::Json m_shown = engine::Json::object();   // ui.devicePanels
+		std::map<std::string, engine::Json> m_values;    // midiDevice.panelValues by device
+		bool m_devicesKnown = false;
+		bool m_shownKnown = false;
+		bool m_filling = false; // while setting values, whose changes aren't the user's
+		int m_sending = 0;      // moves without an answer: the controls are ahead of the engine
+		std::vector<Subscription> m_subscriptions;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
+	};
+}

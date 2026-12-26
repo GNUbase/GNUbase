@@ -340,7 +340,8 @@ the engine is held (#1851), Latch, Lock and Mute clicked twice while the engine 
 opened while it listens (#1896), the section keys on the keyboard, Number of Pads, Start Note apart from the remote
 range and Number of Rows, and Import from MIDI Loop with why a loop without 3 to 5 voices was refused, gone once the
 pattern changes through the engine and with another project; a pad dropped onto an instrument track's lane and onto the
-chord track; and the step input cursor in the event display.
+chord track; and the step input cursor in the event display. It also audits the pads, every settings pane, the chord
+assistant and the chord editor in pseudo mode.
 
 ## Not yet
 

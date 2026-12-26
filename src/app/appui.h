@@ -64,6 +64,7 @@
 #include <set>
 #include <streambuf>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -169,6 +170,20 @@ namespace gnubase::app
 		// and on the inspector's Arranger Track section (reference manual pp. 164, 405).
 		void openArranger();
 		ui::WindowId arrangerWindow() const { return m_arrangerWindow; }
+		// Opens the Control Room window (#191, resources/ui/control-room.rml, docs/features/control-room.md), or closes
+		// it if it is open: the UI command window.controlRoom.
+		void toggleControlRoom();
+		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
+		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
+		// brings to the front.
+		void openDevicePanel(const std::string& device);
+		ui::WindowId devicePanelWindow() const { return m_devicePanelWindow; }
+		// Opens the offline processing window (resources/ui/offline-processing.rml,
+		// docs/features/offline-processing.md) for the audio selected in window and its focus zone, or closes it if it
+		// is open: the UI command window.offlineProcessing, F7. It then follows whatever audio is selected next. Throws
+		// std::runtime_error if the document can't be loaded.
+		void toggleOfflineProcessing(ui::Window& window, Rml::Element* zone);
+		ui::WindowId offlineProcessingWindow() const { return m_offlineWindow; }
 		// The tempo curve on the tempo track's lane in the project window, null before showProject.
 		ui::TempoLane* tempoLane() { return m_tempoLane.get(); }
 		// The time signature events on the signature track's lane in the project window, null before showProject.
@@ -238,10 +253,20 @@ namespace gnubase::app
 		void openStartScreen() { m_files.openStartScreen(m_main); }
 		// Opens the last project (user setting project.openLastProjectOnStartup) or the start screen in the main
 		// window, as the app does when it starts without a project on the command line.
-		void openStartup() { m_files.openStartup(m_main); }
+		void openStartup()
+		{
+			m_askPortsLater = true;
+			m_files.openStartup(m_main);
+		}
 		// Opens the Resolve Missing Files dialog if the open project has missing media files (reference manual p. 750):
 		// after every project.reset, and for a project loaded before the UI was there.
 		void showMissingFiles();
+		// Opens the Missing Ports dialog (resources/ui/missing-ports.rml, #2918, reference manual pp. 41, 132) if
+		// busses or cue mixes use ports that the audio device doesn't have, and has others for: after every
+		// project.reset and change of the device, and for a project loaded before the UI was there. Not while a
+		// fallback stands in for a device that was lost or can't open, whose ports may come back, and under the start
+		// screen, also one that is about to open, only once that is left with the project it opened over.
+		void showMissingPorts();
 
 		// The transport controls (#90, docs/features/transport-bar.md): the project window's transport bar, once it
 		// shows, and the transport panel and the time display window, windows of their own that the UI commands
@@ -338,6 +363,8 @@ namespace gnubase::app
 		void chooseMidiImport(ui::Window& window, bool newProject);
 		// The Resolve Missing Files dialog (resources/ui/missing-files.rml, #2823), in the window.
 		void openMissingFiles(ui::Window& window);
+		// audio.get's result or audio.changed: another device may miss other ports.
+		void followAudioDevice(const engine::Json& status);
 		// Its Browse for File (the media file, with its name) or Browse Folder (0): the OS's dialog, whose answer the
 		// dialog hears as the event pathchosen (ui.chooseMissingPath).
 		void chooseMissingPath(uint64_t media, const std::string& name);
@@ -348,6 +375,13 @@ namespace gnubase::app
 		void addMixers();
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
+		// Edit Instrument on a channel: opens the instrument's own editor for a hosted plug-in, falling back to the
+		// generic control panel when it has none, and the generic panel for a built-in instrument.
+		void editInstrument(uint64_t channel);
+		bool isHostedInstrument(uint64_t channel) const;
+		void editInstrumentJobEnded(const engine::Json& job);
+		// A key of a plugin's editor that the editor didn't handle: runs the key command bound to it or ends it.
+		void editorKey(const engine::Json& data);
 		// The open instrument panels, the plug-in windows of Window > Hide Plug-in Windows and Close All Plug-in
 		// Windows (reference manual pp. 983-984), with their windows.
 		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> instrumentPanels();
@@ -543,6 +577,11 @@ namespace gnubase::app
 			std::vector<uint64_t> events;
 			std::vector<uint64_t> clips;
 			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+
+			bool operator==(const ProcessTarget& other) const
+			{
+				return std::tie(events, clips, range) == std::tie(other.events, other.clips, other.range);
+			}
 		};
 		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);
 		// The target's clips in the event display's project, each once.
@@ -550,6 +589,13 @@ namespace gnubase::app
 		// Whether a process of clip.addProcess, or remove, applies to the target: Stereo Flip to stereo clips only,
 		// remove when one of them is processed.
 		bool canProcess(const std::string& process, const ProcessTarget& target) const;
+		// The target as attributes of the documents that work on it: events, clips, and start and end with a range.
+		static std::vector<std::pair<std::string, std::string>> processAttributes(const ProcessTarget& target);
+		// What is selected in each window but the offline processing window, by the window's id.
+		std::map<ui::WindowId, ProcessTarget> selectedAudio();
+		void showInOfflineWindow(const ProcessTarget& target);
+		// Hands the audio selected last to the offline processing window.
+		void followSelectedAudio();
 		void addAudioProcesses();
 		// Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md).
 		void addHarmonyVoices();
@@ -610,6 +656,10 @@ namespace gnubase::app
 		// takes the message away, as a command that worked does.
 		void showKeyCommandsError(
 			ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error);
+		// Opens a window of its own with the document of resources/ui, which the caller shows, where the docking system
+		// saved the window with this name, and sets id to it. Throws if the document can't be loaded.
+		Rml::ElementDocument& openWindow(
+			ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document);
 		// openDialog for a dialog whose Lua keeps its state in a global table, so that there is only one: while open
 		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
@@ -657,8 +707,14 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
-		std::vector<uint64_t> m_eventSelection; // the display's, as the last step saw it
-		uint64_t m_eventSelectionsMade = 0;     // as well
+		ui::WindowId m_controlRoomWindow = 0;
+		ui::WindowId m_devicePanelWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
+		ui::WindowId m_offlineWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_offlineDocument;
+		std::map<ui::WindowId, ProcessTarget> m_selectedAudio; // as the last step saw it
+		std::vector<uint64_t> m_eventSelection;                // the display's, as the last step saw it
+		uint64_t m_eventSelectionsMade = 0;                    // as well
 		bool m_followEvents = false; // the selected events' tracks are to be selected, once the project has them
 		std::optional<ui::RangeSelection> m_eventRange; // as well
 		ui::Winding m_winding{m_binding};               // Rewind and Forward held, which the transport controls end
@@ -716,11 +772,19 @@ namespace gnubase::app
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_projectDialogs;
 		uint64_t m_resets = 0;
 		ui::Subscription m_projectReset;
-		ui::Subscription m_pluginFailedEvent;       // plugin.failed
-		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
-		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
-		ui::Subscription m_audioFallbackEvent;      // audio.fallback
-		ui::ProjectFiles m_files;                   // the File menu's project commands
+		ui::Subscription m_pluginFailedEvent;         // plugin.failed
+		ui::Subscription m_pluginRecoveredEvent;      // plugin.recovered
+		ui::Subscription m_pluginReloadFailedEvent;   // plugin.reloadFailed
+		ui::Subscription m_audioFallbackEvent;        // audio.fallback
+		ui::Subscription m_pluginEditorOpened;        // plugin.editorOpened
+		ui::Subscription m_pluginEditorClosed;        // plugin.editorClosed
+		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
+		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
+		ui::Subscription m_audioChangedEvent;         // audio.changed
+		std::optional<std::string> m_audioDevice;     // audio.get's device, as far as its ports depend on it
+		bool m_audioStandsIn = false;                 // that device is a fallback for one lost or failed
+		bool m_askPortsLater = false;                 // showMissingPorts waits for the start screen to be left
+		ui::ProjectFiles m_files;                     // the File menu's project commands
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
@@ -730,10 +794,17 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
 		Rml::ObserverPtr<Rml::Element> m_addBus;
 
-		Rml::ObserverPtr<Rml::Element> m_studioSetup;         // the open studio setup dialog's document
-		uint64_t m_quickControlRemoteFocus = 0;               // the track last sent to quickControl.remoteFocus
-		Rml::ObserverPtr<Rml::Element> m_midiDevices;         // the open MIDI device manager's document
-		Rml::ObserverPtr<Rml::Element> m_pluginManager;       // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_studioSetup; // the open studio setup dialog's document
+		uint64_t m_quickControlRemoteFocus = 0;       // the track last sent to quickControl.remoteFocus
+		// The tracks last sent to recording.followSelection; none to send them again.
+		std::optional<std::vector<uint64_t>> m_recordFocus = std::vector<uint64_t>();
+		Rml::ObserverPtr<Rml::Element> m_midiDevices;      // the open MIDI device manager's document
+		Rml::ObserverPtr<Rml::Element> m_pluginManager;    // the open plug-in manager's document
+		Rml::ObserverPtr<Rml::Element> m_systemComponents; // the open System Component Information's
+		// Asks for the file to save under title, suggesting name (with its extension), and has the engine's command
+		// write it (path). A failure shows as the notice.
+		void exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
+			const std::string& name, const std::string& command, const std::string& notice);
 		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
 		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
@@ -748,6 +819,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
+		Rml::ObserverPtr<Rml::Element> m_missingPorts;        // the open Missing Ports dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
 		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
 		Rml::ObserverPtr<Rml::Element> m_harmonyVoices;       // the open Generate Harmony Voices dialog's document
@@ -913,9 +985,11 @@ namespace gnubase::app
 		std::set<uint64_t> m_quickExports;                // the running quick exports it started, by job
 		std::vector<ui::Subscription> m_quickExportEnded; // job.finished, for them
 		// The instrument panels' Event Received Indicators (#118), while any panel is open, and whether Window > Hide
-		// Plug-in Windows hid the panels.
+		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		std::set<uint64_t> m_openPluginEditors;            // slots whose plugin's own editor is open
+		std::map<uint64_t, uint64_t> m_editInstrumentJobs; // plugin.openEditor jobs editInstrument started, by job
 		// What fills the project window again when live reload loads its document again: the app lets go of what
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.

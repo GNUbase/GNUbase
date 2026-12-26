@@ -2552,8 +2552,8 @@ TEST_CASE("every built-in plugin parameter is saved with a unit DAWproject allow
 	// The values of the Unit type in DAWproject's schema, and the one each unit of a built-in parameter becomes.
 	const std::set<std::string> allowed = {
 		"linear", "normalized", "percent", "decibel", "hertz", "semitones", "seconds", "beats", "bpm"};
-	const std::map<std::string, std::string> expected = {
-		{"dB", "decibel"}, {"Hz", "hertz"}, {"s", "seconds"}, {"%", "percent"}, {"ms", "linear"}, {"", "linear"}};
+	const std::map<std::string, std::string> expected = {{"dB", "decibel"}, {"Hz", "hertz"}, {"s", "seconds"},
+		{"%", "percent"}, {"ms", "linear"}, {"°", "linear"}, {"", "linear"}};
 
 	const test::TempDir dir;
 	Engine engine;

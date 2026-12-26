@@ -603,12 +603,16 @@ namespace gnubase::engine
 		m_clipboard.reset();           // it holds the old project's track and clip ids
 		m_laneClipboard.reset();       // so does this one
 		m_automationClipboard.reset(); // so does this one
+		m_pointClipboard.reset();      // and this one
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
 		m_announcedWriting.clear();    // which the reset ends without an announcement
 		m_announcedDeltas = Json::array();
 		m_selectionSoloActive = false; // and a selection solo playback's saved states
 		m_selectionSoloBefore.clear();
+		m_selectedTracks.clear(); // the old project's
+		m_followedTracks.clear();
+		m_waitingSelection.reset();
 		m_pendingDefaultQuickControls.clear();
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",

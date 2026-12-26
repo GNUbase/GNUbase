@@ -1135,7 +1135,8 @@ namespace gnubase::testformat
 		// state as changed. It also sets the plugin's level, without telling the host. The state is "P", the patches
 		// chosen so far as a byte each, then the level in percent. The output is a constant, the level for each patch
 		// chosen. The synth names one key after the patch chosen last (NoteNames), and tells that only with
-		// HostNoteNames.
+		// HostNoteNames. Shown as a floating window, the editor chooses no patch: it turns the level's knob to 0.75,
+		// which the next block tells the host.
 		class Patch final : public testplugins::TestPlugin
 		{
 		public:
@@ -1149,7 +1150,25 @@ namespace gnubase::testformat
 				m_host.requestStateDirty();
 			}
 
+			void turn()
+			{
+				setParam(1, g_patchTurned);
+				m_turned = true;
+			}
+
 			int chosen() const { return m_chosen.load(); }
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				if (block.outEvents == nullptr || !m_turned.exchange(false))
+					return;
+				testplugins::Event event;
+				event.type = testplugins::EventType::ParamValue;
+				event.paramId = 1;
+				event.value = g_patchTurned;
+				block.outEvents->push(event);
+			}
 
 			std::vector<uint8_t> saveState() const override
 			{
@@ -1182,6 +1201,8 @@ namespace gnubase::testformat
 			}
 
 		private:
+			static constexpr double g_patchTurned = 0.75;
+
 			static testplugins::ParamInfo levelParam()
 			{
 				testplugins::ParamInfo info;
@@ -1194,6 +1215,7 @@ namespace gnubase::testformat
 			testplugins::Host& m_host;
 			std::vector<uint8_t> m_patches;
 			std::atomic<int> m_chosen{0}; // how many, for the audio thread
+			std::atomic<bool> m_turned{false};
 		};
 
 		const testplugins::Descriptor& patchDescriptor()
@@ -1290,6 +1312,8 @@ namespace gnubase::testformat
 				descriptor.features = {"analyzer"};
 			else
 				descriptor.features = {"audio-effect"};
+			// The gain says that it supports 64-bit float processing, which hosts ask of an instance (#117).
+			descriptor.doublePrecision = std::string_view(entry.name) == "gain";
 			return descriptor;
 		}
 
@@ -1767,7 +1791,11 @@ namespace gnubase::testformat
 
 			bool guiShow() override
 			{
-				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated)
+				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated && m_guiFloating)
+				{
+					patch->turn();
+				}
+				else if (patch != nullptr && m_guiCreated)
 				{
 					patch->choose();
 					if (auto* names = plugin::extension<HostNoteNames>(m_host); names != nullptr && m_instrument)
@@ -1961,7 +1989,8 @@ namespace gnubase::testformat
 					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
 			}
 
-			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter for tests.
+			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter and so in its state, for
+			// tests.
 			bool setLowLatency(bool enabled) override
 			{
 				m_core->setLowLatency(enabled);

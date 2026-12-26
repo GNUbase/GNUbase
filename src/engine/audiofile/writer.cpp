@@ -27,6 +27,7 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr uint64_t g_max32 = 0xffffffff; // the largest size a 32-bit chunk size field holds
+		constexpr int g_maxFileChannels = 138;   // an ADM file's largest bed and 128 objects
 		constexpr uint64_t g_ds64Size = 28;      // RF64's ds64 chunk without a table
 		constexpr uint64_t g_bextSize = 602;     // the bext chunk without coding history
 		// The RIFF and FORM sizes and the data and SSND sizes until a file is closed: readers take them as "up to the
@@ -248,6 +249,8 @@ namespace gnubase::engine
 				}
 				markerChunks(header, options.markers);
 				header.documentChunk("iXML", options.ixml);
+				header.documentChunk("chna", options.chna);
+				header.documentChunk("axml", options.axml);
 				if (isFloat(options.sampleFormat))
 				{
 					header.text("fact");
@@ -912,8 +915,8 @@ namespace gnubase::engine
 
 	void checkWriteOptions(const WriteOptions& options)
 	{
-		if (options.channels < 1 || options.channels > 64)
-			throw AudioFileError("channels must be 1 to 64");
+		if (options.channels < 1 || options.channels > g_maxFileChannels)
+			throw AudioFileError("channels must be 1 to " + std::to_string(g_maxFileChannels));
 		if (!(options.sampleRate > 0.0))
 			throw AudioFileError("the sample rate must be positive");
 		const auto rejected = [](const char* what) { throw AudioFileError(std::string("can't write ") + what); };

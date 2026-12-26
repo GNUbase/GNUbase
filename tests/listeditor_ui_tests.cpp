@@ -2767,3 +2767,81 @@ TEST_CASE("the list editor's event display snaps to the project's snap settings 
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.event("notes", f.low).at("position") == g_quarter; }));
 }
+
+TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and Repeat Loop", "[ui]")
+{
+	// #719, reference manual pp. 1123, 1142, 1246, 1250.
+	Fixture f;
+	const auto status = [&](const std::string& field)
+	{ return f.elements(".list-editor-status .status-field[status=" + field + "]").at(0).value("text", ""); };
+	const auto value = [&](const std::string& field)
+	{ return f.elements("[loop-field=" + field + "]").at(0).at("attributes").value("value", ""); };
+	const auto loop = [&]
+	{
+		const Json view = f.view();
+		return std::make_pair(view.at("trackLoopStart").get<int64_t>(), view.at("trackLoopEnd").get<int64_t>());
+	};
+	using Range = std::pair<int64_t, int64_t>;
+	const auto disabled = [&]
+	{
+		return f.elements("#midi-menu menuitem[command=\"editor.repeatLoop\"]")
+			.at(0)
+			.at("attributes")
+			.contains("disabled");
+	};
+	f.app.call("editor.set", {{"editor", "window"}, {"showStatusLine", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".list-editor-status").at(0).at("visible").get<bool>(); }));
+	CHECK(status("loopStart").empty());
+	CHECK(f.elements(".ruler-track-loop.shown").empty());
+
+	// The button turns the loop on, on the active part's range at first; the status line and the ruler show it.
+	f.click(of("[setting=trackLoop]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("[setting=trackLoop]", "checked"); }));
+	CHECK(loop() == Range{0, g_bar});
+	CHECK(value("trackLoopStart") == f.cell(row("note", f.low), "start"));
+	CHECK(status("loopStart") == value("trackLoopStart"));
+	CHECK(status("loopEnd") == value("trackLoopEnd"));
+	CHECK(f.elements(".ruler-track-loop.shown").size() == 1);
+
+	// Ctrl and a click in the ruler set the start, Alt and a click the end.
+	const Json view = f.box(".list-editor-header .list-ruler");
+	const double quarters = f.elements(".list-editor-header .list-ruler").at(0).at("attributes").at("end").is_string()
+		? std::stod(f.elements(".list-editor-header .list-ruler").at(0).at("attributes").at("end").get<std::string>())
+		: 4.0;
+	f.click(f.at(".list-editor-header .list-ruler", 1.0 / quarters), 1, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, g_bar}; }));
+	f.click(f.at(".list-editor-header .list-ruler", 2.0 / quarters), 1, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, 2 * g_quarter}; }));
+	REQUIRE(f.app.waitUntil([&] { return status("loopStart") == f.cell(row("note", f.high), "start"); }));
+	// The status line had the start before the end came: only the bar's width shows that the editor has both.
+	const double quarterWidth = view.at("width").get<double>() / quarters;
+	REQUIRE(f.app.waitUntil(
+		[&] { return std::abs(f.box(".ruler-track-loop").at("width").get<double>() - quarterWidth) < 2.0; }));
+
+	// The fields take times, in the ruler's format.
+	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "samples"}});
+	REQUIRE(f.app.waitUntil([&] { return value("trackLoopEnd") == "48000"; }));
+	f.type("[loop-field=trackLoopEnd]", "36000");
+	REQUIRE(f.app.waitUntil([&] { return loop() == Range{g_quarter, 3 * g_quarter / 2}; }));
+
+	// MIDI > Repeat Loop fills the part up: the second quarter's note, cut at the loop's end, comes six times.
+	REQUIRE(f.app.waitUntil([&] { return !disabled() && status("loopEnd") == "36000"; })); // the editor has it too
+	f.app.keys().run("editor.repeatLoop", Json::object(), *f.app.shell().find(f.app.appUi().editorWindowId()), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.notes() == 7; }));
+	CHECK(f.event("notes", f.high).at("length") == g_quarter / 2);
+	f.app.call("history.undo");
+	CHECK(f.notes() == 2);
+
+	// The key editor has the button and the fields too, in a section the user adds (p. 1142), and turning the loop off
+	// empties the status line.
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "key"}});
+	const std::string button = ".key-editor-toolbar [setting=trackLoop]";
+	f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorToolbar", "trackLoop", false);
+	REQUIRE(f.app.waitUntil([&] { return f.has(button, "checked"); }));
+	CHECK(f.elements(".key-editor-toolbar [loop-field=trackLoopStart]").size() == 1);
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("trackLoop") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return disabled(); }));
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".list-editor-status").empty() && status("loopStart").empty(); }));
+}

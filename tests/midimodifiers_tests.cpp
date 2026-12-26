@@ -1033,6 +1033,28 @@ TEST_CASE("Freeze MIDI Modifiers writes what the parts play into them and resets
 	CHECK(run(track.client, "project.get") == before);
 }
 
+TEST_CASE("Freeze MIDI Modifiers keeps the dynamics events, which the track goes on mapping (#737)", "[integration]")
+{
+	ModifiedTrack track;
+	track.add({{60, 100}, {64, 80}});
+	run(track.client, "controller.add",
+		{{"part", track.part},
+			{"controllers", {{{"position", g_beatTicks}, {"type", "dynamics"}, {"dynamics", "p"}}}}});
+	run(track.client, "track.set",
+		{{"track", track.track}, {"dynamicsMapping", {{"active", true}, {"levels", {{"p", {{"velocity", 50}}}}}}}});
+	track.modify({{"transpose", 3}});
+	const std::vector<std::vector<int64_t>> played = sounding(track);
+	CHECK(velocities(track.notes()) == std::vector<int>{100, 40});
+
+	freeze(track);
+	CHECK(sounding(track) == played);
+	const Json part = partOf(track, track.part);
+	CHECK(stored(part) == std::vector<std::pair<int, int>>{{63, 100}, {67, 80}});
+	REQUIRE(part.at("controllers").size() == 1);
+	CHECK(part.at("controllers").at(0).at("dynamics") == "p");
+	CHECK(part.at("controllers").at(0).at("position") == g_beatTicks);
+}
+
 TEST_CASE("Freeze MIDI Modifiers plays the MIDI inserts below the divider into the parts (#737)", "[integration]")
 {
 	ModifiedTrack track;
@@ -1213,6 +1235,7 @@ TEST_CASE("Freeze MIDI Modifiers keeps the notes of muted drum sounds (#737)", "
 		const Json notes = partOf(track, track.part).at("notes");
 		return std::count_if(notes.begin(), notes.end(), [](const Json& note) { return note.at("pitch") == 42; });
 	};
+	std::vector<int> pressed{36};
 	SECTION("without inserts")
 	{
 		freeze(track);
@@ -1221,13 +1244,16 @@ TEST_CASE("Freeze MIDI Modifiers keeps the notes of muted drum sounds (#737)", "
 	{
 		addInserts(track, {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}});
 		freeze(track);
+		// The chord's notes have the note's pressure (#1516).
+		pressed.push_back(48);
 	}
 	CHECK(hiHats() == 1);
-	CHECK(pressedKeys(track) == std::vector<int>{36});
+	CHECK(pressedKeys(track) == pressed);
 	run(track.client, "drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 42}, {"mute", false}}}}});
 	const std::vector<int> playing = pitches(track.notes());
 	CHECK(std::count(playing.begin(), playing.end(), 42) == 1);
-	CHECK(pressedKeys(track) == std::vector<int>{36, 42});
+	pressed.push_back(42);
+	CHECK(pressedKeys(track) == pressed);
 }
 
 TEST_CASE(

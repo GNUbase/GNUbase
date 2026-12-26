@@ -7,11 +7,13 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/midi/trackloop.h"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -416,6 +418,7 @@ namespace gnubase::engine::midi
 			std::vector<std::string> required; // besides parts
 			bool notes;                        // takes a note selection
 			Prepare prepare;
+			bool patterns = true; // without notes: changes the controllers of pattern events
 		};
 	}
 
@@ -548,6 +551,46 @@ namespace gnubase::engine::midi
 				"Of notes with the same pitch, channel and position, keeps the longest (the first added on a tie).",
 				Json::object(), {}, true, [](const Json&) -> PartFunction
 				{ return [](Project&, MidiPart& part, const NoteSelection& notes) { deleteDoubles(part, notes); }; }},
+			{"midi.repeatLoop", "Repeat loop",
+				"Repeat Loop (reference manual p. 1123): repeats the events from start to end, project ticks such as "
+				"editor.get's trackLoopStart and trackLoopEnd, up to the part's end, in place of those after end. The "
+				"parts must end after end.",
+				{{"start", integerSchema}, {"end", integerSchema}}, {"start", "end"}, false,
+				[](const Json& parameters) -> PartFunction
+				{
+					const auto start = parameters.at("start").get<Ticks>();
+					const auto end = parameters.at("end").get<Ticks>();
+					if (start < 0 || end - start < g_minTrackLoop)
+						throw CommandError(
+							"the loop must be at least " + std::to_string(g_minTrackLoop) + " ticks long");
+					return [=](Project& project, MidiPart& part, const NoteSelection&)
+					{
+						if (part.pattern != 0) // it plays its pattern's steps, which go on by themselves
+							return;
+						const Ticks from = time::toTicks(part.position, project.tempo, project.sampleRate);
+						const Ticks length = lengthInTicks(project, part);
+						if (from + length <= end)
+							throw CommandError("MIDI part " + std::to_string(part.id) + " ends before the loop does");
+						MidiPart filled = repeatedLoop(part, start - from, end - from, length);
+						std::map<ObjectId, ObjectId> newIds; // the repeated notes', which controllers can follow
+						part.notes.clear();
+						for (auto& [id, note] : filled.notes)
+						{
+							if (id > g_lastEventId)
+								note.id = newIds[id] = project.newId();
+							part.notes[note.id] = std::move(note);
+						}
+						part.controllers.clear();
+						for (auto& [id, controller] : filled.controllers)
+						{
+							if (id > g_lastEventId)
+								controller.id = project.newId();
+							followNote(controller, newIds);
+							part.controllers[controller.id] = std::move(controller);
+						}
+					};
+				},
+				false},
 			{"midi.oNoteConversion", "O-Note conversion",
 				"O-Note Conversion (reference manual p. 1240): gives the notes of a track with a drum map their "
 				"sound's O-note as their pitch (drumMap.set), so that they play the same sounds without the map. "
@@ -659,7 +702,7 @@ namespace gnubase::engine::midi
 			std::string description = command.description;
 			description += command.notes ? " Works on the MIDI parts in parts;" + std::string(selection)
 										 : " Works on the MIDI parts in parts.";
-			description += command.notes
+			description += command.notes || !command.patterns
 				? " Pattern events (pattern.add), which play their pattern's steps, stay as they are."
 				: " Pattern events (pattern.add) play their own controllers too, and the function changes them.";
 			description += " Returns the parts it changed.";

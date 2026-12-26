@@ -38,6 +38,9 @@ namespace gnubase::plugin
 		std::string vendor;
 		std::string version;
 		std::vector<std::string> features; // CLAP's feature names: "instrument", "audio-effect", "note-effect", ...
+		// Whether the plugin can process 64-bit samples. Only an instance knows: Plugin::descriptor() says it after
+		// init, a factory's descriptor doesn't. For information; GNUbase processes 32-bit samples.
+		bool doublePrecision = false;
 	};
 
 	// How a plugin's blocks are processed (docs/anticipative-processing.md). The host sets it on the main thread with

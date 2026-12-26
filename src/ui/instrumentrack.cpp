@@ -285,16 +285,10 @@ namespace gnubase::ui
 		std::map<std::string, const Json*> plugins;
 		for (const Json& plugin : m_plugins.at("plugins"))
 			plugins[plugin.at("id").get<std::string>()] = &plugin;
-		const auto category = [](const Json& plugin)
-		{
-			std::string text;
-			for (const Json& feature : plugin.at("features"))
-				text += (text.empty() ? "" : "|") + feature.get<std::string>();
-			return text;
-		};
+		const auto category = [](const Json& plugin) { return plugin.at("category").get<std::string>(); };
 		// An offered instrument's item, which channel.set can load, or empty for any other plugin. The entries come
-		// from the active collection, so all are in it. The search matches its name and category, as text rather than
-		// RML, where & < > are entities.
+		// from the active collection, so all are in it. The search matches its name, category and features, as
+		// text rather than RML, where & < > are entities.
 		const auto item = [this, &plugins, &category, &loaded](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
@@ -304,7 +298,9 @@ namespace gnubase::ui
 				info != m_processorInfo.end() ? &info->second : nullptr);
 			if (!offered)
 				return std::string();
-			const std::string match = offered->name + "\n" + category(*plugin->second);
+			std::string match = offered->name + "\n" + category(*plugin->second);
+			for (const Json& feature : plugin->second->at("features"))
+				match += "\n" + feature.get<std::string>();
 			return R"(<menuitem class="instrument-choice" instrument=")" +
 				Rml::StringUtilities::EncodeRml(offered->id) + R"(" match=")" +
 				Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
@@ -1426,8 +1422,11 @@ namespace gnubase::ui
 		m_binding.send("track.add", {{"type", "midi"}, {"name", entry->at("name")}, {"output", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired())
-					message(result.error);
+				if (alive.expired())
+					return;
+				message(result.error);
+				if (result.ok())
+					m_selectTrack(result.value.at("track").at("id").get<uint64_t>());
 			});
 	}
 }

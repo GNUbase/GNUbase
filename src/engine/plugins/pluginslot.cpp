@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
 
 namespace gnubase::engine::plugins
 {
@@ -249,7 +250,8 @@ namespace gnubase::engine::plugins
 
 	PluginSlot::ParameterTable::ParameterTable(const std::vector<PluginParameter>& parameters)
 		: targets(std::make_unique<std::atomic<double>[]>(parameters.size())),
-		  changed(std::make_unique<std::atomic<bool>[]>(parameters.size())), openGestures(parameters.size(), 0)
+		  changed(std::make_unique<std::atomic<bool>[]>(parameters.size())), openGestures(parameters.size(), 0),
+		  given(parameters.size(), std::numeric_limits<double>::quiet_NaN()), ownAt(parameters.size(), -1)
 	{
 		ids.reserve(parameters.size());
 		index.reserve(parameters.size());
@@ -261,6 +263,43 @@ namespace gnubase::engine::plugins
 			changed[i].store(false, std::memory_order_relaxed);
 		}
 		std::sort(index.begin(), index.end());
+	}
+
+	std::optional<uint32_t> PluginSlot::ParameterTable::indexOf(uint32_t id) const noexcept
+	{
+		const auto found = std::lower_bound(index.begin(), index.end(), id,
+			[](const std::pair<uint32_t, uint32_t>& entry, uint32_t wanted) { return entry.first < wanted; });
+		return found != index.end() && found->first == id ? std::optional(found->second) : std::nullopt;
+	}
+
+	uint64_t PluginSlot::settingsSerial() const noexcept
+	{
+		// Each instance of the host changes the high bits, which m_settings never reaches.
+		return m_loading.load(std::memory_order_acquire)
+			? 0
+			: m_settings.load(std::memory_order_acquire) + (epoch() << 40U);
+	}
+
+	void PluginSlot::settingsChanged() noexcept
+	{
+		// Of all slots, so that another plugin in the slot has another one too.
+		static std::atomic<uint64_t> last{1};
+		m_settings.store(last.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_release);
+	}
+
+	bool PluginSlot::load(const std::function<bool()>& action)
+	{
+		struct Loading
+		{
+			std::atomic<bool>& loading;
+			~Loading() { loading.store(false, std::memory_order_release); }
+		};
+		m_loading.store(true, std::memory_order_release);
+		const Loading end{m_loading};
+		const bool loaded = action();
+		if (loaded)
+			captureParameters(); // its values are the state's now, before setParameters goes on top
+		return loaded;
 	}
 
 	bool PluginSlot::sameIds(const std::vector<PluginParameter>& parameters) const
@@ -342,6 +381,8 @@ namespace gnubase::engine::plugins
 		m_set.assign(parameters.size(), std::nullopt);
 		m_own.assign(parameters.size(), false);
 		m_flushed.clear();
+		m_reread.store(true, std::memory_order_relaxed); // published by settingsChanged
+		settingsChanged();
 		const std::scoped_lock lock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 	}
@@ -364,6 +405,13 @@ namespace gnubase::engine::plugins
 				if (table.changed[i].load(std::memory_order_acquire))
 					parameters[i].value = table.targets[i].load(std::memory_order_relaxed);
 			const std::scoped_lock parameterLock(m_parameterMutex);
+			// Not for the values it had already: it may ask again for each value it gets.
+			if (!std::equal(parameters.begin(), parameters.end(), m_parameters.begin(), m_parameters.end(),
+					[](const PluginParameter& a, const PluginParameter& b) { return a.value == b.value; }))
+			{
+				m_reread.store(true, std::memory_order_relaxed); // published by settingsChanged
+				settingsChanged();
+			}
 			m_parameters = std::move(parameters);
 			return true;
 		}
@@ -474,10 +522,7 @@ namespace gnubase::engine::plugins
 	{
 		rt::assertNotRealtime("PluginSlot::loadState");
 		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
-		const bool loaded = extension != nullptr && extension->loadState(state.data(), state.size(), context);
-		if (loaded)
-			captureParameters(); // its values are the state's now, before setParameters goes on top
-		return loaded;
+		return extension != nullptr && load([&] { return extension->loadState(state.data(), state.size(), context); });
 	}
 
 	bool PluginSlot::restoreState(const std::vector<uint8_t>& before)
@@ -513,10 +558,7 @@ namespace gnubase::engine::plugins
 	{
 		rt::assertNotRealtime("PluginSlot::loadPreset");
 		auto* extension = m_plugin ? plugin::extension<plugin::Presets>(*m_plugin) : nullptr;
-		const bool loaded = extension != nullptr && extension->loadPreset(preset);
-		if (loaded)
-			captureParameters();
-		return loaded;
+		return extension != nullptr && load([&] { return extension->loadPreset(preset); });
 	}
 
 	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values, const std::set<uint32_t>& own)
@@ -545,7 +587,10 @@ namespace gnubase::engine::plugins
 			changed = true;
 		}
 		if (changed)
+		{
 			table.changes.fetch_add(1, std::memory_order_release);
+			settingsChanged(); // so that a modulator's values follow them in the same block
+		}
 		return changed;
 	}
 
@@ -730,10 +775,13 @@ namespace gnubase::engine::plugins
 	void PluginSlot::addParameterChanges() noexcept
 	{
 		ParameterTable& table = *m_heldTable;
+		if (m_reread.exchange(false, std::memory_order_relaxed))
+			std::fill(table.given.begin(), table.given.end(), std::numeric_limits<double>::quiet_NaN());
 		const uint64_t changes = table.changes.load(std::memory_order_acquire);
 		if (changes == table.seenChanges)
 			return;
 		m_delivering.store(true, std::memory_order_relaxed); // published by the exchange below
+		settingsChanged(); // for the ones that go out in a later block than setParameters
 		// At most half a block's events, so the block's own events have room; the rest follow in the next blocks.
 		size_t room = graph::g_maxEventsPerBlock / 2;
 		for (size_t i = 0; i < table.ids.size(); ++i)
@@ -754,6 +802,8 @@ namespace gnubase::engine::plugins
 				table.changed[i].store(true, std::memory_order_relaxed);
 				return;
 			}
+			if (!std::isnan(table.given[i]))
+				table.given[i] = event.value;
 			--room;
 		}
 		table.seenChanges = changes;
@@ -873,7 +923,12 @@ namespace gnubase::engine::plugins
 		m_eventsIn.clear();
 		addParameterChanges(); // at offset 0, before the block's own events
 		for (const graph::ProcessEvent& event : context.eventsIn)
+		{
 			convertEvent(event, context.frames, m_eventsIn);
+			if (event.type == graph::ProcessEvent::Type::Parameter)
+				if (const std::optional<uint32_t> index = m_heldTable->indexOf(event.parameter))
+					m_heldTable->given[*index] = event.parameterValue;
+		}
 	}
 
 	uint32_t convertTransport(const graph::TransportBlock& transport, double sampleRate,
@@ -1206,11 +1261,30 @@ namespace gnubase::engine::plugins
 		}
 	}
 
+	bool PluginSlot::repeatsGiven(const plugin::Event& event, uint32_t index, int64_t blockStart) const noexcept
+	{
+		if ((event.flags & plugin::Event::DontRecord) == 0 || m_heldTable->openGestures[index] != 0)
+			return false;
+		// Converted values aren't the same to the last bit.
+		const auto same = [&event](double given)
+		{ return std::abs(event.value - given) <= 1e-6 * std::max(1.0, std::abs(given)); };
+		// Any value of the block's events, but none from before the plugin's own last change: it changed back to that.
+		// ponytail: every such report looks through the block's events; an index by parameter if that ever costs much.
+		return same(m_heldTable->given[index]) ||
+			std::any_of(m_eventsIn.begin(), m_eventsIn.end(),
+				[&](const plugin::Event& in)
+				{
+					return in.space == plugin::g_coreEventSpace && in.type == plugin::EventType::ParamValue &&
+						in.param == event.param && blockStart + in.offset > m_heldTable->ownAt[index] && same(in.value);
+				});
+	}
+
 	void PluginSlot::reportParameterChanges(const graph::ProcessContext* context) noexcept
 	{
 		if (m_changeQueue == nullptr)
 			return;
 		ParameterTable& table = *m_heldTable;
+		const int64_t blockStart = m_steadyTime - (context != nullptr ? context->frames : 0);
 		const size_t droppedBefore = m_droppedChanges;
 		const auto sent = std::find_if_not(m_waitingEnds.begin(), m_waitingEnds.end(),
 			[this](const ParameterChange& end) { return m_changeQueue->tryPush(end); });
@@ -1222,13 +1296,22 @@ namespace gnubase::engine::plugins
 			if (event.type != plugin::EventType::ParamValue && event.type != plugin::EventType::ParamGestureBegin &&
 				event.type != plugin::EventType::ParamGestureEnd)
 				continue;
-			const auto found = std::lower_bound(table.index.begin(), table.index.end(), event.param,
-				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
-			const bool known = found != table.index.end() && found->first == event.param;
+			const std::optional<uint32_t> found = table.indexOf(event.param);
+			const bool known = found.has_value();
 			// Without an entry to keep its gesture in, an end couldn't name the begin it belongs to.
 			if (!known && event.type != plugin::EventType::ParamValue)
 				continue;
-			const uint32_t index = known ? found->second : 0;
+			const uint32_t index = found.value_or(0);
+			const bool followed =
+				known && event.type == plugin::EventType::ParamValue && !std::isnan(table.given[index]);
+			if (followed)
+			{
+				// A processor that only tells the values it got changed nothing: taken as the plugin's own value, a
+				// modulator would move it from there again.
+				if (repeatsGiven(event, index, blockStart))
+					continue;
+				settingsChanged();
+			}
 			ParameterChange change;
 			change.slot = m_slot;
 			change.parameter = event.param;
@@ -1262,8 +1345,15 @@ namespace gnubase::engine::plugins
 				break;
 			}
 			// A gesture whose begin the engine never gets isn't one: its values are changes of their own.
-			if (report(change) && change.kind == ParameterChange::Kind::GestureBegin)
+			if (!report(change))
+				continue;
+			if (change.kind == ParameterChange::Kind::GestureBegin)
 				table.openGestures[index] = change.gesture;
+			if (followed)
+			{
+				table.given[index] = event.value;
+				table.ownAt[index] = blockStart + event.offset;
+			}
 		}
 		// Logged once while it lasts, so that a steady overflow doesn't fill the logger's queue.
 		const bool dropping = m_droppedChanges > droppedBefore;
