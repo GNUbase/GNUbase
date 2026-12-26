@@ -18,6 +18,7 @@
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
 #include "ui/markers.h"
+#include "ui/mediarack.h"
 #include "ui/meterpanel.h"
 #include "ui/midieditor.h"
 #include "ui/midievents.h"
@@ -291,6 +292,11 @@ namespace gnubase::app
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
 		ui::KeyCommands& keyCommands() { return m_keys; }
+		// Shows the project window's menus in the OS's menu bar, for every window (macOS, reference manual p. 55), and
+		// hides the windows' own menu bars. The windowed app calls it once the project window shows, where the window
+		// system has such a menu bar (WindowSystem::hasSystemMenuBar); the UI tests' windows keep their menu bars, so
+		// that the tests click the same menus on every platform.
+		void useSystemMenuBar();
 		// The project window's main menu, or null before the project window shows.
 		ui::MainMenu* mainMenu() { return m_menu.get(); }
 		ui::Docking& docking() { return m_docking; }
@@ -412,6 +418,16 @@ namespace gnubase::app
 		void updateInfoLines();   // the docked and the floating one, after the selection changed
 		void updateStatusLines(); // their remaining record time, the Max. Record Time window's too
 		void addQuantize();
+		// The media rack (#196, appmedia.cpp): its panel and commands, what a double click on its items or its menu
+		// adds to the project, what they do where they are dropped (x and y in the pixels of the rack's window), and
+		// the dialog with the attributes of media files.
+		void addMediaRack();
+		void insertMedia(const std::vector<ui::MediaItem>& items);
+		void dropMedia(const std::vector<ui::MediaItem>& items, float x, float y);
+		void addMediaPlugin(const ui::MediaItem& item);
+		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// Shows why a command of the media rack's failed.
+		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
 		struct QuantizeTarget
@@ -708,6 +724,7 @@ namespace gnubase::app
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
+		std::function<ui::Window&()> m_barWindow; // where its items run while the OS's menu bar has them
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -737,6 +754,9 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
+		std::weak_ptr<ui::MediaRack> m_mediaRack;             // so too
+		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
+		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

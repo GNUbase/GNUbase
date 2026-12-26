@@ -225,7 +225,8 @@ its old sample (#2541).
   trim curve's positions change with the points' when the track's time base or the project's sample rate changes, and a
   lower `maxVolume` limits its changes to the smaller range. With Trim on for the lane's track (`automation.set`'s
   `trim` or the track's `trimAutomation`) all editing affects the trim curve of a volume lane (p. 888):
-  `automationPoint.add`, `automationPoint.set` and `automationPoint.remove` edit it instead of the points, as
+  `automationPoint.add`, `automationPoint.set`, `automationPoint.remove`, `automationPoint.duplicate`,
+  `automationPoint.copy` and `automationPoint.cut` take it instead of the points, as
   `automationLane.set`'s `trim` takes it (values are changes in dB, at most the whole range either way), and their
   `trim` parameter says it either way (`false` edits the points with Trim on, `true` the trim curve with it off). The
   automation tracks and the info line edit the trim curve too ([automation-tracks.md](automation-tracks.md)). Edits that

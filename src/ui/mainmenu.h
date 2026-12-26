@@ -10,6 +10,7 @@
 #include <RmlUi/Core/ObserverPtr.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,7 +36,11 @@ namespace gnubase::ui
 		// Throws std::invalid_argument, leaving the document as it was, for an item whose parameters aren't a JSON
 		// object, or whose command and parameters KeyCommands::check refuses: a command that doesn't exist, or
 		// parameters the command doesn't take.
-		MainMenu(KeyCommands& keys, Window& window, Rml::ElementDocument& document);
+		// With barWindow, the items of the menu bar's menus run in the window it returns, in its focused element's
+		// focus zone, instead of in this one: for the OS's menu bar, which every window shares. barWindow must return
+		// an open window.
+		MainMenu(
+			KeyCommands& keys, Window& window, Rml::ElementDocument& document, std::function<Window&()> barWindow = {});
 		~MainMenu() override;
 		MainMenu(const MainMenu&) = delete;
 		MainMenu& operator=(const MainMenu&) = delete;
@@ -53,6 +58,17 @@ namespace gnubase::ui
 		// menu's. A bubble phase click listener added to the document after the menu runs after that, and what it
 		// changes shows only in the update after the input.
 		void update();
+
+		// The menu bar's menus for the OS's menu bar (Shell::setSystemMenuBar), which mirrors them: first the
+		// application menu, with the id g_applicationMenu, then a menu for each of the menu bar's titles.
+		std::vector<SystemMenuBar::Menu> systemMenus() const;
+		// The items of one of those menus, updated: what they show, and as their choose a click on the item, handed to
+		// later (Shell::post). They are all disabled while a modal document has the focus, as key commands are.
+		// Preferences and Quit are in the application menu only.
+		std::vector<SystemMenuItem> systemItems(
+			const std::string& menu, const std::function<void(std::function<void()>)>& later);
+
+		static constexpr const char* g_applicationMenu = "application";
 
 	private:
 		struct Item
@@ -72,15 +88,22 @@ namespace gnubase::ui
 		void showItemKeys(Rml::Element& item);
 		void showMenuKeys(Rml::Element& menu);
 
-		// The focus zone the items of the menu bar's menus run in: the focused element's, or while a menu or the menu
-		// bar has the focus, the zone of the element that had it before. Null without a zone.
-		Rml::Element* barZone() const;
+		// The window the items of the menu bar's menus run in.
+		Window& barWindow() const { return m_barWindow ? m_barWindow() : m_window; }
+		// The focus zone they run in there: the focused element's, or while a menu or the menu bar has the focus, the
+		// zone of the element that had it before. Null without a zone.
+		Rml::Element* barZone(const Window& window) const;
+		// The OS's menu bar's item for a menu item of the document, without its submenu.
+		SystemMenuItem systemItem(Rml::Element& element, const std::function<void(std::function<void()>)>& later) const;
+		std::vector<SystemMenuItem> systemItems(
+			Rml::Element& menu, const std::function<void(std::function<void()>)>& later) const;
 
 		void ProcessEvent(Rml::Event& event) override;
 
 		KeyCommands& m_keys;
 		Window& m_window;
 		Rml::ObserverPtr<Rml::Element> m_document;
+		std::function<Window&()> m_barWindow;
 		std::vector<Item> m_items;
 		std::optional<uint64_t> m_keysRevision;     // of the bindings the items show the keys of
 		Rml::ObserverPtr<Rml::Element> m_focusZone; // of the element that had the focus when a menu took it

@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The media rack (ui/mediarack.h, docs/features/media-rack.md): its root has a class per page (page-library and so
+   on), which shows the controls the page has. */
+.media-rack
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.media-rack .toolbar
+{
+	flex-shrink: 0;
+	height: auto;
+	min-height: 32dp;
+	flex-wrap: wrap;
+	gap: 4dp;
+	padding: 4dp 6dp;
+}
+
+.media-rack .toolbar button
+{
+	flex-shrink: 0;
+}
+
+.media-place
+{
+	display: block;
+	flex: 1;
+	min-width: 60dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+#media-search
+{
+	flex: 1;
+	min-width: 80dp;
+}
+
+.media-filters select
+{
+	flex: 1 0 96dp;
+}
+
+#media-level
+{
+	flex: 1;
+	min-width: 40dp;
+}
+
+.media-message
+{
+	flex-shrink: 0;
+	padding: 2dp 10dp;
+	word-break: break-word;
+}
+
+.media-tiles
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex: 1;
+	align-content: flex-start;
+	gap: 4dp;
+	padding: 6dp;
+	overflow: hidden auto;
+}
+
+button.media-tile
+{
+	flex: 1 0 90dp;
+	height: 56dp;
+	padding: 20dp 4dp;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+listview.media-list
+{
+	flex: 1;
+}
+
+.media-list listitem
+{
+	display: flex;
+	drag: drag;
+}
+
+.media-list listitem.folder
+{
+	drag: none;
+}
+
+.media-list listitem span
+{
+	display: block;
+	flex-shrink: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.media-list listitem span.name
+{
+	flex: 1;
+	min-width: 60dp;
+	padding-right: 6dp;
+}
+
+.media-rack .media-filters, .media-rack .media-folders, #media-up, #media-scan, #media-rescan, .media-tiles,
+.media-previewer
+{
+	display: none;
+}
+
+.page-library .media-filters, .page-browser .media-folders, .page-favorites .media-folders, .page-home .media-tiles,
+.page-favorites .media-tiles, .page-library .media-previewer, .page-browser .media-previewer
+{
+	display: flex;
+}
+
+.page-browser #media-up, .page-browser #media-scan, .page-favorites #media-rescan
+{
+	display: inline-block;
+}
+
+.page-home listview.media-list, .page-favorites listview.media-list
+{
+	display: none;
+}

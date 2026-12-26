@@ -11,6 +11,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/fonts.h"
+#include "ui/keycommands.h"
 #include "ui/renderer.h"
 #include "ui/rmlui.h"
 #include "ui/shell.h"
@@ -203,7 +204,7 @@ TEST_CASE("the UI tools are listed, those that only read marked read-only", "[un
 	for (const char* name : {"ui_windows", "ui_dom", "ui_accessibility", "ui_screenshot", "ui_wait"})
 		CHECK(readOnly.value(name, false));
 	for (const char* name : {"ui_move", "ui_click", "ui_drag", "ui_drop", "ui_wheel", "ui_key", "ui_text", "ui_close",
-			 "ui_window", "ui_file_dialog", "ui_accessibility_action"})
+			 "ui_window", "ui_menu_bar", "ui_file_dialog", "ui_accessibility_action"})
 		CHECK(readOnly.value(name, true) == false);
 }
 
@@ -842,6 +843,42 @@ TEST_CASE("Automation::close posts the request: nothing closes or runs before th
 	CHECK(shell.find(other) == nullptr);
 	CHECK(closing == std::vector<ui::WindowId>{other});
 	CHECK(quitting.size() == 1);
+}
+
+TEST_CASE("ui_menu_bar lists the system menu bar's menus and chooses their items", "[unit]")
+{
+	Fixture fixture;
+	CHECK_THAT(fixture.fail("ui_menu_bar", Json::object()), ContainsSubstring("in the windows"));
+	int saved = 0;
+	fixture.ui.shell.setSystemMenuBar({{{"file", "File"}, {"empty", "Empty"}}, [&saved](const std::string& menu)
+		{
+			std::vector<ui::SystemMenuItem> items;
+			if (menu == "file")
+			{
+				items.push_back({"Save", ui::parseKeys("Mod+S"), true, true, {}, [&saved] { ++saved; }});
+				items.push_back({"Revert", {}, false, false, {}, [] { FAIL("it is disabled"); }});
+				items.emplace_back();
+				items.push_back({"Import", {}, true, false, {{"MIDI File...", {}, true, false, {}, [] {}}}, {}});
+			}
+			return items;
+		}});
+	const Json menus = fixture.call("ui_menu_bar").at("menus");
+	REQUIRE(menus.size() == 2);
+	CHECK(menus[0].at("text") == "File");
+	CHECK(menus[0].at("items") ==
+		Json{{{"text", "Save"}, {"enabled", true}, {"checked", true}, {"key", ui::keyName(ui::parseKeys("Mod+S"))}},
+			{{"text", "Revert"}, {"enabled", false}, {"checked", false}}, Json::object(),
+			{{"text", "Import"}, {"enabled", true}, {"checked", false},
+				{"items", Json::array({{{"text", "MIDI File..."}, {"enabled", true}, {"checked", false}}})}}});
+	CHECK(!menus[1].contains("items"));
+	CHECK(saved == 0);
+	fixture.call("ui_menu_bar", {{"item", {"File", "Save"}}});
+	CHECK(saved == 1);
+	fixture.call("ui_menu_bar", {{"item", {"File", "Import", "MIDI File..."}}});
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Revert"}}}), ContainsSubstring("disabled"));
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Import"}}}), ContainsSubstring("is a menu"));
+	CHECK_THAT(fixture.fail("ui_menu_bar", {{"item", {"File", "Load"}}}), ContainsSubstring("no menu item Load"));
+	CHECK(saved == 1);
 }
 
 TEST_CASE("ui_file_dialog lists the file dialogs that wait and answers them as the user would", "[unit]")

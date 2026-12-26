@@ -1471,6 +1471,11 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".inspector .midi-divider.at .midi-divider-line", {"background-color": c["accent"]}),
         # The pool's message line (docs/features/pool.md): why a pool command failed stands out
         (".pool-message.error", {"color": c["danger"]}),
+        # The media rack (docs/features/media-rack.md): lengths, tempos and vendors dimmed, folders that the library
+        # scans in the accent color, and errors
+        (".media-list span.detail", {"color": c["textMuted"]}),
+        (".media-list listitem.folder.scanned span.name", {"color": c["accent"]}),
+        (".media-message.error", {"color": c["danger"]}),
         # The edit history (docs/features/edit-history.md): undone steps dimmed, and the separator after the done ones
         (".history tr.undone, .history tr.undone input.text", {"color": c["textMuted"]}),
         (".history .history-separator", {"background-color": c["accent"]}),

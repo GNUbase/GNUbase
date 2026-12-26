@@ -1,0 +1,144 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The media rack's Edit Attributes (docs/features/media-rack.md, reference manual pp. 796-798): the attributes of the
+     media files in the body's attribute files, a path per line. The body also has the values that all of them share
+     as value-category and so on, and those that they don't in the attribute different, separated by commas. Only fields that the user changed go to
+     mediaLibrary.setAttributes. -->
+<rml>
+<head>
+	<title>Edit Attributes</title>
+	<style>
+		dialog
+		{
+			width: 340dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 6dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			width: 110dp;
+			flex-shrink: 0;
+		}
+
+		.row input.text, .row select
+		{
+			flex: 1;
+		}
+
+		#media-attributes-message
+		{
+			margin: 8dp 12dp 0 12dp;
+			word-break: break-word;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MediaAttributes = {names = {"category", "subCategory", "style", "subStyle", "character", "key", "tempo", "rating",
+			"author", "comment"}}
+		local function escape(value)
+			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
+		end
+		local function field(document, name)
+			return document:GetElementById("media-attribute-" .. name)
+		end
+		function MediaAttributes.open(document)
+			MediaAttributes.before = {}
+			for _, name in ipairs(MediaAttributes.names) do
+				local value = document:GetAttribute("value-" .. name)
+				value = value and tostring(value) or ""
+				field(document, name):SetAttribute("value", value)
+				MediaAttributes.before[name] = value
+			end
+			for name in tostring(document:GetAttribute("different") or ""):gmatch("[^,]+") do
+				if name ~= "rating" then
+					field(document, name):SetAttribute("placeholder",
+						gnubase.ui.translate{id="mediaAttributes.different"})
+				end
+			end
+		end
+		function MediaAttributes.save(document)
+			local attributes, any = {}, false
+			for _, name in ipairs(MediaAttributes.names) do
+				local value = tostring(field(document, name):GetAttribute("value") or "")
+				if value ~= MediaAttributes.before[name] then
+					any = true
+					if value ~= "" and (name == "tempo" or name == "rating") then
+						value = tonumber(value)
+						if not value then
+							document:GetElementById("media-attributes-message").inner_rml =
+								escape(gnubase.ui.translate{id="mediaAttributes.badTempo"})
+							return
+						end
+						if name == "rating" then value = math.tointeger(value) end
+					end
+					attributes[name] = value
+				end
+			end
+			if any then
+				local files = {}
+				for file in document:GetAttribute("files"):gmatch("[^\n]+") do files[#files + 1] = file end
+				local ok, message = pcall(gnubase.mediaLibrary.setAttributes, {files = files, attributes = attributes})
+				if not ok then
+					document:GetElementById("media-attributes-message").inner_rml =
+						'<span data-i18n-user="">' .. escape(message) .. "</span>"
+					return
+				end
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.mediaAttributes" data-i18n-document-title="mediaAttributes.title"
+	onshow="MediaAttributes.open(document)">
+	<dialog id="media-attributes-dialog">
+		<div class="dialog-titlebar" data-i18n="mediaAttributes.title"/>
+		<div class="row"><label for="media-attribute-category" data-i18n="mediaRack.category"/>
+			<input type="text" id="media-attribute-category" autofocus="autofocus"/></div>
+		<div class="row"><label for="media-attribute-subCategory" data-i18n="instrumentPresets.subCategory"/>
+			<input type="text" id="media-attribute-subCategory"/></div>
+		<div class="row"><label for="media-attribute-style" data-i18n="mediaRack.style"/>
+			<input type="text" id="media-attribute-style"/></div>
+		<div class="row"><label for="media-attribute-subStyle" data-i18n="instrumentPresets.subStyle"/>
+			<input type="text" id="media-attribute-subStyle"/></div>
+		<div class="row"><label for="media-attribute-character" data-i18n="instrumentPresets.character"/>
+			<input type="text" id="media-attribute-character"/></div>
+		<div class="row"><label for="media-attribute-key" data-i18n="mediaRack.key"/>
+			<input type="text" id="media-attribute-key"/></div>
+		<div class="row"><label for="media-attribute-tempo" data-i18n="mediaAttributes.tempo"/>
+			<input type="text" id="media-attribute-tempo"/></div>
+		<div class="row"><label for="media-attribute-rating" data-i18n="mediaAttributes.rating"/>
+			<select id="media-attribute-rating">
+				<option value="" data-i18n="mediaAttributes.noRating"/>
+				<option value="1">1</option>
+				<option value="2">2</option>
+				<option value="3">3</option>
+				<option value="4">4</option>
+				<option value="5">5</option>
+			</select></div>
+		<div class="row"><label for="media-attribute-author" data-i18n="instrumentPresets.author"/>
+			<input type="text" id="media-attribute-author"/></div>
+		<div class="row"><label for="media-attribute-comment" data-i18n="instrumentPresets.comment"/>
+			<input type="text" id="media-attribute-comment"/></div>
+		<div id="media-attributes-message"/>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="media-attributes-save" class="primary" data-i18n="common.ok"
+				onclick="MediaAttributes.save(document)"/>
+		</div>
+	</dialog>
+</body>
+</rml>
