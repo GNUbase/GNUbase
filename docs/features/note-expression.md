@@ -66,7 +66,7 @@ are. Every point is written as `hold`, as playback plays it. On reading:
 - A `linear` segment becomes steps of 1/64 of a beat up to the note's end, or 1024 longer ones; the segments of a file
   add at most 1048576 points in all, and after that only their ends are read. An `interpolation` left out is `hold`, as
   the format has it.
-- Points are in the time unit of the nearest timeline around them that has one, else in the clip's; seconds follow the
+- Points are in the time unit of the nearest timeline inside the note that has one, else in the clip's; seconds follow the
   tempo from the note's start on, and so does the length of a note in a clip in seconds.
 - What holds or a ramp has reached at the note's start becomes its initial point; earlier points are left out. Of
   several points at one time the last one counts.
