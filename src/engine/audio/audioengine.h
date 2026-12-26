@@ -418,7 +418,9 @@ namespace gnubase::engine
 		};
 
 		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
-		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its.
+		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its. A program has it for
+		// every slot, by slot, also without outputs: a port that nothing plays to any more still gets its MPE zone's
+		// setup and the note-offs that had no room before.
 		struct PortControls
 		{
 			int slot = 0;

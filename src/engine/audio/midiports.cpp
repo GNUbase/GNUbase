@@ -371,10 +371,10 @@ namespace gnubase::engine
 	{
 		std::array<audio::MidiMessage, 3> messages;
 		const size_t count = messagesOf(event, messages);
-		bool queued = true;
 		for (size_t i = 0; i < count; ++i)
-			queued = m_outgoing.tryPush(Outgoing{slot, messages.at(i), due});
-		return queued;
+			if (!m_outgoing.tryPush(Outgoing{slot, messages.at(i), due}))
+				return false;
+		return true;
 	}
 
 	class MidiPorts::MpeSink final : public midi::MpeOutput::Sink
@@ -404,11 +404,17 @@ namespace gnubase::engine
 		bool m_queued = false;
 	};
 
+	void MidiPorts::followMpe(int slot, midi::MpeOutput& mpe, HostTime time) noexcept
+	{
+		MpeSink sink(*this, slot, time, 1.0); // everything is at offset 0
+		mpe.follow(sink);
+		sink.wakeSender();
+	}
+
 	void MidiPorts::sendMpe(int slot, midi::MpeOutput& mpe, std::vector<midi::MpeOutput::Source>& sources,
 		HostTime time, double sampleRate) noexcept
 	{
 		MpeSink sink(*this, slot, time, sampleRate);
-		mpe.follow(sink);
 		mpe.process(sources, sink);
 		sink.wakeSender();
 	}
@@ -1414,9 +1420,9 @@ namespace gnubase::engine
 				"default). In a zone each note that plays to the port, whatever its MIDI channel, gets a member "
 				"channel to itself with its tuning, pressure and brightness as pitch bend, channel pressure and CC "
 				"74, notes share channels only once more sound than there are, and all other messages go to the "
-				"manager channel. The port gets the MPE Configuration Message and, for another range than 48, the "
-				"pitch bend range when something plays to it and the zone changed, after a MIDI reset and when it is "
-				"plugged in again. The settings "
+				"manager channel. A port that something plays or played to gets the MPE Configuration Message and the "
+				"pitch bend range when the zone changes, after a MIDI reset and when it is plugged in again. The "
+				"settings "
 				"are kept in the user setting "
 				"midi.portSettings, so they come back with the port, also after a restart. Returns the port. If that "
 				"changes the setting, sends midi.ports as the event midi.changed, as settings.set and settings.reset "

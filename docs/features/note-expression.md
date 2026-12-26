@@ -234,7 +234,8 @@ version 1.1):
   from the channel's last note. Its poly pressure is channel pressure, as the specification allows none on member
   channels. The other expressions have no message.
 - **Which channel** (its appendix A.3): the one with the fewest sounding notes; of the free ones the one that played the
-  key last, so that repeated notes don't stack, else the one whose last note-off is the longest ago.
+  key last, so that repeated notes don't stack, else the one whose last note-off is the longest ago. A note that starts
+  again without a note-off ends first, so it stays on its channel.
 - **More notes than channels.** A new note shares a channel then (2.2.4.1), if possible one that doesn't hold its key,
   else that key's note ends first. What a channel gets moves all its notes, and the specification leaves it to the
   device how. Here the last note that started has the channel's expression, and when it ends, the one before it gets it
@@ -244,25 +245,33 @@ version 1.1):
   sets its own.
 - **Everything else**, pitch bend, controllers, channel pressure and program changes of the tracks, also a note's MIDI
   expression points, goes to the manager channel, whatever channel it was on. So a pedal on one track acts on all that
-  play to the port.
-- **Configuration.** While something is routed to the port, it gets the MPE Configuration Message (RPN 6), which sets the
-  range to 48, and for another range RPN 0 on every member channel, when the setup changes, when the port opens again and
-  after a MIDI reset (`midi.reset`, `midi.resetOnStop`). Before that the notes that sound there end and the channels
-  that had notes go back to no bend, no pressure and CC 74 at 64. Off, or the other zone, turns the old zone off with a
-  configuration message of no channels.
+  play to the port. What a jump or a stop puts back to rest ([playback.md](playback.md)) is found on the manager channel
+  too: a control stays where any track sets it there or holds it live.
+- **Configuration.** A port that something has been routed to gets the MPE Configuration Message (RPN 6) and the pitch
+  range as RPN 0 on every member channel, also for 48, which the message alone sets on devices that follow it fully.
+  They come when the setup changes, when the port opens again and after a MIDI reset (`midi.reset`,
+  `midi.resetOnStop`), also while nothing plays to the port any more. Before that the notes that sound there end and
+  the channels that had notes go back to no bend, no pressure and CC 74 at 64. Off, or the other zone, turns the old
+  zone off with a configuration message of no channels. When a zone starts, ends or becomes the other one, the pedals,
+  modulation and pitch bend that the tracks left on their old channels go back to rest first.
 - **Jumps, cycles and stops** end the notes with playback's own note-offs, a track that leaves the port ends its own, and
   closing the port ends all.
 
 The audio thread allocates the channels after the graph, from all that plays to the port in the order of time, so the
 result doesn't depend on the number of processing threads. It allocates no memory: 256 notes can sound in a zone, and
-one more ends the oldest. A note-off that finds no room in the output queue comes in the next block. A MIDI 2.0 port
-gets the same messages as MIDI 2.0 packets, the RPNs as control changes; off suits it better, as MIDI 2.0 has per-note
-messages. `drumMap.audition` and a MIDI device's panel send straight to the port, past the zone. `midi.capture` shows
+one more ends the oldest. A note-off that finds no room in the output queue comes in the next block, also when its track
+has left the port. A note that doesn't find room for its three values and its note-on doesn't play. Other messages
+without room are lost, as on ports without a zone. A MIDI 2.0 port gets the same messages as MIDI 2.0 packets, the setup
+as Registered Controllers, as its receivers should ignore the control changes of RPNs (M2-104-UM, 7.4.6 and 7.4.7); the
+control changes 101 and 100 before and after them go out too. Off suits such a port better, as MIDI 2.0 has per-note
+messages. With ALSA on Linux, messages that are due at the same time may arrive in another order, as each is scheduled
+by its own distance from now (`src/platform/midi/alsaseq.cpp`): a note's bend after its note-on, or an RPN's parts
+swapped. `drumMap.audition` and a MIDI device's panel send straight to the port, past the zone. `midi.capture` shows
 what instruments play and knows no zones.
 
 `tests/mpeoutput_tests.cpp` covers the messages of a zone, its channels, sharing, configuration and a full queue on their
-own, and through an engine two tracks on one port, jumps, cycles and stops, changes while notes sound, `midi.setPort`
-and the setting.
+own, and through an engine two tracks on one port, also with controls that only one of them holds, jumps, cycles and
+stops, changes while notes sound, a port that its tracks left, a MIDI 2.0 port, `midi.setPort` and the setting.
 
 **Jumping into a note** (#1516). Where playback starts, is located or cycles into a note, the note is chased
 (`midi.chaseNotes`, [playback.md](playback.md)) with its expression: right after its note-on, at the same sample, as

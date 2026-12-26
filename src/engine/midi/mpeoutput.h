@@ -87,11 +87,14 @@ namespace gnubase::engine::midi
 		void set(const MpeOutputSetup& setup) noexcept;
 		void configureAgain() noexcept;
 
-		// Takes the setup that follow brings the port to. True if that starts a zone where there was none: what sounds
-		// on the port must end before follow.
+		// Takes the setup that follow brings the port to. True if what plays to the port then goes to other channels,
+		// as a zone starts, ends or is the other one: what sounds outside the zone must end before follow, and the
+		// controls go back to rest.
 		bool takeSetup() noexcept;
 		// Whether the port has a zone.
 		bool on() const noexcept { return m_setup.mode != MpeOutputSetup::Mode::Off; }
+		// The channel on which a channel's control changes and pitch bend arrive at the port.
+		uint8_t controlChannel(uint8_t channel) const noexcept { return on() ? m_setup.managerChannel() : channel; }
 		// Brings the port to its setup if that changed: ends its notes, takes back their expression, turns off a zone
 		// that is no more and sends the new one's MPE Configuration Message and pitch bend range. What finds no room
 		// comes with the next call, and nothing plays until then.

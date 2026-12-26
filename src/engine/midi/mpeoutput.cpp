@@ -30,15 +30,14 @@ namespace gnubase::engine::midi
 			return event;
 		}
 
-		// A registered parameter: its number's MSB and LSB, and the MSB of its data entry.
+		// A registered parameter, whose value is its data entry's MSB alone: in MIDI 2.0 the top 7 bits (M2-104-UM,
+		// 7.4.7.1).
 		bool registered(uint8_t channel, uint8_t number, int value, MpeOutput::Sink& sink) noexcept
 		{
-			const auto control = [channel, &sink](uint8_t controller, int data)
-			{
-				return sink.play(
-					message(Type::Controller, channel, 0, controller, controllerFromMidi1(static_cast<uint8_t>(data))));
-			};
-			return control(101, 0) && control(100, number) && control(6, value);
+			graph::ProcessEvent event = message(Type::Controller, channel, 0, 0, static_cast<uint32_t>(value) << 25U);
+			event.controllerKind = graph::ProcessEvent::ControllerKind::Registered;
+			event.parameter = number;
+			return sink.play(event);
 		}
 
 		// No registered parameter, so that a track's own data entry changes nothing of the zone.
@@ -117,7 +116,7 @@ namespace gnubase::engine::midi
 	bool MpeOutput::takeSetup() noexcept
 	{
 		m_taken = m_wanted.load(std::memory_order_relaxed);
-		return !on() && static_cast<uint32_t>(m_taken) != 0;
+		return MpeOutputSetup::unpack(static_cast<uint32_t>(m_taken)).mode != m_setup.mode;
 	}
 
 	void MpeOutput::follow(Sink& sink) noexcept
@@ -162,8 +161,8 @@ namespace gnubase::engine::midi
 		const uint8_t manager = to.managerChannel();
 		if (!registered(manager, 6, to.channels, sink) || !noParameter(manager, sink))
 			return false;
-		// The configuration message sets the member channels' range to 48; another goes to each of them.
-		for (int i = 0; to.pitchRange != g_mpePitchRange && i < to.channels; ++i)
+		// The configuration message sets the member channels' range to 48, but not on every device.
+		for (int i = 0; i < to.channels; ++i)
 			if (!registered(to.memberChannel(i), 0, to.pitchRange, sink))
 				return false;
 		return true;
@@ -300,7 +299,10 @@ namespace gnubase::engine::midi
 		const graph::EventBuffer& events = *source.events;
 		graph::ProcessEvent note = events[index];
 		if (Voice* sounding = find(source.id, note))
+		{
 			sounding->ending = true; // its note-off would end both
+			endVoices(note.offset, sink);
+		}
 		const uint8_t member = memberFor(note.key);
 		// One channel can't hold a key twice.
 		for (size_t i = 0; i < m_voiceCount; ++i)
@@ -309,8 +311,9 @@ namespace gnubase::engine::midi
 		if (m_voiceCount == m_voices.size())
 			m_voices.front().ending = true;
 		endVoices(note.offset, sink);
-		if (m_voiceCount == m_voices.size())
-			return; // no room for a note-off, so none for this note either
+		for (size_t i = 0; i < m_voiceCount; ++i)
+			if (m_voices.at(i).ending)
+				return; // no room for a note-off, which could end this note when it comes
 
 		Voice voice;
 		voice.source = source.id;
@@ -331,11 +334,12 @@ namespace gnubase::engine::midi
 			if (take(voice, next) >= 0)
 				voice.initialEnd = i + 1;
 		}
-		for (const int dimension : {Bend, Pressure, Timbre})
-			sendValue(voice, dimension, note.offset, sink);
 		note.channel = member;
-		if (sink.play(note))
-			m_voices.at(m_voiceCount++) = voice;
+		// Without room for all of it the note ends in the next block, which gives the channel's other notes their
+		// expression back.
+		voice.ending = !(sendValue(voice, Bend, note.offset, sink) && sendValue(voice, Pressure, note.offset, sink) &&
+			sendValue(voice, Timbre, note.offset, sink) && sink.play(note));
+		m_voices.at(m_voiceCount++) = voice;
 	}
 
 	uint8_t MpeOutput::memberFor(uint8_t key) const noexcept
@@ -356,7 +360,8 @@ namespace gnubase::engine::midi
 		{
 			const Member& member = m_members.at(channel);
 			const bool repeats = notes.at(channel) == 0 && member.lastKey == key;
-			return std::tuple(holdsKey.at(channel), notes.at(channel), !repeats, member.lastOff);
+			return std::tuple(
+				holdsKey.at(channel), notes.at(channel), !repeats, repeats ? ~member.lastOff : member.lastOff);
 		};
 		uint8_t best = m_setup.memberChannel(0);
 		for (int i = 1; i < m_setup.channels; ++i)

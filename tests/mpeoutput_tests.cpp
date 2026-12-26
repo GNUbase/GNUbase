@@ -62,7 +62,10 @@ namespace
 		bool play(const ProcessEvent& event) noexcept override
 		{
 			if (room == 0)
+			{
+				room = roomLater;
 				return false;
+			}
 			--room;
 			std::array<gnubase::audio::MidiMessage, 3> messages;
 			const size_t count = MidiTap::toMidi1(event, messages);
@@ -79,6 +82,7 @@ namespace
 		}
 
 		size_t room = 100000;
+		size_t roomLater = 0; // once a message had none
 		Lines lines;
 		std::vector<uint32_t> offsets;
 	};
@@ -218,6 +222,11 @@ TEST_CASE("an MPE zone gives a note the channel that was free for longest, or th
 	CHECK(zone.channels({on(72), off(72)}) == std::vector{2, 2});
 	CHECK(zone.channels({on(71), off(71)}) == std::vector{3, 3}); // a repeated note doesn't stack on another channel
 	CHECK(zone.channels({on(70), on(70, 0, 1)}) == std::vector{4, 2}); // but two that sound at once are two notes
+	// One that starts again without a note-off stays on its channel, though another one had its key too.
+	Zone again(3);
+	again.play({{on(60), off(60), on(61), off(61), on(62), off(62)}});
+	CHECK(again.channels({on(70), on(70, 0, 1), off(70, 0, 1)}) == std::vector{2, 3, 3});
+	CHECK(again.channels({on(70)}) == std::vector{2, 2});
 }
 
 TEST_CASE("notes share an MPE zone's channels once more sound than it has", "[unit]")
@@ -320,10 +329,10 @@ TEST_CASE("an MPE zone is configured by its message and a pitch bend range on ev
 		zone.follow();
 		CHECK(zone.port.take() == configured(ended, 2, ranges));
 	}
-	SECTION("MPE's own range")
+	SECTION("MPE's own range, which a device may not take from the message alone")
 	{
-		zone.set(5);
-		CHECK(zone.port.take() == configured(ended, 5));
+		zone.set(1);
+		CHECK(zone.port.take() == configured(ended, 1, {"2 cc101=0", "2 cc100=0", "2 cc6=48"}));
 	}
 	SECTION("off")
 	{
@@ -333,9 +342,11 @@ TEST_CASE("an MPE zone is configured by its message and a pitch bend range on ev
 	}
 	SECTION("the other zone")
 	{
-		zone.set(15, 48, MpeOutputSetup::Mode::Upper);
+		zone.set(1, 48, MpeOutputSetup::Mode::Upper);
 		Lines expected = configured(ended, 0);
-		expected.insert(expected.end(), {"16 cc101=0", "16 cc100=6", "16 cc6=15", "16 cc101=127", "16 cc100=127"});
+		expected.insert(expected.end(),
+			{"16 cc101=0", "16 cc100=6", "16 cc6=1", "16 cc101=127", "16 cc100=127", "15 cc101=0", "15 cc100=0",
+				"15 cc6=48"});
 		CHECK(zone.port.take() == expected);
 	}
 	CHECK(zone.play({{off(60)}}).empty()); // it has ended
@@ -350,11 +361,29 @@ TEST_CASE("an MPE zone's messages without room leave no note hanging", "[unit]")
 	zone.port.room = 100;
 	CHECK(zone.play({{}}) == Lines{"3 off 61"}); // in the next block
 
-	// A note-on that didn't go out has no note.
-	zone.port.room = 3;
-	zone.play({{on(62)}});
-	zone.port.room = 100;
-	CHECK(zone.play({{tuning(1, 62), off(62)}}).empty());
+	// A note doesn't start without its expression, also when there is room again just before its note-on. What had
+	// started ends.
+	const size_t room = GENERATE(0, 1, 2, 3);
+	zone.port.room = room;
+	zone.port.roomLater = 100;
+	const Lines cut = zone.play({{on(62)}});
+	CHECK(std::count(cut.begin(), cut.end(), "4 on 62") == 0);
+	CHECK(zone.play({{tuning(1, 62), off(62)}}) == Lines{"4 off 62"});
+	zone.port.roomLater = 0;
+	// Nor on a channel where the end of the same key found no room, which would end it.
+	Zone one(1);
+	one.play({{on(60)}});
+	one.port.room = 0;
+	one.port.roomLater = 100;
+	CHECK(one.play({{}, {on(60)}}).empty());
+	CHECK(one.play({{}}) == Lines{"2 off 60"});
+	// On a shared channel the other note gets its expression back.
+	one.port.roomLater = 0;
+	one.play({{on(60), tuning(12, 60)}});
+	one.port.room = 1;
+	CHECK(one.play({{on(61)}}) == Lines{"2 bend 8192"});
+	one.port.room = 100;
+	CHECK(one.play({{}}) == Lines{"2 off 61", "2 bend 10240", "2 press 0", "2 cc74=64"});
 
 	// A configuration that is cut short comes again whole, and nothing plays before.
 	zone.play({{on(63)}});
@@ -461,6 +490,7 @@ namespace
 			const auto channel = added.at("channel").at("id").get<ObjectId>();
 			const Json part = run(client, "midiPart.add",
 				{{"track", added.at("track").at("id")}, {"position", 0}, {"length", 4 * g_quarter}});
+			lastPart = part.at("part").at("id").get<ObjectId>();
 			Json all = Json::array();
 			for (const std::vector<int64_t>& each : notes)
 				all.push_back(
@@ -472,6 +502,27 @@ namespace
 		}
 
 		void render(int64_t frames) { run(client, "audio.render", {{"frames", frames}}); }
+
+		// A MIDI track with a part of controllers on a MIDI channel, as controller.add takes them.
+		ObjectId track(uint8_t midiChannel, Json controllers)
+		{
+			const ObjectId channel = track({});
+			for (Json& each : controllers)
+				each["channel"] = midiChannel;
+			run(client, "controller.add", {{"part", lastPart}, {"controllers", std::move(controllers)}});
+			return channel;
+		}
+		void inject(ObjectId channel, const std::vector<std::vector<int>>& messages)
+		{
+			Json all = Json::array();
+			for (const std::vector<int>& bytes : messages)
+				all.push_back({{"position", 0}, {"bytes", bytes}});
+			run(client, "midi.inject", {{"channel", channel}, {"messages", std::move(all)}});
+		}
+		void route(ObjectId channel, const std::string& port)
+		{
+			run(client, "channel.set", {{"channel", channel}, {"midiPort", port}});
+		}
 
 		// What arrived since the last call, up to a controller of the test's own on another track, for which it renders
 		// a block: the port gets everything in order.
@@ -507,6 +558,7 @@ namespace
 		std::mutex mutex;
 		Lines arrived;
 		ObjectId marker = 0;
+		ObjectId lastPart = 0;
 		int marks = 0;
 		std::unique_ptr<gnubase::midi::Input> input; // closes before the engine's backend goes
 	};
@@ -593,6 +645,149 @@ TEST_CASE("jumps, cycles and stops leave no note hanging on an MPE output port",
 	run(song.client, "transport.stop");
 	song.render(4096);
 	CHECK(soundingOf(song.take(), sounding).empty());
+}
+
+TEST_CASE("one track's control reset leaves what another track holds in an MPE zone", "[integration]")
+{
+	Song song(GENERATE(64, 512));
+	const auto controls = [](int64_t position)
+	{
+		Json all = Json::array();
+		for (const int number : {64, 66, 69, 1})
+			all.push_back({{"position", position}, {"number", number}, {"value", 1.0}});
+		all.push_back({{"position", position}, {"type", "pitchBend"}, {"value", 1.0}});
+		return all;
+	};
+	const Lines down = {"1 cc64=127", "1 cc66=127", "1 cc69=127", "1 cc1=127", "1 bend 16383"};
+	const auto count = [](const Lines& lines, const std::string& line)
+	{ return std::count(lines.begin(), lines.end(), line); };
+	SECTION("a jump, after which the other track has them down")
+	{
+		song.zone({{"mode", "lower"}});
+		song.track(0, controls(g_quarter));
+		song.track(1, controls(0));
+		run(song.client, "transport.play");
+		song.render(28672); // past both
+		song.take();
+		run(song.client, "transport.locate", {{"position", 12000}}); // between them
+		song.render(4096);
+		const Lines lines = song.take();
+		for (const std::string& line : down)
+		{
+			INFO(line);
+			CHECK(count(lines, line) >= 1);
+		}
+		CHECK(count(lines, "1 cc64=0") == 0);
+		CHECK(count(lines, "1 bend 8192") == 0);
+	}
+	SECTION("a stop, with the other track's pedal held live")
+	{
+		song.zone({{"mode", "lower"}});
+		song.track(0, controls(0));
+		const ObjectId live = song.track({});
+		run(song.client, "transport.play");
+		song.inject(live, {{0xB1, 64, 127}});
+		song.render(4096);
+		song.take();
+		run(song.client, "transport.stop");
+		song.render(4096);
+		const Lines lines = song.take();
+		CHECK(count(lines, "1 cc64=0") == 0);
+		CHECK(count(lines, "1 cc66=0") == 1); // which nothing holds
+		song.inject(live, {{0xB1, 64, 0}});
+		song.render(512);
+		CHECK(song.take() == Lines{"1 cc64=0"});
+	}
+	SECTION("the zone turned on and off, after which they go to other channels")
+	{
+		song.track(4, controls(0));
+		run(song.client, "transport.play");
+		song.render(4096);
+		song.take();
+		song.zone({{"mode", "lower"}});
+		song.render(512);
+		const Lines on = song.take();
+		REQUIRE(on.size() > 5);
+		CHECK(Lines(on.begin(), on.begin() + 5) == Lines{"5 cc64=0", "5 cc66=0", "5 cc69=0", "5 cc1=0", "5 bend 8192"});
+		run(song.client, "transport.stop");
+		song.render(512);
+		CHECK(song.take().empty()); // they rest already
+		run(song.client, "transport.locate", {{"position", 0}});
+		run(song.client, "transport.play");
+		song.render(4096);
+		CHECK(song.take() == down);
+		song.zone({{"mode", "off"}});
+		song.render(512);
+		const Lines off = song.take();
+		CHECK(count(off, "1 cc64=0") == 1);
+		CHECK(count(off, "5 cc64=0") == 0);
+	}
+}
+
+TEST_CASE(
+	"an MPE output port that no track plays to any more still ends its notes and is set up again", "[integration]")
+{
+	Song song;
+	song.zone({{"mode", "lower"}});
+	const ObjectId channel = song.track({{0, 4 * g_quarter, 60, 12}});
+	song.render(64);
+	run(song.client, "transport.play");
+	song.render(512);
+	CHECK(soundingOf(song.take()).size() == 1);
+	const auto leave = [&song, channel]
+	{
+		song.route(channel, "");
+		song.route(song.marker, "");
+		song.render(512);
+	};
+	SECTION("a note-off without room")
+	{
+		{
+			// The port takes nothing, so the output queue fills up.
+			const std::scoped_lock lock(song.mutex);
+			for (int block = 0; block < 10; ++block)
+			{
+				song.inject(song.marker, std::vector<std::vector<int>>(500, {0xB0, 7, 1}));
+				song.render(512);
+			}
+			leave();
+		}
+		// It comes once the queue has room.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		bool ended = false;
+		while (!ended && std::chrono::steady_clock::now() < deadline)
+		{
+			song.render(64);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			const std::scoped_lock lock(song.mutex);
+			ended = std::count(song.arrived.begin(), song.arrived.end(), "2 off 60") == 1;
+		}
+		CHECK(ended);
+	}
+	SECTION("a MIDI reset")
+	{
+		leave();
+		run(song.client, "midi.reset");
+		song.render(512);
+		song.route(song.marker, "dummy/out/Synth");
+		const Lines lines = song.take();
+		CHECK(std::count(lines.begin(), lines.end(), "1 cc6=15") == 1);
+	}
+}
+
+TEST_CASE("a MIDI 2.0 port gets an MPE zone's setup as registered controllers", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	dummy->addLoopback("Synth", true);
+	Song song(512, std::move(dummy));
+	song.zone({{"mode", "lower"}, {"channels", 1}, {"pitchRange", 96}});
+	song.render(64);
+	const Lines lines = song.take();
+	// The port reads a registered controller as four control changes, the last of which nothing else sends.
+	const auto has = [&lines](const Lines& wanted)
+	{ return std::search(lines.begin(), lines.end(), wanted.begin(), wanted.end()) != lines.end(); };
+	CHECK(has({"1 cc101=0", "1 cc100=6", "1 cc6=1", "1 cc38=0"}));
+	CHECK(has({"2 cc101=0", "2 cc100=0", "2 cc6=96", "2 cc38=0"}));
 }
 
 TEST_CASE("an MPE output port changes its setup while notes sound", "[integration]")

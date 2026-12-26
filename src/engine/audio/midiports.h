@@ -144,13 +144,16 @@ namespace gnubase::engine
 		// offset.
 		void send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept;
 		// Command thread: the MPE zone of an output slot (midi.setPort mpeOutput), which stays the slot's. The audio
-		// thread plays to it with the next two instead of send while it is on.
+		// thread plays to it with the next ones instead of send while it is on.
 		std::shared_ptr<midi::MpeOutput> mpeOutput(int slot) const
 		{
 			return m_mpeOutputs.at(static_cast<size_t>(slot));
 		}
-		// Audio thread: brings the slot's port to its MPE setup, then plays what its channels played in the block in
-		// its zone. time and sampleRate are send's.
+		// Command thread: how many output slots there are.
+		int outputSlots() const { return static_cast<int>(m_mpeOutputs.size()); }
+		// Audio thread: brings the slot's port to its MPE setup (MpeOutput::follow); then plays what its channels
+		// played in the block in its zone. time and sampleRate are send's.
+		void followMpe(int slot, midi::MpeOutput& mpe, HostTime time) noexcept;
 		void sendMpe(int slot, midi::MpeOutput& mpe, std::vector<midi::MpeOutput::Source>& sources, HostTime time,
 			double sampleRate) noexcept;
 		// Audio thread: ends the notes that the source has in the zone.
@@ -301,8 +304,8 @@ namespace gnubase::engine
 			HostTime last = 0;                           // when the last message sent to it is due
 		};
 
-		// Audio thread: queues an event's messages for an output slot, without waking the sender. False if the last
-		// one, or the only one, had no room; an event without messages is queued.
+		// Audio thread: queues an event's messages for an output slot, without waking the sender. False if one had no
+		// room, which leaves out those after it; an event without messages is queued.
 		bool queue(int slot, const graph::ProcessEvent& event, HostTime due) noexcept;
 		// What an output slot's MPE zone plays, into the queue, for one block.
 		class MpeSink;

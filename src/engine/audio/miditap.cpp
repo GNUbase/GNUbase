@@ -49,7 +49,8 @@ namespace gnubase::engine
 		}
 
 		// An event as MIDI 1.0 messages: none for SysEx and parameter changes, three for a program change with a bank
-		// (bank select MSB and LSB, then the program change), one for the others.
+		// (bank select MSB and LSB, then the program change) and for a registered or assignable controller, one for the
+		// others.
 		size_t asMidi1(const graph::ProcessEvent& event, std::array<audio::MidiMessage, 3>& out) noexcept
 		{
 			size_t count = 0;
@@ -69,6 +70,15 @@ namespace gnubase::engine
 				add(0x80U, event.key, 3, midi::velocityToMidi1(event.velocity));
 				break;
 			case Type::Controller:
+				if (graph::isParameterController(event)) // but for the value's low 7 bits
+				{
+					const auto controls =
+						midi::parameterControls(event.controllerKind == graph::ProcessEvent::ControllerKind::Registered,
+							static_cast<uint16_t>(event.parameter), event.value);
+					for (size_t i = 0; i < out.size(); ++i)
+						add(0xB0U, controls.at(i).first, 3, controls.at(i).second);
+					break;
+				}
 				add(0xB0U, event.key, 3, midi::controllerToMidi1(event.value));
 				break;
 			case Type::PitchBend:
@@ -211,6 +221,9 @@ namespace gnubase::engine
 		case Type::NoteOff:
 			return packet(0x80U, key, uint32_t{event.velocity} << 16U);
 		case Type::Controller:
+			if (graph::isParameterController(event))
+				return packet(event.controllerKind == graph::ProcessEvent::ControllerKind::Registered ? 0x20U : 0x30U,
+					((event.parameter & 0x3F80U) << 1U) | (event.parameter & 0x7FU), event.value);
 			return packet(0xB0U, key, event.value);
 		case Type::PolyPressure:
 			return packet(0xA0U, key, event.value);
