@@ -225,7 +225,7 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	REQUIRE(!controls.empty());
 	for (const Rml::Element* control : controls)
 	{
-		const std::string name = control->GetAttribute<Rml::String>("control", "");
+		const auto name = control->GetAttribute<Rml::String>("control", "");
 		INFO(name);
 		CHECK(ui::helpFor(*control, app.keys()).description == app.appUi().strings().text("help.trackControl." + name));
 	}
@@ -264,7 +264,7 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	REQUIRE(!sections.empty());
 	for (const Rml::Element* section : sections)
 	{
-		const std::string name = section->GetAttribute<Rml::String>("section", "");
+		const auto name = section->GetAttribute<Rml::String>("section", "");
 		INFO(name);
 		CHECK(ui::helpFor(*section, app.keys()).description == app.appUi().strings().text("help.mixer." + name));
 	}
@@ -294,7 +294,7 @@ TEST_CASE("the editors' C++-built toolbars and menus have help texts", "[ui]")
 	REQUIRE(!sections.empty());
 	for (const Rml::Element* section : sections)
 	{
-		const std::string name = section->GetAttribute<Rml::String>("section", "");
+		const auto name = section->GetAttribute<Rml::String>("section", "");
 		INFO(name);
 		CHECK(ui::helpFor(*section, app.keys()).description == app.appUi().strings().text("help.keyEditor." + name));
 	}
