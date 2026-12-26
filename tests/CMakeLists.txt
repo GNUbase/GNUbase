@@ -57,6 +57,7 @@ add_executable(gnubase-tests
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
+	automationclipboard_tests.cpp
 	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp

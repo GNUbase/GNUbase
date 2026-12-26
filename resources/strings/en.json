@@ -3491,6 +3491,7 @@
 	"menu.trackList.pasteAutomationSelected": "Paste Automation of Selected Tracks (Locator Range)",
 	"menu.trackList.pasteAutomationSelectedParameters": "Paste Automation of Selected Parameters (Locator Range)",
 	"menu.trackList.saveTrackPreset": "Save Track Preset...",
+	"menu.trackList.selectAllAutomationEvents": "Select All Automation Events",
 	"menu.trackList.selectAllEvents": "Select All Events",
 	"menu.trackList.showUsedAutomation": "Show All Used Automation",
 	"menu.trackList.toggleAutomation": "Show/Hide Automation",
