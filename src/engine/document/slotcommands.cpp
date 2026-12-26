@@ -2064,8 +2064,10 @@ namespace gnubase::engine
 								return each.name == name || each.key == name;
 							return each.location == location && each.key == key;
 						});
-					require(found != listed.presets.end(),
-						"the plugin does not list preset " + (name.empty() ? (key.empty() ? location : key) : name));
+					std::string label = name;
+					if (label.empty())
+						label = key.empty() ? location : key;
+					require(found != listed.presets.end(), "the plugin does not list preset " + label);
 					ref = PresetRef{"plugin", found->name, found->location, found->key};
 				}
 				const bool favorite = parameters.at("favorite").get<bool>();
