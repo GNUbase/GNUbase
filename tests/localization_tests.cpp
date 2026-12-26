@@ -88,13 +88,16 @@ TEST_CASE("localizedRml encodes the message and puts each argument, as literal t
 {
 	const test::TempDir folder;
 	const auto file = folder.path() / "en.json";
-	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain"})";
+	std::ofstream(file) << R"({"twice":"{name} & {name}? <{other}>","none":"Plain",
+		"counted":{"one":"{name}: {count} thing","other":"{name}: {count} things"}})";
 	ui::StringTable strings(file);
 	const std::string user = R"(<span data-i18n-user="">)";
 	const std::string markup = user + "a&lt;b&gt; &amp; &quot;c&quot;</span>";
 	CHECK(ui::localizedRml(strings, "twice", {{"name", R"(a<b> & "c")"}, {"other", "x"}}) ==
 		markup + " &amp; " + markup + "? &lt;" + user + "x</span>&gt;");
 	CHECK(ui::localizedRml(strings, "none", {}) == "Plain");
+	CHECK(ui::localizedRml(strings, "counted", 1, {{"name", "Song"}}) == user + "Song</span>: 1 thing");
+	CHECK(ui::localizedRml(strings, "counted", 2, {{"name", "Song"}}) == user + "Song</span>: 2 things");
 
 	// Pseudo mode transforms the message, never the arguments.
 	strings.setPseudoLocalized(true);

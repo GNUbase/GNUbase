@@ -1354,7 +1354,7 @@ namespace gnubase::app
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::ChordPadsPanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](float x, float y)
 					{
 						return m_eventDisplay ? m_eventDisplay->trackAt(x, y)
@@ -1383,7 +1383,7 @@ namespace gnubase::app
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
 		m_docking.add({"sampler", "Sampler", "project", "lower", [this](Rml::Element& element)
 			{
-				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, element,
+				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, m_strings, element,
 					[this](uint64_t track, bool keepSettings)
 					{
 						const ui::Window* window = m_docking.windowOf("sampler");
@@ -1414,7 +1414,7 @@ namespace gnubase::app
 		m_docking.add({"drumMachine", "Drum Machine", "project", "lower", [this](Rml::Element& element)
 			{
 				auto drums = std::make_shared<ui::DrumMachinePanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](uint64_t track, int pad)
 					{
 						const ui::Window* window = m_docking.windowOf("drumMachine");
