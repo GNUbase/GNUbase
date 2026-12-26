@@ -256,6 +256,25 @@ if(NOT GNUBASE_ATOMIC_WITHOUT_LIBATOMIC)
 	target_link_libraries(gnubase-rubberband PUBLIC atomic)
 endif()
 
+# Audio files, apart from the rest of the engine for the plugin host, whose random-access plugins read them too
+# (docs/features/extensions.md).
+add_library(gnubase-audiofile STATIC
+	audiofile/aacreader.cpp
+	audiofile/audiofile.h
+	audiofile/diskstream.cpp audiofile/diskstream.h
+	audiofile/file.cpp audiofile/file.h
+	audiofile/moviereader.cpp
+	audiofile/moviereader.h
+	audiofile/reader.cpp
+	audiofile/resampler.cpp audiofile/resampler.h
+	audiofile/rexfile.cpp
+	audiofile/rexfile.h
+	audiofile/writer.cpp)
+target_include_directories(gnubase-audiofile PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(gnubase-audiofile PUBLIC gnubase-platform PRIVATE gnubase-decoders gnubase-faad2 gnubase-lame
+	gnubase-r8brain gnubase-velociloops gnubase-vorbis FLAC::FLAC)
+gnubase_target_defaults(gnubase-audiofile)
+
 add_library(gnubase-engine STATIC
 	analysis/analysis.cpp analysis/analysis.h
 	analysis/fft.h
@@ -302,15 +321,6 @@ add_library(gnubase-engine STATIC
 	audio/transporthistory.h
 	audio/transportjumps.h
 	audio/warploader.cpp audio/warploader.h
-	audiofile/aacreader.cpp
-	audiofile/audiofile.h
-	audiofile/diskstream.cpp audiofile/diskstream.h
-	audiofile/file.cpp audiofile/file.h
-	audiofile/moviereader.cpp audiofile/moviereader.h
-	audiofile/reader.cpp
-	audiofile/resampler.cpp audiofile/resampler.h
-	audiofile/rexfile.cpp audiofile/rexfile.h
-	audiofile/writer.cpp
 	automationstamp.h
 	clock.cpp clock.h
 	controllerautomation.h
@@ -334,6 +344,7 @@ add_library(gnubase-engine STATIC
 	document/eventedits.cpp
 	document/exportqueue.cpp
 	document/exportqueue.h
+	document/extensions.cpp document/extensions.h
 	document/fadeedits.cpp
 	document/folderparts.cpp document/folderparts.h
 	document/harmonyvoices.cpp document/harmonyvoices.h
@@ -471,5 +482,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-velociloops gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-audiofile gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-rubberband pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)

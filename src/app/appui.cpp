@@ -2249,6 +2249,7 @@ namespace gnubase::app
 				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
+		addExtensions();
 		addHarmonyVoices();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
@@ -3102,7 +3103,14 @@ namespace gnubase::app
 			instances.push_back(entry.instance);
 		}
 		for (const uint64_t instance : instances)
-			m_binding.send("pluginhost.reload", {{"instance", instance}});
+			m_binding.send("pluginhost.reload", {{"instance", instance}},
+				[this, instance](const engine::Result& result)
+				{
+					// An instance that is gone, such as that of an extension's editor, has nothing left to reload.
+					if (!result.ok())
+						pluginReloaded({{"instance", instance}, {"error", result.error}},
+							result.error == "no plugin instance " + std::to_string(instance));
+				});
 	}
 
 	void AppUi::pluginReloaded(const engine::Json& recovery, bool recovered)
@@ -3438,6 +3446,7 @@ namespace gnubase::app
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
 		m_recentProjectsMenu.reset();
+		m_extensionsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -3571,6 +3580,10 @@ namespace gnubase::app
 		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
 			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
 				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
+		if (Rml::Element* extensions = document.GetElementById("extensions-menu"))
+			m_extensionsMenu = std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
+				[this](const std::string& plugin)
+				{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);

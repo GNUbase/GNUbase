@@ -5,17 +5,17 @@
 # linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
-set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument)
+set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument ara)
 set(GNUBASE_FST_TEST_PLUGINS gain synth paramstress stateblob)
 set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOPE)
 
 # The format-independent part and each format's wrapper, compiled once and linked into every plugin. Object libraries,
 # because nothing in a plugin's own code refers to the wrapper's entry points, so a static library would drop them.
 add_library(gnubase-testplugin-clap OBJECT common/testplugin.cpp common/testplugin.h clap/wrapper.cpp)
-target_link_libraries(gnubase-testplugin-clap PUBLIC clap-sdk)
+target_link_libraries(gnubase-testplugin-clap PUBLIC clap-sdk PRIVATE ara-sdk)
 target_include_directories(gnubase-testplugin-clap PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_library(gnubase-testplugin-vst3 OBJECT common/testplugin.cpp common/testplugin.h vst3/wrapper.cpp)
-target_link_libraries(gnubase-testplugin-vst3 PUBLIC vst3-sdk)
+target_link_libraries(gnubase-testplugin-vst3 PUBLIC vst3-sdk PRIVATE ara-sdk)
 target_include_directories(gnubase-testplugin-vst3 PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_library(gnubase-testplugin-fst OBJECT common/testplugin.cpp common/testplugin.h fst/wrapper.cpp)
 target_link_libraries(gnubase-testplugin-fst PUBLIC fst-sdk)
@@ -134,6 +134,10 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 		set_target_properties(${vst3Target} PROPERTIES LIBRARY_OUTPUT_DIRECTORY
 			"${CMAKE_BINARY_DIR}/plugins/$<CONFIG>/vst3/gnubase-test-${name}.vst3/Contents/${vst3Architecture}")
 	endif()
+	if(name STREQUAL "ara")
+		target_link_libraries(${clapTarget} PRIVATE ara-plugin)
+		target_link_libraries(${vst3Target} PRIVATE ara-plugin)
+	endif()
 	list(APPEND pluginTargets ${targets})
 
 	foreach(format IN LISTS formats)
@@ -192,8 +196,11 @@ add_custom_target(gnubase-test-plugins DEPENDS ${pluginTargets})
 
 # The static library: each plugin's pluginDescriptor() and createPlugin() get the plugin's name as a prefix, e.g.
 # gainPluginDescriptor(), so they don't collide in one program.
+# The ARA plugin is left out: only the formats' adapters use ARA.
 set(staticObjects "")
-foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
+set(staticPlugins ${GNUBASE_TEST_PLUGINS})
+list(REMOVE_ITEM staticPlugins ara)
+foreach(name IN LISTS staticPlugins)
 	set(target gnubase-test-${name}-static)
 	add_library(${target} OBJECT common/${name}.cpp)
 	target_compile_definitions(${target} PRIVATE pluginDescriptor=${name}PluginDescriptor

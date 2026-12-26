@@ -11,7 +11,8 @@ namespace gnubase::engine::plugins
 {
 	namespace remote = plugin::remote;
 
-	PluginScanner::PluginScanner(std::filesystem::path executable) : m_executable(std::move(executable))
+	PluginScanner::PluginScanner(std::filesystem::path executable, std::chrono::milliseconds launchTimeout)
+		: m_executable(std::move(executable)), m_launchTimeout(launchTimeout)
 	{
 	}
 
@@ -23,6 +24,7 @@ namespace gnubase::engine::plugins
 		remote::LaunchOptions options;
 		options.logFile = "gnubase-plugin-scan.log";
 		options.scanPath = path;
+		options.timeout = m_launchTimeout;
 
 		const std::string bridge = bridgeFor(std::filesystem::u8path(path));
 		std::shared_ptr<remote::HostConnection> host;

@@ -706,6 +706,18 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
+		case Message::OpenAudioSource:
+		{
+			auto* access = gnubase::plugin::extension<RandomAccess>(plugin);
+			AudioSource source;
+			if (access == nullptr || m_active || !gnubase::plugin::remote::read(request, source))
+			{
+				error = access == nullptr ? "the plugin has no random access to audio" : "invalid request";
+				return false;
+			}
+			reply.u8(access->openAudioSource(source) ? 1 : 0);
+			return true;
+		}
 		case Message::NoteNames:
 		{
 			auto* noteNames = gnubase::plugin::extension<NoteNames>(plugin);

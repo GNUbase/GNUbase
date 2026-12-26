@@ -16,6 +16,7 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/extensions.h"
 #include "engine/document/folderparts.h"
 #include "engine/document/harmonyvoices.h"
 #include "engine/document/hitpoints.h"
@@ -7763,6 +7764,8 @@ namespace gnubase::engine
 		m_playsAutomation = !snapshot.faders.empty() ||
 			std::any_of(snapshot.channels.begin(), snapshot.channels.end(), plays) ||
 			std::any_of(snapshot.busses.begin(), snapshot.busses.end(), plays);
+		if (m_extensionEditors)
+			m_extensionEditors->sync(m_project, m_openedRevision);
 	}
 
 	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, Only only)
@@ -9680,6 +9683,8 @@ namespace gnubase::engine
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
+		registerExtensionCommands(*this, engine);
+		m_extensionEditors = std::make_unique<ExtensionEditors>(*this, engine);
 		registerBounceCommands(*this, engine);
 		registerHarmonyVoiceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);

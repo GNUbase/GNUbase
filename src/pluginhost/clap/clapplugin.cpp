@@ -686,6 +686,9 @@ namespace gnubase::pluginhost::clap
 			stopProcessing();
 		deactivate();
 		guiDestroy();
+#ifdef GNUBASE_PLUGINHOST_ARA
+		m_araDocument = nullptr;
+#endif
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -752,6 +755,11 @@ namespace gnubase::pluginhost::clap
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
 			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
+#ifdef GNUBASE_PLUGINHOST_ARA
+		m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION));
+		if (m_ara == nullptr)
+			m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT));
+#endif
 		m_lowLatency = static_cast<const clap_plugin_gnubase_low_latency_t*>(find(CLAP_EXT_GNUBASE_LOW_LATENCY));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
@@ -839,6 +847,12 @@ namespace gnubase::pluginhost::clap
 
 	void* ClapPlugin::extension(std::string_view id)
 	{
+		bool hasState = m_state != nullptr || m_stateContext != nullptr;
+#ifdef GNUBASE_PLUGINHOST_ARA
+		hasState = hasState || m_ara != nullptr;
+		if (id == plugin::RandomAccess::extensionId())
+			return m_ara != nullptr ? static_cast<plugin::RandomAccess*>(this) : nullptr;
+#endif
 		const bool missing = (id == plugin::AudioPorts::extensionId() && m_audioPorts == nullptr) ||
 			(id == plugin::ConfigurableAudioPorts::extensionId() &&
 				(m_configurablePorts == nullptr || m_configurablePorts->apply_configuration == nullptr)) ||
@@ -846,7 +860,7 @@ namespace gnubase::pluginhost::clap
 				(m_portActivation == nullptr || m_portActivation->set_active == nullptr)) ||
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
-			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
+			(id == plugin::State::extensionId() && !hasState) ||
 			(id == plugin::Presets::extensionId() && m_module->presetDiscoveryFactory() == nullptr &&
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
@@ -907,6 +921,13 @@ namespace gnubase::pluginhost::clap
 			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+		{
+			m_araDocument->update();
+			m_host.requestCallback(); // again with the next pass of the host's main loop
+		}
+#endif
 	}
 
 	// ---- Processing ----
@@ -1547,8 +1568,31 @@ namespace gnubase::pluginhost::clap
 
 	// ---- State, latency, tail, rendering ----
 
+#ifdef GNUBASE_PLUGINHOST_ARA
+	bool ClapPlugin::openAudioSource(const plugin::AudioSource& source)
+	{
+		if (!m_initialized || m_active || m_ara == nullptr || m_araDocument)
+			return false;
+		const ARA::ARAFactory* factory = m_ara->get_factory(m_plugin);
+		if (factory == nullptr)
+			return false;
+		m_araDocument = ara::Document::open(
+			*factory, source, [this](auto controller, auto known, auto assigned)
+			{ return m_ara->bind_to_document_controller(m_plugin, controller, known, assigned); },
+			[this] { markStateDirty(); });
+		m_host.requestCallback();
+		return m_araDocument != nullptr;
+	}
+#endif
+
+	// With an audio source, the state is the plugin's edits of it: what else the plugin saves is for its use as an
+	// insert effect.
 	bool ClapPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+			return m_araDocument->save(data);
+#endif
 		data.clear();
 		const clap_ostream_t stream{&data, writeState};
 		if (m_stateContext != nullptr)
@@ -1558,6 +1602,10 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
 	{
+#ifdef GNUBASE_PLUGINHOST_ARA
+		if (m_araDocument)
+			return m_araDocument->load(data, size);
+#endif
 		StateReader reader{data, size, 0};
 		const clap_istream_t stream{&reader, readState};
 		if (m_stateContext != nullptr)

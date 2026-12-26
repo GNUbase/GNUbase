@@ -10,6 +10,7 @@
 #include "engine/audiofile/resampler.h"
 #include "engine/document/clipframes.h"
 #include "engine/document/document.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -392,6 +393,14 @@ namespace gnubase::engine
 				}
 			}
 
+			// Frames that something else made of the input.
+			void append(const float* frames, size_t count)
+			{
+				m_job.checkCancelled();
+				m_writer->write(frames, count);
+				advance(count);
+			}
+
 			void close() { m_writer->close(); }
 
 		private:
@@ -432,8 +441,18 @@ namespace gnubase::engine
 
 		// Runs one process over its section of the input. Frames before and after it pass unchanged.
 		void renderStage(
-			Stage& stage, const OfflineProcess& process, const MediaFile& input, const OfflineFrames& before)
+			Engine& engine, Stage& stage, OfflineProcess& process, const MediaFile& input, const OfflineFrames& before)
 		{
+			if (process.type == g_extensionProcess) // always the whole clip
+			{
+				Json settings = Json::parse(process.settings);
+				const std::vector<uint8_t> edits = playExtension(engine, settings, input,
+					[&stage](const float* frames, size_t count) { stage.append(frames, count); });
+				settings["state"] = toBase64(edits);
+				process.settings = settings.dump();
+				stage.close();
+				return;
+			}
 			const Json settings = Json::parse(process.settings);
 			const std::string& type = process.type;
 			const OfflineFrames::Change section = before.section(process);
@@ -592,90 +611,7 @@ namespace gnubase::engine
 			stage.close();
 		}
 
-		// The stack's active processes, in order, from the source file into one new file each; the last one is the
-		// result, the others are deleted as the next is made. Then clip.applyProcessing makes it the clip's file.
-		Json renderStack(JobContext& job, const MediaFile& source, const std::vector<OfflineProcess>& stack,
-			const std::filesystem::path& folder, Json parameters)
-		{
-			std::vector<std::string> written;
-			try
-			{
-				std::vector<OfflineProcess> active;
-				Progress progress{0, 0};
-				for (const OfflineProcess& process : stack)
-				{
-					if (process.bypass)
-						continue;
-					active.push_back(process);
-					progress.total += OfflineFrames(active, source.length).length;
-				}
-				progress.total = std::max<time::Samples>(progress.total, 1);
-				job.progress(0.0, source.path);
-				MediaFile current = source;
-				OfflineFrames before({}, source.length);
-				for (const OfflineProcess& process : active)
-				{
-					job.checkCancelled();
-					std::filesystem::create_directories(folder);
-					MediaFile next = source;
-					next.path = createFreeFile(folder, "Processed.wav").u8string();
-					written.push_back(next.path);
-					OfflineFrames after = before;
-					after.add(process);
-					next.length = after.length;
-					{
-						Stage stage(current, next.path, job, progress);
-						renderStage(stage, process, current, before);
-					}
-					before = std::move(after);
-					if (written.size() > 1)
-					{
-						removeFiles({written.front()});
-						written.erase(written.begin());
-					}
-					current = next;
-				}
-				job.checkCancelled();
-				if (!written.empty())
-					parameters["rendered"] = {{"path", current.path}, {"sampleRate", current.sampleRate},
-						{"channels", current.channels}, {"length", current.length}};
-				return job.command("clip.applyProcessing", parameters);
-			}
-			catch (const AudioFileError& error)
-			{
-				removeFiles(written);
-				throw CommandError(error.what());
-			}
-			catch (const std::invalid_argument& error)
-			{
-				removeFiles(written);
-				throw CommandError(error.what());
-			}
-			catch (...)
-			{
-				removeFiles(written);
-				throw;
-			}
-		}
-
 		// Commands
-
-		// The clip a command names, itself or by an audio event that plays it.
-		const Clip& clipOf(const Project& project, const Json& parameters)
-		{
-			require(parameters.contains("clip") != parameters.contains("event"),
-				"give a clip, or an audio event that plays it");
-			if (parameters.contains("event"))
-			{
-				const auto event = project.audioEvents.find(parameters.at("event").get<ObjectId>());
-				require(event != project.audioEvents.end(), "no audio event " + parameters.at("event").dump());
-				return project.clips.at(event->second.clip);
-			}
-			const auto id = parameters.at("clip").get<ObjectId>();
-			const auto found = project.clips.find(id);
-			require(found != project.clips.end(), "no clip " + std::to_string(id));
-			return found->second;
-		}
 
 		// Processing changes what every event of the clip plays, or with a new version only that event: none of them
 		// may be locked, nor on a frozen track or in a locked part.
@@ -716,52 +652,22 @@ namespace gnubase::engine
 			return found;
 		}
 
-		// Starts the job that renders stack as clip's processes. The stack is checked; the source file is the clip's
-		// own while it has no processes, else its sourceMedia. The command's sharedCopies says whether they become
-		// those of a new version of the clip for its event only (reference manual pp. 387-388, 575).
-		Json startRender(ProjectModel& model, Engine& engine, CommandContext& context, const Clip& clip,
-			std::vector<OfflineProcess> stack)
-		{
-			const Project& project = model.project();
-			const Json& given = context.parameters();
-			const std::string sharedCopies = given.value("sharedCopies", std::string());
-			require(sharedCopies != "newVersion" || given.contains("event"),
-				"a new version is for one audio event: give the event");
-			require(!given.contains("event") || !sharedCopies.empty() || clipUsers(project, clip.id) <= 1,
-				"choose sharedCopies: newVersion or all");
-			const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
-			requireEditable(project, clip, newVersion);
-			const MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
-			require(OfflineFrames(stack, source.length).length <= time::g_maxPosition,
-				"the processed clip exceeds the maximum length");
-			const bool render =
-				std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
-			std::filesystem::path folder;
-			if (render)
-			{
-				folder = model.writeFolder();
-				require(!folder.empty(), "there is no folder for the processed audio: save the project first");
-			}
-			Json processes = Json::array();
-			for (const OfflineProcess& process : stack)
-				processes.push_back(toJson(process));
-			Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")},
-				{"processes", std::move(processes)}};
-			if (newVersion != 0)
-				parameters["event"] = newVersion;
-			return engine.startJob("clip.process",
-				[source, stack = std::move(stack), folder = std::move(folder), parameters = std::move(parameters)](
-					JobContext& job) { return renderStack(job, source, stack, folder, parameters); });
-		}
-
 		Json applyProcessing(Project& project, ProjectModel& model, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			require(context.internal(), "only a processing job can apply its result");
-			require(context.call("project.revision").at("revision") == parameters.at("revision"),
+			require(!parameters.contains("revision") ||
+					context.call("project.revision").at("revision") == parameters.at("revision"),
 				"project changed meanwhile; process again");
 			const auto found = project.clips.find(parameters.at("clip").get<ObjectId>());
 			require(found != project.clips.end(), "no clip");
+			if (parameters.contains("expectedMedia"))
+			{
+				require(found->second.media == parameters.at("expectedMedia").get<ObjectId>() &&
+						extensionOf(found->second) != nullptr, // not made permanent
+					"the clip changed meanwhile; edit again");
+				requireEditable(project, found->second, 0);
+			}
 			const bool newVersion = parameters.contains("event");
 			const Clip old = found->second;
 			std::vector<OfflineProcess> stack;
@@ -844,6 +750,131 @@ namespace gnubase::engine
 		}
 	}
 
+	const Clip& clipOf(const Project& project, const Json& parameters)
+	{
+		require(parameters.contains("clip") != parameters.contains("event"),
+			"give a clip, or an audio event that plays it");
+		if (parameters.contains("event"))
+		{
+			const auto event = project.audioEvents.find(parameters.at("event").get<ObjectId>());
+			require(event != project.audioEvents.end(), "no audio event " + parameters.at("event").dump());
+			return project.clips.at(event->second.clip);
+		}
+		const auto id = parameters.at("clip").get<ObjectId>();
+		const auto found = project.clips.find(id);
+		require(found != project.clips.end(), "no clip " + std::to_string(id));
+		return found->second;
+	}
+
+	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
+		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written)
+	{
+		OfflineFrames lengths({}, source.length);
+		Progress progress{0, 0};
+		for (const OfflineProcess& process : stack)
+		{
+			if (process.bypass)
+				continue;
+			lengths.add(process);
+			progress.total += lengths.length;
+		}
+		progress.total = std::max<time::Samples>(progress.total, 1);
+		job.progress(0.0, source.path);
+		MediaFile current = source;
+		OfflineFrames before({}, source.length);
+		for (OfflineProcess& process : stack)
+		{
+			if (process.bypass)
+				continue;
+			job.checkCancelled();
+			std::filesystem::create_directories(folder);
+			MediaFile next = source;
+			next.path = createFreeFile(folder, "Processed.wav").u8string();
+			written.push_back(next.path);
+			{
+				Stage stage(current, next.path, job, progress);
+				renderStage(engine, stage, process, current, before);
+			}
+			before.add(process);
+			next.length = before.length;
+			if (written.size() > 1)
+			{
+				removeFiles({written.front()});
+				written.erase(written.begin());
+			}
+			current = next;
+		}
+		job.checkCancelled();
+		return current;
+	}
+
+	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
+		const std::filesystem::path& folder, Json parameters)
+	{
+		std::vector<std::string> written;
+		try
+		{
+			const MediaFile rendered = renderProcesses(engine, job, source, stack, folder, written);
+			Json processes = Json::array();
+			for (const OfflineProcess& process : stack)
+				processes.push_back(toJson(process));
+			parameters["processes"] = std::move(processes);
+			if (!written.empty())
+				parameters["rendered"] = {{"path", rendered.path}, {"sampleRate", rendered.sampleRate},
+					{"channels", rendered.channels}, {"length", rendered.length}};
+			return job.command("clip.applyProcessing", parameters);
+		}
+		catch (const AudioFileError& error)
+		{
+			removeFiles(written);
+			throw CommandError(error.what());
+		}
+		catch (const std::invalid_argument& error)
+		{
+			removeFiles(written);
+			throw CommandError(error.what());
+		}
+		catch (...)
+		{
+			removeFiles(written);
+			throw;
+		}
+	}
+
+	Json startProcessing(ProjectModel& model, Engine& engine, CommandContext& context, const Clip& clip,
+		std::vector<OfflineProcess> stack, bool extension)
+	{
+		const Project& project = model.project();
+		require(extension || extensionOf(project.clips.at(clip.id)) == nullptr,
+			"the clip has an extension: remove it first (extension.remove) or make it permanent");
+		const Json& given = context.parameters();
+		const std::string sharedCopies = given.value("sharedCopies", std::string());
+		require(sharedCopies != "newVersion" || given.contains("event"),
+			"a new version is for one audio event: give the event");
+		require(!given.contains("event") || !sharedCopies.empty() || clipUsers(project, clip.id) <= 1,
+			"choose sharedCopies: newVersion or all");
+		const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
+		requireEditable(project, clip, newVersion);
+		MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
+		require(OfflineFrames(stack, source.length).length <= time::g_maxPosition,
+			"the processed clip exceeds the maximum length");
+		const bool render =
+			std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
+		std::filesystem::path folder;
+		if (render)
+		{
+			folder = model.writeFolder();
+			require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+		}
+		Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")}};
+		if (newVersion != 0)
+			parameters["event"] = newVersion;
+		return engine.startJob("clip.process",
+			[&engine, source = std::move(source), stack = std::move(stack), folder = std::move(folder),
+				parameters = std::move(parameters)](JobContext& job)
+			{ return renderClip(engine, job, source, stack, folder, parameters); });
+	}
+
 	OfflineFrames::OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength)
 		: length(sourceLength)
 	{
@@ -854,6 +885,8 @@ namespace gnubase::engine
 
 	void OfflineFrames::add(const OfflineProcess& process)
 	{
+		if (process.type == g_extensionProcess)
+			return; // an extension renders the whole input at its existing length
 		const Change change = section(process);
 		if (change.length == change.end - change.start)
 			return;
@@ -931,12 +964,14 @@ namespace gnubase::engine
 	bool isOfflineProcessType(const std::string& type)
 	{
 		const std::vector<std::string> types = processTypes();
-		return std::find(types.begin(), types.end(), type) != types.end();
+		return type == g_extensionProcess || std::find(types.begin(), types.end(), type) != types.end();
 	}
 
 	std::string normalizedOfflineSettings(
 		const std::string& type, const std::string& settings, int channels, time::Samples length)
 	{
+		if (type == g_extensionProcess)
+			return normalizedExtensionSettings(Json::parse(settings)).dump();
 		return normalizedSettings(type, Json::parse(settings), channels, length).dump();
 	}
 
@@ -987,11 +1022,12 @@ namespace gnubase::engine
 			{"clip.applyProcessing", 1,
 				"Internal offline processing job edit: makes processes the clip's stack and the rendered file the "
 				"clip's "
-				"media at revision, or with event those of a new version of the clip for that event. Engine-posted "
-				"work only; clients use clip.addProcess and its siblings.",
-				objectSchema({{"clip", integer}, {"event", integer}, {"revision", integer},
+				"media at revision, or while the clip still plays expectedMedia, or with event those of a new version "
+				"of "
+				"the clip for that event. Engine-posted work only; clients use clip.addProcess and its siblings.",
+				objectSchema({{"clip", integer}, {"event", integer}, {"revision", integer}, {"expectedMedia", integer},
 								 {"processes", {{"type", "array"}}}, {"rendered", {{"type", "object"}}}},
-					{"clip", "revision", "processes"}),
+					{"clip", "processes"}),
 				objectSchema({{"clip", integer}, {"media", integer}, {"processes", {{"type", "array"}}}},
 					{"clip", "media", "processes"}),
 				false},
@@ -1046,7 +1082,7 @@ namespace gnubase::engine
 				require(index >= 0 && index <= static_cast<int64_t>(stack.size()),
 					"index must be from 0 to " + std::to_string(stack.size()));
 				stack.insert(stack.begin() + index, std::move(process));
-				return startRender(model, engine, context, clip, std::move(stack));
+				return startProcessing(model, engine, context, clip, std::move(stack));
 			});
 
 		engine.registerCommand(
@@ -1079,7 +1115,7 @@ namespace gnubase::engine
 					parameters.contains("settings") ? parameters.at("settings") : Json::parse(process.settings),
 					media.channels, media.length)
 									   .dump();
-				return startRender(model, engine, context, clip, clip.processes);
+				return startProcessing(model, engine, context, clip, clip.processes);
 			});
 
 		engine.registerCommand(
@@ -1106,7 +1142,7 @@ namespace gnubase::engine
 					require(!clip.processes.empty(), "the clip has no offline processing");
 					clip.processes.clear();
 				}
-				return startRender(model, engine, context, clip, clip.processes);
+				return startProcessing(model, engine, context, clip, clip.processes);
 			});
 
 		engine.registerCommand(
@@ -1128,7 +1164,7 @@ namespace gnubase::engine
 					"index must be from 0 to " + std::to_string(clip.processes.size() - 1));
 				clip.processes.erase(processOf(clip, parameters));
 				clip.processes.insert(clip.processes.begin() + index, moved);
-				return startRender(model, engine, context, clip, clip.processes);
+				return startProcessing(model, engine, context, clip, clip.processes);
 			});
 
 		model.addEdit(engine,

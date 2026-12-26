@@ -1,4 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+if(NOT GNUBASE_BRIDGE_HOST)
+	# The host's side of ARA 2 (ara/aradocument.h), for the adapters of the formats that ARA extends.
+	add_library(gnubase-pluginhost-ara STATIC ara/aradocument.cpp ara/aradocument.h)
+	target_include_directories(gnubase-pluginhost-ara PUBLIC ${PROJECT_SOURCE_DIR}/src)
+	target_link_libraries(gnubase-pluginhost-ara PUBLIC gnubase-plugin ara-host PRIVATE gnubase-audiofile)
+	target_compile_definitions(gnubase-pluginhost-ara PUBLIC GNUBASE_PLUGINHOST_ARA)
+	gnubase_target_defaults(gnubase-pluginhost-ara)
+endif()
+
 # The VST3 adapter (vst3/vst3format.h): the only code that talks to VST3 plugins, with the VST3 SDK's interfaces and
 # module loader.
 add_library(gnubase-pluginhost-vst3 STATIC
@@ -11,7 +20,8 @@ add_library(gnubase-pluginhost-vst3 STATIC
 	vst3/vst3ns.h
 	vst3/vst3plugin.cpp vst3/vst3plugin.h)
 target_include_directories(gnubase-pluginhost-vst3 PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(gnubase-pluginhost-vst3 PUBLIC gnubase-plugin gnubase-platform PRIVATE vst3-hosting)
+target_link_libraries(gnubase-pluginhost-vst3 PUBLIC gnubase-plugin gnubase-platform
+	PRIVATE vst3-hosting)
 gnubase_target_defaults(gnubase-pluginhost-vst3)
 
 # What the adapters of the formats whose plugins are plain shared libraries or take MIDI share.
@@ -31,10 +41,15 @@ add_library(gnubase-pluginhost-clap STATIC
 	clap/clapplugin.cpp clap/clapplugin.h
 	popupitems.h)
 target_include_directories(gnubase-pluginhost-clap PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform gnubase-pluginhost-shared clap-sdk
-	PRIVATE gnubase-plugin-remote)
+target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform
+	gnubase-pluginhost-shared clap-sdk PRIVATE gnubase-plugin-remote)
 target_compile_definitions(gnubase-pluginhost-clap PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 gnubase_target_defaults(gnubase-pluginhost-clap)
+
+if(TARGET gnubase-pluginhost-ara)
+	target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-pluginhost-ara)
+	target_link_libraries(gnubase-pluginhost-vst3 PUBLIC gnubase-pluginhost-ara)
+endif()
 
 # The LV2 adapter (lv2/lv2format.h), on Linux: the only code that talks to LV2 plugins, through lilv.
 if(TARGET lilv)

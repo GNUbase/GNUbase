@@ -79,6 +79,23 @@ TEST_CASE("a failed reload's error stays in the plugin notice", "[ui]")
 	CHECK(app.call("engine.version").is_object());
 }
 
+TEST_CASE("the plugin notice drops a plugin that is gone when it is reloaded", "[ui]")
+{
+	test::UiApp app;
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		app.engine().pluginHosts().create({"test:gain", "", "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(app.engine().pluginHosts().kill(remote->host()->processId()));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").size() == 1; }));
+
+	// Its owner destroys the plugin, as a crashed extension's editor does (#185): nothing is left to reload.
+	remote = nullptr;
+	click(app, "#plugin-failed-reload");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#plugin-failed-dialog").empty(); }));
+	CHECK(app.call("engine.version").is_object());
+}
+
 TEST_CASE("the plugin notice reloads every failed plugin of a crashed process at once", "[ui]")
 {
 	test::UiApp app;

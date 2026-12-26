@@ -55,13 +55,12 @@ A damaged file, or one that is no plugin, fails at once: on Windows the host tur
 which would hold up the scan until somebody closes it
 ([plugin-hosting.md](plugin-hosting.md#system-messages-on-windows)).
 
-What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
-scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
-a new or changed file is scanned, and so is once more a file whose entry is from before the scan asked for 64-bit float
-processing. The entry of a file that runs in a bridge has `bridged: true`. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
-does, and the scan announces that with `plugins.changed`. Only the scan's own entry goes, the one whose `id` is the
-file's path: a plugin that is on the list because it failed while it ran stays there through every scan, and so through
-a restart, until `plugins.reactivate`, since loading says nothing about how it runs.
+The `plugins.scanCache` user setting stores each scan result by the file's path, modification time and size. A scan
+reuses the result and reports `cached: true` when those match, the entry has the current scan version (`g_scanVersion`),
+and it records whether the plug-ins support 64-bit float processing. A file that runs in a bridge has `bridged: true` in
+its entry. When a file loads, the scan removes its blocklist entry and announces the change with `plugins.changed`. The
+scan removes only its own entry, whose `id` is the file's path. A plug-in blocklisted for failing while it ran stays on
+the list through scans and restarts until `plugins.reactivate`.
 
 When GNUbase starts, the plugins of the scan cache are known at once, before a project can be opened: those whose files
 are still there and in the folders that the startup scan searches (#2939). Whether a file changed since is for the

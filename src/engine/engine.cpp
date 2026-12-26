@@ -3,6 +3,7 @@
 
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -872,6 +873,7 @@ namespace gnubase::engine
 					break;
 				}
 			}
+			m_project->extensionEditors().announceClosed(context);
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			// What a control shows changes with an event, so a command without one has no feedback to send.

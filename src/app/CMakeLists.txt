@@ -17,6 +17,7 @@ gnubase_target_defaults(gnubase-app)
 # The app's UI and its MCP tools (#58), for the executable and the UI tests.
 add_library(gnubase-app-ui STATIC
 	appaudioprocesses.cpp
+	appextensions.cpp
 	applocalization.cpp
 	appmedia.cpp
 	appmidifunctions.cpp

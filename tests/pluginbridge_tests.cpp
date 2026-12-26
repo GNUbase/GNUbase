@@ -411,6 +411,32 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 	}
 }
 
+TEST_CASE("bridges load ARA-capable plugins without offering ARA", "[integration][bridge]")
+{
+	if (bridges().empty())
+		SKIP("this build has no bridges");
+	for (const std::string& bridge : bridges())
+	{
+		for (const std::string format : {"clap", "vst3"})
+		{
+			CAPTURE(bridge, format);
+			const std::string path = testPlugin(format, "ara", bridge);
+			REQUIRE(plugins::bridgeFor(std::filesystem::u8path(path)) == bridge);
+			const auto scan = plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(path, test::g_waitTimeout);
+			INFO(scan.error);
+			REQUIRE(scan.ok());
+			const plugin::remote::ScanResult found = scan.found.value_or(plugin::remote::ScanResult());
+			REQUIRE(found.plugins.size() == 1);
+			const plugin::Descriptor& descriptor = found.plugins.front();
+			CHECK(std::find(descriptor.features.begin(), descriptor.features.end(), plugin::g_randomAccessFeature) ==
+				descriptor.features.end());
+			plugins::HostManager manager(shippedHost());
+			const auto instance = load(manager, {descriptor.id, path, descriptor.vendor});
+			CHECK(plugin::extension<plugin::RandomAccess>(*instance) == nullptr);
+		}
+	}
+}
+
 TEST_CASE(
 	"a plugin's native file replaces what the plugin manager knows of its file for a bridge", "[integration][bridge]")
 {
@@ -460,10 +486,12 @@ TEST_CASE(
 				{"bridged", true},
 				{"plugins",
 					Json::array({{{"id", descriptor.id}, {"format", "clap"}, {"formatId", "acme"},
-						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"}}})}}})));
+						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"},
+						{"features", Json::array({plugin::g_randomAccessFeature})}}})}}})));
 	}
 	Engine engine(audio::makeBackends(), settingsFolder);
 	REQUIRE(engine.pluginManager().ref(descriptor.id).has_value());
+	CHECK(engine.pluginManager().entry(descriptor.id).at("features").empty());
 	check(engine);
 }
 

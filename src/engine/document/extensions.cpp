@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/document/extensions.h"
+
+#include "engine/document/offlineprocessing.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+#include "engine/jobs/jobs.h"
+#include "engine/media/backup.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
+#include "platform/log.h"
+#include "plugin/extensions.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <filesystem>
+#include <future>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		constexpr uint32_t g_block = 1024;
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
+
+		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
+		{
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
+				{"additionalProperties", false}};
+		}
+
+		// A rendering plugin's host: nothing it asks for matters while its blocks are fetched.
+		class SilentHost final : public plugin::Host
+		{
+		public:
+			void requestRestart() override {}
+			void requestProcess() override {}
+			void requestCallback() override {}
+			void* extension(std::string_view /*id*/) override { return nullptr; }
+		};
+
+		// For rendering outside a job.
+		class NoJob final : public JobContext
+		{
+		public:
+			bool cancelled() const override { return false; }
+			void progress(double /*fraction*/, const std::string& /*detail*/) override {}
+			Json command(std::string name, Json /*parameters*/) override
+			{
+				throw std::logic_error("no job to run " + name);
+			}
+		};
+
+		plugins::PluginRef pluginOf(Engine& engine, const Json& settings)
+		{
+			const std::optional<plugins::PluginRef> ref =
+				engine.pluginManager().ref(settings.at("plugin").get<std::string>());
+			if (!ref)
+				throw std::runtime_error(
+					"the extension " + settings.at("name").get<std::string>() + " isn't installed");
+			return *ref;
+		}
+
+		// [plugin job thread] Gives a new plugin its audio and, if there are any, its edits.
+		void openSource(plugin::Plugin& plugin, const MediaFile& input, const std::vector<uint8_t>& edits)
+		{
+			auto* access = plugin::extension<plugin::RandomAccess>(plugin);
+			if (access == nullptr)
+				throw std::runtime_error("the plugin can't be used as an extension");
+			// Every clip's extension is a document of its own, so the id only has to stay the same.
+			if (!access->openAudioSource({"audio", std::filesystem::u8path(input.path).stem().u8string(), input.path,
+					input.sampleRate, static_cast<uint32_t>(input.channels), static_cast<uint64_t>(input.length)}))
+				throw std::runtime_error("the extension can't open the audio");
+			if (edits.empty())
+				return;
+			// Without them it would play, and an editor save, the audio as if nobody had edited it.
+			auto* state = plugin::extension<plugin::State>(plugin);
+			if (state == nullptr || !state->loadState(edits.data(), edits.size(), plugin::StateContext::Project))
+				throw std::runtime_error("the extension doesn't take its edits");
+		}
+
+		std::vector<uint8_t> editsOf(const Json& settings)
+		{
+			return fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
+		}
+
+		// The buffers of a plugin's audio ports, as blocks pass them.
+		struct Ports
+		{
+			std::vector<std::vector<float>> samples;
+			std::vector<std::vector<float*>> channels;
+			std::vector<plugin::AudioBuffer> buffers;
+
+			Ports(plugin::Plugin& plugin, bool input)
+			{
+				const auto* ports = plugin::extension<plugin::AudioPorts>(plugin);
+				const uint32_t count = ports != nullptr ? ports->audioPortCount(input) : 0;
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					plugin::AudioPortInfo info;
+					static_cast<void>(ports->audioPortInfo(input, i, info));
+					samples.emplace_back(size_t{info.channelCount} * g_block);
+					std::vector<float*>& pointers = channels.emplace_back();
+					for (uint32_t c = 0; c < info.channelCount; ++c)
+						pointers.push_back(samples.back().data() + (size_t{c} * g_block));
+					// An input is silent: every channel is constant.
+					const uint64_t silent =
+						info.channelCount >= 64 ? ~uint64_t{0} : (uint64_t{1} << info.channelCount) - 1;
+					buffers.push_back({pointers.data(), info.channelCount, input ? silent : 0});
+				}
+			}
+		};
+	}
+
+	const OfflineProcess* extensionOf(const Clip& clip)
+	{
+		return !clip.processes.empty() && clip.processes.back().type == g_extensionProcess ? &clip.processes.back()
+																						   : nullptr;
+	}
+
+	Json normalizedExtensionSettings(const Json& given)
+	{
+		require(given.is_object() && given.contains("plugin") && given.at("plugin").is_string() &&
+				given.value("name", Json("")).is_string() && given.value("state", Json("")).is_string(),
+			"an extension has a plugin, a name and a state");
+		const std::string state = given.value("state", std::string());
+		require(fromBase64(state).has_value(), "an extension's state must be base64");
+		return {{"plugin", given.at("plugin")}, {"name", given.value("name", std::string())}, {"state", state}};
+	}
+
+	std::vector<uint8_t> playExtension(Engine& engine, const Json& settings, const MediaFile& input,
+		const std::function<void(const float* frames, size_t count)>& write)
+	{
+		plugins::HostManager& hosts = engine.pluginHosts();
+		SilentHost host;
+		// Destroyed on the plugin job thread, whatever happens.
+		struct Instance
+		{
+			explicit Instance(plugins::HostManager& manager) : hosts(manager) {}
+			~Instance()
+			{
+				if (!plugin)
+					return; // it couldn't be made
+				try
+				{
+					hosts
+						.run(
+							[this]
+							{
+								plugin->deactivate();
+								plugin = nullptr;
+							})
+						.get();
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("Extension: ending its plugin failed: {}", error.what());
+				}
+			}
+			Instance(const Instance&) = delete;
+			Instance& operator=(const Instance&) = delete;
+			Instance(Instance&&) = delete;
+			Instance& operator=(Instance&&) = delete;
+
+			plugins::HostManager& hosts;
+			std::unique_ptr<plugin::remote::RemotePlugin> plugin;
+		} instance(hosts);
+		instance.plugin = hosts.load(pluginOf(engine, settings), &host).get();
+		plugin::remote::RemotePlugin& plugin = *instance.plugin;
+
+		std::vector<uint8_t> edits = editsOf(settings);
+		uint32_t latency = 0;
+		hosts
+			.run(
+				[&]
+				{
+					openSource(plugin, input, edits);
+					if (auto* state = plugin::extension<plugin::State>(plugin); edits.empty() && state != nullptr)
+						static_cast<void>(state->saveState(edits, plugin::StateContext::Project));
+					// A plugin that keeps its stereo ports plays mono audio on both sides.
+					if (auto* ports = plugin::extension<plugin::ConfigurableAudioPorts>(plugin);
+						ports != nullptr && input.channels == 1)
+						static_cast<void>(ports->applyAudioPortRequests({{true, 0, 1, plugin::ChannelLayout::Mono, 0},
+							{false, 0, 1, plugin::ChannelLayout::Mono, 0}}));
+					if (!plugin.setProcessMode(plugin::ProcessMode::Offline) ||
+						!plugin.activate(input.sampleRate, 1, g_block))
+						throw std::runtime_error("the extension can't play the audio");
+					latency = plugin.latency();
+				})
+			.get();
+
+		Ports inputs(plugin, true);
+		Ports outputs(plugin, false);
+		const auto channels = static_cast<size_t>(input.channels);
+		if (outputs.channels.empty() || outputs.channels.front().size() < channels)
+			throw std::runtime_error("the extension doesn't play " + std::to_string(channels) + " channels");
+		if (!plugin.startProcessing())
+			throw std::runtime_error("the extension can't play the audio");
+		const plugin::EventList none;
+		plugin::EventList events(256);
+		std::vector<float> frames(g_block * channels);
+		time::Samples skip = latency;
+		for (time::Samples at = 0, written = 0; written < input.length; at += g_block)
+		{
+			events.clear();
+			plugin::TransportSegment segment;
+			segment.transport.flags = plugin::Transport::Playing;
+			segment.transport.position = at;
+			const plugin::Process process{g_block, at, plugin::ProcessMode::Offline, inputs.buffers.data(),
+				static_cast<uint32_t>(inputs.buffers.size()), outputs.buffers.data(),
+				static_cast<uint32_t>(outputs.buffers.size()), none, events, &segment, 1};
+			if (plugin.process(process) == plugin::ProcessStatus::Error)
+				throw std::runtime_error("the extension failed while it played the audio");
+			const time::Samples first = std::min<time::Samples>(skip, g_block);
+			skip -= first;
+			const auto count = static_cast<size_t>(std::min(g_block - first, input.length - written));
+			for (size_t c = 0; c < channels; ++c)
+				for (size_t i = 0; i < count; ++i)
+					frames[(i * channels) + c] = outputs.channels.front()[c][static_cast<size_t>(first) + i];
+			write(frames.data(), count);
+			written += static_cast<time::Samples>(count);
+		}
+		plugin.stopProcessing();
+		return edits;
+	}
+
+	// ---- Open editors ----
+
+	// What the instances are made with, by the plugin id their slots have, for the plugin job thread.
+	struct ExtensionEditors::Inputs
+	{
+		struct Input
+		{
+			Input() = default;
+			~Input() { removeFiles(temporary); }
+			Input(const Input&) = delete;
+			Input& operator=(const Input&) = delete;
+			Input(Input&&) = delete;
+			Input& operator=(Input&&) = delete;
+
+			Json settings;
+			MediaFile source;
+			std::vector<OfflineProcess> before; // the clip's processes before the extension
+			std::vector<std::string> temporary; // what they render, while the instance lives
+		};
+
+		std::mutex mutex;
+		std::map<std::string, std::shared_ptr<Input>> inputs;
+
+		// ponytail: the processes before it render on the plugin job thread, so other plugins wait for a long clip's
+		// pitch shift; keep the rendering with the project if that matters.
+		std::unique_ptr<plugin::Plugin> make(Engine& engine, const std::string& id, plugin::Host& host)
+		{
+			std::shared_ptr<Input> input;
+			{
+				const std::scoped_lock lock(mutex);
+				input = inputs.at(id);
+			}
+			MediaFile file = input->source;
+			if (!input->before.empty())
+			{
+				NoJob job;
+				file = renderProcesses(engine, job, input->source, input->before,
+					std::filesystem::temp_directory_path() / "gnubase" / "extensions", input->temporary);
+			}
+			std::unique_ptr<plugin::remote::RemotePlugin> plugin =
+				engine.pluginHosts().loadHere(pluginOf(engine, input->settings), &host);
+			openSource(*plugin, file, editsOf(input->settings));
+			return plugin;
+		}
+	};
+
+	struct ExtensionEditors::Session
+	{
+		// The edits an edit's job is about to bring into the project, so that sync knows them.
+		struct Saved
+		{
+			std::mutex mutex;
+			std::string state;
+		};
+
+		RenderSlot slot;    // its id is the clip's
+		std::string plugin; // the extension's
+		std::string stored; // the edits the project has, as base64
+		std::shared_ptr<Saved> saved = std::make_shared<Saved>();
+		bool saving = false;  // a job is on its edits
+		bool again = false;   // and there are newer ones
+		bool closing = false; // it ends once its edits are saved
+	};
+
+	ExtensionEditors::ExtensionEditors(ProjectModel& model, Engine& engine)
+		: m_model(model), m_engine(engine), m_inputs(std::make_shared<Inputs>())
+	{
+		m_instances = std::make_unique<plugins::SlotInstances>(
+			engine.pluginHosts(),
+			[&engine, posted = m_posted]
+			{
+				if (!posted->exchange(true))
+					engine.post("extension.update");
+			},
+			[](uint64_t) { return true; }, plugins::SlotInstances::Factory{},
+			[&engine, inputs = m_inputs](const std::string& id, plugin::Host& host)
+			{ return inputs->make(engine, id, host); });
+	}
+
+	ExtensionEditors::~ExtensionEditors() = default;
+
+	plugins::SlotInstances::PendingEditor ExtensionEditors::open(const Clip& clip, double scale)
+	{
+		m_opened = m_model.openedRevision();
+		std::shared_ptr<Session>& session = m_sessions[clip.id];
+		if (!session)
+		{
+			const Json settings = Json::parse(extensionOf(clip)->settings);
+			auto input = std::make_shared<Inputs::Input>();
+			input->settings = settings;
+			input->source = m_model.project().media.at(clip.sourceMedia);
+			for (const OfflineProcess& process : clip.processes)
+				if (!process.bypass && process.type != g_extensionProcess)
+					input->before.push_back(process);
+			session = std::make_shared<Session>();
+			session->plugin = settings.at("plugin").get<std::string>();
+			session->stored = settings.at("state").get<std::string>();
+			session->slot.id = clip.id;
+			session->slot.active = false; // it only shows the editor: the clip plays the rendered file
+			session->slot.plugin = "extension:" + std::to_string(clip.id) + ":" + std::to_string(m_generation);
+			const std::scoped_lock lock(m_inputs->mutex);
+			m_inputs->inputs[session->slot.plugin] = std::move(input);
+		}
+		session->closing = false;
+		updateInstances();
+		return m_instances->openEditor(clip.id, false, scale);
+	}
+
+	bool ExtensionEditors::has(ObjectId clip, uint64_t instance) const
+	{
+		return m_sessions.count(clip) != 0 && m_instances->slotGeneration(clip) == instance;
+	}
+
+	std::string ExtensionEditors::problem(ObjectId clip) const
+	{
+		return m_instances->problem(clip).error;
+	}
+
+	void ExtensionEditors::updateInstances()
+	{
+		std::vector<plugins::SlotInstances::Wanted> wanted;
+		std::set<std::string> used;
+		for (const auto& [clip, session] : m_sessions)
+		{
+			wanted.push_back({&session->slot, 2, false, nullptr});
+			used.insert(session->slot.plugin);
+		}
+		m_instances->update(wanted, 48000.0, g_block);
+		m_instances->retire(++m_generation);
+		const std::scoped_lock lock(m_inputs->mutex);
+		for (auto input = m_inputs->inputs.begin(); input != m_inputs->inputs.end();)
+			input = used.count(input->first) != 0 ? std::next(input) : m_inputs->inputs.erase(input);
+	}
+
+	void ExtensionEditors::save(Session& session)
+	{
+		if (session.saving)
+		{
+			session.again = true;
+			return;
+		}
+		const auto clip = m_model.project().clips.find(session.slot.id);
+		if (clip == m_model.project().clips.end() || extensionOf(clip->second) == nullptr)
+			return;
+		session.saving = true;
+		plugins::SlotInstances::PendingSave pending =
+			m_instances->saveState(session.slot.id, plugin::StateContext::Project);
+		auto edits = std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
+		m_engine.startJob("extension.edit",
+			[&engine = m_engine, edits, saved = session.saved, stored = session.stored, id = session.slot.id,
+				instance = pending.generation, media = clip->second.media,
+				source = m_model.project().media.at(clip->second.sourceMedia), stack = clip->second.processes,
+				folder = m_model.writeFolder()](JobContext& job) mutable
+			{
+				const auto finish = [&job, id, instance]
+				{ job.command("extension.finishEdit", {{"clip", id}, {"instance", instance}}); };
+				Json result = {{"clip", id}, {"media", media}};
+				try
+				{
+					const plugins::SlotInstances::StateResult state = edits->get();
+					if (!state.ok)
+						throw std::runtime_error("the extension can't save its edits");
+					const std::string text = toBase64(state.data);
+					if (text != stored)
+					{
+						{
+							const std::scoped_lock lock(saved->mutex);
+							saved->state = text;
+						}
+						Json settings = Json::parse(stack.back().settings);
+						settings["state"] = text;
+						stack.back().settings = settings.dump();
+						result = renderClip(
+							engine, job, source, std::move(stack), folder, {{"clip", id}, {"expectedMedia", media}});
+					}
+				}
+				catch (...)
+				{
+					finish();
+					throw;
+				}
+				finish();
+				return result;
+			});
+	}
+
+	void ExtensionEditors::finish(ObjectId clip, uint64_t instance)
+	{
+		if (!has(clip, instance))
+			return;
+		const auto found = m_sessions.find(clip);
+		Session& session = *found->second;
+		session.saving = false;
+		if (std::exchange(session.again, false))
+		{
+			save(session);
+		}
+		else if (session.closing)
+		{
+			m_sessions.erase(found);
+			updateInstances();
+		}
+	}
+
+	void ExtensionEditors::close(ObjectId clip, bool discard)
+	{
+		const auto found = m_sessions.find(clip);
+		if (found == m_sessions.end())
+			return;
+		if (!discard)
+		{
+			found->second->closing = true;
+			save(*found->second);
+			if (found->second->saving)
+				return; // finish ends it
+		}
+		m_sessions.erase(found);
+		updateInstances();
+	}
+
+	void ExtensionEditors::update()
+	{
+		*m_posted = false; // before what follows: a plugin that reports something meanwhile posts again
+		if (m_instances->takeStateDirty())
+			for (const auto& [clip, session] : m_sessions)
+				save(*session);
+	}
+
+	void ExtensionEditors::announceClosed(CommandContext& context)
+	{
+		for (const plugins::SlotInstances::EditorEvent& event : m_instances->takeEditorEvents())
+		{
+			if (event.kind != plugins::SlotInstances::EditorEvent::Kind::Closed)
+				continue;
+			context.emit("extension.editorClosed", {{"clip", event.slot}});
+			// A plugin that failed has no edits to save any more, and the next editor needs another one.
+			const std::vector<uint64_t> failed = m_instances->failedSlots();
+			close(event.slot, std::find(failed.begin(), failed.end(), event.slot) != failed.end());
+		}
+	}
+
+	void ExtensionEditors::sync(const Project& project, uint64_t opened)
+	{
+		bool ended = false;
+		for (auto each = m_sessions.begin(); each != m_sessions.end();)
+		{
+			Session& session = *each->second;
+			const auto clip = project.clips.find(each->first);
+			const OfflineProcess* extension =
+				opened == m_opened && clip != project.clips.end() ? extensionOf(clip->second) : nullptr;
+			const Json settings = extension != nullptr ? Json::parse(extension->settings) : Json::object();
+			if (settings.value("plugin", std::string()) != session.plugin)
+			{
+				each = m_sessions.erase(each);
+				ended = true;
+				continue;
+			}
+			++each;
+			const auto state = settings.at("state").get<std::string>();
+			if (state == session.stored)
+				continue;
+			session.stored = state;
+			const std::scoped_lock lock(session.saved->mutex);
+			if (state != session.saved->state) // an undo or redo, rather than the plugin's own edit
+				m_instances->restoreState(session.slot.id,
+					std::make_shared<const std::vector<uint8_t>>(fromBase64(state).value_or(std::vector<uint8_t>())));
+			session.saved->state.clear();
+		}
+		if (ended)
+			updateInstances();
+	}
+
+	// ---- Commands ----
+
+	void registerExtensionCommands(ProjectModel& model, Engine& engine)
+	{
+		const Json integer = {{"type", "integer"}};
+		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
+		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
+		const Json clipOnly = objectSchema({{"clip", integer}}, {"clip"});
+		const Json editorSchema =
+			objectSchema({{"clip", integer}, {"width", integer}, {"height", integer}}, {"clip", "width", "height"});
+		const std::string jobText =
+			" Runs as a cancellable job whose result has clip, media (the file the clip plays now) and processes, as "
+			"one undo step. Give the clip, or an audio event that plays it, and with an event that shares the clip "
+			"sharedCopies, as for clip.addProcess, which also has the rules for locked events and frozen tracks.";
+
+		engine.registerCommand(
+			{"extension.set", 1,
+				"Activates an extension for a clip (reference manual pp. 703-704): plugin, an ARA plugin from "
+				"plugins.get (its features have ara:supported), edits the clip's audio in its editor "
+				"(extension.openEditor), and the clip plays the edited audio, rendered into a new 32-bit float WAV "
+				"file "
+				"in the media folder. The extension is the last process of the clip's processes, of the type extension "
+				"with the settings plugin, name and state (its edits, base64); those before it stay and can't be "
+				"changed "
+				"until it is removed. Replaces another extension and its edits. clip.makeProcessingPermanent makes it "
+				"permanent." +
+					jobText,
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
+								 {"plugin", {{"type", "string"}, {"minLength", 1}}}},
+					{"plugin"}),
+				jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Clip& clip = clipOf(model.project(), parameters);
+				const Json plugin = engine.pluginManager().entry(parameters.at("plugin").get<std::string>());
+				require(!plugin.is_null(), "unknown plugin " + parameters.at("plugin").get<std::string>());
+				const Json& features = plugin.at("features");
+				require(std::find(features.begin(), features.end(), plugin::g_randomAccessFeature) != features.end(),
+					plugin.at("name").get<std::string>() + " is no extension: it doesn't support ARA");
+				std::vector<OfflineProcess> stack = clip.processes;
+				if (const OfflineProcess* extension = extensionOf(clip))
+				{
+					require(Json::parse(extension->settings).at("plugin") != plugin.at("id"),
+						"the clip already has the extension " + plugin.at("name").get<std::string>());
+					stack.pop_back();
+				}
+				OfflineProcess process;
+				process.type = g_extensionProcess;
+				process.end = static_cast<double>(
+					model.project().media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media).length);
+				process.settings =
+					normalizedExtensionSettings({{"plugin", plugin.at("id")}, {"name", plugin.at("name")}}).dump();
+				stack.push_back(std::move(process));
+				return startProcessing(model, engine, context, clip, std::move(stack), true);
+			});
+
+		engine.registerCommand(
+			{"extension.remove", 1,
+				"Removes a clip's extension with its edits (reference manual pp. 704-705): the clip plays what its "
+				"other "
+				"processes make of its original audio again, or the original file." +
+					jobText,
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies}}), jobResult,
+				false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Clip& clip = clipOf(model.project(), context.parameters());
+				require(extensionOf(clip) != nullptr, "the clip has no extension");
+				std::vector<OfflineProcess> stack = clip.processes;
+				stack.pop_back();
+				return startProcessing(model, engine, context, clip, std::move(stack), true);
+			});
+
+		engine.registerCommand(
+			{"extension.openEditor", 1,
+				"Opens the editor of a clip's extension (reference manual pp. 707-708) in a window of its own as a "
+				"job. "
+				"Give the clip or an audio event that plays it; scale is the UI scale (1 by default). What the user "
+				"edits there is saved with the project and rendered into a new file that the clip plays, each time as "
+				"a "
+				"job extension.edit and an undo step; undo and redo give the plugin the edits back that the project "
+				"then "
+				"has. The job's result is the editor's size, and extension.editorOpened follows; an editor that is "
+				"open "
+				"stays, without the event. The editor closes when its window is closed (extension.editorClosed), the "
+				"extension or its clip is gone or another project opens.",
+				objectSchema(
+					{{"clip", integer}, {"event", integer}, {"scale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}),
+				jobResult, false},
+			[&model, &engine](CommandContext& context)
+			{
+				const Clip& clip = clipOf(model.project(), context.parameters());
+				require(extensionOf(clip) != nullptr, "the clip has no extension");
+				const double scale = context.parameters().value("scale", 1.0);
+				require(std::isfinite(scale), "scale must be positive");
+				// First what happened to the last editor, such as a crash just now.
+				model.extensionEditors().announceClosed(context);
+				plugins::SlotInstances::PendingEditor pending = model.extensionEditors().open(clip, scale);
+				auto opening =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
+				return engine.startJob("extension.openEditor",
+					[opening, id = clip.id, instance = pending.generation](JobContext& job)
+					{
+						const plugins::SlotInstances::EditorResult editor = opening->get();
+						Json parameters = {{"clip", id}, {"width", editor.width}, {"height", editor.height}};
+						if (editor.ok && !editor.changed)
+							return parameters;
+						parameters["instance"] = instance;
+						parameters["error"] = editor.ok ? "" : editor.error;
+						return job.command("extension.finishOpenEditor", parameters);
+					});
+			});
+
+		engine.registerCommand({"extension.finishOpenEditor", 1,
+								   "Internal end of extension.openEditor's job: announces extension.editorOpened, or "
+								   "with an error ends the "
+								   "plugin and fails with it. Engine-posted work only.",
+								   objectSchema({{"clip", integer}, {"instance", integer}, {"width", integer},
+													{"height", integer}, {"error", {{"type", "string"}}}},
+									   {"clip", "instance", "width", "height", "error"}),
+								   editorSchema, false},
+			[&model](CommandContext& context)
+			{
+				require(context.internal(), "only a job can end opening an editor");
+				Json editor = context.parameters();
+				const auto clip = editor.at("clip").get<ObjectId>();
+				const auto error = editor.at("error").get<std::string>();
+				// It may have closed meanwhile, and another one opened.
+				const bool current = model.extensionEditors().has(clip, editor.at("instance").get<uint64_t>());
+				editor.erase("error");
+				editor.erase("instance");
+				if (!error.empty())
+				{
+					const std::string problem = current ? model.extensionEditors().problem(clip) : std::string();
+					if (current)
+						model.extensionEditors().close(clip, true);
+					throw CommandError(problem.empty() ? error : problem);
+				}
+				if (current)
+					context.emit("extension.editorOpened", editor);
+				return editor;
+			});
+
+		engine.registerCommand({"extension.closeEditor", 1,
+								   "Closes the editor of a clip's extension, once its last edits are saved: "
+								   "extension.editorClosed follows. "
+								   "Does nothing if it isn't open.",
+								   clipOnly, clipOnly, false},
+			[&model](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				model.extensionEditors().close(parameters.at("clip").get<ObjectId>(), false);
+				return parameters;
+			});
+
+		engine.registerCommand(
+			{"extension.finishEdit", 1, "Internal end of an extension.edit job. Engine-posted work only.",
+				objectSchema({{"clip", integer}, {"instance", integer}}, {"clip", "instance"}), {{"type", "object"}},
+				false},
+			[&model](CommandContext& context)
+			{
+				require(context.internal(), "only a job can end an edit");
+				const Json& parameters = context.parameters();
+				model.extensionEditors().finish(
+					parameters.at("clip").get<ObjectId>(), parameters.at("instance").get<uint64_t>());
+				return Json::object();
+			});
+
+		engine.registerCommand(
+			{"extension.update", 1,
+				"Takes the edits that the plugins of open extension editors reported, each saved and rendered by a job "
+				"extension.edit. The engine runs it on its own.",
+				objectSchema(Json::object()), {{"type", "object"}}, false},
+			[&model](CommandContext&)
+			{
+				model.extensionEditors().update();
+				return Json::object();
+			});
+	}
+}

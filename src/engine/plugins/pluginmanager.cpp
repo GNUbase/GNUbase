@@ -15,6 +15,7 @@
 #include "platform/log.h"
 #include "platform/systeminfo.h"
 #include "platform/text.h"
+#include "plugin/extensions.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,9 @@ namespace gnubase::engine::plugins
 		constexpr const char* g_hiddenKey = "plugins.hidden";
 		constexpr const char* g_blocklistKey = "plugins.blocklist";
 		constexpr const char* g_scanCacheKey = "plugins.scanCache";
+		// What a scan finds out about a file. Raise it when that becomes more: entries of the scan cache with another
+		// version, or none, are scanned again. 1: VST3 plugins say whether they have ARA (#185).
+		constexpr int g_scanVersion = 1;
 		constexpr const char* g_scanFailuresKey = "plugins.scanFailures";
 		constexpr const char* g_collectionsKey = "plugins.collections";
 		constexpr const char* g_foldersKey = "plugins.folders";
@@ -318,6 +322,13 @@ namespace gnubase::engine::plugins
 				size->get<uint64_t>() == stamp.size;
 		}
 
+		// Whether an entry of the scan cache is for a file that needs a plugin bridge.
+		bool isBridged(const Json& entry)
+		{
+			const auto bridged = entry.find("bridged");
+			return bridged != entry.end() && bridged->is_boolean() && bridged->get<bool>();
+		}
+
 		// What an entry of the scan cache says its file has, or nothing if the entry is broken.
 		std::optional<plugin::remote::ScanResult> scanResultFromJson(const Json& entry)
 		{
@@ -326,13 +337,20 @@ namespace gnubase::engine::plugins
 			if (entryFormat == entry.end() || !entryFormat->is_string() || entryPlugins == entry.end() ||
 				!entryPlugins->is_array())
 				return std::nullopt;
+			const bool bridged = isBridged(entry);
 			plugin::remote::ScanResult result;
 			result.format = entryFormat->get<std::string>();
-			for (const Json& plugin : *entryPlugins)
+			for (const Json& item : *entryPlugins)
 			{
-				std::optional<plugin::Descriptor> descriptor = descriptorFromJson(plugin);
+				std::optional<plugin::Descriptor> descriptor = descriptorFromJson(item);
 				if (!descriptor)
 					return std::nullopt;
+				if (bridged)
+				{
+					auto& features = descriptor->features;
+					features.erase(
+						std::remove(features.begin(), features.end(), plugin::g_randomAccessFeature), features.end());
+				}
 				result.plugins.push_back(std::move(*descriptor));
 			}
 			return result;
@@ -347,23 +365,16 @@ namespace gnubase::engine::plugins
 					[](const Json& plugin) { return plugin.is_object() && !plugin.contains("doublePrecision"); });
 		}
 
-		// Whether an entry of the scan cache is for a file that needs a plugin bridge.
-		bool isBridged(const Json& entry)
-		{
-			const auto bridged = entry.find("bridged");
-			return bridged != entry.end() && bridged->is_boolean() && bridged->get<bool>();
-		}
-
-		// What the cache found in this file with that stamp, and whether the file needs a bridge, or nothing. An
-		// entry that doesn't say whether its plugins support 64-bit float processing doesn't count, so the file is
-		// scanned once more.
+		// What the cache found in this file and whether the file needs a bridge. Entries from older scans or
+		// without the result of the sample precision check are scanned again.
 		std::optional<std::pair<plugin::remote::ScanResult, bool>> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
 				return std::nullopt;
 			for (const Json& entry : cache)
-				if (isEntryFor(entry, path, stamp) && !lacksPrecision(entry))
+				if (isEntryFor(entry, path, stamp) && entry.value("version", Json()) == g_scanVersion &&
+					!lacksPrecision(entry))
 					if (std::optional<plugin::remote::ScanResult> result = scanResultFromJson(entry))
 						return std::pair(std::move(*result), isBridged(entry));
 			return std::nullopt;
@@ -388,8 +399,8 @@ namespace gnubase::engine::plugins
 			Json plugins = Json::array();
 			for (const plugin::Descriptor& descriptor : result.plugins)
 				plugins.push_back(descriptorJson(descriptor));
-			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size}, {"format", result.format},
-				{"plugins", std::move(plugins)}};
+			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size},
+				{"version", g_scanVersion}, {"format", result.format}, {"plugins", std::move(plugins)}};
 			if (bridged)
 				entry["bridged"] = true;
 			for (Json& cached : cache)
@@ -659,11 +670,10 @@ namespace gnubase::engine::plugins
 		// Scans every file and hands each to done. It touches neither the settings, the known plugins nor a command
 		// context: the command thread applies what it finds. It leaves out the files that failed before (failures)
 		// and did not change since. With stop, it ends early while *stop is true.
-		static void scan(const std::filesystem::path& executable, const std::vector<std::string>& paths,
+		static void scan(const PluginScanner& scanner, const std::vector<std::string>& paths,
 			const ScanFolders& folders, std::chrono::milliseconds timeout, bool useCache, const Json& cache,
 			const Json& failures, const std::atomic<bool>* stop, const std::function<void(File)>& done)
 		{
-			const PluginScanner scanner(executable);
 			const std::vector<std::string> files = paths.empty() ? collectPluginFiles(folders) : paths;
 			for (const std::string& path : files)
 			{
@@ -1092,8 +1102,8 @@ namespace gnubase::engine::plugins
 	void PluginManager::startScan(std::vector<std::string> paths, ScanFolders folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
-		const std::filesystem::path executable = m_hosts.executable();
-		const Json cache = m_store.value(g_scanCacheKey);
+		PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
+		Json cache = m_store.value(g_scanCacheKey);
 		// Only a file that is still on the blocklist is left out: without its entry nothing would say why.
 		Json failures = Json::array();
 		if (startup)
@@ -1106,14 +1116,14 @@ namespace gnubase::engine::plugins
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
 		const std::atomic<bool>* stop = &m_scanStopping;
-		std::function<void()> job = [stop, pending, engine, executable, paths = std::move(paths), timeout, useCache,
-										cache, failures = std::move(failures), startup, folders = std::move(folders),
-										scan = ++m_scans]
+		std::function<void()> job = [stop, pending, engine, scanner = std::move(scanner), paths = std::move(paths),
+										timeout, useCache, cache = std::move(cache), failures = std::move(failures),
+										startup, folders = std::move(folders), scan = ++m_scans]
 		{
 			bool any = false;
 			try
 			{
-				PendingScans::scan(executable, paths, folders, timeout, useCache, cache, failures, stop,
+				PendingScans::scan(scanner, paths, folders, timeout, useCache, cache, failures, stop,
 					[&any, &pending, engine, scan](PendingScans::File file)
 					{
 						any = true;

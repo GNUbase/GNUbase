@@ -429,6 +429,9 @@ if(GNUBASE_TEST_PLUGINS)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-clap)
+	target_sources(gnubase-tests PRIVATE randomaccess_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_ui_tests.cpp)
 	# The FST adapter's tests: the FST test plugins and one that the test defines.
 	target_sources(gnubase-tests PRIVATE fst_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)

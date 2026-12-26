@@ -5,6 +5,37 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
 endif()
 add_library(clap-sdk INTERFACE)
 target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
+# The ARA SDK (docs/features/extensions.md): the native host uses its host dispatch classes, and the ARA test plugin
+# uses the plugin dispatch classes in both native and bridge builds to exercise what each host offers.
+if(NOT GNUBASE_BRIDGE_HOST OR GNUBASE_TEST_PLUGINS)
+	set(ara "${PROJECT_SOURCE_DIR}/ext/ara")
+	if(NOT EXISTS "${ara}/ARA_API/ARAInterface.h" OR NOT EXISTS "${ara}/ARA_Library/Dispatch/ARAHostDispatch.h")
+		message(FATAL_ERROR "The ARA SDK is missing. Fetch it with\n"
+			"  git submodule update --init ext/ara/ARA_API ext/ara/ARA_Library")
+	endif()
+	add_library(ara-sdk INTERFACE)
+	target_include_directories(ara-sdk SYSTEM INTERFACE ${ara})
+endif()
+if(NOT GNUBASE_BRIDGE_HOST)
+	add_library(ara-host STATIC ${ara}/ARA_Library/Dispatch/ARAHostDispatch.cpp)
+	target_link_libraries(ara-host PUBLIC ara-sdk)
+	target_compile_definitions(ara-host PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
+		ARA_VALIDATE_API_CALLS=0)
+	set_target_properties(ara-host PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+endif()
+if(GNUBASE_TEST_PLUGINS)
+	add_library(ara-plugin STATIC EXCLUDE_FROM_ALL
+		${ara}/ARA_Library/Debug/ARADebug.c
+		${ara}/ARA_Library/Dispatch/ARAPlugInDispatch.cpp
+		${ara}/ARA_Library/PlugIn/ARAPlug.cpp
+		${ara}/ARA_Library/Utilities/ARAChannelFormat.cpp)
+	target_link_libraries(ara-plugin PUBLIC ara-sdk)
+	target_compile_definitions(ara-plugin PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
+		ARA_VALIDATE_API_CALLS=1)
+	set_target_properties(ara-plugin PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden
+		CXX_VISIBILITY_PRESET hidden)
+endif()
+
 # The FST header, a free description of the VST2-compatible plugin interface: the plugin host's FST adapter needs it in
 # every build, the FST test plugins too.
 if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/fst/fst/fst.h")

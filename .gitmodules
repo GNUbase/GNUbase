@@ -74,6 +74,12 @@
 	path = ext/lame
 	url = https://github.com/lameproject/lame.git
 	shallow = true
+[submodule "ext/ara/ARA_API"]
+	path = ext/ara/ARA_API
+	url = https://github.com/Celemony/ARA_API.git
+[submodule "ext/ara/ARA_Library"]
+	path = ext/ara/ARA_Library
+	url = https://github.com/Celemony/ARA_Library.git
 [submodule "ext/lilv"]
 	path = ext/lilv
 	url = https://github.com/lv2/lilv.git
