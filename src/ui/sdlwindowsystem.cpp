@@ -464,6 +464,109 @@ namespace gnubase::ui
 
 	namespace
 	{
+		// The scancode's key identifier for a key that types no character, whatever the layout.
+		Rml::Input::KeyIdentifier specialKey(SDL_Scancode code)
+		{
+			using namespace Rml::Input;
+			if (code >= SDL_SCANCODE_F1 && code <= SDL_SCANCODE_F12)
+				return static_cast<KeyIdentifier>(KI_F1 + (code - SDL_SCANCODE_F1));
+			if (code >= SDL_SCANCODE_F13 && code <= SDL_SCANCODE_F24)
+				return static_cast<KeyIdentifier>(KI_F13 + (code - SDL_SCANCODE_F13));
+			switch (code)
+			{
+			case SDL_SCANCODE_KP_0:
+				return KI_NUMPAD0;
+			case SDL_SCANCODE_KP_1:
+				return KI_NUMPAD1;
+			case SDL_SCANCODE_KP_2:
+				return KI_NUMPAD2;
+			case SDL_SCANCODE_KP_3:
+				return KI_NUMPAD3;
+			case SDL_SCANCODE_KP_4:
+				return KI_NUMPAD4;
+			case SDL_SCANCODE_KP_5:
+				return KI_NUMPAD5;
+			case SDL_SCANCODE_KP_6:
+				return KI_NUMPAD6;
+			case SDL_SCANCODE_KP_7:
+				return KI_NUMPAD7;
+			case SDL_SCANCODE_KP_8:
+				return KI_NUMPAD8;
+			case SDL_SCANCODE_KP_9:
+				return KI_NUMPAD9;
+			case SDL_SCANCODE_ESCAPE:
+				return KI_ESCAPE;
+			case SDL_SCANCODE_SPACE:
+				return KI_SPACE;
+			case SDL_SCANCODE_TAB:
+				return KI_TAB;
+			case SDL_SCANCODE_RETURN:
+				return KI_RETURN;
+			case SDL_SCANCODE_BACKSPACE:
+				return KI_BACK;
+			case SDL_SCANCODE_DELETE:
+				return KI_DELETE;
+			case SDL_SCANCODE_INSERT:
+				return KI_INSERT;
+			case SDL_SCANCODE_HOME:
+				return KI_HOME;
+			case SDL_SCANCODE_END:
+				return KI_END;
+			case SDL_SCANCODE_PAGEUP:
+				return KI_PRIOR;
+			case SDL_SCANCODE_PAGEDOWN:
+				return KI_NEXT;
+			case SDL_SCANCODE_UP:
+				return KI_UP;
+			case SDL_SCANCODE_DOWN:
+				return KI_DOWN;
+			case SDL_SCANCODE_LEFT:
+				return KI_LEFT;
+			case SDL_SCANCODE_RIGHT:
+				return KI_RIGHT;
+			case SDL_SCANCODE_LSHIFT:
+				return KI_LSHIFT;
+			case SDL_SCANCODE_RSHIFT:
+				return KI_RSHIFT;
+			case SDL_SCANCODE_LCTRL:
+				return KI_LCONTROL;
+			case SDL_SCANCODE_RCTRL:
+				return KI_RCONTROL;
+			case SDL_SCANCODE_LALT:
+				return KI_LMENU;
+			case SDL_SCANCODE_RALT:
+				return KI_RMENU;
+			case SDL_SCANCODE_LGUI:
+				return KI_LMETA;
+			case SDL_SCANCODE_RGUI:
+				return KI_RMETA;
+			case SDL_SCANCODE_CAPSLOCK:
+				return KI_CAPITAL;
+			case SDL_SCANCODE_PAUSE:
+				return KI_PAUSE;
+			case SDL_SCANCODE_SCROLLLOCK:
+				return KI_SCROLL;
+			case SDL_SCANCODE_NUMLOCKCLEAR:
+				return KI_NUMLOCK;
+			case SDL_SCANCODE_KP_ENTER:
+				return KI_NUMPADENTER;
+			case SDL_SCANCODE_KP_DIVIDE:
+				return KI_DIVIDE;
+			case SDL_SCANCODE_KP_MULTIPLY:
+				return KI_MULTIPLY;
+			case SDL_SCANCODE_KP_MINUS:
+				return KI_SUBTRACT;
+			case SDL_SCANCODE_KP_PLUS:
+				return KI_ADD;
+			case SDL_SCANCODE_KP_PERIOD:
+				return KI_DECIMAL;
+			case SDL_SCANCODE_KP_EQUALS:
+				return KI_OEM_NEC_EQUAL;
+			default:
+				return KI_UNKNOWN;
+			}
+		}
+
 		// SDL's scancodes name the physical keys after a US keyboard's, as RmlUi's key identifiers: every key, so
 		// that a layout's letter at another place, such as a French layout's M at the semicolon's, keeps that place.
 		// KI_UNKNOWN only for keys that neither knows.
@@ -503,8 +606,8 @@ namespace gnubase::ui
 				return KI_OEM_7;
 			case SDL_SCANCODE_NONUSBACKSLASH:
 				return KI_OEM_102;
-			default: // the keys that type no character have a key code of their own, whatever the layout
-				return RmlSDL::ConvertKey(static_cast<int>(static_cast<SDL_Keycode>(code) | SDLK_SCANCODE_MASK));
+			default:
+				return specialKey(code);
 			}
 		}
 
@@ -519,6 +622,61 @@ namespace gnubase::ui
 				return SDL_SCANCODE_0;
 			return position == KI_OEM_COMMA ? SDL_SCANCODE_COMMA : SDL_SCANCODE_UNKNOWN;
 		}
+
+		// The key identifier a character types, or KI_UNKNOWN for one that has none of its own: control characters
+		// have none, as Ctrl+M arrives as 13 but is the M key.
+		Rml::Input::KeyIdentifier characterKey(uint32_t character)
+		{
+			using namespace Rml::Input;
+			if (character >= 'a' && character <= 'z')
+				return static_cast<KeyIdentifier>(KI_A + (character - 'a'));
+			if (character >= 'A' && character <= 'Z')
+				return static_cast<KeyIdentifier>(KI_A + (character - 'A'));
+			if (character >= '0' && character <= '9')
+				return static_cast<KeyIdentifier>(KI_0 + (character - '0'));
+			switch (character)
+			{
+			case ' ':
+				return KI_SPACE;
+			case '.':
+				return KI_OEM_PERIOD;
+			case ',':
+				return KI_OEM_COMMA;
+			case '-':
+				return KI_OEM_MINUS;
+			case '+':
+			case '=':
+				return KI_OEM_PLUS;
+			default:
+				return KI_UNKNOWN;
+			}
+		}
+
+		bool keypadScancode(SDL_Scancode code)
+		{
+			const int value = static_cast<int>(code);
+			if (value >= SDL_SCANCODE_KP_DIVIDE && value <= SDL_SCANCODE_KP_PERIOD)
+				return true;
+			if (value >= SDL_SCANCODE_KP_LEFTPAREN && value <= SDL_SCANCODE_KP_HEXADECIMAL)
+				return true;
+			return code == SDL_SCANCODE_KP_EQUALS || code == SDL_SCANCODE_KP_COMMA ||
+				code == SDL_SCANCODE_KP_EQUALSAS400 || code == SDL_SCANCODE_KP_00 || code == SDL_SCANCODE_KP_000;
+		}
+	}
+
+	KeyPress editorKeyPress(uint32_t scancode, uint32_t character, int modifiers, bool repeat)
+	{
+		using namespace Rml::Input;
+		KeyPress keys;
+		const auto code = static_cast<SDL_Scancode>(scancode);
+		keys.position = positionOf(code);
+		// A keypad key stays the keypad key whatever character it types, since NumLock makes the digits type theirs.
+		keys.key = !keypadScancode(code) && character != 0 ? characterKey(character) : KI_UNKNOWN;
+		if (keys.key == KI_UNKNOWN)
+			keys.key = keys.position;
+		keys.modifiers = modifiers & (KM_CTRL | KM_ALT | KM_SHIFT | KM_META);
+		keys.repeat = repeat;
+		return keys;
 	}
 
 	std::string SdlWindowSystem::keyLabel(Rml::Input::KeyIdentifier position) const

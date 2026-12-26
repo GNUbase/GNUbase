@@ -668,7 +668,9 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	// Group/Effect: tracks, their output lists and a mapped child bus.
 	click(app, window, "#connections-groups");
 	audit(app, "audio-connections", "#audio-connections");
-	// Control Room: a cue mix with a missing port.
+	// Control Room: a cue mix with a missing port and a channel of each type.
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
 	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
@@ -1505,7 +1507,7 @@ TEST_CASE("the Transport and Studio menus have no untranslated text in pseudo mo
 	test::UiApp app({1024, 700}, true);
 	app.setDpRatio(0.7F);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "transport-menu") == 8);
+	CHECK(auditMenu(app, "transport-menu") == 9);
 	CHECK(auditMenu(app, "studio-menu") == 1);
 }
 
@@ -1679,11 +1681,43 @@ TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", 
 	const test::TempDir dir;
 	addToneEvent(app, display, dir.path());
 	for (const char* command : {"audio.processFadeIn", "audio.processFadeOut", "audio.processGain",
-			 "audio.processNormalize", "audio.processPitchShift"})
+			 "audio.processNormalize", "audio.processPitchShift", "audio.processResample", "audio.processTimeStretch"})
 	{
 		run(app, command);
 		auditAndCancel(app, "audio-process", "#audio-process");
 	}
+}
+
+TEST_CASE("the offline processing window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "offline-processing"); }));
+	const auto shownWindow = shownDocument(app, "offline-processing");
+	const ui::WindowId window = shownWindow.first;
+	CHECK(test::translated(shownWindow.second));
+	const auto auditPart = [&app, window](const std::string& selector)
+	{
+		INFO(selector);
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	auditPart("#toolbar");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-timeStretch");
+	auditPart("#offline-add-menu");
+	click(app, window, "#offline-add-timeStretch");
+	waitForElement(app, window, "#offline-list listitem.selected");
+	waitForElement(app, window, "#offline-setting-ratio");
+	auditPart("#offline-zones");
+	auditPart("#offline-list-menu");
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
 }
 
 TEST_CASE("the harmony voices dialog has no untranslated text in pseudo mode", "[ui]")
@@ -2135,13 +2169,13 @@ TEST_CASE(
 	click(app, editor, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
 	click(app, panel, "knob[control=\"1\"]");
-	app.ui().key(std::nullopt, "Up");
+	app.ui().key(panel, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			const Json value = app.ui().dom(panel, ".device-value[control=\"1\"]", 0).at("elements");
-			return !value.empty() && value[0].at("text") == "64";
+			return !value.empty() && value[0].at("text") == "65"; // the panel keeps its values
 		}));
 	click(app, panel, "input[control=\"3\"]");
 	REQUIRE(app.waitUntil(
@@ -2160,8 +2194,7 @@ TEST_CASE(
 			return !choice.empty() && choice[0].value("text", std::string()) == ui::pseudoLocalize("No panels");
 		}));
 	audit(app, "midi-device-panel", "#midi-device-panel");
-	click(app, panel, "#device-panel-close");
-	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-panel"); }));
+	app.shell().close(panel);
 	click(app, manager, "#close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-devices"); }));
 }
@@ -2189,6 +2222,24 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
+}
+
+TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.controlRoom");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "control-room"); }));
+	const auto [window, title] = shownDocument(app, "control-room");
+	CHECK(test::translated(title));
+	auditIn(app, window, "#control-room-off");
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", "My channel"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	waitForElement(app, window, "[room=cue1]");
+	waitForElement(app, window, "[room=gain-talkback1]");
+	auditIn(app, window, "#control-room-sections");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")
@@ -2394,6 +2445,12 @@ TEST_CASE("the tempo detection and grid settings dialogs have no untranslated te
 		}));
 	click(app, editor, ".pitchbend-control[lane-action=setupGrid]");
 	auditAndCancel(app, "pitchbend-grid-settings", "#pitchbend-grid-dialog");
+
+	// Dynamics Mapping Setup, from the Dynamics lane's Set button (#737).
+	app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "dynamics"}}}}});
+	waitForElement(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	click(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	auditAndCancel(app, "dynamics-mapping", "#dynamics-mapping-dialog");
 }
 
 TEST_CASE("the fade editor and Detect Silence dialogs have no untranslated text in pseudo mode", "[ui]")

@@ -34,7 +34,9 @@ presets to preferences and clients can tell them from the settings that have a p
   - Editing: Display Warning before Deleting Non-Empty Tracks (`ui.removeTracksWarning`), Default Track Time Type
     (`editing.defaultTimeBase`), Range Tool Splits Partly Selected Events
     (`editing.rangeToolSplitsPartlySelectedEvents`, [range-editing.md](range-editing.md)), Use Up/Down Navigation
-    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Track Selection Follows Event Selection
+    Commands for Selecting Tracks only (`ui.upDownSelectsTracksOnly`), Enable Record on Selected MIDI Track
+    (`editing.recordSelectedMidi`, on by default) and Audio Track (`editing.recordSelectedAudio`, off by default,
+    [midi-recording.md](midi-recording.md)), Track Selection Follows Event Selection
     (`ui.trackSelectionFollowsEvents`, off by default, [track-list.md](track-list.md)), Select Channel/Track on Solo
     (`ui.selectOnSolo`, off by default, [solo-mute-listen.md](solo-mute-listen.md)), Sync Selection in Project Window
     and Mixer (`ui.syncSelection`, on by default, [mixer-window.md](mixer-window.md)), Drag Delay (`editing.dragDelay`,

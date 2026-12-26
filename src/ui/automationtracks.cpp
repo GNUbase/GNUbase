@@ -33,7 +33,7 @@ namespace gnubase::ui
 		constexpr double g_editorEdge = 6.0;    // dp either side of the automation event editor's borders
 		constexpr double g_editorCorner = 12.0; // dp: its top corners tilt, the middle of its top scales
 		constexpr double g_editorMargin = 10.0; // dp between the editor's box and the points in it
-		constexpr double g_volumeFloor = -60.0; // dB at the bottom of a volume lane, as the mixer's fader shows it
+		constexpr double g_volumeFloor = -60.0; // dB at the bottom of a volume lane
 		constexpr double g_reduction = 2.0;     // dp that a drawn curve may stray from the points it keeps
 		constexpr int g_sinePoints = 16;        // points per period of the line tool's sine
 		constexpr double g_pi = 3.14159265358979323846;
@@ -70,14 +70,17 @@ namespace gnubase::ui
 			for (const Json& each : project.at("channels"))
 				if (instrument != 0 && each.at("id") == instrument)
 					key.push_back(each);
+			for (const Json& each : project.at("busses"))
+				if (each.at("id") == track)
+				{
+					key.push_back(each);
+					slots = each.value("slots", Json::array());
+				}
 			for (const Json& each : project.at("slots"))
 				if (std::find(slots.begin(), slots.end(), each.at("id")) != slots.end())
 					key.push_back(each);
-			for (const Json& each : project.at("busses"))
-				if (each.at("id") == track)
-					key.push_back(each);
 			for (const Json& lane : project.at("automation"))
-				if (lane.at("track") == track)
+				if (lane.at("track") == track || lane.value("bus", uint64_t{0}) == track)
 					key.push_back({lane.at("id"), lane.at("target")});
 			return key.dump();
 		}
@@ -174,8 +177,8 @@ namespace gnubase::ui
 		}
 	}
 
-	// ponytail: a volume lane shows -60 dB to the maximum in a straight line, as the mixer's fader does; a fader law
-	// can come with the mixer's.
+	// ponytail: a volume lane shows -60 dB to the maximum in a straight line; the mixer faders' scale
+	// (widgets::volumePosition) when lanes should follow it.
 	double EventDisplay::displayValue(const Json& info, double value)
 	{
 		if (!info.is_object())

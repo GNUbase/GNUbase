@@ -210,6 +210,13 @@ namespace gnubase::engine
 
 	class MidiSequencer;
 
+	// A graph node that only makes one node come after another (graph::NodeKind::LayerInput): it passes nothing on.
+	class OrderingNode : public graph::Processor
+	{
+	public:
+		void process(const graph::ProcessContext& /*context*/) noexcept override {}
+	};
+
 	// What a MIDI or instrument track plays, in the project's samples.
 	struct MidiSequence
 	{
@@ -239,6 +246,10 @@ namespace gnubase::engine
 			bool throughStrip = true;
 		};
 		std::vector<LiveSource> liveSources;
+		// A layered instrument's layer (#1854): the source's sequencer, which the graph runs before this one
+		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
+		std::shared_ptr<const MidiSequencer> layerSource;
+		InstrumentLayer layer;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
@@ -467,6 +478,9 @@ namespace gnubase::engine
 		// MIDI input, so nothing records them. The audio engine fills them before the graph processes a block.
 		graph::EventBuffer& direct() noexcept { return m_direct; }
 
+		// Audio thread, after process: what its input played in the block, after its modifiers, for the layers of the
+		// layered instrument it is the source of (MidiSequence::layerSource).
+		const graph::EventBuffer& playedInput() const noexcept { return m_playedInput; }
 		// Audio thread, after process: what overdubbing and the latch buffer take of the block's input (#1515), for the
 		// recorder: note expression events of an assigned message's values, whose key is g_anyKey, or poly pressure's
 		// key, and of g_latchReset where the latch buffer was reset.
@@ -525,6 +539,22 @@ namespace gnubase::engine
 		// Forgets the notes the inserts and the sends to the track's output hold.
 		void forgetEffects() noexcept;
 		void releaseThru() noexcept; // ends what MIDI thru holds (thru)
+		// What a layer's filter let through of its source's input (played) or of what is played straight to the
+		// instrument (direct): where each note went, as channel * 128 + pitch, g_notes for nowhere, so that its
+		// note-off follows it whatever the filter does meanwhile, and the pedals that are down.
+		struct LayerHolds
+		{
+			LayerHolds() noexcept { to.fill(static_cast<uint16_t>(g_notes)); }
+			std::array<uint16_t, g_notes> to{};
+			std::bitset<size_t{16} * 128> pedals; // by channel * 128 + controller
+			bool any = false;
+		};
+		// Adds the source's input to this layer's, through its filter; without a source, or with another one than
+		// before, ends what the input of the one before holds here first.
+		void takeLayerInput(const MidiSequence& sequence) noexcept;
+		static void passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
+			graph::EventBuffer& to) noexcept;
+		static void releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
 		// (MidiSequence::inputChannel); false if left out. A second note-on for a held key whose
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
@@ -628,7 +658,11 @@ namespace gnubase::engine
 		bool m_chasePending = false; // the last block left a chase still to send (ChaseScratch::sent < count)
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		graph::EventBuffer m_input;
-		graph::EventBuffer m_direct;                      // see direct
+		graph::EventBuffer m_direct;                  // see direct
+		graph::EventBuffer m_playedInput;             // see playedInput
+		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
+		LayerHolds m_layerPlayed;
+		LayerHolds m_layerDirect;
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase
 		std::shared_ptr<LiveControls> m_live;             // see liveControls
 		ControlBits m_heldLive{};                         // see heldLive
@@ -828,6 +862,7 @@ namespace gnubase::engine
 		void process(const graph::ProcessContext& context) noexcept override;
 		// The instrument's latency: a plugin instrument reports it, a built-in one has none (#71, #73).
 		uint32_t latency() const override { return m_instrument ? m_instrument->latency() : 0; }
+		uint64_t settingsSerial() const noexcept override { return m_instrument ? m_instrument->settingsSerial() : 1; }
 
 		uint64_t serial() const noexcept { return m_serial; }
 		// Whether a built-in instrument plays here: an empty slot or an unknown id has none.

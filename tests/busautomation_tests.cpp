@@ -3,6 +3,7 @@
 // parameters have lanes owned by the bus, which play before the bus fader, write while playback runs and are saved
 // with the project.
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
@@ -120,7 +121,7 @@ TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", preGain()}}),
 		ContainsSubstring("already has this automation lane"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "volume"}}}}),
-		ContainsSubstring("direct routing switches only"));
+		ContainsSubstring("direct routing switches"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "strip"}}}}),
 		ContainsSubstring("parameter"));
 	CHECK_THAT(
@@ -462,13 +463,16 @@ TEST_CASE("automation.copy and automation.paste take the lanes of busses, and a 
 
 	SECTION("a bus leaves out what it doesn't have")
 	{
-		const ObjectId volume =
-			run(bus.client, "automationLane.add", {{"track", bus.track}, {"target", {{"type", "volume"}}}})
-				.at("lane")
-				.at("id")
-				.get<ObjectId>();
-		run(bus.client, "automationPoint.add",
-			{{"lane", volume}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "linear"}}}}});
+		// The fader, and the surround panner's position (#188).
+		for (const Json& target : {Json{{"type", "volume"}}, Json{{"type", "strip"}, {"parameter", 80}}})
+		{
+			const ObjectId lane = run(bus.client, "automationLane.add", {{"track", bus.track}, {"target", target}})
+									  .at("lane")
+									  .at("id")
+									  .get<ObjectId>();
+			run(bus.client, "automationPoint.add",
+				{{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}, {"shape", "linear"}}}}});
+		}
 		run(bus.client, "automation.copy", {{"start", 0}, {"end", 48000}, {"tracks", {bus.track}}});
 		CHECK(run(bus.client, "automation.paste", {{"start", 0}, {"end", 48000}, {"tracks", {bus.bus}}})
 				.at("lanes")
@@ -761,4 +765,160 @@ TEST_CASE("the test signal and the main meter follow an output bus's switch lane
 	CHECK(after.first == 0.0);
 	CHECK_THAT(after.second, WithinAbs(0.1, 0.001));
 	CHECK_THAT(mainPeak(), WithinAbs(-20.0, 0.1)); // of the pair that plays now
+}
+
+TEST_CASE("a bus's inserts have automation lanes for their parameters", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const ObjectId main = run(client, "project.get").at("busses").at(0).at("id").get<ObjectId>();
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slot);
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
+
+	// automationLane.targets lists the plugin's parameters with the bus's group and set.
+	const Json targets = run(client, "automationLane.targets", {{"bus", main}}).at("targets");
+	const auto listed = std::find_if(
+		targets.begin(), targets.end(), [&target](const Json& each) { return each.at("target") == target; });
+	REQUIRE(listed != targets.end());
+	CHECK(listed->at("name") == "Gain");
+	CHECK(listed->at("group") == "Gain and pan");
+	CHECK(listed->at("parameterGroup") == "inserts");
+	CHECK(listed->at("parameterSet") == 1);
+	CHECK(listed->at("lane") == 0);
+
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"bus", main}, {"target", target}}).at("lane").at("id").get<ObjectId>();
+	const Json laneJson = run(client, "automationLane.list", {{"bus", main}}).at("lanes").at(0);
+	CHECK(laneJson.at("id") == lane);
+	CHECK(laneJson.at("bus") == main);
+	CHECK(laneJson.at("track") == 0);
+	const Json withLane = run(client, "automationLane.targets", {{"bus", main}}).at("targets");
+	const auto marked = std::find_if(
+		withLane.begin(), withLane.end(), [&target](const Json& each) { return each.at("target") == target; });
+	REQUIRE(marked != withLane.end());
+	CHECK(marked->at("lane") == lane);
+	CHECK_THAT(reject(client, "automationLane.add", {{"bus", main}, {"target", target}}),
+		ContainsSubstring("already has this automation lane"));
+	CHECK_THAT(reject(client, "automationLane.add",
+				   {{"bus", main}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 9999}}}}),
+		ContainsSubstring("has no parameter"));
+
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+
+	// The lane goes with the plugin and undo brings it back.
+	run(client, "plugin.remove", {{"slot", slot}});
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").empty());
+	run(client, "history.undo");
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").size() == 1);
+
+	// Moving the plugin to another slot of the bus keeps the lane; another bus or a channel takes it away.
+	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:eq"}});
+	run(client, "plugin.move", {{"slot", slot}, {"index", 1}});
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").size() == 1);
+	const ObjectId other = run(client, "bus.add", {{"direction", "input"}}).at("bus").at("id").get<ObjectId>();
+	run(client, "plugin.move", {{"slot", slot}, {"channel", other}, {"index", 0}});
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").empty());
+	run(client, "history.undo");
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").size() == 1);
+	const ObjectId channelId = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "plugin.move", {{"slot", slot}, {"channel", channelId}, {"index", 0}});
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").empty());
+	run(client, "history.undo");
+	CHECK(run(client, "automationLane.list", {{"bus", main}}).at("lanes").size() == 1);
+
+	// Saved with the project and loaded again.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "plugin-lane.dawproject").u8string();
+	run(client, "project.save", {{"path", path}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", path}});
+	const Json loaded = run(client, "project.get").at("automation");
+	REQUIRE(loaded.size() == 1);
+	CHECK(loaded.at(0).at("bus") == main);
+	CHECK(loaded.at(0).at("target") == target);
+	CHECK(loaded.at(0).at("points").size() == 1);
+}
+
+TEST_CASE("an output bus insert's parameter lane writes during playback, plays sample-accurately and is saved",
+	"[integration]")
+{
+	Output output;
+	const ObjectId slot = run(output.client, "plugin.insert", {{"channel", output.bus}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(output.client, slot);
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}};
+	const ObjectId lane = output.lane(target);
+	run(output.client, "automationLane.set", {{"lane", lane}, {"write", true}});
+
+	// A curve written while playback runs: 0 dB, then -12 dB, -6 dB and back to 0 dB every 2400 samples.
+	run(output.client, "transport.play");
+	const auto writeGain = [&](double value)
+	{ run(output.client, "parameter.set", {{"channel", output.bus}, {"target", target}, {"value", value}}); };
+	run(output.client, "audio.render", {{"frames", 2400}});
+	writeGain(-12.0);
+	run(output.client, "audio.render", {{"frames", 2400}});
+	writeGain(-6.0);
+	run(output.client, "audio.render", {{"frames", 2400}});
+	writeGain(0.0);
+	run(output.client, "transport.stop");
+	const Json points = output.lanes().at(0).at("points");
+	// The middle write is on the line from the first to the last, so reduction keeps the ramp's ends.
+	REQUIRE(points.size() == 3);
+	CHECK(points.at(0).at("position") == gnubase::test::ticks(0));
+	CHECK(points.at(1).at("position") == gnubase::test::ticks(2400));
+	CHECK(points.at(2).at("position") == gnubase::test::ticks(7200));
+	CHECK(points.at(1).at("value").get<double>() == -12.0);
+	CHECK(points.at(2).at("value").get<double>() == 0.0);
+
+	// Saved with the project, and it plays the same curve after loading.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "master-automation.dawproject").u8string();
+	run(output.client, "project.save", {{"path", path}});
+	run(output.client, "project.new");
+	run(output.client, "project.load", {{"path", path}});
+	gnubase::test::waitForPlugin(output.client, slot);
+	run(output.client, "transport.locate", {{"position", 0}});
+	run(output.client, "transport.play");
+	const auto renderAndCapture = [&](int64_t frames)
+	{
+		const auto start = run(output.client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		run(output.client, "audio.render", {{"frames", frames}});
+		return run(output.client, "audio.capture", {{"channel", 0}, {"start", start}, {"frames", frames}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> played = renderAndCapture(9600);
+
+	// Without reading, the static 0 dB plays: the reference for the sine.
+	run(output.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	run(output.client, "transport.locate", {{"position", 0}});
+	const std::vector<float> reference = renderAndCapture(9600);
+	const auto gain = [](double decibels) { return std::pow(10.0, decibels / 20.0); };
+	const auto expected = [&gain](int64_t position)
+	{
+		if (position < 2400)
+			return gain(0.0);
+		if (position < 7200)
+		{
+			const int64_t sampled = 2400 + ((position - 2400) / 64 * 64);
+			return gain(-12.0 + (12.0 * static_cast<double>(sampled - 2400) / 4800.0));
+		}
+		return gain(0.0);
+	};
+	size_t wrong = 0;
+	size_t first = 0;
+	for (size_t i = 0; i < played.size(); ++i)
+		if (std::abs(played[i] - (reference[i] * static_cast<float>(expected(static_cast<int64_t>(i))))) > 1e-6f &&
+			wrong++ == 0)
+			first = i;
+	INFO(wrong << " wrong samples, the first at frame " << first);
+	CHECK(wrong == 0);
 }

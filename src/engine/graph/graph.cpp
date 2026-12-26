@@ -51,6 +51,8 @@ namespace gnubase::engine::graph
 			return "midiSend";
 		case NodeKind::SoundOutput:
 			return "soundOutput";
+		case NodeKind::LayerInput:
+			return "layerInput";
 		case NodeKind::VcaMeter:
 			return "vcaMeter";
 		case NodeKind::DirectRoute:
@@ -74,11 +76,12 @@ namespace gnubase::engine::graph
 			// Only the output busses that nothing takes in play on the device, as in the engine's hardware routing.
 			graph.nodes.back().toDevice =
 				bus.direction == BusDirection::Output && bus.parent < 0 && bus.parentChannel == 0;
+			graph.nodes.back().deviceInput =
+				bus.direction == BusDirection::Input && bus.parent < 0 && bus.slots.empty();
 		}
 		const int firstChannel = static_cast<int>(snapshot.busses.size());
 		for (const RenderChannel& channel : snapshot.channels)
-			graph.nodes.push_back(
-				{NodeKind::Channel, channel.id, channel.format, nullptr, pannerOutput(channel.panner)});
+			graph.nodes.push_back({NodeKind::Channel, channel.id, channel.format, nullptr, channel.panned});
 		graph.centerGain = panGains(snapshot.panLaw, 0.0).first;
 		std::map<ObjectId, int> slotNodes; // a slot's node, for its side-chain sources (#74)
 		// An output bus with plugin slots (#2911): its source node, its pre-fader slot nodes, then with post-fader
@@ -96,6 +99,8 @@ namespace gnubase::engine::graph
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({kind, object, bus.format, nullptr});
 				graph.nodes.back().toDevice = graph.nodes[i].toDevice;
+				if (kind == NodeKind::BusSource)
+					graph.nodes.back().deviceInput = bus.direction == BusDirection::Input && bus.parent < 0;
 				if (previous >= 0)
 					graph.audio.push_back({previous, node});
 				previous = node;
@@ -255,7 +260,18 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int node = outputNode[i];
 			if (channel.input >= 0)
-				graph.audio.push_back({channel.input, entry[i]});
+			{
+				graph.audio.push_back({channel.input, entry[i], -1, true});
+				if (channel.busChannel >= 0)
+				{
+					// A mono track that takes one channel of the bus (reference manual p. 472) hears that one only.
+					std::vector<int> single(
+						static_cast<size_t>(channelCount(snapshot.busses[static_cast<size_t>(channel.input)].format)),
+						-1);
+					single.at(static_cast<size_t>(channel.busChannel)) = 0;
+					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
+				}
+			}
 			// An audio track records what the channel or the output bus it plays from plays, after that one's fader
 			// (reference manual pp. 472-473): its node reaches the track's first node, and is processed before it.
 			switch (channel.inputMix.kind)
@@ -325,7 +341,7 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
-			const ChannelFormat output = pannerOutput(channel.panner);
+			const ChannelFormat output = channel.panned;
 			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
@@ -366,8 +382,7 @@ namespace gnubase::engine::graph
 			{
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
 					continue;
-				const ChannelFormat format =
-					pannerOutput(cue.panner) == ChannelFormat::Stereo ? ChannelFormat::Stereo : channel.format;
+				const ChannelFormat format = cue.panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::CueSend, channel.id, format, nullptr, ChannelFormat::None,
 					static_cast<uint32_t>(cue.slot)});
@@ -451,6 +466,16 @@ namespace gnubase::engine::graph
 			}
 		}
 
+		// A layered instrument's source comes before its layers, which play its input (RenderChannel::layerOf).
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+			if (const int source = snapshot.channels[i].layerOf; source >= 0)
+			{
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::LayerInput, snapshot.channels[i].id, ChannelFormat::None, nullptr});
+				graph.events.push_back({entry[static_cast<size_t>(source)], node});
+				graph.events.push_back({node, entry[i]});
+			}
+
 		const auto mainMix = std::find_if(
 			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });
 		for (const RenderVca& vca : snapshot.vcas)
@@ -478,7 +503,7 @@ namespace gnubase::engine::graph
 				const RenderChannel& channel = snapshot.channels[i];
 				if (!listens(channel) || outputNode[i] < 0)
 					continue;
-				const ChannelFormat output = pannerOutput(channel.panner);
+				const ChannelFormat output = channel.panned;
 				nodes.push_back(static_cast<int>(graph.nodes.size()));
 				graph.nodes.push_back(
 					{NodeKind::Listen, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr});
@@ -699,6 +724,7 @@ namespace gnubase::engine::graph
 			node.identity = desc.identity;
 			node.chainOf = desc.chainOf;
 			node.toDevice = desc.toDevice;
+			node.deviceInput = desc.deviceInput;
 			node.channels = channelCount(desc.format);
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
 			node.processor = desc.processor.get();
@@ -727,11 +753,11 @@ namespace gnubase::engine::graph
 		// Side-chain connections first, by node and side-chain input, so that each input gets its bus in the order of
 		// its sources' node indices.
 		std::vector<std::map<int, std::vector<int>>> sideChainInputs(m_nodes.size());
+		std::vector<std::vector<std::pair<int, bool>>> mainInputs(m_nodes.size());
 		for (const Connection& connection : graph.audio)
 		{
-			Node& to = m_nodes[static_cast<size_t>(connection.to)];
 			if (connection.port < 0)
-				to.audioInputs.push_back(connection.from);
+				mainInputs[static_cast<size_t>(connection.to)].emplace_back(connection.from, connection.liveInput);
 			else
 				sideChainInputs[static_cast<size_t>(connection.to)][connection.port].push_back(connection.from);
 		}
@@ -741,7 +767,12 @@ namespace gnubase::engine::graph
 		{
 			Node& node = m_nodes[i];
 			node.firstSideChain = sideChainBuses;
-			std::sort(node.audioInputs.begin(), node.audioInputs.end());
+			std::sort(mainInputs[i].begin(), mainInputs[i].end());
+			for (const auto& [from, liveInput] : mainInputs[i])
+			{
+				node.audioInputs.push_back(from);
+				node.audioInputsLive.push_back(liveInput ? 1 : 0);
+			}
 			std::sort(node.eventInputs.begin(), node.eventInputs.end());
 			int ports = 0;
 			for (const auto& [port, froms] : sideChainInputs[i])
@@ -853,11 +884,15 @@ namespace gnubase::engine::graph
 			{
 				Node& node = m_nodes[static_cast<size_t>(index)];
 				uint32_t latency = inputFloor(static_cast<size_t>(index), outputFloor);
+				// Live input from an input bus arrives as late as the bus makes it, but doesn't delay the channel's
+				// own material, so its path latency doesn't count here.
+				for (size_t input = 0; input < node.audioInputs.size(); ++input)
+					if (node.audioInputsLive[input] == 0)
+						latency = std::max(latency, m_nodes[static_cast<size_t>(node.audioInputs[input])].pathLatency);
 				// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows
 				// that channel by an event connection, so both kinds of input count.
-				for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
-					for (const int input : *inputs)
-						latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
+				for (const int input : node.eventInputs)
+					latency = std::max(latency, m_nodes[static_cast<size_t>(input)].pathLatency);
 				// A side-chain input is an audio input of the node too: it counts in the path latency like any other.
 				for (const SideChainBus& bus : node.sideChains)
 					for (const SideChainSource& source : bus.inputs)
@@ -886,20 +921,22 @@ namespace gnubase::engine::graph
 		{
 			Node& node = m_nodes[index];
 			uint32_t longest = inputFloor(index, m_outputLatency);
-			for (const int input : node.audioInputs)
-				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
+			for (size_t input = 0; input < node.audioInputs.size(); ++input)
+				if (node.audioInputsLive[input] == 0)
+					longest = std::max(longest, m_nodes[static_cast<size_t>(node.audioInputs[input])].pathLatency);
 			for (const SideChainBus& bus : node.sideChains)
 				for (const SideChainSource& source : bus.inputs)
 					longest = std::max(longest, m_nodes[static_cast<size_t>(source.from)].pathLatency);
-			const auto addDelay = [&](int fromIndex, int sideChain, InputDelay& delay)
+			const auto addDelay = [&](int fromIndex, bool liveInput, int sideChain, InputDelay& delay)
 			{
 				++delayStates;
 				const Node& from = m_nodes[static_cast<size_t>(fromIndex)];
+				const uint32_t fromLatency = liveInput ? 0 : from.pathLatency;
 				std::shared_ptr<const DelayState> source;
 				if (previous != nullptr)
 					source = previous->findDelay(
 						{m_identities[index], m_senders[static_cast<size_t>(fromIndex)], sideChain});
-				if (from.pathLatency >= longest)
+				if (fromLatency >= longest)
 				{
 					// The input arrives with the longest path: no line. One it had is faded out at the swap.
 					if (source != nullptr)
@@ -913,7 +950,7 @@ namespace gnubase::engine::graph
 					}
 					return;
 				}
-				const uint32_t frames = longest - from.pathLatency;
+				const uint32_t frames = longest - fromLatency;
 				const int channels = std::max(0, from.outputChannels);
 				auto state = std::make_shared<DelayState>();
 				state->storage = m_delayStorage;
@@ -931,10 +968,10 @@ namespace gnubase::engine::graph
 			};
 			node.delays.resize(node.audioInputs.size());
 			for (size_t input = 0; input < node.audioInputs.size(); ++input)
-				addDelay(node.audioInputs[input], -1, node.delays[input]);
+				addDelay(node.audioInputs[input], node.audioInputsLive[input] != 0, -1, node.delays[input]);
 			for (size_t bus = 0; bus < node.sideChains.size(); ++bus)
 				for (SideChainSource& source : node.sideChains[bus].inputs)
-					addDelay(source.from, static_cast<int>(bus), source.delay);
+					addDelay(source.from, false, static_cast<int>(bus), source.delay);
 		}
 		m_delayStorage->samples.assign(delaySamples, 0.0f);
 		m_delayStorage->positions.assign(delaySlots, 0u);
@@ -1389,7 +1426,7 @@ namespace gnubase::engine::graph
 	{
 		const Node& node = m_nodes[i];
 		float* const* audio = m_channels.data() + node.firstChannel;
-		if (node.kind != NodeKind::InputBus || !node.audioInputs.empty()) // input child busses sum their parent's
+		if (!node.deviceInput && (node.kind != NodeKind::InputBus || !node.audioInputs.empty()))
 			for (int c = 0; c < std::max(node.channels, node.outputChannels); ++c)
 				std::memset(audio[c], 0, frames * sizeof(float));
 		for (size_t input = 0; input < node.audioInputs.size(); ++input)

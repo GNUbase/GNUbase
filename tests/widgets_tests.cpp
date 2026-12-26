@@ -365,6 +365,30 @@ TEST_CASE("fader caps follow the mouse, data-value binds faders, and the wheel t
 	CHECK(app.waitUntil([&scrolled] { return scrolled.GetScrollTop() > 0.0F; }));
 }
 
+TEST_CASE("the volume scale has silence at the bottom, 0 dB at three quarters and is finest around it", "[unit]")
+{
+	for (const float maximum : {6.0F, 12.0F})
+	{
+		CHECK(ui::widgets::volumePosition(-144.0F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumePosition(0.0F, maximum) == 0.75F);
+		CHECK(ui::widgets::volumePosition(maximum, maximum) == 1.0F);
+		CHECK(ui::widgets::volumeAt(-0.1F, maximum) == -144.0F);
+		CHECK(ui::widgets::volumeAt(0.75F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumeAt(1.1F, maximum) == maximum);
+		// Each step down the scale covers at least as many dB as the one above it, below 0 dB.
+		float span = 0.0F;
+		for (int percent = 74; percent >= 0; --percent)
+		{
+			const float at = static_cast<float>(percent) / 100.0F;
+			const float level = ui::widgets::volumeAt(at, maximum);
+			CHECK(ui::widgets::volumePosition(level, maximum) == Catch::Approx(at).margin(1e-5));
+			const float next = ui::widgets::volumeAt(at + 0.01F, maximum) - level;
+			CHECK(next > span - 0.001F);
+			span = next;
+		}
+	}
+}
+
 TEST_CASE("slider thumbs follow the mouse, with the track filled up to them", "[ui]")
 {
 	test::UiApp app;
@@ -1538,6 +1562,31 @@ TEST_CASE("a tooltip doesn't outlive the element it belongs to", "[ui][slow]")
 	REQUIRE(app.waitUntil([&app] { return visible(app, "tooltip"); }));
 	remove("corner");
 	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
+}
+
+TEST_CASE("tooltips come again after a widget is removed in the middle of a drag", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	Rml::Element& pan = *page.document->GetElementById("pan");
+	pan.SetAttribute("title", "Pan");
+	pan.SetAttribute("decimals", "0");
+	page.document->GetElementById("volume")->SetAttribute("title", "Volume");
+	const Json box = page.box("#pan");
+	const int x = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
+	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 10));
+	REQUIRE(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Pan: 10");
+	pan.GetParentNode()->RemoveChild(&pan);
+	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
+	// The button is still held, so no click or key hides the tooltip.
+	app.ui().move(std::nullopt, at("#volume"));
+	CHECK(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Volume");
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
 }
 
 TEST_CASE("an element that replaces the one under a resting mouse gets its tooltip", "[ui]")

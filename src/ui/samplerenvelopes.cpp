@@ -170,7 +170,7 @@ namespace gnubase::ui
 			[this, alive = std::weak_ptr<bool>(m_alive), track = m_track](const engine::Result& result)
 			{
 				if (!alive.expired() && track == m_track && !result.ok())
-					showMessage("Edit envelope failed: " + result.error);
+					showError("sampler.editEnvelopeFailed", result.error);
 			},
 			{{"nodes", nodes}, {"sustain", view.sustain}});
 	}
@@ -617,7 +617,7 @@ namespace gnubase::ui
 			selected = insertNodes(view, envelope, copies(source, from), mode);
 			if (selected.empty())
 			{
-				showMessage("The envelope has no room for the nodes");
+				showMessage(m_strings.text("sampler.noRoom"));
 				return;
 			}
 			description = "Duplicate envelope nodes";
@@ -663,7 +663,7 @@ namespace gnubase::ui
 				[](const EnvelopeNode& left, const EnvelopeNode& right) { return left.time < right.time; });
 			if (!ordered)
 			{
-				showMessage("The nodes in between would change places");
+				showMessage(m_strings.text("sampler.nodesChangePlaces"));
 				return;
 			}
 			selected = chosen;

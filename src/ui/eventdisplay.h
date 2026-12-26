@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "engine/metronome/clicks.h"
 #include "engine/midi/quantizesettings.h"
+#include "ui/autoscroll.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
@@ -54,13 +55,6 @@ namespace gnubase::ui
 		double scale = 0.01;    // seconds per dp
 		double top = 0.0;       // dp scrolled down
 		double trackZoom = 1.0; // vertical zoom: track heights times this
-	};
-
-	// How auto-scroll keeps the project cursor in view while playing (reference manual p. 316).
-	enum class AutoScrollMode : uint8_t
-	{
-		Page,       // the view turns a page when the cursor leaves it
-		Stationary, // the cursor stays in the middle and the timeline moves
 	};
 
 	// The project window's tools (#86, reference manual pp. 57-65), in the toolbar's order: what a press in the event
@@ -345,11 +339,11 @@ namespace gnubase::ui
 		// Auto-scroll (reference manual pp. 316-317). Suspended when editing: a click in the event display while
 		// playing suspends it until playback stops or auto-scroll is switched on again.
 		void setAutoScroll(bool on);
-		bool autoScroll() const { return m_autoScroll; }
+		bool autoScroll() const { return m_autoScroll.on(); }
 		void setAutoScrollMode(AutoScrollMode mode);
-		AutoScrollMode autoScrollMode() const { return m_autoScrollMode; }
+		AutoScrollMode autoScrollMode() const { return m_autoScroll.mode(); }
 		void setSuspendAutoScrollWhenEditing(bool suspend);
-		bool suspendAutoScrollWhenEditing() const { return m_suspendWhenEditing; }
+		bool suspendAutoScrollWhenEditing() const { return m_autoScroll.suspendWhenEditing(); }
 		bool autoScrollSuspended() const { return m_suspended; }
 
 		// The ruler's time format, and with it the snap grid's (snap.set's format).
@@ -866,6 +860,7 @@ namespace gnubase::ui
 			Rml::Element* gridTypeButton = nullptr;
 			Rml::Element* gridTypeMenu = nullptr;
 			Rml::Element* zeroCrossingButton = nullptr;
+			Rml::Element* constrainLatencyButton = nullptr; // Constrain Delay Compensation (#119)
 			Rml::Element* nudgeMenu = nullptr;
 			Rml::Element* nudgeButtonsToggle = nullptr; // the points beside the Nudge Settings
 			Rml::Element* nudgeButtonsRow = nullptr;
@@ -925,6 +920,7 @@ namespace gnubase::ui
 		bool revealWritten();
 		void showAutomationMode();
 		void showStates(const engine::Json& project);
+		void showConstrainLatency();
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
 
 		// Importing files (fileimport.cpp).
@@ -1595,12 +1591,19 @@ namespace gnubase::ui
 		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
 		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
-		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
-		// recording.failed: its temporary media ids and stable display event ids for each file and take.
+		// The recording in progress (recording.changed / recording.get), shown as events until recording.added,
+		// recording.failed or a recording.changed without tracks: its temporary media ids and stable display event ids
+		// for each file and take.
 		engine::Json m_recording = engine::Json{{"tracks", engine::Json::array()}};
 		bool m_recordingFresh = false;
 		std::map<std::pair<uint64_t, size_t>, uint64_t> m_recordingEventIds;
 		uint64_t m_nextRecordingEventId = uint64_t{1} << 62;
+		int64_t m_recordingShown = 0; // the project cursor when showProject last drew them
+		// Draws a MIDI or instrument track's takes as parts with their notes and controller events onto its lane; the
+		// one that records, and its held notes, end at the project cursor.
+		void showMidiTakes(const engine::Json& recorded, size_t lane, uint32_t color, const std::vector<int>* drumRows,
+			const std::shared_ptr<const std::vector<PartContents::DrumNotation>>& percussion);
+		void growMidiTakes();                // shows them again once the project cursor has moved on
 		std::string m_partMarksRml;          // what m_partMarks holds
 		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers
@@ -1679,9 +1682,7 @@ namespace gnubase::ui
 		std::vector<TimelineView> m_undo;
 		std::vector<TimelineView> m_redo;
 		std::vector<TimelineView> m_clickRedo; // m_redo before the zoom tool's last click, for Alt's double click
-		bool m_autoScroll = false;
-		AutoScrollMode m_autoScrollMode = AutoScrollMode::Page;
-		bool m_suspendWhenEditing = false;
+		AutoScroll m_autoScroll;               // the user setting ui.autoScroll
 		bool m_suspended = false;
 		TimeFormat m_format = TimeFormat::BarsBeats;
 		bool m_crossHair = true;
@@ -1731,6 +1732,8 @@ namespace gnubase::ui
 		bool m_toolboxKnown = false;        // changed since it was asked for
 		bool m_notifies = true;             // ui.toolSwitchNotification
 		bool m_notifiesKnown = false;
+		bool m_constrainLatency = false; // audio.constrainLatency
+		bool m_constrainLatencyKnown = false;
 		bool m_zoomHorizontalOnly = true; // ui.zoomToolHorizontalOnly
 		bool m_zoomHorizontalOnlyKnown = false;
 		bool m_treatMutedAudioLikeDeleted = true; // editing.treatMutedAudioLikeDeleted

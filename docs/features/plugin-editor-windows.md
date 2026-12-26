@@ -1,11 +1,14 @@
 # Plug-in editor windows (#69)
 
 A plug-in's editor is a window of its plug-in host process, never of GNUbase
-([plugin-api.md](../plugin-api.md#editors-across-processes) has the reasons). `plugin.openEditor`, `plugin.resizeEditor`
-and `plugin.closeEditor` drive it ([plugin-slots.md](plugin-slots.md#editors-69)). In the Inserts rack the edit button of
-a slot opens and closes it; if the plug-in has no editor or can't open it, the button opens the rack's control panel
-with the parameters instead, which the slot's name always does. In the reference a click on the slot itself opens the
-plug-in's control panel (reference manual p. 563).
+([plugin-api.md](../plugin-api.md#editors-across-processes) has the reasons). `plugin.openEditor`,
+`plugin.resizeEditor`, `plugin.setEditorShown` and `plugin.closeEditor` drive it
+([plugin-slots.md](plugin-slots.md#editors-69)). In the Inserts rack the edit button of a slot opens and closes it, and
+adding an effect opens it too; if the plug-in has no editor or can't open it, the rack's control panel opens with the
+parameters instead, which the slot's name always does. Edit Instrument in the instrument rack and the inspector opens a
+hosted instrument's own editor the same way, falling back to the generic panel when it has none. Window > Hide Plug-in
+Windows and Close All Plug-in Windows cover the open editors along with the instrument panels (reference manual pp.
+566, 983). In the reference a click on the slot itself opens the plug-in's control panel (reference manual p. 563).
 
 ## Frame windows
 
@@ -25,8 +28,9 @@ made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent a
 `plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
 one. A floating editor is a window of the plug-in's own, without a frame.
 
-The host has frames on **Windows** so far. On macOS and Linux the CLAP adapter reports that embedded editors aren't
-supported, so only plug-ins with floating editors open one.
+The host has frames on **Windows** and **macOS** so far, and an embedded VST3 editor opens in its plug-in's frame there
+([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On Linux the CLAP adapter reports that embedded editors
+aren't supported, so only plug-ins with floating editors open one, and an embedded VST3 editor cannot show.
 
 ## Windows
 
@@ -61,14 +65,26 @@ frame's content, the plug-in's own part, in the frame's pixels.
   comes from the compositor, once that has what they painted (`DwmFlush`), so it also has what a view presents through a
   flip-model swap chain. A view that only ever draws by itself, not when Windows asks it to
   paint, through OpenGL or an older kind of swap chain, may come out blank.
+- On macOS the view draws into the picture (`cacheDisplayInRect:toBitmapImageRep:`), with one pixel per point, also
+  while the frame is hidden because another application is active. What a view draws with the GPU (Metal, OpenGL) may
+  come out blank.
 - The job waits for the editor's jobs sent before it, so an open and a picture can go out together. It fails while no
   editor is open or the plug-in has it hidden, and for a floating editor, which has no frame.
 
 ## macOS
 
 The host process's main loop runs the main run loop, and with it the main dispatch queue, between the engine's requests,
-50 times a second and without waiting in it, so that plug-ins get their blocks, timers and other sources (#2941).
-Dispatching AppKit's events to windows comes with the frames.
+50 times a second and without waiting in it, so that plug-ins get their blocks, timers and other sources (#2941). Once
+an editor opened, the process is an AppKit application without a Dock icon or a menu bar, and the main loop sends
+AppKit's events to its windows. Each turn has an autorelease pool of its own.
+
+- The frames (`editorframes.mm`) are panels that take the keyboard focus on a click without making the host process the
+  active application, so GNUbase keeps its menu bar.
+- They float in front of GNUbase's windows while GNUbase or one of its plug-in hosts is the active application, and are
+  hidden while another one is, as the palettes of macOS applications are.
+- While the user drags a control or a frame's border, or has a menu or a dialog of the plug-in open, AppKit runs a loop
+  of its own, often for seconds. A timer in it serves the engine's requests.
+- Sizes are in points; macOS scales the views itself.
 
 ## Tests
 
@@ -80,17 +96,25 @@ Dispatching AppKit's events to windows comes with the frames.
   the view painted, and none of a hidden or a floating editor.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
+- `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
+  resize by the engine, its picture and that it goes with the editor. How the frames follow the active application and
+  the user's dragging has no test.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
-- `tests/inserts_ui_tests.cpp` checks the edit button.
-- `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
-  and macOS. On Windows the test format refuses to load a plug-in file before COM is initialized, in scan hosts too.
+- `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
+  resize request that resizes it, hiding and showing, and closing that destroys the frame.
+- `tests/inserts_ui_tests.cpp` checks the edit button, opening an effect's editor when it is added, Hide and Close All
+  Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events.
+- `tests/instrumentrack_ui_tests.cpp` checks the instrument rack's and inspector's Edit Instrument opening a hosted
+  instrument's own editor, also showing it again when Window > Hide Plug-in Windows hid it.
+- `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, and that work a plug-in posts to its main thread runs
+  without an editor, on Windows and macOS. On Windows the test format refuses to load a plug-in file before COM is
+  initialized, in scan hosts too.
 
 ## Not yet
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
-- Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
-- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and
-  closing all plug-in windows (reference manual p. 566).
-- Opening the editor when a plug-in is added; today the rack's control panel opens.
+- Frames on X11 and Wayland.
+- The host process's event loop finding the keys an editor didn't handle and forwarding them
+  ([plugin-editor-keys.md](plugin-editor-keys.md)).
+- The editor header, sharp scaling on HiDPI monitors and the UI scale, and minimizing with GNUbase.

@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -1469,6 +1470,100 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 	}
 }
 
+TEST_CASE("render in place keeps the surround panner where the file lacks it (#188)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"output", bus}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 25.0}}}});
+	const Session::Track other = project.addTrack("Other", 1); // a mixdown needs several
+	run(project.client, "channel.set", {{"channel", other.channel}, {"output", bus}});
+	const Json lane = run(project.client, "automationLane.add",
+		{{"track", mono.track}, {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}})
+						  .at("lane")
+						  .at("id");
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"channelSettings", false}, {"dry", false}, {"channelSettings", true}, {"completeSignalPath", false}}));
+	CAPTURE(processing, mixdown);
+	const bool rendered = mixdown || processing == "completeSignalPath"; // the pan
+	const Json tracks = mixdown ? Json::array({mono.track, other.track}) : Json::array({mono.track});
+	// While it renders, what the file doesn't hold can change.
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			const Json set = {{"channel", mono.channel}, {"surround", {{"front", -0.5}}}};
+			const Json point = {{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}}}}};
+			if (rendered)
+			{
+				CHECK_THAT(reject(project.client, "channel.set", set), ContainsSubstring("being rendered"));
+				CHECK_THAT(reject(project.client, "automationPoint.add", point), ContainsSubstring("being rendered"));
+			}
+			else
+			{
+				run(project.client, "channel.set", set);
+				run(project.client, "automationPoint.add", point);
+			}
+		});
+	INFO(finished.dump());
+	REQUIRE(finished.at("state") == "done");
+	const Json track = finished.at("result").at("tracks").at(0);
+	const Json state = run(project.client, "project.get");
+	for (const Json& channel : state.at("channels"))
+		if (channel.at("track") == track)
+		{
+			CHECK(channel.at("format") == (rendered ? "5.1" : "mono"));
+			CHECK(channel.at("pan") == (rendered ? 0.0 : -0.5));
+			CHECK(channel.at("surround").at("front") == (rendered ? 1.0 : -0.5));
+			CHECK(channel.at("surround").at("lfe") == (rendered ? 0.0 : 25.0));
+		}
+}
+
+TEST_CASE("a complete signal path and a mixdown give the new track the 3D or Ambisonics format of the bus (#188, #190)",
+	"[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("7.1.4", "5.1.2", "1OA");
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"completeSignalPath", false}, {"completeSignalPath", true}, {"channelSettings", true}}));
+	CAPTURE(format, processing, mixdown);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", format}}).at("bus").at("id");
+	const Session::Track one = project.addTrack("One", 1);
+	const Session::Track two = project.addTrack("Two");
+	for (const ObjectId channel : {one.channel, two.channel})
+		run(project.client, "channel.set", {{"channel", channel}, {"output", bus}});
+	run(project.client, "channel.set", {{"channel", one.channel}, {"pan", -0.5}, {"surround", {{"front", -0.5}}}});
+	gnubase::test::TempDir folder;
+	const auto played = [&]
+	{
+		const Json result = run(project.client, "mixdown.export",
+			{{"folder", folder.path().u8string()}, {"name", "bus"}, {"channels", {bus}}, {"start", 0}, {"end", 4000},
+				{"sampleFormat", "float32"}});
+		return samplesOf(result.at("files").at(0).at("path").get<std::string>());
+	};
+	const Json tracks = mixdown ? Json::array({one.track, two.track}) : Json::array({one.track});
+	if (!mixdown)
+		run(project.client, "track.set", {{"track", two.track}, {"enabled", false}});
+	const std::vector<float> before = played();
+
+	const Json result = run(project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"sourceTracks", "mute"}});
+	REQUIRE(result.at("tracks").size() == 1);
+	Json channel;
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("channels"))
+		if (each.at("track") == result.at("tracks").at(0))
+			channel = each;
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("format") == format);
+	CHECK(channel.at("output") == bus);
+	// Each channel of the file plays on its own speaker: the bus plays what it played.
+	const std::vector<float> after = played();
+	CHECK(std::any_of(after.begin(), after.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
+	CHECK(nullTest(after, before) < 1e-6F);
+}
+
 TEST_CASE("render in place with channel settings keeps the post-fader slots on the new track (#3023)", "[integration]")
 {
 	Session project;
@@ -2418,6 +2513,42 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 		CHECK(peakOf(before[i]) > 0.01f);
 		CHECK(firstDifference(during[i], before[i]) == -1);
 	}
+}
+
+TEST_CASE("freezes and renders in place don't follow an editor's track loop (#719)", "[integration]")
+{
+	Session project;
+	const Session::Track synth = project.addSynth();
+	const std::string render = GENERATE("freeze", "channelSettings", "dry");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+			const std::vector<float> samples =
+				samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+			run(project.client, "track.unfreeze", {{"tracks", {synth.track}}});
+			return samples;
+		}
+		const Json result = run(
+			project.client, "track.renderInPlace", {{"tracks", {synth.track}}, {"tail", 0}, {"processing", render}});
+		const std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	const std::vector<float> before = rendered();
+	CHECK(peakOf(before) > 0.01f);
+	const Json parts = run(project.client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 1);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0).at("id")}}});
+	run(project.client, "editor.set",
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", 1720320 / 4}});
+	size_t playing = 0;
+	for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+		playing += channel.notes.size();
+	CHECK(playing > 3); // the live snapshot does
+	CHECK(firstDifference(rendered(), before) == -1);
 }
 
 TEST_CASE("Solo Editor plays a frozen track's file only while one of its parts is soloed", "[integration]")

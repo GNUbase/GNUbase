@@ -36,6 +36,7 @@ add_executable(gnubase-tests
 	accessibility_tests.cpp
 	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
+	adm_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
 	appwindows_ui_tests.cpp
@@ -45,6 +46,7 @@ add_executable(gnubase-tests
 	articulationmaps_ui_tests.cpp
 	articulationnames_tests.cpp
 	audio_tests.cpp
+	audiocd_ui_tests.cpp
 	audioconnections_ui_tests.cpp
 	audiofile_tests.cpp
 	audiofunctions_tests.cpp
@@ -87,6 +89,8 @@ add_executable(gnubase-tests
 	controllerlanes_ui_tests.cpp
 	controllernames_tests.cpp
 	controllernames_ui_tests.cpp
+	controlroom_tests.cpp
+	controlroom_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	cuemixes_tests.cpp
@@ -101,6 +105,7 @@ add_executable(gnubase-tests
 	drummachine_ui_tests.cpp
 	drummaps_tests.cpp
 	editors_tests.cpp
+	editortimeline_ui_tests.cpp
 	effectchains_tests.cpp
 	effects_tests.cpp
 	emptytracks_tests.cpp
@@ -146,6 +151,7 @@ add_executable(gnubase-tests
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
 	layered_tests.cpp
+	layered_ui_tests.cpp
 	link_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
@@ -172,6 +178,7 @@ add_executable(gnubase-tests
 	meterpanel_tests.cpp
 	metronome_tests.cpp
 	metronome_ui_tests.cpp
+	midi2_tests.cpp
 	midi_tests.cpp
 	mididevice_tests.cpp
 	mididevices_ui_tests.cpp
@@ -190,16 +197,20 @@ add_executable(gnubase-tests
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
 	missingfiles_ui_tests.cpp
+	missingports_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
+	mixercontrols_ui_tests.cpp
 	mixerfunctions_tests.cpp
 	mixerfunctions_ui_tests.cpp
 	mixersnapshots_tests.cpp
 	mixersnapshots_ui_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
+	modulators_tests.cpp
 	monitoring_tests.cpp
+	movieaudio_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
 	noteconverter_tests.cpp
@@ -207,6 +218,7 @@ add_executable(gnubase-tests
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
 	offlineprocessing_tests.cpp
+	offlineprocessing_ui_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
@@ -250,6 +262,7 @@ add_executable(gnubase-tests
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	renderinplace_tests.cpp
+	rexfile_tests.cpp
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp
@@ -275,8 +288,10 @@ add_executable(gnubase-tests
 	streaming_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
+	surround_tests.cpp
 	svg_tests.cpp
 	syncinput_tests.cpp
+	systemcomponents_tests.cpp
 	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
@@ -296,6 +311,8 @@ add_executable(gnubase-tests
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
 	tracklock_tests.cpp
+	trackloop_tests.cpp
+	trackmeters_ui_tests.cpp
 	trackpresets_tests.cpp
 	trackselection_ui_tests.cpp
 	trackversions_tests.cpp
@@ -388,6 +405,16 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
+	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)
+	list(JOIN GNUBASE_BRIDGES "," bridges)
+	set_property(SOURCE pluginbridge_tests.cpp PROPERTY COMPILE_DEFINITIONS
+		"GNUBASE_BRIDGES=\"${bridges}\""
+		"GNUBASE_BRIDGE_PLUGINS_DIR=\"${CMAKE_BINARY_DIR}/bridge-?/plugins/$<CONFIG>\""
+		"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+	foreach(bridge IN LISTS GNUBASE_BRIDGES)
+		add_dependencies(gnubase-tests gnubase-bridge-${bridge})
+	endforeach()
 	if(WIN32)
 		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
 	endif()
@@ -407,6 +434,22 @@ if(GNUBASE_TEST_PLUGINS)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
 	add_dependencies(gnubase-tests gnubase-testpluginhost gnubase-pluginhost)
+	# The LV2 adapter's tests and their bundle (lv2adapter/README.md), where the plugin host has the adapter.
+	if(TARGET gnubase-pluginhost-lv2)
+		add_subdirectory(lv2adapter)
+		target_sources(gnubase-tests PRIVATE lv2_adapter_tests.cpp)
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-lv2)
+		set_property(SOURCE lv2_adapter_tests.cpp PROPERTY COMPILE_DEFINITIONS
+			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
+		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
+	endif()
+	# The Audio Unit adapter's tests, with the test plugins that are built as Audio Units, and the frames on macOS.
+	if(APPLE)
+		target_sources(gnubase-tests PRIVATE au_adapter_tests.mm)
+		set_source_files_properties(au_adapter_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc COMPILE_DEFINITIONS
+			"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-au "-framework AppKit")
+	endif()
 else()
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_NO_TEST_PLUGINS)
 endif()
@@ -525,6 +568,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gnubase_target_defaults(gnubase-testcompositor)
 	target_sources(gnubase-tests PRIVATE wayland_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testcompositor)
+endif()
+# For jobs that run only some of the tests on a slow machine, such as macos-plugins.yml: the other files' tests are
+# neither built nor known to ctest. After every target_sources above.
+set(GNUBASE_TEST_FILES "" CACHE STRING
+	"Regular expression: build only the *_tests files whose names match it into gnubase-tests (empty: all)")
+if(GNUBASE_TEST_FILES)
+	get_target_property(testSources gnubase-tests SOURCES)
+	foreach(source IN LISTS testSources)
+		get_filename_component(name "${source}" NAME)
+		if(name MATCHES "_tests\\.(cpp|mm)$" AND NOT name MATCHES "${GNUBASE_TEST_FILES}")
+			list(REMOVE_ITEM testSources "${source}")
+		endif()
+	endforeach()
+	set_property(TARGET gnubase-tests PROPERTY SOURCES ${testSources})
 endif()
 gnubase_target_defaults(gnubase-tests) # also defines GNUBASE_SANITIZED in sanitizer builds, too slow for benchmarks
 

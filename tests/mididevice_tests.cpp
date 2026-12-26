@@ -11,6 +11,8 @@
 #include "testutils/testutils.h"
 #ifdef _WIN32
 #include "platform/midi/winmm.h"
+#include "platform/midi/wms.h"
+#include "testutils/fakewms.h"
 #endif
 #ifdef __APPLE__
 #include "platform/midi/coremidi.h"
@@ -312,6 +314,35 @@ namespace
 		MIDIEndpointRef m_source = 0;
 		MIDIEndpointRef m_destination = 0;
 	};
+#endif
+
+#ifdef _WIN32
+	// The names of a backend's inputs or outputs.
+	std::vector<std::string> portNames(Backend& backend, bool input)
+	{
+		std::vector<std::string> names;
+		for (const PortInfo& port : backend.ports())
+			if (port.input == input)
+				names.push_back(port.name);
+		return names;
+	}
+
+	PortInfo portNamed(Backend& backend, const std::string& name, bool input)
+	{
+		INFO("port " << name);
+		const std::vector<PortInfo> ports = backend.ports();
+		const auto found = std::find_if(ports.begin(), ports.end(),
+			[&name, input](const PortInfo& port) { return port.name == name && port.input == input; });
+		REQUIRE(found != ports.end());
+		return *found;
+	}
+
+	gnubase::midi::WmsOptions with(const gnubase::test::FakeWms& api)
+	{
+		gnubase::midi::WmsOptions options;
+		options.factories = api.factories();
+		return options;
+	}
 #endif
 
 #if defined(__APPLE__) || defined(__linux__)
@@ -798,8 +829,23 @@ TEST_CASE("every hardware MIDI backend keeps the port contract", "[.hardware]")
 	const std::string sendTo = loopback.substr(0, arrow);
 	const std::string receiveFrom = arrow == std::string::npos ? loopback : loopback.substr(arrow + 1);
 	for (const std::unique_ptr<Backend>& backend : makeBackends())
-		if (backend->name() != "dummy")
-			checkContract(*backend, sendTo, receiveFrom);
+	{
+		if (backend->name() == "dummy")
+			continue;
+		if (!backend->replaces().empty())
+		{
+			try
+			{
+				backend->ports();
+			}
+			catch (const std::runtime_error& error)
+			{
+				WARN(backend->name() << " isn't used here: " << error.what());
+				continue;
+			}
+		}
+		checkContract(*backend, sendTo, receiveFrom);
+	}
 }
 
 #ifdef _WIN32
@@ -823,6 +869,216 @@ TEST_CASE("the WinMM backend lists its ports and refuses unknown ones", "[unit]"
 	Inbox inbox;
 	CHECK_THROWS_AS(backend->openInput("no such port", inbox.receiver()), std::runtime_error);
 	CHECK_THROWS_AS(backend->openOutput("no such port"), std::runtime_error);
+}
+
+TEST_CASE("the Windows MIDI Services backend keeps the port contract", "[integration]")
+{
+	gnubase::test::FakeWms api;
+	api.plug({L"loop-a", L"Loop A", true, {}, {}, L"loop-b"});
+	api.plug({L"loop-b", L"Loop B", true, {}, {}, L"loop-a"});
+	api.plug({L"old", L"Old Synth", false, {}, {}, L""});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+	checkContract(*backend, "Loop A", "Loop B");
+	checkContract(*backend, "Old Synth", "Old Synth");
+	CHECK(portNamed(*backend, "Loop A", true).midi2);
+	CHECK(!portNamed(*backend, "Old Synth", true).midi2);
+	CHECK(api.connections() == 0); // every port closed again
+
+	// A MIDI 1.0 device's port gets MIDI 1.0 packets, a MIDI 2.0 one's the resolution there is.
+	MidiMessage fine;
+	std::array<MidiMessage, 4> messages;
+	REQUIRE(receiveMidi2Voice(0x40903C00, 0x12340000, messages) == 1);
+	fine = messages[0];
+	const size_t before = api.sent().size();
+	backend->openOutput(portNamed(*backend, "Loop A", false).id)->send(fine, hostTime());
+	backend->openOutput(portNamed(*backend, "Old Synth", false).id)->send(fine, hostTime());
+	const auto sent = api.sent();
+	REQUIRE(sent.size() == before + 2);
+	CHECK(sent[before].words == std::vector<uint32_t>{0x40903C00, 0x12340000});
+	CHECK(sent[before + 1].words == std::vector<uint32_t>{0x20903C09});
+}
+
+TEST_CASE("Windows MIDI Services ports are the groups that a device's blocks use", "[integration]")
+{
+	gnubase::test::FakeWms api;
+	// Function blocks count, and the group terminal blocks don't then: one both ways on groups 1 and 2, one that only
+	// receives on group 5, and one that is off.
+	api.plug(
+		{L"synth", L"Synth", true, {{L"Main", 0, 2, 3, true}, {L"Rhythm", 4, 1, 1, true}, {L"Spare", 8, 1, 3, false}},
+			{{L"USB", 0, 16, 3, true}}, L""});
+	// A USB device without function blocks.
+	api.plug({L"keys", L"Keys", true, {}, {{L"Keys Out", 0, 1, 2, true}}, L""});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+	CHECK(portNames(*backend, true) ==
+		std::vector<std::string>{"Synth (Group 1, Main)", "Synth (Group 2, Main)", "Keys"});
+	CHECK(portNames(*backend, false) ==
+		std::vector<std::string>{"Synth (Group 1, Main)", "Synth (Group 2, Main)", "Synth (Group 5, Rhythm)"});
+	const PortInfo second = portNamed(*backend, "Synth (Group 2, Main)", true);
+	CHECK(second.id == "synth group 2");
+
+	// Each port gets its group's messages, whole, through one connection, at the service's time.
+	Inbox one;
+	Inbox two;
+	const auto first = backend->openInput(portNamed(*backend, "Synth (Group 1, Main)", true).id, one.receiver());
+	auto other = backend->openInput(second.id, two.receiver());
+	CHECK(api.connections() == 1);
+	LARGE_INTEGER ticks{};
+	const HostTime before = hostTime();
+	QueryPerformanceCounter(&ticks);
+	const HostTime after = hostTime();
+	api.play(L"synth", {0x41903C00, 0x12340000, 0x41603C00, 0xA0000000, 0x40803C00, 0x43210000},
+		static_cast<uint64_t>(ticks.QuadPart));
+	REQUIRE(two.messages().size() == 2);
+	CHECK(two.messages()[0].first.packet == std::array<uint32_t, 2>{0x40903C00, 0x12340000});
+	CHECK(two.messages()[1].first.packet == std::array<uint32_t, 2>{0x40603C00, 0xA0000000});
+	CHECK(two.messages()[0].second >= before - 1000); // the counter ticks in steps of 100 ns
+	CHECK(two.messages()[0].second <= after);
+	REQUIRE(one.messages().size() == 1);
+	other.reset();
+	api.play(L"synth", {0x41903C00, 0x12340000}, 0);
+	CHECK(two.messages().size() == 2);
+
+	// What is sent goes out on the port's group.
+	backend->openOutput(portNamed(*backend, "Synth (Group 5, Rhythm)", false).id)->send(noteOn(36), hostTime());
+	CHECK(api.sent().back().words[0] == 0x44902400);
+}
+
+TEST_CASE("Windows MIDI Services sends MIDI 1.0 packets where a MIDI 2.0 endpoint speaks MIDI 1.0", "[integration]")
+{
+	gnubase::test::FakeWms api;
+	// An interface: a MIDI 2.0 block, its DIN output and input on one group, where only the output is MIDI 1.0, and a
+	// block of MIDI 1.0 that shares the last group with one that isn't.
+	api.plug({L"box", L"Box", true,
+		{{L"Main", 0, 1, 3, true, 0}, {L"DIN Out", 1, 1, 1, true, 2}, {L"Pads", 1, 1, 2, true, 0},
+			{L"Both", 2, 1, 3, true, 0}, {L"Old", 2, 1, 1, true, 1}},
+		{}, L""});
+	// A USB device with a group terminal block of the MIDI 1.0 protocol, and an endpoint configured for MIDI 1.0.
+	api.plug({L"usb", L"USB Synth", true, {}, {{L"USB", 0, 1, 3, true, 1}}, L""});
+	api.plug({L"plain", L"Plain", true, {{L"Main", 0, 1, 3, true, 0}}, {}, L"", 1});
+	api.plug({L"new", L"New", true, {{L"Main", 0, 1, 3, true, 0}}, {}, L"", 2});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+
+	std::array<MidiMessage, 4> messages;
+	REQUIRE(receiveMidi2Voice(0x40903C00, 0x12340000, messages) == 1);
+	const MidiMessage fine = messages[0];
+	const auto sends = [&](Output& output)
+	{
+		output.send(fine, hostTime());
+		return api.sent().back().words;
+	};
+	using Words = std::vector<uint32_t>;
+	const auto check = [&](const std::string& name, bool midi2, const Words& words)
+	{
+		INFO(name);
+		const PortInfo port = portNamed(*backend, name, false);
+		CHECK(port.midi2 == midi2);
+		CHECK(sends(*backend->openOutput(port.id)) == words);
+	};
+	check("Box (Group 1, Main)", true, {0x40903C00, 0x12340000});
+	check("Box (Group 2, DIN Out)", false, {0x21903C09});
+	CHECK(portNamed(*backend, "Box (Group 2, DIN Out)", true).midi2); // the pads
+	check("Box (Group 3, Both)", false, {0x22903C09});                // MIDI 1.0 messages, which both blocks take
+	check("USB Synth", false, {0x20903C09});
+	check("Plain", false, {0x20903C09});
+	CHECK(!portNamed(*backend, "Plain", true).midi2);
+	check("New", true, {0x40903C00, 0x12340000});
+
+	// An output that is open already follows its block once the ports are listed again, both ways.
+	const auto output = backend->openOutput(portNamed(*backend, "New", false).id);
+	CHECK(sends(*output) == Words{0x40903C00, 0x12340000});
+	const std::string device = portNamed(*backend, "New", false).device;
+	api.setFunctionBlocks(L"new", {{L"DIN", 0, 1, 3, true, 1}});
+	CHECK(portNamed(*backend, "New", false).device == device); // so it stays open
+	CHECK(sends(*output) == Words{0x20903C09});
+	api.setFunctionBlocks(L"new", {{L"Main", 0, 1, 3, true, 0}});
+	backend->ports();
+	CHECK(sends(*output) == Words{0x40903C00, 0x12340000});
+}
+
+TEST_CASE("Windows MIDI Services reports devices that come, change and go", "[integration]")
+{
+	gnubase::test::FakeWms api;
+	api.plug({L"keys", L"Keys", true, {}, {}, L""});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+	std::atomic<int> changes{0};
+	backend->onPortsChanged([&changes] { ++changes; });
+	const PortInfo keys = portNamed(*backend, "Keys", true);
+	const int listed = changes; // once at most for all that the watcher finds first
+	CHECK(listed <= 1);
+	CHECK(portNamed(*backend, "Keys", true).device == keys.device);
+
+	// A device declares its function blocks after it came: other ports, and the first group's stays the same one.
+	api.setFunctionBlocks(L"keys", {{L"Keyboard", 0, 1, 2, true}, {L"Pads", 1, 1, 2, true}});
+	CHECK(changes == listed + 1);
+	CHECK(portNames(*backend, true) == std::vector<std::string>{"Keys (Group 1, Keyboard)", "Keys (Group 2, Pads)"});
+	CHECK(portNames(*backend, false).empty());
+	CHECK(portNamed(*backend, "Keys (Group 1, Keyboard)", true).id == keys.id);
+
+	// Unplugged and back between two listings: the same id, but another device, with a connection of its own.
+	Inbox inbox;
+	const auto dead = backend->openInput(keys.id, inbox.receiver());
+	api.unplug(L"keys");
+	CHECK(changes == listed + 2);
+	api.plug({L"keys", L"Keys", true, {}, {}, L""});
+	CHECK(changes == listed + 3);
+	const PortInfo back = portNamed(*backend, "Keys", true);
+	CHECK(back.id == keys.id);
+	CHECK(back.device != keys.device);
+	const auto alive = backend->openInput(back.id, inbox.receiver());
+	CHECK(api.connections() == 2);
+}
+
+TEST_CASE("Windows MIDI Services is refused where Windows doesn't have it or uses the older APIs", "[unit]")
+{
+	gnubase::test::FakeWms api;
+	api.plug({L"keys", L"Keys", true, {}, {}, L""});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+	CHECK(backend->replaces() == "winmm");
+	api.setInstalled(false);
+	CHECK_THROWS_AS(backend->ports(), std::runtime_error);
+	api.setInstalled(true);
+	api.setApiMode(1);
+	CHECK_THROWS_AS(backend->ports(), std::runtime_error);
+	api.setApiMode(0);
+	CHECK(portNames(*backend, true) == std::vector<std::string>{"Keys"}); // tried again with each listing
+}
+
+// With the real API, where this Windows has it, through the service's diagnostic loopback endpoints.
+TEST_CASE("Windows MIDI Services loops MIDI 2.0 through its own endpoints", "[integration]")
+{
+	gnubase::midi::WmsOptions options;
+	options.diagnosticPorts = true;
+	const std::unique_ptr<Backend> backend = makeWmsBackend(options);
+	std::vector<PortInfo> ports;
+	try
+	{
+		ports = backend->ports();
+	}
+	catch (const std::runtime_error& error)
+	{
+		SKIP("Windows MIDI Services isn't here: " << error.what());
+	}
+	const auto to = std::find_if(ports.begin(), ports.end(), [](const PortInfo& port) { return !port.input; });
+	REQUIRE(to != ports.end());
+	const auto from = std::find_if(
+		ports.begin(), ports.end(), [&to](const PortInfo& port) { return port.input && port.device != to->device; });
+	REQUIRE(from != ports.end());
+	checkContract(*backend, to->name, from->name);
+
+	Inbox inbox;
+	const auto input = backend->openInput(from->id, inbox.receiver());
+	const auto output = backend->openOutput(to->id);
+	const std::array<std::array<uint32_t, 2>, 3> packets{
+		{{0x40903C00, 0x12340000}, {0x40003C4A, 0xC0000001}, {0x40803C00, 0x43210000}}};
+	for (const std::array<uint32_t, 2>& packet : packets)
+	{
+		std::array<MidiMessage, 4> messages;
+		REQUIRE(receiveMidi2Voice(packet[0], packet[1], messages) == 1);
+		output->send(messages[0], hostTime());
+	}
+	REQUIRE(inbox.waitFor(packets.size()));
+	for (size_t i = 0; i < packets.size(); ++i)
+		CHECK(inbox.messages()[i].first.packet == packets[i]);
 }
 #endif
 

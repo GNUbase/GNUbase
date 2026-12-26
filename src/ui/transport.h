@@ -67,6 +67,8 @@ namespace gnubase::ui
 	//   field="autoQuantize"         a button that switches the project's auto quantize (quantize.set autoQuantize,
 	//                                reference manual p. 353), checked while it is on (quantize.get, quantize.changed)
 	//   field="countIn"              a button that switches metronome.set countIn.enabled, following metronome.changed
+	//   field="constrainLatency"     a button that switches Constrain Delay Compensation (the user setting
+	//                                audio.constrainLatency, reference manual pp. 306, 994), checked while it is on
 	//   field="clickPattern"         the signature and click count at the cursor; opens the Click Pattern Editor
 	//   field="tap"                  Tap Tempo: clicks on it in time set the tempo (tempo.tap, by the user setting
 	//                                transport.tapTempoMode) once they stop for two seconds; meanwhile the tempo
@@ -232,12 +234,14 @@ namespace gnubase::ui
 		std::chrono::steady_clock::time_point m_wheeled;
 		std::optional<Subscription> m_wheelPause;
 		bool m_tempoTrackActive = false;
-		bool m_autoQuantize = false; // quantize.get's autoQuantize
-		bool m_countIn = false;      // metronome.get's countIn.enabled
-		bool m_externalSync = false; // sync.get's sources.externalSync
-		std::string m_syncRate;      // and its status.frameRate, empty while playback isn't locked
-		bool m_link = false;         // link.get's enabled
-		uint64_t m_linkPeers = 0;    // and its peers
+		bool m_autoQuantize = false;          // quantize.get's autoQuantize
+		bool m_countIn = false;               // metronome.get's countIn.enabled
+		bool m_constrainLatency = false;      // audio.constrainLatency
+		bool m_constrainLatencyKnown = false; // from settings.changed, which the first read must not undo
+		bool m_externalSync = false;          // sync.get's sources.externalSync
+		std::string m_syncRate;               // and its status.frameRate, empty while playback isn't locked
+		bool m_link = false;                  // link.get's enabled
+		uint64_t m_linkPeers = 0;             // and its peers
 		engine::Json m_clickPatterns = engine::Json::array();
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds

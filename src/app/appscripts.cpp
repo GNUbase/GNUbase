@@ -272,38 +272,52 @@ namespace gnubase::app
 				m_openExternally(path, false);
 				return engine::Json::object();
 			});
-		m_lua.addFunction("ui.chooseMixdownFolder",
-			[this](const engine::Json&)
+		// The OS's folder dialog for a text field: the folder becomes its value, and the field gets the event chosen,
+		// with the parameter error if the dialog failed.
+		const auto chooseFolder = [this](
+									  const std::string& id, const std::string& title, const std::string& chosenEvent)
+		{
+			const ui::Window& window = callingWindow();
+			for (int i = 0; i < window.context().GetNumDocuments(); ++i)
 			{
-				const ui::Window& window = callingWindow();
-				for (int i = 0; i < window.context().GetNumDocuments(); ++i)
-				{
-					Rml::Element* field = window.context().GetDocument(i)->GetElementById("mixdown-folder");
-					if (field == nullptr)
-						continue;
-					ui::FileDialog dialog;
-					dialog.kind = ui::FileDialogKind::Folder;
-					dialog.title = "Mixdown Folder";
-					dialog.parent = window.id();
-					dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
-					m_shell.showFileDialog(dialog,
-						[watched = field->GetObserverPtr()](const ui::FileDialogResult& chosen)
+				Rml::Element* field = window.context().GetDocument(i)->GetElementById(id);
+				if (field == nullptr)
+					continue;
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Folder;
+				dialog.title = title;
+				dialog.parent = window.id();
+				dialog.location = std::filesystem::u8path(field->GetAttribute<Rml::String>("value", ""));
+				m_shell.showFileDialog(dialog,
+					[watched = field->GetObserverPtr(), chosenEvent](const ui::FileDialogResult& chosen)
+					{
+						Rml::Element* live = watched.get();
+						if (live == nullptr || live->GetOwnerDocument() == nullptr)
+							return;
+						if (!chosen.error.empty())
 						{
-							Rml::Element* live = watched.get();
-							if (live == nullptr || live->GetOwnerDocument() == nullptr)
-								return;
-							if (!chosen.error.empty())
-							{
-								live->DispatchEvent("mixdownfolderchosen", {{"error", Rml::Variant(chosen.error)}});
-							}
-							else if (!chosen.files.empty())
-							{
-								live->SetAttribute("value", chosen.files.front().u8string());
-								live->DispatchEvent("mixdownfolderchosen", {});
-							}
-						});
-					return engine::Json::object();
-				}
+							live->DispatchEvent(chosenEvent, {{"error", Rml::Variant(chosen.error)}});
+						}
+						else if (!chosen.files.empty())
+						{
+							live->SetAttribute("value", chosen.files.front().u8string());
+							live->DispatchEvent(chosenEvent, {});
+						}
+					});
+				return;
+			}
+		};
+		m_lua.addFunction("ui.chooseMixdownFolder",
+			[chooseFolder](const engine::Json&)
+			{
+				chooseFolder("mixdown-folder", "Mixdown Folder", "mixdownfolderchosen");
+				return engine::Json::object();
+			});
+		// For any dialog's field: its id.
+		m_lua.addFunction("ui.chooseFolder",
+			[chooseFolder](const engine::Json& parameters)
+			{
+				chooseFolder(parameters.at("field").get<std::string>(), "Destination Folder", "folderchosen");
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.luaReference",

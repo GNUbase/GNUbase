@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/meters.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "ui/devicepanels.h"
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
@@ -78,7 +80,12 @@ namespace gnubase::ui
 	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
 	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
+	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
+	// bus "id:channel", and such a value as channel.set's input and inputChannel.
+	std::string inputChoice(const engine::Json& channel);
+	engine::Json inputRoute(const std::string& choice);
 
 	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
 	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
@@ -138,6 +145,8 @@ namespace gnubase::ui
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
+		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name.
+		std::function<void(const std::string& device)> openDevicePanel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
@@ -301,6 +310,10 @@ namespace gnubase::ui
 		// A strip's fader and one of its toggles, as the automation plays them if it does.
 		void showFader(Rml::Element& strip, const MixerChannel& channel);
 		void showButton(Rml::Element& strip, uint64_t channel, const engine::Json& json, const std::string& control);
+		// A strip's equalizer curve display, as the automation plays the equalizer and the cuts if it does.
+		void showEqualizer(Rml::Element& strip, const MixerChannel& channel);
+		// What the mouse changed in a curve display.
+		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
 		// The controls that the last automation.values moved.
 		void showPlaying();
 		void requestHardwarePorts();
@@ -343,7 +356,8 @@ namespace gnubase::ui
 		void applyLinkModes(engine::Json& parameters, bool quick = true) const;
 		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
 		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
-		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
+		// destination: a value of the list, see inputChoices and outputChoices.
+		void setRouting(const MixerChannel& source, const std::string& param, const std::string& destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
 		// The visibility agents that work on the selection, the tracks' data or a channel's connections (reference
@@ -576,7 +590,9 @@ namespace gnubase::ui
 			std::chrono::steady_clock::time_point at;
 			float bar = 0.0f; // the level the bar shows, which falls back from the peaks
 		};
-		std::map<uint64_t, std::vector<HeldPeak>> m_held;   // each metered channel's peak marks and bars, per side
+		std::map<uint64_t, std::vector<HeldPeak>> m_held; // each metered channel's peak marks and bars, per side
+		// The dB that each metered channel's gain reduction bars show, which fall back as the meters' do.
+		std::map<uint64_t, std::array<float, engine::StripModuleCount>> m_reductions;
 		std::chrono::steady_clock::time_point m_metersRead; // when readMeters read them last
 		Rml::ObserverPtr<Rml::Element> m_meterMenu;
 
@@ -588,6 +604,11 @@ namespace gnubase::ui
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+			{
+				if (m_actions.openDevicePanel)
+					m_actions.openDevicePanel(device);
+			}};
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that

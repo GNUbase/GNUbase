@@ -17,6 +17,7 @@
 #include "ui/cursors.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
+#include "ui/trackloop.h"
 #include "ui/wheel.h"
 
 #include <RmlUi/Core/Context.h>
@@ -62,7 +63,7 @@ namespace gnubase::ui
 			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
-		constexpr std::array<std::pair<const char*, const char*>, 13> g_types = {{
+		constexpr std::array<std::pair<const char*, const char*>, 14> g_types = {{
 			{"note", "Note"},
 			{"controller", "Controller"},
 			{"registered", "Registered"},
@@ -76,6 +77,7 @@ namespace gnubase::ui
 			{"text", "Text"},                 // a MIDI file's meta events (#719), which have no channel either
 			{"lyrics", "Lyrics"},
 			{"smf", "SMF"},
+			{"dynamics", "Dynamics"}, // dynamics symbols (#737, p. 1177), without a channel
 		}};
 
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_tools = {{
@@ -137,10 +139,11 @@ namespace gnubase::ui
 			return type == "text" || type == "lyrics" || type == "smf";
 		}
 
-		// Whether events of the type have a MIDI channel: SysEx, directions and meta events don't.
+		// Whether events of the type have a MIDI channel: SysEx, directions, dynamics and meta events
+		// don't.
 		bool hasChannel(const std::string& type)
 		{
-			return type != "sysEx" && type != "articulation" && !isMeta(type);
+			return type != "sysEx" && type != "articulation" && type != "dynamics" && !isMeta(type);
 		}
 
 		// Bytes typed as two hexadecimal digits each, separated by spaces, as hex() shows them; none for anything
@@ -413,7 +416,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
 			R"(<button id="list-solo-mode" class="icon-only" menu="list-solo-menu" title="Solo Editor Mode">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button><span class="separator"/>)" +
-			tools +
+			tools + R"(<span class="separator"/>)" + trackLoopControls() +
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
@@ -433,13 +436,16 @@ namespace gnubase::ui
 			R"(title="Show/Hide Value Display"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)"
 			R"(<button id="list-layout" class="icon-only" menu="list-layout-menu" title="Set up Window Layout">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			// The status line (p. 1250): Mouse Time Position and Current Chord Display.
+			// The status line (p. 1250): Mouse Time Position, Current Chord Display and Track Loop Start/End.
 			R"(<div class="status-line list-editor-status"><span class="status-field" status="mouse" )"
 			R"(title="Mouse Time Position"/><span class="status-field" status="chord" title="Current Chord Display"/>)"
+			R"(<span class="status-field" status="loopStart" title="Track Loop Start"/>)"
+			R"(<span class="status-field" status="loopEnd" title="Track Loop End"/>)"
 			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"><ruler class="list-ruler"/>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/><div class="ruler-track-loop"/>)"
+			R"(<div class="part-border-flags"/>)"
 			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
 			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="list-value-lane"/></div>)"
@@ -450,11 +456,17 @@ namespace gnubase::ui
 			// The project cursor (p. 1245), over the body in the rows' columns, so that it lies on the ruler's axis.
 			R"(<div class="list-row list-cursor-row">)" +
 			spacers +
-			R"(<div class="list-event-lane"><div class="project-cursor"/></div><div class="list-value-lane"/></div></div>)");
+			R"(<div class="list-event-lane"><div class="part-border-lines"/><div class="project-cursor"/></div>)"
+			R"(<div class="list-value-lane"/></div></div>)");
 		localize(root, m_strings); // the toolbar's help text (#1869)
-		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
-		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
-			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
+		m_borders = std::make_unique<PartBorders>(m_binding,
+			*root.QuerySelector(".list-editor-header .part-border-flags"),
+			*root.QuerySelector(".list-cursor-row .part-border-lines"), [this](double ticks) { return snap(ticks); });
+		// A right click in the ruler, also on a part border over it, opens the ruler time format menu too (pp. 69,
+		// 1132).
+		for (const char* selector : {".list-ruler", ".list-editor-header .part-border-flags"})
+			if (Rml::Element* element = root.QuerySelector(selector))
+				element->SetAttribute("contextmenu", "list-ruler-format-menu");
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		std::string types;
@@ -777,7 +789,7 @@ namespace gnubase::ui
 						row.bank = controller.at("bank").get<int>();
 					row.data = controller.value("data", std::vector<int>());
 					row.articulation = controller.value("articulation", std::string());
-					row.text = controller.value("text", std::string());
+					row.text = controller.value(row.type == "dynamics" ? "dynamics" : "text", std::string());
 					row.reset = controller.value("reset", false);
 					row.muted = controller.value("muted", false);
 					row.unknown =
@@ -812,6 +824,11 @@ namespace gnubase::ui
 				partsTo = std::max(partsTo, part.end);
 			}
 		}
+		// Show Part Borders (p. 1143): with room after the last part, so that its end can be dragged to the right.
+		const bool borders = m_view.value("showPartBorders", false);
+		m_borders->show(m_project, m_view, borders);
+		if (borders)
+			partsTo += PartBorders::room(partsFrom, partsTo);
 		m_zoom.setRange(partsFrom, partsTo, g_minView);
 		// The ruler lies on the event display's axis, which is linear in ticks, in quarter notes; its marks in the
 		// view's time format are the real times at their positions, so that they follow the project's tempo
@@ -893,7 +910,7 @@ namespace gnubase::ui
 			// (#1112, p. 1291).
 			if (row.type == "sysEx" || row.type == "smf")
 				return hex(row.data);
-			if (row.type == "text" || row.type == "lyrics")
+			if (row.type == "text" || row.type == "lyrics" || row.type == "dynamics")
 				return row.text;
 			if (row.type == "articulation")
 				return row.articulation + (row.reset ? " (Reset)" : "");
@@ -966,6 +983,7 @@ namespace gnubase::ui
 		setClass(root, "no-status-line", !status);
 		setClass(root->QuerySelector("#list-value-display"), "checked", values);
 		setClass(root->QuerySelector("#list-solo"), "checked", m_view.value("soloEditor", false));
+		showTrackLoop(*root, m_view, m_project, m_time);
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
 		for (Rml::Element* button : buttons)
@@ -1070,7 +1088,8 @@ namespace gnubase::ui
 				const bool editable = row.editable &&
 					(number(row, field) || (field == std::string("value") && row.type == "program") ||
 						(field == std::string("attributes") &&
-							(row.type == "articulation" || row.isNote() || isMeta(row.type))));
+							(row.type == "articulation" || row.type == "dynamics" || row.isNote() ||
+								isMeta(row.type))));
 				const bool menu =
 					field == std::string("attributes") && row.editable && (row.isNote() || row.type == "articulation");
 				rml += std::string(R"(<textdisplay class="list-cell" field=")") + field + '"' +
@@ -1150,6 +1169,20 @@ namespace gnubase::ui
 		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_zoom.from()) / quarter));
 		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_zoom.to()) / quarter));
 		const auto range = static_cast<double>(m_zoom.length());
+		// The independent track loop in the ruler (p. 1142), as far as it shows there.
+		if (Rml::Element* loop = root->QuerySelector(".ruler-track-loop"))
+		{
+			const auto share = [&](const char* field)
+			{
+				return std::clamp(
+					static_cast<double>(m_view.value(field, int64_t{0}) - m_zoom.from()) / range, 0.0, 1.0);
+			};
+			const double left = share("trackLoopStart");
+			const double right = share("trackLoopEnd");
+			setClass(loop, "shown", m_view.value("trackLoop", false) && right > left);
+			loop->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+			loop->SetProperty(Rml::PropertyId::Width, percent((right - left) * 100.0));
+		}
 		// The rows' elements are those of m_starts, in its order: the event display's is each one's first event.
 		const int count = std::min(rows->GetNumChildren(), static_cast<int>(m_starts.size()));
 		for (int i = 0; i < count; ++i)
@@ -1164,6 +1197,7 @@ namespace gnubase::ui
 			if (m_lengths[at] > 0)
 				event->SetProperty(Rml::PropertyId::Width, percent(static_cast<double>(m_lengths[at]) / range * 100.0));
 		}
+		m_borders->place(m_zoom.from(), m_zoom.to());
 		placeCursor();
 	}
 
@@ -1809,9 +1843,10 @@ namespace gnubase::ui
 					edit(std::move(changes));
 				}
 			}
-			else if (edited.type == "text" || edited.type == "lyrics")
+			else if (edited.type == "text" || edited.type == "lyrics" || edited.type == "dynamics")
 			{
-				changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"text", typed}});
+				changes[{edited.part, "controller.set"}].push_back(
+					{{"id", edited.id}, {edited.type == "dynamics" ? "dynamics" : "text", typed}});
 				edit(std::move(changes));
 			}
 			else if (edited.type == "smf")
@@ -1931,6 +1966,10 @@ namespace gnubase::ui
 		if (m_insertType == "text" || m_insertType == "lyrics")
 		{
 			controller["text"] = "";
+		}
+		else if (m_insertType == "dynamics")
+		{
+			controller["dynamics"] = "mf";
 		}
 		else if (m_insertType == "smf")
 		{
@@ -2055,6 +2094,12 @@ namespace gnubase::ui
 			if (button->GetId() == "list-nudge-show")
 			{
 				showNudgeButtons(!m_nudgeButtonsShown);
+				return;
+			}
+			if (button->HasAttribute("setting"))
+			{
+				const std::string setting = attribute(*button, "setting");
+				setView({{setting, !m_view.value(setting, false)}});
 				return;
 			}
 			if (button->GetId() == "list-solo")
@@ -2469,6 +2514,13 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Change:
+			if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop = typedTrackLoop(attribute(*target, "loop-field"),
+						event.GetParameter<Rml::String>("value", ""), m_view, m_project, m_time))
+					setView(std::move(*loop));
+				break;
+			}
 			if (target->GetId() == "list-insert-velocity")
 				setView({{"insertVelocity",
 					std::clamp(event.GetParameter<float>("value", 100.0F) / g_maxVelocity, 0.0, 1.0)}});
@@ -2549,6 +2601,16 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (Rml::Element* ruler = closest(target, "list-ruler", root))
 		{
+			// While the independent track loop is on, Ctrl (Cmd) and a click set its start, Alt (Opt) and a click its
+			// end (p. 1142).
+			const bool setsStart = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			if (m_view.value("trackLoop", false) && (setsStart || event.GetParameter("alt_key", 0) != 0))
+			{
+				const double at = ticksAt(event, ruler->GetAbsoluteOffset(Rml::BoxArea::Border).x,
+					std::max(ruler->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F));
+				setView({{setsStart ? "trackLoopStart" : "trackLoopEnd", std::max<int64_t>(0, snap(at))}});
+				return;
+			}
 			// A drag down in the ruler's lower half zooms in, up zooms out, around where it started, which stays under
 			// the mouse as it goes across (#719, p. 101). The upper half is for the locators.
 			if (event.GetParameter("mouse_y", 0.0F) < ruler->GetAbsoluteOffset(Rml::BoxArea::Border).y +

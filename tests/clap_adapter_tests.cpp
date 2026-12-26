@@ -704,6 +704,8 @@ namespace
 			bool sideSurround = false;
 			bool sideAmbisonic = false;
 			uint32_t sideChannels = 1;
+			bool mainTakes64Bits = false;
+			bool sideTakes64Bits = false;
 			std::vector<uint8_t> sideChannelMap;
 			uint32_t sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 			uint32_t sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -1057,6 +1059,8 @@ namespace
 			info->id = 10 + index;
 			std::snprintf(info->name, sizeof(info->name), "%s", side ? "Side" : "Main");
 			info->flags = side ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
+			if (side ? g_record.sideTakes64Bits : g_record.mainTakes64Bits)
+				info->flags |= CLAP_AUDIO_PORT_SUPPORTS_64BITS;
 			if (side)
 			{
 				info->channel_count = g_record.sideChannels;
@@ -2140,11 +2144,12 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// Embedded editors need a frame window of the host process, which it has on Windows only so far (#69).
+	// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Cocoa, false));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
@@ -2656,6 +2661,8 @@ namespace
 		recorder::g_record.sideSurround = false;
 		recorder::g_record.sideAmbisonic = false;
 		recorder::g_record.sideChannels = 1;
+		recorder::g_record.mainTakes64Bits = false;
+		recorder::g_record.sideTakes64Bits = false;
 		recorder::g_record.sideChannelMap.clear();
 		recorder::g_record.sideAmbisonicOrdering = CLAP_AMBISONIC_ORDERING_ACN;
 		recorder::g_record.sideAmbisonicNormalization = CLAP_AMBISONIC_NORMALIZATION_SN3D;
@@ -2670,6 +2677,24 @@ namespace
 	};
 
 	constexpr uint64_t g_surround51 = 0x3f;
+}
+
+TEST_CASE("a CLAP plugin supports 64-bit float processing when all its audio ports take it", "[integration]")
+{
+	const ResetRecorderPorts reset;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	for (const auto& [main, side] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}})
+	{
+		CAPTURE(main, side);
+		recorder::g_record.mainTakes64Bits = main;
+		recorder::g_record.sideTakes64Bits = side;
+		const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+		REQUIRE(plugin != nullptr);
+		CHECK(!plugin->descriptor().doublePrecision); // only an instance that was initialized knows
+		REQUIRE(plugin->init());
+		CHECK(plugin->descriptor().doublePrecision == (main && side));
+	}
 }
 
 TEST_CASE("a CLAP plugin's audio ports take layouts and switch ports through the adapter", "[integration]")

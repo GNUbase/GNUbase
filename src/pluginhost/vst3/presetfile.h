@@ -15,6 +15,9 @@
 // the chunk list (int64); then the chunks' data; then the chunk list: "List", the entry count (int32) and per entry the
 // chunk id (4 ASCII characters: "Comp" component state, "Cont" controller state), its offset and its size (int64).
 //
+// The adapter adds the chunk "GNUl" while the host has the plugin in its low-latency mode: the normalized value
+// (double) that the mode's parameter had before, as the states have the mode on. Other hosts skip the chunk.
+//
 // A component without a state leaves its parameters' values to the host. The adapter keeps them in the component
 // state's place, where only it reads them: "GNUparam", then per parameter its id (int32) and normalized value (double).
 namespace gnubase::pluginhost::vst3
@@ -25,6 +28,7 @@ namespace gnubase::pluginhost::vst3
 		std::vector<uint8_t> component;
 		std::vector<uint8_t> controller;
 		bool hasController = false;
+		std::optional<double> lowLatency; // the mode's parameter as the user had it
 	};
 
 	using ParameterValues = std::vector<std::pair<uint32_t, double>>; // by parameter id

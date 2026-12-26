@@ -107,6 +107,7 @@ namespace gnubase::ui
 				R"(<button id="editor-editing-mode" menu="editor-editing-mode-menu" title="Part Editing Mode">)"
 				R"(Part Editing Mode</button>)"
 				R"(<button id="editor-active-part" menu="editor-active-part-menu" title="Activate Part for Editing"/>)"
+				R"(<button id="editor-part-borders" title="Show Part Borders">Part Borders</button>)"
 				R"(<div class="spacer"/>)" +
 				(window ? R"(<button id="editor-move" title="Open in Lower Zone">Open in Lower Zone</button>)"
 						: R"(<button id="editor-move" title="Open in Separate Window">Open in Separate Window</button>)") +
@@ -371,6 +372,13 @@ namespace gnubase::ui
 				editor->SetClass("empty", m_view.at("parts").empty());
 			if (Rml::Element* keep = root->QuerySelector("#editor-keep-contents"))
 				keep->SetClass("checked", m_view.at("keepContents").get<bool>());
+			if (Rml::Element* borders = root->QuerySelector("#editor-part-borders"))
+			{
+				// The audio part editor has a button of its own, the pattern editor no borders.
+				const std::string content = m_view.value("content", std::string("key"));
+				borders->SetClass("hidden", content == "audioPart" || content == "pattern");
+				borders->SetClass("checked", m_view.value("showPartBorders", false));
+			}
 			std::string active;
 			for (const Json& part : projectParts())
 				if (part.at("id") == m_view.at("activePart"))
@@ -449,7 +457,7 @@ namespace gnubase::ui
 		else if (shown == "pattern")
 		{
 			added->SetClass("pattern-editor", true);
-			m_pattern = std::make_unique<PatternEditor>(m_binding, *added, m_name);
+			m_pattern = std::make_unique<PatternEditor>(m_binding, m_strings, *added, m_name);
 		}
 		else if (shown == "audioPart")
 		{
@@ -705,6 +713,14 @@ namespace gnubase::ui
 			heading->SetClass("hidden", !headingMatches);
 	}
 
+	void MidiEditor::repeatLoop()
+	{
+		if (canRepeatLoop())
+			m_binding.send("midi.repeatLoop",
+				{{"parts", Json::array({m_view.at("activePart")})}, {"start", m_view.at("trackLoopStart")},
+					{"end", m_view.at("trackLoopEnd")}});
+	}
+
 	void MidiEditor::activatePart(bool next)
 	{
 		const Json parts = m_view.value("parts", Json::array());
@@ -856,6 +872,10 @@ namespace gnubase::ui
 		else if (target->GetId() == "editor-keep-contents")
 		{
 			set({{"keepContents", !m_view.at("keepContents").get<bool>()}});
+		}
+		else if (target->GetId() == "editor-part-borders")
+		{
+			set({{"showPartBorders", !m_view.value("showPartBorders", false)}});
 		}
 		else if (target->GetId() == "editor-move")
 		{

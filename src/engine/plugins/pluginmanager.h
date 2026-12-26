@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -39,9 +40,10 @@ namespace gnubase::engine::plugins
 	class HostManager;
 	struct PluginRef;
 
-	// The folders that plugins.scan without paths scans: the standard CLAP and VST3 folders of os, the folders in the
-	// CLAP_PATH environment variable and the folders in the plugins.folders setting. When the environment has
-	// g_noStandardPluginFoldersVariable set, the standard folders and CLAP_PATH are left out.
+	// The folders that plugins.scan without paths scans: the standard CLAP and VST3 folders of os, on Linux the LV2
+	// ones and on macOS the Audio Unit ones too, the folders in the CLAP_PATH and LV2_PATH environment variables and
+	// the folders in the plugins.folders setting. When the environment has g_noStandardPluginFoldersVariable set, only
+	// the setting's folders are left.
 	std::vector<std::filesystem::path> pluginFolders(
 		files::Os os, const files::Environment& environment, const Json& configured);
 	inline constexpr const char* g_noStandardPluginFoldersVariable = "GNUBASE_NO_STANDARD_PLUGIN_FOLDERS";
@@ -83,6 +85,8 @@ namespace gnubase::engine::plugins
 		// Called on the command thread when a scan found plugins that were not known, and when a scan starts or is done
 		// (scanning). Set it before the first scan.
 		void onFound(std::function<void()> handler) { m_onFound = std::move(handler); }
+		// What tells the ids of the plugins that the project uses, asked on the command thread.
+		void onInProject(std::function<std::set<std::string>()> handler) { m_inProject = std::move(handler); }
 		// [command thread] Whether a scan runs or waits, which may still find a plugin.
 		bool scanning() const { return m_unfinishedScans != 0; }
 
@@ -124,10 +128,13 @@ namespace gnubase::engine::plugins
 			plugin::Descriptor descriptor;
 			std::string path;
 			std::optional<FileStamp> stamp;
-			bool cached = false; // from the scan cache at startup; no scan has looked at its file yet
+			bool cached = false;  // from the scan cache at startup; no scan has looked at its file yet
+			bool bridged = false; // the file needs a plugin bridge (bridgeFor)
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;
+		// noteLoaded for a file whose need for a bridge the caller knows already.
+		bool noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor, bool bridged);
 		// [startup] Makes the plugins of the scan cache known whose files are still in the folders.
 		void loadCache(const ScanFolders& folders);
 		ScanFolders scanFolders() const;
@@ -158,7 +165,16 @@ namespace gnubase::engine::plugins
 		std::vector<std::pair<std::string, Json>> collectionList(
 			const Json& kindSetting, const std::string& kind) const;
 		Json defaultEntries(const std::string& kind, const Json& stored) const;
+		// What entryJson needs besides the plugin: the hidden plugins, the blocklist, the collections and the plugins
+		// that the project uses.
+		Json entryState() const;
 		Json entryJson(const std::string& id, const Known& known, const Json& settingsValue) const;
+		// The Default collection's entries for Sort By Category or By Vendor: a folder for each, sorted by name.
+		Json sortedEntries(const std::string& kind, bool byVendor) const;
+		Json removeUnavailable(CommandContext& context);
+		std::string report() const; // the plug-in report's text
+		void registerListCommands(Engine& engine);
+		void registerCollectionCommands(Engine& engine);
 		Json setCollections(CommandContext& context, const std::string& kind, const std::function<Json(Json&)>& change);
 		static void checkEntry(const Json& entry);
 		static std::string kindOf(const plugin::Descriptor& descriptor);
@@ -170,6 +186,7 @@ namespace gnubase::engine::plugins
 		std::map<std::string, Known> m_known; // by plugin id
 		std::shared_ptr<PendingScans> m_pendingScans;
 		std::function<void()> m_onFound;
+		std::function<std::set<std::string>()> m_inProject;
 		uint64_t m_scans = 0;                   // started so far: command thread
 		uint64_t m_unfinishedScans = 0;         // of these: command thread
 		std::map<uint64_t, Json> m_scanReports; // plugins.scanned's data of the scans that still run: command thread

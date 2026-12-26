@@ -45,11 +45,21 @@ namespace gnubase::engine
 				{"rmsMax", decibels(reading.rmsMax, reading.channels)}};
 		}
 
+		// The gain reduction of a channel's strip modules in dB, null for those that are off.
+		Json gainReduction(const ReductionReading& reading)
+		{
+			const auto module = [&reading](StripModule index)
+			{ return reading.at(index) ? Json(*reading.at(index)) : Json(nullptr); };
+			return {{"gate", module(GateModule)}, {"compressor", module(CompressorModule)},
+				{"limiter", module(LimiterModule)}};
+		}
+
 		Json meterSchema()
 		{
 			return Json::parse(R"({"type": "object", "required": ["channels", "main", "loudness"], "properties": {
 				"channels": {"type": "array", "items": {"type": "object",
-					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity"]}},
+					"required": ["channel", "peak", "rms", "peakMax", "rmsMax", "midiActivity", "gainReduction"],
+					"properties": {"gainReduction": {"type": "object", "required": ["gate", "compressor", "limiter"]}}}},
 				"main": {"type": "object", "required": ["peak", "rms", "peakMax", "rmsMax", "truePeak",
 					"truePeakMax", "truePeakHold"]},
 				"loudness": {"type": "object", "required": ["momentary", "shortTerm", "momentaryMax",
@@ -71,6 +81,7 @@ namespace gnubase::engine
 	{
 		frame.levels.resize(frame.channels.size());
 		frame.midi.assign(frame.channels.size(), 0);
+		frame.reductions.assign(frame.channels.size(), ReductionReading{});
 		{
 			const std::scoped_lock lock(m_channelStatesMutex);
 			for (size_t i = 0; i < frame.channels.size(); ++i)
@@ -81,6 +92,7 @@ namespace gnubase::engine
 				{
 					frame.levels[i] = frame.levels[index];
 					frame.midi[i] = frame.midi[index];
+					frame.reductions[i] = frame.reductions[index];
 					continue;
 				}
 				const auto state = m_channelStates.find(frame.channels[i]);
@@ -90,6 +102,7 @@ namespace gnubase::engine
 					continue;
 				}
 				frame.levels[i] = state->second->meter.readFrame();
+				frame.reductions[i] = state->second->sections.reductions().readFrame();
 				frame.midi[i] = state->second->midiActivity.load(std::memory_order_relaxed) ? 1 : 0;
 			}
 		}
@@ -107,6 +120,7 @@ namespace gnubase::engine
 				{
 					frame.levels[i] = exported.levels[i];
 					frame.midi[i] = exported.midi[i];
+					frame.reductions[i] = exported.reductions[i];
 				}
 			if (m_exportMeters.main)
 			{
@@ -153,7 +167,10 @@ namespace gnubase::engine
 				"its "
 				"track's input and parts or from the MIDI tracks routed to it, within the last 100 ms of the audio it "
 				"processed (the instrument rack's Input Options light and the instrument panel's Event Received "
-				"indicator); false for other channels and busses. main: the same for the main mix's first 8 device "
+				"indicator); false for other channels and busses. gainReduction: by how many dB the strip's gate, "
+				"compressor (without its makeup gain) and limiter reduced the level at most in the last 100 ms, 0 when "
+				"they pass it unchanged, null for a module that is off; also an input or output bus's. main: the same "
+				"for the main mix's first 8 device "
 				"outputs, with rms averaged over the user "
 				"setting meter.rmsResolution and 3 dB higher with meter.rmsAes17, plus the master meter's truePeak, "
 				"truePeakMax and truePeakHold (4x oversampled, dBTP): truePeakHold is the largest true peak since "
@@ -167,7 +184,8 @@ namespace gnubase::engine
 				"and the main mix's maxima over when playback starts; with meter.measureLoudness off playback "
 				"measures nothing, and with meter.holdOnStop off the measurement starts over when playback stops. "
 				"While a mixdown with updateDisplay or realTime renders, the channels it plays, and the main mix if it "
-				"plays it, have the mixdown's levels; peakMax, rmsMax and truePeakHold keep its maxima afterwards.",
+				"plays it, have the mixdown's levels and gain reduction; peakMax, rmsMax and truePeakHold keep its "
+				"maxima afterwards.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"channels": {"type": "array", "items": {"type": "integer"}}}})"),
 				meterSchema(), true},
@@ -203,7 +221,8 @@ namespace gnubase::engine
 				}
 				const std::scoped_lock lock(m_exportMeters.mutex);
 				// The live channel, and in its place an export's, if that has measured it.
-				const auto read = [](AudioEngine& engine, ObjectId id, LevelReading& level, bool& midi)
+				const auto read =
+					[](AudioEngine& engine, ObjectId id, LevelReading& level, bool& midi, ReductionReading& reductions)
 				{
 					const std::scoped_lock states(engine.m_channelStatesMutex);
 					const auto state = engine.m_channelStates.find(id);
@@ -214,20 +233,23 @@ namespace gnubase::engine
 						return;
 					level = reading;
 					midi = state->second->midiActivity.load(std::memory_order_relaxed);
+					reductions = state->second->sections.reductions().read();
 				};
 				Json channels = Json::array();
 				for (const ObjectId id : wanted)
 				{
 					LevelReading level;
 					bool midi = false;
-					read(*this, id, level, midi);
+					ReductionReading reductions;
+					read(*this, id, level, midi, reductions);
 					if (m_exportMeters.renderer != nullptr)
-						read(*m_exportMeters.renderer, id, level, midi);
+						read(*m_exportMeters.renderer, id, level, midi, reductions);
 					if (const auto kept = m_exportMeters.maxima.find(id); kept != m_exportMeters.maxima.end())
 						keepMaxima(level, kept->second);
 					Json reading = levels(level);
 					reading["channel"] = id;
 					reading["midiActivity"] = midi;
+					reading["gainReduction"] = gainReduction(reductions);
 					channels.push_back(std::move(reading));
 				}
 				const AudioEngine& mixed =

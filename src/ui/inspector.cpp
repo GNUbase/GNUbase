@@ -98,7 +98,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
-			R"(<valuefield control="volume" data-i18n-help="help.trackControl.volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
+			R"(<valuefield control="volume" data-i18n-help="help.trackControl.volume" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label">Pan</span>)"
 			R"(<valuefield control="pan" data-i18n-help="help.trackControl.pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
 			// A MIDI track's own (p. 176): what it sends as MIDI volume and pan.
@@ -130,6 +130,8 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="inputTransformer"><span class="inspector-label">Transformer</span>)"
 			R"(<select control="inputTransformer" title="Input Transformer"/></div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.devicePanel" section="devicePanel" label="Device Panel">)"
+			R"(<button class="section-header">Device Panel</button><div class="section-body"/></div>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.pre" section="pre" label="Pre" default="hidden"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.eq" section="eq" label="Equalizer" default="hidden"/>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.strip" section="strip" label="Strip" default="hidden"/>)"
@@ -224,6 +226,13 @@ namespace gnubase::ui
 			R"(<button class="inspector-version-remove" title="Delete active Track Version">Delete</button>)"
 			R"(</div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section" data-i18n-help="help.inspector.layers" section="layers" label="Layered Instrument">)"
+			R"(<button class="section-header">Layered Instrument</button><div class="section-body">)"
+			R"(<div class="inspector-layers"/><div class="inspector-buttons">)"
+			R"(<button class="inspector-layer-add" title="Add a Layer without an Instrument">Add Layer</button>)"
+			R"(<button class="inspector-layers-create")"
+			R"( title="Play the Selected Instrument Tracks from one MIDI Track">Create</button>)"
+			R"(</div></div></div>)"
 			// The signature track's (reference manual pp. 183, 321, docs/features/signature-track.md): a row per time
 			// signature event with its click pattern, which a double click opens the Click Pattern Editor on.
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.signature" section="signature" label="Signature Track">)"
@@ -605,6 +614,35 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The project's layered instrument that a track is the folder, the source or a layer of, or null.
+		const Json* layeredOf(const Json* project, uint64_t track)
+		{
+			if (project == nullptr || !project->is_object() || !project->contains("layered"))
+				return nullptr;
+			for (const Json& layered : project->at("layered"))
+			{
+				const Json& layers = layered.at("layers");
+				if (layered.at("folder") == track || layered.at("source") == track ||
+					std::any_of(layers.begin(), layers.end(),
+						[track](const Json& layer) { return layer.at("track") == track; }))
+					return &layered;
+			}
+			return nullptr;
+		}
+
+		// The filter's fields of a layer in the Layered Instrument section, by layered.setLayer's parameters.
+		struct LayerField
+		{
+			const char* key;
+			const char* title;
+			int minimum;
+			int maximum;
+			int standard;
+		};
+		constexpr std::array<LayerField, 5> g_layerFields = {{{"keyLow", "Lowest Key", 0, 127, 0},
+			{"keyHigh", "Highest Key", 0, 127, 127}, {"velocityLow", "Lowest Velocity", 1, 127, 1},
+			{"velocityHigh", "Highest Velocity", 1, 127, 127}, {"transpose", "Transpose", -127, 127, 0}}};
+
 		// Whether tracks of a type have versions (docs/features/track-versions.md).
 		bool hasVersions(const std::string& type)
 		{
@@ -817,6 +855,8 @@ namespace gnubase::ui
 			  {
 				  const Json& values = event.data.at("values");
 				  readColorSettings(values);
+				  if (values.contains("plugins.inactiveMidiEffects"))
+					  requestMidiEffects();
 				  if (const auto level = values.find("audio.defaultSendLevel"); level != values.end())
 				  {
 					  m_defaultSendLevel = level->get<double>();
@@ -955,7 +995,7 @@ namespace gnubase::ui
 					.append(R"(on">On</button>)");
 				rml.append(R"(<button type="toggle" class="toggle text" control=")").append(prefix);
 				rml.append(R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")").append(prefix);
-				rml += R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
+				rml += R"(level" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
 					   R"(</div></div>)";
 			}
 			section->SetInnerRML(rml + "</div>");
@@ -1074,14 +1114,7 @@ namespace gnubase::ui
 					hideControllers(result.value.at("value"));
 			});
 		// The MIDI effects the slots offer, with their parameters (midiEffect.list).
-		m_binding.send("midiEffect.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				m_midiEffects = result.value.at("effects");
-				m_stale = true;
-			});
+		requestMidiEffects();
 		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -1905,6 +1938,12 @@ namespace gnubase::ui
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
 		available("[section=noteExpression]", noteTrack);
+		// Device Panel (pp. 1115-1116): the panels of the MIDI device that a MIDI track names.
+		const std::string panelDevice =
+			type == "midi" && channel != nullptr ? channel->value("device", std::string()) : "";
+		available("[section=devicePanel]", !panelDevice.empty());
+		if (Rml::Element* body = element("[section=devicePanel] .section-body"))
+			m_devicePanels.show(*body, panelDevice);
 		// Quick Controls (pp. 1007-1010, #195): the track types that have a channel.
 		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.
@@ -2068,6 +2107,7 @@ namespace gnubase::ui
 		available("[section=trackVersions]", versioned);
 		if (versioned)
 			showVersions(*track);
+		showLayers();
 		if (channel != nullptr)
 		{
 			for (const auto& [control, key] : {std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"},
@@ -2124,8 +2164,7 @@ namespace gnubase::ui
 				widgets::fill(*output, choices, value);
 			}
 			if (Rml::Element* input = element("select[control=input]"); input != nullptr && type == "audio")
-				widgets::fill(
-					*input, inputChoices(*m_project, id), std::to_string(channel->at("input").get<uint64_t>()));
+				widgets::fill(*input, inputChoices(*m_project, id), inputChoice(*channel));
 			// A MIDI or instrument track's MIDI input: all MIDI inputs, the chord pads (reference manual p. 1367),
 			// none, or a single MIDI input (p. 348, #641), also one that isn't there now.
 			if (Rml::Element* input = element("select[control=input]");
@@ -2279,6 +2318,124 @@ namespace gnubase::ui
 		// Delete needs a version to delete.
 		if (Rml::Element* button = element(".inspector-version-remove"))
 			setClass(*button, "unavailable", versions.size() < 2);
+	}
+
+	void Inspector::showLayers()
+	{
+		const auto element = [this](const std::string& selector) { return m_root->QuerySelector(selector); };
+		const Json* layered = layeredOf(m_project, m_track);
+		const bool instruments = std::any_of(m_selected.begin(), m_selected.end(),
+			[this](uint64_t id)
+			{
+				const Json* track = findIn(m_project, "tracks", id);
+				return track != nullptr && track->at("type") == "instrument";
+			});
+		if (Rml::Element* section = element("[section=layers]"))
+			setClass(*section, "unavailable", layered == nullptr && !instruments);
+		if (Rml::Element* button = element(".inspector-layers-create"))
+			setClass(*button, "unavailable", layered != nullptr);
+		if (Rml::Element* button = element(".inspector-layer-add"))
+			setClass(*button, "unavailable", layered == nullptr);
+		Rml::Element* list = element(".inspector-layers");
+		if (list == nullptr)
+			return;
+		std::string rml;
+		const Json layers = layered != nullptr ? layered->at("layers") : Json::array();
+		for (const Json& layer : layers)
+		{
+			const std::string id = layer.at("track").dump();
+			const auto field = [&id](const LayerField& each)
+			{
+				std::string field = R"(<valuefield control="layer-)";
+				field.append(id).append("-").append(each.key).append(R"(" title=")").append(each.title);
+				field.append(R"(" min=")").append(std::to_string(each.minimum));
+				field.append(R"(" max=")").append(std::to_string(each.maximum));
+				field.append(R"(" default=")").append(std::to_string(each.standard));
+				return field.append(R"(" step="1" decimals="0"/>)");
+			};
+			const auto row = [&rml](const std::string& label, const std::string& content)
+			{
+				rml.append(R"(<div class="inspector-row"><span class="inspector-label">)").append(label);
+				rml.append("</span>").append(content).append("</div>");
+			};
+			const Json* track = findIn(m_project, "tracks", layer.at("track"));
+			rml.append(R"(<div class="inspector-layer" layer=")").append(id).append(R"(">)");
+			row(Rml::StringUtilities::EncodeRml(track != nullptr ? track->at("name").get<std::string>() : ""),
+				R"(<button class="inspector-layer-remove" title="Remove the Layer and its Track">Delete</button>)");
+			row("Keys", field(g_layerFields[0]) + field(g_layerFields[1]));
+			row("Velocity", field(g_layerFields[2]) + field(g_layerFields[3]));
+			row("Transpose", field(g_layerFields[4]));
+			rml += "</div>";
+		}
+		// The fields stay while only their values change, so that a gesture on one goes on.
+		if (list->GetAttribute<Rml::String>("layers", "") != rml)
+		{
+			list->SetInnerRML(rml);
+			list->SetAttribute("layers", rml);
+		}
+		for (const Json& layer : layers)
+			for (const LayerField& each : g_layerFields)
+			{
+				const std::string control = "layer-" + layer.at("track").dump() + "-" + each.key;
+				if (Rml::Element* field = element("valuefield[control=" + control + "]"))
+					field->SetAttribute(
+						"value", fieldValue(m_stepOwner + control, widgets::format(layer.at(each.key).get<float>())));
+			}
+	}
+
+	void Inspector::createLayered()
+	{
+		Json layers = Json::array();
+		Json parameters = Json::object();
+		for (const uint64_t id : m_selected)
+		{
+			const Json* track = findIn(m_project, "tracks", id);
+			if (track == nullptr || layeredOf(m_project, id) != nullptr)
+				continue;
+			if (track->at("type") == "instrument")
+				layers.push_back(id);
+			else if (track->at("type") == "midi" && !parameters.contains("source"))
+				parameters["source"] = id;
+		}
+		if (layers.empty())
+			return;
+		parameters["layers"] = std::move(layers);
+		m_binding.send("layered.create", std::move(parameters), whenRefused());
+	}
+
+	void Inspector::changeLayer(const std::string& control, const Rml::Event& event)
+	{
+		const Json* layered = layeredOf(m_project, m_track);
+		const size_t dash = control.rfind('-');
+		if (layered == nullptr || dash == std::string::npos)
+			return;
+		const std::string key = control.substr(dash + 1);
+		const Json& layers = layered->at("layers");
+		const auto layer = std::find_if(layers.begin(), layers.end(), [&control, dash](const Json& each)
+			{ return "layer-" + each.at("track").dump() == control.substr(0, dash); });
+		if (layer == layers.end())
+			return;
+		const auto value = std::llround(event.GetParameter<float>("value", 0.0F));
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		if (gesture == 0 && layer->at(key) == value)
+			return;
+		Json parameters = {{"folder", layered->at("folder")}, {"track", layer->at("track")}, {key, value}};
+		// A range's end that passes the other one takes it along: the one its field shows, as the project shown may not
+		// have the last change yet.
+		for (const auto& [low, high] : {std::pair{"keyLow", "keyHigh"}, std::pair{"velocityLow", "velocityHigh"}})
+		{
+			if (key != low && key != high)
+				continue;
+			const std::string other = key == low ? high : low;
+			const Rml::Element* field =
+				m_root->QuerySelector("valuefield[control=" + control.substr(0, dash + 1) + other + "]");
+			const std::optional<float> shown =
+				field != nullptr ? widgets::parse(field->GetAttribute<Rml::String>("value", "")) : std::nullopt;
+			if (shown && (key == low ? value > std::llround(*shown) : value < std::llround(*shown)))
+				parameters[other] = value;
+		}
+		sendFieldStep(gesture, m_stepOwner + control, static_cast<float>(value), "Change Layer Filter",
+			Json::array({{{"command", "layered.setLayer"}, {"parameters", std::move(parameters)}}}));
 	}
 
 	std::vector<uint64_t> Inspector::versioned() const
@@ -2965,9 +3122,15 @@ namespace gnubase::ui
 				std::to_string(divider));
 		if (!sends && m_dividerTo < 0)
 			showDivider(divider);
-		Options effects = {{"", "No Effect"}};
-		for (const Json& effect : m_midiEffects)
-			effects.emplace_back(effect.at("id").get<std::string>(), effect.at("name").get<std::string>());
+		// The active effects (reference manual p. 574), and in a slot that has a deactivated one that one too.
+		const auto effectsFor = [this](const std::string& loaded)
+		{
+			Options effects = {{"", "No Effect"}};
+			for (const Json& effect : m_midiEffects)
+				if (effect.at("active") == true || effect.at("id") == loaded)
+					effects.emplace_back(effect.at("id").get<std::string>(), effect.at("name").get<std::string>());
+			return effects;
+		};
 		// A send plays to the track's own output or to another instrument track (p. 1106).
 		Options outputs = {{"0", "Track Output"}};
 		for (const Json& track : m_project->at("tracks"))
@@ -2987,7 +3150,7 @@ namespace gnubase::ui
 			setClass(*box, "off", !slot.at("on").get<bool>());
 			setClass(*box, "recorded", !sends && static_cast<int>(index) < divider);
 			if (Rml::Element* select = box->QuerySelector("select[control=" + name + "-effect]"))
-				widgets::fill(*select, effects, id);
+				widgets::fill(*select, effectsFor(id), id);
 			if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-on]"))
 				checked(*on, slot.at("on").get<bool>());
 			if (Rml::Element* output = box->QuerySelector("select[control=" + name + "-output]"))
@@ -3139,6 +3302,18 @@ namespace gnubase::ui
 			return;
 		}
 		sendChannel({{section, std::move(rack)}});
+	}
+
+	void Inspector::requestMidiEffects()
+	{
+		m_binding.send("midiEffect.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_midiEffects = result.value.at("effects");
+				m_stale = true;
+			});
 	}
 
 	void Inspector::setMidiParameterMenu(const Rml::Element& target)
@@ -3438,6 +3613,20 @@ namespace gnubase::ui
 							{{"tracks", tracks}, {"version", up->GetAttribute<int>("version", 1)}}, whenRefused());
 					break;
 				}
+			if (target->IsClassSet("inspector-layers-create"))
+				createLayered();
+			if (const Json* layered = layeredOf(m_project, m_track))
+			{
+				if (target->IsClassSet("inspector-layer-add"))
+					m_binding.send(
+						"layered.addLayer", {{"folder", layered->at("folder")}, {"instrument", ""}}, whenRefused());
+				const Rml::Element* block =
+					target->IsClassSet("inspector-layer-remove") ? target->Closest(".inspector-layer") : nullptr;
+				if (block != nullptr)
+					m_binding.send("layered.removeLayer",
+						{{"folder", layered->at("folder")}, {"track", block->GetAttribute<uint64_t>("layer", 0)}},
+						whenRefused());
+			}
 			// Show Additional Functions (p. 1302, #2120) opens its pop-up menu: Show only used Expressions shows only
 			// the rows of the expressions the track's notes have points of, the others set the visibility.
 			if (target->IsClassSet("inspector-expression-functions") && m_expressionMenu)
@@ -3708,6 +3897,11 @@ namespace gnubase::ui
 		if (name == "name")
 		{
 			m_binding.send("track.set", {{"track", m_track}, {"name", event.GetParameter<Rml::String>("value", "")}});
+			return;
+		}
+		if (name.rfind("layer-", 0) == 0)
+		{
+			changeLayer(name, event);
 			return;
 		}
 		if (name == "versionName")
@@ -3997,7 +4191,13 @@ namespace gnubase::ui
 			changeMidiOutput(event.GetParameter<Rml::String>("value", "0"));
 			return;
 		}
-		else if (name == "input" || name == "output")
+		else if (name == "input")
+		{
+			if (inputChoice(m_channel) != picked)
+				sendChannelChoice(inputRoute(picked));
+			return;
+		}
+		else if (name == "output")
 		{
 			value = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
 		}

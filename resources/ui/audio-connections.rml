@@ -13,7 +13,7 @@
 		dialog.preset = ""
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
 			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
-			"channel.changed", "cue.added", "cue.changed", "cue.removed"}
+			"channel.changed", "cue.added", "cue.changed", "cue.removed", "controlRoom.changed"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -38,6 +38,9 @@
 				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
 				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
 				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
+				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
+				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
 			}
 			return labels[name] or name
 		end
@@ -46,21 +49,26 @@
 			return tostring(dialog.document:GetElementById(id):GetAttribute("value") or "")
 		end
 
+		-- The control room's channel types on the Control Room page, each with controlRoom.get's list of them.
+		local roomTypes = {{"monitor", "monitors"}, {"phones", "phones"}, {"external", "externals"},
+			{"talkback", "talkbacks"}}
+
 		-- The list shows at most three users, then how many more, as the device port menu does (p. 36).
 		local function portLabel(port)
 			local label = port.showAs
 			local users = {}
 			for _, id in ipairs(port.busses) do users[#users + 1] = dialog.busses[id] or {name = id} end
 			for _, id in ipairs(port.cueMixes) do users[#users + 1] = dialog.cueMixes[id] or {name = id} end
+			for _, name in ipairs(port.controlRoom) do users[#users + 1] = {name = name} end
 			for index = 1, math.min(#users, 3) do label = label .. " [" .. users[index].name .. "]" end
 			if #users > 3 then label = label .. " (+" .. (#users - 3) .. ")" end
 			return label
 		end
 
-		local function portOptions(current)
+		local function portOptions(current, ports)
 			local options = {option("", gnubase.ui.translate{id="audioConnections.notConnected"}, current == "")}
 			local found = current == ""
-			for _, port in ipairs(dialog.ports) do
+			for _, port in ipairs(ports or dialog.ports) do
 				if port.visible or port.name == current then
 					local label = port.visible and portLabel(port) or
 						gnubase.ui.translate{id="audioConnections.hiddenPort", arguments={name=port.showAs}}
@@ -150,6 +158,38 @@
 				table.concat(speakers) .. '</div></listitem>'
 		end
 
+		-- A channel of the control room (pp. 521-522), by its type and number in it: its name, its format, its ports
+		-- and Remove. External inputs and the talkback have input ports.
+		local function roomRow(type, number, channel)
+			local key = type .. number
+			local at = "'" .. type .. "', " .. number
+			local formats = {}
+			local names = type == "phones" and {"stereo"} or type == "talkback" and {"mono"} or dialog.formats
+			for _, name in ipairs(names) do
+				formats[#formats + 1] = option(name, formatLabel(name), name == channel.format)
+			end
+			local ports = (type == "external" or type == "talkback") and dialog.inputs or dialog.ports
+			local speakers = {}
+			for index = 1, channel.channels do
+				speakers[#speakers + 1] = '<div class="bus-speaker"><span>' ..
+					escape(gnubase.ui.translate{id="bus.channel", arguments={index=tostring(index)}}) ..
+					'</span><select class="bus-port" speaker="' .. index .. '" onchange="AudioConnections.roomPort(' ..
+					at .. ', ' .. index .. ', element)">' .. portOptions(channel.ports[index] or "", ports) ..
+					'</select></div>'
+			end
+			local collapsed = dialog.collapsed[key]
+			return '<listitem class="connection-bus connection-room' .. (collapsed and ' collapsed' or '') ..
+				'" room="' .. key .. '" value="' .. key .. '"><div class="bus-heading">' ..
+				'<button onclick="AudioConnections.toggle(\'' .. key .. '\')">' .. (collapsed and '+' or '-') ..
+				'</button><input type="text" class="bus-name" value="' .. escape(channel.name) ..
+				'" onchange="AudioConnections.renameRoom(' .. at .. ', event)"/>' ..
+				'<select class="cue-format" onchange="AudioConnections.roomFormat(' .. at .. ', element)">' ..
+				table.concat(formats) .. '</select><div class="spacer"/><button class="bus-remove" ' ..
+				'onclick="AudioConnections.removeRoom(' .. at .. ')">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="bus-speakers">' ..
+				table.concat(speakers) .. '</div></listitem>'
+		end
+
 		local function routeKey(channel)
 			local links = {channel.input, channel.output, channel.format}
 			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
@@ -223,6 +263,8 @@
 			local project = gnubase.project.get()
 			local ports = gnubase.audio.ports()
 			dialog.ports = dialog.direction == "input" and ports.inputs or ports.outputs
+			dialog.inputs = ports.inputs
+			dialog.room = gnubase.controlRoom.get()
 			dialog.busses = {}
 			dialog.resolved = {}
 			for _, bus in ipairs(project.busses) do dialog.busses[bus.id] = bus end
@@ -252,7 +294,14 @@
 					end
 				end
 			elseif dialog.direction == "cues" then
+				for _, type in ipairs(roomTypes) do
+					for number, channel in ipairs(dialog.room[type[2]]) do
+						rows[#rows + 1] = roomRow(type[1], number, channel)
+					end
+				end
 				for _, cue in ipairs(project.cueMixes) do rows[#rows + 1] = cueRow(cue) end
+				local enable = dialog.document:GetElementById("control-room-enabled")
+				if dialog.room.enabled then enable:SetAttribute("checked", "") else enable:RemoveAttribute("checked") end
 				local add = dialog.document:GetElementById("connections-add-cue")
 				if #project.cueMixes < 8 then add:RemoveAttribute("disabled") else add:SetAttribute("disabled", "") end
 			else
@@ -316,6 +365,9 @@
 			for id in pairs(dialog.busses) do dialog.collapsed[id] = not expand end
 			for id in pairs(dialog.channels) do dialog.collapsed[id] = not expand end
 			for id in pairs(dialog.cueMixes) do dialog.collapsed[id] = not expand end
+			for _, type in ipairs(roomTypes) do
+				for number in ipairs(dialog.room[type[2]]) do dialog.collapsed[type[1] .. number] = not expand end
+			end
 			dialog.queueRefresh()
 		end
 
@@ -430,6 +482,53 @@
 			call(gnubase.cue.remove, {slot = dialog.cueMixes[id].slot})
 		end
 
+		-- The Control Room page's Enable Control Room and Add Channel, and the changes of its channels.
+		function dialog.enableRoom(element)
+			if dialog.updating then return end
+			call(gnubase.controlRoom.set, {enabled = element:HasAttribute("checked")})
+		end
+
+		function dialog.addRoom(type)
+			call(gnubase.controlRoom.addChannel, {type = type})
+		end
+
+		local function roomChannel(type, number)
+			for _, each in ipairs(roomTypes) do
+				if each[1] == type then return dialog.room[each[2]][number] end
+			end
+		end
+
+		function dialog.renameRoom(type, number, event)
+			if event.parameters.linebreak then
+				call(gnubase.controlRoom.setChannel, {type = type, number = number, name = event.parameters.value})
+			end
+		end
+
+		function dialog.roomFormat(type, number, element)
+			if dialog.updating then return end
+			local channel, format = roomChannel(type, number), tostring(element:GetAttribute("value") or "")
+			if format ~= "" and format ~= channel.format and
+				call(gnubase.controlRoom.setChannel, {type = type, number = number, format = format}) then
+				channel.format = format
+			end
+		end
+
+		function dialog.roomPort(type, number, speaker, element)
+			if dialog.updating then return end
+			local channel, ports = roomChannel(type, number), {}
+			for index = 1, channel.channels do ports[index] = channel.ports[index] or "" end
+			local port = tostring(element:GetAttribute("value") or "")
+			if ports[speaker] == port then return end
+			ports[speaker] = port
+			if call(gnubase.controlRoom.setChannel, {type = type, number = number, ports = ports}) then
+				channel.ports = ports
+			end
+		end
+
+		function dialog.removeRoom(type, number)
+			call(gnubase.controlRoom.removeChannel, {type = type, number = number})
+		end
+
 		function dialog.main(id)
 			call(gnubase.bus.set, {bus = id, mainMix = true})
 			dialog.queueRefresh()
@@ -519,6 +618,11 @@
 
 		function dialog.load(document)
 			dialog.document = document
+			for _, command in ipairs(gnubase.engine.commands().commands) do
+				if command.name == "controlRoom.addChannel" then
+					dialog.formats = command.parameters.properties.format.enum
+				end
+			end
 			document:AddEventListener("connectionsrefresh", dialog.flush)
 			-- Capture before a drop-down consumes navigation keys; change events have no modifier fields.
 			document:AddEventListener("mousedown", dialog.portModifiers, true)
@@ -569,6 +673,12 @@
 				onclick="gnubase.ui.command{command = 'bus.addGroup'}" data-i18n="audioConnections.addGroup"/>
 			<button class="group-only" id="connections-add-effect"
 				onclick="gnubase.ui.command{command = 'bus.addEffect'}" data-i18n="audioConnections.addEffect"/>
+			<button type="toggle" class="toggle text cue-only" id="control-room-enabled"
+				onchange="AudioConnections.enableRoom(element)" data-i18n="audioConnections.enableControlRoom"/>
+			<button class="cue-only" id="control-room-open"
+				onclick="gnubase.ui.command{command = 'window.controlRoom'}" data-i18n="audioConnections.openControlRoom"/>
+			<button class="cue-only" id="control-room-add" menu="control-room-add-menu"
+				data-i18n="audioConnections.addChannel"/>
 			<button class="cue-only" id="connections-add-cue" onclick="AudioConnections.addCue()"
 				data-i18n="audioConnections.addCue"/>
 			<select class="io-only" id="bus-preset" onchange="AudioConnections.applyPreset()"/>
@@ -599,6 +709,12 @@
 			<div id="connections-message" class="spacer" data-i18n-user=""/>
 			<button id="connections-close" class="dialog-only" result="close" data-i18n="common.close"/>
 		</div>
+		<menu id="control-room-add-menu">
+			<menuitem onclick="AudioConnections.addRoom('external')" data-i18n="controlRoom.external"/>
+			<menuitem onclick="AudioConnections.addRoom('talkback')" data-i18n="controlRoom.talkback"/>
+			<menuitem onclick="AudioConnections.addRoom('phones')" data-i18n="controlRoom.phones"/>
+			<menuitem onclick="AudioConnections.addRoom('monitor')" data-i18n="controlRoom.monitor"/>
+		</menu>
 		<menu id="connections-bus-menu">
 			<menuitem id="connections-remove-menu"
 				onclick="AudioConnections.removeSelected()" data-i18n="audioConnections.removeSelected"/>
