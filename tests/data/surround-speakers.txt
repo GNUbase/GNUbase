@@ -6,3 +6,15 @@ Generated with FFmpeg and its libvorbis encoder, without source recordings:
 
 ffmpeg -f lavfi -i 'aevalsrc=0|0|0|0.25*sin(2*PI*1000*t)|0|0:s=48000:d=1:c=5.1' -c:a libvorbis -q:a 4 -threads 1 \
   -map_metadata -1 surround-lfe.ogg
+
+surround-51.ogg, aac-surround-51.m4a, aac-surround-51.aac and aac-surround-71.m4a have a 60 Hz sine, low enough for
+LFE, on every speaker for one second at 48 kHz, each at an amplitude of its own: 0.05 L, 0.1 R, 0.15 C, 0.4 LFE, 0.2 Ls,
+0.25 Rs, and in 7.1 0.3 Sl and 0.35 Sr (#3117). FFmpeg takes the channels in WAVE's order and its encoders store them
+in the codec's:
+
+ffmpeg -f lavfi -i "aevalsrc=0.05*sin(2*PI*60*t)|0.1*sin(2*PI*60*t)|0.15*sin(2*PI*60*t)|0.4*sin(2*PI*60*t)|
+  0.2*sin(2*PI*60*t)|0.25*sin(2*PI*60*t):s=48000:c=5.1:d=1" -c:a libvorbis -q:a 4 -threads 1 -map_metadata -1
+  -fflags +bitexact surround-51.ogg
+(AAC: -c:a aac -aac_pns 0 -aac_coder fast -b:a 192k instead of the Vorbis options; 7.1: |0.3*...|0.35*..., c=7.1 and
+  -b:a 600k. libvorbis makes the LFE channel of a 5.1 file some 20 % louder.)
+ffmpeg -i aac-surround-51.m4a -c copy -f adts aac-surround-51.aac

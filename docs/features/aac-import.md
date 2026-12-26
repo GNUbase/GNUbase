@@ -5,7 +5,9 @@ takes): in M4A and MP4 containers (`.m4a`, `.mp4`, and `.aac` files that are one
 the other formats it is recognized by content, whatever the file is called, and import, `media.add` and the disk
 streams read it through the same reader. `AudioFileInfo::format` is `Aac`, the samples are 32-bit float, and the speakers
 come from the stream's channel positions (mono is the center, stereo left and right, the rest as far as the stream
-names them).
+names them). Surround channels, which AAC stores from the center on, come in WAVE's order (#3117,
+[file-import.md](file-import.md)). Channel configuration 7 is taken as FAAD2 does, for 7.1 with side and rear speakers,
+as FFmpeg's encoder writes it, though the standard has the second pair in front.
 
 ## Import
 
@@ -86,4 +88,5 @@ them, 16-bit) within a tolerance, checks the lengths (a quarter second is 11025 
 edit list or tag), seeking against a sequential read across the grid, cut off and damaged files (including a `co64`
 offset near 2^64 and an out-of-range iTunSMPB length), an unreadable or QuickTime-style tag falling back to the edit
 list, and an ADTS stream with APEv2 and ID3v1 tags appended. Their encoding is in the comment at the top of the test
-file. `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.
+file. It also reads 5.1 and 7.1 files with a level of its own on each speaker, which come in WAVE's order, also after a
+seek (#3117). `tests/audioimport_tests.cpp` imports an M4A and an ADTS file.

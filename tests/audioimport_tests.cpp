@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -460,6 +461,55 @@ TEST_CASE("audioFile.import converts AAC files in M4A containers and ADTS stream
 		.write(cut.data(), static_cast<std::streamsize>(cut.size()));
 	CHECK_THAT(importFailed(song.client, {{"files", {utf8(song.library / "cut.m4a")}}}), ContainsSubstring("cut off"));
 	CHECK(!fs::exists(song.media / "cut.wav"));
+}
+
+TEST_CASE(
+	"each speaker of a 5.1 bus plays its own channel of imported Ogg Vorbis and AAC files (#3117)", "[integration]")
+{
+	SavedProject song;
+	const std::string name = GENERATE("surround-51.ogg", "aac-surround-51.m4a", "aac-surround-51.aac");
+	CAPTURE(name);
+	constexpr std::array<double, 6> amplitudes{0.05, 0.1, 0.15, 0.4, 0.2, 0.25};  // L R C LFE Ls Rs
+	const auto margin = [](size_t channel) { return channel == 3 ? 0.1 : 0.01; }; // libvorbis raises LFE
+	const auto amplitude = [](const std::vector<float>& samples, size_t channels, size_t channel)
+	{
+		REQUIRE(samples.size() >= 44000 * channels);
+		double sum = 0.0;
+		for (size_t frame = 4000; frame < 44000; ++frame) // 50 periods
+			sum += std::pow(static_cast<double>(samples[(frame * channels) + channel]), 2.0);
+		return std::sqrt(sum / 20000.0);
+	};
+	run(song.client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json bus =
+		run(song.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}, {"name", "Speakers"}}).at("bus");
+	const Json added = run(song.client, "track.add", {{"type", "audio"}, {"format", "5.1"}, {"name", "Surround"}});
+	run(song.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"output", bus.at("id")}});
+	importAudio(song.client, {{"files", {dataFile(name.c_str())}}, {"track", added.at("track").at("id")}});
+	const Json started = run(song.client, "mixdown.export",
+		{{"folder", utf8(song.dir.path())}, {"name", "mix"}, {"channels", {bus.at("id")}}, {"start", 0}, {"end", 48000},
+			{"sampleFormat", "float32"}});
+	const Json job = waitForJob(song.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const std::vector<float> played = readAll(job.at("result").at("files").at(0).at("path").get<std::string>());
+	for (size_t channel = 0; channel < amplitudes.size(); ++channel)
+	{
+		INFO("channel " << channel);
+		CHECK(std::abs(amplitude(played, 6, channel) - amplitudes.at(channel)) < margin(channel));
+	}
+
+	// Split files are named after the speaker that they have.
+	const Json split = importAudio(song.client, {{"files", {dataFile(name.c_str())}}, {"splitChannels", true}});
+	REQUIRE(split.at("media").size() == 6);
+	const Json media = run(song.client, "project.get").at("media");
+	const std::array<const char*, 6> speakers{"-L.wav", "-R.wav", "-C.wav", "-LFE.wav", "-Ls.wav", "-Rs.wav"};
+	for (size_t channel = 0; channel < speakers.size(); ++channel)
+	{
+		const std::string path = byId(media, split.at("media")[channel]).at("path").get<std::string>();
+		INFO(path);
+		CHECK(path == utf8(song.media / (fs::u8path(name).stem().u8string() + speakers.at(channel))));
+		CHECK(std::abs(amplitude(readAll(path), 1, 0) - amplitudes.at(channel)) < margin(channel));
+	}
 }
 
 TEST_CASE("audioFile.import converts MP3 and Ogg Vorbis files of an unsaved project into its recordings folder",

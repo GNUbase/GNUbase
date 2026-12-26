@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/aacreader.h"
 
+#include "engine/audiofile/channelorder.h"
 #include "engine/audiofile/moviereader.h"
 
 #include <neaacdec.h>
@@ -931,12 +932,17 @@ namespace gnubase::engine::detail
 				if (frame.object_type == MAIN || frame.object_type == LTP || frame.object_type == ER_LTP ||
 					frame.object_type == LD)
 					m_gridUnits = g_maxUnits;
+				m_order = sameOrder(frame.channels);
 				if (frame.channels <= 8)
 				{
 					std::array<uint32_t, 8> speakers{};
 					for (size_t i = 0; i < frame.channels; ++i)
 						speakers[i] = speakerOf(frame.channel_position[i]);
-					m_info.channelSpeakers = speakers;
+					// FAAD2 gives the channels in the order of the stream, C first (ISO/IEC 14496-3's channel
+					// configurations, or the stream's program config element), and each one's speaker in
+					// channel_position: they go into WAVE's order (#3117).
+					m_order = waveOrder(speakers, frame.channels);
+					m_info.channelSpeakers = inOrder(speakers, m_order);
 				}
 
 				// The audio is what the file's metadata says, less what can't be decoded: the first block. A file
@@ -1063,7 +1069,12 @@ namespace gnubase::engine::detail
 				const float* samples = decode(m_unit++, frame);
 				m_buffer.assign(m_unitFrames * channels, 0.0F);
 				if (samples != nullptr && frame.error == 0 && frame.channels == channels && frame.samples >= channels)
-					std::copy_n(samples, std::min<size_t>(frame.samples, m_buffer.size()), m_buffer.begin());
+				{
+					const size_t frames = std::min<size_t>(frame.samples / channels, m_unitFrames);
+					for (size_t i = 0; i < frames; ++i)
+						for (size_t c = 0; c < channels; ++c)
+							m_buffer[(i * channels) + c] = samples[(i * channels) + m_order[c]];
+				}
 				m_bufferFrames = m_unitFrames;
 				m_bufferPos = std::min(m_drop, m_bufferFrames);
 				m_drop -= m_bufferPos;
@@ -1087,6 +1098,7 @@ namespace gnubase::engine::detail
 			Decoder m_decoder;
 			std::vector<uint8_t> m_bytes;
 			std::vector<float> m_buffer; // the block decoded last, as sample frames
+			ChannelOrder m_order;        // the decoder's channel of each one in the buffer
 			size_t m_bufferFrames = 0;
 			size_t m_bufferPos = 0;
 			size_t m_unit = 0; // the next block to decode

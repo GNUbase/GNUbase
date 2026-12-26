@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/aacreader.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/channelorder.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/moviereader.h"
 
@@ -404,12 +405,21 @@ namespace gnubase::engine
 				// Opening a chained file whose first stream has a single page of audio leaves the position at its end.
 				if (ov_streams(&m_vorbis) > 1)
 					(void)ov_pcm_seek(&m_vorbis, 0);
-				// Vorbis I, section 4.3.9: preserve the decoder's order, whose LFE is last, unlike WAVE's.
-				constexpr std::array<std::array<uint32_t, 8>, 8> speakers{
-					{{4}, {1, 2}, {1, 4, 2}, {1, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20}, {1, 4, 2, 0x10, 0x20, 8},
-						{1, 4, 2, 0x200, 0x400, 0x100, 8}, {1, 4, 2, 0x200, 0x400, 0x10, 0x20, 8}}};
-				if (info.channels >= 1 && info.channels <= 8)
-					m_info.channelSpeakers = speakers[static_cast<size_t>(info.channels - 1)];
+				// The channels in WAVE's order (#3117): GNUbase's own files say theirs if Vorbis doesn't have the
+				// layout. Its speakers are then unknown here, as those of a WAV export of the layout are.
+				const auto channels = static_cast<size_t>(info.channels);
+				m_order = detail::sameOrder(channels);
+				const char* const comment =
+					vorbis_comment_query(ov_comment(&m_vorbis, 0), detail::g_channelOrderComment, 0);
+				if (const auto own = detail::parseChannelOrder(comment != nullptr ? comment : "", channels))
+				{
+					m_order = *own;
+				}
+				else if (const auto speakers = detail::vorbisSpeakers(info.channels))
+				{
+					m_order = detail::waveOrder(*speakers, channels);
+					m_info.channelSpeakers = detail::inOrder(*speakers, m_order);
+				}
 			}
 
 			~VorbisReader() override { ov_clear(&m_vorbis); }
@@ -437,7 +447,7 @@ namespace gnubase::engine
 					const auto count = static_cast<size_t>(got);
 					for (size_t c = 0; c < channels; ++c)
 						for (size_t i = 0; i < count; ++i)
-							buffer[((done + i) * channels) + c] = planar[c][i];
+							buffer[((done + i) * channels) + c] = planar[m_order[c]][i];
 					done += count;
 				}
 				return done;
@@ -450,6 +460,7 @@ namespace gnubase::engine
 			detail::File m_file;
 			OggVorbis_File m_vorbis{};
 			int m_streams = 0; // the chained streams that are read
+			detail::ChannelOrder m_order;
 		};
 	}
 

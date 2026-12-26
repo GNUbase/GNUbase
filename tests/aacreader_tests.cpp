@@ -25,6 +25,7 @@
 // from frame 5058; heaac-v1-itunsmpb.m4a an iTunSMPB tag in frames of the core, half the output rate, as iTunes writes
 // it for HE-AAC: 2048 frames of delay, without the 481 of SBR's decoder; heaac-v2.m4a an iTunSMPB tag in output frames.
 // Their references are FFmpeg's decoder's output.
+// aac-surround-*: surround-speakers.txt in tests/data.
 // aac-noise-44100.aac is white noise with FFmpeg's default noise substitution (-b:a 48k).
 #include "engine/audiofile/audiofile.h"
 #include "testutils/testutils.h"
@@ -204,6 +205,39 @@ TEST_CASE("AAC files give their speakers", "[integration]")
 	CHECK(speakersOf("aac-mono-44100.m4a")[0] == 0x4U);   // front center
 	CHECK(speakersOf("aac-stereo-44100.m4a")[0] == 0x1U); // front left
 	CHECK(speakersOf("aac-stereo-44100.m4a")[1] == 0x2U); // front right
+	CHECK(speakersOf("aac-surround-51.m4a") == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20});
+	CHECK(speakersOf("aac-surround-71.m4a") == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20, 0x200, 0x400});
+}
+
+TEST_CASE("surround AAC files are read in WAVE's speaker order, not from C on (#3117)", "[integration]")
+{
+	constexpr std::array<double, 8> amplitudes{0.05, 0.1, 0.15, 0.4, 0.2, 0.25, 0.3, 0.35}; // L R C LFE Ls Rs Sl Sr
+	for (const auto& [name, count] :
+		{std::pair{"aac-surround-51.m4a", 6}, {"aac-surround-51.aac", 6}, {"aac-surround-71.m4a", 8}})
+	{
+		INFO(name);
+		const auto reader = AudioFileReader::open(dataFile(name));
+		REQUIRE(reader->info().channels == count);
+		const auto channels = static_cast<size_t>(count);
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.frames() > 44000);
+		for (size_t channel = 0; channel < channels; ++channel)
+		{
+			INFO("channel " << channel);
+			double sum = 0.0;
+			for (size_t frame = 4000; frame < 44000; ++frame) // 50 periods
+				sum += std::pow(static_cast<double>(read.samples[(frame * channels) + channel]), 2.0);
+			CHECK(std::abs(std::sqrt(sum / 20000.0) - amplitudes.at(channel)) < 0.01);
+		}
+
+		// A seek and reads of a few frames give the same samples.
+		reader->seek(30001);
+		std::vector<float> part(3000 * channels);
+		REQUIRE(reader->read(part.data(), 7) == 7);
+		REQUIRE(reader->read(part.data() + (7 * channels), 2993) == 2993);
+		CHECK(
+			std::equal(part.begin(), part.end(), read.samples.begin() + static_cast<std::ptrdiff_t>(30001 * channels)));
+	}
 }
 
 TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an edit list", "[integration]")
