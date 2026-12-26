@@ -1919,6 +1919,11 @@ namespace gnubase::engine
 		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};
 	}
 
+	std::vector<plugin::KeySwitch> AudioEngine::slotKeySwitches(ObjectId slot, const std::string& plugin) const
+	{
+		return m_slots ? m_slots->keySwitches(slot, plugin) : std::vector<plugin::KeySwitch>{};
+	}
+
 	Json AudioEngine::slotLatency(ObjectId slot) const
 	{
 		// A slot latency constraining turned off adds none: its node passes the audio unchanged.

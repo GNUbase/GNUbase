@@ -15,9 +15,15 @@
 #include "platform/midi/dummyport.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -885,6 +891,54 @@ TEST_CASE(
 	const auto unplayed = f.call("track.add", {{"type", "midi"}}).at("track").at("id");
 	CHECK_THAT(f.fails("articulationMap.add", {{"keySwitches", unplayed}}), ContainsSubstring("no key switches"));
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Import Key Switches takes those of the preset a plugin instrument has loaded", "[integration]")
+{
+	const bool hosted = GENERATE(false, true);
+	CAPTURE(hosted);
+	Fixture f;
+	if (hosted)
+		f.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	else
+		f.engine.setRenderPluginFactory(
+			[](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+			{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"instrument"};
+	f.engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	const Json channel = f.trackJson().at("channel");
+	f.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	// No plugin runs without a device.
+	CHECK_THAT(f.fails("articulationMap.add", {{"keySwitches", f.track}}), ContainsSubstring("no key switches"));
+	f.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	f.engine.pluginHosts().run([] {}).get(); // the plugin is made on the job thread
+
+	const auto imported = [&f](const Json& track)
+	{
+		const Json map = f.call("articulationMap.add", {{"keySwitches", track}}).at("map");
+		std::vector<std::pair<std::string, int>> slots;
+		for (const Json& slot : map.at("slots"))
+			slots.emplace_back(slot.at("name").get<std::string>(), slot.at("trigger").get<int>());
+		return slots;
+	};
+	using Slots = std::vector<std::pair<std::string, int>>;
+	CHECK(imported(f.track) == Slots{{"Legato", 24}, {"Tremolo", 25}});
+
+	// The preset changed after the plugin was made: its key switches count now, also for a MIDI track playing it.
+	const Json loading = f.call("plugin.loadPreset", {{"slot", channel}, {"name", "Soft"}, {"key", "soft"}});
+	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Slots pizzicato{{"Pizzicato", 26}};
+	CHECK(imported(f.track) == pizzicato);
+	const Json midi = f.call("track.add", {{"type", "midi"}, {"output", channel}}).at("track").at("id");
+	CHECK(imported(midi) == pizzicato);
+}
+#endif
 
 TEST_CASE("articulation maps, the tracks' maps and the articulations are saved and loaded", "[integration]")
 {
