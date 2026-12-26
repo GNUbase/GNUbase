@@ -458,7 +458,9 @@ namespace gnubase::plugin::remote
 		// - A load (loadState, loadPreset) and an activation take over the values the plugin reports, except changes
 		//   after the request was made or that still wait to go to it: those are newer, stay in the mirror, get a new
 		//   number and go to the plugin with its next block or flush. So a change by a block or a flush around a load
-		//   or an activation wins over the values it reports, and those win over changes before them.
+		//   or an activation wins over the values it reports, and those win over changes before them. A reported
+		//   value that already equals the mirror's changes nothing and keeps its number, so a move does not send it
+		//   again.
 		// - A late answer's values are as old as its block and get its number (m_sentChanges): one that changed since
 		//   stays, and the plugin's next late value replaces them (mirrorLate). That number is above the m_answered and
 		//   m_processed of before the block: a rescan or a state takes them for missing until a later block is

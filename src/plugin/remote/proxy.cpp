@@ -722,12 +722,18 @@ namespace gnubase::plugin::remote
 			{
 				double seen = m_values[i].load(std::memory_order_acquire);
 				uint64_t changedAt = m_changedAt[i].load(std::memory_order_acquire);
-				if (unprocessed(static_cast<uint32_t>(i), since) ||
-					!m_changedAt[i].compare_exchange_strong(changedAt, done, std::memory_order_acq_rel) ||
-					!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
+				if (unprocessed(static_cast<uint32_t>(i), since))
+				{
 					stay = true;
-				else
-					changed = changed || seen != values[i];
+				}
+				else if (seen != values[i])
+				{
+					if (!m_changedAt[i].compare_exchange_strong(changedAt, done, std::memory_order_acq_rel) ||
+						!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
+						stay = true;
+					else
+						changed = true;
+				}
 			}
 			if (stay)
 			{
