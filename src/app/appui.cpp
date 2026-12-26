@@ -1266,7 +1266,7 @@ namespace gnubase::app
 		// selected sampler track. Import Audio File asks for the file in the window it shows in.
 		m_docking.add({"sampler", "Sampler", "project", "lower", [this](Rml::Element& element)
 			{
-				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, element,
+				auto sampler = std::make_shared<ui::SamplerPanel>(m_binding, m_strings, element,
 					[this](uint64_t track, bool keepSettings)
 					{
 						const ui::Window* window = m_docking.windowOf("sampler");

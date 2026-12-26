@@ -10,6 +10,7 @@
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/docking.h"
@@ -58,6 +59,13 @@ namespace
 	{
 		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> backends = midi::makeBackends())
 			: app({1200, 800}, std::move(backends))
+		{
+			init();
+		}
+
+		explicit Fixture(bool pseudoLocalized) : app({1200, 800}, pseudoLocalized) { init(); }
+
+		void init()
 		{
 			display = &app.appUi().showProject();
 			test::Audio sine;
@@ -2425,4 +2433,33 @@ TEST_CASE("manual slicing adds, moves and removes slice markers in the display",
 	f.app.call("sampler.slices", {{"track", f.track}, {"markers", {0.5}}});
 	REQUIRE(f.app.waitUntil([&] { return f.parameter("Slice marker count") == 1.0; }));
 	CHECK(f.has(".sampler-slice[slice=\"0\"]", "off"));
+}
+
+TEST_CASE("the sampler panel and its envelope menu have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	f.open();
+	audit("#sampler-panel");
+	f.select(f.audio);
+	REQUIRE(f.app.waitUntil([&] { return f.has("#sampler-panel", "empty"); }));
+	audit("#sampler-panel");
+	f.select(f.track);
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-panel", "empty"); }));
+	f.click("#sampler-envelope-toggle-pitch");
+	REQUIRE(f.app.waitUntil([&] { return !f.has("#sampler-envelope-pitch", "off"); }));
+	audit("#sampler-envelope-pitch");
+	f.app.ui().click(std::nullopt, of("#sampler-envelope-plot-pitch"), ui::MouseButton::Right, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".sampler-envelope-menu", "open"); }));
+	audit(".sampler-envelope-menu");
+	f.app.ui().key(std::nullopt, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
 }

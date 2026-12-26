@@ -387,6 +387,12 @@ mode, and checks the channel settings window's title.
   the built-in presets remain audited. The pattern information and its refusal show the pattern name or error in a
   `data-i18n-user` span, and the voices count uses a plural entry. `tests/chordpads_ui_tests.cpp` audits the pads,
   every settings pane, the assistant and the chord editor in pseudo mode.
+- **Sampler panel.** `ui::SamplerPanel` takes its toolbar, marker and handle tooltips, ruler formats, envelope editors,
+  envelope context menu and messages from the table (`sampler.*`, `common.*`). The section headings and marker labels
+  translate, while parameter names and their options from `processor.list` stay user data, marked `data-i18n-user` on
+  their labels and controls. Engine errors in the message field combine a translated prefix with the error in a
+  `data-i18n-user` span, with the field marked user data while it shows one. `tests/sampler_ui_tests.cpp` audits the
+  panel, its empty state, an open envelope and the envelope context menu in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused
