@@ -39,6 +39,7 @@ namespace gnubase::engine::plugins
 		constexpr const char* g_scanFailuresKey = "plugins.scanFailures";
 		constexpr const char* g_collectionsKey = "plugins.collections";
 		constexpr const char* g_foldersKey = "plugins.folders";
+		constexpr const char* g_fstFoldersKey = "plugins.fstFolders";
 		constexpr const char* g_defaultCollection = "Default";
 		constexpr std::array g_kinds = {"effect", "instrument", "note-effect", "other"};
 		constexpr auto g_defaultScanTimeout = std::chrono::milliseconds(30000);
@@ -361,11 +362,11 @@ namespace gnubase::engine::plugins
 			return cache;
 		}
 
-		// The plugin files in the folders: .clap files or bundles and .vst3 modules or bundles, recursively, sorted.
-		// A bundle is one plugin file, so its contents aren't searched.
-		std::vector<std::string> collectPluginFiles(const std::vector<std::filesystem::path>& folders)
+		// Adds the plugin files with these extensions in the folders, recursively. A bundle is one plugin file, so its
+		// contents aren't searched, also when it is another format's.
+		void collectPluginFiles(const std::vector<std::filesystem::path>& folders,
+			const std::vector<std::string>& extensions, std::set<std::string>& files)
 		{
-			std::set<std::string> files;
 			for (const std::filesystem::path& folder : folders)
 			{
 				std::error_code error;
@@ -380,17 +381,73 @@ namespace gnubase::engine::plugins
 					std::string extension = path.extension().u8string();
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-					if (extension != ".clap" && extension != ".vst3")
+					const bool wanted = std::find(extensions.begin(), extensions.end(), extension) != extensions.end();
+					if (!wanted && extension != ".clap" && extension != ".vst3")
 						continue;
 					std::error_code typeError;
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					if (bundle || it->is_regular_file(typeError))
+					if (wanted && (bundle || it->is_regular_file(typeError)))
 						files.insert(path.u8string());
 				}
 			}
+		}
+
+		// The plugin files of a scan without paths, sorted: .clap and .vst3 files and bundles, and in the FST folders
+		// the files that may be FST plugins.
+		std::vector<std::string> collectPluginFiles(const ScanFolders& folders)
+		{
+			const files::Os os = files::currentOs();
+			const char* fst = ".so";
+			if (os == files::Os::Windows)
+				fst = ".dll";
+			else if (os == files::Os::MacOs)
+				fst = ".vst";
+			std::set<std::string> files;
+			collectPluginFiles(folders.folders, {".clap", ".vst3"}, files);
+			collectPluginFiles(folders.fst, {fst}, files);
 			return {files.begin(), files.end()};
+		}
+
+		// An environment variable's value; an empty one counts as unset.
+		std::optional<std::filesystem::path> nonEmpty(const files::Environment& environment, const char* name)
+		{
+			std::optional<std::filesystem::path> value = environment(name);
+			if (value && value->empty())
+				return std::nullopt;
+			return value;
+		}
+
+		// The folders of a list in an environment variable.
+		void addListed(const std::optional<std::filesystem::path>& variable, files::Os os,
+			std::vector<std::filesystem::path>& folders)
+		{
+			if (!variable)
+				return;
+			const std::string list = variable->u8string();
+			const char separator = os == files::Os::Windows ? ';' : ':';
+			size_t start = 0;
+			while (start <= list.size())
+			{
+				const size_t end = list.find(separator, start);
+				const std::string item = list.substr(start, end == std::string::npos ? end : end - start);
+				if (!item.empty())
+					folders.push_back(std::filesystem::u8path(item));
+				if (end == std::string::npos)
+					break;
+				start = end + 1;
+			}
+		}
+
+		// The folders of a user setting.
+		void addConfigured(const Json& configured, std::vector<std::filesystem::path>& folders)
+		{
+			if (!configured.is_array())
+				return;
+			for (const Json& entry : configured)
+				if (entry.is_string() && !entry.get<std::string>().empty())
+					folders.push_back(std::filesystem::u8path(entry.get<std::string>()));
 		}
 	}
 
@@ -399,13 +456,7 @@ namespace gnubase::engine::plugins
 		files::Os os, const files::Environment& environment, const Json& configured)
 	{
 		std::vector<std::filesystem::path> folders;
-		const auto variable = [&environment](const char* name) -> std::optional<std::filesystem::path>
-		{
-			std::optional<std::filesystem::path> value = environment(name);
-			if (value && value->empty())
-				return std::nullopt;
-			return value;
-		};
+		const auto variable = [&environment](const char* name) { return nonEmpty(environment, name); };
 		const bool isolated = variable(g_noStandardPluginFoldersVariable).has_value();
 		if (!isolated)
 		{
@@ -448,27 +499,44 @@ namespace gnubase::engine::plugins
 					folders.push_back(*home / ".vst3");
 				}
 			}
-			if (const std::optional<std::filesystem::path> clapPath = variable("CLAP_PATH"))
+			addListed(variable("CLAP_PATH"), os, folders);
+		}
+		addConfigured(configured, folders);
+		return folders;
+	}
+
+	std::vector<std::filesystem::path> fstPluginFolders(
+		files::Os os, const files::Environment& environment, const Json& configured)
+	{
+		std::vector<std::filesystem::path> folders;
+		const auto variable = [&environment](const char* name) { return nonEmpty(environment, name); };
+		if (!variable(g_noStandardPluginFoldersVariable))
+		{
+			const std::optional<std::filesystem::path> home = variable("HOME");
+			if (os == files::Os::Windows)
 			{
-				const std::string list = clapPath->u8string();
-				const char separator = os == files::Os::Windows ? ';' : ':';
-				size_t start = 0;
-				while (start <= list.size())
+				if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
 				{
-					const size_t end = list.find(separator, start);
-					const std::string item = list.substr(start, end == std::string::npos ? end : end - start);
-					if (!item.empty())
-						folders.push_back(std::filesystem::u8path(item));
-					if (end == std::string::npos)
-						break;
-					start = end + 1;
+					folders.push_back(*programs / "VSTPlugins");
+					folders.push_back(*programs / "Common Files" / "VST2");
 				}
 			}
+			else if (os == files::Os::MacOs)
+			{
+				folders.emplace_back("/Library/Audio/Plug-Ins/VST");
+				if (home)
+					folders.push_back(*home / "Library/Audio/Plug-Ins/VST");
+			}
+			else
+			{
+				folders.emplace_back("/usr/lib/vst");
+				folders.emplace_back("/usr/local/lib/vst");
+				if (home)
+					folders.push_back(*home / ".vst");
+			}
+			addListed(variable("VST_PATH"), os, folders);
 		}
-		if (configured.is_array())
-			for (const Json& entry : configured)
-				if (entry.is_string() && !entry.get<std::string>().empty())
-					folders.push_back(std::filesystem::u8path(entry.get<std::string>()));
+		addConfigured(configured, folders);
 		return folders;
 	}
 
@@ -499,9 +567,8 @@ namespace gnubase::engine::plugins
 		// context: the command thread applies what it finds. It leaves out the files that failed before (failures)
 		// and did not change since. With stop, it ends early while *stop is true.
 		static void scan(const PluginScanner& scanner, const std::vector<std::string>& paths,
-			const std::vector<std::filesystem::path>& folders, std::chrono::milliseconds timeout, bool useCache,
-			const Json& cache, const Json& failures, const std::atomic<bool>* stop,
-			const std::function<void(File)>& done)
+			const ScanFolders& folders, std::chrono::milliseconds timeout, bool useCache, const Json& cache,
+			const Json& failures, const std::atomic<bool>* stop, const std::function<void(File)>& done)
 		{
 			const std::vector<std::string> files = paths.empty() ? collectPluginFiles(folders) : paths;
 			for (const std::string& path : files)
@@ -837,13 +904,18 @@ namespace gnubase::engine::plugins
 	{
 		if (m_hosts.deactivated())
 			return;
-		const std::vector<std::filesystem::path> folders =
-			pluginFolders(files::currentOs(), files::processEnvironment, m_store.value(g_foldersKey));
+		const ScanFolders folders = scanFolders();
 		loadCache(folders);
 		startScan({}, folders, g_defaultScanTimeout, true, true);
 	}
 
-	void PluginManager::loadCache(const std::vector<std::filesystem::path>& folders)
+	ScanFolders PluginManager::scanFolders() const
+	{
+		return {pluginFolders(files::currentOs(), files::processEnvironment, m_store.value(g_foldersKey)),
+			fstPluginFolders(files::currentOs(), files::processEnvironment, m_store.value(g_fstFoldersKey))};
+	}
+
+	void PluginManager::loadCache(const ScanFolders& folders)
 	{
 		const Json cache = m_store.value(g_scanCacheKey);
 		if (!cache.is_array())
@@ -860,7 +932,8 @@ namespace gnubase::engine::plugins
 				continue;
 			const std::filesystem::path file = std::filesystem::u8path(path->get<std::string>());
 			std::error_code error;
-			if (!isInFolders(file, folders) || !std::filesystem::exists(file, error))
+			if ((!isInFolders(file, folders.folders) && !isInFolders(file, folders.fst)) ||
+				!std::filesystem::exists(file, error))
 				continue;
 			// Whether the file changed since is the scan's to find out: for a bundle, that means reading its folders.
 			const FileStamp stamp{modified->get<int64_t>(), size->get<uint64_t>()};
@@ -902,7 +975,7 @@ namespace gnubase::engine::plugins
 		return gone;
 	}
 
-	void PluginManager::startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
+	void PluginManager::startScan(std::vector<std::string> paths, ScanFolders folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
 		const PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
@@ -1142,7 +1215,10 @@ namespace gnubase::engine::plugins
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
 				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
 				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
-				"bundles; a scan of them also runs when GNUbase starts, unless third-party plugins are deactivated, "
+				"bundles, and the standard folders of VST2-compatible (FST) plugins, those in the VST_PATH environment "
+				"variable and those in the plugins.fstFolders user setting for .dll (Windows) or .so (Linux) files or "
+				".vst bundles (macOS), of which a library that is no plugin is reported without plugins; a scan of "
+				"them also runs when GNUbase starts, unless third-party plugins are deactivated, "
 				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
 				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "
@@ -1167,11 +1243,11 @@ namespace gnubase::engine::plugins
 			{
 				const Json& parameters = context.parameters();
 				std::vector<std::string> paths;
-				std::vector<std::filesystem::path> folders;
+				ScanFolders folders;
 				if (const auto found = parameters.find("paths"); found != parameters.end())
 					paths = found->get<std::vector<std::string>>();
 				else
-					folders = pluginFolders(files::currentOs(), files::processEnvironment, m_store.value(g_foldersKey));
+					folders = scanFolders();
 				const auto timeout = std::chrono::milliseconds(
 					parameters.value("timeout", static_cast<int64_t>(g_defaultScanTimeout.count())));
 				startScan(std::move(paths), std::move(folders), timeout, true, false);

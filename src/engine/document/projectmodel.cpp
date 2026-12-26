@@ -18,6 +18,7 @@
 #include "engine/document/exportqueue.h"
 #include "engine/document/extensions.h"
 #include "engine/document/folderparts.h"
+#include "engine/document/harmonyvoices.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/lanes.h"
 #include "engine/document/latencycommands.h"
@@ -9250,6 +9251,7 @@ namespace gnubase::engine
 		registerExtensionCommands(*this, engine);
 		m_extensionEditors = std::make_unique<ExtensionEditors>(*this, engine);
 		registerBounceCommands(*this, engine);
+		registerHarmonyVoiceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);

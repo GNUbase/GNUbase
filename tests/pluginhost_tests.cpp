@@ -3036,6 +3036,44 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 	}
 }
 
+TEST_CASE("a state saved for a preset is not what a plugin is reloaded with", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager);
+	const uint64_t instance = manager.instanceOf(*remote);
+	const auto crashAndReload = [&]
+	{
+		REQUIRE(manager.kill(remote->host()->processId()));
+		REQUIRE(waitForFailures(client, {instance}).size() == 1);
+		REQUIRE(client.call("pluginhost.reload", {{"instance", instance}}).ok());
+		REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
+	};
+	const auto savePreset = [&]
+	{
+		std::vector<uint8_t> preset;
+		REQUIRE(plugin::extension<plugin::State>(*remote)->saveState(preset, plugin::StateContext::Preset));
+	};
+
+	// With only a preset saved, the plugin gets the values the engine last knew.
+	flush(*remote, {paramEvent(g_gain, -3.0)});
+	savePreset();
+	flush(*remote, {paramEvent(g_gain, -9.0)});
+	crashAndReload();
+	CHECK(valueOf(*remote, g_gain) == -9.0);
+
+	// A preset may leave data out that the project's state has.
+	flush(*remote, {paramEvent(g_gain, -6.0)});
+	static_cast<void>(stateOf(*remote));
+	flush(*remote, {paramEvent(g_gain, -12.0)});
+	savePreset();
+	crashAndReload();
+	CHECK(valueOf(*remote, g_gain) == -6.0);
+	CHECK(savedValue(*remote, "test:gain", g_gain) == -6.0);
+}
+
 TEST_CASE("a plugin that failed while a job fetched its changes is reloaded once the job is done", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());

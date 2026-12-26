@@ -63,10 +63,13 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
 | `ext/ara/ARA_API`, `ext/ara/ARA_Library` | [Celemony/ARA_API](https://github.com/Celemony/ARA_API), [Celemony/ARA_Library](https://github.com/Celemony/ARA_Library) | `releases/2.3.0` |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
+| `ext/fst` | [zmoelnig/FST](https://git.iem.at/zmoelnig/FST), on the GitLab server of its author's institute | `v0.177.0` |
 | `ext/link` | [Ableton/link](https://github.com/Ableton/link) | `Link-4.1.1`, with the standalone Asio it pins as a submodule |
 | `ext/asio` | [GNUbase/asio](https://github.com/GNUbase/asio), a mirror of [audiosdk/asio](https://github.com/audiosdk/asio), a copy of the ASIO SDK's download | commit `496a076` (SDK 2.3.4) |
 
 The ASIO SDK is only published as a download on its vendor's website, which has no git repository; `ext/asio` is GNUbase's mirror of a third party's copy of that download, with one commit and no tags, so the pinned commit can't disappear. GNUbase uses only its headers (`ext/asio/common`), and only on Windows. Its files name the vendor, which GNUbase's own files never do, so the SDK stays in its submodule and is never copied into the tree.
+
+FST is the only submodule that isn't on GitHub: every fresh clone, CI's too, needs `git.iem.at`. The one mirror on GitHub is of 2020 and lacks much of the interface. If the server turns out to be unreliable, a maintainer can mirror it in the GNUbase account, as with the VST3 SDK. GNUbase uses only the header `ext/fst/fst/fst.h`. It names the interface's vendor in comments, which GNUbase's own files never do. Constants that the header doesn't know are not used, except the number of one host call (`src/pluginhost/fst/fstapi.h`).
 
 libvorbis 1.3.7 leaks 3 KB for every 5.1 file it writes: it sets up the LFE channel's residue twice and forgets the first one. `src/engine/CMakeLists.txt` writes a copy of `lib/vorbisenc.c` that frees it into the build folder and compiles that. Configuring fails if the line it changes is no longer there; drop the copy once upstream has a fix.
 

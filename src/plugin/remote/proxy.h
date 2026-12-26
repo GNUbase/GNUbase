@@ -416,7 +416,8 @@ namespace gnubase::plugin::remote
 		std::shared_ptr<Binding> m_binding;
 		Descriptor m_descriptor;
 		PluginInfo m_info;
-		// The last state the engine saved of the instance, for reloading it after a failure (#65). Under m_callMutex.
+		// The last state the engine saved of the instance, for reloading it after a failure (#65), but none saved as a
+		// preset. Under m_callMutex.
 		std::vector<uint8_t> m_lastState;
 		bool m_hasState = false;
 		std::map<uint32_t, double> m_lastUnprocessed; // the values that state may lack

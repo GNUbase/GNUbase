@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # GNUbase's test plugins (README.md): every plugin as a CLAP plugin in <build>/plugins/<config>/clap and as a VST3
-# plugin in <build>/plugins/<config>/vst3, with each platform's layout. All of them are also linked into one static
+# plugin in <build>/plugins/<config>/vst3, some also as an FST plugin in <build>/plugins/<config>/fst, with each
+# platform's layout. All of them are also linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
 set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument ara)
+set(GNUBASE_FST_TEST_PLUGINS gain synth paramstress stateblob)
 set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOPE)
 
 # The format-independent part and each format's wrapper, compiled once and linked into every plugin. Object libraries,
@@ -15,6 +17,9 @@ add_library(gnubase-testplugin-vst3 OBJECT common/testplugin.cpp common/testplug
 target_link_libraries(gnubase-testplugin-vst3 PUBLIC vst3-sdk)
 target_include_directories(gnubase-testplugin-vst3 PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(gnubase-testplugin-vst3 SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/ara)
+add_library(gnubase-testplugin-fst OBJECT common/testplugin.cpp common/testplugin.h fst/wrapper.cpp)
+target_link_libraries(gnubase-testplugin-fst PUBLIC fst-sdk)
+target_include_directories(gnubase-testplugin-fst PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
 # The VST3 bundle's architecture folder on Windows and Linux (Contents/<architecture>/), as the VST3 format names it.
 if(WIN32)
@@ -35,6 +40,7 @@ endif()
 # version script and on macOS an exported symbols list hide what the compiler still exports, such as the standard
 # library's template code. Windows exports only what the code marks dllexport.
 set(clapExports clap_entry)
+set(fstExports VSTPluginMain)
 if(WIN32)
 	set(vst3Exports GetPluginFactory InitDll ExitDll)
 elseif(APPLE)
@@ -42,7 +48,7 @@ elseif(APPLE)
 else()
 	set(vst3Exports GetPluginFactory ModuleEntry ModuleExit)
 endif()
-foreach(format clap vst3)
+foreach(format clap vst3 fst)
 	set(${format}LinkOptions "")
 	if(APPLE)
 		set(exportsFile "${CMAKE_CURRENT_BINARY_DIR}/${format}-exports.txt")
@@ -80,21 +86,37 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 	add_library(${vst3Target} MODULE common/${name}.cpp)
 	target_link_libraries(${vst3Target} PRIVATE gnubase-testplugin-vst3)
 
-	# Both formats have the same name, so MSVC's import libraries go into a folder per target: in a shared one, parallel
+	set(formats clap vst3)
+	set(targets ${clapTarget} ${vst3Target})
+	if(name IN_LIST GNUBASE_FST_TEST_PLUGINS)
+		set(fstTarget gnubase-test-${name}-fst)
+		add_library(${fstTarget} MODULE common/${name}.cpp)
+		target_link_libraries(${fstTarget} PRIVATE gnubase-testplugin-fst)
+		# A .dll on Windows, a .so on Linux and a .vst bundle on macOS.
+		set_target_properties(${fstTarget} PROPERTIES
+			LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>/fst")
+		list(APPEND formats fst)
+		list(APPEND targets ${fstTarget})
+	endif()
+
+	# All formats have the same name, so MSVC's import libraries go into a folder per target: in a shared one, parallel
 	# links (Ninja) write the same .lib and .exp.
-	foreach(target ${clapTarget} ${vst3Target})
+	foreach(target IN LISTS targets)
 		set_target_properties(${target} PROPERTIES OUTPUT_NAME gnubase-test-${name} PREFIX ""
 			ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}")
 	endforeach()
 	if(APPLE)
 		# Bundle folders: <name>.clap or <name>.vst3/Contents/MacOS/<name> with Contents/Info.plist.
-		foreach(format clap vst3)
+		foreach(format IN LISTS formats)
 			set_target_properties(gnubase-test-${name}-${format} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION ${format}
 				MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/common/Info.plist.in
 				MACOSX_BUNDLE_GUI_IDENTIFIER org.gnubase.test.${name}.${format}
 				MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
 				MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 		endforeach()
+		if(TARGET gnubase-test-${name}-fst)
+			set_target_properties(gnubase-test-${name}-fst PROPERTIES BUNDLE_EXTENSION vst)
+		endif()
 		set_target_properties(${vst3Target} PROPERTIES
 			LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>/vst3")
 	else()
@@ -112,9 +134,9 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 		target_link_libraries(${clapTarget} PRIVATE ara-plugin)
 		target_link_libraries(${vst3Target} PRIVATE ara-plugin)
 	endif()
-	list(APPEND pluginTargets ${clapTarget} ${vst3Target})
+	list(APPEND pluginTargets ${targets})
 
-	foreach(format clap vst3)
+	foreach(format IN LISTS formats)
 		set(target gnubase-test-${name}-${format})
 		if(${format}LinkOptions)
 			target_link_options(${target} PRIVATE "${${format}LinkOptions}")
@@ -131,7 +153,7 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 	endforeach()
 endforeach()
 
-foreach(target IN LISTS pluginTargets ITEMS gnubase-testplugin-clap gnubase-testplugin-vst3)
+foreach(target IN LISTS pluginTargets ITEMS gnubase-testplugin-clap gnubase-testplugin-fst gnubase-testplugin-vst3)
 	set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
 		POSITION_INDEPENDENT_CODE ON)
 	gnubase_target_defaults(${target})

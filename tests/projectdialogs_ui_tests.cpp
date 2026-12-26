@@ -216,6 +216,7 @@ TEST_CASE("the event display's dialogs for audio events close when a new project
 		{"audio.bounceSelection", "#bounce-selection-dialog"}, {"audio.fadeEditor", "#fade-editor"},
 		{"audio.detectSilence", "#detect-silence-dialog"}, {"audio.spectrumAnalyzer", "#spectrum-analyzer-dialog"},
 		{"audio.statistics", "#statistics-dialog"}, {"audio.processGain", "#audio-process"},
+		{"audio.generateHarmonyVoices", "#harmony-voices"},
 		{"audio.setDefinitionFromTempo", "#definition-from-tempo-dialog"}};
 	for (const auto& [command, dialog] : dialogs)
 	{

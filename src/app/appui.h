@@ -549,6 +549,8 @@ namespace gnubase::app
 			uint64_t clip = 0; // the first event's, once it has the extension
 			bool open = false;
 		};
+		// Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md).
+		void addHarmonyVoices();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, what a focused MIDI editor does itself (editorCommand), Delete on selected markers, time
 		// signature or arranger events, Mute and Unmute on the focused key editor's selected notes (#2342), the event
@@ -745,6 +747,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
 		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
+		Rml::ObserverPtr<Rml::Element> m_harmonyVoices;       // the open Generate Harmony Voices dialog's document
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog

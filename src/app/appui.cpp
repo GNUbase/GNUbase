@@ -2058,6 +2058,7 @@ namespace gnubase::app
 		addAudioFunctions();
 		addAudioProcesses();
 		addExtensions();
+		addHarmonyVoices();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
 		{
