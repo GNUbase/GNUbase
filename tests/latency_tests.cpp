@@ -552,7 +552,7 @@ TEST_CASE("an input bus's latency doesn't shift the clips of the tracks it feeds
 	for (int64_t f = 0; f < 500; ++f)
 		for (int c = 0; c < 2; ++c)
 		{
-			const size_t index = static_cast<size_t>(f) * 2 + static_cast<size_t>(c);
+			const size_t index = (static_cast<size_t>(f) * 2) + static_cast<size_t>(c);
 			if (exported.samples[index] != 2.0f * ramp(f, c))
 				FAIL("export frame " << f << ", channel " << c << ": " << exported.samples[index]
 									 << " != " << 2.0f * ramp(f, c));
