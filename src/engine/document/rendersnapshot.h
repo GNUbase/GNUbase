@@ -165,6 +165,9 @@ namespace gnubase::engine
 		// 16-bit data, type 0 for none.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// How far before the project's start a negative track delay would play the note, which plays there instead:
+		// notes of one pitch held there keep the order of their times.
+		time::Samples held = 0;
 		// A repeat of an editor's Independent Track Loop (#719), which doesn't make the project any longer.
 		bool repeated = false;
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
@@ -210,7 +213,8 @@ namespace gnubase::engine
 	struct RenderPart
 	{
 		time::Samples start = 0;
-		time::Samples end = 0;
+		time::Samples end = 0; // or of the last note, with its release phase, that a track delay holds at the start
+		ObjectId id = 0;
 	};
 
 	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the
@@ -445,6 +449,9 @@ namespace gnubase::engine
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		bool latencyCompensation = false;
+		// The track's delay (Channel::delay) in samples, which the positions of audioEvents, notes, controllers,
+		// expressions and midiParts have in them; 0 on a frozen track, whose freeze file has it.
+		time::Samples delay = 0;
 		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
 		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
 		std::bitset<128> controllersToAutomation;
@@ -611,6 +618,9 @@ namespace gnubase::engine
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes;
 		std::optional<std::vector<ObjectId>> soloParts;
 	};
+
+	// Moves audio events later by so many samples, or earlier if it is negative.
+	void moveAudio(std::vector<RenderAudioEvent>& events, time::Samples by);
 
 	// Calls visit(owner, slot) for every insert slot, the channels' and then the output busses': owner is the id of
 	// the channel or bus the slot is on.

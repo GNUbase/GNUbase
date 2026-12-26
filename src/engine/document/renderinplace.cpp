@@ -72,6 +72,17 @@ namespace gnubase::engine
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
 		}
 
+		// Where the MIDI parts that play end, by id. A part whose notes a negative track delay (#2930) holds at the
+		// project's start plays to the end of those, which can lie after its own end once moved (RenderPart::end).
+		std::map<ObjectId, time::Samples> partEnds(const RenderSnapshot& snapshot)
+		{
+			std::map<ObjectId, time::Samples> ends;
+			for (const RenderChannel& channel : snapshot.channels)
+				for (const RenderPart& part : channel.midiParts)
+					ends[part.id] = std::max(ends[part.id], part.end);
+			return ends;
+		}
+
 		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
 		// send, or through other channels: a render of some of the channel's events still needs what they play.
 		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
@@ -117,8 +128,10 @@ namespace gnubase::engine
 				for (const auto& event : parameters.at("events"))
 					selected.insert(event.get<ObjectId>());
 			std::vector<EventRender> events;
+			// Everything plays with its track's delay (#2930), and from the project's start on.
 			const auto add = [&](ObjectId id, time::Samples start, time::Samples end)
 			{
+				start = std::max<time::Samples>(start, 0);
 				if (!selected.empty() && selected.count(id) == 0)
 					return;
 				if (parameters.contains("start"))
@@ -129,11 +142,17 @@ namespace gnubase::engine
 				if (end > start)
 					events.push_back({start, end, {id}});
 			};
-			std::set<ObjectId> inputs{track.id};
+			std::map<ObjectId, time::Samples> inputs; // the tracks whose parts play here, with their delays
+			// Where the parts end on their own tracks (partEnds): layers play them with delays of their own.
+			std::map<ObjectId, time::Samples> ends;
 			for (const auto& channel : snapshot.channels)
 			{
-				if (feedsInstrument(snapshot, channel, track.channel))
-					inputs.insert(channel.track);
+				if (channel.track == track.id || feedsInstrument(snapshot, channel, track.channel))
+					inputs[channel.track] = channel.delay;
+				for (const RenderPart& part : channel.midiParts)
+					if (const auto own = project.midiParts.find(part.id);
+						own != project.midiParts.end() && own->second.track == channel.track)
+						ends[part.id] = part.end;
 				if (channel.track != track.id)
 					continue;
 				for (const auto& event : channel.audioEvents)
@@ -149,12 +168,16 @@ namespace gnubase::engine
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
-					if (inputs.count(part.track) != 0)
+					if (const auto input = inputs.find(part.track); input != inputs.end())
 					{
 						auto end = part.position;
 						end.value += part.length;
-						add(id, time::toSamples(part.position, project.tempo, project.sampleRate),
-							time::toSamples(end, project.tempo, project.sampleRate));
+						const time::Samples from =
+							time::toSamples(part.position, project.tempo, project.sampleRate) + input->second;
+						time::Samples to = time::toSamples(end, project.tempo, project.sampleRate) + input->second;
+						if (const auto played = ends.find(id); from < 0 && played != ends.end())
+							to = std::max(to, played->second);
+						add(id, from, to);
 					}
 			};
 			parts(project.audioParts);
@@ -220,6 +243,9 @@ namespace gnubase::engine
 			Span span;
 			const auto add = [&span](time::Samples start, time::Samples end)
 			{
+				if (end <= 0)
+					return; // a track delay moved it before the project's start, where it doesn't play
+				start = std::max<time::Samples>(start, 0);
 				span.start = std::min(span.start.value_or(start), start);
 				span.end = std::max(span.end, end);
 			};
@@ -622,6 +648,9 @@ namespace gnubase::engine
 		// Range Tool Splits Partly Selected Events when the render started: Mute Source Events of a range cuts the
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
+		// The rendered tracks by their delay when the render started, which says where the events lie that play in the
+		// range, for Mute Source Events of it.
+		std::map<time::Samples, std::vector<ObjectId>> delays;
 		uint64_t job = 0;
 		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
 		// renders replaces what the instances saved last.
@@ -769,14 +798,23 @@ namespace gnubase::engine
 			input["clips"].push_back(toJson(project, clip));
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
+		std::map<ObjectId, time::Samples> delays; // by track
+		for (const auto& channel : snapshot->channels)
+			delays[channel.track] = channel.delay;
+		const std::map<ObjectId, time::Samples> ends = partEnds(*snapshot);
 		for (const auto& [id, part] : project.midiParts)
 			if (ranges.count(part.track) != 0)
 			{
+				const time::Samples delay = delays[part.track];
 				const auto start =
-					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value +
+					delay;
 				auto finish = part.position;
 				finish.value += part.length;
-				const auto end = time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+				auto end =
+					time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value + delay;
+				if (const auto played = ends.find(id); start < 0 && played != ends.end())
+					end = std::max(end, played->second);
 				for (const size_t i : ranges.at(part.track))
 					if (start < render.ends[i] && end > render.starts[i])
 					{
@@ -1390,6 +1428,7 @@ namespace gnubase::engine
 				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
 				const RenderSnapshot& snapshot = *unsoloed.snapshot;
 				std::vector<std::vector<EventRender>> groups;
+				std::map<time::Samples, std::vector<ObjectId>> delays;
 				for (const ObjectId id : tracks)
 				{
 					const Track& track = renderable(project, id);
@@ -1419,6 +1458,8 @@ namespace gnubase::engine
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
+					// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
+					delays[delaySamples(project, channel)].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
@@ -1442,6 +1483,7 @@ namespace gnubase::engine
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
+				render->delays = std::move(delays);
 				render->splitSourceEvents = !parameters.contains("events") &&
 					parameters.value("sourceEvents", std::string("keep")) == "mute" &&
 					context.call("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}})
@@ -1714,9 +1756,18 @@ namespace gnubase::engine
 				if (parameters.value("sourceEvents", std::string("keep")) == "mute" && parameters.contains("events"))
 					run("event.set", {{"events", parameters.at("events")}, {"mute", true}});
 				else if (parameters.value("sourceEvents", std::string("keep")) == "mute")
-					run("range.set",
-						{{"start", parameters.at("start")}, {"end", parameters.at("end")}, {"tracks", tracks},
-							{"mute", true}, {"whole", !render->splitSourceEvents}});
+					for (const auto& [delay, delayed] : render->delays)
+					{
+						// Where the events lie that play in the range: one from the project's start on has those too
+						// that a negative delay holds there.
+						const auto from = parameters.at("start").get<time::Samples>();
+						const time::Samples start = from == 0 ? 0 : std::max<time::Samples>(from - delay, 0);
+						const time::Samples end = parameters.at("end").get<time::Samples>() - delay;
+						if (end > start)
+							run("range.set",
+								{{"start", start}, {"end", end}, {"tracks", delayed}, {"mute", true},
+									{"whole", !render->splitSourceEvents}});
+					}
 				const std::string sources = parameters.value("sourceTracks", std::string("keep"));
 				if (parameters.value("hideSourceTracks", false) && sources != "remove")
 				{

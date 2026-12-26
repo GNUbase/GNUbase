@@ -253,9 +253,11 @@ no editor is displayed in the lower zone.
   track ([midi-recording.md](midi-recording.md)). Retrospective Recording on MIDI and instrument tracks opens a pop-up
   menu (pp. 354-356): Insert as Linear Recording and Insert as Cycle Recording (`midi.insertRetrospective`, `cycle`) and
   Empty Retrospective Record Buffer (`midi.clearRetrospective`) for the track ([midi-recording.md](midi-recording.md)).
-  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the volume
-  or the pan are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they are heard,
-  one at a time; while they are on their way the fields keep their own values rather than the engine's older ones (#716,
+  Delay (pp. 171-176, #2930) on audio, MIDI and instrument tracks is the track's delay in milliseconds, earlier if
+  negative (`channel.set` `delay`, [playback.md](playback.md)), disabled while a freeze locks the track.
+  The volume goes up to the project's `maxVolume` (`project.set`). A drag, wheel turns or a held arrow key on the volume,
+  the pan or the delay are one undo step ([edit-history.md](edit-history.md), gestures), sent step by step so that they
+  are heard, one at a time; while they are on their way the fields keep their own values rather than the engine's older ones (#716,
   [ui-engine-binding.md](ui-engine-binding.md)). Record Enable and Monitor are disabled while a freeze locks them, on a
   frozen track or a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).

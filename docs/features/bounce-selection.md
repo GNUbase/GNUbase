@@ -19,7 +19,7 @@ the channel out.
   project's media folder, with one channel for mono clips, two for stereo clips and the track's channels for others.
 - **What is in them:** what plays on the track before its pre section and plugin slots: the events' fades, volume,
   volume curve, phase, warping and transposition, the crossfades between them and their auto fades. The channel's
-  plugins, strip, fader, pan and automation still play on the new event. The original files are never written.
+  plugins, strip, fader, pan, automation and delay still play on the new event. The original files are never written.
 - **Replace.** The new event takes the place of the events or the part: their start, name and color, the lane and the
   place in the stack of the one in front, and the part's or the first event's group (`event.group`). A part's event is
   in no part, one event of a part stays in it. The first snap point set among the events stays where it is (p. 626).

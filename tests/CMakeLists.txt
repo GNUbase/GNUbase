@@ -308,6 +308,7 @@ add_executable(gnubase-tests
 	timestretch_tests.cpp
 	timewarp_tests.cpp
 	timewarp_ui_tests.cpp
+	trackdelay_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
 	tracklock_tests.cpp

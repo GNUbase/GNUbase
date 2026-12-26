@@ -423,34 +423,58 @@ namespace gnubase::engine
 		// becomes the expression of the notes of its unlocked parts that play there, their release phases included,
 		// take after take. In each note an expression's new points replace the old ones from the first to the last
 		// new one; with the latch buffer (latched) a value holds, for the notes that start later too, until the take
-		// ends or the buffer is reset (p. 1308), but not poly pressure's, which the buffer leaves out. Returns whether
-		// it changed a note.
+		// ends or the buffer is reset (p. 1308), but not poly pressure's, which the buffer leaves out. The notes are
+		// where they were heard: moved by the track's delay (#2930), as compile moves them. Returns whether it changed
+		// a note.
+		// ponytail: a sound slot's Attack Compensation and the modifiers' random position don't count, nor do the
+		// delays of the layers of a layered instrument, which play the notes at several positions.
 		bool overdubExpression(const Project& project, const Run& run, const Track& track, const Json& entry)
 		{
 			struct Point
 			{
-				time::Ticks position = 0;
-				std::string type; // empty: the latch buffer was reset
+				time::Samples heard = 0;
+				time::Ticks position = 0; // where that is for a note, without its shift (Moved)
+				std::string type;         // empty: the latch buffer was reset
 				double value = 0.0;
 				int pitch = -1; // poly pressure's key, or -1 for every note
 			};
+			// A take as it lies to the notes that play a number of samples later than they are.
+			struct Moved
+			{
+				time::Ticks from = 0;
+				time::Ticks to = 0;
+				std::vector<Point> points;
+			};
 			const auto ticks = [&project](time::Samples samples)
 			{ return project.tempo.toTicks(samples, project.sampleRate); };
+			const time::Samples delay = delaySamples(project, project.channels.at(track.channel));
 			const bool latched = entry.value("latched", false);
 			const Json& takes = entry.at("takes");
 			std::vector<std::vector<Point>> points(takes.size());
 			for (const Json& item : entry.at("overdub"))
 				if (const auto take = item.value("take", size_t{0}); take < points.size())
-					points[take].push_back({ticks(item.at("position").get<time::Samples>()),
+					points[take].push_back({item.at("position").get<time::Samples>(), 0,
 						item.value("type", std::string()), item.value("value", 0.0), item.value("pitch", -1)});
 			bool changed = false;
 			for (size_t i = 0; i < takes.size(); ++i)
 			{
 				const auto takeStart = takes[i].at("position").get<time::Samples>();
-				const time::Ticks from = ticks(takeStart);
-				const time::Ticks to = ticks(takeStart + takes[i].at("length").get<time::Samples>());
+				const time::Samples takeEnd = takeStart + takes[i].at("length").get<time::Samples>();
 				std::stable_sort(points[i].begin(), points[i].end(),
-					[](const Point& a, const Point& b) { return a.position < b.position; });
+					[](const Point& a, const Point& b) { return a.heard < b.heard; });
+				std::map<time::Samples, Moved> byShift; // the delay, and those of the notes held at the start
+				const auto movedBy = [&](time::Samples shift) -> const Moved&
+				{
+					const auto [found, added] = byShift.try_emplace(shift);
+					Moved& moved = found->second;
+					if (added)
+					{
+						moved = {ticks(takeStart - shift), ticks(takeEnd - shift), points[i]};
+						for (Point& point : moved.points)
+							point.position = ticks(point.heard - shift);
+					}
+					return moved;
+				};
 				std::set<std::string> types;
 				for (const Point& point : points[i])
 					if (!point.type.empty())
@@ -470,10 +494,14 @@ namespace gnubase::engine
 						{
 							const Note& note = each.second;
 							const time::Ticks noteStart = partStart + note.position;
-							const time::Ticks first = std::max(noteStart, from);
+							// A negative delay plays no note before the project's start.
+							const time::Samples earliest =
+								std::min<time::Samples>(-project.tempo.toSamples(noteStart, project.sampleRate), 0);
+							const Moved& take = movedBy(std::max(delay, earliest));
+							const time::Ticks first = std::max(noteStart, take.from);
 							// Up to its last tick: what comes with its end, or with the take's, is no longer its.
 							const time::Ticks last =
-								std::min({noteStart + note.length + note.releaseLength, partEnd, to}) - 1;
+								std::min({noteStart + note.length + note.releaseLength, partEnd, take.to}) - 1;
 							if (note.mute || last < first)
 								continue;
 							// A span of new points: from its first one, or where the note or the take starts, on.
@@ -488,7 +516,7 @@ namespace gnubase::engine
 										{"to", at - noteStart}, {"points", std::exchange(added, Json::array())}});
 								open.reset();
 							};
-							for (const Point& point : points[i])
+							for (const Point& point : take.points)
 							{
 								if (point.position > last)
 									break;

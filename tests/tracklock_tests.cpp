@@ -469,7 +469,8 @@ TEST_CASE("a locked track still follows the tempo, its time base and the sample 
 	const Json project = f.call("project.get");
 	for (const Json& track : project.at("tracks"))
 		if (track.at("id") == f.vox)
-			f.call("channel.set", {{"channel", track.at("channel")}, {"volume", -3.0}, {"recordEnable", true}});
+			f.call("channel.set",
+				{{"channel", track.at("channel")}, {"volume", -3.0}, {"delay", 20.0}, {"recordEnable", true}});
 	f.call("track.set", {{"track", f.vox}, {"name", "Lead"}, {"color", "#112233"}});
 	f.call("track.move", {{"track", f.vox}, {"parent", 0}, {"index", 1}});
 	f.call("event.copy", {{"events", {f.first}}, {"delta", 0}, {"track", f.guitar}}); // from it is no change of it

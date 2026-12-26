@@ -547,6 +547,10 @@ namespace gnubase::engine
 		// MIDI and instrument tracks: move recorded notes and controllers later by the live playback latency
 		// (docs/features/midi-recording.md).
 		bool latencyCompensation = false;
+		// Audio, MIDI and instrument tracks: Delay (reference manual p. 171), in ms from -g_maxTrackDelay to
+		// g_maxTrackDelay: the track's events play that much later, or earlier if negative, without moving
+		// (docs/features/playback.md).
+		double delay = 0.0;
 		// The mute and solo buttons (docs/features/solo-mute-listen.md): a muted channel is silent, unless mute
 		// automation plays (docs/features/automation.md); while any channel is soloed, only soloed ones, where they
 		// play through and what plays into them are heard, and channels with solo defeat, with where they play through.
@@ -683,6 +687,7 @@ namespace gnubase::engine
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
 	inline constexpr double g_maxChannelVolume = 12.0;
+	inline constexpr double g_maxTrackDelay = 2000.0; // ms, either way (Channel::delay)
 
 	// An audio file on disk.
 	struct MediaFile
@@ -2819,6 +2824,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
+	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
+	time::Samples delaySamples(const Project& project, const Channel& channel);
+
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
@@ -3084,16 +3092,16 @@ namespace gnubase::engine
 				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
 				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
-				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
-				a.instrumentOutput) ==
+				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
+				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive,
+				a.instrumentSideChain, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
-				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
-				b.instrumentOutput);
+				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
+				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive,
+				b.instrumentSideChain, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

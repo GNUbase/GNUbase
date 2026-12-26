@@ -1072,9 +1072,9 @@ namespace gnubase::engine
 			{"midiChannel", channel.midiChannel ? Json(*channel.midiChannel) : Json(nullptr)},
 			{"device", channel.device}, {"midiPort", channel.midiPort}, {"monitor", channel.monitor},
 			{"recordEnable", channel.armed()}, {"midiInput", channel.midiInput},
-			{"latencyCompensation", channel.latencyCompensation}, {"mute", channel.mute}, {"solo", channel.solo},
-			{"soloDefeat", channel.soloDefeat}, {"listen", channel.listen}, {"slots", channel.slots},
-			{"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
+			{"latencyCompensation", channel.latencyCompensation}, {"delay", channel.delay}, {"mute", channel.mute},
+			{"solo", channel.solo}, {"soloDefeat", channel.soloDefeat}, {"listen", channel.listen},
+			{"slots", channel.slots}, {"preFaderSlots", channel.preFaderSlots}, {"notes", channel.notes},
 			{"modifiers", toJson(channel.modifiers)}, {"midiInserts", toJson(channel.midiInserts, false)},
 			{"midiSends", toJson(channel.midiSends, true)},
 			{"inputTransformer", midi::toJson(channel.inputTransformer)},
@@ -3989,6 +3989,8 @@ namespace gnubase::engine
 				? midiInput
 				: "all";
 			channel.latencyCompensation = midi && item.value("latencyCompensation", true);
+			if (type == TrackType::Audio || midi) // files from before the track delay (#2930) have none
+				channel.delay = std::clamp(item.value("delay", 0.0), -g_maxTrackDelay, g_maxTrackDelay);
 			channel.mute = item.value("mute", false); // files from before mute and solo have neither
 			channel.solo = item.value("solo", false);
 			channel.soloDefeat = item.value("soloDefeat", false); // files from before #109 have neither
