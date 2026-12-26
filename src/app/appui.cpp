@@ -2154,6 +2154,7 @@ namespace gnubase::app
 				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
+		addHarmonyVoices();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
 		{

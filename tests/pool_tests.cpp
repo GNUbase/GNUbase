@@ -2710,6 +2710,14 @@ TEST_CASE("a project with renamed files can't close while a job writes files", "
 	const uint64_t track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
 	const Json event =
 		run(song.client, "audioEvent.add", {{"track", track}, {"clip", other}, {"position", 0}}).at("event").at("id");
+	test::Audio tone;
+	for (int i = 0; i < 9600; ++i)
+		tone.samples.push_back(static_cast<float>(0.5 * std::sin(0.03 * i)));
+	test::writeWav(song.library / "tone.wav", tone);
+	const Json sung = run(song.client, "audioEvent.add",
+		{{"track", track}, {"clip", song.clip(song.library / "tone.wav")}, {"position", 48000}})
+						  .at("event")
+						  .at("id");
 	const Json gain = {{"type", "gain"}, {"settings", {{"gain", -6}}}};
 	Json process = gain;
 	process["clip"] = take;
@@ -2746,6 +2754,7 @@ TEST_CASE("a project with renamed files can't close while a job writes files", "
 	refusedDuring("clip.addProcess", process, "clip.process"); // its Processed.wav makes way for the saved one
 	refusedDuring("sampleEditor.process",
 		{{"event", event}, {"operation", "insertSilence"}, {"start", 0}, {"end", 480}}, "sampleEditor.process");
+	refusedDuring("event.generateHarmonyVoices", {{"event", sung}, {"voices", 1}}, "event.generateHarmonyVoices");
 	refusedDuring("audioFile.import",
 		{{"files", {utf8(song.library / "import.wav")}}, {"clipsOnly", true}, {"convert", true}}, "audioFile.import");
 	refusedDuring("media.convert",

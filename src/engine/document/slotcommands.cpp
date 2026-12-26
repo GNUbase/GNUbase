@@ -2326,6 +2326,13 @@ namespace gnubase::engine
 				return Json{
 					{isBus(project, owner) ? "bus" : "channel", std::move(described)}, {"slots", std::move(slots)}};
 			});
+		registerSlotEditorCommands(engine);
+	}
+
+	void ProjectModel::registerSlotEditorCommands(Engine& engine)
+	{
+		const Json idSchema = {{"type", "integer"}};
+		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
 		const Json editorSchema = objectSchema(
 			{{"slot", idSchema}, {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},
 				{"height", {{"type", "integer"}, {"minimum", 1}}}, {"canResize", {{"type", "boolean"}}},
