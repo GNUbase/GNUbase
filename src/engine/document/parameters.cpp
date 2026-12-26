@@ -1729,7 +1729,11 @@ namespace gnubase::engine
 				const auto found = project.channels.find(channelId);
 				const bool onChannel = found != project.channels.end();
 				const bool onBus = !onChannel && isBus(project, channelId);
-				const ObjectId owner = onChannel ? found->second.track : onBus ? channelId : 0;
+				ObjectId owner = 0;
+				if (onChannel)
+					owner = found->second.track;
+				else if (onBus)
+					owner = channelId;
 				Channel busSlots;
 				const Channel* changed = nullptr;
 				if (onChannel || onBus)

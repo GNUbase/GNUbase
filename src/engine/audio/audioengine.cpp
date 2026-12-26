@@ -1491,8 +1491,10 @@ namespace gnubase::engine
 				program->inputs.push_back({node, std::move(ports[b]), false, {}, nullptr, 0});
 			}
 			else
+			{
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
+			}
 		}
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::ListenBus)
