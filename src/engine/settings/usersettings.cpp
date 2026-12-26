@@ -1441,6 +1441,11 @@ namespace gnubase::engine::settings
 					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
 					"by default. midi.ports tells which of the two is used. Windows only.",
 					Json{{"type", "boolean"}}, false},
+				{"modulators.defaultPresets",
+					"The default preset of each modulator type (Save as Default Preset, reference manual p. 1075), by "
+					"modulator type: the preset's name in Modulator Presets. modulator.add applies it to every new "
+					"modulator of the type; modulator.setDefaultPreset and modulator.clearDefaultPreset change it.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
