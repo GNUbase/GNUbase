@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Latency reporter: delays its input by the reported latency, so hosts can test delay compensation. The latency is a
 // parameter; changing it while active asks the host for a restart, and the new latency applies on the next activate.
+// Its low-latency mode delays by a quarter of the parameter.
 #include "testplugin.h"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ namespace gnubase::testplugins
 				TestPlugin::activate(sampleRate, maxFrames);
 				double samples = 0.0;
 				paramValue(g_latencyId, samples);
-				m_latency = static_cast<uint32_t>(samples);
+				m_latency = latencyOf(samples);
 				for (std::vector<float>& line : m_lines)
 					line.assign(m_latency, 0.0f);
 				m_position = 0;
@@ -42,7 +43,7 @@ namespace gnubase::testplugins
 		protected:
 			void paramChanged(uint32_t id, double value) override
 			{
-				if (id == g_latencyId && m_active.load() && static_cast<uint32_t>(value) != m_latency)
+				if (id == g_latencyId && m_active.load() && latencyOf(value) != m_latency)
 					m_host.requestRestart();
 			}
 
@@ -67,6 +68,8 @@ namespace gnubase::testplugins
 			}
 
 		private:
+			uint32_t latencyOf(double samples) const { return static_cast<uint32_t>(samples) / (lowLatency() ? 4 : 1); }
+
 			static ParamInfo latencyParam()
 			{
 				ParamInfo info;
@@ -90,8 +93,8 @@ namespace gnubase::testplugins
 
 	const Descriptor& pluginDescriptor()
 	{
-		static const Descriptor descriptor{
-			"org.gnubase.test.latency", "GNUbase Test Latency", "Delays its input by the latency it reports", false};
+		static const Descriptor descriptor{"org.gnubase.test.latency", "GNUbase Test Latency",
+			"Delays its input by the latency it reports", false, false, false, true};
 		return descriptor;
 	}
 
