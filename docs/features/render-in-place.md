@@ -56,6 +56,8 @@ changes on the audio thread otherwise, and no graph but the export's has a tap.
   plugin slots: in the strip that runs the source, the source node's on a channel with slots.
 - `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, limiter).
 - `strip`: after those, before the fader: where pre-fader sends take the audio.
+- `fader`: after the fader and the mute, before the panner: where post-fader sends take the audio (`adm.export`'s
+  objects, [object-audio.md](object-audio.md)).
 - `panner`: after the panner, without the fader and the mute (a mixdown with Channel Settings): the fader node's
   `ChannelFader` pans a copy of the strip's audio into the tap with the panner's gains alone, frame by frame as it pans
   the channel, so pan automation plays in it too.
@@ -150,13 +152,14 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   `dry` (p. 280). The file has the format the tracks' panners put out, which must be the same for all of them: on a
   mono output a stereo track keeps two channels and a mono track has one, so the command refuses them up front
   (tested); complete signal paths all end in the output bus's format, so they mix down whatever their panners put out
-  (tested). With `completeSignalPath` the file is the sum of the tracks' renders, and
-  the main mix stays as it was with the sources muted (tested). With `channelSettings` one new track can't take the
-  fader and pan of several tracks: each track renders at `panner`, after its panner without its fader and mute, and the
-  new track gets no settings of its own, centred at 0 dB without sends (tested: the same as the complete signal paths
-  with the faders at 0 dB, pan automation included). Nor can it take the slots behind the faders of several tracks, so
-  with a plugin in a post-fader slot that is active and not bypassed the command refuses the track up front (#3023,
-  tested); the complete signal paths have them in the file. While it renders, the tracks' pans are locked too.
+  (tested). The new track gets that format by name, as several formats have as many channels: a 5.1.2 bus's file has 8
+  like a 7.1 one's (tested, also for `1OA` and `7.1.4`). With `completeSignalPath` the file is the sum of the tracks'
+  renders, and the main mix stays as it was with the sources muted (tested). With `channelSettings` one new track can't
+  take the fader and pan of several tracks: each track renders at `panner`, after its panner without its fader and mute,
+  and the new track gets no settings of its own, centred at 0 dB without sends (tested: the same as the complete signal
+  paths with the faders at 0 dB, pan automation included). Nor can it take the slots behind the faders of several
+  tracks, so with a plugin in a post-fader slot that is active and not bypassed the command refuses the track up front
+  (#3023, tested); the complete signal paths have them in the file. While it renders, the tracks' pans are locked too.
 - `mode` (pp. 1472, 1475): `oneEvent` (the default) combines the input into one file; `separateEvents` writes a file per
   audio event, audio part or MIDI part; `blockEvents` combines adjacent or overlapping events and parts into one file
   per block. All files of a source go onto one destination track, in time order, each at its source range's start. Parts

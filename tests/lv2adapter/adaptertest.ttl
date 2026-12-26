@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix pg: <http://lv2plug.in/ns/ext/port-groups#> .
+@prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix time: <http://lv2plug.in/ns/ext/time#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix work: <http://lv2plug.in/ns/ext/worker#> .
+
+<urn:gnubase:test:tone> a pg:Group ; lv2:symbol "tone" ; lv2:name "Tone" .
+
+<urn:gnubase:test:effect>
+	a lv2:Plugin , lv2:DelayPlugin ;
+	doap:name "Adapter Test Effect" ;
+	doap:maintainer [ foaf:name "GNUbase" ] ;
+	lv2:minorVersion 2 ; lv2:microVersion 4 ;
+	lv2:optionalFeature lv2:hardRTCapable ;
+	ui:ui <urn:gnubase:test:effect-ui> ;
+	lv2:port
+		[ a lv2:InputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "in_l" ; lv2:name "In Left" ] ,
+		[ a lv2:InputPort , lv2:AudioPort ; lv2:index 1 ; lv2:symbol "in_r" ; lv2:name "In Right" ] ,
+		[ a lv2:InputPort , lv2:AudioPort ; lv2:index 2 ; lv2:symbol "side" ; lv2:name "Key" ;
+			lv2:portProperty lv2:isSideChain ] ,
+		[ a lv2:OutputPort , lv2:AudioPort ; lv2:index 3 ; lv2:symbol "out_l" ; lv2:name "Out Left" ] ,
+		[ a lv2:OutputPort , lv2:AudioPort ; lv2:index 4 ; lv2:symbol "out_r" ; lv2:name "Out Right" ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 5 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+			lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 4.0 ; units:unit units:coef ; pg:group <urn:gnubase:test:tone> ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 6 ; lv2:symbol "mode" ; lv2:name "Mode" ;
+			lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 2 ; lv2:portProperty lv2:integer , lv2:enumeration ;
+			lv2:scalePoint [ rdfs:label "Two" ; rdf:value 2 ] , [ rdfs:label "Zero" ; rdf:value 0 ] ,
+				[ rdfs:label "One" ; rdf:value 1 ] ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 7 ; lv2:symbol "cutoff" ; lv2:name "Cutoff" ;
+			lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 0.5 ; units:unit units:hz ;
+			lv2:portProperty lv2:sampleRate , pprops:notAutomatic , pprops:notOnGUI ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 8 ; lv2:symbol "enabled" ; lv2:name "Enabled" ;
+			lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:portProperty lv2:toggled ; lv2:designation lv2:enabled ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 9 ; lv2:symbol "delay" ; lv2:name "Delay" ;
+			lv2:default 16 ; lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:integer ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 10 ; lv2:symbol "freewheel" ; lv2:name "Freewheel" ;
+			lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ; lv2:portProperty lv2:toggled ;
+			lv2:designation lv2:freeWheeling ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 11 ; lv2:symbol "latency" ; lv2:name "Latency" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:reportsLatency , lv2:integer ;
+			lv2:designation lv2:latency ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 12 ; lv2:symbol "level" ; lv2:name "Level" ;
+			lv2:minimum 0.0 ; lv2:maximum 4.0 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 13 ; lv2:symbol "offline" ; lv2:name "Offline" ;
+			lv2:minimum 0 ; lv2:maximum 1 ; lv2:portProperty lv2:toggled ] ,
+		[ a lv2:InputPort , atom:AtomPort ; lv2:index 14 ; lv2:symbol "messages" ; lv2:name "Messages" ;
+			atom:bufferType atom:Sequence ] ,
+		[ a lv2:OutputPort , atom:AtomPort ; lv2:index 15 ; lv2:symbol "replies" ; lv2:name "Replies" ;
+			atom:bufferType atom:Sequence ] .
+
+<urn:gnubase:test:synth>
+	a lv2:Plugin , lv2:InstrumentPlugin ;
+	doap:name "Adapter Test Synth" ;
+	lv2:requiredFeature urid:map , work:schedule , state:loadDefaultState ;
+	lv2:extensionData state:interface , work:interface ;
+	state:state [ <urn:gnubase:test:loaded> 2 ] ;
+	lv2:port
+		[ a lv2:InputPort , atom:AtomPort ; lv2:index 0 ; lv2:symbol "events" ; lv2:name "Events" ;
+			atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent , time:Position ] ,
+		[ a lv2:OutputPort , atom:AtomPort ; lv2:index 1 ; lv2:symbol "thru" ; lv2:name "Thru" ;
+			atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent ] ,
+		[ a lv2:OutputPort , lv2:AudioPort ; lv2:index 2 ; lv2:symbol "out" ; lv2:name "Out" ] ,
+		[ a lv2:InputPort , lv2:ControlPort ; lv2:index 3 ; lv2:symbol "sample" ; lv2:name "Sample" ;
+			lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 100 ; lv2:portProperty lv2:integer ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 4 ; lv2:symbol "loaded" ; lv2:name "Loaded" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 5 ; lv2:symbol "tempo" ; lv2:name "Tempo" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 6 ; lv2:symbol "positions" ; lv2:name "Positions" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 7 ; lv2:symbol "rate" ; lv2:name "Sample Rate" ;
+			lv2:minimum 0 ; lv2:maximum 1000000 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 8 ; lv2:symbol "latency" ; lv2:name "Latency" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:reportsLatency , lv2:integer ;
+			lv2:designation lv2:latency ] .
+
+<urn:gnubase:test:demanding>
+	a lv2:Plugin ;
+	doap:name "Adapter Test Demanding" ;
+	lv2:requiredFeature <urn:gnubase:test:no-such-feature> ;
+	lv2:port [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "out" ; lv2:name "Out" ] .
+
+<urn:gnubase:test:effect-ui>
+	lv2:requiredFeature ui:idleInterface , ui:parent ;
+	lv2:optionalFeature ui:resize , ui:touch , ui:portMap ;
+	lv2:extensionData ui:idleInterface , ui:resize .
+
+<urn:gnubase:test:bank> a pset:Bank ; rdfs:label "Test Bank" .
+
+<urn:gnubase:test:loud> rdfs:label "Loud" ; pset:bank <urn:gnubase:test:bank> ;
+	lv2:port [ lv2:symbol "gain" ; pset:value 3.0 ] , [ lv2:symbol "mode" ; pset:value 2 ] .
+
+<urn:gnubase:test:seven> rdfs:label "Seven" ;
+	state:state [ <urn:gnubase:test:loaded> 7 ] .

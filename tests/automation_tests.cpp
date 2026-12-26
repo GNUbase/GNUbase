@@ -14,6 +14,7 @@
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -37,6 +38,7 @@
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 using gnubase::test::ticks;
 
@@ -1537,7 +1539,7 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 	}
 	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
 	auto state = std::make_shared<ChannelState>();
-	const std::vector<const void*> plugins(inserts ? g_maxSlots : 0, nullptr);
+	const std::vector<const graph::Processor*> plugins(inserts ? g_maxSlots : 0, nullptr);
 	std::vector<ObjectId> slots(plugins.size(), 1);
 	for (size_t i = 0; i < slots.size(); ++i)
 		slots[i] = i + 1;
@@ -4910,6 +4912,280 @@ TEST_CASE("automation.delete takes lanes instead of tracks", "[unit]")
 	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[0]}}}), ContainsSubstring("no automation lane"));
 	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[1]}}, {"tracks", {track}}}),
 		ContainsSubstring("tracks or lanes"));
+}
+
+namespace
+{
+	// A lane's points as the tests read them back: position, value, shape and curve, in the lane's order.
+	struct ReadPoint
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		std::string shape;
+		double curve = 0.0;
+	};
+
+	std::vector<ReadPoint> pointsOf(Client& client, ObjectId track, const Json& target)
+	{
+		std::vector<ReadPoint> points;
+		const Json lanes = run(client, "automationLane.list", {{"track", track}}).at("lanes");
+		for (const Json& lane : lanes)
+			if (lane.at("target") == target)
+				for (const Json& point : lane.at("points"))
+					points.push_back({point.at("position").get<int64_t>(), point.at("value").get<double>(),
+						point.at("shape").get<std::string>(), point.value("curve", 0.0)});
+		return points;
+	}
+
+	const ReadPoint* pointAt(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		for (const ReadPoint& point : points)
+			if (point.position == position)
+				return &point;
+		return nullptr;
+	}
+
+	// The last of the points at a position: the one that shapes the segment after it, as a lane plays them in the
+	// order of their ids.
+	const ReadPoint* lastPointAt(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		const ReadPoint* found = nullptr;
+		for (const ReadPoint& point : points)
+			if (point.position == position)
+				found = &point;
+		return found;
+	}
+
+	// The gain a lane whose values are decibels (volume, a send's level, the strip's pre gain) plays at a position,
+	// worked out independently of the engine: the gain moves in a straight line between linear points and along the
+	// bend of a curve segment, (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve, in straight pieces every 64 frames
+	// from the segment's start.
+	double playedGain(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		size_t next = 0;
+		while (next < points.size() && points[next].position <= position)
+			++next;
+		if (next == 0)
+			return gain(points.front().value);
+		if (next == points.size())
+			return gain(points.back().value);
+		const ReadPoint& from = points[next - 1];
+		const ReadPoint& to = points[next];
+		const auto at = [&](int64_t p)
+		{
+			const double x = static_cast<double>(p - from.position) / static_cast<double>(to.position - from.position);
+			const double k = 6.0 * from.curve;
+			const double bent = std::abs(k) < 1e-9 ? x : (1.0 - std::exp(-k * x)) / (1.0 - std::exp(-k));
+			return gain(from.value) + ((gain(to.value) - gain(from.value)) * bent);
+		};
+		if (from.shape == "step")
+			return gain(from.value);
+		if (from.shape == "linear")
+			return at(position);
+		const int64_t start = from.position + ((position - from.position) / 64 * 64);
+		const int64_t end = std::min(start + 64, to.position);
+		return at(start) +
+			((at(end) - at(start)) * static_cast<double>(position - start) / static_cast<double>(end - start));
+	}
+
+	// The decibels the lane plays at a position.
+	double playedDb(const std::vector<ReadPoint>& points, int64_t position)
+	{
+		return 20.0 * std::log10(playedGain(points, position));
+	}
+
+	// The played curve at every position from 0 to the last point's, outside a range, its edges included.
+	std::vector<std::pair<int64_t, double>> playedOutside(
+		const std::vector<ReadPoint>& points, int64_t from, int64_t to, int64_t step)
+	{
+		std::vector<std::pair<int64_t, double>> played;
+		for (int64_t at = 0; at <= points.back().position; at += step)
+			if (at <= from || at >= to)
+				played.emplace_back(at, playedDb(points, at));
+		return played;
+	}
+
+	// A linear audio track with a send to an effect track, and a lane of the given target with the given points on it.
+	ObjectId trackWithLane(Client& client, const Json& target, const Json& points)
+	{
+		const ObjectId track = linearAudioTrack(client);
+		const ObjectId fx = idOf(run(client, "track.add", {{"type", "effect"}, {"name", "FX"}}), "track");
+		run(client, "channel.set",
+			{{"channel", channelOf(client, track)},
+				{"sends", {{{"send", 1}, {"destination", channelOf(client, fx)}, {"level", 0.0}}}}});
+		const ObjectId lane = idOf(run(client, "automationLane.add", {{"track", track}, {"target", target}}), "lane");
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", points}});
+		return track;
+	}
+}
+
+TEST_CASE("range edits put the played value at the edges of send level and pre gain lanes", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json sendLevel = {{"type", "sendLevel"}, {"number", 1}};
+	const Json preGain = {{"type", "strip"}, {"parameter", 0}};
+	const ObjectId sendTrack =
+		trackWithLane(client, sendLevel, {{{"position", 0}, {"value", -60.0}}, {{"position", 4000}, {"value", 0.0}}});
+	const ObjectId gainTrack =
+		trackWithLane(client, preGain, {{{"position", 0}, {"value", -24.0}}, {{"position", 4000}, {"value", 6.0}}});
+
+	const auto send = [&] { return pointsOf(client, sendTrack, sendLevel); };
+	const auto pre = [&] { return pointsOf(client, gainTrack, preGain); };
+	// The played curves outside the range [2000, 3000], before the edit.
+	const auto sendBefore = playedOutside(send(), 2000, 3000, 137);
+	const auto preBefore = playedOutside(pre(), 2000, 3000, 137);
+
+	run(client, "automation.delete", {{"start", 2000}, {"end", 3000}});
+
+	// The points at the edges hold what the curve plays there: halfway a ramp from -60 dB to 0 dB the gain is
+	// (10^-3 + 1) / 2, about -6 dB, not -30 dB (#3065).
+	const double send2000 = 20.0 * std::log10((gain(-60.0) + gain(0.0)) / 2.0);
+	const double send3000 = 20.0 * std::log10((gain(-60.0) + (0.75 * (gain(0.0) - gain(-60.0)))));
+	const double pre2000 = 20.0 * std::log10((gain(-24.0) + gain(6.0)) / 2.0);
+	const double pre3000 = 20.0 * std::log10((gain(-24.0) + (0.75 * (gain(6.0) - gain(-24.0)))));
+	REQUIRE(pointAt(send(), 2000) != nullptr);
+	REQUIRE(pointAt(send(), 3000) != nullptr);
+	REQUIRE(pointAt(pre(), 2000) != nullptr);
+	REQUIRE(pointAt(pre(), 3000) != nullptr);
+	CHECK(pointAt(send(), 2000)->value == Approx(send2000).margin(1e-9));
+	CHECK(pointAt(send(), 3000)->value == Approx(send3000).margin(1e-9));
+	CHECK(pointAt(pre(), 2000)->value == Approx(pre2000).margin(1e-9));
+	CHECK(pointAt(pre(), 3000)->value == Approx(pre3000).margin(1e-9));
+	// And the curve outside the range plays as it did.
+	for (const auto& [at, db] : sendBefore)
+		CHECK(playedDb(send(), at) == Approx(db).margin(1e-9));
+	for (const auto& [at, db] : preBefore)
+		CHECK(playedDb(pre(), at) == Approx(db).margin(1e-9));
+
+	run(client, "history.undo");
+	CHECK(send().size() == 2);
+	CHECK(pre().size() == 2);
+}
+
+TEST_CASE("range edits keep bent segments outside the range as they played, on both sides", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+	// The played curve outside [1024, 3072], both edges on multiples of 64, so that the curve's 64-frame pieces
+	// align before and after the edit.
+	const auto before = playedOutside(original, 1024, 3072, 64);
+
+	run(client, "automation.delete", {{"start", 1024}, {"end", 3072}});
+
+	// The bend of the segment before the range goes on over what remains of it, and the one after the range too:
+	// the part from a to b of a segment is the same bend with curve * (b - a) (#3065).
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 3072) != nullptr);
+	CHECK(pointAt(points(), 3072)->curve == Approx(0.5 * (4000.0 - 3072.0) / 4000.0).margin(1e-12));
+	for (const auto& [at, db] : before)
+		CHECK(playedDb(points(), at) == Approx(db).margin(1e-9));
+
+	run(client, "history.undo");
+
+	// Delete Time closes the gap: what comes after the range moves back with its events, the bent segment after the
+	// range keeping its bend over its new place.
+	run(client, "range.delete", {{"start", 1024}, {"end", 3072}, {"time", true}});
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(lastPointAt(points(), 1024) != nullptr); // the point at the joint, after the one the value holds with
+	CHECK(lastPointAt(points(), 1024)->curve == Approx(0.5 * (4000.0 - 3072.0) / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 1952) != nullptr); // the point at 4000 moved back by the range's length
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 1024; at <= 1952; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at + 2048)).margin(1e-9));
+}
+
+TEST_CASE("copies and pastes of send level automation keep the curve outside the pasted range as it played", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json sendLevel = {{"type", "sendLevel"}, {"number", 1}};
+	const ObjectId track = trackWithLane(client, sendLevel,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, sendLevel); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	run(client, "automation.copy", {{"tracks", {track}}, {"start", 2048}, {"end", 3072}});
+	run(client, "automation.paste", {{"tracks", {track}}, {"start", 1024}, {"end", 2048}});
+
+	// Outside the pasted range [1024, 2048] the curve plays as it did, on both sides, with the values at the edges
+	// the gain plays there.
+	REQUIRE(pointAt(points(), 1024) != nullptr);
+	CHECK(pointAt(points(), 1024)->value == Approx(beforeAt(1024)).margin(1e-9));
+	CHECK(playedDb(points(), 2048) == Approx(beforeAt(2048)).margin(1e-9)); // the last point at the edge plays
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 2048; at <= 4000; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	// And the pasted range itself plays what played where it was copied from: the bent segment the copy cuts keeps
+	// its bend over the part of it in the copy (#3065). The point at the right edge plays the curve outside again.
+	for (int64_t at = 1024; at < 2048; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at + 1024)).margin(1e-9));
+}
+
+TEST_CASE("a moved range keeps its bent segment as it played, out of a longer one", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	// Move the range [1024, 3072] out of the bent segment to 4096, by 3072.
+	run(client, "range.move", {{"start", 1024}, {"end", 3072}, {"tracks", {track}}, {"position", 4096}});
+
+	// The moved range plays what played in it where it was. The point at the right edge plays the curve outside again.
+	for (int64_t at = 4096; at < 6144; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at - 3072)).margin(1e-9));
+	// And the curve outside it, where it was, plays as it did, on both sides.
+	for (int64_t at = 0; at <= 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 3072; at <= 4000; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+}
+
+TEST_CASE("inserting silence keeps the bent segments outside it as they played", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	run(client, "range.insertSilence", {{"start", 1024}, {"end", 3008}, {"tracks", {track}}});
+
+	// The silence of 1984 samples from 1024: the segments before and after it keep their bends, the one after it
+	// moving later with its points.
+	REQUIRE(pointAt(points(), 0) != nullptr);
+	CHECK(pointAt(points(), 0)->curve == Approx(0.5 * 1024.0 / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 3008) != nullptr);
+	CHECK(pointAt(points(), 3008)->curve == Approx(0.5 * (4000.0 - 1024.0) / 4000.0).margin(1e-12));
+	REQUIRE(pointAt(points(), 5984) != nullptr); // the point at 4000 moved later by the silence's length
+	CHECK(pointAt(points(), 5984)->value == Approx(0.0).margin(1e-12));
+	for (int64_t at = 0; at < 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 3008; at <= 5984; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at - 1984)).margin(1e-9));
 }
 
 TEST_CASE("channel.set records the fader's, pan's and mute button's parameters as last touched", "[unit]")

@@ -29,6 +29,12 @@
 	flex: 1 1 0;
 }
 
+/* Show Part Borders: the audio part editor has a button of its own, the pattern editor no borders. */
+#editor-part-borders.hidden
+{
+	display: none;
+}
+
 .editor-global-tracks
 {
 	flex-shrink: 0;
@@ -98,4 +104,10 @@
 	display: block;
 	margin-bottom: 2dp;
 	text-align: left;
+}
+
+/* The toolbars' Loop Start Time and Loop End Time (reference manual p. 1225): wide enough for a timecode. */
+.track-loop-time
+{
+	width: 84dp;
 }

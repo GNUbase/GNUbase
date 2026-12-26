@@ -322,6 +322,14 @@ namespace gnubase::ui
 			: nullptr;
 	}
 
+	engine::ReductionReading MeterReader::reductions(uint64_t channel) const
+	{
+		const auto found = std::find(m_frame.channels.begin(), m_frame.channels.end(), channel);
+		return found != m_frame.channels.end() && m_frame.reductions.size() == m_frame.channels.size()
+			? m_frame.reductions[static_cast<size_t>(found - m_frame.channels.begin())]
+			: engine::ReductionReading{};
+	}
+
 	bool MeterReader::midiActivity(uint64_t channel) const
 	{
 		const auto found = std::find(m_frame.channels.begin(), m_frame.channels.end(), channel);

@@ -90,7 +90,7 @@
 		-- (hidden) until the rows are made again, as a button can't remove the row it is in while it is clicked.
 		local controls = {}
 		local fields = {"name", "kind", "controller", "min", "max", "default"}
-		local kinds = {"knob", "fader", "switch"}
+		local kinds = {"knob", "fader", "dataEntry", "switch", "label"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -177,7 +177,7 @@
 				controls[i] = {}
 				for _, field in ipairs(fields) do
 					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
-						field == "max" and 127 or ""))
+						field == "max" and 127 or field == "controller" and 0 or ""))
 				end
 			end
 			render(document)
@@ -220,7 +220,9 @@
 			end
 			local ok, result = pcall(function()
 				for _, control in ipairs(controls) do
-					if not control.removed then
+					if control.kind == "label" and not control.removed then
+						list[#list + 1] = {name = control.name, kind = control.kind} -- only text
+					elseif not control.removed then
 						list[#list + 1] = {name = control.name, kind = control.kind,
 							controller = number(control.controller), min = number(control.min, true),
 							max = number(control.max, true), default = number(control.default, true)}

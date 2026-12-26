@@ -128,6 +128,10 @@ namespace gnubase::ui
 		std::vector<std::string> keysFor(
 			const std::string& command, const engine::Json& parameters = engine::Json::object()) const;
 
+		// The first of those keys, for a menu that shows only one, such as macOS's.
+		std::optional<KeyPress> keyFor(
+			const std::string& command, const engine::Json& parameters = engine::Json::object()) const;
+
 		// The tooltip text of an element whose title attribute is title: the keys bound to the command that the
 		// element runs, in parentheses as keyName writes them and all of them separated by ", ", or "!" at the end
 		// when it has none (reference manual p. 1554). Controls whose command the UI doesn't know keep title.

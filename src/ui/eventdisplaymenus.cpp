@@ -154,6 +154,7 @@ namespace gnubase::ui
 		controls.gridTypeButton = document.GetElementById("grid-type");
 		controls.gridTypeMenu = document.GetElementById("grid-type-menu");
 		controls.zeroCrossingButton = document.GetElementById("snap-zero-crossing");
+		controls.constrainLatencyButton = document.GetElementById("constrain-latency");
 		controls.nudgeMenu = document.GetElementById("nudge-settings-menu");
 		controls.nudgeButtonsToggle = document.GetElementById("nudge-show-buttons");
 		controls.nudgeButtonsRow = document.GetElementById("nudge-commands");
@@ -198,6 +199,7 @@ namespace gnubase::ui
 		showPresets();
 		showAutoScroll();
 		showAutomationMode();
+		showConstrainLatency();
 		if (m_project.is_object())
 			showRootKey(m_project);
 	}
@@ -440,7 +442,7 @@ namespace gnubase::ui
 			else if (id == "stationary-cursor")
 				setAutoScrollMode(AutoScrollMode::Stationary);
 			else if (id == "suspend-auto-scroll")
-				setSuspendAutoScrollWhenEditing(!m_suspendWhenEditing);
+				setSuspendAutoScrollWhenEditing(!m_autoScroll.suspendWhenEditing());
 		}
 	}
 
@@ -780,6 +782,14 @@ namespace gnubase::ui
 		}
 	}
 
+	// Constrain Delay Compensation (#119, reference manual pp. 57, 994) shows the user setting audio.constrainLatency.
+	void EventDisplay::showConstrainLatency()
+	{
+		for (const ToolbarControls* controls : toolbars())
+			if (controls->constrainLatencyButton != nullptr)
+				check(*controls->constrainLatencyButton, m_constrainLatency);
+	}
+
 	// The buttons show the settings, the snap type menu checks the type, the grid type menu has the format's grid
 	// types with the grid checked.
 	void EventDisplay::showSnap()
@@ -952,14 +962,14 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
-		const std::map<std::string, bool> items = {{"page-scroll", m_autoScrollMode == AutoScrollMode::Page},
-			{"stationary-cursor", m_autoScrollMode == AutoScrollMode::Stationary},
-			{"suspend-auto-scroll", m_suspendWhenEditing}};
+		const std::map<std::string, bool> items = {{"page-scroll", m_autoScroll.mode() == AutoScrollMode::Page},
+			{"stationary-cursor", m_autoScroll.mode() == AutoScrollMode::Stationary},
+			{"suspend-auto-scroll", m_autoScroll.suspendWhenEditing()}};
 		for (const ToolbarControls* controls : toolbars())
 		{
 			if (controls->autoScrollButton != nullptr)
 			{
-				check(*controls->autoScrollButton, m_autoScroll);
+				check(*controls->autoScrollButton, m_autoScroll.on());
 				controls->autoScrollButton->SetClass("suspended", m_suspended);
 			}
 			if (controls->autoScrollMenu == nullptr)
@@ -988,5 +998,7 @@ namespace gnubase::ui
 			setCombineSelectionTools(on);
 		else if (target == controls->followsEventsButton)
 			m_binding.send("automation.set", {{"followsEvents", on}});
+		else if (target == controls->constrainLatencyButton)
+			m_binding.send("settings.set", {{"key", "audio.constrainLatency"}, {"value", on}});
 	}
 }

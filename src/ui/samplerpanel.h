@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -55,7 +56,7 @@ namespace gnubase::ui
 	{
 	public:
 		// importSample asks for a file to load into the sampler track, with the settings kept or not.
-		SamplerPanel(EngineBinding& binding, Rml::Element& element,
+		SamplerPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
 			std::function<void(uint64_t track, bool keepSettings)> importSample = {});
 		~SamplerPanel() override;
 		SamplerPanel(const SamplerPanel&) = delete;
@@ -178,6 +179,7 @@ namespace gnubase::ui
 		void addOrRemoveSlice(float mouseX);
 		void setBar(const std::string& id, double first, double second, int gesture);
 		void showMessage(const std::string& text);
+		void showError(const char* id, const std::string& error);
 		void applySettings(const engine::Json& settings);
 		void saveSettings();
 		double value(const std::string& name) const;
@@ -187,6 +189,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::function<void(uint64_t track, bool keepSettings)> m_importSample;
 		std::function<void(uint64_t track, float x, float y)> m_phraseDrop;
 		const std::string m_stepOwner;

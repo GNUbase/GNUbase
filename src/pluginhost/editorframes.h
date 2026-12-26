@@ -10,14 +10,14 @@ namespace gnubase::pluginhost
 {
 	// The windows of the plugin host process: it makes the frames for the plugins' editors, runs the window messages of
 	// the main thread and keeps the editors in front of GNUbase's windows (docs/features/plugin-editor-windows.md).
-	// Frames are on Windows so far. One per process, made on its main thread before any plugin file is loaded, since it
-	// initializes OLE there, and used on that thread.
+	// Frames are on Windows and macOS so far. One per process, made on its main thread before any plugin file is
+	// loaded, since it initializes OLE there on Windows, and used on that thread.
 	class EditorFrames
 	{
 	public:
 		// visible: false puts the frames where no monitor shows them, for tests and runs without a UI. engine is
-		// GNUbase's process. serve answers the engine's requests while the user moves or resizes a frame, when
-		// Windows runs a loop of its own; it may destroy frames.
+		// GNUbase's process. serve answers the engine's requests while the user moves or resizes a frame, or on macOS
+		// drags a control, when the OS runs a loop of its own; it may destroy frames.
 		EditorFrames(bool visible, uint32_t engine, const std::function<void()>& serve);
 		~EditorFrames();
 		EditorFrames(const EditorFrames&) = delete;
@@ -29,8 +29,9 @@ namespace gnubase::pluginhost
 		const plugin::remote::EditorFrameFactory& factory() const { return m_factory; }
 
 		// Handles the window messages that wait: those of the frames, and of the windows plugins opened themselves. On
-		// macOS it runs the main run loop, for the blocks, timers and sources of plugins. Never waits.
-		static void pump();
+		// macOS it runs the main run loop, for the blocks, timers and sources of plugins. Never waits. Then calls
+		// serve, on macOS with an autorelease pool around both, as every turn of an application's main loop has.
+		static void pump(const std::function<void()>& serve);
 
 	private:
 		plugin::remote::EditorFrameFactory m_factory; // empty where the host has no frames

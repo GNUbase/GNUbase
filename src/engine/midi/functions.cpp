@@ -9,6 +9,7 @@
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/expressionevent.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
@@ -1548,11 +1549,24 @@ namespace gnubase::engine::midi
 				effects[track] = std::move(playing);
 		}
 		std::vector<Candidate> unmodified;
+		// The parts with dynamics as their tracks' mappings play them (#737), which the candidates point to. A part
+		// that gets its events back keeps its dynamics, as its track goes on mapping them.
+		std::map<ObjectId, MidiPart> dynamics;
 		for (const auto& [id, partOfId] : project.midiParts)
 		{
-			const MidiPart& part = partOfId; // for the lambda below, which can't capture a structured binding
-			if (!merged(part))
+			if (!merged(partOfId))
 				continue;
+			if (settings.into == 0)
+			{
+				MidiPart own = partOfId;
+				own.notes = playedNotes(project, partOfId);
+				own.pattern = 0; // a pattern event's notes are its own now, with the velocities they are mapped to
+				if (std::optional<MidiPart> mapped = playedDynamics(project, own))
+					dynamics[id] = std::move(*mapped);
+			}
+			const auto mapped = dynamics.find(id);
+			// for the lambda below, which can't capture a structured binding
+			const MidiPart& part = mapped != dynamics.end() ? mapped->second : partOfId;
 			const Ticks partFrom = partStart(project, part);
 			const Ticks partTo = partEnd(project, part);
 			// As playback plays them (compilePart in rendersnapshot.cpp): through the track's drum map or the chord

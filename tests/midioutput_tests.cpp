@@ -1331,15 +1331,22 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 			{{{"name", "Cutoff"}, {"controller", 74}},
 				{{"name", "Resonance"}, {"kind", "fader"}, {"controller", 71}, {"min", 10}, {"max", 100},
 					{"default", 50}},
-				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}}}}};
+				{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}}, {{"name", "Envelope"}, {"kind", "label"}},
+				{{"name", "Attack"}, {"kind", "dataEntry"}, {"controller", 73}}}}}};
 	const auto send = [&](const std::string& control, int value)
 	{
 		return client.call("midiDevice.sendControl",
 			{{"device", "Rack"}, {"panel", "Filter"}, {"control", control}, {"value", value}});
 	};
-	// Without an output nothing goes out.
+	// Without an output nothing goes out, but the panel keeps the value. The other controls are at their defaults.
 	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", panels}});
+	const auto values = [&]
+	{ return run(client, "midiDevice.panelValues", {{"device", "Rack"}}).at("panels").at("Filter"); };
+	CHECK(values() == Json{{"Cutoff", 0}, {"Resonance", 50}, {"Hold", 0}, {"Attack", 0}});
 	CHECK(send("Cutoff", 1).value == Json{{"sent", false}});
+	CHECK(values().at("Cutoff") == 1);
+	CHECK(gnubase::test::waitForEvent(client, "midiDevice.controlChanged") ==
+		Json{{"device", "Rack"}, {"panel", "Filter"}, {"control", "Cutoff"}, {"value", 1}});
 
 	const Json device =
 		run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"output", "dummy/out/Synth"}});
@@ -1348,13 +1355,18 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 	CHECK(send("Resonance", 60).ok());
 	CHECK(send("Hold", 127).ok());
 	CHECK(send("Hold", 0).ok());
-	CHECK(setup.waitForControls(4) ==
-		std::vector<std::vector<int>>{{0xB2, 74, 100}, {0xB2, 71, 60}, {0xB2, 64, 127}, {0xB2, 64, 0}});
+	CHECK(send("Attack", 9).ok());
+	CHECK(setup.waitForControls(5) ==
+		std::vector<std::vector<int>>{{0xB2, 74, 100}, {0xB2, 71, 60}, {0xB2, 64, 127}, {0xB2, 64, 0}, {0xB2, 73, 9}});
+	CHECK(values() == Json{{"Cutoff", 100}, {"Resonance", 60}, {"Hold", 0}, {"Attack", 9}});
 
 	// Values outside the range, a switch between its two, and names the device doesn't have are refused.
 	CHECK_THAT(send("Resonance", 101).error, ContainsSubstring("range"));
 	CHECK_THAT(send("Hold", 64).error, ContainsSubstring("min or its max"));
 	CHECK_THAT(send("Other", 1).error, ContainsSubstring("no control Other"));
+	CHECK_THAT(send("Envelope", 1).error, ContainsSubstring("label"));
+	CHECK(values().at("Resonance") == 60);
+	CHECK_THAT(reject(client, "midiDevice.panelValues", {{"device", "Other"}}), ContainsSubstring("no MIDI device"));
 	CHECK_THAT(reject(client, "midiDevice.sendControl",
 				   {{"device", "Rack"}, {"panel", "Other"}, {"control", "Cutoff"}, {"value", 1}}),
 		ContainsSubstring("Rack has no panel Other"));
@@ -1376,6 +1388,18 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 	Json between = panels;
 	between[0]["controls"][2]["default"] = 64;
 	CHECK_THAT(refused(between), ContainsSubstring("needs its min or its max"));
+	Json without = panels;
+	without[0]["controls"][0].erase("controller");
+	CHECK_THAT(refused(without), ContainsSubstring("needs a controller"));
+	Json label = panels;
+	label[0]["controls"][3]["controller"] = 1;
+	CHECK_THAT(refused(label), ContainsSubstring("can't have a controller"));
+
+	// A control whose range no longer has the value it was sent is at its default again.
+	Json narrower = panels;
+	narrower[0]["controls"][0]["max"] = 90;
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", narrower}});
+	CHECK(values() == Json{{"Cutoff", 0}, {"Resonance", 60}, {"Hold", 0}, {"Attack", 9}});
 	CHECK(!run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", Json::array()}})
 			.at("device")
 			.contains("panels"));

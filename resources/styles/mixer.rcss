@@ -327,6 +327,42 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
+/* In a short window the Equalizer section gives way to the sections around it, down to its curve and a band, and
+   scrolls inside, as the Sends section does. */
+.mixer-eq.filled
+{
+	flex-shrink: 1;
+	min-height: 120dp;
+	overflow-y: auto;
+}
+
+/* The equalizer's curve, larger in the channel settings window (reference manual p. 480). */
+.mixer-eq eqdisplay
+{
+	flex-shrink: 0;
+	height: 48dp;
+	margin-top: 2dp;
+}
+
+.channel-settings .mixer-eq eqdisplay
+{
+	height: 120dp;
+}
+
+/* How much a strip module reduces the level: a bar under its controls that code widens from the left. */
+.mixer-reduction
+{
+	flex: 1 0 100%;
+	height: 4dp;
+	margin: 1dp 0;
+}
+
+.mixer-reduction-bar
+{
+	width: 0%;
+	height: 100%;
+}
+
 .mixer-section button.toggle
 {
 	margin: 1dp;
@@ -485,7 +521,7 @@ menu input.mixer-find-search
 	margin-bottom: 4dp;
 }
 
-.mixer-pan-side, .mixer-channel.combined .mixer-pan
+.mixer-pan-side, .mixer-pan-front, .mixer-channel.combined .mixer-pan
 {
 	display: none;
 }
@@ -493,6 +529,18 @@ menu input.mixer-find-search
 .mixer-channel.combined .mixer-pan-side
 {
 	display: inline-block;
+}
+
+/* On a destination wider than stereo: the surround panner's position, left to right and rear to front, whatever panner
+   a stereo channel has elsewhere. */
+.mixer-channel.surround .mixer-pan, .mixer-channel.surround .mixer-pan-front
+{
+	display: inline-block;
+}
+
+.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround
+{
+	display: none;
 }
 
 /* A channel whose routing gives it no panner (mono into mono): its place stays, so the faders line up. */
@@ -583,6 +631,20 @@ menu input.mixer-find-search
 	margin-left: 2dp;
 }
 
+/* The fader's marks, whose middles code places where the cap's middle is at their levels: from half a cap under the
+   fader's top to half a cap over its bottom, as the cap's travel. The narrowest strips have no room for them. */
+.mixer-fader-scale
+{
+	position: relative;
+	width: 14dp;
+	margin: 6dp 0;
+}
+
+[channel-width=1] .mixer-fader-scale
+{
+	display: none;
+}
+
 /* The channel meters' scale (+3 dB digital, reference manual pp. 467-468): its marks, whose middles code places at
    their levels' heights, as tall as the bars beside it. */
 .mixer-meter-scale
@@ -592,7 +654,7 @@ menu input.mixer-find-search
 	margin-left: 2dp;
 }
 
-.mixer-meter-scale span
+.mixer-fader-scale span, .mixer-meter-scale span
 {
 	position: absolute;
 	right: 0;
@@ -620,6 +682,15 @@ menu input.mixer-find-search
 .mixer-peak
 {
 	cursor: pointer;
+}
+
+/* The fader's volume, which a double click types, takes the room its text needs. */
+.mixer-volume
+{
+	min-width: 32dp;
+	height: auto;
+	padding: 0;
+	text-align: left;
 }
 
 /* The Channel Latency section (reference manual p. 498): the channel's total latency under the fader section's

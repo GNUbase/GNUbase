@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/rt/denormals.h"
 
-#if defined(_M_X64) || defined(__x86_64__)
+// 32-bit x86, a plugin host for 32-bit plugins, computes with SSE2 too (cmake/bridges.cmake).
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
 #include <xmmintrin.h>
 
 namespace

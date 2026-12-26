@@ -3,6 +3,7 @@
 // drive it: the step lanes of a pattern event's pattern, the draw and step selection tools, the lane controls, the
 // parameter lane, the toolbar's settings and pattern management. tests/patterns_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/midieditor.h"
@@ -41,7 +42,7 @@ namespace
 	// An instrument track with a one-bar pattern event of a new drum pattern, open in the editor window.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(bool pseudoLocalized = false) : app({1200, 800}, pseudoLocalized)
 		{
 			track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 			pattern = app.call("pattern.add", {{"track", track}}).at("pattern").at("id").get<uint64_t>();
@@ -139,7 +140,7 @@ namespace
 						std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * down)))}};
 		}
 
-		test::UiApp app{{1200, 800}};
+		test::UiApp app;
 		std::optional<ui::WindowId> window;
 		uint64_t track = 0;
 		uint64_t pattern = 0;
@@ -829,4 +830,29 @@ TEST_CASE("the draw tool, and the step selection tool with Alt, show the pencil 
 	};
 	CHECK(alt(ui::KeyAction::Down) == "tool-draw");
 	CHECK(alt(ui::KeyAction::Up).empty());
+}
+
+TEST_CASE("the pattern editor, its menus and its parameter lane have no untranslated text in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit(".pattern-editor");
+	for (const auto& [button, menu] :
+		{std::pair{"#pattern-select", "#pattern-menu"}, std::pair{"#pattern-length", "#pattern-length-menu"},
+			std::pair{"#pattern-resolution", "#pattern-resolution-menu"},
+			std::pair{"#pattern-direction", "#pattern-direction-menu"}})
+	{
+		f.click(of(button));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		audit(menu);
+		f.app.ui().key(std::nullopt, "Escape");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
 }

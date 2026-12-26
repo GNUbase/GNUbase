@@ -61,6 +61,9 @@ namespace gnubase::ui
 		void setCursor(const Cursor& cursor) override;
 		void showFileDialog(uint64_t id, const FileDialog& dialog) override;
 		void setMenuBarShown(WindowId window, bool shown) override;
+		bool hasSystemMenuBar() const override;
+		void setSystemMenuBar(const SystemMenuBar& menuBar) override;
+		WindowId focusedWindow() const override;
 		std::string keyLabel(Rml::Input::KeyIdentifier position) const override;
 		std::optional<WindowEvent> nextEvent(std::optional<std::chrono::milliseconds> timeout) override;
 		void wake() override;
@@ -114,6 +117,7 @@ namespace gnubase::ui
 		std::set<WindowId> m_leftHeld;   // the windows whose left mouse button went down and not up yet
 		bool m_windowPositionsKnown = true;
 		std::function<bool(WindowId, const std::string&)> m_startDrag;
-		WindowId m_dragSource = 0; // the window beginDrag's drag started in, until it ends
+		std::shared_ptr<void> m_systemMenuBar; // the OS's menu bar with GNUbase's menus while it is held (macOS)
+		WindowId m_dragSource = 0;             // the window beginDrag's drag started in, until it ends
 	};
 }

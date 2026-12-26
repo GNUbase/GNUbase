@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets.h"
 
+#include "ui/eqdisplay.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
@@ -89,6 +93,58 @@ namespace gnubase::ui
 			return parse(element.GetAttribute<Rml::String>(attribute, "")).value_or(fallback);
 		}
 
+		namespace
+		{
+			// The volume scale's levels and their positions, straight lines between them; the maximum is at 1.
+			constexpr std::array<std::pair<float, float>, 9> g_volumeScale = {
+				{{g_silence, 0.0F}, {-60.0F, 0.03F}, {-48.0F, 0.08F}, {-36.0F, 0.15F}, {-24.0F, 0.25F}, {-18.0F, 0.32F},
+					{-12.0F, 0.42F}, {-6.0F, 0.55F}, {0.0F, 0.75F}}};
+
+			// Where x is on the line through two points.
+			float between(float x, float fromX, float toX, float fromY, float toY)
+			{
+				return toX > fromX ? fromY + ((x - fromX) / (toX - fromX) * (toY - fromY)) : toY;
+			}
+		}
+
+		float volumePosition(float decibels, float maximum)
+		{
+			if (decibels >= maximum)
+				return 1.0F;
+			std::pair<float, float> low = g_volumeScale.front();
+			if (decibels <= low.first)
+				return low.second;
+			for (const auto& high : g_volumeScale)
+			{
+				if (decibels < high.first)
+					return between(decibels, low.first, high.first, low.second, high.second);
+				low = high;
+			}
+			return between(decibels, low.first, maximum, low.second, 1.0F);
+		}
+
+		float volumeAt(float position, float maximum)
+		{
+			if (position >= 1.0F)
+				return maximum;
+			std::pair<float, float> low = g_volumeScale.front();
+			if (position <= low.second)
+				return low.first;
+			for (const auto& high : g_volumeScale)
+			{
+				if (position < high.second)
+					return between(position, low.second, high.second, low.first, high.first);
+				low = high;
+			}
+			return between(position, low.second, 1.0F, low.first, maximum);
+		}
+
+		int nextGesture()
+		{
+			static int last = 0;
+			return ++last;
+		}
+
 		Rml::Element* appendPart(Rml::Element& parent, const std::string& className)
 		{
 			Rml::ElementPtr part = Rml::Factory::InstanceElement(&parent, "*", "div", Rml::XMLAttributes());
@@ -148,6 +204,42 @@ namespace gnubase::ui
 		}
 	}
 
+	namespace
+	{
+		// The text of the element's descendants, without the keys that a menu item shows (ui/mainmenu.h).
+		void collectText(const Rml::Element& element, std::string& text)
+		{
+			if (const auto* node = rmlui_dynamic_cast<const Rml::ElementText*>(&element))
+				text += node->GetText();
+			// Not the menu of a submenu's item, which has items of its own.
+			if (element.IsClassSet("menu-keys") || element.GetTagName() == "menu")
+				return;
+			for (int i = 0; i < element.GetNumChildren(); ++i)
+				collectText(*element.GetChild(i), text);
+		}
+	}
+
+	std::string labelOf(const Rml::Element& element)
+	{
+		std::string text;
+		collectText(element, text);
+		std::string result;
+		bool space = false;
+		for (const char c : text)
+		{
+			if (c == ' ' || c == '\n' || c == '\t' || c == '\r')
+			{
+				space = !result.empty();
+				continue;
+			}
+			if (space)
+				result += ' ';
+			space = false;
+			result += c;
+		}
+		return result;
+	}
+
 	bool inside(const Rml::Element* element, const Rml::Element* ancestor)
 	{
 		for (; element != nullptr; element = element->GetParentNode())
@@ -165,5 +257,6 @@ namespace gnubase::ui
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
+		registerEqDisplay(rmlui);
 	}
 }

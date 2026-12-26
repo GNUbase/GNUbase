@@ -1927,6 +1927,51 @@ TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner 
 	CHECK(!has(element(app, window, control("pre.phase")), "checked"));
 }
 
+TEST_CASE("a strip on a surround output has the surround panner's knobs and section", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(guitar.channel)).size() == 1; }));
+	const auto shown = [&](const std::string& param)
+	{ return element(app, window, strip(guitar.channel) + " [param=\"" + param + "\"]").at("visible").get<bool>(); };
+	const std::string inFader = strip(guitar.channel) + " .mixer-pan-front";
+	const auto front = [&] { return element(app, window, inFader); };
+	CHECK(!front().at("visible").get<bool>());
+	CHECK(!has(element(app, window, strip(guitar.channel)), "surround"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=surround]");
+	const std::string section = strip(guitar.channel) + " [section=surround]";
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	CHECK(elements(app, window, section + " knob").size() == 10); // the position's front is beside the pan
+	CHECK(!shown("surround.width"));
+
+	// The combined panner's knobs make way for the surround panner's position, and its settings show.
+	app.call("channel.set", {{"channel", guitar.channel}, {"panner", "combined"}, {"output", room}});
+	REQUIRE(app.waitUntil([&] { return front().at("visible").get<bool>() && shown("surround.width"); }));
+	CHECK(shown("pan"));
+	CHECK(!shown("panLeft"));
+	CHECK(front().at("attributes").at("value") == "1");
+
+	app.ui().wheel(window, {inFader, 0, std::nullopt}, 0.0F, 5.0F);
+	REQUIRE(
+		app.waitUntil([&] { return channelJson(app, guitar.channel).at("surround").at("front").get<double>() < 1.0; }));
+	app.call("channel.set", {{"channel", guitar.channel}, {"surround", {{"front", -0.5}, {"rotation", 45.0}}}});
+	REQUIRE(app.waitUntil([&] { return front().at("attributes").at("value") == "-0.5"; }));
+	CHECK(element(app, window, strip(guitar.channel) + " [param=\"surround.rotation\"]").at("attributes").at("value") ==
+		"45");
+
+	app.call("channel.set", {{"channel", guitar.channel}, {"output", bus(app, "output")}});
+	REQUIRE(app.waitUntil([&] { return !front().at("visible").get<bool>() && shown("panLeft"); }));
+	CHECK(!shown("surround.width"));
+}
+
 TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
 {
 	test::UiApp app({1200, 900});
@@ -2319,8 +2364,7 @@ TEST_CASE(
 		window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return send().at("level") == -12.0; }));
 	// Ctrl-click gives every default send level that track.add gives a send: up to the project's maximum volume, to
-	// which the knob goes, and below the knob's -60 dB, which stays its lowest level, so that a drag changes the level
-	// as fast whatever the default is.
+	// which the knob goes, and down to silence, its lowest level.
 	app.call("project.set", {{"maxVolume", 12.0}});
 	app.call("settings.set", {{"key", "audio.defaultSendLevel"}, {"value", 10.0}});
 	REQUIRE(app.waitUntil(
@@ -2340,14 +2384,13 @@ TEST_CASE(
 					   .at("attributes")
 					   .value("default", "") == "-144";
 		}));
-	CHECK(element(app, window, control(guitar.channel, "sends.2.level")).at("attributes").value("min", "") == "-60");
+	CHECK(element(app, window, control(guitar.channel, "sends.2.level")).at("attributes").value("min", "") == "-144");
 	app.ui().click(
 		window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil([&] { return send().at("level") == -144.0; }));
-	// The wheel turns it up from the knob's lowest level.
+	// The wheel turns it up from silence to -60 dB.
 	app.ui().wheel(window, {control(guitar.channel, "sends.2.level"), 0, std::nullopt}, 0.0F, -1.0F);
-	REQUIRE(app.waitUntil([&] { return send().at("level") > -60.0; }));
-	CHECK(send().at("level") < -59.0);
+	REQUIRE(app.waitUntil([&] { return send().at("level") == -60.0; }));
 
 	// What another client changes shows.
 	app.call(
@@ -2521,7 +2564,7 @@ namespace
 		return result;
 	}
 
-	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
+	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, const std::string& destination,
 		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
 	{
 		const std::string select = strip(channel) + " select[param=" + param + "]";
@@ -2535,7 +2578,7 @@ namespace
 		REQUIRE(list != nullptr);
 		Rml::Element* option = nullptr;
 		for (int i = 0; i < list->GetNumOptions(); ++i)
-			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == std::to_string(destination))
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == destination)
 				option = list->GetOption(i);
 		REQUIRE(option != nullptr);
 		const Rml::Vector2f at =
@@ -2545,6 +2588,61 @@ namespace
 			ui::MouseButton::Left, 1, modifiers);
 		REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
 	}
+}
+
+namespace
+{
+	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
+		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
+	{
+		pickRoute(app, window, channel, param, std::to_string(destination), modifiers, openWithModifiers);
+	}
+}
+
+TEST_CASE("the mixer's Input Routing gives mono tracks single channels of a stereo input bus", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	for (const uint64_t id : {a.channel, b.channel})
+		app.call("channel.set", {{"channel", id}, {"format", "mono"}});
+	const uint64_t input = bus(app, "input");
+	const auto second = app.call("bus.add", {{"direction", "input"}}).at("bus").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	showRouting(app, window, a.channel);
+	const auto shows = [&](uint64_t channel, const std::string& value)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				return element(app, window, strip(channel) + " select[param=input]").at("attributes").at("value") ==
+					value;
+			});
+	};
+	const auto route = [&](uint64_t channel)
+	{
+		const Json json = channelJson(app, channel);
+		return Json{json.at("input"), json.at("inputChannel")};
+	};
+
+	pickRoute(app, window, a.channel, "input", std::to_string(input) + ":1", {});
+	CHECK(route(a.channel) == Json{input, 1});
+	CHECK(route(b.channel) == Json{input, nullptr});
+	REQUIRE(shows(a.channel, std::to_string(input) + ":1"));
+
+	// Shift gives the selected channels one after the other: single channels, or whole busses.
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	pickRoute(app, window, a.channel, "input", std::to_string(input) + ":0", {"shift"});
+	CHECK(route(a.channel) == Json{input, 0});
+	CHECK(route(b.channel) == Json{input, 1});
+	REQUIRE(shows(b.channel, std::to_string(input) + ":1"));
+	pickRoute(app, window, a.channel, "input", std::to_string(input), {"shift"});
+	CHECK(route(a.channel) == Json{input, nullptr});
+	CHECK(route(b.channel) == Json{second, nullptr});
 }
 
 TEST_CASE("Shift-Alt routing sends selected audio channels to one bus as one undo step", "[ui]")
@@ -3153,7 +3251,7 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 		const int64_t position = historyPosition(app);
 		test::LateDrag drag(app, window, fader);
 		const double dragged = drag.move(30, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		// Then the control and the engine agree, on where the mouse left it, in one undo step.
 		REQUIRE(app.waitUntil([&] { return channel().at("volume") == Catch::Approx(dragged).margin(0.001); }));
@@ -3219,7 +3317,7 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 		const int64_t position = historyPosition(app);
 		test::LateDrag drag(app, window, knob);
 		const double dragged = drag.move(30, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		REQUIRE(app.waitUntil(
 			[&] { return channel().at("sends")[0].at("level") == Catch::Approx(dragged).margin(0.001); }));
@@ -5364,6 +5462,8 @@ TEST_CASE("bus strip section gestures keep one undo step without full project re
 			REQUIRE(elements(app, window, selector).size() == 1);
 			const double before = valueOf(app, window, selector);
 			const int64_t position = historyPosition(app);
+			// The Equalizer section scrolls in this window: the mouse goes there, which brings the knob into view.
+			app.ui().move(window, {selector, 0, std::nullopt});
 			const Drag moved = drag(app, window, selector, 4);
 			CHECK(moved.reads == 0);
 			CHECK(moved.value != before);

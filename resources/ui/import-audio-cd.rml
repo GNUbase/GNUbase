@@ -1,0 +1,436 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Import from Audio CD dialog (#479, docs/features/audio-cd-import.md, reference manual pp. 360-363): app::AppUi
+     opens it for File > Import > Audio CD. Its Lua lists the drives (audioCd.drives) and the disc's tracks
+     (audioCd.tracks). The sliders below are the ruler's markers for the selected track, which it plays with
+     audition.start. Copy copies the checked tracks between their markers (audioCd.import with copyOnly, a job that
+     closing the dialog cancels), and OK imports the copied files onto new tracks at the project cursor
+     (audioFile.import). -->
+<rml>
+<head>
+	<title>Import from Audio CD</title>
+	<style>
+		dialog
+		{
+			width: 720dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 6dp 12dp 0 12dp;
+		}
+
+		.row > *
+		{
+			margin-right: 6dp;
+		}
+
+		.row .label
+		{
+			width: 120dp;
+		}
+
+		#cd-drive, #cd-speed
+		{
+			width: 110dp;
+		}
+
+		#cd-tracks
+		{
+			margin: 2dp 12dp 0 12dp;
+			height: 160dp;
+		}
+
+		#cd-tracks listitem, #cd-header
+		{
+			display: flex;
+			align-items: center;
+		}
+
+		#cd-header
+		{
+			margin: 8dp 20dp 0 20dp;
+		}
+
+		.cd-check
+		{
+			width: 48dp;
+		}
+
+		.cd-number
+		{
+			width: 32dp;
+		}
+
+		.cd-name
+		{
+			flex: 1;
+			margin-right: 8dp;
+		}
+
+		.cd-time
+		{
+			width: 88dp;
+		}
+
+		.row slider, #cd-default-name, #cd-folder
+		{
+			flex: 1;
+		}
+
+		.row valuefield
+		{
+			width: 88dp;
+		}
+
+		#cd-files
+		{
+			margin: 2dp 12dp 0 12dp;
+			height: 60dp;
+			overflow-y: auto;
+		}
+
+		#cd-message
+		{
+			flex: 1;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script>
+		ImportAudioCd = {}
+		local dialog = ImportAudioCd
+		local rate = 44100 -- a CD's sample frames a second, 4 bytes each
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function element(id)
+			return dialog.document:GetElementById(id)
+		end
+
+		local function value(id)
+			local result = element(id):GetAttribute("value")
+			return result ~= nil and tostring(result) or ""
+		end
+
+		local function setDisabled(id, off)
+			if off then
+				element(id):SetAttribute("disabled", "")
+			else
+				element(id):RemoveAttribute("disabled")
+			end
+		end
+
+		local function show(message)
+			element("cd-message").inner_rml = escape(message)
+		end
+
+		-- Runs an engine command; a failure shows in the dialog and gives nil.
+		local function try(command, parameters)
+			local ok, result = pcall(command, parameters)
+			show(ok and "" or result)
+			return ok and result or nil
+		end
+
+		-- Minutes, seconds and thousandths.
+		local function clock(frames)
+			local thousandths = math.floor((frames * 1000 / rate) + 0.5)
+			return string.format("%d:%02d.%03d", thousandths // 60000, (thousandths // 1000) % 60, thousandths % 1000)
+		end
+
+		local function selected()
+			local number = math.tointeger(tonumber(value("cd-tracks")))
+			for _, track in ipairs(dialog.tracks) do
+				if track.number == number then
+					return track
+				end
+			end
+		end
+
+		local function chosen()
+			local result = {}
+			for _, track in ipairs(dialog.tracks) do
+				if element("cd-copy-" .. track.number):HasAttribute("checked") then
+					result[#result + 1] = track
+				end
+			end
+			return result
+		end
+
+		function dialog.update()
+			local track = selected()
+			for _, id in ipairs({"cd-left", "cd-right", "cd-left-time", "cd-right-time", "cd-play", "cd-stop",
+				"cd-play-left", "cd-play-right"}) do
+				setDisabled(id, track == nil)
+			end
+			setDisabled("cd-copy", dialog.copying or #chosen() == 0)
+			setDisabled("cd-eject", dialog.copying or value("cd-drive") == "")
+			setDisabled("cd-confirm", dialog.copying)
+		end
+
+		-- Shows the selected track's markers in the sliders and fields, and in its row.
+		local function showMarkers(track)
+			dialog.showing = true
+			for id, frames in pairs({["cd-left"] = track.from, ["cd-right"] = track.to}) do
+				for _, field in ipairs({id, id .. "-time"}) do
+					element(field):SetAttribute("max", tostring(track.length / rate))
+					element(field):SetAttribute("value", tostring(frames / rate))
+				end
+			end
+			dialog.showing = false
+			element("cd-start-" .. track.number).inner_rml = clock(track.from)
+			element("cd-end-" .. track.number).inner_rml = clock(track.to)
+		end
+
+		function dialog.select()
+			local track = selected()
+			if track ~= nil then
+				showMarkers(track)
+			end
+			dialog.update()
+		end
+
+		-- A marker was moved: the left one stays before the right one, a sector (1/75 s) at least.
+		function dialog.mark(marker, seconds)
+			local track = selected()
+			seconds = tonumber(seconds)
+			if dialog.showing or track == nil or seconds == nil then
+				return
+			end
+			local frames = math.floor((seconds * rate) + 0.5)
+			if marker == "left" then
+				track.from = math.max(0, math.min(frames, track.to - 588))
+			else
+				track.to = math.min(track.length, math.max(frames, track.from + 588))
+			end
+			showMarkers(track)
+		end
+
+		-- Tracks without a title in the disc's CD-Text, and that the user hasn't named, are named after Default Name.
+		function dialog.nameTracks()
+			for _, track in ipairs(dialog.tracks) do
+				local id = "cd-name-" .. track.number
+				if track.name == "" and value(id) == (track.given or "") then
+					track.given = string.format("%s %02d", value("cd-default-name"), track.number)
+					element(id):SetAttribute("value", track.given)
+				end
+			end
+		end
+
+		-- The disc in the chosen drive.
+		function dialog.readDisc()
+			dialog.stop()
+			dialog.tracks = {}
+			local rows = {}
+			local listed = value("cd-drive") ~= "" and try(gnubase.audioCd.tracks, {drive = value("cd-drive")})
+			for _, track in ipairs(listed and listed.tracks or {}) do
+				local n = track.number
+				track.from, track.to = 0, track.length
+				dialog.tracks[#dialog.tracks + 1] = track
+				rows[#rows + 1] = '<listitem value="' .. n .. '"><span class="cd-check"><input type="checkbox" id="cd-copy-' ..
+					n .. '" onchange="ImportAudioCd.update()"/></span><span class="cd-number">' .. n ..
+					'</span><input type="text" class="cd-name" id="cd-name-' .. n .. '" value="' .. escape(track.name) ..
+					'" data-i18n-user=""/><span class="cd-time">' ..
+					clock(track.length) .. '</span><span class="cd-time">' ..
+					escape(gnubase.ui.translate{id="importAudioCd.megabytes",
+						arguments={size = string.format("%.1f", track.length * 4 / 1048576)}}) ..
+					'</span><span class="cd-time" id="cd-start-' .. n .. '">' .. clock(0) ..
+					'</span><span class="cd-time" id="cd-end-' .. n .. '">' .. clock(track.length) .. "</span></listitem>"
+			end
+			local list = element("cd-tracks")
+			list.inner_rml = table.concat(rows)
+			list:SetAttribute("value", dialog.tracks[1] and tostring(dialog.tracks[1].number) or "")
+			dialog.nameTracks()
+			dialog.select()
+		end
+
+		function dialog.folderChosen(event)
+			if event.parameters.error then
+				show(event.parameters.error)
+			end
+		end
+
+		function dialog.eject()
+			dialog.stop()
+			if try(gnubase.audioCd.eject, {drive = value("cd-drive")}) then
+				dialog.tracks = {}
+				element("cd-tracks").inner_rml = ""
+				dialog.update()
+			end
+		end
+
+		-- Play Tracks plays the selected track between the markers, Play from Left Marker from the left one to the
+		-- track's end, and Play to Right Marker the last two seconds before the right one.
+		function dialog.play(from)
+			local track = selected()
+			if track == nil then
+				return
+			end
+			local start, finish = track.from, from == "left" and track.length or track.to
+			if from == "right" then
+				start = math.max(0, track.to - (2 * rate))
+			end
+			try(gnubase.audition.start,
+				{cd = {drive = value("cd-drive"), track = track.number}, position = start, ["end"] = finish})
+			dialog.playing = true
+		end
+
+		function dialog.stop()
+			if dialog.playing then
+				dialog.playing = false
+				try(gnubase.audition.stop, {})
+			end
+		end
+
+		local function copied(done, result)
+			dialog.copying = false
+			show(done and "" or result)
+			if done then
+				local rows = {}
+				for _, file in ipairs(result.files) do
+					dialog.files[#dialog.files + 1] = file
+				end
+				for _, file in ipairs(dialog.files) do
+					rows[#rows + 1] = '<div data-i18n-user="">' .. escape(file:match("[^/\\]*$")) .. "</div>"
+				end
+				element("cd-files").inner_rml = table.concat(rows)
+			end
+			dialog.update()
+		end
+
+		function dialog.copy()
+			dialog.stop()
+			local tracks = {}
+			for _, track in ipairs(chosen()) do
+				tracks[#tracks + 1] = {number = track.number, start = track.from, ["end"] = track.to,
+					name = value("cd-name-" .. track.number)}
+			end
+			local parameters = {drive = value("cd-drive"), tracks = tracks, copyOnly = true,
+				speed = math.tointeger(tonumber(value("cd-speed"))),
+				secure = element("cd-secure"):HasAttribute("checked")}
+			if value("cd-folder") ~= "" then
+				parameters.folder = value("cd-folder")
+			end
+			dialog.copying = true
+			dialog.job.start(gnubase.audioCd.import, parameters, copied)
+			dialog.update()
+		end
+
+		function dialog.confirm()
+			if #dialog.files > 0 and try(gnubase.audioFile.import,
+				{files = dialog.files, position = gnubase.transport.get().position}) == nil then
+				return
+			end
+			dialog.document:Close()
+		end
+
+		function dialog.load(document)
+			dialog.document, dialog.tracks, dialog.files = document, {}, {}
+			dialog.copying, dialog.playing = false, false
+			-- Translated once here, as createAnalysisJob does.
+			local copying = gnubase.ui.translate{id="importAudioCd.copying",
+				arguments={percent = "\1", track = "\2"}}
+			local job = createAnalysisJob(show, {
+				cancelled = gnubase.ui.translate{id="importAudioCd.cancelled"},
+				progress = function(data)
+					local percent = tostring(math.floor(data.progress * 100))
+					local detail = tostring(data.detail or "")
+					return (copying:gsub("\1", percent):gsub("\2", function() return detail end))
+				end
+			})
+			dialog.job = job
+			document:AddEventListener("unload", function()
+				job.close()
+				if dialog.playing then
+					pcall(gnubase.audition.stop, {})
+				end
+			end)
+			element("cd-default-name"):SetAttribute("value", gnubase.ui.translate{id="importAudioCd.track"})
+			local options = {}
+			local listed = gnubase.audioCd.drives()
+			for _, drive in ipairs(listed.drives) do
+				options[#options + 1] = '<option value="' .. escape(drive.id) .. '" data-i18n-user="">' ..
+					escape(drive.id) .. "</option>"
+			end
+			element("cd-folder"):SetAttribute("value", listed.folder)
+			-- The select chooses its first option, and its change event reads that drive's disc.
+			element("cd-drive").inner_rml = table.concat(options)
+			dialog.update()
+			if #listed.drives == 0 then
+				show(gnubase.ui.translate{id="importAudioCd.noDrive"})
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.importAudioCd" data-i18n-document-title="importAudioCd.title" onshow="ImportAudioCd.load(document)"
+	onfolderchosen="ImportAudioCd.folderChosen(event)">
+	<dialog id="import-audio-cd-dialog">
+		<div class="dialog-titlebar" data-i18n="importAudioCd.title"/>
+		<div class="row">
+			<span data-i18n="importAudioCd.drive"/>
+			<select id="cd-drive" onchange="ImportAudioCd.readDisc()"/>
+			<button id="cd-refresh" onclick="ImportAudioCd.readDisc()" data-i18n="importAudioCd.refresh"/>
+			<button id="cd-eject" onclick="ImportAudioCd.eject()" data-i18n="importAudioCd.eject"/>
+			<span data-i18n="importAudioCd.speed"/>
+			<select id="cd-speed">
+				<option value="0" selected="" data-i18n="importAudioCd.speedMaximum"/>
+				<option value="1" data-i18n-user="">1x</option>
+				<option value="2" data-i18n-user="">2x</option>
+				<option value="4" data-i18n-user="">4x</option>
+				<option value="8" data-i18n-user="">8x</option>
+				<option value="16" data-i18n-user="">16x</option>
+				<option value="24" data-i18n-user="">24x</option>
+				<option value="32" data-i18n-user="">32x</option>
+				<option value="48" data-i18n-user="">48x</option>
+			</select>
+			<input type="checkbox" id="cd-secure"/>
+			<label for="cd-secure" data-i18n="importAudioCd.secure"/>
+		</div>
+		<div id="cd-header">
+			<span class="cd-check" data-i18n="importAudioCd.copy"/>
+			<span class="cd-number" data-i18n-user="">#</span>
+			<span class="cd-name" data-i18n="importAudioCd.nameColumn"/>
+			<span class="cd-time" data-i18n="importAudioCd.length"/>
+			<span class="cd-time" data-i18n="importAudioCd.size"/>
+			<span class="cd-time" data-i18n="importAudioCd.copyStart"/>
+			<span class="cd-time" data-i18n="importAudioCd.copyEnd"/>
+		</div>
+		<listview id="cd-tracks" onchange="ImportAudioCd.select()"/>
+		<div class="row">
+			<span class="label" data-i18n="importAudioCd.leftMarker"/>
+			<slider id="cd-left" step="0.1" onchange="ImportAudioCd.mark('left', event.parameters.value)"/>
+			<valuefield id="cd-left-time" decimals="3" step="0.01" onchange="ImportAudioCd.mark('left', event.parameters.value)"/>
+		</div>
+		<div class="row">
+			<span class="label" data-i18n="importAudioCd.rightMarker"/>
+			<slider id="cd-right" step="0.1" onchange="ImportAudioCd.mark('right', event.parameters.value)"/>
+			<valuefield id="cd-right-time" decimals="3" step="0.01" onchange="ImportAudioCd.mark('right', event.parameters.value)"/>
+		</div>
+		<div class="row">
+			<button id="cd-play" onclick="ImportAudioCd.play()" data-i18n="importAudioCd.play"/>
+			<button id="cd-stop" onclick="ImportAudioCd.stop()" data-i18n="importAudioCd.stop"/>
+			<button id="cd-play-left" onclick="ImportAudioCd.play('left')" data-i18n="importAudioCd.playFromLeft"/>
+			<button id="cd-play-right" onclick="ImportAudioCd.play('right')" data-i18n="importAudioCd.playToRight"/>
+		</div>
+		<div class="row">
+			<span class="label" data-i18n="importAudioCd.defaultName"/>
+			<input type="text" id="cd-default-name" onchange="ImportAudioCd.nameTracks()"/>
+		</div>
+		<div class="row">
+			<span class="label" data-i18n="importAudioCd.folder"/>
+			<input type="text" id="cd-folder"/>
+			<button id="cd-browse" onclick="gnubase.ui.chooseFolder{field = 'cd-folder'}" data-i18n="importAudioCd.browse"/>
+			<button id="cd-copy" onclick="ImportAudioCd.copy()" data-i18n="importAudioCd.copy"/>
+		</div>
+		<div class="row"><span data-i18n="importAudioCd.copiedFiles"/></div>
+		<div id="cd-files"/>
+		<div class="row buttons">
+			<div id="cd-message"/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="cd-confirm" class="primary" onclick="ImportAudioCd.confirm()" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

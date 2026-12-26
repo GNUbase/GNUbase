@@ -28,8 +28,9 @@ add_library(gnubase-platform STATIC
 	rt/snapshotpublisher.h
 	rt/spscqueue.h
 	rt/triplebuffer.h
-	rt/workerpool.cpp rt/workerpool.h
+	rt/workerpool.h
 	sharedmemory.cpp sharedmemory.h
+	systeminfo.cpp systeminfo.h
 	text.h
 	thread.cpp thread.h)
 if(WIN32)
@@ -37,14 +38,22 @@ if(WIN32)
 		audio/asiohost.cpp audio/asiohost.h
 		audio/wasapi.cpp audio/wasapi.h
 		midi/winmm.cpp midi/winmm.h
+		midi/wms.cpp midi/wms.h midi/wmsabi.h
 		winutf8.h)
 	target_include_directories(gnubase-platform SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/asio/common)
 elseif(APPLE)
 	target_sources(gnubase-platform PRIVATE
-		audio/coreaudio.cpp audio/coreaudio.h)
-	target_link_libraries(gnubase-platform PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+		audio/coreaudio.cpp audio/coreaudio.h
+		audio/coreaudiosettings.cpp audio/coreaudiosettings.h)
+	target_link_libraries(gnubase-platform PRIVATE
+		"-framework CoreAudio" "-framework CoreFoundation" "-framework CoreServices")
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# A bridge (GNUBASE_BRIDGE_HOST) is a plugin host only: it opens no devices and has no worker pool, so on Linux it needs
+# none of these libraries for its architecture.
+if(NOT GNUBASE_BRIDGE_HOST)
+	target_sources(gnubase-platform PRIVATE rt/workerpool.cpp)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GNUBASE_BRIDGE_HOST)
 	find_package(PkgConfig REQUIRED)
 	pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 	target_sources(gnubase-platform PRIVATE
@@ -79,7 +88,7 @@ target_include_directories(gnubase-platform PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-platform PRIVATE $<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 # shm_open is in librt on glibc before 2.34.
 target_link_libraries(gnubase-platform PUBLIC Threads::Threads PRIVATE
-	"$<$<PLATFORM_ID:Windows>:avrt;cfgmgr32;dbghelp;ole32;shell32;winmm>" $<$<PLATFORM_ID:Linux>:rt>)
+	"$<$<PLATFORM_ID:Windows>:avrt;cfgmgr32;dbghelp;ole32;runtimeobject;shell32;winmm>" $<$<PLATFORM_ID:Linux>:rt>)
 gnubase_target_defaults(gnubase-platform)
 
 # Windows: writes a crashed process's minidump from outside it (crashhandler.cpp, #1883). The crash handler starts it
@@ -91,6 +100,11 @@ if(WIN32)
 	target_link_libraries(gnubase-crashdump PRIVATE dbghelp)
 	gnubase_target_defaults(gnubase-crashdump)
 	add_dependencies(gnubase-platform gnubase-crashdump)
+	# A bridge's crash handler hands over pointers of its own size, so it has a gnubase-crashdump of its architecture.
+	if(GNUBASE_BRIDGE_HOST)
+		set_target_properties(gnubase-crashdump PROPERTIES OUTPUT_NAME gnubase-crashdump-${GNUBASE_BRIDGE_HOST})
+		target_compile_definitions(gnubase-platform PRIVATE GNUBASE_PROGRAM_SUFFIX="-${GNUBASE_BRIDGE_HOST}")
+	endif()
 endif()
 
 # RT checker: replaces the global operator new/delete to report allocations in real-time code.

@@ -232,6 +232,9 @@ void checkDeviceContract(Backend& backend, bool openFirst)
 		for (size_t i = 0; i < info.clockSources.size(); ++i)
 			CHECK(backend.open(config(listed.id, format.sampleRate, 0, info.clockSources[i]))->info().clockSource ==
 				static_cast<int>(i));
+		if (info.clockSource >= 0) // as it was: the device keeps the one selected last
+			backend.open(
+				config(listed.id, format.sampleRate, 0, info.clockSources[static_cast<size_t>(info.clockSource)]));
 		CHECK_THROWS_AS(backend.open(config(listed.id, 0.0, 0, "no such clock")), DeviceError);
 	}
 }
@@ -697,7 +700,7 @@ TEST_CASE("the CoreAudio backend lists its devices and refuses unknown ones", "[
 		CHECK(!device.sampleRates.empty());
 		CHECK(std::is_sorted(device.sampleRates.begin(), device.sampleRates.end()));
 		CHECK(!device.blockSizes.empty());
-		CHECK(device.clockSources.empty());
+		CHECK(device.clockSource < static_cast<int>(device.clockSources.size()));
 	}
 	CHECK_THROWS_AS(backend->open(config("no such device")), DeviceError);
 }

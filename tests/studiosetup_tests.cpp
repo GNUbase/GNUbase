@@ -53,6 +53,14 @@ namespace
 		return backends;
 	}
 
+	// Stands in for Windows MIDI Services, with the keyboard under another name.
+	class Services : public midi::DummyBackend
+	{
+	public:
+		std::string name() const override { return "services"; }
+		std::string replaces() const override { return "dummy"; }
+	};
+
 	// An audio interface without hardware, fake-1: it runs like the dummy device and lists two clock sources, none of
 	// them current, as some ASIO drivers report them.
 	audio::DeviceInfo fakeInfo()
@@ -85,9 +93,12 @@ namespace
 	class FakeBackend : public audio::Backend
 	{
 	public:
-		explicit FakeBackend(std::string missingInput = {}) : m_missingInput(std::move(missingInput)) {}
+		explicit FakeBackend(std::string missingInput = {}, std::string name = "fake")
+			: m_missingInput(std::move(missingInput)), m_name(std::move(name))
+		{
+		}
 
-		std::string name() const override { return "fake"; }
+		std::string name() const override { return m_name; }
 		std::vector<audio::DeviceInfo> devices() override { return {fakeInfo()}; }
 
 		std::unique_ptr<audio::Device> open(const audio::DeviceConfig& config) override
@@ -99,6 +110,7 @@ namespace
 
 	private:
 		std::string m_missingInput; // why its device has no inputs
+		std::string m_name;
 	};
 
 	// The fake interface's driver before the dummy device's.
@@ -281,6 +293,34 @@ TEST_CASE("the studio setup dialog shows the audio and MIDI devices and changes 
 	CHECK(closed(app));
 	CHECK(app.call("audio.ports").at("inputs")[0].at("showAs") == "Input 1");
 	CHECK(app.call("audio.ports").at("outputs")[3].at("visible") == true);
+}
+
+TEST_CASE("the studio setup dialog switches Windows MIDI Services on and shows which backend is in use", "[ui]")
+{
+	{
+		test::UiApp plain({900, 640}, keyboard());
+		openDialog(plain);
+		click(plain, "#devices-midi");
+		CHECK(elements(plain, "#windows-midi-services").empty()); // no backend here has the choice
+	}
+	auto services = std::make_unique<Services>();
+	services->addLoopback("New keys", true);
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(services));
+	backends.push_back(std::move(keyboard().front()));
+	test::UiApp app({900, 640}, std::move(backends));
+	openDialog(app);
+	click(app, "#devices-midi");
+	CHECK(!element(app, "#windows-midi-services").at("attributes").contains("checked"));
+	CHECK(element(app, "#midi-services-status").at("text") == "WinMM is in use");
+	CHECK(port(app.call("midi.ports"), "Keys", true).at("present") == true);
+	click(app, "#windows-midi-services");
+	click(app, "#apply");
+	CHECK(element(app, "#windows-midi-services").at("attributes").contains("checked"));
+	CHECK(element(app, "#midi-services-status").at("text") == "Windows MIDI Services is in use");
+	const Json ports = app.call("midi.ports");
+	CHECK(port(ports, "Keys", true).at("present") == false);
+	CHECK(port(ports, "New keys", true).at("open") == true);
 }
 
 TEST_CASE("the studio setup dialog's Note Expression Input page sets up a MIDI input's MPE input", "[ui]")
@@ -708,6 +748,22 @@ TEST_CASE("the studio setup dialog leaves the clock source alone when the device
 	click(app, "#ok");
 	CHECK(closed(app));
 	CHECK(lastRun(app, "audio.set") == Json{{"clockSource", "Internal"}});
+}
+
+TEST_CASE("a CoreAudio device's control panel button opens its configuration application", "[ui]")
+{
+	std::vector<std::unique_ptr<audio::Backend>> backends;
+	backends.push_back(std::make_unique<FakeBackend>("", "coreaudio"));
+	backends.push_back(std::make_unique<audio::DummyBackend>());
+	test::UiApp app({900, 640}, keyboard(), std::move(backends));
+	openDialog(app);
+	CHECK(element(app, "#control-panel").at("text") == "Control Panel");
+	click(app, "#cancel");
+	CHECK(closed(app));
+	app.call("audio.setDevice", {{"backend", "coreaudio"}, {"device", "fake-1"}});
+	openDialog(app);
+	CHECK(element(app, "#control-panel").at("text") == "Open Config App");
+	click(app, "#cancel");
 }
 
 TEST_CASE("the studio setup command brings the open dialog to the front instead of opening another", "[ui]")

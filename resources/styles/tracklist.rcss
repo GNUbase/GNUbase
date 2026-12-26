@@ -7,3 +7,50 @@
 	width: 56dp;
 	margin-left: 2dp;
 }
+
+/* A row's level meter at its right edge (ui/trackmeters.h, reference manual pp. 341, 467): a clip mark, which a click
+   resets, over a bar per channel. Code gives it the height of the track's own lane. */
+.track-list .track-meter
+{
+	display: flex;
+	position: absolute;
+	top: 0;
+	right: 2dp;
+	width: 7dp;
+	padding: 8dp 0 5dp 0;
+	box-sizing: border-box;
+}
+
+.track-list .track-meter .track-clip
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 3dp;
+	height: 4dp;
+	cursor: pointer;
+}
+
+.track-list .track-meter meter
+{
+	flex: 1 1 0;
+	width: auto;
+	height: auto;
+}
+
+.track-list .track-meter meter + meter
+{
+	margin-left: 1dp;
+}
+
+/* The middle of the fill, which is as wide as a full-size meter's. */
+.track-list .track-meter .meter, .track-list .track-meter .meter-fill
+{
+	left: -4dp;
+}
+
+/* Its lane's in-place editor has its keyboard there. */
+.track-list listitem.in-place .track-meter
+{
+	display: none;
+}
