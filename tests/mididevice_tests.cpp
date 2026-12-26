@@ -273,7 +273,7 @@ namespace
 		// Flushed, the output closes only once they are out, though they are due later (#2944).
 		Inbox last;
 		input = backend.openInput(named(true)->id, last.receiver());
-		for (const uint8_t pitch : std::array<uint8_t, MidiMessage::g_maxBytes>{60, 62, 64})
+		for (const uint8_t pitch : std::array<uint8_t, 3>{60, 62, 64})
 			output->send(noteOff(pitch), hostTime() + (50 * g_ms));
 		output->flush(hostTime() + std::chrono::nanoseconds(gnubase::test::g_waitTimeout).count());
 		output.reset();
