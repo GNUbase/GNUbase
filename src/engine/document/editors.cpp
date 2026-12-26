@@ -115,6 +115,9 @@ namespace gnubase::engine
 			// The ruler's time format (pp. 1132, 69): "project" follows the project's primary time format, else one
 			// of g_rulerTimeFormats.
 			std::string timeFormat = "project";
+			// Show Part Borders (#2900, p. 1143): the key and drum editors' state, and the list editor's.
+			bool partBorders = true;
+			bool listPartBorders = false;
 			int lanesHeight = 0; // the lane list's height in dp that the divider set (p. 1158), 0: the stylesheet's
 			std::vector<std::pair<ObjectId, ObjectId>> controllerSelection; // each a part and a controller event of it
 			// The attributes selected of selected notes on the Articulations lane (#1688, p. 1289), by part and note;
@@ -528,7 +531,8 @@ namespace gnubase::engine
 				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
-				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight}};
+				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight},
+				{"showPartBorders", view.content == "list" ? view.listPartBorders : view.partBorders}};
 		}
 
 		// The controller events in the ranges of the selected notes, from a note's start to its end (p. 1188).
@@ -952,7 +956,7 @@ namespace gnubase::engine
 			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
 			{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 			{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-			{"lanesHeight", lanesHeightSchema}};
+			{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -968,7 +972,7 @@ namespace gnubase::engine
 					"collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
 					"showExpression", "expressionDoubleClick", "expressionType", "acousticFeedback", "snap",
 					"eventColors", "indicateTranspositions", "transpositions", "showFilters", "showValueDisplay",
-					"showStatusLine", "timeFormat", "lanesHeight"}}};
+					"showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -1076,7 +1080,10 @@ namespace gnubase::engine
 			"and takes, such as the list editor's Start, End and Length columns and its status line's Mouse Time "
 			"Position (pp. 1250-1251) and the key editor's info line (p. 1199), are in it. lanesHeight is the "
 			"controller lanes' list's height in dp that a drag of the divider between the note display and the "
-			"lanes sets (p. 1158), 0 (the default) for the UI's own. View state: no "
+			"lanes sets (p. 1158), 0 (the default) for the UI's own. showPartBorders (Show Part Borders, p. 1143) "
+			"shows "
+			"the active part's start and end, which a drag moves (event.resize), and dims the time outside it: on at "
+			"first in the key and drum editors, which share it, and off in the list editor. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
 			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
 			"project that closes it, emit editor.changed with its view.";
@@ -1201,7 +1208,7 @@ namespace gnubase::engine
 					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
-					{"lanesHeight", lanesHeightSchema}}),
+					{"lanesHeight", lanesHeightSchema}, {"showPartBorders", boolean}}),
 				viewSchema, false},
 			[views, &model, store](CommandContext& context)
 			{
@@ -1423,6 +1430,8 @@ namespace gnubase::engine
 				view.showStatusLine = parameters.value("showStatusLine", view.showStatusLine);
 				view.timeFormat = parameters.value("timeFormat", view.timeFormat);
 				view.lanesHeight = parameters.value("lanesHeight", view.lanesHeight);
+				bool& borders = view.content == "list" ? view.listPartBorders : view.partBorders;
+				borders = parameters.value("showPartBorders", borders);
 				const bool autoSelectTurnsOn = parameters.value("autoSelectControllers", view.autoSelectControllers) &&
 					!view.autoSelectControllers;
 				if (parameters.contains("autoSelectControllers"))

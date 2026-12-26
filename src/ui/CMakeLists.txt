@@ -24,6 +24,8 @@ add_library(gnubase-ui STATIC
 	automationpanel.cpp
 	automationpanel.h
 	automationtracks.cpp
+	autoscroll.cpp
+	autoscroll.h
 	canvas.cpp
 	canvas.h
 	channelstrip.h
@@ -50,6 +52,10 @@ add_library(gnubase-ui STATIC
 	docking.h
 	drummachinepanel.cpp
 	drummachinepanel.h
+	editorgrid.cpp
+	editorgrid.h
+	editorruler.cpp
+	editorruler.h
 	elementinfo.cpp
 	elementinfo.h
 	enginebinding.cpp
@@ -94,6 +100,7 @@ add_library(gnubase-ui STATIC
 	keycommands.h
 	keyeditor.cpp
 	keyeditor.h
+	keyeditortimeline.cpp
 	listeditor.cpp
 	listeditor.h
 	livereload.cpp
@@ -121,6 +128,8 @@ add_library(gnubase-ui STATIC
 	mixersnapshots.h
 	onscreenkeyboard.cpp
 	onscreenkeyboard.h
+	partborders.cpp
+	partborders.h
 	patterneditor.cpp
 	patterneditor.h
 	pluginproblems.cpp

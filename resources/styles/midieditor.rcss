@@ -29,6 +29,12 @@
 	flex: 1 1 0;
 }
 
+/* Show Part Borders: the audio part editor has a button of its own, the pattern editor no borders. */
+#editor-part-borders.hidden
+{
+	display: none;
+}
+
 .editor-global-tracks
 {
 	flex-shrink: 0;

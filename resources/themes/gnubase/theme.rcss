@@ -670,7 +670,7 @@
 	{
 		background-color: #101426;
 	}
-	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor
 	{
 		background-color: #f1f4ff;
 	}
@@ -1366,6 +1366,11 @@
 		border-width: 1px;
 		border-color: #10dff2;
 	}
+	.key-note.other-part
+	{
+		background-color: #3f4559;
+		border-color: #aeb7d0;
+	}
 	.key-note.selected
 	{
 		background-color: #e12ad8;
@@ -1424,6 +1429,64 @@
 	{
 		width: 1dp;
 		background-color: #751a78;
+	}
+	.editor-grid .grid-bars
+	{
+		color: #6f768c;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-beats
+	{
+		color: #43485c;
+		stroke-color: transparent;
+	}
+	.editor-grid .grid-steps
+	{
+		color: #292e41;
+		stroke-color: transparent;
+	}
+	.key-editor-ruler ruler
+	{
+		background-color: #101426;
+	}
+	.ruler-locator
+	{
+		background-color: #aeb7d0;
+	}
+	.ruler-locator.cycle
+	{
+		background-color: #10dff2;
+	}
+	.ruler-locator.reversed
+	{
+		background-color: #ff5270;
+	}
+	.ruler-locator-range, .key-editor-locators
+	{
+		background-color: #aeb7d040;
+	}
+	.ruler-locator-range.cycle, .key-editor-locators.cycle
+	{
+		background-color: #10dff24d;
+	}
+	.ruler-locator-range.reversed, .key-editor-locators.reversed
+	{
+		background-color: #ff52704d;
+	}
+	.part-border
+	{
+		color: #090b18;
+		background-color: #10dff2;
+		font-size: 8dp;
+	}
+	.part-border-line
+	{
+		width: 1dp;
+		background-color: #10dff2;
+	}
+	.part-outside
+	{
+		background-color: #090b1899;
 	}
 	.key-expression-step
 	{

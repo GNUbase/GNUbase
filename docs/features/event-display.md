@@ -235,6 +235,9 @@ ends where the button goes up, also outside the window: the locators stay where 
   changes the button's color, p. 317). A click on a suspended button resumes auto-scroll rather than switching it
   off. The arrow beside it opens `#auto-scroll-menu`: Page Scroll and Stationary Cursor, the mode checked, and Suspend
   Auto-Scroll when Editing, checked while it's on.
+- **Remembered.** The state, the mode and Suspend Auto-Scroll when Editing are the user setting `ui.autoScroll`
+  (`ui::AutoScroll`, `src/ui/autoscroll.h`), so they are the same after GNUbase starts again. The key and drum editors
+  have a setting of their own, `ui.editorAutoScroll` ([key-editor.md](key-editor.md)); in one of them F switches theirs.
 
 ## Checks
 

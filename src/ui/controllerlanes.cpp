@@ -120,17 +120,18 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
-		// The first child of every lane's area: the layer of the key editor's marker lines (#2727), which placeMarkers
-		// fills.
+		// The layer of the key editor's marker lines (#2727) in every lane's area, after the grid's lines, which
+		// placeMarkers fills.
 		constexpr const char* g_markerLines = R"(<div class="lane-marker-lines"/>)";
 
-		// How many of the area's first children are overlays that no item of the lane is: the marker lines' layer and
-		// the pitch bend lane's semitones grid.
+		// How many of the area's first children are overlays that no item of the lane is: the layers of the marker
+		// lines and of the grid's lines, and the pitch bend lane's semitones grid.
 		int overlays(const Rml::Element& area)
 		{
 			int count = 0;
 			while (count < area.GetNumChildren() &&
 				(area.GetChild(count)->IsClassSet("lane-marker-lines") ||
+					area.GetChild(count)->IsClassSet("editor-grid") ||
 					area.GetChild(count)->IsClassSet("semitone-grid")))
 				++count;
 			return count;
@@ -383,7 +384,11 @@ namespace gnubase::ui
 			m_menuSuffix +
 			R"(" title="Create Controller Lane">+</button>)"
 			R"(<button id="controller-lane-setup" menu="controller-setup-menu)" +
-			m_menuSuffix + R"(" title="Controller Lane Setup">Setup</button></div>)");
+			m_menuSuffix + R"(" title="Controller Lane Setup">Setup</button></div>)" +
+			// The project cursor over the lanes, which the in-place editor's lie under the project window's.
+			(m_name.rfind("inPlace:", 0) == 0
+					? std::string()
+					: R"(<div class="controller-lanes-cursor"><div class="project-cursor off"/></div>)"));
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		for (const auto& [id, items] : menus())
 		{
@@ -424,10 +429,12 @@ namespace gnubase::ui
 		const auto follow = [this](const Json& status)
 		{
 			const int64_t moved = status.at("position").get<int64_t>();
-			const bool cursorMoved = moved != m_cursor;
+			const bool playing = status.at("playing").get<bool>();
+			const bool cursorMoved = moved != m_cursor || playing != m_playing;
 			m_cursor = moved;
-			m_playing = status.at("playing").get<bool>();
+			m_playing = playing;
 			showValues();
+			placeCursor();
 			followPlayback();
 			if (cursorMoved && m_cursorChanged)
 				m_cursorChanged();
@@ -536,6 +543,7 @@ namespace gnubase::ui
 						return;
 					m_cursor = sample;
 					showValues();
+					placeCursor();
 					if (m_cursorChanged)
 						m_cursorChanged();
 				});
@@ -1027,7 +1035,8 @@ namespace gnubase::ui
 				header += "</div></div>";
 				rml += header;
 				headers += header;
-				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_markerLines;
+				rml +=
+					R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_editorGridRml + g_markerLines;
 				m_items.emplace_back();
 				rml += articulationArea(m_items.back());
 				rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
@@ -1039,6 +1048,7 @@ namespace gnubase::ui
 			rml += R"(<div class="controller-lane-area" lane=")";
 			rml += index;
 			rml += R"(">)";
+			rml += g_editorGridRml;
 			rml += g_markerLines;
 			// The semitones grid the track shows (pp. 1174-1175): a line at each semitone of its range, with the value
 			// beside it, under the steps; code places the lines in percent of the area's height in placeItems.
@@ -1315,12 +1325,24 @@ namespace gnubase::ui
 		placeItems();
 	}
 
-	// The marker lines across a lane (#2727): a line in the area's layer for each of m_markers, in percent of its width
-	// as the items are.
+	void ControllerLanes::placeCursor()
+	{
+		Rml::Element* cursor = m_root ? m_root->QuerySelector(".project-cursor") : nullptr;
+		if (cursor == nullptr)
+			return;
+		const double at = axisFraction(static_cast<double>(cursorTicks()), m_from, m_to, m_tempo);
+		setClass(cursor, "off", at < 0.0 || at > 1.0);
+		cursor->SetProperty(Rml::PropertyId::Left, percent(at * 100.0));
+	}
+
+	// The marker lines across a lane, after the grid's lines there (#2727, #2895): a line in the area's layer for each
+	// of m_markers, in percent of its width as the items are.
 	void ControllerLanes::placeMarkers(Rml::Element& area) const
 	{
-		Rml::Element* layer = area.GetNumChildren() > 0 ? area.GetChild(0) : nullptr;
-		if (layer == nullptr || !layer->IsClassSet("lane-marker-lines"))
+		if (Rml::Element* grid = area.QuerySelector(".editor-grid"))
+			placeEditorGrid(*grid, m_gridLines, m_from, m_to, m_tempo);
+		Rml::Element* layer = area.QuerySelector(".lane-marker-lines");
+		if (layer == nullptr)
 			return;
 		const auto wanted = static_cast<int>(m_markers.size());
 		while (layer->GetNumChildren() < wanted)
@@ -1342,6 +1364,7 @@ namespace gnubase::ui
 
 	void ControllerLanes::placeItems()
 	{
+		placeCursor();
 		Rml::Element* list = m_root.get() != nullptr ? m_root.get()->QuerySelector(".controller-lane-list") : nullptr;
 		const auto at = [this](int64_t ticks)
 		{ return axisFraction(static_cast<double>(ticks), m_from, m_to, m_tempo); };
@@ -1515,13 +1538,12 @@ namespace gnubase::ui
 	{
 		if (off)
 			return std::llround(ticks);
-		const auto step = static_cast<double>(grid());
-		return std::llround(std::round(ticks / step) * step);
+		return nearestGridLine(m_time.signatures, ticks, grid());
 	}
 
-	int64_t ControllerLanes::cell(double ticks, int64_t step)
+	int64_t ControllerLanes::cell(double ticks, int64_t step) const
 	{
-		return std::llround(std::floor(ticks / static_cast<double>(step)) * static_cast<double>(step));
+		return gridLineBefore(m_time.signatures, ticks, step);
 	}
 
 	int64_t ControllerLanes::lengthQuantize() const
@@ -2549,8 +2571,9 @@ namespace gnubase::ui
 	{
 		std::optional<Item> nearest;
 		const int64_t from = cell(ticks, grid());
+		const int64_t to = nextGridLine(m_time.signatures, from, grid());
 		for (const Item& item : items(lane))
-			if (item.editable && item.start >= from && item.start < from + grid() &&
+			if (item.editable && item.start >= from && item.start < to &&
 				(!nearest ||
 					std::abs(static_cast<double>(item.start) - ticks) <
 						std::abs(static_cast<double>(nearest->start) - ticks)))
@@ -2761,7 +2784,7 @@ namespace gnubase::ui
 		{
 			// The cells of the quantize grid painted over, at least the one clicked.
 			const int64_t from = cell(static_cast<double>(m_painted.front().first), grid());
-			const int64_t to = std::max(m_painted.back().first, from + grid() - 1);
+			const int64_t to = std::max(m_painted.back().first, nextGridLine(m_time.signatures, from, grid()) - 1);
 			std::map<uint64_t, Json> changes;
 			for (const Item& item : items(shown))
 				if (item.editable &&
@@ -2800,7 +2823,7 @@ namespace gnubase::ui
 		{
 			const int64_t step = lengthQuantize();
 			for (int64_t at = cell(static_cast<double>(m_painted.front().first), step); at <= m_painted.back().first;
-				at += step)
+				at = nextGridLine(m_time.signatures, at, step))
 				events[at] = valueAt(std::max(at, m_painted.front().first));
 		}
 		for (auto event = events.begin(); event != events.end();)

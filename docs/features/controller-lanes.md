@@ -185,7 +185,9 @@ track, the lanes keep their height.
                                       .muted for an event the mute tool muted, which playback skips; .symbol on the
                                       SysEx and Dynamics lanes, a block as high as the lane with the bytes or the
                                       symbol, and in its corner .articulation-menu-arrow, which opens
-                                      #controller-dynamics-menu or the MIDI SysEx Editor
+                                      #controller-dynamics-menu or the MIDI SysEx Editor; behind them the
+                                      note display's lines, .editor-grid (key-editor.md), and the marker lines
+  .controller-lanes-cursor            over the lanes' areas, with the .project-cursor (not in the in-place editor)
   .controller-lanes-footer            in an in-place editor a double click on the strip, not on its buttons,
                                       closes the editor (p. 1261, in-place-editor.md); its buttons are as high
                                       as it, 22 dp (#1774)

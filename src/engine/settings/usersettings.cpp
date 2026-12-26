@@ -103,6 +103,15 @@ namespace gnubase::engine::settings
 			return text + ", default " + definition.defaultValue.dump() + "): " + description;
 		}
 
+		// ui.autoScroll and ui.editorAutoScroll.
+		Json autoScrollSchema()
+		{
+			return {{"type", "object"},
+				{"properties",
+					{{"on", {{"type", "boolean"}}}, {"mode", {{"type", "string"}, {"enum", {"page", "stationary"}}}},
+						{"suspendWhenEditing", {{"type", "boolean"}}}}}};
+		}
+
 		// ui.layout: the windows' zones, strips, sections and the sizes of other elements that splitters size, and the
 		// panels in windows of their own (docs/features/docking.md).
 		Json layoutSchema()
@@ -1889,6 +1898,14 @@ namespace gnubase::engine::settings
 					"Track Color, Choose Event Color) list the colors by name; otherwise they show them as swatches. "
 					"The project colors setup's Options tab sets it (Select Colors by Name, reference manual p. 118).",
 					Json{{"type", "boolean"}}, false},
+				{"ui.autoScroll",
+					"The project window's auto-scroll (reference manual pp. 316-317): on, whether it follows the "
+					"project "
+					"cursor while playing; mode, page (Page Scroll, the default) or stationary (Stationary Cursor); "
+					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
+					autoScrollSchema(), Json::object()},
+				{"ui.editorAutoScroll", "The key and drum editors' auto-scroll (pp. 1192, 1224), as ui.autoScroll.",
+					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
 					"docs/features/automation-panel.md): "

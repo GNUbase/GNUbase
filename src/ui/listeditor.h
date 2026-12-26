@@ -7,6 +7,7 @@
 #include "ui/controllernames.h"
 #include "ui/enginebinding.h"
 #include "ui/midievents.h"
+#include "ui/partborders.h"
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
@@ -307,7 +308,8 @@ namespace gnubase::ui
 		int m_selectionsOut = 0;      // select()'s editor.set commands not answered yet: show() keeps m_selection then
 		TimelineZoom<int64_t> m_zoom; // the event display's time axis, project ticks: what it shows
 		int64_t m_zoomLength = 0;     // what the event display showed at the press of a drag in the ruler
-		std::string m_rowsRml;        // the rows' elements as last set
+		std::unique_ptr<PartBorders> m_borders; // Show Part Borders (#2900)
+		std::string m_rowsRml;                  // the rows' elements as last set
 		bool m_ctrl = false; // Ctrl (Cmd) held at the last key press: an edit sets every selected event's value
 
 		Gesture m_gesture = Gesture::None;

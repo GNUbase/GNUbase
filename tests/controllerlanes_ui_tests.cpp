@@ -50,6 +50,8 @@ namespace
 					   .at("part")
 					   .at("id")
 					   .get<uint64_t>();
+			for (const char* editor : {"window", "lower"}) // the note display then spans just the parts
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}});
 			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}});
 			REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 			window = app.appUi().editorWindowId();
@@ -59,6 +61,28 @@ namespace
 		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
 
 		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
+
+		// Makes the editor window, 600 high at first, 680 high, which fits CI's macOS runner (test::UiApp), and waits
+		// until the editor fills the height that the window really got.
+		void growWindow()
+		{
+			const ui::WindowId id = app.appUi().editorWindowId();
+			const ui::Window* shown = app.shell().find(id);
+			REQUIRE(shown != nullptr);
+			const int before = shown->context().GetDimensions().y;
+			ui::Rect bounds = app.shell().bounds(id);
+			bounds.y = 0; // room below for the height
+			bounds.height = 680;
+			app.shell().setBounds(id, bounds);
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const int height = shown->context().GetDimensions().y;
+					const Json editor = box(".key-editor");
+					const double bottom = editor.at("y").get<double>() + editor.at("height").get<double>();
+					return height > before && std::abs(bottom - height) <= 1;
+				}));
+		}
 
 		static std::string area(int lane) { return R"(.controller-lane-area[lane=")" + std::to_string(lane) + R"("])"; }
 
@@ -214,6 +238,8 @@ namespace
 						.at("id");
 				selection.push_back({{"part", each}, {"note", note}});
 			}
+			for (const char* editor : {"window", "lower"}) // the note display then spans just the parts
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}});
 			app.call("editor.open", {{"editor", "window"}, {"parts", parts}});
 			app.call("editor.set", {{"editor", "window"}, {"selection", selection}});
 			const bool shown =
@@ -1143,6 +1169,8 @@ TEST_CASE("a press on a lane's top pixel row reaches the lane, not the note disp
 	const double scale = GENERATE(1.0, 1.1, 1.25, 1.3, 1.5, 1.75, 2.0);
 	CAPTURE(scale);
 	Fixture f;
+	// High enough for a lane beside the toolbars, the ruler and the note display at the largest scale.
+	f.growWindow();
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "program"}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Program Change"; }));
 	const double width = f.box(Fixture::area(0)).at("width").get<double>();
@@ -3416,7 +3444,8 @@ TEST_CASE(
 	"a drag of the divider up gives the lanes more than 60 % of the editor, down to a minimum for the notes", "[ui]")
 {
 	Fixture f;
-	f.app.shell().step(std::chrono::milliseconds(0));
+	// High enough that the rows above the note display and its minimum are well under 40 % of the editor.
+	f.growWindow();
 	const auto top = [&f](const std::string& selector) { return f.box(selector).at("y").get<double>(); };
 	const auto bottom = [&f](const std::string& selector)
 	{ return f.box(selector).at("y").get<double>() + f.box(selector).at("height").get<double>(); };

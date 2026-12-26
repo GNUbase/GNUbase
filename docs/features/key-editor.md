@@ -112,6 +112,9 @@ the edits of several parts go in one `history.transaction`.
                                       [midi-editors.md](midi-editors.md)), a section hidden until it is added
     #key-length-quantize              Length Quantize, menu #key-length-menu (Quantize Link, 1/1 to 1/64, triplets)
     valuefield#key-insert-velocity    Insert Velocity, 1-127
+    button.key-auto-scroll            Auto-Scroll; .checked while on, .suspended while editing suspends it; the arrow
+                                      beside it (.key-auto-scroll-settings) opens #key-auto-scroll-menu with
+                                      menuitem[auto-scroll=page|stationary|suspend] (not in the in-place editor)
     button.key-input[setting=showExpression|expressionDoubleClick]
                                       Show Note Expression Data and Double-Click Opens Note Expression Editor
                                       (not in the drum editor); .checked while on
@@ -122,6 +125,14 @@ the edits of several parts go in one `history.transaction`.
                                       its fields are the sections of the set keyEditorInfoLine, drumEditorInfoLine
                                       or inPlaceInfoLine, context menu #key-info-setup
   .editor-parts                       an .editor-part-row[track] per track, its .editor-part[part] at their time
+  .key-editor-ruler                   the ruler over the note display (not in the in-place editor): a <ruler> whose
+                                      start and end are the quarters shown and format its time format;
+                                      .ruler-locators over its upper half with .ruler-locator[edge=left|right] and the
+                                      .ruler-locator-range between them, .cycle while cycle mode is on, .reversed
+                                      while the right locator is before the left one, .off out of view;
+                                      button.ruler-format, menu #key-ruler-format-menu with
+                                      menuitem[ruler-time-format]; and .part-border-flags with the active part's
+                                      .part-border[edge=start|end] (midi-editors.md)
   .key-editor-body                    scrolls vertically
     .key-editor-keys                  the piano keyboard: 128 .key-editor-key[pitch], the 75 white keys first, then
                                       the 53 .black ones over them; C keys named, .selected for selected notes and
@@ -132,9 +143,12 @@ the edits of several parts go in one `history.transaction`.
                                       lanes' header 128dp wide
       .key-editor-keys-zoom           the keyboard's left part, where a drag zooms and scrolls (below); the pointer
                                       is the four-point arrow over it
-    .key-editor-grid                  128 .key-editor-row (.black); .key-editor-notes with a .key-note[part][note]
+    .key-editor-grid                  128 .key-editor-row (.black); .editor-grid with the canvases .grid-bars,
+                                      .grid-beats and .grid-steps; .key-editor-locators, the locator range;
+                                      .part-border-lines (midi-editors.md); .project-cursor (.off out of view);
+                                      .key-editor-notes with a .key-note[part][note]
                                       per note (.selected, .inactive outside the part editing mode, .drawing,
-                                      .muted);
+                                      .muted, .other-part while Show Part Borders grays it out);
                                       .key-editor-step-cursor (.off while step input is off); .tool-rectangle, the
                                       object selection tool's selection rectangle, .key-editor-range, the range
                                       selection tool's range, and .key-editor-trim-line, the
@@ -162,17 +176,52 @@ The note display fits the shown parts' range into its width, or the stretch of i
 tool below); each pitch is a row of the height `keyeditor.rcss` gives it, highest at the top, and it first scrolls to
 the middle of the notes, after the first layout that gives the note display its size (`fitLines`, after its window's
 update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
-quantize grid while the editor's Snap is on, the view's `snap` (the toolbar's Snap On/Off or J, p. 1141, #2898); with
-it off, drawing, moving, resizing and splitting are free, and a note drawn is as long as it was dragged. Ctrl (Cmd)
-switches Snap over for a gesture (p. 1213). The controller lanes follow the same Snap
-([controller-lanes.md](controller-lanes.md)). Each editor has its own, on at first. An in-place editor has none in its
+quantize grid, counted from the start of each bar as quantizing counts it, while the editor's Snap is on, the view's
+`snap` (the toolbar's Snap On/Off or J, p. 1141, #2898); with it off, drawing, moving, resizing and splitting are free,
+and a note drawn is as long as it was dragged. Ctrl (Cmd) switches Snap over for a gesture (p. 1213). The controller
+lanes ([controller-lanes.md](controller-lanes.md)) and the part borders follow the same Snap. Each editor has its own, on at first. An in-place editor has none in its
 toolbar (pp. 1259-1260): the project window's Snap ([snap.md](snap.md)), which J switches there too, controls whether it
 snaps, still to the quantize grid (p. 1261).
 
 H and G (`zoom.in`, `zoom.out`) zoom the time axis by 2 around the project cursor, or around the middle of what shows
 while the cursor isn't in it, Shift+F (`zoom.full`) shows everything, and Ctrl (Cmd) with the wheel zooms around the
-mouse, 1.25 per line (pp. 101, 1133, #2898). These and the Zoom tool's clicks are the steps of the editor's own zoom
-history (`zoom.undo`, `zoom.redo`); scrolling is none.
+mouse, 1.25 per line (pp. 101, 1133, #2898). These, the Zoom tool's clicks and each drag in the ruler's lower half, as
+one step, are the steps of the editor's own zoom history (`zoom.undo`, `zoom.redo`); scrolling is none.
+
+The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
+
+- **Lines** (#2895, pp. 1141, 1203; `ui/editorgrid.h`): vertical lines behind the notes at the bars, the beats and the
+  steps of the grid that notes snap to, where the project's tempo and signatures put them, each kind in a color of its
+  own from the themes. Lines closer than 6 dp are left out as the zoom goes out: a bar's grid steps, then its beats,
+  then all bar lines but every second, fourth and so on, counted from the project's first bar as the ruler labels them,
+  so that scrolling moves none to another bar. The controller lanes show the same lines. The in-place editor's lie on
+  the project window's timeline.
+- **Ruler** (#2883, pp. 313-315, 1132-1133; `ui/editorruler.h`): over the note display, in the editor's time format
+  (`timeFormat`), which its arrow button and a right click in it, also on a locator or a part border, pick; with Ctrl (Cmd) the format picked is the
+  project's primary one too. A click in its lower half sets the project cursor and a drag from there down or up zooms in
+  or out around the press. Its upper half shows the locator range with a handle for each locator: a drag beside the range
+  defines it, a drag of a handle moves that locator, also past the other one, a drag inside the range moves it, and a
+  click inside it switches cycle mode; Ctrl (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one,
+  and both keys and a click both. As in the project window's ruler, a press there is a drag once it moved 3 dp, and one
+  with both ends at the same position defines no range. A drag sends its `transport.set` when it is released. While the
+  project's Snap is on (`snap.set`), the cursor and the locators snap to the editor's grid. The locator range also shows
+  across the note display while Show Part Borders is off
+  (p. 313).
+  An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
+  a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
+- **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes at
+  the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
+  during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown
+  stretch, Stationary Cursor keeps it in the middle. With Suspend Auto-Scroll when Editing, a press in the note display
+  or on a controller lane while playing suspends it until playback stops or a click on the button. `F` (`view.autoScroll`)
+  switches it in the focused editor. The key and drum editors share their state, apart from the project window's, in the
+  user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
+- **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
+  ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
+  parts' range and at least four quarters, and the notes of the other parts are grayed out (`.other-part`), without
+  their event color; the selected ones keep the selection's look.
+
+The in-place editor has only the lines: the rest is the project window's.
 
 Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
 horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
@@ -334,8 +383,8 @@ come before the project window's keys, so Delete deletes the notes, not the proj
   in the editors of that kind in the window, and the window's layout keeps it.
 - **Marker lines** (#2727, pp. 422, 425-426, [markers.md](markers.md)): a line at each marker behind the notes of the
   note display and across the controller lanes: `.key-editor-marker-line` in the layer `.key-editor-marker-lines` of
-  `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines`, the first child of every lane's
-  `.controller-lane-area`. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
+  `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines` of every lane's
+  `.controller-lane-area`, after the grid's lines. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
   `active` shows the active marker track's position markers and the start and end of its cycle markers, `all` every
   marker track's, `off` none; marker tracks hidden in the project window's Visibility tab show none (#2752), and
   `trackVisibility.changed` redraws the lines, since hiding is no undo step. The editor reads the markers from the
@@ -358,6 +407,17 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
 
 ## Checks
 
+- `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a bar;
+  the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
+  with another grid and signature, and per sound in the drum editor; the drumstick and the draw tool on the lanes in 7/8
+  with a grid of quarters; the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the
+  zoom history, bar numbers and time format menu in both editors; each gesture on the locators, a click that slips by
+  less than a drag, cycle mode, a reversed range and following the transport; the project cursor in both editors, after
+  a tempo change, zoomed, scrolled and during playback, Auto-Scroll off, in both modes, suspended by a press in the note
+  display and on a lane, with F and after a restart; the part borders dragged and undone, a note drawn in the added
+  stretch, a locked part and track, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden
+  image of all of it.
+  `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
   editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,
   #2898): Select All, None, Invert, In Loop, From Start to Cursor and From Cursor to End by key and from both windows'

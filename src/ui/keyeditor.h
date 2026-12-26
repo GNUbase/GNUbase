@@ -4,9 +4,12 @@
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
+#include "ui/autoscroll.h"
 #include "ui/cursors.h"
+#include "ui/editorgrid.h"
 #include "ui/enginebinding.h"
 #include "ui/midievents.h"
+#include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -30,15 +33,11 @@ namespace Rml
 namespace gnubase::ui
 {
 	class ControllerLanes;
+	class EditorRuler;
 	enum class MarkerLineMode : uint8_t;
+	class PartBorders;
 	class StringTable;
 	class Toolbox;
-	struct TimeContext;
-}
-
-namespace gnubase::time
-{
-	class TempoMap;
 }
 
 namespace gnubase::engine::midi
@@ -137,7 +136,8 @@ namespace gnubase::ui
 		// window updates again (Shell::afterUpdate). The first scroll to the notes waits for that layout too, and
 		// is true when it scrolled. It places the expression editor again for a grid of another width, and is true
 		// then. It also fits the lane list that the divider sized to what the editor leaves the note display's
-		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height.
+		// minimum (ControllerLanes::fit, #2749), and is true when that changed the list's height. It hides the ruler in
+		// an editor too low for it and shows it again (fitRuler), and is true then.
 		bool fitLines(const Rml::Context& updated);
 
 		// Scrolls the note display so that the pitch is in the middle; false before the display has its size. The
@@ -203,6 +203,12 @@ namespace gnubase::ui
 		// by steps of the quantize grid, or makes the chord whose keys are held that much longer or shorter
 		// (editor.step). False while step input is off.
 		bool step(int steps);
+		// Auto-Scroll (view.autoScroll in the editor's zone, and its toolbar's button, pp. 316-317, 1192): switches it
+		// for the key and drum editors, or on again while editing suspends it.
+		void toggleAutoScroll();
+		// Whether the editor has the ruler, the project cursor and Auto-Scroll: not the in-place editor, which the
+		// project window's lie over.
+		bool hasRuler() const { return m_ruler != nullptr; }
 
 	private:
 		struct Note
@@ -339,14 +345,14 @@ namespace gnubase::ui
 		// Where a note drawn from the ticks pressed starts: the grid's step it falls in, unsnapped with Snap off.
 		int64_t drawStart(double ticks, int pitch) const;
 		// The draw tool's or the drumstick's note as a drag changes it (pp. 1212, 1241): where it starts, its length,
-		// pitch and velocity, and how many times the drumstick repeats it at the grid's steps.
+		// pitch and velocity, and up to where the drumstick repeats it at the grid's lines.
 		struct NoteDraw
 		{
 			int64_t start = 0;
 			int64_t length = 0;
 			int pitch = 0;
 			double velocity = 0.0;
-			int64_t repeats = 1;
+			int64_t repeatTo = 0; // project ticks
 		};
 		NoteDraw noteDraw(const Rml::Event& event) const;
 		// Ends the draw: removes the drawn note and the velocity and inserts the draw's notes.
@@ -384,6 +390,32 @@ namespace gnubase::ui
 		// placeMarkers puts a line at each across the note display, in placeItems.
 		void updateMarkers();
 		void placeMarkers();
+		// The time axis' furniture (keyeditortimeline.cpp). The vertical lines of bars, beats and the grid (#2895),
+		// which the controller lanes show too; they keep a distance in dp, so they depend on the note display's width.
+		void placeGrid();
+		float gridWidth() const; // the note display's width in dp, 0 before its layout
+		// The ruler over the note display with the locators and the part borders' flags (#2883, #2900): showRuler gives
+		// it the time format and the project's time, placeRuler the stretch shown. placeLocators places the locator
+		// range in the note display, which shows it only without the part borders (p. 313).
+		void addRuler(Rml::Element& root);
+		void showRuler();
+		void placeRuler();
+		void placeLocators();
+		void setTimeFormat(const std::string& format, bool primary);
+		void setUserFrames(int framesPerSecond);
+		bool bordersShown() const { return !m_inPlace && m_view.value("showPartBorders", false); }
+		// Where the project cursor and the locators go from the ticks: to the nearest line of the grid with the
+		// project's Snap on.
+		int64_t snapToProject(double ticks) const;
+		// The project cursor (#2880), which the controller lanes follow, and Auto-Scroll.
+		void cursorMoved();
+		void placeCursor();
+		void followCursor();
+		void suspendAutoScroll(); // a press in the note display or the lanes while playing (p. 317)
+		void chooseAutoScroll(const std::string& choice);
+		void showAutoScroll();
+		// Shows the ruler while the editor has room for it, a row of notes and the lanes' footer; true when it changed.
+		bool fitRuler();
 		// Sends the selection range to the view (editor.set's range), keeping it shown until the answer comes, as
 		// select() does the selection.
 		void setRange(std::optional<std::pair<int64_t, int64_t>> range);
@@ -398,6 +430,8 @@ namespace gnubase::ui
 		void zoomAround(double factor, double ticks, double fraction);
 		// showRange as a step of the zoom history, which scrolling isn't, as in the other editors.
 		void zoomStep(double ticks, double fraction, double length);
+		// Adds the stretch shown before a zoom, from where and how long, to the zoom history, if another one shows now.
+		void recordZoom(const std::pair<int64_t, int64_t>& before);
 		// Whether the editor has the tool: the drum editor and an in-place editor leave some out.
 		bool hasTool(KeyTool tool) const;
 		// Whether Snap is on: the editor's own (p. 1141), or in an in-place editor the project window's (p. 1261).
@@ -573,6 +607,13 @@ namespace gnubase::ui
 		std::string m_name;
 		std::string m_menuSuffix; // menuIdSuffix's
 		bool m_drum = false;
+		bool m_inPlace = false;
+		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
+		bool m_autoScrollSuspended = false;
+		std::unique_ptr<EditorRuler> m_ruler;
+		std::unique_ptr<PartBorders> m_borders;
+		TimeContext m_time;       // the project's, read once per show
+		float m_gridWidth = 0.0F; // the note display's width in dp that placeGrid placed the lines for
 		std::function<void()> m_drumMapSetup;
 		KeyTool m_tool = KeyTool::ObjectSelection;
 		std::vector<int> m_order;                      // the pitches of the rows, from the top

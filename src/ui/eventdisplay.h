@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "engine/metronome/clicks.h"
 #include "engine/midi/quantizesettings.h"
+#include "ui/autoscroll.h"
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
@@ -54,13 +55,6 @@ namespace gnubase::ui
 		double scale = 0.01;    // seconds per dp
 		double top = 0.0;       // dp scrolled down
 		double trackZoom = 1.0; // vertical zoom: track heights times this
-	};
-
-	// How auto-scroll keeps the project cursor in view while playing (reference manual p. 316).
-	enum class AutoScrollMode : uint8_t
-	{
-		Page,       // the view turns a page when the cursor leaves it
-		Stationary, // the cursor stays in the middle and the timeline moves
 	};
 
 	// The project window's tools (#86, reference manual pp. 57-65), in the toolbar's order: what a press in the event
@@ -332,11 +326,11 @@ namespace gnubase::ui
 		// Auto-scroll (reference manual pp. 316-317). Suspended when editing: a click in the event display while
 		// playing suspends it until playback stops or auto-scroll is switched on again.
 		void setAutoScroll(bool on);
-		bool autoScroll() const { return m_autoScroll; }
+		bool autoScroll() const { return m_autoScroll.on(); }
 		void setAutoScrollMode(AutoScrollMode mode);
-		AutoScrollMode autoScrollMode() const { return m_autoScrollMode; }
+		AutoScrollMode autoScrollMode() const { return m_autoScroll.mode(); }
 		void setSuspendAutoScrollWhenEditing(bool suspend);
-		bool suspendAutoScrollWhenEditing() const { return m_suspendWhenEditing; }
+		bool suspendAutoScrollWhenEditing() const { return m_autoScroll.suspendWhenEditing(); }
 		bool autoScrollSuspended() const { return m_suspended; }
 
 		// The ruler's time format, and with it the snap grid's (snap.set's format).
@@ -1645,9 +1639,7 @@ namespace gnubase::ui
 		std::vector<TimelineView> m_undo;
 		std::vector<TimelineView> m_redo;
 		std::vector<TimelineView> m_clickRedo; // m_redo before the zoom tool's last click, for Alt's double click
-		bool m_autoScroll = false;
-		AutoScrollMode m_autoScrollMode = AutoScrollMode::Page;
-		bool m_suspendWhenEditing = false;
+		AutoScroll m_autoScroll;               // the user setting ui.autoScroll
 		bool m_suspended = false;
 		TimeFormat m_format = TimeFormat::BarsBeats;
 		bool m_crossHair = true;

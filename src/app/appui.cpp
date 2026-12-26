@@ -264,7 +264,9 @@ namespace gnubase::app
 				"Redoes the last undone zoom of the project window or the focused key, drum, audio part or sample "
 				"editor.",
 				nullptr},
-			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
+			{"view.autoScroll",
+				"Switches the auto-scroll of the project window, or of the focused key or drum editor, on or off.",
+				"F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
@@ -2171,6 +2173,10 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
+				// F switches the focused key or drum editor's own auto-scroll (pp. 316, 1192).
+				if (std::string(command.id) == "view.autoScroll")
+					for (const char* zone : {"keyEditor", "controllerLanes"})
+						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
@@ -5628,6 +5634,12 @@ namespace gnubase::app
 			if (ui::KeyEditor* keys = keyEditorOf(zone))
 			{
 				keys->setMute(id == "edit.mute");
+				return;
+			}
+		if (id == "view.autoScroll")
+			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
+			{
+				keys->toggleAutoScroll();
 				return;
 			}
 		// The nudge commands act on the focused audio part editor's selected events.
