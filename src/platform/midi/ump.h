@@ -26,6 +26,12 @@ namespace gnubase::midi
 	std::array<uint32_t, 2> midi2Packet(const audio::MidiMessage& message) noexcept;
 	std::array<uint32_t, 2> midi1Packet(const audio::MidiMessage& message) noexcept;
 
+	// A SysEx message (its bytes, 0xF0 ... 0xF7 included) as Universal MIDI Packets of type 3 (SysEx7) on the given
+	// group: its bytes in chunks of up to 6, each packet with its status (0 complete, 1 start, 2 continue, 3 end) and
+	// byte count. Writes at most maxPackets packets, two words each, to out, and returns how many it wrote; 0 for a
+	// message that isn't a SysEx, or one that doesn't fit.
+	size_t sysex7Packets(const audio::MidiMessage& message, uint8_t group, uint32_t* out, size_t maxPackets) noexcept;
+
 	// Words in a Universal MIDI Packet, by message type.
 	inline constexpr std::array<uint32_t, 16> g_packetWords{1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4};
 

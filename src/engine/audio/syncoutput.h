@@ -54,7 +54,8 @@ namespace gnubase::engine
 		const audio::MidiBuffer& mtc() const { return m_mtc; }
 
 		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
-		// position if it ran, and the next block that plays starts the clock and MTC afresh.
+		// position if it ran — and if the cursor moved while stopped, so that a locate positions a receiver that
+		// stands still — and the next block that plays starts the clock and MTC afresh.
 		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
 
 	private:
@@ -77,6 +78,7 @@ namespace gnubase::engine
 		int64_t m_mtcFirst = 0;     // the quarter frame that begins MTC's first full timecode
 		int64_t m_mtcAt = 0;        // the samples m_quarterFrame fell on in the last block
 		time::FrameRate m_mtcRate;  // the frame rate MTC runs at
+		int64_t m_stoppedAt = -1;   // the cursor while stopped, -1 while playing: a locate there sends the full frame
 	};
 
 	// The project synchronization setup (reference manual pp. 1507-1511): sync.get and sync.set, the generator that
@@ -126,10 +128,13 @@ namespace gnubase::engine
 		bool mmcPlayWaits() const;
 		// Command thread, with MMC master on: the MMC commands to machineControl.output, sent now — a locate to
 		// position (project samples, at the project's frame rate and start time), play, stop, record on or off.
-		void mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime);
-		void mmcPlay();
-		void mmcStop();
-		void mmcRecord(bool on);
+		// Each returns whether the output took it; with no output named or one that isn't there, it returns false.
+		bool mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime);
+		bool mmcPlay();
+		bool mmcStop();
+		bool mmcRecord(bool on);
+		// Command thread: the machine control output's key, empty for none.
+		const std::string& mmcOutput() const { return m_mmcOutput; }
 
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and
@@ -147,7 +152,8 @@ namespace gnubase::engine
 
 		Json status() const; // the settings with the status, as sync.get returns them
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
-		void mmcSend(const audio::MidiMessage& message);
+		// Returns whether the output took it.
+		bool mmcSend(const audio::MidiMessage& message);
 
 		Engine* m_engine = nullptr;
 		MidiPorts* m_midi = nullptr;

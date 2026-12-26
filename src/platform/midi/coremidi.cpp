@@ -174,15 +174,22 @@ namespace gnubase::midi
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
 				const uint8_t status = message.bytes[0];
-				if (status == 0xf0) // a SysEx goes out as one
+				if (status == 0xf0) // a SysEx goes out as data packets (UMP type 3), at the same time as the others
 				{
-					const CFDataRef data =
-						CFDataCreate(kCFAllocatorDefault, message.bytes.data(), static_cast<CFIndex>(message.size));
-					if (data != nullptr)
+					std::array<uint32_t, 16> words{};
+					const size_t packets = sysex7Packets(message, 0, words.data(), words.size() / 2);
+					if (packets == 0)
+						return;
+					// A MIDIEventList holds one packet's first word; this one has room for them all.
+					struct
 					{
-						MIDISendSysex(m_port, m_destination, data);
-						CFRelease(data);
-					}
+						MIDIEventList list;
+						UInt32 extra[15];
+					} storage{};
+					MIDIEventListAdd(&storage.list, sizeof(storage),
+						MIDIEventListInit(&storage.list, kMIDIProtocol_1_0), toMach(time),
+						static_cast<UInt32>(packets * 2), words.data());
+					MIDISendEventList(m_port, m_destination, &storage.list);
 					m_last = std::max(m_last, time);
 					return;
 				}

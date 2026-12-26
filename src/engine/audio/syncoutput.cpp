@@ -163,8 +163,10 @@ namespace gnubase::engine
 		m_mtc.clear();
 		if (m_clockRunning)
 			add(m_clock, 0, 0xFC); // Stop
-		if (m_mtcRunning)
+		// A cursor that moved while stopped gets the full frame too: it positions a receiver that stands still.
+		if (m_mtcRunning || (m_stoppedAt >= 0 && position != m_stoppedAt))
 			addMtcFull(m_mtc, 0, position, sampleRate, rate, startTime);
+		m_stoppedAt = position;
 		m_clockRunning = false;
 		m_mtcRunning = false;
 		m_stopPhase = 0.0;
@@ -188,6 +190,7 @@ namespace gnubase::engine
 		m_clock.clear();
 		m_mtc.clear();
 		m_stopPhase = 0.0;
+		m_stoppedAt = -1; // while playing, any stop position is a move from none
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			playClock(transport.segments[s], tempo, sampleRate, options);
@@ -330,9 +333,9 @@ namespace gnubase::engine
 				"and starts afresh. machineControl: with active on and externalSync on, the transport commands go to "
 				"the machine control output (output, a MIDI output port key, backend/out/id) as MIDI machine control "
 				"SysEx to the machine of deviceId (0 to 127, 127 for all): a locate to the cursor's position, play, "
-				"stop, and record on or off; while the timecode source is mtc, play sends locate and play and waits "
-				"for "
-				"the incoming timecode to start playback instead of starting on the internal clock. input is the MIDI "
+				"stop, and record on or off; play sends a locate to the cursor's position and play, and while the "
+				"timecode source is mtc it waits for the incoming timecode to start playback instead of starting on "
+				"the internal clock. input is the MIDI "
 				"input port the machine is connected to. sources: with externalSync on and timecode mtc, playback "
 				"follows the MIDI "
 				"timecode (quarter frames) that comes in at mtcInput (an input key, backend/in/id, or all for all MIDI "
@@ -529,36 +532,47 @@ namespace gnubase::engine
 	}
 
 	// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
-	void SyncOutput::mmcSend(const audio::MidiMessage& message)
+	// Returns whether the output took it.
+	bool SyncOutput::mmcSend(const audio::MidiMessage& message)
 	{
-		if (mmcMaster() && !m_mmcOutput.empty() && m_midi != nullptr)
-			m_midi->playOutput(m_mmcOutput, message);
+		if (!mmcMaster() || m_midi == nullptr)
+			return false;
+		if (m_mmcOutput.empty() || !m_midi->playOutput(m_mmcOutput, message))
+		{
+			logging::warning("The machine control output {} didn't take an MMC command",
+				m_mmcOutput.empty() ? std::string("(none named)") : m_mmcOutput);
+			return false;
+		}
+		return true;
 	}
 
-	void SyncOutput::mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime)
+	bool SyncOutput::mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime)
 	{
 		const time::FrameRate counted = countedRate(rate);
-		const time::Timecode timecode =
-			time::toTimecode(startTime + (static_cast<double>(position) / sampleRate), counted);
-		mmcSend(mmcMessage(m_mmcDeviceId,
-			{0x44, 0x06, // Locate
+		const double seconds = startTime + (static_cast<double>(position) / sampleRate);
+		const time::Timecode timecode = time::toTimecode(seconds, counted);
+		// The subframe is a hundredth of a frame.
+		const int subframe = static_cast<int>(
+			std::llround((seconds - time::toSeconds(timecode, counted)) * counted.framesPerSecond * 100.0));
+		return mmcSend(mmcMessage(m_mmcDeviceId,
+			{0x44, 0x06, 0x01, // Locate: 6 bytes follow, the sub-command 01 for a target point
 				static_cast<uint8_t>((timecode.hours % 24) | (mtcRateCode(counted) << 5)),
 				static_cast<uint8_t>(timecode.minutes), static_cast<uint8_t>(timecode.seconds),
-				static_cast<uint8_t>(timecode.frames)}));
+				static_cast<uint8_t>(timecode.frames), static_cast<uint8_t>(std::clamp(subframe, 0, 99))}));
 	}
 
-	void SyncOutput::mmcPlay()
+	bool SyncOutput::mmcPlay()
 	{
-		mmcSend(mmcMessage(m_mmcDeviceId, {0x02})); // Play
+		return mmcSend(mmcMessage(m_mmcDeviceId, {0x02})); // Play
 	}
 
-	void SyncOutput::mmcStop()
+	bool SyncOutput::mmcStop()
 	{
-		mmcSend(mmcMessage(m_mmcDeviceId, {0x01})); // Stop
+		return mmcSend(mmcMessage(m_mmcDeviceId, {0x01})); // Stop
 	}
 
-	void SyncOutput::mmcRecord(bool on)
+	bool SyncOutput::mmcRecord(bool on)
 	{
-		mmcSend(mmcMessage(m_mmcDeviceId, {on ? uint8_t{0x06} : uint8_t{0x07}})); // Record Strobe, Record Exit
+		return mmcSend(mmcMessage(m_mmcDeviceId, {on ? uint8_t{0x06} : uint8_t{0x07}})); // Record Strobe, Record Exit
 	}
 }

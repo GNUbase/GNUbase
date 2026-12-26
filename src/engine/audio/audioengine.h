@@ -1122,6 +1122,8 @@ namespace gnubase::engine
 		double m_transportRate = 0.0;            // 0 before the first sync
 		std::optional<TransportState> m_restoredTransport;
 		bool m_transportMoved = false; // takeTransportMove
+		// A record asked for while MMC master waits for the timecode (p. 1513): it starts when playback locks.
+		bool m_recordWhenLocked = false;
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
 		// thread only while the device is stopped, so that no block runs meanwhile.
 		bool m_linear = false;

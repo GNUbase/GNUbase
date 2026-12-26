@@ -224,9 +224,23 @@ namespace gnubase::midi
 						return;
 					if (midiOutLongMsg(m_handle, &header, sizeof(header)) != MMSYSERR_NOERROR)
 						midiOutUnprepareHeader(m_handle, &header, sizeof(header));
-					else // the header must stay valid until the driver is done with it
+					else
+					{
+						// The header must stay valid until the driver is done with it. One that never gives it
+						// back, e.g. after its device was unplugged, would hold this port's lock forever: give up
+						// after a short wait and reset, which returns the buffers.
+						int tries = 0;
 						while (midiOutUnprepareHeader(m_handle, &header, sizeof(header)) == MIDIERR_STILLPLAYING)
-							std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						{
+							if (++tries > 100) // a second
+							{
+								midiOutReset(m_handle);
+								midiOutUnprepareHeader(m_handle, &header, sizeof(header));
+								break;
+							}
+							std::this_thread::sleep_for(std::chrono::milliseconds(10));
+						}
+					}
 					return;
 				}
 				const DWORD packed =

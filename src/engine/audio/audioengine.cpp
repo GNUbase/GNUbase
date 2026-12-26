@@ -5631,7 +5631,14 @@ namespace gnubase::engine
 		const ArrangerState arranger = m_transport.arranger(); // a new step or repeat is announced too
 		const bool moved = !samePlace(arranger, m_announcedArranger);
 		m_announcedArranger = arranger;
-		if (!m_transport.sync())
+		const bool changed = m_transport.sync();
+		if (m_recordWhenLocked && m_transport.playing() && !m_transport.recordingNow())
+		{
+			// The timecode locked and playback started: the record the machine was asked for starts now (p. 1513).
+			m_recordWhenLocked = false;
+			sent(m_transport.record(true));
+		}
+		if (!changed)
 			return moved;
 		{
 			const std::scoped_lock lock(m_cueMutex);
@@ -5718,15 +5725,21 @@ namespace gnubase::engine
 	void AudioEngine::startPlayback(time::Samples from, time::Samples stopAt)
 	{
 		const bool starts = !m_transport.playing();
-		if (starts && m_sync.mmcPlayWaits())
+		if (starts && m_sync.mmcMaster())
 		{
-			// MMC master while following MIDI timecode (reference manual p. 1513): the machine gets locate and
-			// play, and playback starts where the incoming timecode locks, not on the internal clock.
+			// MMC master (reference manual p. 1513): the machine gets a locate to where playback starts and play.
+			// While following MIDI timecode, playback then starts where the timecode locks, not on the internal
+			// clock; with the source internal it starts here as well.
 			const RenderSnapshot& snapshot = m_snapshots.latest();
-			m_sync.mmcLocate(
-				m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
-			m_sync.mmcPlay();
-			return;
+			if (!m_sync.mmcLocate(
+					m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+				!m_sync.mmcPlay())
+				throw CommandError("the machine control output " +
+					(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)")
+												: m_sync.mmcOutput()) +
+					" is not connected: MMC master cannot send play");
+			if (m_sync.mmcPlayWaits())
+				return;
 		}
 		const HostTime at = play(from, stopAt);
 		if (starts)
@@ -5759,6 +5772,7 @@ namespace gnubase::engine
 	void AudioEngine::stop()
 	{
 		const bool played = m_transport.playing();
+		m_recordWhenLocked = false; // a record that waited for the timecode is off
 		if (m_sync.mmcMaster())
 			m_sync.mmcStop(); // the machine control destination gets the stop (reference manual p. 1513)
 		sent(m_transport.stop());
@@ -5880,20 +5894,36 @@ namespace gnubase::engine
 		const bool played = m_transport.playing();
 		if (on && !played)
 		{
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			const time::Samples at = m_transport.startPosition(from); // where playback and recording start
 			if (m_sync.mmcPlayWaits())
 			{
-				// As a play that waits for the timecode: the machine gets locate, play and the record command.
-				const RenderSnapshot& snapshot = m_snapshots.latest();
-				m_sync.mmcLocate(
-					m_transport.startPosition(), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
-				m_sync.mmcPlay();
-				m_sync.mmcRecord(true);
+				// As a play that waits for the timecode: the machine gets locate, play and the record command, and
+				// recording starts where the timecode locks (p. 1513).
+				m_recordWhenLocked = true;
+				if (!m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+					!m_sync.mmcPlay() || !m_sync.mmcRecord(true))
+				{
+					m_recordWhenLocked = false;
+					throw CommandError("the machine control output " +
+						(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)")
+													: m_sync.mmcOutput()) +
+						" is not connected: MMC master cannot send record");
+				}
 				return;
+			}
+			if (m_sync.mmcMaster())
+			{
+				// The machine gets locate and play as well, so that it starts and sends timecode back.
+				m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
+				m_sync.mmcPlay();
 			}
 			m_sync.mmcRecord(true);
 			m_link.started(sendRecord(countIn, from)); // the peers play on through a Re-Record
 			return;
 		}
+		if (!on)
+			m_recordWhenLocked = false;
 		m_sync.mmcRecord(on);
 		sent(m_transport.record(on));
 		if (played && !m_transport.playing()) // off during a count-in

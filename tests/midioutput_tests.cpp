@@ -1990,6 +1990,16 @@ TEST_CASE("MTC's full-frame SysEx carries the frame rate in the hours byte and a
 		sync.play({}, 4096, 48000);
 		CHECK(sync.mtc().empty());
 	}
+	SECTION("a locate while stopped positions the receiver at the new cursor")
+	{
+		sync.play({{0, 1000, 0}}, 1000);
+		sync.play({}, 1000, 48000); // the stop: the full frame of 00:00:01:00
+		REQUIRE(sync.mtc().size() == 1);
+		sync.play({}, 1000, 96000); // a locate while stopped: 00:00:02:00
+		CHECK(sync.mtc() == std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x02, 0x00, 0xF7}}});
+		sync.play({}, 1000, 96000); // the same place again: nothing more
+		CHECK(sync.mtc().empty());
+	}
 }
 
 TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integration]")
@@ -2097,31 +2107,38 @@ TEST_CASE("MMC master sends the transport commands to the machine control output
 	CHECK(run(setup.client, "sync.get") == set);
 	run(setup.client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 
-	// A locate goes to the machine: 48000 samples at 48 kHz are 00:00:01:00 at 25 fps (code 1 in the hours byte).
+	// The locate command: 44 06 01 hr mn sc fr sf — 6 bytes, the target point, the time with its subframes. 48000
+	// samples at 48 kHz are 00:00:01:00 at 25 fps (code 1 in the hours byte).
+	const std::vector<int> locateAtOneSecond = {
+		0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0x00, 0x01, 0x00, 0x00, 0xF7};
 	run(setup.client, "transport.locate", {{"position", 48000}});
 	std::vector<std::vector<int>> messages = setup.waitFor(mmc, 1);
 	REQUIRE(messages.size() == 1);
-	CHECK(messages[0] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x20, 0x00, 0x01, 0x00, 0xF7});
+	CHECK(messages[0] == locateAtOneSecond);
 
 	// Play: locate at the cursor (48000, where the locate above went) and play, and playback waits for the incoming
 	// timecode instead of starting.
 	run(setup.client, "transport.play");
 	messages = setup.waitFor(mmc, 3);
 	REQUIRE(messages.size() == 3);
-	CHECK(messages[1] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x20, 0x00, 0x01, 0x00, 0xF7});
+	CHECK(messages[1] == locateAtOneSecond);
 	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7});
 	CHECK(run(setup.client, "transport.get").at("playing") == false);
 
 	// The machine starts and sends timecode: 00:00:10:00 at 25 fps, long ago, as at a MIDI input.
 	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
-	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
-	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+	const auto sendTimecode = [&synth]
 	{
-		gnubase::audio::MidiMessage message;
-		message.size = 2;
-		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
-		synth->send(message, past);
-	}
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			synth->send(message, past);
+		}
+	};
+	sendTimecode();
 	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
 	CHECK(run(setup.client, "transport.get").at("playing") == true); // locked: playback started where the timecode is
 	CHECK(run(setup.client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
@@ -2133,6 +2150,171 @@ TEST_CASE("MMC master sends the transport commands to the machine control output
 	REQUIRE(messages.size() == 5);
 	CHECK(messages[3] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7}); // Record Strobe
 	CHECK(messages[4] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x01, 0xF7}); // Stop
+}
+
+TEST_CASE(
+	"MMC master with the timecode source internal sends locate and play, and playback starts at once", "[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "internal"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+	run(setup.client, "transport.locate", {{"position", 48000}});
+	std::vector<std::vector<int>> messages = setup.waitFor(mmc, 1);
+	REQUIRE(messages.size() == 1);
+	CHECK(
+		messages[0] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0x00, 0x01, 0x00, 0x00, 0xF7});
+	run(setup.client, "transport.play");
+	messages = setup.waitFor(mmc, 3);
+	REQUIRE(messages.size() == 3);
+	CHECK(
+		messages[1] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0x00, 0x01, 0x00, 0x00, 0xF7});
+	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7});
+	CHECK(run(setup.client, "transport.get").at("playing") == true); // the source is internal: it starts at once
+}
+
+// A record asked for while MMC master waits for the timecode: the machine gets locate, play and the record command,
+// and recording starts where the timecode locks (reference manual p. 1513).
+TEST_CASE("record from stop with MMC master and MTC starts recording where the timecode locks", "[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+
+	run(setup.client, "transport.record", {{"record", true}});
+	const std::vector<std::vector<int>> messages = setup.waitFor(mmc, 3);
+	REQUIRE(messages.size() == 3);
+	// The locate at the cursor (0): 00:00:00:00 at 25 fps.
+	CHECK(
+		messages[0] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0x00, 0x00, 0x00, 0x00, 0xF7});
+	CHECK(messages[1] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7}); // Play
+	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7}); // Record Strobe
+	Json transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == false);
+	CHECK(transport.at("recording") == false);
+
+	// The machine starts recording and sends timecode: 00:00:10:00 at 25 fps, long ago.
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		synth->send(message, past);
+	}
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == true);   // locked
+	CHECK(transport.at("recording") == true); // and recording runs
+}
+
+TEST_CASE("Re-Record while following the timecode with MMC master records again where it locks", "[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames",
+						100}}}}); // the timecode the test sends once lasts through the renders (100 frames)
+	run(setup.client, "transport.set", {{"recordMode", "reRecord"}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const auto sendTimecode = [&synth]
+	{
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			synth->send(message, past);
+		}
+	};
+	sendTimecode();
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	REQUIRE(run(setup.client, "transport.get").at("playing") == true); // locked
+	run(setup.client, "transport.record", {{"record", true}});
+	setup.render();
+	CHECK(run(setup.client, "transport.get").at("recording") == true); // punched in
+
+	// Re-Record: the running recording is replaced, the machine gets locate, play and record again, and playback
+	// waits for the timecode once more.
+	run(setup.client, "transport.record", {{"record", true}});
+	// The first punch-in sent only the record command; the Re-Record sends locate, play and record again, the
+	// locate at where the recording had started (00:00:10:19 here, not the cursor).
+	std::vector<std::vector<int>> messages = setup.waitFor(mmc, 4);
+	REQUIRE(messages.size() == 4);
+	REQUIRE(messages[1].size() == 13);
+	CHECK(std::vector<int>(messages[1].begin(), messages[1].begin() + 8) ==
+		std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20}); // a locate at 25 fps
+	CHECK(messages[1][8] == 0x00);
+	CHECK(messages[1][9] == 0x0A); // 10 s
+	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7});
+	CHECK(messages[3] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7});
+	Json transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == false);
+	CHECK(transport.at("recording") == false);
+
+	setup.render(); // applies the stop: the follower resets and waits for timecode afresh
+	sendTimecode(); // the machine starts again from where it was recorded from
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == true);
+	CHECK(transport.at("recording") == true); // the new recording runs
+}
+
+TEST_CASE("the MMC locate goes where recording starts, with recordStart leftLocator", "[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "transport.set", {{"recordStart", "leftLocator"}, {"left", 96000}}); // 2 s on
+	run(setup.client, "transport.locate", {{"position", 24000}});                          // the cursor: 0.5 s on
+	run(setup.client, "audio.render", {{"frames", 64}});
+	setup.waitFor(mmc, 1); // the locate's command, at the cursor
+
+	run(setup.client, "transport.record", {{"record", true}});
+	const std::vector<std::vector<int>> messages = setup.waitFor(mmc, 4);
+	REQUIRE(messages.size() == 4);
+	// The record's locate is at the left locator, 00:00:02:00, not at the cursor.
+	CHECK(
+		messages[1] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x01, 0x20, 0x00, 0x02, 0x00, 0x00, 0xF7});
+	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7});
+	CHECK(messages[3] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7});
+}
+
+TEST_CASE("Play with MMC master and no machine control output there is refused with a reason", "[integration]")
+{
+	Setup setup;
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+	CHECK_THAT(reject(setup.client, "transport.play", Json::object()), ContainsSubstring("machine control output"));
+	CHECK(run(setup.client, "transport.get").at("playing") == false);
+
+	// One that is gone (never connected) says so as well.
+	run(setup.client, "sync.set", {{"machineControl", {{"output", "dummy/out/Unused"}}}});
+	CHECK_THAT(reject(setup.client, "transport.play", Json::object()), ContainsSubstring("dummy/out/Unused"));
+	CHECK(run(setup.client, "transport.get").at("playing") == false);
 }
 
 TEST_CASE("without MMC master active the transport commands go nowhere, and Play starts on the internal clock",
