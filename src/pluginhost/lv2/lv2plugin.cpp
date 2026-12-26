@@ -642,8 +642,8 @@ namespace gnubase::pluginhost::lv2
 		const double scale = has(LV2_CORE__sampleRate) ? g_defaultSampleRate : 1.0;
 		// A number the plugin gives no range for has a wide one, and an integer the integer's own, rather than 0
 		// to 1: a port's value is a float whatever its range says. A toggle stays 0 to 1.
-		const auto typeMin = -static_cast<double>(FLT_MAX);
-		const auto typeMax = static_cast<double>(FLT_MAX);
+		auto typeMin = -static_cast<double>(FLT_MAX);
+		auto typeMax = static_cast<double>(FLT_MAX);
 		if (has(LV2_CORE__toggled))
 		{
 			typeMin = 0.0;
