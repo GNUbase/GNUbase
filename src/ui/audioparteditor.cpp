@@ -200,7 +200,12 @@ namespace gnubase::ui
 															  render();
 													  }),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand)),
-		  m_openSample(std::move(openSample))
+		  m_openSample(std::move(openSample)), m_autoScroll(binding, g_editorAutoScrollKey,
+												   [this]
+												   {
+													   showAutoScroll();
+													   followCursor();
+												   })
 	{
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
@@ -233,6 +238,11 @@ namespace gnubase::ui
 				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
 				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
 				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+			section("autoScroll", "Auto-Scroll",
+				R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll">)"
+				R"(Auto-Scroll</button>)"
+				R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings">)"
+				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
 			section("tools", "Tool Buttons", tools) +
 			section("color", "Color",
 				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)") +
@@ -264,7 +274,8 @@ namespace gnubase::ui
 			R"(<button class="ape-ruler-format ruler-format icon-only" title="Ruler Time Format">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="ape-body"><div class="ape-display"><div class="ape-lanes"/>)"
-			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="ape-rectangle"/></div></div>)");
+			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="project-cursor off"/>)"
+			R"(<div class="ape-rectangle"/></div></div>)");
 		localize(root, m_strings);
 		// The toolbar's Quantize section (p. 697): Apply Quantize, Quantize Presets, Soft Quantize, Warp Quantize
 		// and Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Apply Quantize
@@ -339,6 +350,7 @@ namespace gnubase::ui
 		makeNudgeMenu();
 		makeSnapMenus();
 		makeSoloMenu();
+		makeAutoScrollMenu();
 		makeSizingMenu();
 		makeColorMenu();
 		for (const bool nudge : {false, true})
@@ -413,6 +425,12 @@ namespace gnubase::ui
 					parent->RemoveChild(element);
 			}
 		if (Rml::Element* menu = m_soloMenu.get())
+		{
+			menu->RemoveEventListener(Rml::EventId::Click, this);
+			if (Rml::Element* parent = menu->GetParentNode())
+				parent->RemoveChild(menu);
+		}
+		if (Rml::Element* menu = m_autoScrollMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
 			if (Rml::Element* parent = menu->GetParentNode())
@@ -499,7 +517,10 @@ namespace gnubase::ui
 		if (selectionIsCurrent)
 			m_selection.clear();
 		if (!m_project.contains("tracks") || !m_view.contains("parts"))
+		{
+			placeCursor();
 			return;
+		}
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::map<uint64_t, bool> linear;
 		std::map<uint64_t, std::string> colors;
@@ -819,6 +840,7 @@ namespace gnubase::ui
 				if (const Event* found = eventOf(events->GetChild(i)))
 					place(*events->GetChild(i), found->shownStart, found->shownEnd, found->lane);
 		renderRuler();
+		placeCursor();
 		Rml::Element* display = root->QuerySelector(".ape-display");
 		if (m_waveforms && display != nullptr)
 		{
@@ -1005,12 +1027,14 @@ namespace gnubase::ui
 		}
 		renderInfo();
 		renderRuler();
+		placeCursor();
 		Rml::ElementList eventElements;
 		root->QuerySelectorAll(eventElements, ".ape-event");
 		for (Rml::Element* element : eventElements)
 			setClass(element, "narrow", element->GetBox().GetSize(Rml::BoxArea::Border).x < 18.0F * dpRatio());
 		renderNudge();
 		renderSolo();
+		showAutoScroll();
 		renderColors();
 		resizeAgain();
 		renderResize();
@@ -1597,9 +1621,137 @@ namespace gnubase::ui
 					{"format", engine::gridFormatName(m_gridMenuFormat.value_or(m_nudgeSnap->format))}});
 	}
 
+	void AudioPartEditor::setPlaybackPosition(std::function<int64_t()> read)
+	{
+		m_playbackPosition = std::move(read);
+		m_position.reset();
+		if (m_playing && m_playbackPosition && m_root)
+			m_position = m_binding.watch<int64_t>(
+				m_root.get(), m_playbackPosition, [this](const int64_t& sample) { moveCursor(sample); });
+	}
+
 	void AudioPartEditor::followTransport(const Json& status)
 	{
-		m_cursor = status.value("position", int64_t{0});
+		m_playing = status.value("playing", false);
+		moveCursor(status.value("position", int64_t{0}));
+		if (!m_playing || !m_playbackPosition)
+			m_position.reset();
+		else if (!m_position && m_root)
+			m_position = m_binding.watch<int64_t>(
+				m_root.get(), m_playbackPosition, [this](const int64_t& sample) { moveCursor(sample); });
+		if (!m_playing && std::exchange(m_autoScrollSuspended, false))
+			showAutoScroll();
+	}
+
+	void AudioPartEditor::moveCursor(int64_t sample)
+	{
+		m_cursor = sample;
+		placeCursor();
+		followCursor();
+	}
+
+	void AudioPartEditor::placeCursor()
+	{
+		Rml::Element* cursor = m_root ? m_root->QuerySelector(".ape-display .project-cursor") : nullptr;
+		if (cursor == nullptr)
+			return;
+		if (m_parts.empty() || m_project.empty() || !m_project.contains("sampleRate"))
+		{
+			setClass(cursor, "off", true);
+			return;
+		}
+		const double seconds = static_cast<double>(m_cursor) / m_project.at("sampleRate").get<double>();
+		const double at = (seconds - m_zoom.from()) / m_zoom.length();
+		setClass(cursor, "off", at < 0.0 || at > 1.0);
+		cursor->SetProperty(Rml::PropertyId::Left, percent(at * 100.0));
+	}
+
+	void AudioPartEditor::followCursor()
+	{
+		if (m_parts.empty() || !m_autoScroll.on() || m_autoScrollSuspended || !m_playing)
+			return;
+		if (m_project.empty() || !m_project.contains("sampleRate"))
+			return;
+		const double cursor = static_cast<double>(m_cursor) / m_project.at("sampleRate").get<double>();
+		const double length = m_zoom.length();
+		if (m_autoScroll.mode() == AutoScrollMode::Stationary)
+			showRange(cursor, 0.5, length);
+		else if (cursor < m_zoom.from() || cursor >= m_zoom.to())
+			showRange(cursor, 0.0, length);
+	}
+
+	void AudioPartEditor::suspendAutoScroll()
+	{
+		if (!m_autoScroll.on() || !m_autoScroll.suspendWhenEditing() || !m_playing)
+			return;
+		m_autoScrollSuspended = true;
+		showAutoScroll();
+	}
+
+	void AudioPartEditor::toggleAutoScroll()
+	{
+		m_autoScroll.setOn(std::exchange(m_autoScrollSuspended, false) || !m_autoScroll.on());
+		showAutoScroll();
+		followCursor();
+	}
+
+	void AudioPartEditor::chooseAutoScroll(const std::string& choice)
+	{
+		if (choice == "on")
+		{
+			toggleAutoScroll();
+			return;
+		}
+		if (choice == "suspend")
+			m_autoScroll.setSuspendWhenEditing(!m_autoScroll.suspendWhenEditing());
+		else
+			m_autoScroll.setMode(choice == "stationary" ? AutoScrollMode::Stationary : AutoScrollMode::Page);
+		showAutoScroll();
+		followCursor();
+	}
+
+	void AudioPartEditor::showAutoScroll()
+	{
+		if (!m_root)
+			return;
+		setClass(m_root->QuerySelector(".ape-auto-scroll"), "checked", m_autoScroll.on());
+		setClass(m_root->QuerySelector(".ape-auto-scroll"), "suspended", m_autoScrollSuspended);
+		Rml::ElementDocument* document = m_root->GetOwnerDocument();
+		Rml::Element* menu = document != nullptr ? document->GetElementById("ape-auto-scroll-menu-" + m_name) : nullptr;
+		if (menu == nullptr)
+			return;
+		const std::string mode = m_autoScroll.mode() == AutoScrollMode::Stationary ? "stationary" : "page";
+		for (int i = 0; i < menu->GetNumChildren(); ++i)
+		{
+			Rml::Element* item = menu->GetChild(i);
+			if (!item->HasAttribute("ape-auto-scroll"))
+				continue;
+			const std::string name = attribute(*item, "ape-auto-scroll");
+			setChecked(item, name == "suspend" ? m_autoScroll.suspendWhenEditing() : name == mode);
+		}
+	}
+
+	void AudioPartEditor::makeAutoScrollMenu()
+	{
+		Rml::Element* root = m_root.get();
+		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
+		if (document == nullptr)
+			return;
+		const std::string id = "ape-auto-scroll-menu-" + m_name;
+		const Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(R"(<menu id=")" + id +
+			R"(">)"
+			R"(<menuitem ape-auto-scroll="page" data-i18n="autoScroll.page">Page Scroll</menuitem>)"
+			R"(<menuitem ape-auto-scroll="stationary" data-i18n="autoScroll.stationaryCursor">)"
+			R"(Stationary Cursor</menuitem><menuseparator/>)"
+			R"(<menuitem ape-auto-scroll="suspend" data-i18n="autoScroll.suspendWhenEditing">)"
+			R"(Suspend Auto-Scroll when Editing</menuitem></menu>)");
+		Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		menu->AddEventListener(Rml::EventId::Click, this);
+		localize(*menu, m_strings);
+		m_autoScrollMenu = menu->GetObserverPtr();
+		if (Rml::Element* button = root->QuerySelector(".ape-auto-scroll-settings"))
+			button->SetAttribute("menu", id);
 	}
 
 	engine::GridFormat AudioPartEditor::nudgeFormat() const
@@ -2231,6 +2383,11 @@ namespace gnubase::ui
 			if (event.GetCurrentElement() == m_soloMenu.get() && target->HasAttribute("ape-solo-mode"))
 				m_binding.send(
 					"editor.set", {{"editor", m_name}, {"soloEditorMode", attribute(*target, "ape-solo-mode")}});
+			if (event.GetCurrentElement() == m_autoScrollMenu.get() && target->HasAttribute("ape-auto-scroll"))
+				chooseAutoScroll(attribute(*target, "ape-auto-scroll"));
+			else if (const Rml::Element* scroll =
+						 withAttribute(event.GetTargetElement(), "ape-auto-scroll", m_root.get()))
+				chooseAutoScroll(attribute(*scroll, "ape-auto-scroll"));
 			if (target->IsClassSet("ape-part-borders-toggle"))
 			{
 				m_partBorders = !m_partBorders;
@@ -2392,6 +2549,7 @@ namespace gnubase::ui
 		}
 		if (!inside(target, root->QuerySelector(".ape-display")))
 			return;
+		suspendAutoScroll();
 		if (m_tool == AudioPartTool::Zoom)
 		{
 			// The zoom tool zooms in by 2 around the click, with Alt (Opt) out, or to the time of a rectangle dragged
