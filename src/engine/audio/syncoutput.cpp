@@ -66,7 +66,7 @@ namespace gnubase::engine
 		{
 			const time::FrameRate counted = countedRate(rate);
 			const time::Timecode timecode =
-				time::toTimecode(startTime + static_cast<double>(position) / sampleRate, counted);
+				time::toTimecode(startTime + (static_cast<double>(position) / sampleRate), counted);
 			std::array<uint8_t, audio::MidiMessage::g_maxBytes> bytes{};
 			bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01,
 				static_cast<uint8_t>((timecode.hours % 24) | (mtcRateCode(counted) << 5)),
@@ -539,7 +539,7 @@ namespace gnubase::engine
 	{
 		const time::FrameRate counted = countedRate(rate);
 		const time::Timecode timecode =
-			time::toTimecode(startTime + static_cast<double>(position) / sampleRate, counted);
+			time::toTimecode(startTime + (static_cast<double>(position) / sampleRate), counted);
 		mmcSend(mmcMessage(m_mmcDeviceId,
 			{0x44, 0x06, // Locate
 				static_cast<uint8_t>((timecode.hours % 24) | (mtcRateCode(counted) << 5)),

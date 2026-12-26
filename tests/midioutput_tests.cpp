@@ -1832,8 +1832,7 @@ namespace
 			if (message.bytes[0] != 0xF0)
 				return;
 			const std::scoped_lock lock(setup.mutex);
-			into.push_back(
-				std::vector<int>(message.bytes.begin(), message.bytes.begin() + static_cast<ptrdiff_t>(message.size)));
+			into.emplace_back(message.bytes.begin(), message.bytes.begin() + static_cast<ptrdiff_t>(message.size));
 		};
 	}
 }
