@@ -440,7 +440,7 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	const auto clickOf = [&](int output, int64_t from, int64_t to)
 	{
 		const std::vector<float> samples = studio.capture(output, from, to);
-		const std::vector<float> sine = studio.sine(from, to);
+		const std::vector<float> sine = Studio::sine(from, to);
 		std::vector<float> click;
 		click.reserve(samples.size());
 		for (size_t i = 0; i < samples.size(); ++i)
