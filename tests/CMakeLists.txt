@@ -128,6 +128,7 @@ add_executable(gnubase-tests
 	fonts_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp
+	mackiecontrol_tests.cpp
 	harmony_tests.cpp
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
