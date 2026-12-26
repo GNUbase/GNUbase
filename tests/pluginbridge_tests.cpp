@@ -473,7 +473,7 @@ TEST_CASE(
 		CHECK(engine.pluginManager().noteLoaded({descriptor.id, oldFile.u8string(), ""}, descriptor));
 		check(engine);
 	}
-	// The same when the scan cache knows the bridge's file.
+	// The same when the scan cache knows the bridge's file. Use the current scan version so startup reuses it.
 	const std::filesystem::path settingsFolder = folder.path() / "settings";
 	{
 		settings::Store store(settings::userFormat(), settingsFolder);
@@ -483,10 +483,10 @@ TEST_CASE(
 				{"modified",
 					static_cast<int64_t>(std::filesystem::last_write_time(oldFile).time_since_epoch().count())},
 				{"size", static_cast<uint64_t>(std::filesystem::file_size(oldFile))}, {"format", "clap"},
-				{"bridged", true},
+				{"bridged", true}, {"version", 1},
 				{"plugins",
 					Json::array({{{"id", descriptor.id}, {"format", "clap"}, {"formatId", "acme"},
-						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"},
+						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"}, {"doublePrecision", false},
 						{"features", Json::array({plugin::g_randomAccessFeature})}}})}}})));
 	}
 	Engine engine(audio::makeBackends(), settingsFolder);

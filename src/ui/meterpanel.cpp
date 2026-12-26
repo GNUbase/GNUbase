@@ -29,16 +29,23 @@ namespace gnubase::ui
 		// The meters' attribute values for silence: below every scale.
 		constexpr const char* g_silence = "-200";
 
-		// A value of the display, or -inf for silence and -- for nothing measured.
-		std::string text(std::optional<double> value, const char* unit)
+		std::string encode(const std::string& text)
 		{
-			return value ? widgets::format(static_cast<float>(*value), 1) + " " + unit : "--";
+			return Rml::StringUtilities::EncodeRml(text);
 		}
 
-		std::string levelText(float level, const char* unit)
+		// A value of the display with its unit, or -- for nothing measured.
+		std::string text(const StringTable& strings, std::optional<double> value, const char* id)
+		{
+			return value ? strings.text(id, {{"value", widgets::format(static_cast<float>(*value), 1)}}) : "--";
+		}
+
+		std::string levelText(const StringTable& strings, float level, bool truePeak)
 		{
 			const std::optional<double> db = engine::analysis::decibels(level);
-			return db ? text(db, unit) : std::string("-inf ") + unit;
+			return db ? strings.text(truePeak ? "meter.dbtp" : "meter.decibels",
+							{{"value", widgets::format(static_cast<float>(*db), 1)}})
+					  : strings.text(truePeak ? "meter.dbtpSilence" : "meter.decibelsSilence");
 		}
 
 		std::string loudness(const std::optional<double>& value)
@@ -53,7 +60,7 @@ namespace gnubase::ui
 
 		void setText(Rml::Element* element, const std::string& value)
 		{
-			const std::string rml = Rml::StringUtilities::EncodeRml(value);
+			const std::string rml = encode(value);
 			if (element != nullptr && element->GetInnerRML() != rml)
 				element->SetInnerRML(rml);
 		}
@@ -127,22 +134,23 @@ namespace gnubase::ui
 		}
 
 		// The settings pane's rows of reference and tolerance for each threshold (p. 539).
-		std::string thresholds()
+		std::string thresholds(const StringTable& strings)
 		{
-			const auto field = [](const std::string& key, const char* title, const char* min, const char* max)
+			const auto field = [&strings](const std::string& key, const char* titleId, const char* min, const char* max)
 			{
-				return R"(<valuefield setting="meter.)" + key + R"(" title=")" + title + R"(" min=")" + min +
-					R"(" max=")" + max + R"(" step="0.1" decimals="1"/>)";
+				return R"(<valuefield setting="meter.)" + key + R"(" title=")" + encode(strings.text(titleId)) +
+					R"(" min=")" + min + R"(" max=")" + max + R"(" step="0.1" decimals="1"/>)";
 			};
 			std::string rml;
-			for (const auto& [name, label] :
-				{std::pair{"momentaryMax", "Momentary Max."}, std::pair{"shortTerm", "Short-Term"},
-					std::pair{"integrated", "Integrated"}, std::pair{"truePeak", "True Peak"}})
+			for (const auto& [name, labelId] :
+				{std::pair{"momentaryMax", "meter.momentaryMax"}, std::pair{"shortTerm", "meter.shortTerm"},
+					std::pair{"integrated", "meter.integrated"}, std::pair{"truePeak", "meter.truePeak"}})
 			{
 				const bool peak = std::string(name) == "truePeak";
-				rml += std::string(R"(<div class="meter-threshold"><span>)") + label + "</span>" +
-					field(std::string(name) + "Reference", "Reference", peak ? "-20" : "-70", peak ? "3" : "0") +
-					field(std::string(name) + "Tolerance", "Tolerance", "0", "10") + "</div>";
+				rml += std::string(R"(<div class="meter-threshold"><span>)") + encode(strings.text(labelId)) +
+					"</span>" +
+					field(std::string(name) + "Reference", "meter.reference", peak ? "-20" : "-70", peak ? "3" : "0") +
+					field(std::string(name) + "Tolerance", "meter.tolerance", "0", "10") + "</div>";
 			}
 			return rml;
 		}
@@ -162,74 +170,127 @@ namespace gnubase::ui
 			return value.Get<double>();
 		}
 
-		// The scale list's options (p. 534).
+		// The scale list's options (p. 534), whose names are user data as in the preferences.
 		std::string scales()
 		{
 			std::string rml;
 			for (const auto& [value, label] : meterScaleNames())
-			{
-				rml += R"(<option value=")";
-				rml += value;
-				rml += R"(">)";
-				rml += label;
-				rml += "</option>";
-			}
+				rml += R"(<option value=")" + encode(value) + R"(" data-i18n-user="">)" + encode(label) + "</option>";
 			return rml;
 		}
 
 		// The alignment level list's options (p. 534), in dBFS.
-		std::string alignments()
+		std::string alignments(const StringTable& strings)
 		{
 			std::string rml;
 			for (const int level : {-9, -12, -14, -15, -18, -20, -22})
-				rml +=
-					R"(<option value=")" + std::to_string(level) + R"(">)" + std::to_string(level) + " dBFS</option>";
+			{
+				const std::string value = std::to_string(level);
+				rml += R"(<option value=")" + value + R"(">)" +
+					encode(strings.text("meter.alignmentOption", {{"level", value}})) + "</option>";
+			}
 			return rml;
 		}
 
 		// The display's elements, in the panel's; returns the display. The loudness meter's scale is EBU +9 (p. 536)
 		// until the setting meter.loudnessScale arrives: -41 to -14 LUFS.
-		Rml::Element& build(Rml::Element& element)
+		Rml::Element& build(Rml::Element& element, const StringTable& strings)
 		{
+			const auto tr = [&strings](const char* id) { return encode(strings.text(id)); };
 			element.SetInnerRML(
 				R"(<div class="meter-display">)"
 				R"(<div class="meter-page meter-master"><div class="meter-scales"><select setting="meter.scale">)" +
-				scales() + R"(</select><select setting="meter.alignmentLevel" disabled="">)" + alignments() +
+				scales() + R"(</select><select setting="meter.alignmentLevel" disabled="">)" + alignments(strings) +
 				R"(</select></div><div class="meter-scale"/><div class="meter-bars"/><div class="meter-values">)"
-				R"(<div reset="mainRmsMax">RMS Max.<span class="rms-max"/></div>)"
-				R"(<div reset="mainTruePeakHold">Peak Max.<span class="peak-max"/></div></div>)"
-				R"(<button class="meter-reset" value="main">Reset RMS Max. and Peak Max.</button>)"
-				R"(<button class="meter-configure">Configure Meter Settings</button></div>)"
-				R"(<div class="meter-page meter-loudness"><button class="meter-unit">LUFS</button>)"
+				R"(<div reset="mainRmsMax">)" +
+				tr("meter.rmsMax") +
+				R"(<span class="rms-max"/></div>)"
+				R"(<div reset="mainTruePeakHold">)" +
+				tr("meter.peakMax") +
+				R"(<span class="peak-max"/></div></div>)"
+				R"(<button class="meter-reset" value="main">)" +
+				tr("meter.resetMain") +
+				R"(</button>)"
+				R"(<button class="meter-configure">)" +
+				tr("meter.configureMain") +
+				R"(</button></div>)"
+				R"(<div class="meter-page meter-loudness"><button class="meter-unit">)" +
+				tr("meter.unitLufs") +
+				R"(</button>)"
 				R"(<div class="meter-scale"/><div class="meter-bars">)"
 				R"(<meter class="momentary" min="-41" max="-14"/><meter class="short-term" min="-41" max="-14"/>)"
 				R"(</div><div class="meter-values">)"
-				R"(<div>Momentary Max.<span class="momentary-max"/></div>)"
-				R"(<div>Short-Term<span class="short-term-max"/></div>)"
-				R"(<div>Integrated<span class="integrated"/></div>)"
-				R"(<div>Range<span class="range"/></div>)"
-				R"(<div>True Peak<span class="true-peak-max"/></div>)"
-				R"(<div>Time<span class="time"/></div></div>)"
-				R"(<button class="meter-measure" setting="meter.measureLoudness">Measure Loudness</button>)"
-				R"(<button class="meter-reset" value="loudness">Reset Loudness</button>)"
-				R"(<button class="meter-configure">Configure Loudness Settings</button></div>)"
-				R"(<div class="meter-settings"><div><span>Preset</span><select class="meter-presets">)"
-				R"(<option value="">No Preset</option></select></div><div class="meter-preset">)"
-				R"(<input type="text" class="meter-preset-name"/><button class="meter-preset-save">Save</button>)"
-				R"(<button class="meter-preset-remove">Remove</button></div><div class="meter-settings-title">Loudness</div>)" +
-				thresholds() +
-				R"(<div><span>Unit</span><select setting="meter.loudnessUnit"><option value="lufs">LUFS</option>)"
-				R"(<option value="lu">LU</option></select></div>)"
-				R"(<div><span>EBU Scale</span><select setting="meter.loudnessScale"><option value="ebu9">EBU +9</option>)"
-				R"(<option value="ebu18">EBU +18</option></select></div>)"
-				R"(<div><span>Reset on Start</span><input type="checkbox" setting="meter.resetOnStart"/></div>)"
-				R"(<div><span>Hold on Stop</span><input type="checkbox" setting="meter.holdOnStop"/></div>)"
-				R"(<div class="meter-settings-title">RMS</div>)"
-				R"(<div><span>AES 17</span><input type="checkbox" setting="meter.rmsAes17"/></div>)"
-				R"(<div><span>Resolution</span><valuefield setting="meter.rmsResolution" min="1" max="1000" step="1" )"
-				R"(decimals="0" unit="ms"/></div></div>)"
-				R"(<div class="meter-buttons"><button class="meter-tab checked" value="master">Master</button>)"
-				R"(<button class="meter-tab" value="loudness">Loudness</button></div></div>)");
+				R"(<div>)" +
+				tr("meter.momentaryMax") +
+				R"(<span class="momentary-max"/></div>)"
+				R"(<div>)" +
+				tr("meter.shortTerm") +
+				R"(<span class="short-term-max"/></div>)"
+				R"(<div>)" +
+				tr("meter.integrated") +
+				R"(<span class="integrated"/></div>)"
+				R"(<div>)" +
+				tr("meter.range") + R"(<span class="range"/></div>)" + R"(<div>)" + tr("meter.truePeak") +
+				R"(<span class="true-peak-max"/></div>)"
+				R"(<div>)" +
+				tr("meter.time") +
+				R"(<span class="time"/></div></div>)"
+				R"(<button class="meter-measure" setting="meter.measureLoudness">)" +
+				tr("meter.measureLoudness") +
+				R"(</button>)"
+				R"(<button class="meter-reset" value="loudness">)" +
+				tr("meter.resetLoudness") +
+				R"(</button>)"
+				R"(<button class="meter-configure">)" +
+				tr("meter.configureLoudness") +
+				R"(</button></div>)"
+				R"(<div class="meter-settings"><div><span>)" +
+				tr("meter.preset") +
+				R"(</span><select class="meter-presets">)"
+				R"(<option value="">)" +
+				tr("meter.noPreset") +
+				R"(</option></select></div><div class="meter-preset">)"
+				R"(<input type="text" class="meter-preset-name"/><button class="meter-preset-save">)" +
+				tr("common.save") +
+				R"(</button>)"
+				R"(<button class="meter-preset-remove">)" +
+				tr("common.remove") + R"(</button></div><div class="meter-settings-title">)" + tr("meter.loudness") +
+				R"(</div>)" + thresholds(strings) + R"(<div><span>)" + tr("meter.unit") +
+				R"(</span><select setting="meter.loudnessUnit"><option value="lufs">)" + tr("meter.unitLufs") +
+				R"(</option>)"
+				R"(<option value="lu">)" +
+				tr("meter.unitLu") +
+				R"(</option></select></div>)"
+				R"(<div><span>)" +
+				tr("meter.ebuScale") + R"(</span><select setting="meter.loudnessScale"><option value="ebu9">)" +
+				tr("meter.ebu9") +
+				R"(</option>)"
+				R"(<option value="ebu18">)" +
+				tr("meter.ebu18") +
+				R"(</option></select></div>)"
+				R"(<div><span>)" +
+				tr("meter.resetOnStart") +
+				R"(</span><input type="checkbox" setting="meter.resetOnStart"/></div>)"
+				R"(<div><span>)" +
+				tr("meter.holdOnStop") +
+				R"(</span><input type="checkbox" setting="meter.holdOnStop"/></div>)"
+				R"(<div class="meter-settings-title">)" +
+				tr("meter.rms") +
+				R"(</div>)"
+				R"(<div><span>)" +
+				tr("meter.aes17") +
+				R"(</span><input type="checkbox" setting="meter.rmsAes17"/></div>)"
+				R"(<div><span>)" +
+				tr("meter.resolution") +
+				R"(</span><valuefield setting="meter.rmsResolution" min="1" max="1000" step="1" )"
+				R"(decimals="0" unit=")" +
+				tr("meter.unitMs") +
+				R"("/></div></div>)"
+				R"(<div class="meter-buttons"><button class="meter-tab checked" value="master">)" +
+				tr("meter.master") +
+				R"(</button>)"
+				R"(<button class="meter-tab" value="loudness">)" +
+				tr("meter.loudness") + R"(</button></div></div>)");
 			return *element.GetFirstChild();
 		}
 	}
@@ -363,8 +424,10 @@ namespace gnubase::ui
 	{
 	}
 
-	MeterPanel::MeterPanel(MeterReader& meters, EngineBinding& binding, Rml::Element& element)
-		: m_reader(meters), m_binding(binding), m_root(build(element).GetObserverPtr()), m_shows(meters.show()),
+	MeterPanel::MeterPanel(
+		MeterReader& meters, EngineBinding& binding, const StringTable& strings, Rml::Element& element)
+		: m_reader(meters), m_binding(binding), m_strings(strings), m_root(build(element, m_strings).GetObserverPtr()),
+		  m_shows(meters.show()),
 		  m_meters(binding.watch<std::vector<std::string>>(
 			  m_root.get(), [this] { return read(); }, [this](const std::vector<std::string>& shown) { show(shown); }))
 	{
@@ -453,9 +516,13 @@ namespace gnubase::ui
 		m_presets = presets;
 		m_showing = true;
 		list->RemoveAll();
-		list->Add("No Preset", "");
+		list->Add(encode(m_strings.text("meter.noPreset")), "");
 		for (const auto& [name, values] : presets.items())
+		{
 			list->Add(Rml::StringUtilities::EncodeRml(name), name);
+			if (Rml::Element* option = list->GetOption(list->GetNumOptions() - 1))
+				option->SetAttribute("data-i18n-user", "");
+		}
 		m_showing = false;
 	}
 
@@ -493,7 +560,7 @@ namespace gnubase::ui
 			m_root->QuerySelector(bar)->SetAttribute("min", widgets::format(loudness.min));
 			m_root->QuerySelector(bar)->SetAttribute("max", widgets::format(loudness.max));
 		}
-		setText(m_root->QuerySelector(".meter-unit"), m_lu ? "LU" : "LUFS");
+		setText(m_root->QuerySelector(".meter-unit"), m_strings.text(m_lu ? "meter.unitLu" : "meter.unitLufs"));
 	}
 
 	void MeterPanel::ProcessEvent(Rml::Event& event)
@@ -611,15 +678,18 @@ namespace gnubase::ui
 		shown.push_back(loudness(measured.integrated));
 		shown.push_back(loudness(measured.shortTerm));
 		shown.push_back(loudness(measured.shortTermMax));
-		shown.push_back(levelText(largest(main.rmsMax, main.channels), "dB"));
-		shown.push_back(levelText(largest(measured.truePeakHold, main.channels), "dB"));
+		shown.push_back(levelText(m_strings, largest(main.rmsMax, main.channels), false));
+		shown.push_back(levelText(m_strings, largest(measured.truePeakHold, main.channels), false));
 		const auto relative = [this](std::optional<double> value)
-		{ return m_lu ? text(value ? std::optional(*value - g_referenceLufs) : value, "LU") : text(value, "LUFS"); };
+		{
+			return m_lu ? text(m_strings, value ? std::optional(*value - g_referenceLufs) : value, "meter.lu")
+						: text(m_strings, value, "meter.lufs");
+		};
 		shown.push_back(relative(measured.momentaryMax));
 		shown.push_back(relative(measured.shortTermMax));
 		shown.push_back(relative(measured.integrated));
-		shown.push_back(text(measured.range, "LU"));
-		shown.push_back(levelText(largest(measured.truePeakMax, measured.channels), "dBTP"));
+		shown.push_back(text(m_strings, measured.range, "meter.lu"));
+		shown.push_back(levelText(m_strings, largest(measured.truePeakMax, measured.channels), true));
 		const auto seconds = static_cast<int64_t>(measured.seconds);
 		shown.push_back(
 			std::to_string(seconds / 60) + ":" + (seconds % 60 < 10 ? "0" : "") + std::to_string(seconds % 60));
