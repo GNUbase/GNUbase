@@ -186,7 +186,7 @@ namespace gnubase::app
 		}
 		const ProcessTarget target = processTarget(window, zone);
 		ui::WindowSpec spec;
-		spec.title = "Offline Processing";
+		spec.title = m_strings.text("offlineProcessing.title");
 		spec.size = {680, 420};
 		spec.bounds = m_docking.bounds("offlineProcessing");
 		spec.hidden = m_hidden;
