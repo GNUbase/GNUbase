@@ -2035,7 +2035,7 @@ namespace gnubase::engine
 				require(!slot.plugin.empty(), "slot " + std::to_string(slot.id) + " is empty");
 				const std::string source = parameters.value("source", std::string());
 				require(
-					source.empty() || source == "plugin" || source == "user", "source must be \"plugin\" or \"user\"");
+					source.empty() || source == "plugin" || source == "user", R"(source must be "plugin" or "user")");
 				const bool userSource = source == "user" ||
 					(source.empty() && !parameters.contains("location") && !parameters.contains("key"));
 				const std::string name = parameters.at("name").get<std::string>();
@@ -2051,8 +2051,10 @@ namespace gnubase::engine
 						std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
 				}
 				else
+				{
 					require(!name.empty() || !location.empty() || !key.empty(),
 						"a plugin preset needs its name, location or key");
+				}
 				const bool favorite = parameters.at("favorite").get<bool>();
 				engine.modifySetting(context, g_presetFavoritesKey, [&slot, &ref, favorite](const Json& current)
 					{ return withPresetFavorite(current, slot.plugin, ref, favorite); });
