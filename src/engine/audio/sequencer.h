@@ -72,6 +72,7 @@ namespace gnubase::engine
 		std::vector<ChasedController> chased; // by kind
 		std::vector<uint32_t> order;          // while finding: touched kinds; then chased kinds by time
 		std::vector<uint8_t> resent;          // while chasing tracks heard again: the kinds their channels sent
+		std::vector<uint8_t> expressed;       // while chasing notes: whether an expression lane's value was sent
 		size_t count = 0;                     // order's first count kinds were found, by time
 		size_t sent = 0;                      // order's first sent were sent
 		size_t touched = 0;                   // while finding, order's first touched kinds are those chased holds
@@ -197,6 +198,16 @@ namespace gnubase::engine
 		bool send = false;      // a MIDI send, not an insert
 	};
 
+	// A point of the notes' expression as a jump into a note chases it (#1516). own: not a point but an event of the
+	// track's parts with the same MIDI message, after which an earlier point no longer counts.
+	struct ChasedExpression
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		plugin::NoteExpression type = plugin::NoteExpression::Volume;
+		bool own = false;
+	};
+
 	class MidiSequencer;
 
 	// What a MIDI or instrument track plays, in the project's samples.
@@ -231,7 +242,11 @@ namespace gnubase::engine
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
-		midi::Modifiers modifiers;        // for the notes played into the track (input); notes has them applied
+		// Filled in by setSequence: the notes' expression to chase with them, by what it changes (its kind: output,
+		// channel, for a note's own expression its pitch, and expression) and then position, and the runs of a kind.
+		std::vector<ChasedExpression> chasedExpressions;
+		std::vector<ChaseLane> expressionLanes;
+		midi::Modifiers modifiers;           // for the notes played into the track (input); notes has them applied
 		std::vector<LiveHarmony> liveInput;  // Live Input: what the notes played into the track move to, by position
 		std::vector<LiveDrumNote> drumInput; // RenderChannel::drumInput: by I-note, then by sound; or empty
 		int8_t inputChannel = -1; // the MIDI channel the events played into the track go out on, or -1 for theirs
@@ -312,7 +327,8 @@ namespace gnubase::engine
 	// at the position itself, on any of the tracks chased, and plays there; then the controller events at the position;
 	// then the notes that sound there as they would have if playback had run up to it: of each pitch the last one that
 	// started, with its velocity, until its end, or for a sample if it is an articulation map's key switch that ended
-	// (RenderNote::keySwitch); then the notes that start there. A locate while stopped chases the
+	// (RenderNote::keySwitch), each followed by the last value of each of its expressions since it started, unless a
+	// point there plays; then the notes that start there. A locate while stopped chases the
 	// controller events alone, up to and including those at the cursor. A chase takes a binary search per kind of
 	// event. A registered or assignable controller is chased by its number, as the four control changes it plays as
 	// (#2331): the last value of each registered and assignable parameter the sequence has, one compact slot each
@@ -571,6 +587,12 @@ namespace gnubase::engine
 		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
 			uint8_t chase, bool stopped, bool skipParameters) noexcept;
 		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		// Sends a chased note's expression, after its note-on: of each kind the last point since the note's start, if
+		// none plays at the position and no event of the track's parts has changed it since (#1516). MIDI expressions
+		// that a whole channel shares may be another note's, and come with the first note that has them. Control
+		// changes and pitch bends as chase has them. Returns how many events that is; without out it only counts.
+		static size_t chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
+			uint8_t chase, uint32_t offset, graph::EventBuffer* out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;
