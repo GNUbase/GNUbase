@@ -68,6 +68,14 @@ namespace
 		test::writeWav(file, {std::vector<float>(24000, 0.25F), 1, 48000});
 	}
 
+	// Windows renames no folder with an open file in it, and the engine can still read one just after project.new.
+	void waitUntilFree(const fs::path& folder)
+	{
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(folder))
+			if (entry.is_regular_file())
+				REQUIRE(test::waitUntilClosed(entry.path()));
+	}
+
 	// Adds the file to the project with an audio track that plays it; returns the track.
 	ObjectId play(Client& client, const fs::path& file)
 	{
@@ -104,6 +112,7 @@ TEST_CASE("a project saved without its media is small, and moves with its folder
 
 	run(client, "project.new");
 	const fs::path moved = dir.path() / "Moved";
+	waitUntilFree(folder);
 	fs::rename(folder, moved);
 	run(client, "project.load", {{"path", utf8(moved / "Song.dawproject")}});
 	const Json project = run(client, "project.get");
@@ -316,6 +325,7 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 				.at("job")
 				.is_null());
 		run(client, "project.new");
+		waitUntilFree(folder);
 		fs::rename(folder, dir.path() / "Moved");
 		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Song.dawproject")}});
 		const Json pool = run(client, "pool.get");
@@ -351,6 +361,7 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 		CHECK(mediaPath(client) == utf8(mix / "Audio" / take.filename()));
 		CHECK(run(client, "project.save", {{"embedMedia", false}}).at("job").is_null());
 		run(client, "project.new");
+		waitUntilFree(mix);
 		fs::rename(mix, dir.path() / "Moved");
 		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Mix.dawproject")}});
 		const Json pool = run(client, "pool.get");
