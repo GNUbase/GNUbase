@@ -141,6 +141,8 @@ namespace
 		{
 			std::vector<graph::EventBuffer> buffers;
 			std::vector<MpeOutput::Source> sources;
+			buffers.reserve(from.size());
+			sources.reserve(from.size());
 			for (const std::vector<ProcessEvent>& events : from)
 			{
 				buffers.emplace_back(events.size());
@@ -314,7 +316,7 @@ TEST_CASE("an MPE zone is configured by its message and a pitch bend range on ev
 	}
 	SECTION("a MIDI reset")
 	{
-		zone.output->reset();
+		zone.output->midiReset();
 		zone.follow();
 		CHECK(zone.port.take() == configured(ended, 2, ranges));
 	}
@@ -372,12 +374,14 @@ TEST_CASE("an MPE zone holds as many notes as it has voices, then ends the oldes
 {
 	Zone zone;
 	std::vector<ProcessEvent> events;
+	events.reserve(MpeOutput::g_maxVoices);
 	for (size_t i = 0; i < MpeOutput::g_maxVoices; ++i)
 		events.push_back(on(static_cast<uint8_t>(i % 128), 0, static_cast<uint8_t>(i / 128)));
 	const std::vector<int> all = zone.channels(events);
 	CHECK(all.size() == MpeOutput::g_maxVoices);
 	CHECK(zone.channels({on(0, 0, 2)}).size() == 2);
 	std::vector<ProcessEvent> ends;
+	ends.reserve(MpeOutput::g_maxVoices + 1);
 	for (size_t i = 0; i < MpeOutput::g_maxVoices; ++i)
 		ends.push_back(off(static_cast<uint8_t>(i % 128), 0, static_cast<uint8_t>(i / 128)));
 	ends.push_back(off(0, 0, 2));

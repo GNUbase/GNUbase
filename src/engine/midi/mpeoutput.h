@@ -97,7 +97,7 @@ namespace gnubase::engine::midi
 		// comes with the next call, and nothing plays until then.
 		void follow(Sink& sink) noexcept;
 		// After a MIDI reset: follow ends the notes and configures the zone again.
-		void reset() noexcept { m_configured = false; }
+		void midiReset() noexcept { m_configured = false; }
 
 		// The sources' events, in the order of their offsets and at one offset note-offs first and note-ons last.
 		void process(std::vector<Source>& sources, Sink& sink) noexcept;
@@ -140,7 +140,7 @@ namespace gnubase::engine::midi
 		uint8_t memberFor(uint8_t key) const noexcept;
 		// Whether the voice is the last one that started on its channel, whose expression the channel has.
 		bool leads(const Voice& voice) const noexcept;
-		bool sendValue(const Voice& voice, int dimension, uint32_t offset, Sink& sink) const noexcept;
+		static bool sendValue(const Voice& voice, int dimension, uint32_t offset, Sink& sink) noexcept;
 		// Sends the note-offs of the voices marked as ending and forgets those that found room.
 		void endVoices(uint32_t offset, Sink& sink) noexcept;
 		bool configure(const MpeOutputSetup& to, Sink& sink) noexcept;

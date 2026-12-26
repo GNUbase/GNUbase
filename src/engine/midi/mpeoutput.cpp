@@ -140,12 +140,12 @@ namespace gnubase::engine::midi
 	bool MpeOutput::configure(const MpeOutputSetup& to, Sink& sink) noexcept
 	{
 		// The channels that had notes go back to rest: a receiver that knows no MPE keeps their last bend otherwise.
-		for (uint8_t channel = 0; channel < m_members.size(); ++channel)
+		for (size_t channel = 0; channel < m_members.size(); ++channel)
 		{
 			if (m_members.at(channel).lastOff == 0)
 				continue;
 			Voice rest;
-			rest.member = channel;
+			rest.member = static_cast<uint8_t>(channel);
 			rest.values = g_neutral;
 			for (const int dimension : {Bend, Pressure, Timbre})
 				if (!sendValue(rest, dimension, 0, sink))
@@ -373,7 +373,7 @@ namespace gnubase::engine::midi
 		return false;
 	}
 
-	bool MpeOutput::sendValue(const Voice& voice, int dimension, uint32_t offset, Sink& sink) const noexcept
+	bool MpeOutput::sendValue(const Voice& voice, int dimension, uint32_t offset, Sink& sink) noexcept
 	{
 		const uint32_t value = voice.values.at(static_cast<size_t>(dimension));
 		switch (dimension)

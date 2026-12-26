@@ -3605,7 +3605,7 @@ namespace gnubase::engine
 			for (const PortControls& port : program.portControls)
 			{
 				port.reset->clear();
-				port.mpe->reset();
+				port.mpe->midiReset();
 			}
 		}
 		m_played.add(block.position, block.frames, transport);
