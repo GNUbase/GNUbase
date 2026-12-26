@@ -975,6 +975,21 @@ TEST_CASE("plugin preset favorites are marked, stored, and follow renamed and re
 	CHECK(favoriteOf("plugin", "Loud"));
 	CHECK(!favoriteOf("plugin", "Quiet"));
 
+	// A plugin preset named by its name alone is looked up in the plugin's list, keeping its location and key.
+	run(client, "plugin.setPresetFavorite",
+		{{"slot", slot}, {"name", "Bright"}, {"source", "plugin"}, {"favorite", true}});
+	CHECK(favoriteOf("plugin", "Bright"));
+	const Json withBright = run(client, "settings.get", {{"key", "plugins.presetFavorites"}}).at("value");
+	const Json& brightEntries = withBright.at("test:gain");
+	const auto bright = std::find_if(
+		brightEntries.begin(), brightEntries.end(), [](const Json& entry) { return entry.at("name") == "Bright"; });
+	REQUIRE(bright != brightEntries.end());
+	CHECK(bright->at("key") == "bright");
+	CHECK(bright->at("location") == "");
+	CHECK_THAT(reject(client, "plugin.setPresetFavorite",
+				   {{"slot", slot}, {"name", "Absent"}, {"source", "plugin"}, {"favorite", true}}),
+		ContainsSubstring("does not list"));
+
 	// Unmarking keeps the preset in the setting with false, and takes the favorite flag away.
 	run(client, "plugin.setPresetFavorite",
 		{{"slot", slot}, {"name", "Loud"}, {"source", "plugin"}, {"key", "loud"}, {"favorite", false}});

@@ -1456,7 +1456,6 @@ TEST_CASE(
 		app.ui().key(window, "Backspace");
 		if (!text.empty())
 			app.ui().text(window, text);
-		app.ui().key(window, "Enter");
 		app.shell().step(std::chrono::milliseconds(0));
 	};
 
@@ -1508,6 +1507,46 @@ TEST_CASE(
 	click(app, window, "#instrument-preset-revert");
 	REQUIRE(app.waitUntil([&] { return parameterValue() == -12.0; }, std::chrono::seconds(30)));
 	CHECK(elements(app, window, dialog).size() == 1);
+	REQUIRE(app.waitUntil([&] { return selectedValue("#instrument-preset-list") == "3"; }));
+
+	// Revert follows a renamed last preset and turns off when that preset is removed.
+	choose("#instrument-preset-list", "4"); // Warm
+	click(app, window, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 0.0; }, std::chrono::seconds(30)));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+	click(app, window, field);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return options().size() == 4; }));
+	click(app, window, "#instrument-preset-name");
+	app.ui().key(window, "Mod+A");
+	app.ui().key(window, "Backspace");
+	app.ui().text(window, "Cosy");
+	click(app, window, "#instrument-preset-rename");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json listed = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::any_of(listed.begin(), listed.end(),
+				[](const Json& preset) { return preset.at("name") == "Cosy" && preset.at("current") == true; });
+		}));
+	REQUIRE(app.waitUntil([&] { return options().size() == 4; }));
+	choose("#instrument-preset-list", "2"); // Loud
+	click(app, window, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }, std::chrono::seconds(30)));
+	click(app, window, "#instrument-preset-revert");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 0.0; }, std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return selectedValue("#instrument-preset-list") == "4"; }));
+	click(app, window, "#instrument-preset-remove");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json listed = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::none_of(
+				listed.begin(), listed.end(), [](const Json& preset) { return preset.at("name") == "Cosy"; });
+		}));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, "#instrument-preset-revert").at("attributes").contains("disabled"); }));
 }
 #endif
 

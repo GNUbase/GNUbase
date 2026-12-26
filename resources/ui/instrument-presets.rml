@@ -50,6 +50,15 @@
 			for key, value in pairs(preset) do copy[key] = value end
 			return copy
 		end
+		local function samePreset(one, other)
+			if one.source ~= other.source then return false end
+			if one.source == "user" then return one.name == other.name end
+			if (one.location and one.location ~= "") or (one.key and one.key ~= "")
+				or (other.location and other.location ~= "") or (other.key and other.key ~= "") then
+				return one.location == other.location and one.key == other.key
+			end
+			return one.name == other.name
+		end
 		local function attributeOf(preset, name)
 			local attributes = preset.attributes
 			if attributes and attributes[name] and attributes[name] ~= "" then return tostring(attributes[name]) end
@@ -119,6 +128,18 @@
 				favorite:RemoveAttribute("checked")
 			end
 		end
+		local function selectPreset(document, preset)
+			local st = browser.current
+			if not st or not preset then return end
+			for index, each in ipairs(st.presets or {}) do
+				if samePreset(each, preset) then
+					document:GetElementById("instrument-preset-list"):SetAttribute("value",
+						presetValue(st, each, index))
+					browser.selected(document)
+					return
+				end
+			end
+		end
 		local function matchesFilters(st, preset)
 			local filters = st.filters
 			if filters.category ~= "" and attributeOf(preset, "category") ~= filters.category then return false end
@@ -183,16 +204,11 @@
 			document:GetElementById("instrument-preset-label").inner_rml =
 				escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.preset" or "instrumentPresets.userPreset"})
 			if not st.initialized then
-				if st.hosted then
-					for _, preset in ipairs(st.presets or {}) do
-						if preset.current == true then
-							st.last = copyPreset(preset)
-							break
-						end
+				for _, preset in ipairs(st.presets or {}) do
+					if preset.current == true then
+						st.last = copyPreset(preset)
+						break
 					end
-				else
-					local preset = chosenPreset(st, kept and selected or "")
-					if preset then st.last = copyPreset(preset) end
 				end
 				st.initialized = true
 			end
@@ -295,6 +311,9 @@
 				if not preset or not library(document, gnubase.plugin.renamePreset,
 					{slot = target(document), name = preset.name, newName = newName},
 					gnubase.ui.translate{id="instrumentPresets.renamed"}) then return end
+				if st.last and st.last.source == "user" and st.last.name == preset.name then
+					st.last.name = newName
+				end
 				for index, each in ipairs(st.presets) do
 					if each.source == "user" and each.name == newName then
 						document:GetElementById("instrument-preset-list"):SetAttribute("value", presetValue(st, each, index))
@@ -303,8 +322,10 @@
 				browser.selected(document)
 				return
 			end
-			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
+			local oldName = chosen(document)
+			if library(document, gnubase.instrument.renamePreset, {name = oldName, newName = newName},
 				gnubase.ui.translate{id="instrumentPresets.renamed"}) then
+				if st.last and st.last.name == oldName then st.last.name = newName end
 				document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
 				browser.selected(document)
 			end
@@ -315,11 +336,14 @@
 			local preset = chosenPreset(st, chosen(document))
 			if not preset then return end
 			if st.hosted then
-				library(document, gnubase.plugin.removePreset, {slot = target(document),
-					name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"})
+				if not library(document, gnubase.plugin.removePreset, {slot = target(document),
+					name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"}) then return end
+			elseif not library(document, gnubase.instrument.removePreset, {name = preset.name},
+				gnubase.ui.translate{id="instrumentPresets.removed"}) then
 				return
 			end
-			library(document, gnubase.instrument.removePreset, {name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"})
+			if st.last and samePreset(st.last, preset) then st.last = nil end
+			browser.selected(document)
 		end
 		function browser.default(document)
 			local st = browser.current
@@ -446,6 +470,7 @@
 					function(doc, job)
 						if job.state == "done" then
 							refresh(doc)
+							selectPreset(doc, preset)
 						else
 							jobFailed(doc, job)
 						end
@@ -459,6 +484,7 @@
 				return
 			end
 			refresh(document)
+			selectPreset(document, preset)
 		end
 		function browser.load(document)
 			local st = browser.current
@@ -517,7 +543,7 @@
 		<p id="instrument-preset-message"/>
 		<div class="preset-buttons"><button id="instrument-preset-revert" disabled data-i18n-title="instrumentPresets.revertTip"
 				data-i18n="instrumentPresets.revert" onclick="InstrumentPresets.revert(document)"/>
-			<button result="cancel" data-i18n="common.cancel"/>
+			<button result="cancel" data-i18n="common.close"/>
 			<button id="instrument-preset-save" data-i18n="common.save" onclick="InstrumentPresets.save(document)"/>
 			<button id="instrument-preset-load" disabled class="primary" data-i18n="instrumentPresets.load"
 				onclick="InstrumentPresets.load(document)"/></div>

@@ -2013,14 +2013,14 @@ namespace gnubase::engine
 			});
 		addControl(engine,
 			{"plugin.setPresetFavorite", 1,
-				"Marks a slot plugin's preset as a favorite or removes the mark (reference manual p. 568). The slot is "
-				"an insert slot, or a hosted instrument's slot, which has its channel's id (#73). source \"plugin\" or "
-				"\"user\" and the preset's name, location and key name it as in plugin.loadPreset; with source "
-				"\"user\" "
-				"the user preset must exist. favorite true marks it, false unmarks it, also one the plugin itself "
-				"reports as a favorite. Favorites are kept per plugin in the user setting plugins.presetFavorites, not "
-				"in the project, and plugin.presets reports them in each preset's favorite flag. Changes no project or "
-				"history; emits plugin.presetsChanged with the plugin id and returns slot, name and favorite.",
+				"Marks a slot plugin's preset as a favorite or removes the mark. The slot is an insert slot, or a "
+				"hosted instrument's slot, which has its channel's id (#73). source \"plugin\" or \"user\" and the "
+				"preset's name, location and key name it as in plugin.loadPreset; with source \"user\" the user preset "
+				"must exist, and a plugin preset must be one the plugin lists. favorite true marks it, false unmarks "
+				"it, also one the plugin itself reports as a favorite. Favorites are kept per plugin in the user "
+				"setting plugins.presetFavorites, not in the project, and plugin.presets reports them in each preset's "
+				"favorite flag. Changes no project or history; emits plugin.presetsChanged with the plugin id and "
+				"returns slot, name and favorite.",
 				objectSchema(
 					{{"slot", idSchema}, {"name", {{"type", "string"}}}, {"source", enumSchema({"plugin", "user"})},
 						{"location", {{"type", "string"}}}, {"key", {{"type", "string"}}}, {"favorite", booleanSchema}},
@@ -2041,7 +2041,7 @@ namespace gnubase::engine
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::string location = userSource ? std::string() : parameters.value("location", std::string());
 				const std::string key = userSource ? std::string() : parameters.value("key", std::string());
-				const PresetRef ref{userSource ? "user" : "plugin", name, location, key};
+				PresetRef ref;
 				if (userSource)
 				{
 					require(!name.empty(), "name must not be empty");
@@ -2049,17 +2049,30 @@ namespace gnubase::engine
 					std::error_code error;
 					require(
 						std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
+					ref = PresetRef{"user", name, {}, {}};
 				}
 				else
 				{
 					require(!name.empty() || !location.empty() || !key.empty(),
 						"a plugin preset needs its name, location or key");
+					const ProjectModel::SlotPresets::List listed =
+						m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
+					const auto found = std::find_if(listed.presets.begin(), listed.presets.end(),
+						[&](const plugin::PresetInfo& each)
+						{
+							if (location.empty() && key.empty())
+								return each.name == name || each.key == name;
+							return each.location == location && each.key == key;
+						});
+					require(found != listed.presets.end(),
+						"the plugin does not list preset " + (name.empty() ? (key.empty() ? location : key) : name));
+					ref = PresetRef{"plugin", found->name, found->location, found->key};
 				}
 				const bool favorite = parameters.at("favorite").get<bool>();
 				engine.modifySetting(context, g_presetFavoritesKey, [&slot, &ref, favorite](const Json& current)
 					{ return withPresetFavorite(current, slot.plugin, ref, favorite); });
 				context.emit("plugin.presetsChanged", {{"plugin", slot.plugin}});
-				return Json{{"slot", slot.id}, {"name", name}, {"favorite", favorite}};
+				return Json{{"slot", slot.id}, {"name", ref.name}, {"favorite", favorite}};
 			});
 		addControl(engine,
 			{"plugin.compare", 1,

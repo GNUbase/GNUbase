@@ -1645,6 +1645,36 @@ namespace
 	}
 }
 
+TEST_CASE("the rack's preset browser keeps Revert to Last Setting off for a built-in instrument", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	const auto parameter = [&]
+	{ return app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value"); };
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.3}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Alpha"}});
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.7}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Beta"}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-presets").size() == 1; }));
+	click(app, row(synth) + " .instrument-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-preset-list").size() == 2; }));
+	// No preset is current, so Revert would have nothing to return to.
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.3; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-list");
+	app.ui().key(std::nullopt, "Down");
+	click(app, "#instrument-preset-list");
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.7; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+}
+
 TEST_CASE("the rack's preset browser renames removes and sets default instrument presets", "[ui]")
 {
 	presetLibraryUi(false);

@@ -251,15 +251,16 @@ plugin's list is discovered once and cached by plugin id and the plugin file's m
 already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
 or loading a state into it never starts a discovery.
 
-`plugin.setPresetFavorite` marks a slot plugin's preset as a favorite or removes the mark (reference manual p. 568). The
-slot is an insert slot or a hosted instrument's slot, and the preset is named as in `plugin.loadPreset`: a user preset
-by `name`, which must exist, or a plugin preset by `source` `plugin` with its `name`, `location` and `key`. `favorite`
-true marks it and false unmarks it, also one the plugin itself reports as a favorite, and `plugin.presets` returns the
-mark in each preset's `favorite` flag. Favorites belong to the plugin and are kept in the user setting
-`plugins.presetFavorites`, not in the project: an object from plugin id to a list of presets, each with its source,
-name, location, key and favorite flag. `plugin.renamePreset` follows a user preset's favorite to its new name and
-`plugin.removePreset` drops it. Favorites do not change the order `plugin.presets` lists presets in, so
-`plugin.stepPreset` steps in the same order; the preset browser lists favorites first.
+`plugin.setPresetFavorite` marks a slot plugin's preset as a favorite or removes the mark. The slot is an insert slot or
+a hosted instrument's slot, and the preset is named as in `plugin.loadPreset`: a user preset by `name`, which must
+exist, or a plugin preset by `source` `plugin` with its `name`, `location` and `key`, or by its name alone when the
+plugin lists it. A plugin preset that the plugin does not list is refused. `favorite` true marks it and false unmarks
+it, also one the plugin itself reports as a favorite, and `plugin.presets` returns the mark in each preset's
+`favorite` flag. Favorites belong to the plugin and are kept in the user setting `plugins.presetFavorites`, not in the
+project: an object from plugin id to a list of presets, each with its source, name, location, key and favorite flag.
+`plugin.renamePreset` follows a user preset's favorite to its new name and `plugin.removePreset` drops it. Favorites
+do not change the order `plugin.presets` lists presets in, so `plugin.stepPreset` steps in the same order; the preset
+browser lists favorites first.
 
 `plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
 `attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
@@ -579,7 +580,8 @@ The field above the pop-up (`.insert-preset-field`) shows the preset that the sl
 Results list favorites first and filters by a search text and by the category and style attributes; its Favorite button
 marks or unmarks the chosen hosted plugin preset with `plugin.setPresetFavorite`. It loads, renames and removes presets,
 saves them with attributes and sets or clears the default one, and closes when the slot goes. Loading a preset keeps the
-browser open, and Revert to Last Setting (p. 568) loads the preset that was selected when the browser opened again.
+browser open and selects the loaded preset in the Results list; Revert to Last Setting (p. 568) loads again the preset
+that was current when the browser opened, selects it too, and follows a renamed or removed preset.
 
 Alt/Opt-click on a slot's Bypass sends `plugin.set` `active` instead (p. 547).
 
@@ -677,9 +679,10 @@ no line, and the drop does nothing.
   to another channel, copying it with Alt, an empty slot with nothing to drag and Alt-click on Bypass; and the preset
   browser field: saving, loading and renaming a preset in the browser, the field's name, Save as Default Preset, and
   the browser closing with its slot. Its browser test for the scanned test gain marks a factory preset a favorite and
-  checks it is listed first, filters the Results by search text, category and style, keeps the browser open after a load
-  and reverts to the preset selected when it opened. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and
-  `tests/pluginpresets_tests.cpp` the `current` preset, `plugin.savePreset` with `default` and preset favorites.
+  checks it is listed first, filters the Results by search text, category and style, keeps the browser open after a
+  load, reverts to the preset selected when it opened and selects the reverted preset, and follows that preset renamed
+  and removed. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and `tests/pluginpresets_tests.cpp` the `current`
+  preset, `plugin.savePreset` with `default` and preset favorites.
 - `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
   presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
   the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
@@ -796,9 +799,9 @@ no line, and the drop does nothing.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
-  `plugin.setPresetFavorite` marks user and plugin presets in `plugins.presetFavorites`, reports them in
-  `plugin.presets`' `favorite` flag, unmarks them, and follows renamed and removed user presets, refusing a missing user
-  preset and an unknown source.
+  `plugin.setPresetFavorite` marks user and plugin presets in `plugins.presetFavorites`, by identity or by a plugin
+  preset's name alone, reports them in `plugin.presets`' `favorite` flag, unmarks them, and follows renamed and removed
+  user presets, refusing a missing user preset, an unlisted plugin preset and an unknown source.
   `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject
   file, and loads the other bank into a plugin whose settings changed in its own editor. `plugin.presets`,
   `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`, `plugin.removePreset`, `plugin.copySettings` and
