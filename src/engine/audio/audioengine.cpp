@@ -1253,7 +1253,7 @@ namespace gnubase::engine
 		{
 			paths[media.id] = media.path;
 			if (!media.warp.empty())
-				warps[media.id] = {media.warp, media.preset, media.pitch};
+				warps[media.id] = {media.warp, media.algorithm, media.pitch};
 		}
 		m_mediaPaths = paths;
 		m_auditionTracks.clear();

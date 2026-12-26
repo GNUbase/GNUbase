@@ -62,7 +62,8 @@ nothing if it fails.
     of its clip's warp ([warp.md](warp.md)). A clip that another event, an inactive track version or a sampler plays
     too is copied first, one copy for the events the command stretches alike, so nothing else changes. The edge stops
     where a section of the audio would play more than 4 times or less than a quarter as long, the real-time stretcher's
-    range, warp markers and the project's tempo in musical mode included. Its fades are stretched with the audio they
+    range (100 times or a tenth with the spectral presets), warp markers and the project's tempo in musical mode
+    included. Its fades are stretched with the audio they
     fade, its crossfades' lengths too.
   - A MIDI part's notes, controllers and note expression keep their places in proportion to the part, those hidden
     before its start and beyond its end too. Like the other modes that change its contents, this takes a shared copy out of its group. A

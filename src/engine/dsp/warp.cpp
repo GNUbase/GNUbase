@@ -44,8 +44,8 @@ namespace gnubase::engine::dsp
 		return interpolate(map[s], map[s + 1], target, &WarpPoint::target, &WarpPoint::source);
 	}
 
-	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map, StretchPreset preset,
-		const std::vector<PitchPoint>& pitch, time::Samples tail)
+	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
+		const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch, time::Samples tail)
 		: m_source(std::move(source)), m_map(std::move(map))
 	{
 		if (m_map.size() < 2)
@@ -58,7 +58,9 @@ namespace gnubase::engine::dsp
 		settings.channels = m_info.channels;
 		settings.sampleRate = m_info.sampleRate;
 		settings.mode = StretchMode::RealTime;
-		settings.preset = preset;
+		settings.preset = algorithm.preset;
+		settings.spectral = algorithm.spectral;
+		settings.formantShift = algorithm.formantShift;
 		settings.maxBlockFrames = g_blockFrames;
 		m_stretcher = std::make_unique<TimeStretcher>(settings);
 		const auto channels = static_cast<size_t>(m_info.channels);
@@ -111,8 +113,9 @@ namespace gnubase::engine::dsp
 		m_position = frame;
 		m_final = false;
 		m_faded = m_fade;
+		const StretchLimits limits = stretchLimits(m_stretcher->settings().preset, StretchMode::RealTime);
 		for (size_t s = segmentOf(m_map, static_cast<double>(frame), &WarpPoint::target); s + 1 < m_map.size(); ++s)
-			if (const double r = ratio(s); r > g_maxRealtimeRatio || r < g_minRealtimeRatio)
+			if (const double r = ratio(s); r > limits.maxRatio || r < limits.minRatio)
 				if (const time::Samples end = std::llround(m_map[s + 1].target); end > frame)
 				{
 					m_restartAt = std::min(end, m_restartAt);
@@ -123,7 +126,8 @@ namespace gnubase::engine::dsp
 	void WarpReader::feed()
 	{
 		// A ratio takes effect on the input that the stretcher outputs next, which is its start pad behind the input
-		// it takes: the ratio of each segment is set that much early.
+		// it takes: the ratio of each segment is set that much early. After the source's end a start pad of silence
+		// follows, or the ratio of a segment that starts within the last start pad would never be set.
 		const auto pad = static_cast<double>(m_stretcher->startPad());
 		const double at = static_cast<double>(m_input) - pad;
 		const size_t s = segmentOf(m_map, at, &WarpPoint::source);
@@ -138,20 +142,22 @@ namespace gnubase::engine::dsp
 			silent = std::min(frames, static_cast<size_t>(-m_input));
 		std::fill_n(m_interleaved.begin(), silent * channels, 0.0F);
 		size_t got = silent;
-		if (silent < frames)
+		const time::Samples end = m_source->info().frames;
+		if (const time::Samples from = m_input + static_cast<time::Samples>(silent); silent < frames && from < end)
 		{
-			const time::Samples from = m_input + static_cast<time::Samples>(silent);
 			if (m_sourceAt != from)
-				m_source->seek(std::min(from, m_source->info().frames));
+				m_source->seek(from);
 			got += m_source->read(m_interleaved.data() + (silent * channels), frames - silent);
 			m_sourceAt = m_input + static_cast<time::Samples>(got);
-			m_final = got < frames;
 		}
-		for (size_t f = 0; f < got; ++f)
+		std::fill_n(
+			m_interleaved.begin() + static_cast<std::ptrdiff_t>(got * channels), (frames - got) * channels, 0.0F);
+		for (size_t f = 0; f < frames; ++f)
 			for (size_t c = 0; c < channels; ++c)
 				m_planar[c][f] = m_interleaved[(f * channels) + c];
-		m_stretcher->process(m_pointers.data(), got, m_final);
-		m_input += static_cast<time::Samples>(got);
+		m_input += static_cast<time::Samples>(frames);
+		m_final = m_input >= end + static_cast<time::Samples>(m_stretcher->startPad());
+		m_stretcher->process(m_pointers.data(), frames, m_final);
 	}
 
 	size_t WarpReader::pull(float* buffer, size_t frames)

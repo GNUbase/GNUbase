@@ -276,6 +276,7 @@ add_executable(gnubase-tests
 	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
+	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp

@@ -586,7 +586,8 @@ namespace gnubase::engine
 				"(Copy Warp Markers from Selected Event, Paste Warp Markers to Selected Events, reference manual p. "
 				"1467): each at the same time as in from, where the event plays it unwarped, if that is within the "
 				"event, passes none of its clip's markers and makes no section around it play more than 4 times or "
-				"less than a quarter as long, the real-time stretcher's range. The markers there stay. Returns how "
+				"less than a quarter as long, the real-time stretcher's range (0.1 to 100 times with the spectral "
+				"presets). The markers there stay. Returns how "
 				"many it pasted. Each destination clip is visited once, using its first event in events.",
 				objectSchema({{"from", integer}, {"events", ids}}, {"from", "events"}),
 				{{"type", "object"}, {"properties", {{"markers", integer}}}, {"required", {"markers"}}}, false},

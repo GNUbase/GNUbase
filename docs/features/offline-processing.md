@@ -66,7 +66,7 @@ needs no choice.
 | `dcOffset` | none: subtracts the section's mean from every channel | p. 594 |
 | `envelope` | `points`: `position` (clip frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve | p. 589 |
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
-| `pitchShift` | `semitones`, `cents`, `timeCorrection` (only `true`: the clip keeps its length), `preset` (a stretch preset, `quality`), `formants` | pp. 592-594 |
+| `pitchShift` | `semitones`, `cents`, `timeCorrection` (only `true`: the clip keeps its length), `preset` (a stretch preset, `quality`), `formants`, `window`, `smear`, `formantShift` ([time-stretch.md](../time-stretch.md#the-spectral-presets)) | pp. 592-594 |
 
 ## In the UI
 
@@ -96,7 +96,7 @@ all their users without a question.
 | `audio.processGain` | Asks for the gain |
 | `audio.processInvertPhase` | Asks for the channels; applies at once when every clip is mono (p. 591) |
 | `audio.processNormalize` | Asks for the peak level or the loudness |
-| `audio.processPitchShift` | Asks for semitones, cents, the preset and Keep Formants |
+| `audio.processPitchShift` | Asks for semitones, cents, the preset, Keep Formants, the formant shift, and the spectral presets' window and smear |
 | `audio.processStereoFlip` | Asks for the mode; enabled when every clip is stereo |
 | `audio.processRemoveDcOffset`, `audio.processReverse`, `audio.processSilence` | Applies at once |
 | `audio.removeProcessing` | `clip.removeProcess` with `all` for each processed clip |
@@ -117,7 +117,8 @@ Make Processing Permanent asks nothing first: the reference warns there because 
   #audio-process-title          the process
   #audio-process-clip           the clip processed, and "(1 of 2)" with several sections
   #audio-process-fields         a .field per setting: #audio-process-shape, -gain, -channels, -mode, -peak, -loudness,
-                                -semitones, -cents, -preset, -formants
+                                -semitones, -cents, -preset, -formants,
+                                -formantShift, -window, -smear
   #audio-process-question       New Version or Continue, shown while the dialog has the class asking
   #audio-process-message        the progress, or why it failed
   #audio-process-cancel, #audio-process-ok

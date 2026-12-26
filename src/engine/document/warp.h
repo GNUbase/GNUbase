@@ -15,16 +15,25 @@ namespace gnubase::engine
 {
 	class CommandContext;
 
+	// How a clip's warp stretches its audio, and how far that can go while playing.
+	dsp::StretchAlgorithm stretchAlgorithm(const ClipWarp& warp);
+	dsp::StretchLimits realtimeLimits(const ClipWarp& warp);
+
+	// The stretch parameters that commands take besides the preset (#1858), window, smear and formantShift: what they
+	// do, and the algorithm that preset and they make of another. Throws a CommandError for values out of range.
+	extern const char* const g_stretchParametersText;
+	dsp::StretchAlgorithm stretchAlgorithmFrom(const Json& parameters, dsp::StretchAlgorithm algorithm);
+
 	// Whether a clip's audio plays warped: in musical mode, with free warp markers, or stretched.
 	bool warped(const Clip& clip);
 
 	// Sorts a clip's free warp markers and throws a CommandError unless each is within the clip, none passes another
-	// and no section between two of them, or one and the clip's ends, plays more than 4 times or less than a quarter
-	// as long, the real-time stretcher's range (dsp::WarpReader). length is the clip's in sample frames. A section
-	// that plays as it did with the markers before the edit, unchanged, give or take half a frame (the rounding of a
-	// marker inserted on their map, #1266), is left as it is even beyond the range: a project saved before the range
-	// was checked may have such sections, and an edit elsewhere in the clip doesn't make them its problem (#1129). The
-	// clip's stretch counts in how long a section plays.
+	// and no section between two of them, or one and the clip's ends, plays longer or shorter than the real-time range
+	// of the clip's stretch preset allows: 4 times to a quarter as long for most (realtimeLimits). length is the clip's
+	// in sample frames. A section that plays as it did with the markers before the edit, unchanged, give or take half a
+	// frame (the rounding of a marker inserted on their map, #1266), is left as it is even beyond the range: a project
+	// saved before the range was checked may have such sections, and an edit elsewhere in the clip doesn't make them
+	// its problem (#1129). The clip's stretch counts in how long a section plays.
 	void checkMarkers(ClipWarp& warp, time::Samples length, const std::vector<WarpMarker>& unchanged);
 
 	// The earliest positions in ticks of the events that play a clip, and of those on inactive track versions.
