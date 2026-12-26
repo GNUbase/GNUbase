@@ -168,6 +168,14 @@ namespace gnubase::app
 		// and on the inspector's Arranger Track section (reference manual pp. 164, 405).
 		void openArranger();
 		ui::WindowId arrangerWindow() const { return m_arrangerWindow; }
+		// Opens the Control Room window (#191, resources/ui/control-room.rml, docs/features/control-room.md), or closes
+		// it if it is open: the UI command window.controlRoom.
+		void toggleControlRoom();
+		ui::WindowId controlRoomWindow() const { return m_controlRoomWindow; }
+		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
+		// brings to the front.
+		void openDevicePanel(const std::string& device);
+		ui::WindowId devicePanelWindow() const { return m_devicePanelWindow; }
 		// The tempo curve on the tempo track's lane in the project window, null before showProject.
 		ui::TempoLane* tempoLane() { return m_tempoLane.get(); }
 		// The time signature events on the signature track's lane in the project window, null before showProject.
@@ -601,6 +609,10 @@ namespace gnubase::app
 		// takes the message away, as a command that worked does.
 		void showKeyCommandsError(
 			ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error);
+		// Opens a window of its own with the document of resources/ui, which the caller shows, where the docking system
+		// saved the window with this name, and sets id to it. Throws if the document can't be loaded.
+		Rml::ElementDocument& openWindow(
+			ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document);
 		// openDialog for a dialog whose Lua keeps its state in a global table, so that there is only one: while open
 		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
@@ -648,8 +660,11 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
-		std::vector<uint64_t> m_eventSelection; // the display's, as the last step saw it
-		uint64_t m_eventSelectionsMade = 0;     // as well
+		ui::WindowId m_controlRoomWindow = 0;
+		ui::WindowId m_devicePanelWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
+		std::vector<uint64_t> m_eventSelection;       // the display's, as the last step saw it
+		uint64_t m_eventSelectionsMade = 0;           // as well
 		bool m_followEvents = false; // the selected events' tracks are to be selected, once the project has them
 		std::optional<ui::RangeSelection> m_eventRange; // as well
 		ui::Winding m_winding{m_binding};               // Rewind and Forward held, which the transport controls end

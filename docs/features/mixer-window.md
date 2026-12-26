@@ -115,6 +115,8 @@ values.
       .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
                                         by default (control-room.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
+      .mixer-device-panel[section=devicePanel]   Device Panel (not in the channel settings), hidden by default: a panel
+                                        of the MIDI device the channel names (midi-devices.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
         QC Assignments), .mixer-quick-control
@@ -253,7 +255,7 @@ values.
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
   window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a window), Direct
-  Routing, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
+  Routing, Device Panel, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
   ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting `mixer.showTrimAutomation` (off by
   default), which shows the strips' Trim Automation button ([automation.md](automation.md)). In a window it also shows
   and hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the

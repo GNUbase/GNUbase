@@ -1183,6 +1183,8 @@ namespace gnubase::app
 		m_keys.bind({"Mod+T", "window.tempoTrack"});
 		m_keys.add({"window.arranger", "Opens or closes the arranger editor.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleArranger(); }); }});
+		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -3781,22 +3783,39 @@ namespace gnubase::app
 			m_docking.saveWindows();
 			return;
 		}
+		openWindow(m_arrangerWindow, "arranger", "Arranger", {640, 360}, "arranger-editor.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleControlRoom()
+	{
+		if (m_shell.find(m_controlRoomWindow) != nullptr)
+			m_shell.close(m_controlRoomWindow);
+		else
+			openWindow(
+				m_controlRoomWindow, "controlRoom", m_strings.text("controlRoom.title"), {340, 640}, "control-room.rml")
+				.Show();
+		m_docking.saveWindows();
+	}
+
+	Rml::ElementDocument& AppUi::openWindow(
+		ui::WindowId& id, const char* name, std::string title, ui::Size size, const char* document)
+	{
 		ui::WindowSpec spec;
-		spec.title = "Arranger";
-		spec.size = {640, 360};
-		spec.bounds = m_docking.bounds("arranger");
+		spec.title = std::move(title);
+		spec.size = size;
+		spec.bounds = m_docking.bounds(name);
 		spec.hidden = m_hidden;
 		const ui::Window& window = m_shell.open(spec);
-		m_arrangerWindow = window.id();
-		const std::filesystem::path file = m_resources / "ui" / "arranger-editor.rml";
-		Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
-		if (document == nullptr)
+		id = window.id();
+		const std::filesystem::path file = m_resources / "ui" / document;
+		Rml::ElementDocument* loaded = window.context().LoadDocument(file.generic_u8string());
+		if (loaded == nullptr)
 		{
-			m_shell.close(m_arrangerWindow);
-			throw std::runtime_error("cannot load the arranger editor from " + file.u8string());
+			m_shell.close(id);
+			throw std::runtime_error("cannot load the window " + file.u8string());
 		}
-		document->Show();
-		m_docking.saveWindows();
+		return *loaded;
 	}
 
 	void AppUi::chooseImport(
@@ -3952,6 +3971,8 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		actions.openDevicePanel = [this](const std::string& device)
+		{ m_shell.post([this, device] { openDevicePanel(device); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
 		// window, later in the step.
 		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
@@ -5093,6 +5114,8 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setOpenDevicePanel(
+			[this](const std::string& device) { m_shell.post([this, device] { openDevicePanel(device); }); });
 		inspector->setEditInstrument(
 			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });

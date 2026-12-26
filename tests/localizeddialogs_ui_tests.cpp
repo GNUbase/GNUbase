@@ -668,7 +668,9 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	// Group/Effect: tracks, their output lists and a mapped child bus.
 	click(app, window, "#connections-groups");
 	audit(app, "audio-connections", "#audio-connections");
-	// Control Room: a cue mix with a missing port.
+	// Control Room: a cue mix with a missing port and a channel of each type.
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", channel}});
 	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
@@ -2056,13 +2058,13 @@ TEST_CASE(
 	click(app, editor, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
 	click(app, panel, "knob[control=\"1\"]");
-	app.ui().key(std::nullopt, "Up");
+	app.ui().key(panel, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			const Json value = app.ui().dom(panel, ".device-value[control=\"1\"]", 0).at("elements");
-			return !value.empty() && value[0].at("text") == "64";
+			return !value.empty() && value[0].at("text") == "65"; // the panel keeps its values
 		}));
 	click(app, panel, "input[control=\"3\"]");
 	REQUIRE(app.waitUntil(
@@ -2081,8 +2083,7 @@ TEST_CASE(
 			return !choice.empty() && choice[0].value("text", std::string()) == ui::pseudoLocalize("No panels");
 		}));
 	audit(app, "midi-device-panel", "#midi-device-panel");
-	click(app, panel, "#device-panel-close");
-	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-panel"); }));
+	app.shell().close(panel);
 	click(app, manager, "#close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-devices"); }));
 }
@@ -2110,6 +2111,24 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
+}
+
+TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	run(app, "window.controlRoom");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "control-room"); }));
+	const auto [window, title] = shownDocument(app, "control-room");
+	CHECK(test::translated(title));
+	auditIn(app, window, "#control-room-off");
+	for (const char* channel : {"monitor", "phones", "external", "talkback"})
+		app.call("controlRoom.addChannel", {{"type", channel}, {"name", "My channel"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.set", {{"enabled", true}});
+	waitForElement(app, window, "[room=cue1]");
+	waitForElement(app, window, "[room=gain-talkback1]");
+	auditIn(app, window, "#control-room-sections");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")

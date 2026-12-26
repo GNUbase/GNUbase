@@ -1,10 +1,49 @@
 # Control room and cue mixes
 
-Control room monitoring (#191, reference manual pp. 520–532) and its cue mixes (#1865): up to eight cue mixes, twice
-the reference's four (p. 522), with a send from every audio channel, hardware outputs of their own, project persistence,
-the Control Room page of Audio Connections and the mixer's Cue Sends section. The control room itself comes with #191.
+Control room monitoring (#191, reference manual pp. 520–532): what the engineer hears on the monitors and the phones
+and the performers on the cue channels, on ports of their own and without touching the mix. Its cue mixes (#1865) are up
+to eight, twice the reference's four (p. 522), with a send from every audio channel, hardware outputs of their own,
+project persistence, and the mixer's Cue Sends section.
 
-## In the engine
+## The control room in the engine
+
+`ControlRoom` (`src/engine/audio/controlroom.h`) keeps it in the user setting `audio.controlRoom`: it belongs to the
+studio, not to a project, and is no undo step. Only the cue mixes are the project's.
+
+- **Channels** (`controlRoom.addChannel`, `controlRoom.setChannel`, `controlRoom.removeChannel`, pp. 520–522). Up to 4
+  `monitor`s and 6 `external` inputs in any format, one stereo `phones` and one mono `talkback`, each with a `name`, a
+  `format`, its device `ports` by name (none: silent), an input `gain` from -24 to 24 dB and `phase`, which inverts it
+  (pp. 529–530). They are addressed by type and number; removing one moves the later ones up, with what plays them. A
+  port belongs to one channel: setting it takes it from the others, except that monitors can share theirs (p. 521).
+- **What they play** (`controlRoom.set` for the control room channel, `controlRoom.setChannel` for the phones and, with
+  the type `cue` and the slot as its number, the cue channels, pp. 524–528). Each has `on`, a `level` and a `source`:
+  `mix` (the main mix), `cue1` to `cue8` or `external1` to `external6`. A cue channel plays its own cue mix by default.
+  The control room channel also has `dim`, which turns it down by `dimLevel`, a `referenceLevel` for its button, and the
+  `monitor` it plays on, one at a time.
+- **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
+  auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
+  ([solo-mute-listen.md](solo-mute-listen.md)).
+- **Talkback** (`talk`, pp. 522, 528). While it is on, the talkback channel plays on the cue channels that have
+  `talkback`, at their `talkbackLevel`, and the control room channel and the phones are turned down by `talkDim`, with
+  `dimCues` the cue channels too. `autoDisableTalkback` silences it during recording, or during playback and recording.
+  It is off whenever GNUbase starts.
+- **Enabled**, with at least one monitor, the control room takes the monitoring over: the main mix keeps playing on its
+  own ports as it is, without the listen dim, and its meter shows the mix itself. A port that a monitor or the phones
+  use plays only them, also when a bus has it, so a main mix on outputs 1 and 2 makes room for a monitor there. Without
+  a monitor the main mix stays the monitoring bus, and its meter still shows the mix itself when the phones have its
+  ports. Disabled, everything plays as if there were no control room, and its settings stay.
+- **Rendering.** `ControlRoom::process` runs on the audio thread after the graph: it reads the main mix's and the cue
+  mixes' nodes and the device's inputs and adds what the channels play to the device's outputs, converted between
+  formats as busses are ([channel-formats.md](channel-formats.md)). Channels, formats and ports are in
+  `ControlRoomRouting`, built with the graph; levels, sources and switches reach the audio thread through a triple
+  buffer without a new graph and glide over a block, so switching a source or a monitor crossfades. Levels that
+  come with a change of the channels, their formats or their ports wait for the graph built from it, by a number
+  that both have. A mixdown never has it.
+- **Commands** return the control room, as `controlRoom.get` does, and announce it as `controlRoom.changed`. `save`
+  false changes what is heard without writing the user settings, for the steps of a drag. `audio.ports` lists the
+  enabled control room's channels at the ports they use (`controlRoom`).
+
+## Cue mixes in the engine
 
 - **Cue mixes** (`cue.add`, `cue.set`, `cue.remove`, pp. 522, 524). A project has up to eight cue mixes, each in a
   slot from 1 to 8, with an `id`, a `name`, a `format` and `ports` as an output bus has them. `cue.add` takes the first
@@ -40,12 +79,23 @@ the Control Room page of Audio Connections and the mixer's Cue Sends section. Th
 
 ## In the app
 
+- **Control Room window** (pp. 523–529). `resources/ui/control-room.rml`, a window of its own that the UI command
+  `window.controlRoom` opens and closes: Studio > Control Room, and Open Control Room on the page below. It has a
+  section for the control room channel, the phones, the talkback and each of the project's cue mixes, with their
+  switches, source, levels and, for the control room channel, the monitor, the reference level (Ref sets it) and the
+  listen level and dim; below them each channel's input gain and phase, which the reference has on an Inserts tab. While
+  the control room is disabled it offers to enable it. A level's drag is heard at once and saved when it ends.
+  Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to their
+  defaults. A source without its cue mix or external input stays and is listed as missing.
 - **Control Room page** (p. 40). The Control Room tab of Audio Connections (`#connections-cues`,
-  `resources/ui/audio-connections.rml`) lists the cue mixes (`.connection-cue[cue=<slot>]`), each with its name
-  (committed with Return), its format (mono or stereo, p. 522), a device port per channel and Remove. Add Cue Mix
-  (`#connections-add-cue`) adds a stereo one without ports, and is disabled while there are eight. Everything sends
-  `cue.add`, `cue.set` and `cue.remove`, one undo step each. The other channel types and presets belong to #191. A cue
-  mix can use a device port that a bus or another cue mix uses, and they add up there, as busses that share a port do
+  `resources/ui/audio-connections.rml`) has Enable Control Room, Open Control Room and Add Channel (External Input,
+  Talkback, Phones, Monitor), and lists the control room's channels (`.connection-room[room=<type><number>]`) with their
+  name, format, device ports and Remove, which send the `controlRoom` commands; external inputs and the talkback offer
+  input ports. The port menus name them in brackets while the control room is enabled. Below them it lists the cue mixes
+  (`.connection-cue[cue=<slot>]`), each with its name (committed with Return), its format (mono or stereo, p. 522), a
+  device port per channel and Remove. Add Cue Mix (`#connections-add-cue`) adds a stereo one without ports, and is
+  disabled while there are eight. Everything sends `cue.add`, `cue.set` and `cue.remove`, one undo step each. A cue mix
+  can use a device port that a bus or another cue mix uses, and they add up there, as busses that share a port do
   ([busses.md](busses.md)); the reference doesn't let a control room channel share a port with a bus (p. 520).
 - **Cue Sends section** (pp. 492, 512). The mixer windows' strips and the channel settings window have the section
   `cueSends`, hidden until Set up Window Layout shows it; the project window's mixer has none, as in the reference. An
@@ -59,14 +109,29 @@ the Control Room page of Audio Connections and the mixer's Cue Sends section. Th
 
 ## Not yet
 
-The control room itself (#191): monitor and phones channels, talkback, external inputs, downmix presets, inserts and
-input gain and phase, device ports that its channels don't share with busses (p. 520), a cue channel's source selectors,
-level, talkback and click (p. 524), and the cue mix context menu, which copies the mix's levels and pans to the cue
-sends of the selected channels (pp. 530–532); the Functions menu's Control Room Cue Channels (p. 462); the channel's Cue
-Sends Bypass (p. 512); and cue send automation.
+Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
+presets that save them (pp. 528–530), the metronome click of the control room channel, the phones and the cue channels,
+momentary talkback with click and hold, AFL/PFL, the signal meter and the sources' signal indicators (pp. 524–528), the
+Control Room in the right zones of the mixer and the project window (p. 520), its level in the transport panel, the
+phones as the preview channel and Exclusive Device Ports for Monitor Channels (pp. 1624–1625), recording an external
+input or the talkback as a track's input (p. 522), and the cue mix context menu, which copies the mix's levels and pans
+to the cue sends of the selected channels (pp. 530–532); the Functions menu's Control Room Cue Channels (p. 462); the
+channel's Cue Sends Bypass (p. 512); and cue send automation.
 
 ## Checks
 
+- `tests/controlroom_tests.cpp`, sample by sample against the device's input: the control room channel's level, dim and
+  switch on the monitor while the main mix plays on as it is, gliding over a block; a second, mono monitor with input
+  gain and inverted phase instead of the first; monitors taking the main mix's ports; everything as before once
+  disabled; the control room, the phones and a cue channel playing the mix, a cue mix or an external input, and one that
+  is gone; the talkback on the cue channels that have it, the talk dim and Auto Disable Talkback; listening channels in
+  the control room and the phones, and the main mix's meter; a removed channel's levels waiting for the new graph; and
+  the commands: limits, refusals, shared and taken ports, renumbering, unsaved steps, a restart, `audio.ports` and a
+  change of the setting itself.
+- `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
+  removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
+  channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients.
+  `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and
   keep playing while muted before the fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate,

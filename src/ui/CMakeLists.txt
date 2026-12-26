@@ -42,6 +42,8 @@ add_library(gnubase-ui STATIC
 	cursors.h
 	datamodel.cpp
 	datamodel.h
+	devicepanels.cpp
+	devicepanels.h
 	displays.cpp
 	displays.h
 	docking.cpp

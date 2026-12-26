@@ -288,6 +288,7 @@ namespace gnubase::engine
 		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
 		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
+		int cueSlot = 0;               // a cue mix's number, 1 to g_maxCueMixes, else 0
 	};
 
 	// A send with a destination (graph::NodeKind::Send).

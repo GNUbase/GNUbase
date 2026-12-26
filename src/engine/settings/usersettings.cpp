@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
@@ -822,6 +823,12 @@ namespace gnubase::engine::settings
 					"mix. project.new keeps the configuration of the project it replaces, and a new empty project "
 					"gets it unless the user's bus presets named Default say otherwise (reference manual p. 44).",
 					Json{{"type", "object"}}, Json::object()},
+				{"audio.controlRoom",
+					"The control room (docs/features/control-room.md, reference manual pp. 520-532), which the "
+					"controlRoom commands change: whether it is enabled, its channels with their device ports, and "
+					"what "
+					"each of them plays at which level.",
+					controlRoomSchema(), Json::object()},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",
@@ -2154,6 +2161,10 @@ namespace gnubase::engine::settings
 								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
 								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
 					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
+				{"ui.devicePanels",
+					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
+					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",

@@ -1719,6 +1719,7 @@ namespace gnubase::engine
 			bus.format = cue.format;
 			bus.ports = cue.ports;
 			bus.cue = true;
+			bus.cueSlot = cue.slot;
 			snapshot->busses.push_back(std::move(bus));
 		}
 		std::map<ObjectId, int> mediaIndex;

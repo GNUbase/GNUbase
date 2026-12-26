@@ -86,6 +86,8 @@ add_executable(gnubase-tests
 	controllerlanes_ui_tests.cpp
 	controllernames_tests.cpp
 	controllernames_ui_tests.cpp
+	controlroom_tests.cpp
+	controlroom_ui_tests.cpp
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	cuemixes_tests.cpp

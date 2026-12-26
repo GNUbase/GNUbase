@@ -53,6 +53,9 @@ namespace gnubase::app
 			"arranger", [this] { return m_arrangerWindow; },
 			opener([this] { return m_shell.find(m_arrangerWindow) != nullptr; }, [this] { toggleArranger(); }));
 		m_docking.addWindow(
+			"controlRoom", [this] { return m_controlRoomWindow; },
+			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
+		m_docking.addWindow(
 			"transportPanel", [this] { return m_transportPanel.window; },
 			opener([this] { return transportPanel() != nullptr; }, [this] { toggleTransportPanel(); }));
 		m_docking.addWindow(
@@ -73,6 +76,7 @@ namespace gnubase::app
 			[this] { openSettings(); }); // on the category of the ui.layout that placed it
 		// Windows that follow what they show, which a workspace only places while they are open.
 		m_docking.addWindow("channelSettings", [this] { return m_channelSettings.window; });
+		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
 
