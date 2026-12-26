@@ -1213,6 +1213,7 @@ TEST_CASE("Freeze MIDI Modifiers keeps the notes of muted drum sounds (#737)", "
 		const Json notes = partOf(track, track.part).at("notes");
 		return std::count_if(notes.begin(), notes.end(), [](const Json& note) { return note.at("pitch") == 42; });
 	};
+	std::vector<int> pressed{36};
 	SECTION("without inserts")
 	{
 		freeze(track);
@@ -1221,13 +1222,16 @@ TEST_CASE("Freeze MIDI Modifiers keeps the notes of muted drum sounds (#737)", "
 	{
 		addInserts(track, {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}});
 		freeze(track);
+		// The chord's notes have the note's pressure (#1516).
+		pressed.push_back(48);
 	}
 	CHECK(hiHats() == 1);
-	CHECK(pressedKeys(track) == std::vector<int>{36});
+	CHECK(pressedKeys(track) == pressed);
 	run(track.client, "drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 42}, {"mute", false}}}}});
 	const std::vector<int> playing = pitches(track.notes());
 	CHECK(std::count(playing.begin(), playing.end(), 42) == 1);
-	CHECK(pressedKeys(track) == std::vector<int>{36, 42});
+	pressed.push_back(42);
+	CHECK(pressedKeys(track) == pressed);
 }
 
 TEST_CASE(
