@@ -692,7 +692,7 @@ namespace gnubase::engine
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				dsp::stretchPresetFromString(clip.warp.preset).value_or(dsp::StretchPreset::Quality), std::move(pitch)};
+				stretchAlgorithm(clip.warp), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -775,8 +775,8 @@ namespace gnubase::engine
 			event.media = static_cast<int>(snapshot.media.size());
 			event.length = frozen.length;
 			channel.audioEvents.push_back(std::move(event));
-			snapshot.media.push_back({channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {},
-				dsp::StretchPreset::Quality, {}});
+			snapshot.media.push_back(
+				{channel.id, frozen.path, frozen.sampleRate, frozen.channels, frozen.length, {}, {}, {}});
 		}
 
 		// Whether a folder around a track has the state: folders without a group channel mute and solo the tracks
@@ -1654,6 +1654,8 @@ namespace gnubase::engine
 		snapshot->signatures = project.signatures;
 		snapshot->frameRate = project.setup.frameRate;
 		snapshot->startTime = project.setup.startTime;
+		snapshot->soloNotes = project.soloNotes;
+		snapshot->soloParts = project.soloParts;
 		ArrangerPlan plan = arrangerPlan(project);
 		if (previous != nullptr && *previous->arranger == plan)
 		{
@@ -1722,8 +1724,7 @@ namespace gnubase::engine
 		for (const auto& [id, media] : project.media)
 		{
 			mediaIndex[id] = static_cast<int>(snapshot->media.size());
-			snapshot->media.push_back(
-				{id, media.path, media.sampleRate, media.channels, media.length, {}, dsp::StretchPreset::Quality, {}});
+			snapshot->media.push_back({id, media.path, media.sampleRate, media.channels, media.length, {}, {}, {}});
 		}
 		for (const auto& [id, clip] : project.clips)
 			snapshot->clips.push_back({id, clip.media, clip.fadeIn, clip.fadeOut});

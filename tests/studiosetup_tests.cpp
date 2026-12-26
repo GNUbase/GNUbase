@@ -7,6 +7,7 @@
 #include "platform/audio/dummydevice.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -160,6 +162,35 @@ namespace
 	std::string selected(test::UiApp& app, const std::string& id)
 	{
 		return test::selectedOption(app, "#" + id);
+	}
+
+	// Picks the option with this text in the dialog's drop-down list.
+	void pick(test::UiApp& app, const std::string& id, const std::string& text)
+	{
+		const Json options = test::selectOptions(app, "#" + id);
+		int from = -1;
+		int to = -1;
+		for (int index = 0; index < static_cast<int>(options.size()); ++index)
+		{
+			if (options[static_cast<size_t>(index)].at("selected") == true)
+				from = index;
+			if (options[static_cast<size_t>(index)].at("text") == text)
+				to = index;
+		}
+		INFO(id << " has " << options.dump());
+		REQUIRE(from >= 0);
+		REQUIRE(to >= 0);
+		choose(app, "#" + id, from - to);
+		CHECK(selected(app, id) == text);
+	}
+
+	// The texts of the cells of a row of the Generic Remote page's table.
+	std::vector<std::string> cells(test::UiApp& app, const std::string& table, int control)
+	{
+		std::vector<std::string> texts;
+		for (const Json& cell : elements(app, "#" + table + " tr[control=\"" + std::to_string(control) + "\"] td"))
+			texts.push_back(cell.value("text", std::string()));
+		return texts;
 	}
 
 	bool open(test::UiApp& app)
@@ -814,4 +845,241 @@ TEST_CASE("the studio setup dialog's Global Quick Controls page sets up the remo
 	CHECK(cell("remote-controller") == "CC 7");
 	click(app, "#cancel");
 	CHECK(closed(app));
+}
+
+TEST_CASE("the quick controls' remote pages pick the MIDI output their values go to", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	click(app, "#devices-remote");
+	CHECK(selected(app, "remote-output") == "None");
+	pick(app, "remote-output", "dummy - Keys");
+	click(app, "#devices-global-remote");
+	pick(app, "global-remote-output", "dummy - Keys");
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("quickControl.remote").at("output") == "dummy/out/Keys");
+	CHECK(app.call("quickControl.globalRemote").at("output") == "dummy/out/Keys");
+}
+
+TEST_CASE("the studio setup dialog's Generic Remote page sets up controls, banks and assignments", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("track.add", {{"type", "audio"}, {"name", "Bass"}});
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	CHECK(element(app, "#page-generic-remote").at("visible") == true);
+	pick(app, "generic-input", "dummy - Keys");
+	pick(app, "generic-output", "dummy - Keys");
+	type(app, "#generic-smart-switch", 0, "300");
+	click(app, "#generic-auto-select");
+
+	// Two controls, the first with its fields changed, which its rows in both tables show.
+	click(app, "#generic-add");
+	click(app, "#generic-add");
+	CHECK(cells(app, "generic-controls", 2) ==
+		std::vector<std::string>{"Control 2", "Controller", "1", "0", "127", "Receive"});
+	click(app, "#generic-controls tr[control=\"1\"]");
+	type(app, "#generic-control-name", 0, "Knob");
+	pick(app, "generic-control-status", "Pitchbend");
+	pick(app, "generic-control-channel", "3");
+	type(app, "#generic-control-max", 0, "16383");
+	click(app, "#generic-transmit");
+	CHECK(cells(app, "generic-controls", 1) ==
+		std::vector<std::string>{"Knob", "Pitchbend", "3", "0", "16383", "Receive, Transmit"});
+
+	// The first control moves the first channel's pan, the second runs a command.
+	pick(app, "generic-device", "Mixer");
+	CHECK(selected(app, "generic-category") == "Selected");
+	pick(app, "generic-category", "1 - Bass");
+	pick(app, "generic-action", "Pan");
+	click(app, "#generic-notAutomated");
+	CHECK(cells(app, "generic-assignments", 1) ==
+		std::vector<std::string>{"Knob", "Mixer", "1 - Bass", "Pan", "Not Automated"});
+	click(app, "#generic-assignments tr[control=\"2\"]");
+	pick(app, "generic-device", "Command");
+	pick(app, "generic-category", "window");
+	pick(app, "generic-action", "studioSetup");
+	CHECK(cells(app, "generic-assignments", 2) ==
+		std::vector<std::string>{"Control 2", "Command", "window", "studioSetup", "Push Button"});
+	pick(app, "generic-category", "history");
+	pick(app, "generic-action", "undo");
+
+	// A second bank without assignments; nothing reaches the engine before Apply.
+	click(app, "#generic-add-bank");
+	CHECK(selected(app, "generic-bank") == "Bank 2");
+	CHECK(cells(app, "generic-assignments", 1) == std::vector<std::string>{"Knob", "None", "", "", ""});
+	type(app, "#generic-bank-name", 0, "Knobs");
+	click(app, "#generic-rename-bank");
+	CHECK(selected(app, "generic-bank") == "Knobs");
+	CHECK(app.call("genericRemote.setup").at("controls").empty());
+	click(app, "#apply");
+	const Json saved = app.call("genericRemote.setup");
+	INFO(saved.dump());
+	CHECK(saved.at("input") == "dummy/in/Keys");
+	CHECK(saved.at("output") == "dummy/out/Keys");
+	CHECK(saved.at("smartSwitchDelay") == 300);
+	CHECK(saved.at("autoSelect") == true);
+	CHECK(saved.at("bank") == 1);
+	REQUIRE(saved.at("controls").size() == 2);
+	CHECK(saved.at("controls")[0] ==
+		Json{{"name", "Knob"}, {"status", "pitchBend"}, {"channel", 2}, {"address", 0}, {"maxValue", 16383},
+			{"receive", true}, {"transmit", true}, {"relative", false}, {"pickup", false}});
+	REQUIRE(saved.at("banks").size() == 2);
+	CHECK(saved.at("banks")[0].at("assignments") ==
+		Json::array({Json{{"target", {{"type", "parameter"}, {"channel", 0}, {"target", {{"type", "pan"}}}}},
+						 {"pushButton", false}, {"toggle", false}, {"notAutomated", true}},
+			Json{{"target", {{"type", "command"}, {"command", "history.undo"}, {"parameters", Json::object()}}},
+				{"pushButton", true}, {"toggle", false}, {"notAutomated", false}}}));
+	CHECK(saved.at("banks")[1] == Json{{"name", "Knobs"}, {"assignments", Json::array({nullptr, nullptr})}});
+
+	// A number that isn't one keeps the dialog open with the message, and nothing is sent.
+	type(app, "#generic-control-address", 0, "high");
+	click(app, "#ok");
+	CHECK_THAT(element(app, "#studio-setup-message").value("text", std::string()), ContainsSubstring("Address"));
+	CHECK(app.call("genericRemote.setup") == saved);
+	click(app, "#devices-generic-remote");
+
+	// Delete takes the control out of every bank; Cancel drops what wasn't applied.
+	click(app, "#generic-controls tr[control=\"1\"]");
+	click(app, "#generic-delete");
+	click(app, "#generic-delete-bank");
+	CHECK(cells(app, "generic-controls", 1).at(0) == "Control 2");
+	CHECK(cells(app, "generic-assignments", 1).at(1) == "Command");
+	click(app, "#cancel");
+	CHECK(closed(app));
+	CHECK(app.call("genericRemote.setup") == saved);
+}
+
+TEST_CASE("the Generic Remote page keeps what isn't applied yet when a number is wrong", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	const Json before = app.call("genericRemote.setup");
+	pick(app, "generic-input", "dummy - Keys");
+	type(app, "#generic-smart-switch", 0, "\"soon\"");
+	click(app, "#generic-auto-select");
+	click(app, "#generic-add");
+	click(app, "#generic-add");
+	pick(app, "generic-device", "Command");
+	pick(app, "generic-category", "window");
+	pick(app, "generic-action", "studioSetup");
+	type(app, "#generic-control-address", 0, "high");
+	const std::vector<std::string> control = {"Control 2", "Controller", "1", "high", "127", "Receive"};
+	const std::vector<std::string> assignment = {"Control 2", "Command", "window", "studioSetup", "Push Button"};
+
+	// OK, Apply and Reset show the pages again, and this one still has everything.
+	for (const char* button : {"#ok", "#apply", "#reset-device"})
+	{
+		INFO(button);
+		click(app, button);
+		CHECK(app.call("genericRemote.setup") == before);
+		click(app, "#devices-generic-remote");
+		CHECK(selected(app, "generic-input") == "dummy - Keys");
+		CHECK(element(app, "#generic-smart-switch").at("value") == "\"soon\"");
+		CHECK(element(app, "#generic-auto-select").at("attributes").contains("checked"));
+		REQUIRE(elements(app, "#generic-controls tr").size() == 2);
+		CHECK(cells(app, "generic-controls", 2) == control);
+		CHECK(cells(app, "generic-assignments", 2) == assignment);
+	}
+
+	// With the numbers corrected, OK saves it all, the user interface's command as uiCommand.
+	type(app, "#generic-smart-switch", 0, "300");
+	type(app, "#generic-control-address", 0, "74");
+	click(app, "#ok");
+	CHECK(closed(app));
+	const Json saved = app.call("genericRemote.setup");
+	INFO(saved.dump());
+	CHECK(saved.at("input") == "dummy/in/Keys");
+	CHECK(saved.at("smartSwitchDelay") == 300);
+	CHECK(saved.at("autoSelect") == true);
+	REQUIRE(saved.at("controls").size() == 2);
+	CHECK(saved.at("controls")[1].at("address") == 74);
+	CHECK(saved.at("banks")[0].at("assignments") ==
+		Json::array({nullptr,
+			Json{{"target", {{"type", "uiCommand"}, {"command", "window.studioSetup"}, {"parameters", Json::object()}}},
+				{"pushButton", true}, {"toggle", false}, {"notAutomated", false}}}));
+}
+
+TEST_CASE("the Generic Remote page learns a control and imports and exports setup files", "[ui]")
+{
+	std::vector<std::unique_ptr<midi::Backend>> backends = keyboard();
+	auto& dummy = dynamic_cast<midi::DummyBackend&>(*backends.front());
+	test::UiApp app({900, 640}, std::move(backends));
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	pick(app, "generic-input", "dummy - Keys");
+	click(app, "#generic-add");
+
+	// Learn sends the page's setup, so that the engine has the control to learn.
+	click(app, "#generic-learn");
+	click(app, "#generic-controls tr[control=\"1\"]");
+	CHECK(app.call("genericRemote.setup").at("learn") == 0);
+	const std::unique_ptr<midi::Output> keys = dummy.openOutput("Keys");
+	audio::MidiMessage message;
+	message.size = 3;
+	message.bytes = {0x94, 60, 100};
+	keys->send(message, hostTime() - 1000000000);
+	if (!app.call("audio.get").at("running").get<bool>())
+		app.call("audio.render", {{"frames", 128}});
+	CHECK(app.waitUntil([&] { return cells(app, "generic-controls", 1).at(1) == "Note On"; }));
+	CHECK(cells(app, "generic-controls", 1) ==
+		std::vector<std::string>{"Control 1", "Note On", "5", "60", "127", "Receive"});
+
+	const test::TempDir folder;
+	const auto answer = [&](const std::string& button)
+	{
+		click(app, button);
+		REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+		app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {folder.path() / "remote.xml"});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	answer("#generic-export");
+	REQUIRE(std::filesystem::exists(folder.path() / "remote.xml"));
+	click(app, "#generic-delete");
+	CHECK(elements(app, "#generic-controls tr").empty());
+	answer("#generic-import");
+	CHECK(app.waitUntil([&] { return elements(app, "#generic-controls tr").size() == 1; }));
+	CHECK(cells(app, "generic-controls", 1).at(1) == "Note On");
+
+	// Closing the dialog ends a Learn that waits.
+	click(app, "#generic-controls tr[control=\"1\"]");
+	CHECK(app.call("genericRemote.setup").at("learn") == 0);
+	click(app, "#cancel");
+	CHECK(closed(app));
+	CHECK(app.waitUntil([&] { return app.call("genericRemote.setup").at("learn").is_null(); }));
+}
+
+TEST_CASE("the generic remote runs commands of the user interface and selects the track it moves", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "audio"}});
+	const Json second = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const auto control = [](int address)
+	{
+		return Json{{"name", "x"}, {"status", "cc"}, {"channel", 0}, {"address", address}, {"maxValue", 127},
+			{"receive", true}, {"relative", false}, {"pickup", false}};
+	};
+	app.call("genericRemote.set",
+		{{"autoSelect", true}, {"controls", Json::array({control(1), control(2)})},
+			{"banks",
+				Json::array({Json{{"name", "a"},
+					{"assignments",
+						Json::array(
+							{Json{{"target", {{"type", "parameter"}, {"channel", 1}, {"target", {{"type", "pan"}}}}},
+								 {"pushButton", false}, {"toggle", false}},
+								Json{{"target", {{"type", "uiCommand"}, {"command", "dialog.studioSetup"}}},
+									{"pushButton", true}, {"toggle", false}}})}}})}});
+	const auto move = [&](int address)
+	{
+		app.call("genericRemote.remoteInput",
+			{{"events", Json::array({Json{{"status", 0xB0}, {"channel", 0}, {"data1", address}, {"data2", 127}}})}});
+	};
+	// The project window's selection moves the track quick controls' focus, too.
+	move(1);
+	CHECK(app.waitUntil([&] { return app.call("quickControl.remote").at("track") == second; }));
+	move(2);
+	CHECK(app.waitUntil([&] { return open(app); }));
 }

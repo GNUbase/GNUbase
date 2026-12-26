@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "plugin/clap/lowlatency.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "pluginhost/noteconverter.h"
@@ -75,7 +76,8 @@ namespace gnubase::pluginhost::clap
 							 public plugin::Gui,
 							 public plugin::Timers,
 							 public plugin::FileDescriptors,
-							 public plugin::TrackInfoListener
+							 public plugin::TrackInfoListener,
+							 public plugin::LowLatency
 	{
 	public:
 		// [main] The thread it is created on is its main thread. Creates the CLAP plugin, which init() initializes.
@@ -158,6 +160,9 @@ namespace gnubase::pluginhost::clap
 		void fileDescriptorReady(int fd, uint32_t flags) noexcept override;
 		// TrackInfoListener: the channel's info changed, which the plugin reads through clap_host_track_info.
 		void trackInfoChanged() override;
+		// LowLatency: GNUbase's own CLAP extension (plugin/clap/lowlatency.h), for plugins that opt in.
+		bool setLowLatency(bool enabled) override;
+		bool lowLatency() const override;
 
 		// clap_host_t's callbacks and extensions, for the plugin; ClapPlugin::host(clapHost) is the adapter.
 		static ClapPlugin& host(const clap_host_t* clapHost) { return *static_cast<ClapPlugin*>(clapHost->host_data); }
@@ -295,6 +300,7 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
 		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
 		const clap_plugin_track_info_t* m_trackInfo = nullptr;
+		const clap_plugin_gnubase_low_latency_t* m_lowLatency = nullptr;
 
 		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
 		// parameters, which happens only while the plugin is inactive.

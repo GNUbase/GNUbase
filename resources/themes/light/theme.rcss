@@ -1879,6 +1879,14 @@
 	{
 		background-color: #6554c0;
 	}
+	.td-beat-line
+	{
+		background-color: #0969da;
+	}
+	.td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line
+	{
+		background-color: #6554c0;
+	}
 	.sa-bar
 	{
 		background-color: #0969da;

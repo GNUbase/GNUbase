@@ -63,10 +63,10 @@ namespace gnubase::engine
 		int channels = 2;
 		time::Samples length = 0;
 		// An audio event of a warped clip, or one that global transposition shifts (#1368), plays a media file of its
-		// own, the event's id: path played through this warp map (dsp::WarpReader) with the preset and the pitch map,
-		// from the event's start. Empty for a plain file.
+		// own, the event's id: path played through this warp map (dsp::WarpReader) with the algorithm and the pitch
+		// map, from the event's start. Empty for a plain file.
 		std::vector<dsp::WarpPoint> warp;
-		dsp::StretchPreset preset = dsp::StretchPreset::Quality;
+		dsp::StretchAlgorithm algorithm;
 		std::vector<dsp::PitchPoint> pitch;
 	};
 
@@ -589,6 +589,10 @@ namespace gnubase::engine
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
+		// The project's, which the channels here follow already: for exports that compile a project of their own
+		// (#3073). Not read on the audio thread.
+		std::vector<std::pair<ObjectId, ObjectId>> soloNotes;
+		std::optional<std::vector<ObjectId>> soloParts;
 	};
 
 	// Calls visit(owner, slot) for every insert slot, the channels' and then the output busses': owner is the id of

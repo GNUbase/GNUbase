@@ -1238,6 +1238,38 @@ TEST_CASE("a mixer window's Zones tab locks channels to the sides of its fader s
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == all; }));
 }
 
+TEST_CASE("a mixer window opened again still has its locked channels (#1880)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added piano = addTrack(app, "audio", "Piano");
+	const uint64_t input = bus(app, "input");
+	const Window first = openMixer(app, 1);
+	app.call("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {input}}, {"lockedRight", {piano.channel}}});
+	const auto locked = [&](Window window)
+	{
+		return strips(app, window, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{input} &&
+			strips(app, window, ".mixer-locked-zone[side=right]") == std::vector<uint64_t>{piano.channel};
+	};
+	REQUIRE(app.waitUntil([&] { return locked(first); }));
+
+	app.shell().close(*first);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) == nullptr; }));
+	const Window second = openMixer(app, 1);
+	CHECK(app.waitUntil([&] { return locked(second); }));
+
+	// A channel that goes leaves the locks.
+	app.call("track.remove", {{"track", piano.track}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			return strips(app, second, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{input} &&
+				strips(app, second, ".mixer-locked-zone[side=right]").empty();
+		}));
+	CHECK(strips(app, second, ".mixer-channels") == std::vector<uint64_t>{guitar.channel, bus(app, "output")});
+}
+
 TEST_CASE("a mixer window's History tab lists the mixer parameter changes and undoes and redoes them", "[ui]")
 {
 	test::UiApp app({1200, 700});
@@ -4275,6 +4307,43 @@ namespace
 		return guitar;
 	}
 
+	// A click on a switch of a track in the track list, until the UI has handed on everything that it led to.
+	struct Switched
+	{
+		size_t reads = 0; // project.get
+		double milliseconds = 0.0;
+		double longestStep = 0.0; // of the UI's loop, in milliseconds
+	};
+
+	Switched switchTrack(test::UiApp& app, uint64_t track, const std::string& control)
+	{
+		ui::EngineBinding& binding = app.appUi().binding();
+		// What the setup's views asked is answered first, as in drag().
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil([&binding] { return binding.waiting() == 0; }));
+		Switched result;
+		const ui::Subscription reads =
+			binding.onResult("project.get", [&result](const engine::Result&) { ++result.reads; });
+		const std::string button =
+			"#track-list listitem[value=\"" + std::to_string(track) + "\"] button[control=" + control + "]";
+		using Milliseconds = std::chrono::duration<double, std::milli>;
+		const auto start = std::chrono::steady_clock::now();
+		app.ui().click(std::nullopt, {button, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		REQUIRE(binding.waiting() != 0);
+		// Every step is timed, also the one that waits for the answer and rebuilds the views: waitUntil would run
+		// steps of its own between two looks.
+		while (binding.waiting() != 0)
+		{
+			const auto step = std::chrono::steady_clock::now();
+			REQUIRE(step - start < test::g_waitTimeout);
+			app.shell().step(std::chrono::milliseconds(0));
+			result.longestStep =
+				std::max(result.longestStep, Milliseconds(std::chrono::steady_clock::now() - step).count());
+		}
+		result.milliseconds = Milliseconds(std::chrono::steady_clock::now() - start).count();
+		return result;
+	}
+
 	// Every view read the whole project after each step of a drag, which lagged behind the mouse in large projects
 	// (#1881): the views take channel.changed instead, and read only after other changes. The test cases below drag in
 	// a project of 18 tracks, with the project window, the inspector and the mixer open. Each gesture has a test case
@@ -4463,6 +4532,55 @@ TEST_CASE("a fader drag in a project of 64 tracks reports its time per move", "[
 		<< sum / static_cast<double>(times.size()) << " ms per move on average, " << times[times.size() / 2]
 		<< " ms median, " << times[(times.size() * 9) / 10] << " ms at the 90th percentile; " << dragged.reads
 		<< " project reads");
+}
+
+TEST_CASE("the views share one project read after a track list switch", "[ui]")
+{
+	// #1880: each view that shows something of the project's tracks read the whole project for itself after a switch
+	// that changes its track, about nine reads. The project window, the inspector, the mixer, the tempo track editor
+	// and the floating transport panel are open.
+	DragFixture f;
+	REQUIRE(f.app.appUi().toggleTempoEditor() != nullptr);
+	f.app.keys().run("window.transportPanel", Json::object(), f.app.main(), nullptr);
+	CHECK(switchTrack(f.app, f.guitar.track, "write").reads == 1);
+	// The channel's switches change only channels, which the views take without a read (#1881).
+	CHECK(switchTrack(f.app, f.guitar.track, "mute").reads == 0);
+}
+
+TEST_CASE("a track list switch in a project of 64 tracks reports its time", "[ui][slow][benchmark]")
+{
+#ifdef GNUBASE_SANITIZED
+	SKIP("sanitizer builds are too slow to measure this");
+#endif
+	// A benchmark: from the click to every view showing the engine's answer, and the longest step of the UI's loop
+	// meanwhile, which is how long the UI doesn't react (#1880).
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	app.appUi().docking().open("inspector");
+	const Added guitar = addTracks(app, 64);
+	app.appUi().trackList()->select({guitar.track});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, strip(guitar.channel) + " fader").size() == 1; }, std::chrono::seconds(60)));
+	for (const char* control : {"write", "mute"})
+	{
+		std::vector<double> times;
+		std::vector<double> steps;
+		size_t reads = 0;
+		for (int click = 0; click < 20; ++click)
+		{
+			const Switched switched = switchTrack(app, guitar.track, control);
+			times.push_back(switched.milliseconds);
+			steps.push_back(switched.longestStep);
+			reads += switched.reads;
+		}
+		std::sort(times.begin(), times.end());
+		std::sort(steps.begin(), steps.end());
+		WARN("The track list's " << control << " in a project of 64 tracks, mixer and project window open: "
+								 << times[times.size() / 2] << " ms median until every view shows it, longest step "
+								 << steps[steps.size() / 2] << " ms median; " << reads << " project reads for "
+								 << times.size() << " clicks");
+	}
 }
 
 TEST_CASE("a drag counts only the queries sent during it, not those that the setup left out", "[ui]")

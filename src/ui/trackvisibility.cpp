@@ -148,7 +148,7 @@ namespace gnubase::ui
 	// ponytail: reads the whole project after every undo step, as the mixer does, for the tracks' names.
 	void TrackVisibility::requestProject()
 	{
-		m_binding.send("project.get", Json::object(),
+		m_binding.projectReads().read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())

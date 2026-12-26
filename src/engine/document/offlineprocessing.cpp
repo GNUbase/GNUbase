@@ -162,17 +162,26 @@ namespace gnubase::engine
 			}
 			if (type == "pitchShift")
 			{
-				allowOnly(settings, {"semitones", "cents", "timeCorrection", "preset", "formants"}, type);
+				allowOnly(settings,
+					{"semitones", "cents", "timeCorrection", "preset", "formants", "window", "smear", "formantShift"},
+					type);
 				require(boolSetting(settings, "timeCorrection", true),
 					"a pitch shift without time correction changes the clip's length, which offline processing "
 					"doesn't support yet: use time correction");
 				const std::vector<std::string> presets = dsp::stretchPresetNames();
+				const dsp::SpectralSettings spectral;
 				return {
 					{"semitones",
 						numberSetting(settings, "semitones", 0.0, -dsp::g_maxPitchSemitones, dsp::g_maxPitchSemitones)},
 					{"cents", numberSetting(settings, "cents", 0.0, -100.0, 100.0)}, {"timeCorrection", true},
 					{"preset", nameSetting(settings, "preset", "quality", presets)},
-					{"formants", boolSetting(settings, "formants", false)}};
+					{"formants", boolSetting(settings, "formants", false)},
+					{"window",
+						numberSetting(
+							settings, "window", spectral.window, dsp::g_minSpectralWindow, dsp::g_maxSpectralWindow)},
+					{"smear", numberSetting(settings, "smear", spectral.smear, 0.0, 100.0)},
+					{"formantShift",
+						numberSetting(settings, "formantShift", 0.0, -dsp::g_maxFormantShift, dsp::g_maxFormantShift)}};
 			}
 			allowOnly(settings, {}, type); // reverse, silence and dcOffset have none
 			return Json::object();
@@ -479,6 +488,10 @@ namespace gnubase::engine
 				stretch.semitones = settings.at("semitones").get<double>();
 				stretch.cents = settings.at("cents").get<double>();
 				stretch.preserveFormants = settings.at("formants").get<bool>();
+				// Processes from before #1858 have none of these.
+				stretch.spectral.window = settings.value("window", stretch.spectral.window);
+				stretch.spectral.smear = settings.value("smear", stretch.spectral.smear);
+				stretch.formantShift = settings.value("formantShift", 0.0);
 				const std::vector<std::vector<float>> shifted =
 					dsp::stretch(stage.channelsOf(start, end), stretch, [&stage] { stage.checkCancelled(); });
 				require(shifted.front().size() == static_cast<size_t>(end - start),
@@ -720,7 +733,8 @@ namespace gnubase::engine
 			"volume: dB, curve: -1 to 1}], the clip's gain along them}; stereoFlip {mode: flipLeftRight, "
 			"leftToStereo, rightToStereo, merge (the mean) or subtract (half of right minus left)}; pitchShift "
 			"{semitones, cents, timeCorrection: true (the only one for now: the clip keeps its length), preset: a "
-			"stretch preset name, formants: keeps the spectral envelope}. ";
+			"stretch preset name, formants: keeps the spectral envelope, window, smear and "
+			"formantShift: as in media.stretch}. ";
 		const std::string jobText =
 			"Renders the clip's processes, in order, from its source file into one new 32-bit float WAV file in the "
 			"media folder (the folder of recordings for a project without a file: save it first if there is none) "
