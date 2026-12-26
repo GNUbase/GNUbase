@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/tracklist.h"
+#include "ui/stringtable.h"
 
 #include "ui/canvas.h"
+#include "ui/localization.h"
 #include "ui/markers.h"
 #include "ui/midipatches.h"
 #include "ui/mixer.h"
@@ -662,7 +664,7 @@ namespace gnubase::ui
 								commands.push_back(
 									{{"command", "track.duplicate"}, {"parameters", {{"track", track}}}});
 						});
-					transaction("Duplicate Tracks", std::move(commands));
+					transaction(m_strings.text("undo.duplicateTracks"), std::move(commands));
 				}},
 			{"track.toggleFolding",
 				[this, selected]
@@ -836,7 +838,7 @@ namespace gnubase::ui
 						commands.push_back(
 							{{"command", "track.set"}, {"parameters", {{"track", track}, {"enabled", enabled}}}});
 				}
-				transaction(enabled ? "Enable Tracks" : "Disable Tracks", std::move(commands));
+				transaction(m_strings.text(enabled ? "undo.enableTracks" : "undo.disableTracks"), std::move(commands));
 			};
 		// Folder tracks (docs/features/folder-tracks.md, reference manual pp. 222-225).
 		for (const bool on : {false, true})
@@ -848,7 +850,8 @@ namespace gnubase::ui
 					if (m_tracks[m_index.at(track)].type == "folder")
 						commands.push_back(
 							{{"command", "track.set"}, {"parameters", {{"track", track}, {"groupChannel", on}}}});
-				transaction(on ? "Enable Group Channels" : "Disable Group Channels", std::move(commands));
+				transaction(
+					m_strings.text(on ? "undo.enableGroupChannels" : "undo.disableGroupChannels"), std::move(commands));
 			};
 			m_actions[on ? "track.moveSelectedToNewFolderWithGroupChannel" : "track.moveSelectedToNewFolder"] =
 				[this, on]
@@ -2649,19 +2652,22 @@ namespace gnubase::ui
 		const Json& json = m_display.project().at("tracks").at(m_index.at(track));
 		std::string rml = versionItems(json);
 		const std::string only = json.at("versions").size() > 1 ? std::string() : std::string(" disabled");
-		rml += R"(<menuseparator/>)"
-			   R"(<menuitem versions-action="trackVersions.new">New Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.duplicate">Duplicate Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.rename">Rename Version</menuitem>)"
-			   R"(<menuitem versions-action="trackVersions.remove")" +
-			only +
-			R"(>Delete Version</menuitem>)"
+		rml +=
 			R"(<menuseparator/>)"
-			R"(<menuitem versions-action="trackVersions.selectSameId">)"
-			R"(Select Tracks with Same Version ID</menuitem>)"
+			R"(<menuitem versions-action="trackVersions.new" data-i18n="menu.project.newVersion">New Version</menuitem>)"
+			R"(<menuitem versions-action="trackVersions.duplicate" data-i18n="menu.project.duplicateVersion">Duplicate Version</menuitem>)"
+			R"(<menuitem versions-action="trackVersions.rename" data-i18n="menu.project.renameVersion">Rename Version</menuitem>)"
+			R"(<menuitem versions-action="trackVersions.remove")" +
+			only +
+			R"( data-i18n="menu.project.deleteVersion">Delete Version</menuitem>)"
+			R"(<menuseparator/>)"
+			R"(<menuitem versions-action="trackVersions.selectSameId" data-i18n="menu.project.selectTracksWithSameVersionId">)"
+			R"(>Select Tracks with Same Version ID</menuitem>)"
 			R"(<menuitem versions-action="showVersionName")" +
-			std::string(m_showVersionName ? " checked" : "") + R"(>Show Version Name in Track List</menuitem>)";
+			std::string(m_showVersionName ? " checked" : "") +
+			R"( data-i18n="versions.showVersionName">Show Version Name in Track List</menuitem>)";
 		m_versionsMenu->SetInnerRML(rml);
+		localize(*m_versionsMenu, m_strings);
 	}
 
 	void TrackList::versionsMenuEvent(Rml::Event& event)
@@ -3227,7 +3233,8 @@ namespace gnubase::ui
 					commands.push_back(
 						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.at("id")}, {"read", !on}}}});
 			if (!commands.empty())
-				transaction("Read Automation", std::move(commands), showClick(button, row.id, name, !on));
+				transaction(
+					m_strings.text("undo.readAutomation"), std::move(commands), showClick(button, row.id, name, !on));
 			return;
 		}
 		if (name == "write")
@@ -3475,7 +3482,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_binding.sendStep(
-			0, m_outputStep, "Change MIDI Output", std::move(commands),
+			0, m_outputStep, m_strings.text("undo.changeMidiOutput"), std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 			{
 				if (!alive.expired())
@@ -3507,7 +3514,7 @@ namespace gnubase::ui
 		Json parameters = {{"channel", row->channel}, {param, value}};
 		const std::string what = stepKey(m_stepOwner, row->channel, param);
 		m_binding.sendStep(event.GetParameter<int>("gesture", 0), what,
-			name == "volume" ? "Change Volume" : "Change Pan",
+			m_strings.text(name == "volume" ? "undo.changeVolume" : "undo.changePan"),
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive), what, param](const engine::Result& result)
 			{
@@ -3991,7 +3998,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (const uint64_t track : tracks)
 			commands.push_back({{"command", "track.remove"}, {"parameters", {{"track", track}}}});
-		transaction("Remove Selected Tracks", std::move(commands));
+		transaction(m_strings.text("undo.removeSelectedTracks"), std::move(commands));
 	}
 
 	std::vector<uint64_t> TrackList::topSelection() const
@@ -4219,7 +4226,7 @@ namespace gnubase::ui
 		const std::string merge = "tracklist.addTrack " + std::to_string(++m_addTrackMerges);
 		const Json add = {{"command", "track.add"}, {"parameters", std::move(parameters)}};
 		m_binding.send("history.transaction",
-			{{"description", "Add track"}, {"merge", merge}, {"commands", Json::array({add})}},
+			{{"description", m_strings.text("undo.addTrack")}, {"merge", merge}, {"commands", Json::array({add})}},
 			[this, merge, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())
@@ -4229,7 +4236,8 @@ namespace gnubase::ui
 					{"parameters",
 						{{"channel", result.value.at("results").at(0).at("channel").at("id")}, {"midiInput", "none"}}}};
 				m_binding.send("history.transaction",
-					{{"description", "Add track"}, {"merge", merge}, {"commands", Json::array({set})}});
+					{{"description", m_strings.text("undo.addTrack")}, {"merge", merge},
+						{"commands", Json::array({set})}});
 			});
 	}
 
@@ -4481,6 +4489,6 @@ namespace gnubase::ui
 			commands.push_back(
 				{{"command", "track.move"}, {"parameters", {{"track", track}, {"parent", parent}, {"index", index}}}});
 		}
-		transaction("Move Tracks", std::move(commands));
+		transaction(m_strings.text("undo.moveTracks"), std::move(commands));
 	}
 }

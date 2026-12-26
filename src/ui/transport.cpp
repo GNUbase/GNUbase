@@ -256,20 +256,21 @@ namespace gnubase::ui
 		return std::clamp(60.0 / beat, time::g_minBpm, time::g_maxBpm);
 	}
 
-	std::string tapTempoMessage(const std::string& mode, bool tempoTrackActive, bool selection, bool playing)
+	std::string tapTempoMessage(
+		const StringTable& strings, const std::string& mode, bool tempoTrackActive, bool selection, bool playing)
 	{
-		std::string where = "inserts a tempo event at the cursor position";
+		std::string_view where = "transport.tapTempoAtCursor";
 		if (mode == "display")
-			where = "displays the tempo only";
+			where = "transport.tapTempoDisplayOnly";
 		else if (mode == "project" || (mode == "auto" && !tempoTrackActive))
-			where = tempoTrackActive ? "changes the first tempo event" : "sets the project tempo";
+			where = tempoTrackActive ? "transport.tapTempoChangeFirst" : "transport.tapTempoSetProject";
 		else if (mode == "selection" && !selection)
-			where = "inserts no tempo event without a selection";
+			where = "transport.tapTempoNoSelection";
 		else if (mode == "selection" || (mode == "auto" && selection))
-			where = "inserts a tempo event at the selection start";
+			where = "transport.tapTempoAtSelectionStart";
 		else if (mode == "playbackStart" || (mode == "auto" && playing))
-			where = "inserts a tempo event at the last playback start position";
-		return "Tap Tempo: " + where;
+			where = "transport.tapTempoAtPlaybackStart";
+		return strings.text("transport.tapTempoMessage", {{"what", strings.text(where)}});
 	}
 
 	TransportControls::~TransportControls()
@@ -960,7 +961,7 @@ namespace gnubase::ui
 		// Where the tempo goes, shown again with every tap.
 		const bool selection = m_selectionStart && m_selectionStart().has_value();
 		const std::string message =
-			tapTempoMessage(m_tapMode, m_tempoTrackActive, selection, m_status.value("playing", false));
+			tapTempoMessage(m_strings, m_tapMode, m_tempoTrackActive, selection, m_status.value("playing", false));
 		if (Rml::Element* document = m_document.get())
 		{
 			Rml::ElementList messages;
