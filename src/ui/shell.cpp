@@ -461,6 +461,12 @@ namespace gnubase::ui
 		}
 	}
 
+	void Shell::setSystemMenuBar(SystemMenuBar menuBar)
+	{
+		m_systemMenuBar = std::move(menuBar);
+		m_windows.setSystemMenuBar(*m_systemMenuBar);
+	}
+
 	void Shell::dragOut(Window& window, Point at)
 	{
 		if (m_drag || m_windows.windowPositionsKnown() || !m_dragOut || !m_dragOut(window))

@@ -2658,6 +2658,7 @@
 	"studioSetup.noMidiInput": "No MIDI input.",
 	"studioSetup.none": "None",
 	"studioSetup.notPresent": "Not Present",
+	"studioSetup.openConfigApp": "Open Config App",
 	"studioSetup.out": "Out",
 	"studioSetup.outputLatency": "Output Latency",
 	"studioSetup.pageDevice": "Audio Device",
