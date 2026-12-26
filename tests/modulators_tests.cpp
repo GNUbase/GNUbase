@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <memory>
 #include <set>
@@ -70,6 +71,16 @@ namespace
 		{
 			std::vector<double> result;
 			uint32_t left = static_cast<uint32_t>(steps) * g_modulationInterval;
+			const uint32_t total = left;
+			// The audio buffers cover the whole run; what the test set stays, the rest is silence.
+			for (auto& channel : own)
+				if (channel.size() < total)
+					channel.resize(total, 0.0f);
+			for (auto& bus : chain)
+				for (auto& channel : bus)
+					if (channel.size() < total)
+						channel.resize(total, 0.0f);
+			m_offset = 0;
 			while (left > 0)
 			{
 				const uint32_t frames = std::min(block, left);
@@ -110,9 +121,38 @@ namespace
 			played.revision = revision;
 			played.modulation = plan;
 			played.lanes = lanes;
-			player.process(played, fresh, transport, frames, g_rate, {5, 7}, {nullptr, nullptr, &processor}, delays,
-				source, fader, plugins);
+			// The player gets the block's audio: the buffers hold the whole run, so the block's start is m_offset.
+			for (auto& channel : own)
+				if (channel.size() < m_offset + frames)
+					channel.resize(m_offset + frames, 0.0f);
+			std::array<const float*, 2> ownNow = {own[0].data() + m_offset, own[1].data() + m_offset};
+			sideChainCount = 0;
+			for (const PlayedModulator& modulator : plan.modulators)
+				if (modulator.sideChainPort >= 0)
+					sideChainCount = std::max(sideChainCount, modulator.sideChainPort + 1);
+			for (int p = 0; p < sideChainCount; ++p)
+			{
+				auto& buses = chain[static_cast<size_t>(p)];
+				for (auto& channel : buses)
+					if (channel.size() < m_offset + frames)
+						channel.resize(m_offset + frames, 0.0f);
+				chainAudio[static_cast<size_t>(p)] = {buses[0].data() + m_offset, buses[1].data() + m_offset};
+				sideChainBuses[static_cast<size_t>(p)] = {chainAudio[static_cast<size_t>(p)].data(), 2};
+			}
+			player.process(played, fresh, transport, ownNow.data(), static_cast<int>(ownNow.size()),
+				sideChainCount > 0 ? sideChainBuses.data() : nullptr, sideChainCount, frames, g_rate, {5, 7},
+				{nullptr, nullptr, &processor}, delays, source, fader, plugins);
+			m_offset += frames;
 		}
+
+		// The audio the player takes as the channel's own (own, per channel) and as side-chain buses (chain, by port,
+		// per channel); run keeps what is set and pads with silence.
+		std::array<std::vector<float>, 2> own;
+		std::array<std::array<std::vector<float>, 2>, 9> chain;
+		std::array<std::array<float*, 2>, 9> chainAudio;
+		std::array<graph::AudioBus, 9> sideChainBuses{};
+		int sideChainCount = 0;
+		uint32_t m_offset = 0; // where the next block starts in own and chain
 
 		// The parameter's value at each frame of blocks as the fader or the plugin plays the events, the first block
 		// with automation's.
@@ -120,6 +160,7 @@ namespace
 		{
 			std::vector<double> result;
 			graph::EventBuffer& events = plan.targets[0].route == ModulationRoute::Fader ? fader : plugins;
+			m_offset = 0;
 			for (size_t block = 0; block < blocks; ++block)
 			{
 				events.clear();
@@ -225,18 +266,72 @@ TEST_CASE("the LFO's waveforms and their shapes", "[unit]")
 	CHECK(cycle(LfoWaveform::Log, 0.0).at(4) < 0.1);
 }
 
-TEST_CASE("sample and hold waveforms hold a random value per cycle, the same in every render", "[unit]")
+TEST_CASE("the envelope follower follows the level of its audio input", "[unit]")
 {
-	const auto play = [](LfoWaveform waveform)
-	{ return Rig(ModulatorType::Lfo, {{P::Frequency, g_perStep / 4}, {P::LfoWave, lfo(waveform)}}).run(64); };
-	const std::vector<double> held = play(LfoWaveform::SampleHold1);
-	CHECK(held == play(LfoWaveform::SampleHold1));
-	CHECK(std::set<double>(held.begin(), held.end()).size() == 16);
-	for (size_t i = 0; i < held.size(); ++i)
-		CHECK(held[i] == held[i / 4 * 4]);
-	const std::vector<double> alternating = play(LfoWaveform::SampleHold2);
-	for (size_t i = 0; i < alternating.size(); ++i)
-		CHECK((alternating[i] >= 0.5) == (i / 4 % 2 == 0));
+	// An almost instant attack and release make the output the input's level of the step.
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
+		rig.own[0].assign(2 * g_modulationInterval, 1.0F);
+		rig.own[0].resize(4 * g_modulationInterval, 0.0F);
+		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
+	}
+	// The gain scales the output, and only levels above the threshold are processed (p. 1052).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -6.0},
+				{P::EnvelopeGain, 0.5}});
+		rig.own[0].assign(4 * g_modulationInterval, 0.5F); // -6.02 dB, below the threshold
+		checkValues(rig.run(4), {0.0, 0.0, 0.0, 0.0});
+	}
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -7.0},
+				{P::EnvelopeGain, 0.5}});
+		rig.own[0].assign(4 * g_modulationInterval, 0.5F);
+		checkValues(rig.run(4), {0.25, 0.25, 0.25, 0.25});
+	}
+	// The attack and release smooth the level over the steps (p. 1052).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 1.0}, {P::EnvelopeRelease, 1.0}, {P::EnvelopeGain, 1.0}});
+		rig.own[0].assign(4 * g_modulationInterval, 1.0F);
+		rig.own[0].resize(8 * g_modulationInterval, 0.0F);
+		const double coefficient = 1.0 - std::exp(-(static_cast<double>(g_modulationInterval) / g_rate) / 0.001);
+		std::vector<double> expected;
+		double envelope = 0.0;
+		for (size_t step = 0; step < 8; ++step)
+		{
+			const double target = step < 4 ? 1.0 : 0.0;
+			envelope += (target - envelope) * coefficient;
+			expected.push_back(envelope);
+		}
+		checkValues(rig.run(8), expected);
+	}
+	// With a side-chain source, the side-chain signal is the input, not the track's own audio (pp. 1075-1076).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
+		rig.plan.modulators.back().sideChainPort = 1;
+		rig.own[0].assign(4 * g_modulationInterval, 0.5F);
+		rig.chain[1][0].assign(2 * g_modulationInterval, 1.0F);
+		rig.chain[1][0].resize(4 * g_modulationInterval, 0.0F);
+		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
+	}
+}
+
+TEST_CASE("a side-chained sample and hold takes the side-chain signal once per cycle", "[unit]")
+{
+	Rig rig(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
+	rig.plan.modulators.back().sideChainPort = 1;
+	for (size_t step = 0; step < 4; ++step)
+		rig.chain[1][0].insert(rig.chain[1][0].end(), g_modulationInterval, step % 2 == 0 ? 0.9F : 0.2F);
+	// The side-chain signal, sampled at each cycle's start, not the Input parameter.
+	checkValues(rig.run(4), {0.9, 0.2, 0.9, 0.2});
+	// Without a side-chain source, the Input parameter is the input (p. 1062).
+	Rig own(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
+	own.own[0].assign(4 * g_modulationInterval, 1.0F);
+	checkValues(own.run(4), {0.3, 0.3, 0.3, 0.3});
 }
 
 TEST_CASE("the step modulator plays its levels, with ramps on the edges its slope names", "[unit]")
@@ -740,6 +835,50 @@ TEST_CASE("an LFO in sync with the project chops a track's volume", "[integratio
 	CHECK(loudest(after, 0, after.size()) < 1e-4F);
 }
 
+TEST_CASE("an envelope follower side-chained from another track moves the track's volume", "[integration]")
+{
+	// The source track passes the device's sine on; the modulated track's Envelope Follower takes it as its
+	// side-chain input (pp. 1075-1076) and opens the fader by what it hears there, not by its own audio.
+	Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
+	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator},
+			{"sideChain", {{{"channel", sourceChannel}, {"level", 6.0}}}}}); // the sine's 0.5, doubled
+	// The follower's port on its channel's node is past the hosted instrument's 0.
+	const RenderModulator rendered = track.rendered();
+	REQUIRE(rendered.sideChain.size() == 1);
+	CHECK(rendered.sideChain.at(0).input == 1);
+	CHECK(rendered.sideChain.at(0).channel >= 0);
+	const double top = std::pow(10.0, 6.0 / 20.0);
+	track.connect({{"type", "volume"}}, 1.0 / top);
+	run(track.client, "transport.play");
+	const std::vector<float> samples = track.render(48000);
+	// The side-chain's level of 1.0 opens the fader to 0 dB: the track's own 0.5 sine plays at 0.5.
+	CHECK(loudest(samples, 24000, 47000) == Approx(0.5F).margin(0.01));
+
+	// At 0 dB the side-chain's 0.5 moves the fader half way up: -6 dB, so the sine plays at 0.25.
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"sideChain", {{{"channel", sourceChannel}, {"level", 0.0}}}}});
+	run(track.client, "audio.render", {{"frames", 48000}});
+	const std::vector<float> quieter =
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 49000}, {"frames", 40000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	CHECK(loudest(quieter, 0, quieter.size()) == Approx(0.25F).margin(0.01));
+
+	// Without the side-chain source, the track's own audio is the input (p. 1051): the same 0.5.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", nullptr}});
+	run(track.client, "audio.render", {{"frames", 48000}});
+	const std::vector<float> own =
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 98000}, {"frames", 40000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	CHECK(loudest(own, 0, own.size()) == Approx(0.25F).margin(0.01));
+	CHECK(track.rendered().sideChain.empty());
+}
+
 TEST_CASE("a macro knob moves a built-in plugin's parameter and the pan", "[integration]")
 {
 	Modulated track("macro", {{"value", 1.0}});
@@ -814,7 +953,7 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 {
 	Modulated track("lfo");
 	const Json types = run(track.client, "modulator.types").at("types");
-	CHECK(types.size() == 10);
+	CHECK(types.size() == 11);
 	std::atomic<int> announced = 0;
 	const Listener listener(
 		track.engine, [&announced](const Event& event) { announced += event.name == "modulators.changed" ? 1 : 0; });
@@ -866,6 +1005,163 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 		CHECK(track.list() == states[i]);
 	}
 	CHECK(announced == 3 * (static_cast<int>(states.size()) - 1));
+}
+
+TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with it", "[unit]")
+{
+	Modulated track("envelopeFollower");
+	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	const Json midi = run(track.client, "track.add", {{"type", "midi"}}).at("track");
+	const ObjectId midiChannel = midi.at("channel").get<ObjectId>();
+	const Json macro = run(track.client, "modulator.add", {{"track", track.track}, {"type", "macro"}})
+						   .at("modulator")
+						   .at("id");
+	const auto set = [&](const Json& sideChain)
+	{ return run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}); };
+	const auto refused = [&](const Json& sideChain, const std::string& why)
+	{ CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}),
+			ContainsSubstring(why)); };
+
+	// Only an Envelope Follower or Sample & Hold has a side-chain input (pp. 1075-1076).
+	CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", macro}, {"sideChain", Json::array({{{"channel", sourceChannel}}})}}),
+		ContainsSubstring("side-chain input"));
+	set({{{"channel", sourceChannel}, {"level", -6.0}, {"preFader", true}}});
+	const Json listed = track.list().at(0).at("sideChain");
+	REQUIRE(listed.size() == 1);
+	CHECK(listed.at(0).at("channel") == sourceChannel);
+	CHECK(listed.at(0).at("level") == -6.0);
+	CHECK(listed.at(0).at("preFader") == true);
+	set(Json::array()); // off again
+	CHECK(track.list().at(0).at("sideChain").empty());
+
+	refused({{{"channel", midiChannel}}}, "MIDI channel");
+	refused({{{"channel", 999}}}, "no channel");
+	refused({{{"channel", sourceChannel}, {"level", 100.0}}}, "dB");
+	refused({{{"channel", sourceChannel}, {"level", -200.0}}}, "dB");
+	Json nine = Json::array();
+	for (int i = 0; i < 9; ++i)
+		nine.push_back({{"channel", sourceChannel}});
+	refused(nine, "at most 8");
+	// A source that would come back to the modulator's channel through routing is refused as a loop: the source
+	// channel records an effect channel the modulator's channel plays to (pp. 1075-1076).
+	const ObjectId loopedChannel = run(track.client, "track.add", {{"type", "audio"}}).at("track").at("channel").get<ObjectId>();
+	const ObjectId effectChannel =
+		run(track.client, "track.add", {{"type", "effect"}}).at("track").at("channel").get<ObjectId>();
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}});
+	run(track.client, "channel.set", {{"channel", loopedChannel}, {"input", effectChannel}});
+	refused({{{"channel", loopedChannel}}}, "loop");
+	run(track.client, "channel.set", {{"channel", loopedChannel}, {"input", 0}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", 0}});
+	set({{{"channel", sourceChannel}, {"level", -3.0}}});
+
+	// It goes into the project file, and a copy of the track keeps it, pointing at the same source.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sidechain.dawproject").u8string();
+	run(track.client, "project.save", {{"path", file}});
+	const Json before = track.list();
+	const Json copy = run(track.client, "track.duplicate", {{"track", track.track}}).at("track");
+	const Json copied = run(track.client, "modulator.list", {{"track", copy.at("id")}}).at("modulators");
+	REQUIRE(copied.size() == 2);
+	CHECK(copied.at(0).at("sideChain") == before.at(0).at("sideChain"));
+	run(track.client, "project.new");
+	run(track.client, "project.load", {{"path", file}});
+	CHECK(track.list() == before);
+	// The source track's removal takes the side-chain source along.
+	run(track.client, "track.remove", {{"track", source.at("id")}});
+	CHECK(track.list().at(0).at("sideChain").empty());
+	run(track.client, "history.undo");
+	CHECK(track.list() == before);
+}
+
+TEST_CASE("modulator presets are saved, listed, loaded, removed and made the default", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId modulator = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+									 .at("modulator")
+									 .at("id")
+									 .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", modulator}, {"parameters", {{"frequency", 3.5}, {"waveform", 2}, {"shape", 0.25}}}});
+
+	// Nothing yet, then a saved preset, listed with its file.
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").empty());
+	std::atomic<int> changed = 0;
+	const Listener listener(
+		engine, [&changed](const Event& event) { changed += event.name == "modulator.presetsChanged" ? 1 : 0; });
+	const Json saved = run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "Wobble"}});
+	CHECK(saved.at("name") == "Wobble");
+	CHECK(std::filesystem::is_regular_file(saved.at("file").get<std::string>()));
+	const Json listed = run(client, "modulator.presets", {{"type", "lfo"}}).at("presets");
+	REQUIRE(listed.size() == 1);
+	CHECK(listed.at(0).at("name") == "Wobble");
+	CHECK(listed.at(0).at("file") == saved.at("file"));
+	CHECK(listed.at(0).at("default") == false);
+	CHECK(changed == 1);
+
+	// Loading it applies the settings, in one undo step, but not the connections.
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	const int position = run(client, "history.get").at("position").get<int>();
+	run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", 1.0}}}});
+	const Json loaded = run(client, "modulator.loadPreset", {{"modulator", modulator}, {"name", "Wobble"}});
+	CHECK(loaded.at("modulator").at("parameters").at("frequency") == 3.5);
+	CHECK(loaded.at("modulator").at("parameters").at("waveform") == 2);
+	CHECK(loaded.at("modulator").at("connections").size() == 1);
+	CHECK(run(client, "history.get").at("position") == position + 2);
+	run(client, "history.undo");
+	CHECK(run(client, "modulator.list").at("modulators").at(0).at("parameters").at("frequency") == 1.0);
+
+	// Another type's preset doesn't load, and a missing one doesn't either.
+	const ObjectId shaper = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "shaper"}})
+								.at("modulator")
+								.at("id")
+								.get<ObjectId>();
+	CHECK_THAT(reject(client, "modulator.loadPreset", {{"modulator", shaper}, {"name", "Wobble"}}),
+		ContainsSubstring("another modulator type"));
+	CHECK_THAT(reject(client, "modulator.loadPreset", {{"modulator", modulator}, {"name", "None"}}),
+		ContainsSubstring("no lfo preset"));
+	CHECK_THAT(reject(client, "modulator.presets", {{"type", "wobble"}}), ContainsSubstring("no modulator type"));
+
+	// The default preset, which a new modulator of the type starts with (p. 1075).
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	run(client, "modulator.setDefaultPreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	const Json defaults = run(client, "modulator.defaultPresets").at("defaults");
+	REQUIRE(defaults.size() == 1);
+	CHECK(defaults.at(0).at("type") == "lfo");
+	CHECK(defaults.at(0).at("name") == "Wobble");
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").at(0).at("default") == true);
+	const Json added = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(added.at("modulator").at("parameters").at("frequency") == 3.5);
+	CHECK(added.at("modulator").at("parameters").at("shape") == 0.25);
+	// Given parameters win over the default preset's.
+	const Json explicit_ = run(client, "modulator.add",
+		{{"track", track.at("id")}, {"type", "lfo"}, {"parameters", {{"frequency", 9.0}}}});
+	CHECK(explicit_.at("modulator").at("parameters").at("frequency") == 9.0);
+	CHECK(explicit_.at("modulator").at("parameters").at("shape") == 0.25);
+	// savePreset with default true does the same as setDefaultPreset.
+	run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", 2.0}}}});
+	run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "Slow"}, {"default", true}});
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").at(0).at("name") == "Slow");
+	const Json withDefault = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(withDefault.at("modulator").at("parameters").at("frequency") == 2.0);
+	run(client, "modulator.clearDefaultPreset", {{"type", "lfo"}});
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	const Json plain = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(plain.at("modulator").at("parameters").at("frequency") == 1.0);
+	// Removing the preset clears the default too.
+	run(client, "modulator.setDefaultPreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	run(client, "modulator.removePreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").size() == 1);
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	CHECK(!std::filesystem::is_regular_file(saved.at("file").get<std::string>()));
+	CHECK(changed >= 5);
+	// A name that can't be a file name is refused.
+	CHECK_THAT(reject(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "a/b"}}),
+		ContainsSubstring("name"));
 }
 
 TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")

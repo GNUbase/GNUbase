@@ -1842,10 +1842,17 @@ TEST_CASE("modulators added, connected, changed and removed while they play pass
 	run("audio.render", {{"frames", 4800}});
 	Json modulator;
 	const Json types = run("modulator.types", Json::object()).at("types");
-	for (size_t i = 0; i < 8; ++i)
+	// A side-chain source for the types that take one, so their audio path runs too.
+	const Json source = run("track.add", {{"type", "audio"}}).at("track");
+	const uint64_t sourceChannel = source.at("channel").get<uint64_t>();
+	for (size_t i = 0; i < types.size(); ++i)
 	{
-		modulator =
-			run("modulator.add", {{"track", track.at("id")}, {"type", types.at(i).at("id")}}).at("modulator").at("id");
+		const std::string id = types.at(i).at("id").get<std::string>();
+		if (i >= 8) // a track has at most 8 modulators
+			run("modulator.remove", {{"modulator", modulator}});
+		modulator = run("modulator.add", {{"track", track.at("id")}, {"type", id}}).at("modulator").at("id");
+		if (id == "envelopeFollower" || id == "sampleHold")
+			run("modulator.set", {{"modulator", modulator}, {"sideChain", {{{"channel", sourceChannel}}}}});
 		run("modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.1}});
 		run("modulator.connect",
 			{{"modulator", modulator}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
