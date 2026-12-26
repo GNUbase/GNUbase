@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,6 +61,6 @@ namespace gnubase::pluginhost::ara
 		ARA::ARAAudioSourceRef m_source = nullptr;
 		ARA::ARAAudioModificationRef m_modification = nullptr;
 		ARA::ARAPlaybackRegionRef m_region = nullptr;
-		bool m_initialized = false; // the factory
+		std::map<const ARA::ARAFactory*, int>* m_factoryUses = nullptr;
 	};
 }
