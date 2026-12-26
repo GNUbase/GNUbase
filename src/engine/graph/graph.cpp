@@ -74,6 +74,8 @@ namespace gnubase::engine::graph
 			// Only the output busses that nothing takes in play on the device, as in the engine's hardware routing.
 			graph.nodes.back().toDevice =
 				bus.direction == BusDirection::Output && bus.parent < 0 && bus.parentChannel == 0;
+			graph.nodes.back().deviceInput =
+				bus.direction == BusDirection::Input && bus.parent < 0 && bus.slots.empty();
 		}
 		const int firstChannel = static_cast<int>(snapshot.busses.size());
 		for (const RenderChannel& channel : snapshot.channels)
@@ -96,6 +98,8 @@ namespace gnubase::engine::graph
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({kind, object, bus.format, nullptr});
 				graph.nodes.back().toDevice = graph.nodes[i].toDevice;
+				if (kind == NodeKind::BusSource)
+					graph.nodes.back().deviceInput = bus.direction == BusDirection::Input && bus.parent < 0;
 				if (previous >= 0)
 					graph.audio.push_back({previous, node});
 				previous = node;
@@ -699,6 +703,7 @@ namespace gnubase::engine::graph
 			node.identity = desc.identity;
 			node.chainOf = desc.chainOf;
 			node.toDevice = desc.toDevice;
+			node.deviceInput = desc.deviceInput;
 			node.channels = channelCount(desc.format);
 			node.outputChannels = desc.output == ChannelFormat::None ? node.channels : channelCount(desc.output);
 			node.processor = desc.processor.get();
@@ -1389,7 +1394,7 @@ namespace gnubase::engine::graph
 	{
 		const Node& node = m_nodes[i];
 		float* const* audio = m_channels.data() + node.firstChannel;
-		if (node.kind != NodeKind::InputBus || !node.audioInputs.empty()) // input child busses sum their parent's
+		if (!node.deviceInput && (node.kind != NodeKind::InputBus || !node.audioInputs.empty()))
 			for (int c = 0; c < std::max(node.channels, node.outputChannels); ++c)
 				std::memset(audio[c], 0, frames * sizeof(float));
 		for (size_t input = 0; input < node.audioInputs.size(); ++input)

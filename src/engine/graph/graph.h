@@ -68,6 +68,8 @@ namespace gnubase::engine::graph
 		// An output bus that plays on the device: no parent bus, no parent channel (#71). With plugin slots, each of
 		// its nodes, from its source node to its own (#2911).
 		bool toDevice = false;
+		// A top-level input bus's entry node, into whose buffer the device's input is written before it processes.
+		bool deviceInput = false;
 		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
 		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
 		// because something other than the graph reads its buffers or events after process, as the audio thread's
@@ -427,8 +429,9 @@ namespace gnubase::engine::graph
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
-			bool toDevice = false; // a node of an output bus that plays on the device
-			bool live = true;      // processed in the device's block; otherwise prefetched
+			bool toDevice = false;    // a node of an output bus that plays on the device
+			bool deviceInput = false; // device input is written into this node's buffer before it processes
+			bool live = true;         // processed in the device's block; otherwise prefetched
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its

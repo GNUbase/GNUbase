@@ -415,23 +415,29 @@ TEST_CASE("the plugin commands work on an output bus's slots, with undo and even
 	run(client, "history.undo");
 	CHECK(busOf(client, main).at("preFaderSlots") == 16);
 
-	// Input busses and child busses have none.
+	// An input bus has inserts too; child busses have none.
 	const ObjectId child = run(client, "bus.add", {{"parent", main}, {"format", "mono"}, {"parentChannels", {0}}})
 							   .at("bus")
 							   .at("id")
 							   .get<ObjectId>();
-	for (const ObjectId other : {bus(client, "input"), child})
-	{
-		CHECK_THAT(reject(client, "plugin.insert", {{"channel", other}, {"plugin", "builtin:eq"}}),
-			ContainsSubstring("top-level output busses"));
-		reject(client, "plugin.move", {{"slot", gain}, {"channel", other}, {"index", 0}});
-		reject(client, "bus.set", {{"bus", other}, {"preFaderSlots", 1}});
-		reject(client, "parameter.list", {{"channel", other}});
-		CHECK(!busOf(client, other).contains("slots"));
-	}
+	const ObjectId input = bus(client, "input");
+	const ObjectId inputEq = insert(client, input, "builtin:eq");
+	CHECK(busOf(client, input).at("slots") == Json::array({inputEq}));
+	CHECK(run(client, "plugin.get", {{"slot", inputEq}}).at("slot").at("channel") == input);
+	run(client, "bus.set", {{"bus", input}, {"preFaderSlots", 0}});
+	CHECK(run(client, "plugin.get", {{"slot", inputEq}}).at("slot").at("preFader") == false);
+	run(client, "history.undo");
+	CHECK(busOf(client, input).at("preFaderSlots") == 16);
+	CHECK(!run(client, "parameter.list", {{"channel", input}}).at("parameters").empty());
+	CHECK_THAT(reject(client, "plugin.insert", {{"channel", child}, {"plugin", "builtin:eq"}}),
+		ContainsSubstring("top-level busses"));
+	reject(client, "plugin.move", {{"slot", gain}, {"channel", child}, {"index", 0}});
+	reject(client, "bus.set", {{"bus", child}, {"preFaderSlots", 1}});
+	reject(client, "parameter.list", {{"channel", child}});
+	CHECK(!busOf(client, child).contains("slots"));
 	const ObjectId mono = addTrack(client, {{"type", "audio"}, {"format", "mono"}});
 	CHECK_THAT(reject(client, "plugin.set", {{"slot", gain}, {"split", {{"left", mono}, {"right", mono}}}}),
-		ContainsSubstring("output bus"));
+		ContainsSubstring("on a bus"));
 	// Nor is an output bus's plugin a routing destination.
 	reject(client, "channel.set", {{"channel", channel}, {"output", gain}});
 
@@ -442,7 +448,7 @@ TEST_CASE("the plugin commands work on an output bus's slots, with undo and even
 		ContainsSubstring("at most 16"));
 }
 
-TEST_CASE("a bus insert's parameter changes while tracks write automation, and gets no lane", "[integration]")
+TEST_CASE("a bus insert's parameter writes with the bus's Write Automation, and not with a track's", "[integration]")
 {
 	Engine engine;
 	Client client(engine);
@@ -458,10 +464,21 @@ TEST_CASE("a bus insert's parameter changes while tracks write automation, and g
 	run(client, "parameter.set", {{"channel", main}, {"target", target(gain, g_gain)}, {"released", true}});
 	CHECK_THAT(parameterValue(client, main, gain, g_gain), WithinAbs(-6.0, 1e-9));
 	CHECK(run(client, "project.get").at("automation").empty());
-	// A track's own control does write then.
+
+	// The bus's W writes every parameter of the bus, creating the lane.
+	run(client, "bus.set", {{"bus", main}, {"writeAutomation", true}});
+	setParameter(client, main, gain, g_gain, -9.0);
+	Json automation = run(client, "project.get").at("automation");
+	REQUIRE(automation.size() == 1);
+	CHECK(automation.at(0).at("bus") == main);
+	CHECK(automation.at(0).at("target") == target(gain, g_gain));
+	CHECK(!automation.at(0).at("points").empty());
+
+	// A track's own control does write then too.
 	run(client, "parameter.set",
 		{{"channel", track.at("channel").at("id")}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
-	CHECK(run(client, "project.get").at("automation").size() == 1);
+	automation = run(client, "project.get").at("automation");
+	CHECK(automation.size() == 2);
 }
 
 TEST_CASE("a removed or replaced output bus takes its plugins with it, and undo brings them back", "[unit]")

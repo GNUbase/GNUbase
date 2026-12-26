@@ -202,7 +202,8 @@ namespace gnubase::engine
 		HardwareRouting directRouting = {};
 		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
 		bool writeAutomation = false;
-		// Top-level output busses: the insert slots (master effects, reference manual p. 545), as Channel::slots.
+		// Top-level busses: the insert slots (master effects and input effects, reference manual p. 545), as
+		// Channel::slots.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<ObjectId> slots = {};
 		size_t preFaderSlots = g_maxSlots; // as Channel::preFaderSlots
@@ -2785,7 +2786,7 @@ namespace gnubase::engine
 		return std::any_of(project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
 	}
 
-	// The insert slots of a channel with audio or of a top-level output bus, which Slot::channel names; no slots
+	// The insert slots of a channel with audio or of a top-level bus, which Slot::channel names; no slots
 	// (nullptr) for anything else.
 	template <typename Ids, typename Count> struct InsertChainOf
 	{

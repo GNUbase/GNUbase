@@ -834,6 +834,46 @@ namespace gnubase::engine
 
 		// Automation.
 
+		// The target of a lane for a plugin in one of a track's or a bus's slots.
+		AutomationTarget pluginAutomationTarget(const Project& project, const char* ownerKind, ObjectId owner,
+			const std::vector<ObjectId>& slots, const Json& json)
+		{
+			for (const auto& [key, value] : json.items())
+				require(key == "type" || key == "slot" || key == "parameter",
+					std::string("target.") + key + " doesn't belong to a plugin target");
+			require(json.contains("slot") && json.at("slot").is_number_unsigned(),
+				"target.slot must be a slot id (see plugin.list)");
+			AutomationTarget target;
+			target.type = AutomationTargetType::Plugin;
+			target.slot = json.at("slot").get<ObjectId>();
+			require(std::find(slots.begin(), slots.end(), target.slot) != slots.end(),
+				std::string(ownerKind) + " " + idText(owner) + " has no plugin slot " + idText(target.slot));
+			const Slot& slot = project.slots.at(target.slot);
+			require(json.contains("parameter"), "target.parameter is required");
+			const auto parameter = json.at("parameter").get<int64_t>();
+			require(isParameterId(json.at("parameter")), "target.parameter must be a parameter id");
+			const processors::BuiltinInfo* builtin = processors::findBuiltinPlugin(slot.plugin);
+			bool known =
+				builtin != nullptr && processors::findParameter(*builtin, static_cast<uint32_t>(parameter)) != nullptr;
+			if (!known)
+			{
+				// A plugin that isn't built in reported its parameters when the engine made it (#70).
+				const auto reported = project.pluginParameters.find(slot.id);
+				known = reported != project.pluginParameters.end() &&
+					std::any_of(reported->second.begin(), reported->second.end(),
+						[&parameter](const PluginParameter& each)
+						{
+							return each.id == static_cast<uint32_t>(parameter) && each.automatable && !each.hidden &&
+								!each.readOnly;
+						});
+			}
+			require(known,
+				slot.plugin + " has no parameter " + json.at("parameter").dump() +
+					" to automate (a plugin reports its parameters once it runs)");
+			target.parameter = static_cast<uint32_t>(parameter);
+			return target;
+		}
+
 		// A lane's target from a command, checked against the track it automates.
 		AutomationTarget automationTarget(const Project& project, const Track& track, const Json& json)
 		{
@@ -927,38 +967,8 @@ namespace gnubase::engine
 				break;
 			}
 			case AutomationTargetType::Plugin:
-			{
-				only({"slot", "parameter"});
-				require(json.contains("slot") && json.at("slot").is_number_unsigned(),
-					"target.slot must be a slot id (see plugin.list)");
-				target.slot = json.at("slot").get<ObjectId>();
-				require(std::find(channel.slots.begin(), channel.slots.end(), target.slot) != channel.slots.end(),
-					"track " + idText(track.id) + " has no plugin slot " + idText(target.slot));
-				const Slot& slot = project.slots.at(target.slot);
-				require(json.contains("parameter"), "target.parameter is required");
-				const auto parameter = json.at("parameter").get<int64_t>();
-				require(isParameterId(json.at("parameter")), "target.parameter must be a parameter id");
-				const processors::BuiltinInfo* builtin = processors::findBuiltinPlugin(slot.plugin);
-				bool known = builtin != nullptr &&
-					processors::findParameter(*builtin, static_cast<uint32_t>(parameter)) != nullptr;
-				if (!known)
-				{
-					// A plugin that isn't built in reported its parameters when the engine made it (#70).
-					const auto reported = project.pluginParameters.find(slot.id);
-					known = reported != project.pluginParameters.end() &&
-						std::any_of(reported->second.begin(), reported->second.end(),
-							[&parameter](const PluginParameter& each)
-							{
-								return each.id == static_cast<uint32_t>(parameter) && each.automatable &&
-									!each.hidden && !each.readOnly;
-							});
-				}
-				require(known,
-					slot.plugin + " has no parameter " + json.at("parameter").dump() +
-						" to automate (a plugin reports its parameters once it runs)");
-				target.parameter = static_cast<uint32_t>(parameter);
+				target = pluginAutomationTarget(project, "track", track.id, channel.slots, json);
 				break;
-			}
 			case AutomationTargetType::Strip:
 				only({"parameter"});
 				require(channel.format != ChannelFormat::None,
@@ -1017,11 +1027,17 @@ namespace gnubase::engine
 			return *bus;
 		}
 
-		// The target of a lane on a bus: a parameter of the strip's sections (#2339) or, on a top-level output bus, a
-		// direct routing switch (#108).
-		AutomationTarget busAutomationTarget(const Bus& bus, const Json& json)
+		// The target of a lane on a bus: a parameter of the strip's sections (#2339), a parameter of the plugins in its
+		// slots or, on a top-level output bus, a direct routing switch (#108).
+		AutomationTarget busAutomationTarget(const Project& project, const Bus& bus, const Json& json)
 		{
 			AutomationTarget target;
+			if (json.at("type") == "plugin")
+			{
+				const ConstInsertChain chain = insertChain(project, bus.id);
+				require(static_cast<bool>(chain), "only a top-level bus has plugin slots");
+				return pluginAutomationTarget(project, "bus", bus.id, *chain.slots, json);
+			}
 			if (json.at("type") == "directRoute")
 			{
 				require(hasHardwareRouting(bus), "only a top-level output bus has direct routing");
@@ -1035,8 +1051,8 @@ namespace gnubase::engine
 				return target;
 			}
 			require(json.at("type") == "strip",
-				"a bus has lanes of strip parameters and direct routing switches only: target.type must be strip or "
-				"directRoute");
+				"a bus has lanes of strip parameters, its plugins' parameters and direct routing switches only: "
+				"target.type must be strip, plugin or directRoute");
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
@@ -1180,7 +1196,7 @@ namespace gnubase::engine
 				if (const auto track = project.trackById.find(owner); track != project.trackById.end())
 					automationTarget(project, track->second, toJson(target));
 				else
-					busAutomationTarget(busWithId(project, owner), toJson(target));
+					busAutomationTarget(project, busWithId(project, owner), toJson(target));
 				return true;
 			}
 			catch (const CommandError&)
@@ -1409,7 +1425,7 @@ namespace gnubase::engine
 			if (parameters.contains("bus"))
 			{
 				lane.bus = parameters.at("bus").get<ObjectId>();
-				lane.target = busAutomationTarget(busWithId(project, lane.bus), parameters.at("target"));
+				lane.target = busAutomationTarget(project, busWithId(project, lane.bus), parameters.at("target"));
 			}
 			else
 			{
@@ -3727,8 +3743,7 @@ namespace gnubase::engine
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
 			if (parameters.contains("preFaderSlots"))
 			{
-				require(
-					static_cast<bool>(insertChain(project, bus.id)), "only a top-level output bus has preFaderSlots");
+				require(static_cast<bool>(insertChain(project, bus.id)), "only a top-level bus has preFaderSlots");
 				const auto count = parameters.at("preFaderSlots").get<int64_t>();
 				requireRange(count, 0, static_cast<int64_t>(g_maxSlots), "preFaderSlots");
 				bus.preFaderSlots = static_cast<size_t>(count);
@@ -5653,6 +5668,8 @@ namespace gnubase::engine
 		const auto channel = project.channels.find(owner);
 		if (channel == project.channels.end() && !isBus(project, owner))
 			return std::nullopt;
+		const bool onChannel = channel != project.channels.end();
+		const ObjectId laneOwner = onChannel ? channel->second.track : owner;
 		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
 			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin,
@@ -5697,14 +5714,6 @@ namespace gnubase::engine
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
-		// The plugins on an output bus have no automation lanes to write (#2911).
-		if (channel == project.channels.end())
-		{
-			for (const Json& change : parameters.at("changes"))
-				if (change.value("record", true) && change.at("kind") == "begin")
-					touchParameter(project, owner, toJson(target), context);
-			return false;
-		}
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -5727,13 +5736,13 @@ namespace gnubase::engine
 			// gesture as of now, where the locate ended the pass, not at the end's old sample (#2541).
 			if (kind == "end")
 			{
-				releaseAutomationLane(project, context, channel->second.track, target, stale ? nullptr : &write);
+				releaseAutomationLane(project, context, laneOwner, target, stale ? nullptr : &write);
 				continue;
 			}
 			// A begin writes nothing, so its stamp doesn't matter. A flush of a plugin that is off has none.
 			if (kind == "begin")
 			{
-				touchParameter(project, channel->second.id, toJson(target), context);
+				touchParameter(project, owner, toJson(target), context);
 				continue;
 			}
 			// A change queued before a locate that reaches the writer after it belongs to the playback before the
@@ -5745,8 +5754,8 @@ namespace gnubase::engine
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
 			write.before = before;
-			wrote = writeAutomationPoint(project, context, channel->second.track, target,
-						change.at("value").get<double>(), transport, write) ||
+			wrote = writeAutomationPoint(
+						project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
 				wrote;
 		}
 		return wrote;
@@ -7843,7 +7852,8 @@ namespace gnubase::engine
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
 				"channel with plugin slots a channelSource node with what plays on the channel, a pluginSlot node per "
-				"slot before the fader and, after the channel's node, one per slot after the fader; an output bus with "
+				"slot before the fader and, after the channel's node, one per slot after the fader; a top-level bus "
+				"with "
 				"plugin slots has a busSource node, its pluginSlot nodes with a busFader node before the first after "
 				"the fader, and its own node last; and while channels "
 				"listen a listen node per listening channel, which receives the channel's output and glides it in and "
@@ -8135,7 +8145,8 @@ namespace gnubase::engine
 				"channel (output direction), with more channels. direction may be left out. parentChannels are the "
 				"parent's channel indices, one per child channel, by default the speakers both formats have. "
 				"A child has no ports of its own; a group/effect child enters before its parent's processing. "
-				"Group/effect children are destinations for outputs and sends.",
+				"Group/effect children are destinations for outputs and sends. A top-level bus has insert slots "
+				"(plugin.insert).",
 				objectSchema({{"direction", directions}, {"name", stringSchema}, {"format", formats},
 					{"channels", integerSchema}, {"ports", portNames}, {"parent", idSchema},
 					{"parentChannels", arraySchema(integerSchema)}}),
@@ -8160,8 +8171,9 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter and "
-				"every switch of directRouting writes while playback runs as the lane's write does, one without a "
+				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter, every "
+				"parameter of the plugins in its slots and every switch of directRouting writes while playback runs as "
+				"the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
 				"channel.set. "
@@ -8169,8 +8181,7 @@ namespace gnubase::engine
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
 				"to it unless summing; leaving summing keeps the lowest active slot, or slot 1 if none. "
-				"preFaderSlots says how many of a top-level output bus's insert slots (plugin.insert), from the top, "
-				"are "
+				"preFaderSlots says how many of a top-level bus's insert slots (plugin.insert), from the top, are "
 				"before its fader, as in channel.set. "
 				"Input bus processing is printed into recordings while graph capture has room; overflowing inputs "
 				"record their device ports without bus processing. Enabling the limiter adds 1 ms of look-ahead "
@@ -8250,7 +8261,7 @@ namespace gnubase::engine
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
 				"(outputs). The automation lanes of the old busses are removed, and so are the insert effects of old "
-				"output busses (plugin.insert): presets keep none. Restores saved Pre, EQ and Strip sections; old "
+				"busses (plugin.insert): presets keep none. Restores saved Pre, EQ and Strip sections; old "
 				"presets have them off. Returns the new busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
@@ -9301,10 +9312,11 @@ namespace gnubase::engine
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
-				"of strip parameters and, on a top-level output bus, of its direct routing switches (directRoute) "
-				"only: its pre, equalizer and strip sections, as parameter.list names them "
-				"(target.type strip and target.parameter); the lane has track 0 and bus set, and plays on the bus "
-				"before its fader. Its points are musical (ticks).",
+				"of strip parameters, of the parameters of the plugins in its slots (target.type plugin, target.slot "
+				"and target.parameter, as parameter.list names them; a top-level bus has slots, #3045) and, on a "
+				"top-level output bus, of its direct routing switches (directRoute): its pre, equalizer and strip "
+				"sections (target.type strip and target.parameter); the lane has track 0 and bus set, and plays on "
+				"the bus before its fader. Its points are musical (ticks).",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}, {"target", target}, {"read", booleanSchema},
 								 {"write", booleanSchema}, {"suspendRead", booleanSchema},
 								 {"suspendWrite", booleanSchema}, {"linked", booleanSchema}},

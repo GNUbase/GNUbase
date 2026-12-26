@@ -591,7 +591,7 @@ namespace gnubase::engine
 					? Chain{&channel->second.slots, &channel->second.preFaderSlots}
 					: Chain{};
 			for (auto& bus : project.busses)
-				if (bus.id == owner && bus.direction == BusDirection::Output && bus.parent == 0)
+				if (bus.id == owner && bus.parent == 0)
 					return Chain{&bus.slots, &bus.preFaderSlots};
 			return Chain{};
 		}

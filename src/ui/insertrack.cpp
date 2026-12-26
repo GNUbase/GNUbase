@@ -633,7 +633,7 @@ namespace gnubase::ui
 			return;
 		m_showing = true;
 		const uint64_t channelId = channel.at("id").get<uint64_t>();
-		const bool bus = channel.contains("direction"); // an output bus can't split a slot's output
+		const bool bus = channel.contains("direction"); // a bus can't split a slot's output
 		const int preFaderSlots =
 			static_cast<int>(channel.value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 		const widgets::Options destinations = bus ? widgets::Options() : splitDestinations(project, channelId);

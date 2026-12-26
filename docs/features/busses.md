@@ -55,8 +55,12 @@ Connections use these commands ([routing.md](routing.md)).
   record their mapped device ports without bus processing, with a warning in the log ([recording.md](recording.md));
   they still produce takes. The sections' parameters have automation lanes owned by the bus (#2339): they play before
   the fader, `bus.set` writes them and the mixer's R and W switch them ([channel-strip.md](channel-strip.md)).
-- **Insert effects.** Top-level output busses have 16 insert slots for master effects (#2911, p. 545), before and after
-  the fader ([plugin-slots.md](plugin-slots.md)).
+- **Insert effects.** Top-level input and output busses have 16 insert slots (#2911, #3045, p. 545), before and after
+  the fader ([plugin-slots.md](plugin-slots.md)). An output bus's are master effects; an input bus's process what tracks
+  record from it, with the slots' latency compensated in the recording ([recording.md](recording.md)). The parameters of
+  the plugins in a bus's slots have automation lanes owned by the bus, as the strip's do (#3045): they play behind the
+  latency of the slots before, write with `parameter.set` and from the plugin's own editor, and go when the plugin is
+  removed or moves to another channel or bus ([automation.md](automation.md)).
 - **Events.** `bus.added`, `bus.changed`, `bus.volume.changed`, `bus.sections.changed` and `bus.removed`, as for every
   document change: a step that changes only volume announces `bus.volume.changed`; sections, with or without volume,
   announce `bus.sections.changed`; changes to names, ports, routing or insert slots announce `bus.changed`. Section and volume events

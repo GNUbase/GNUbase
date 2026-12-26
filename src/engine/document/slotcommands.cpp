@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Plugin slots (#282): plugin.insert, plugin.remove, plugin.move, plugin.copy and plugin.set change the plugins in the
-// slots of a channel or an output bus (#2911), each as one undo step that changes nothing if it fails
+// slots of a channel or a top-level bus (#2911), each as one undo step that changes nothing if it fails
 // (ProjectModel::add); plugin.list and plugin.get read them. The engine makes and runs the plugins from the render
 // snapshot.
 #include "engine/audio/externaleffects.h"
@@ -102,13 +102,13 @@ namespace gnubase::engine
 			return {{"type", "array"}, {"items", std::move(items)}};
 		}
 
-		// The slots of what a command's channel names: a channel with audio or a top-level output bus.
+		// The slots of what a command's channel names: a channel with audio or a top-level bus.
 		template <typename AnyProject> auto slotsOn(AnyProject& project, ObjectId id)
 		{
 			const auto chain = insertChain(project, id);
 			if (!chain)
 			{
-				require(!isBus(project, id), "only channels and top-level output busses have plugin slots");
+				require(!isBus(project, id), "only channels and top-level busses have plugin slots");
 				require(project.channels.count(id) != 0, "no channel " + std::to_string(id));
 				throw CommandError("a MIDI channel has no plugin slots");
 			}
@@ -445,7 +445,7 @@ namespace gnubase::engine
 				}
 				else
 				{
-					require(!isBus(project, slot.channel), "a slot on an output bus can't split its output");
+					require(!isBus(project, slot.channel), "a slot on a bus can't split its output");
 					const ObjectId left = split.at("left").get<ObjectId>();
 					const ObjectId right = split.at("right").get<ObjectId>();
 					requireSplitDestination(project, left, slot.channel);
@@ -987,7 +987,8 @@ namespace gnubase::engine
 		const Json slotResult = {
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
 		const std::string slotText =
-			"A slot has its id, channel (the channel or output bus it is on), index (0 is the top), preFader (whether "
+			"A slot has its id, channel (the channel or top-level bus it is on), index (0 is the top), preFader "
+			"(whether "
 			"the preFaderSlots divider of its channel or bus "
 			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
 			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
@@ -1018,7 +1019,7 @@ namespace gnubase::engine
 			{"plugin.problems", 1,
 				"The plugins of the project that couldn't be loaded on this computer, in slots and as instruments: "
 				"each with its slot (a hosted instrument's is its channel's id), channel, track, trackName (for an "
-				"output bus the bus as channel, track 0 and the bus's name), plugin id, "
+				"top-level bus the bus as channel, track 0 and the bus's name), plugin id, "
 				"name, whether it is the track's instrument, its status as the plugin.* commands report it "
 				"(\"failed\" or \"unavailable\") and the reason: \"missing\" (this computer doesn't have it, or no "
 				"plugin scan found it), \"safeMode\" (GNUbase started without third-party plugins), "
@@ -1086,8 +1087,9 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"plugin.insert", 1,
-				"Puts a plugin into a slot of a channel with audio (not a MIDI channel) or of a top-level output bus "
-				"(channel is the bus's id; master effects, reference manual p. 545), at index or else below the "
+				"Puts a plugin into a slot of a channel with audio (not a MIDI channel) or of a top-level bus "
+				"(channel is the bus's id; master effects and input effects, reference manual p. 545), at index or "
+				"else below the "
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
 				"audio passes through the slots from top to bottom, those before the channel's preFaderSlots divider "
 				"before the fader and the others after it. plugin is a built-in effect, "
@@ -1112,7 +1114,7 @@ namespace gnubase::engine
 			removePlugin);
 		add(engine,
 			{"plugin.move", 1,
-				"Moves a slot to index on its channel or on another channel with audio or top-level output bus "
+				"Moves a slot to index on its channel or on another channel with audio or top-level bus "
 				"(channel); the index counts the "
 				"slots without the moved one. The plugin keeps its parameters; the automation lanes of its parameters "
 				"and its side-chain connections are removed when it moves to another channel, and so is a split that "
@@ -1125,7 +1127,7 @@ namespace gnubase::engine
 			with(movePlugin));
 		add(engine,
 			{"plugin.copy", 1,
-				"Copies a slot to index on its channel or on another channel with audio or top-level output bus "
+				"Copies a slot to index on its channel or on another channel with audio or top-level bus "
 				"(channel; Copying Insert Effects, reference manual p. 546); the slot at the index and those below it "
 				"move down. The copy has the plugin's settings: its parameters, bypass, active and A/B settings, and a "
 				"hosted plugin is copied as it is now, with what was changed in its editor. It is independent of the "
@@ -1149,7 +1151,7 @@ namespace gnubase::engine
 				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
 				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
 				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
-				"and routing to them must not close a loop; a slot on an output bus has no split. split null turns it "
+				"and routing to them must not close a loop; a slot on a bus has no split. split null turns it "
 				"off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
 				"switches given go on to the same slot of the other channels, whatever plugin is in it, unless linked "
@@ -1181,8 +1183,7 @@ namespace gnubase::engine
 			with(setPlugin));
 		add(engine,
 			{"plugin.list", 1,
-				"The slots of a channel with audio or a top-level output bus (channel), from top to bottom. " +
-					slotText,
+				"The slots of a channel with audio or a top-level bus (channel), from top to bottom. " + slotText,
 				objectSchema({{"channel", idSchema}}, {"channel"}),
 				{{"type", "object"}, {"properties", {{"slots", {{"type", "array"}}}}}, {"required", {"slots"}}}, true},
 			with(listPlugins));
@@ -2211,7 +2212,7 @@ namespace gnubase::engine
 				"reference manual pp. 570-571), replacing one of that name. The preset keeps the insert effects in "
 				"order with their plugin ids, names, bypass and active switches, parameter values and live plugin "
 				"states saved with the preset state context, and the channel's preFaderSlots divider; not its split "
-				"outputs, side-chain connections or A/B banks. Channels with audio and top-level output busses have "
+				"outputs, side-chain connections or A/B banks. Channels with audio and top-level busses have "
 				"inserts. Runs as a background "
 				"job: the job's result has name and file. The file is FX Chain Presets/<name>.json in the settings "
 				"folder. Changes no project or history.",
@@ -2286,7 +2287,7 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"channel.loadFxChainPreset", 1,
 				"Applies a GNUbase FX chain preset (channel.saveFxChainPreset) to a channel with audio or a top-level "
-				"output bus (channel) in one undo "
+				"bus (channel) in one undo "
 				"step named Load FX chain preset (Load FX Chain Preset, reference manual p. 571): its inserts are "
 				"replaced by copies of the preset's, with the preset's preFaderSlots divider, bypass and active "
 				"switches, parameter values and states, and the automation of the plugins they replace goes with "

@@ -18,9 +18,11 @@ the project or its undo history.
   channel 0, from 0 to 1; pitch bend's static value is 0.5; a MIDI track set to a MIDI channel plays them on that one,
   [mixer.md](mixer.md)). Each comes with `group` (`Channel`, `Sends`, the instrument's or plugin's name, a plugin
   parameter's `module` path when it has one, or `MIDI`) and `lane`, the id of the track's lane for it, or 0. Tracks
-  without a channel have none. Its result schema describes the items' fields. The event display asks for a track's
-  targets again only when the track, its channel, the channel's plugins, the track's lanes (not their points), a MIDI
-  track's instrument channel or the project's maximum volume change.
+  without a channel have none, and a bus asked for with `bus` instead of `track` lists its strip parameters, the
+  parameters of the plugins in its slots and a top-level output bus's direct routing switches (#3045). Its result schema
+  describes the items' fields. The event display asks for a track's targets again only when the track, its channel, the
+  channel's or bus's plugins, the track's lanes (not their points), a MIDI track's instrument channel or the project's
+  maximum volume change.
 
 ## Automation tracks
 

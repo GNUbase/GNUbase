@@ -374,7 +374,7 @@ namespace gnubase::ui
 			return value;
 		}
 
-		// Whether a strip's bus, or null, has insert slots: a top-level output bus (#2913, reference manual p. 545).
+		// Whether a strip's bus, or null, has insert slots: a top-level bus (#2913, reference manual p. 545).
 		bool hasInserts(const Json* bus)
 		{
 			return bus != nullptr && bus->contains("slots");

@@ -69,14 +69,17 @@ namespace gnubase::ui
 			for (const Json& each : project.at("channels"))
 				if (instrument != 0 && each.at("id") == instrument)
 					key.push_back(each);
+			for (const Json& each : project.at("busses"))
+				if (each.at("id") == track)
+				{
+					key.push_back(each);
+					slots = each.value("slots", Json::array());
+				}
 			for (const Json& each : project.at("slots"))
 				if (std::find(slots.begin(), slots.end(), each.at("id")) != slots.end())
 					key.push_back(each);
-			for (const Json& each : project.at("busses"))
-				if (each.at("id") == track)
-					key.push_back(each);
 			for (const Json& lane : project.at("automation"))
-				if (lane.at("track") == track)
+				if (lane.at("track") == track || lane.value("bus", uint64_t{0}) == track)
 					key.push_back({lane.at("id"), lane.at("target")});
 			return key.dump();
 		}

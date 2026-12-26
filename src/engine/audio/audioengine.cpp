@@ -1476,7 +1476,20 @@ namespace gnubase::engine
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
 			if (snapshot.busses[b].direction == BusDirection::Input)
-				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}, nullptr, 0});
+			{
+				// An input bus with inserts takes its device input at its first node, before the slots; without
+				// them its node is the first.
+				int node = static_cast<int>(b);
+				if (!snapshot.busses[b].slots.empty())
+					for (size_t n = 0; n < desc.nodes.size(); ++n)
+						if (desc.nodes[n].kind == graph::NodeKind::BusSource &&
+							desc.nodes[n].object == snapshot.busses[b].id)
+						{
+							node = static_cast<int>(n);
+							break;
+						}
+				program->inputs.push_back({node, std::move(ports[b]), false, {}, nullptr, 0});
+			}
 			else
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
@@ -2968,7 +2981,8 @@ namespace gnubase::engine
 					state->busGraphCapture = false;
 				state->busProject = snapshot.opened;
 				if (bus != snapshot.busses.end() &&
-					(bus->volume != 0.0 || !(bus->sections == ChannelSections{}) || !bus->automation.empty()))
+					(bus->volume != 0.0 || !(bus->sections == ChannelSections{}) || !bus->automation.empty() ||
+						!bus->slots.empty()))
 					state->busGraphCapture = true;
 				// The sections' settings and lanes play as a channel's strip's do (#2339); a pre gain or fader set to
 				// another value glides there, and the limiter's look-ahead counts while it is on or a lane could
@@ -3187,6 +3201,10 @@ namespace gnubase::engine
 				? channel.output.kind == RenderTarget::Kind::Bus
 				: channel.outputs.size() == 1 && channel.outputs.front().kind == RenderTarget::Kind::Bus &&
 					channel.outputs.front().index == channel.output.index;
+			for (int inputBus = channel.input; inputBus >= 0;
+				inputBus = snapshot.busses[static_cast<size_t>(inputBus)].parent)
+				if (!snapshot.busses[static_cast<size_t>(inputBus)].slots.empty())
+					return false; // an input bus with inserts is monitored through the graph
 			return channel.type == TrackType::Audio && channel.input >= 0 &&
 				channel.output.kind == RenderTarget::Kind::Bus && mainOnly && !switchesDirectRoutes(channel) &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
