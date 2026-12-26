@@ -83,6 +83,7 @@ add_executable(gnubase-tests
 	chordtrack_tests.cpp
 	chordtrack_ui_tests.cpp
 	clock_tests.cpp
+	collectionmenu_tests.cpp
 	color_tests.cpp
 	comping_tests.cpp
 	controllerlanes_tests.cpp
@@ -94,6 +95,7 @@ add_executable(gnubase-tests
 	converttracks_ui_tests.cpp
 	coverage_tests.cpp
 	cuemixes_tests.cpp
+	dawproject_expression_tests.cpp
 	dawproject_tests.cpp
 	debugreports.cpp
 	delaycompensation_tests.cpp
@@ -117,6 +119,7 @@ add_executable(gnubase-tests
 	eventgroups_tests.cpp
 	eventslip_tests.cpp
 	exportqueue_tests.cpp
+	expressionchase_tests.cpp
 	externaleffects_tests.cpp
 	fade_tests.cpp
 	fades_ui_tests.cpp
