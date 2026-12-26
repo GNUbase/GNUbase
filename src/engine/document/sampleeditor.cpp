@@ -260,7 +260,7 @@ namespace gnubase::engine
 				warp.created.clear();
 				return;
 			}
-			const double start = static_cast<double>(range.start);
+			const auto start = static_cast<double>(range.start);
 			const auto end = static_cast<double>(range.end);
 			const double heardStart = dsp::warpTarget(old, start);
 			const double heardEnd = dsp::warpTarget(old, end);
