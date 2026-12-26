@@ -57,7 +57,8 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   flags inherited when a preset sets none, and `preset-load/2` loads one by location and load key; internal presets have
   an empty location and the plugin location kind), latency, tail (in samples, so read again for each activation;
   `INT32_MAX` and more is infinite), voices (count, capacity and overlapping notes), remote controls (pages of eight
-  parameters), context menus (the plugin's entries for its whole editor or one parameter: entries, check entries,
+  parameters), GNUbase's own low-latency mode (`org.gnubase.low-latency/1`, declared in `src/plugin/clap/lowlatency.h`,
+  for plugins that opt in, [plugin-extensions.md](../plugin-extensions.md)), context menus (the plugin's entries for its whole editor or one parameter: entries, check entries,
   separators and submenus; titles and other kinds the wrapper cannot represent are refused through the builder's
   `supports`), render, track info and editors.
 - **Editors (`clap.gui` as the wrapper's `Gui`):** floating editors for Win32, Cocoa, X11 and Wayland, and embedded ones
@@ -112,19 +113,19 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 Embedded editors on macOS and X11, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper and Wayland
 transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
-layouts are requested through `configurable-audio-ports` only), the thread pool ([plugin-api.md](../plugin-api.md), open
-questions), and the GNUbase low-latency extension (#154 decides how plugins opt in). The engine's plugin slots do not
-implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a project is not offered the host's context menu;
-the way there through a host process exists (#2741). The engine's remote proxy now carries configurable ports, port
-activation, voices, track info, context menus, presets, remote controls, gui and low-latency for the adapters that
-implement them (#283, #72).
+layouts are requested through `configurable-audio-ports` only) and the thread pool ([plugin-api.md](../plugin-api.md),
+open questions). The engine's plugin slots do not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin in a
+project is not offered the host's context menu; the way there through a host process exists (#2741). The engine's remote
+proxy now carries configurable ports, port activation, voices, track info, context menus, presets, remote controls, gui
+and low-latency for the adapters that implement them (#283, #72).
 
 ## Tests
 
 `tests/noteconverter_tests.cpp` checks every row of the note dialect table, that more notes than the converter has voices
 leave none hanging, and MPE's channel choice. The adapter tests below check that a recording plugin that takes only
 MIDI 1.0, MPE or MIDI 2.0 gets its notes that way, in order with parameters and system exclusive messages, that every
-note ends in a block full of events, and that a plugin's log messages reach the log.
+note ends in a block full of events, that a plugin's log messages reach the log, and GNUbase's low-latency extension
+(a plugin without it or without one of its functions, refusal, not while active).
 
 `tests/clap_adapter_tests.cpp` loads each CLAP test plugin (gain, synth, latency, paramstress, stateblob) through the
 adapter and compares it with the same plugin through the test format, bit for bit: in the test process (descriptions,

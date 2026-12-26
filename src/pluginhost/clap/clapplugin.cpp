@@ -745,6 +745,7 @@ namespace gnubase::pluginhost::clap
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
 			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
+		m_lowLatency = static_cast<const clap_plugin_gnubase_low_latency_t*>(find(CLAP_EXT_GNUBASE_LOW_LATENCY));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
@@ -854,14 +855,16 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
 			(id == plugin::TrackInfoListener::extensionId() &&
-				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
+				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr)) ||
+			(id == plugin::LowLatency::extensionId() &&
+				(m_lowLatency == nullptr || m_lowLatency->set == nullptr || m_lowLatency->get == nullptr));
 		if (missing)
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
-			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(
-			this, id);
+			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener,
+			plugin::LowLatency>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -1913,6 +1916,16 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::hasHardRealtimeRequirement() const
 	{
 		return m_render != nullptr && m_render->has_hard_realtime_requirement(m_plugin);
+	}
+
+	bool ClapPlugin::setLowLatency(bool enabled)
+	{
+		return m_lowLatency != nullptr && !m_active && m_lowLatency->set(m_plugin, enabled);
+	}
+
+	bool ClapPlugin::lowLatency() const
+	{
+		return m_lowLatency != nullptr && m_lowLatency->get(m_plugin);
 	}
 
 	void ClapPlugin::trackInfoChanged()
