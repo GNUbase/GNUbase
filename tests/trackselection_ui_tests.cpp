@@ -398,8 +398,9 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	const Added folder = project.add("folder", "Folder");
 	project.rows(8);
 	const Added inside = project.add("audio", "Inside");
-	app.call("track.move", {{"track", inside.track}, {"parent", folder.track}, {"index", 0}});
 	project.rows(9);
+	app.call("track.move", {{"track", inside.track}, {"parent", folder.track}, {"index", 0}});
+	project.settle(); // the list has as many rows as before
 	project.list.setFolded(folder.track, true);
 	project.list.selectAdded({inside.track});
 	app.shell().step(std::chrono::milliseconds(0));
