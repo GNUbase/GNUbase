@@ -115,11 +115,12 @@
 		end
 
 		-- The Talk button: a click latches the talkback on or off, holding it down makes it momentary (p. 528), so it
-		-- sends the talkback on its own presses, not with the others' onchange.
+		-- sends the talkback on its own presses, not with the others' onchange. The body takes the mouse up, so
+		-- letting go beside the button ends the press too, and Enter or Space on the focused button clicks it.
 		local function talkButton()
 			return '<button type="toggle" class="toggle text"' .. target("room", 0, "talk") .. ' title="' ..
 				text("talkTip") .. '" onmousedown="ControlRoom.talkDown(document, event)"' ..
-				' onmouseup="ControlRoom.talkUp(document, event)">' .. text("talk") .. "</button>"
+				' onkeydown="ControlRoom.talkKey(document, event)">' .. text("talk") .. "</button>"
 		end
 
 		-- default is what Ctrl-click sets: 0 dB without it. The levels in atReference go to the reference level instead
@@ -274,19 +275,26 @@
 		end
 
 		-- The signal meter of the control room channel and the sources' indicators, from a controlRoom.meters event.
+		-- The meter shows the loudest channel, so signal on one side alone lights it too.
 		function updateMeters(document)
 			if not readings or not readings.channel then
 				return
 			end
 			local meter = document:QuerySelector("[room-meter]")
 			if meter then
-				local function at(name, index)
-					local value = readings.channel[name][index]
-					return value == nil and -60 or value -- nil is silence, the meter's floor
+				-- pairs, not ipairs: a silent channel's null leaves a hole in the list.
+				local function loudest(name)
+					local top = -60 -- silence, the meter's floor
+					for _, value in pairs(readings.channel[name] or {}) do
+						if type(value) == "number" and value > top then
+							top = value
+						end
+					end
+					return top
 				end
-				meter:SetAttribute("value", tostring(at("peak", 1)))
-				meter:SetAttribute("peak", tostring(at("peakMax", 1)))
-				meter:SetAttribute("rms", tostring(at("rms", 1)))
+				meter:SetAttribute("value", tostring(loudest("peak")))
+				meter:SetAttribute("peak", tostring(loudest("peakMax")))
+				meter:SetAttribute("rms", tostring(loudest("rms")))
 			end
 			local peaks = {}
 			for _, source in ipairs(readings.sources or {}) do
@@ -355,23 +363,25 @@
 
 		-- The Talk button's press: the talkback goes on at once, and a hold (ui.talkHold seconds or longer) makes it
 		-- momentary, so it goes back to what it was when the button is let go; a shorter click latches it on or off
-		-- (reference manual p. 528).
+		-- (reference manual p. 528). The hold is measured with fractions of a second, where os.time would count a
+		-- click that crosses a full second as held for a whole one.
 		function ControlRoom.talkDown(document, event)
 			if event.parameters.button ~= 0 then
 				return
 			end
 			local room = gnubase.controlRoom.get()
-			talkPress = {wasTalking = room.talk == true, at = os.time()}
+			talkPress = {wasTalking = room.talk == true, at = gnubase.ui.elapsedTime()}
 			if not talkPress.wasTalking then
 				send(document, gnubase.controlRoom.set, {talk = true})
 			end
 		end
 
+		-- The body takes the mouse up, so this runs wherever the button is let go.
 		function ControlRoom.talkUp(document, event)
 			if event.parameters.button ~= 0 or not talkPress then
 				return
 			end
-			local held = os.time() - talkPress.at
+			local held = gnubase.ui.elapsedTime() - talkPress.at
 			local hold = gnubase.settings.get{key = "ui.talkHold"}.value
 			local wasTalking = talkPress.wasTalking
 			talkPress = nil
@@ -380,6 +390,18 @@
 			else
 				send(document, gnubase.controlRoom.set, {talk = not wasTalking}) -- a click: latch it on or off
 			end
+		end
+
+		-- Enter or Space on the focused Talk button: a click, latching the talkback on or off.
+		function ControlRoom.talkKey(document, event)
+			local key = tonumber(event.parameters.key_identifier)
+			if key ~= rmlui.key_identifier.RETURN and key ~= rmlui.key_identifier.NUMPADENTER and
+				key ~= rmlui.key_identifier.SPACE then
+				return
+			end
+			event:StopPropagation() -- the document would emulate a click on the key too
+			local room = gnubase.controlRoom.get()
+			send(document, gnubase.controlRoom.set, {talk = room.talk ~= true})
 		end
 
 		function ControlRoom.meters(document, event)
@@ -411,7 +433,8 @@
 	</script>
 </head>
 <body class="panel-window" data-i18n-help="help.dialog.controlRoom" onload="ControlRoom.load(document)"
-	onunload="ControlRoom.close()" data-i18n-document-title="controlRoom.title">
+	onunload="ControlRoom.close()" onmouseup="ControlRoom.talkUp(document, event)"
+	data-i18n-document-title="controlRoom.title">
 	<div id="control-room-off" class="room-section">
 		<div class="room-row" data-i18n="controlRoom.disabled">The control room is disabled</div>
 		<button id="control-room-enable" onclick="gnubase.controlRoom.set{enabled = true}"

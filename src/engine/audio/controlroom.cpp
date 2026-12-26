@@ -356,13 +356,14 @@ namespace gnubase::engine
 
 	std::unique_ptr<const ControlRoomRouting> ControlRoom::routing(const RenderSnapshot& snapshot, double centerGain,
 		PanLaw panLaw, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
-		uint32_t blockSize)
+		uint32_t blockSize, int clickNode)
 	{
 		if (!m_state.at("enabled").get<bool>())
 			return nullptr;
 		auto routing = std::make_unique<ControlRoomRouting>();
 		routing->number = m_number;
 		routing->panLaw = panLaw;
+		routing->clickNode = clickNode;
 		// Device channels by port name, -1 for none; a channel without ports is silent.
 		const auto ports = [](const Json& channel, const std::vector<std::string>& names)
 		{
@@ -498,14 +499,18 @@ namespace gnubase::engine
 		const ControlRoomRouting::Output& output, float* const* to, int channels, const Block& block, const Play& play,
 		Playing& playing) noexcept
 	{
-		// The click glides over the block like any other gain, so switching it or its level doesn't click.
+		// The click glides over the block like any other gain, so switching it, its level or its pan doesn't click.
 		const float from = playing.click;
 		const float next = play.click;
+		const auto [left, right] = panGains(routing.panLaw, play.clickPan);
+		const float panFrom0 = playing.clickPan[0];
+		const float panFrom1 = playing.clickPan[1];
 		playing.click = next;
+		playing.clickPan[0] = static_cast<float>(left);
+		playing.clickPan[1] = static_cast<float>(right);
 		if ((from == 0.0f && next == 0.0f) || block.clickNode < 0)
 			return;
 		const float* audio = block.graph.audio(block.clickNode)[0];
-		const auto [left, right] = panGains(routing.panLaw, play.clickPan);
 		for (size_t c = 0; c < output.ports.size(); ++c)
 		{
 			const int port = output.ports[c];
@@ -513,11 +518,15 @@ namespace gnubase::engine
 				continue;
 			// On a stereo output the pan places the mono click; wider ones carry it centered, mono as it is.
 			float gain = output.click[c];
+			float gainFrom = output.click[c];
 			if (output.ports.size() == 2)
+			{
 				gain = c == 0 ? static_cast<float>(left) : static_cast<float>(right);
-			if (gain == 0.0f)
+				gainFrom = c == 0 ? panFrom0 : panFrom1;
+			}
+			if (gain == 0.0f && gainFrom == 0.0f)
 				continue;
-			add(to[port], audio, device.frames, from * gain, next * gain);
+			add(to[port], audio, device.frames, gainFrom * from, gain * next);
 		}
 	}
 

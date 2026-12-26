@@ -1354,7 +1354,7 @@ namespace gnubase::engine
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
-		attachMetronome(snapshot, desc, generation);
+		const int clickBus = attachMetronome(snapshot, desc, generation);
 		std::vector<std::vector<BusLink>> hardware(snapshot.busses.size());
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
@@ -1505,8 +1505,10 @@ namespace gnubase::engine
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
+		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
+		// name a later one's node.
 		program->controlRoom = m_controlRoom.routing(
-			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize);
+			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize, clickBus);
 		if (program->controlRoom)
 		{
 			program->metersMix = program->controlRoom->monitoring;
@@ -3261,7 +3263,9 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
+	// Returns the click bus's node in the graph: the metronome's click, delayed like the device's output busses,
+	// for the control room to read after process.
+	int AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
 	{
 		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
 		configureClick(snapshot);
@@ -3296,6 +3300,15 @@ namespace gnubase::engine
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
+		// The control room reads the click from its own bus node, which the graph lines up with the device's
+		// output busses: with latency in the project, the click is as late as the mix the performers play to.
+		graph::NodeDesc clickBus;
+		clickBus.kind = graph::NodeKind::ClickBus;
+		clickBus.format = ChannelFormat::Mono;
+		clickBus.toDevice = true;
+		const int bus = static_cast<int>(desc.nodes.size());
+		desc.nodes.push_back(std::move(clickBus));
+		desc.audio.push_back({node, bus});
 
 		// A note the MIDI click started where it no longer plays ends there, as a MIDI track's that leaves (#747).
 		const auto instrument =
@@ -3307,6 +3320,7 @@ namespace gnubase::engine
 				{m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation, nullptr, 0});
 		m_clickInstrument = channel ? settings.destination : 0;
 		m_clickChannel = channel;
+		return bus;
 	}
 
 	namespace
@@ -3675,8 +3689,8 @@ namespace gnubase::engine
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
-					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording, m_clickNode,
-					format.sampleRate});
+					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording,
+					program.controlRoom->clickNode, format.sampleRate});
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program, transport.playing);
 

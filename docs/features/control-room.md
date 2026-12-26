@@ -24,21 +24,26 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
   `afl` (the default) after its fader and pan, `pfl` before them, on its pre-fader tap, as a pre-fader send does
-  (p. 528). A change of it builds the graph again.
+  (p. 528); `pfl` only while the control room is enabled, as disabled everything plays as if there were none. A
+  change of it builds the graph again.
 - **The metronome click** (pp. 524, 526-528). The control room channel, the phones and each cue channel have `click`,
-  with `clickLevel` in dB and `clickPan` from -1 to 1: while it is on, they add the metronome's click (the click node of
-  the graph, mono) to what they play, panned on a stereo output with the project's pan law and centered on wider
-  ones, its gain gliding over a block, so switching it doesn't click. It sounds whenever the metronome does.
+  with `clickLevel` in dB and `clickPan` from -1 to 1: while it is on, they add the metronome's click to what they play,
+  read from the graph's click bus (a node of its own, lined up with the device's output busses, so with latency in the
+  project the click is as late as the mix the performers play to), mono, panned on a stereo output with the project's
+  pan law and centered on wider ones, its level and pan gains gliding over a block, so switching them doesn't click.
+  It sounds whenever the metronome does.
 - **Meters** (pp. 524, 526-527). While the control room is enabled, `meter.get` has a `controlRoom` member: `channel`
   is the signal meter of the control room channel (what it plays, in the main mix's format), and `sources` lists each
   of its sources by name (`mix`, `cue1` to `cue8`, `external1` to `external6`) with its signal indicator, the peak of
   the last 100 ms in dBFS, null for silence. `meter.reset` with `"controlRoom"` starts them over, and while the device
-  runs the engine announces changed readings as `controlRoom.meters`, at most every 100 ms.
+  runs the engine announces changed readings as `controlRoom.meters`, at most every 100 ms. The Control Room
+  window's meter shows the loudest channel.
 - **Talkback** (`talk`, pp. 522, 528). While it is on, the talkback channel plays on the cue channels that have
   `talkback`, at their `talkbackLevel`, and the control room channel and the phones are turned down by `talkDim`, with
   `dimCues` the cue channels too. `autoDisableTalkback` silences it during recording, or during playback and recording.
-  It is off whenever GNUbase starts. In the Control Room window the Talk button latches it on a click and is momentary
-  when held for the user setting `ui.talkHold` seconds or longer (p. 528).
+  It is off whenever GNUbase starts. In the Control Room window the Talk button latches it on a click (also Enter
+  or Space on the focused button, and letting go beside the button still ends the press) and is momentary when held
+  for the user setting `ui.talkHold` seconds or longer, measured in fractions of a second (p. 528).
 - **Enabled**, with at least one monitor, the control room takes the monitoring over: the main mix keeps playing on its
   own ports as it is, without the listen dim, and its meter shows the mix itself. A port that a monitor or the phones
   use plays only them, also when a bus has it, so a main mix on outputs 1 and 2 makes room for a monitor there. Without

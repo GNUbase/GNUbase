@@ -61,6 +61,8 @@ namespace gnubase::engine::graph
 			return "busSource";
 		case NodeKind::BusFader:
 			return "busFader";
+		case NodeKind::ClickBus:
+			return "clickBus";
 		}
 		return "unknown";
 	}

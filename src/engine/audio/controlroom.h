@@ -68,6 +68,8 @@ namespace gnubase::engine
 		uint64_t number = 0;            // which channels, formats and ports it was built from (ControlRoom::m_number)
 		bool monitoring = false;        // a monitor channel takes the monitoring over from the main mix's ports
 		PanLaw panLaw = PanLaw::Minus3; // the click's pan on a stereo output
+		int clickNode = -1; // the click bus's node in the graph this routing was built for: the metronome's click,
+							// mono, as late as the device's output busses
 		std::array<Source, g_sources> sources;
 		std::vector<int> talkback; // its input port
 		Output channel;            // the control room channel; its ports are room's channels
@@ -95,18 +97,23 @@ namespace gnubase::engine
 		bool sync(Engine* engine);
 
 		// Command thread: the routing for a graph of the snapshot and a device with these ports, or null while the
-		// control room is disabled.
+		// control room is disabled. clickNode: the graph's click bus node, which the audio thread reads while this
+		// routing's graph plays.
 		std::unique_ptr<const ControlRoomRouting> routing(const RenderSnapshot& snapshot, double centerGain,
 			PanLaw panLaw, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs,
-			uint32_t blockSize);
+			uint32_t blockSize, int clickNode);
 
 		// Command thread: the names of its enabled channels that use the device port.
 		Json users(const std::string& port, bool input) const;
 
 		// Any thread: whether it is enabled, and whether its listen bus taps the listening channels before their
-		// fader and pan (PFL) instead of after them (AFL).
+		// fader and pan (PFL) instead of after them (AFL). PFL only while the control room is enabled: disabled, it
+		// plays as if there were none.
 		bool enabled() const { return m_enabled.load(std::memory_order_relaxed); }
-		bool listenPreFader() const { return m_preFader.load(std::memory_order_relaxed); }
+		bool listenPreFader() const
+		{
+			return m_enabled.load(std::memory_order_relaxed) && m_preFader.load(std::memory_order_relaxed);
+		}
 
 		// Any thread: its meters, null while the control room is disabled: the signal meter of the control room
 		// channel (channel) and each source's signal indicator (sources, by its name: mix, cue1 to cue8, external1
@@ -124,7 +131,7 @@ namespace gnubase::engine
 			float listenDim = 1.0f; // what the main mix is turned down to while channels listen, else 1
 			bool playing = false;
 			bool recording = false;
-			int clickNode = -1;      // the metronome's node: the click it plays, mono
+			int clickNode = -1;      // the click bus's node in the graph that plays: the click, mono, device-late
 			double sampleRate = 0.0; // the device's
 		};
 
@@ -171,7 +178,8 @@ namespace gnubase::engine
 			std::array<float, ControlRoomRouting::g_sources> sources{};
 			float listen = 0.0f;
 			float talkback = 0.0f;
-			float click = 0.0f;
+			float click = 0.0f;         // the click's level
+			float clickPan[2] = {0, 0}; // its pan gains on a stereo output, left and right
 		};
 
 		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,

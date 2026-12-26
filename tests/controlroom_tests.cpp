@@ -5,6 +5,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/audio/device.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -421,7 +422,7 @@ TEST_CASE("the control room's channels and settings belong to the user and survi
 
 TEST_CASE("the metronome click plays on the control room channel, the phones and the cue channels", "[integration]")
 {
-	Studio studio(8.0); // the dummy device keeps 8 s captured: the test renders about 6.5 s
+	Studio studio(12.0); // the dummy device keeps 12 s captured: the test renders about 10.5 s
 	run(studio.client, "transport.set", {{"metronome", true}});
 	run(studio.client, "controlRoom.addChannel", {{"type", "external"}, {"ports", {"Input 1", "Input 2"}}});
 	run(studio.client, "cue.add", {{"format", "stereo"}, {"ports", {"Output 5", "Output 6"}}});
@@ -476,6 +477,14 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 			CHECK(std::abs(first.at(output)[i] - first.at(3)[i]) < 1e-5); // the same click everywhere
 	}
 
+	// A graph rebuild while the click plays: the click still comes from the click bus of the graph that plays, so
+	// the next bar's first beat is the first one again, sample for sample. The rest of the bar keeps the beats
+	// aligned.
+	studio.engine.renderAcrossNextGraph(static_cast<uint64_t>(g_block));
+	run(studio.client, "track.add", {{"type", "audio"}});
+	studio.end += g_block;
+	studio.render(4 * beatFrames - g_block);
+
 	// The bar's first beat clicks with accent 1 again every four beats, so skipping three beats compares the next
 	// capture with the first one like with like. Skips without capturing them.
 	const auto bar = [&](int beats)
@@ -509,6 +518,22 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 		CHECK(std::abs(panned.at(4)[i] - (first.at(3)[i] / centerLeft)) < 1e-4);
 	}
 
+	// Moving the pan glides its two gains over the block instead of jumping: the next bar's first beat's click
+	// starts in the block the pan glides over, from hard right to centered.
+	bar(3);
+	studio.set({{"clickPan", 0.0}});
+	studio.render(); // the block the pan glides over, in which the bar's first click starts
+	const auto glideL = clickOf(3, studio.end - g_block, studio.end);
+	const auto glideR = clickOf(4, studio.end - g_block, studio.end);
+	REQUIRE(glideL.size() == static_cast<size_t>(g_block));
+	for (size_t i = 0; i < glideL.size(); ++i)
+	{
+		const double step = static_cast<double>(i + 1) / static_cast<double>(g_block);
+		CHECK(std::abs(glideL[i] - (first.at(3)[i] * step)) < 1e-5); // left: 0 up to center
+		CHECK(std::abs(glideR[i] - (first.at(4)[i] * (1.0 + (centerLeft - 1.0) * step) / centerLeft)) < 1e-5);
+	}
+	studio.render(beatFrames - g_block); // the rest of the beat
+
 	// Off: nothing is added.
 	studio.set({{"click", false}});
 	studio.setChannel({{"type", "phones"}, {"click", false}});
@@ -519,6 +544,68 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 		CHECK(sounding(click) == 0);
 
 	run(studio.client, "transport.stop");
+}
+
+TEST_CASE("the control room's click is as late as the mix when the project has latency", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", g_block}, {"inputChannels", 0}, {"outputChannels", 8}, {"captureSeconds", 2}});
+	// The main mix bus with the limiter's 48 samples (1 ms) of look-ahead latency: the mix's only signal is the
+	// click, which the bus delays with everything else.
+	constexpr int64_t latency = 48;
+	ObjectId main = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<ObjectId>();
+	REQUIRE(main != 0);
+	gnubase::test::waitForPlugin(
+		client, run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:limiter"}}).at("slot").at("id"));
+	run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	run(client, "controlRoom.set",
+		{{"enabled", true}, {"listen", false}, {"source", "mix"}, {"level", 0.0}, {"click", true}, {"clickLevel", 0.0},
+			{"clickPan", 0.0}});
+	run(client, "transport.set", {{"metronome", true}});
+	int64_t end = 0;
+	const auto render = [&](int64_t frames)
+	{
+		run(client, "audio.render", {{"frames", frames}});
+		end += frames;
+	};
+	render(g_block);
+	render(g_block); // the control room glides in
+	run(client, "transport.play");
+	render(2 * 24000); // two beats
+
+	const auto mix = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", end}})
+						 .at("samples")
+						 .get<std::vector<float>>();
+	const auto room = run(client, "audio.capture", {{"channel", 2}, {"start", 0}, {"frames", end}})
+						  .at("samples")
+						  .get<std::vector<float>>();
+	REQUIRE(mix.size() == room.size());
+	// What the control room adds to the mix it plays is its own click (the mix's bus carries the click too).
+	std::vector<float> ownClick(mix.size());
+	for (size_t i = 0; i < mix.size(); ++i)
+		ownClick[i] = room[i] - mix[i];
+	const auto onsetOf = [](const std::vector<float>& audio)
+	{
+		for (size_t i = 0; i < audio.size(); ++i)
+			if (std::abs(audio[i]) > 1e-3f)
+				return static_cast<int64_t>(i);
+		return static_cast<int64_t>(-1);
+	};
+	// The click on the control room channel starts where the one on the main mix's ports starts: both are as late as
+	// the insert's latency, not straight from the metronome's node.
+	const int64_t own = onsetOf(ownClick);
+	const int64_t onMix = onsetOf(mix);
+	REQUIRE(own >= 0);
+	REQUIRE(onMix >= 0);
+	CHECK(own == onMix);
+	CHECK(onMix >= 2 * g_block + latency); // the beat's click plus the insert's latency, not just the beat's
+	run(client, "transport.stop");
 }
 
 TEST_CASE(
@@ -547,6 +634,14 @@ TEST_CASE(
 	studio.plays({{3, faded}, {7, faded}, {8, faded}});
 	studio.set({{"listenMode", "pfl"}});
 	studio.plays({{3, 1.0}, {7, 1.0}, {8, 1.0}});
+
+	// Disabled, the listen mode is AFL whatever it says: everything plays as if there were no control room, so the
+	// listening channel is heard after its fader on the main mix's own ports.
+	studio.set({{"enabled", false}});
+	studio.plays({{1, faded}, {2, faded}});
+	// Enabled again, PFL is back.
+	studio.set({{"enabled", true}});
+	studio.plays({{1, faded}, {2, faded}, {3, 1.0}, {7, 1.0}, {8, 1.0}});
 }
 
 TEST_CASE("the control room's signal meter and its sources' indicators read in meter.get", "[integration]")
