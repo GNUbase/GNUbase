@@ -382,24 +382,24 @@ mode, and checks the channel settings window's title.
   `automationMode.*`); the tooltips of the Fill, Suspend and Show buttons name their option or parameter group as an
   argument. `tests/automationpanel_ui_tests.cpp` audits the pages in pseudo mode.
 - **Chord pads.** `ui::ChordPadsPanel` takes its toolbar, settings panes, chord assistant pages and chord editor buttons
-  from the table (`chordPads.*`, `common.*`), including the note names and the chord editor's labels. Pad chord symbols,
-  degrees, keys and voicings, player names, user presets, track names, MIDI ports and the pattern's name stay user data,
-  marked `data-i18n-user` on their spans or option by option, so fixed entries such as No Track, All MIDI Inputs and
-  the built-in presets remain audited. The pattern information and its refusal show the pattern name or error in a
-  `data-i18n-user` span, and the voices count uses a plural entry. `tests/chordpads_ui_tests.cpp` audits the pads,
-  every settings pane, the assistant and the chord editor in pseudo mode.
+  from the table (`chordPads.*`), including the note names and the chord editor's labels. Pad chord symbols, degrees,
+  keys and voicings, player names, user presets, track names, MIDI ports and the pattern's name stay user data, marked
+  `data-i18n-user` on their spans or option by option, so fixed entries such as No Track, All MIDI Inputs and the
+  built-in presets remain audited. The pattern information and its refusal show the pattern name or error in a
+  `data-i18n-user` span, and the voices count uses a plural entry. `tests/chordpads_ui_tests.cpp` audits the pads, every
+  settings pane, the assistant and the chord editor in pseudo mode.
 - **Sampler panel.** `ui::SamplerPanel` takes its toolbar, marker and handle tooltips, ruler formats, envelope editors,
-  envelope context menu and messages from the table (`sampler.*`, `common.*`). The section headings and marker labels
-  translate, while parameter names and their options from `processor.list` stay user data, marked `data-i18n-user` on
-  their labels and controls. Engine errors in the message field combine a translated prefix with the error in a
-  `data-i18n-user` span, with the field marked user data while it shows one. `tests/sampler_ui_tests.cpp` audits the
-  panel, its empty state, an open envelope and the envelope context menu in pseudo mode.
+  envelope context menu and messages from the table (`sampler.*`). The section headings and marker labels translate,
+  while parameter names and their options from `processor.list` stay user data, marked `data-i18n-user` on their labels
+  and controls. Engine errors in the message field combine a translated prefix with the error in a `data-i18n-user`
+  span, with the field marked user data while it shows one. `tests/sampler_ui_tests.cpp` audits the panel, its empty
+  state, an open envelope and the envelope context menu in pseudo mode.
 - **Drum machine panel.** `ui::DrumMachinePanel` takes its empty-state prompt, editing page names, toolbar buttons and
-  titles, pad controls and messages from the table (`drumMachine.*`, `common.*`). Pad names are user data marked in
-  their spans, project colors are marked option by option so fixed entries such as No Color remain audited, and
-  parameter names and options from `processor.list` stay user data marked on their labels and controls. Engine errors
-  show a translated prefix with the error in a `data-i18n-user` span. `tests/drummachine_ui_tests.cpp` audits the panel,
-  its pages and the empty state in pseudo mode.
+  titles, pad controls and messages from the table (`drumMachine.*`). Pad names are user data marked in their spans,
+  project colors are marked option by option so fixed entries such as No Color remain audited, and parameter names and
+  options from `processor.list` stay user data marked on their labels and controls. Engine errors show a translated
+  prefix with the error in a `data-i18n-user` span. `tests/drummachine_ui_tests.cpp` audits the panel, its pages and the
+  empty state in pseudo mode.
 - **Pattern editor.** `ui::PatternEditor` takes its toolbar, pattern management menu, length, resolution and direction
   menus, step lane controls, parameter lane and messages from the table (`pattern.*`); `ui::MidiEditor` passes the
   table on. Pattern names, lane names and the selected note value are user data marked `data-i18n-user`, while fixed

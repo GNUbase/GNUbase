@@ -470,7 +470,7 @@ namespace gnubase::ui
 			learnButton(m_strings, "sectionKeys", m_strings.text("chordPads.sections")) +
 			fiveKeys(m_strings, "subsectionKeys", "chordPads.subsectionNumber", 5, -1, 127) +
 			learnButton(m_strings, "subsectionKeys", m_strings.text("chordPads.subsections")) +
-			fiveKeys(m_strings, "subsectionOffsets", "chordPads.subsectionNumber", 5, -48, 48) +
+			fiveKeys(m_strings, "subsectionOffsets", "chordPads.subsectionOffsetNumber", 5, -48, 48) +
 			subsectionSections(m_strings) + muteButtons +
 			fiveKeys(m_strings, "playerKeys", "chordPads.playerKey", 3, -1, 127) +
 			learnButton(m_strings, "playerKeys", m_strings.text("chordPads.selectPlayerKey")) +
@@ -501,7 +501,7 @@ namespace gnubase::ui
 			R"(</button><button id="chord-pads-page-proximity" page="proximity" type="toggle" title=")" +
 			title("chordPads.pageProximity") + R"(">)" + encode(m_strings.text("chordPads.pageProximity")) +
 			R"(</button><button id="chord-pads-page-editor" page="editor" type="toggle" title=")" +
-			title("chordPads.pageEditor") + R"(">)" + encode(m_strings.text("chordPads.pageEditor")) +
+			title("chordPads.pageEditorTip") + R"(">)" + encode(m_strings.text("chordPads.pageEditor")) +
 			R"(</button><select id="chord-pads-algorithm" title=")" + title("chordPads.algorithm") +
 			R"("/><select id="chord-pads-cadenceType" title=")" + title("chordPads.cadenceType") +
 			R"("/><select id="chord-pads-mode" title=")" + title("chordPads.mode") +

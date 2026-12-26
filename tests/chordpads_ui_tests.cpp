@@ -251,6 +251,8 @@ TEST_CASE("the chord assistant suggests chords after the selected pad's and assi
 	window.click("#chord-pads-assistant");
 	window.click(Window::pad(0));
 	REQUIRE(window.app.waitUntil([&] { return window.elements(".chord-suggestion").size() == 24; }));
+	CHECK(window.elements("#chord-pads-page-editor").at(0).at("attributes").at("title") == "Chord Editor");
+	CHECK(window.text("#chord-pads-page-editor") == "Editor");
 	CHECK(window.text(".chord-suggestion[chord=\"F\"] .chord-suggestion-degree") == "IV");
 	CHECK(window.hasClass(".chord-suggestion[chord=\"F\"]", "level-0"));
 
@@ -623,6 +625,10 @@ TEST_CASE("the toolbar and the settings panes change output mode, players, playe
 	// Player Remote Control (p. 1389) and the sections mode's settings.
 	window.click("#chord-pads-pane-playerRemote-button");
 	REQUIRE(window.visible("#chord-pads-sectionKeys-0"));
+	for (int i = 0; i < 5; ++i)
+		CHECK(
+			window.elements("#chord-pads-subsectionOffsets-" + std::to_string(i)).at(0).at("attributes").at("title") ==
+			"Subsection Offset " + std::to_string(i + 1));
 	window.click("#chord-pads-sectionKeys-1", 2);
 	window.app.ui().key(std::nullopt, "Mod+A");
 	window.app.ui().text(std::nullopt, "61");
