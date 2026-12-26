@@ -1581,6 +1581,9 @@ namespace gnubase::engine
 				}
 			}
 
+			// Whether the ramps in the notes' expression had more steps than are read.
+			bool leftOutRampSteps() const { return std::max(m_rampPoints, m_hiddenRampPoints) > g_maxRampPoints; }
+
 			// Where a media file named in project.xml is now: extracted, or where it was referenced.
 			std::string resolvedPath(const std::string& xmlPath, bool external)
 			{
@@ -2253,11 +2256,16 @@ namespace gnubase::engine
 				double startSeconds = 0.0; // the clip's start on the timeline
 			};
 
-			time::Ticks partTicks(const MidiPart& part, const ClipTiming& timing, double time) const
+			// None for a time that isn't finite: such notes and points are left out.
+			std::optional<time::Ticks> partTicks(const MidiPart& part, const ClipTiming& timing, double time) const
 			{
-				if (!timing.seconds)
-					return fromBeats(time - timing.playStart);
-				return m_project.tempo.toTicks(timing.startSeconds + time - timing.playStart) - part.position.value;
+				double ticks = (time - timing.playStart) * static_cast<double>(time::g_ticksPerQuarter);
+				if (timing.seconds)
+					ticks = m_project.tempo.toTicksExact(timing.startSeconds + time - timing.playStart) -
+						static_cast<double>(part.position.value);
+				if (!std::isfinite(ticks))
+					return std::nullopt;
+				return std::llround(std::clamp(ticks, -g_farthestTicks, g_farthestTicks));
 			}
 
 			// Whether a note or point starts before its clip's playStart: it doesn't play, and the part hides it
@@ -2274,9 +2282,12 @@ namespace gnubase::engine
 			{
 				for (const pugi::xml_node element : notes.children("Note"))
 				{
+					const auto position = partTicks(part, timing, element.attribute("time").as_double());
+					if (!position)
+						continue;
 					Note note;
 					note.id = m_project.newId();
-					note.position = partTicks(part, timing, element.attribute("time").as_double());
+					note.position = *position;
 					const double start =
 						static_cast<double>(part.position.value) + static_cast<double>(note.position); // in ticks
 					note.length = std::max<time::Ticks>(1,
@@ -2288,9 +2299,10 @@ namespace gnubase::engine
 					const double release = std::clamp(
 						element.attribute("rel").as_double(g_defaultReleaseVelocity / g_maxVelocity), 0.0, 1.0);
 					note.releaseVelocity = static_cast<uint16_t>(std::lround(release * g_maxVelocity));
-					note.expressions = readNoteExpressions(
-						element, note, m_project.tempo, start, timing.seconds, m_expressionRampPoints);
-					(startsBefore(note.position) ? part.hiddenNotes : part.notes)[note.id] = note;
+					const bool hidden = startsBefore(note.position);
+					note.expressions = readNoteExpressions(element, note, m_project.tempo, start, timing.seconds,
+						hidden ? m_hiddenRampPoints : m_rampPoints);
+					(hidden ? part.hiddenNotes : part.notes)[note.id] = note;
 				}
 			}
 
@@ -2306,10 +2318,13 @@ namespace gnubase::engine
 				const int channel = std::clamp(target.attribute("channel").as_int(0), 0, 15);
 				for (const pugi::xml_node point : points.children("RealPoint"))
 				{
+					const auto position = partTicks(part, timing, point.attribute("time").as_double());
+					if (!position)
+						continue;
 					Controller controller;
 					controller.id = m_project.newId();
 					controller.type = type;
-					controller.position = partTicks(part, timing, point.attribute("time").as_double());
+					controller.position = *position;
 					controller.number = static_cast<uint8_t>(usesNumber(type) ? number : 0);
 					controller.channel = static_cast<uint8_t>(channel);
 					const double value = std::clamp(point.attribute("value").as_double(0.0), 0.0, 1.0);
@@ -2695,7 +2710,8 @@ namespace gnubase::engine
 			std::map<std::string, std::pair<ObjectId, AutomationTarget>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
-			size_t m_expressionRampPoints = 0;             // readNoteExpressions' count
+			size_t m_rampPoints = 0;                       // readNoteExpressions' count
+			size_t m_hiddenRampPoints = 0;                 // and that of hidden notes, which take none from the others
 		};
 	}
 
@@ -2917,20 +2933,31 @@ namespace gnubase::engine
 			extractMedia ? pathOf(mediaFolder) : std::filesystem::path());
 		Project fromXml = importer.load(root);
 		cutAtLongest(fromXml);
+		const auto warn = [&](const std::string& warning)
+		{
+			logging::warning("{}: {}", path, warning);
+			if (warnings != nullptr)
+				warnings->push_back(warning);
+		};
+		const auto warnOfRamps = [&]
+		{
+			if (importer.leftOutRampSteps())
+				warn("The ramps in the notes' expression have more than " + std::to_string(g_maxRampPoints) +
+					" steps. The rest was left out, and the values hold up to the ramps' ends there.");
+		};
 		if (!zip.contains(g_extensionEntry))
+		{
+			warnOfRamps();
 			return fromXml;
+		}
 		const size_t warned = warnings != nullptr ? warnings->size() : 0;
 		// project.xml still describes the project, without what only GNUbase's data has.
 		const auto fallBack = [&](const std::string& reason)
 		{
-			const std::string warning =
-				reason + " The project was opened from its project.xml, without what only GNUbase's data has.";
-			logging::warning("{}: {}", path, warning);
 			if (warnings != nullptr)
-			{
 				warnings->resize(warned); // repairs of the data that isn't used
-				warnings->push_back(warning);
-			}
+			warn(reason + " The project was opened from its project.xml, without what only GNUbase's data has.");
+			warnOfRamps();
 			if (unread != nullptr)
 				*unread = true;
 			return std::move(fromXml);

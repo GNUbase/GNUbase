@@ -14,7 +14,11 @@
 // points inside the Note element, their times counted from the note's start.
 namespace gnubase::engine
 {
-	// How many points the ramps of one file may add in all, so that a small file can't fill the memory.
+	// Ticks read from a file are cut here, far after the longest project's end, where cutAtLongest cuts them: they
+	// can't overflow.
+	inline constexpr double g_farthestTicks = 1e18;
+
+	// How many points the ramps of one file's notes may add, so that a small file can't fill the memory.
 	inline constexpr size_t g_maxRampPoints = size_t{1} << 20;
 
 	// Writes the expression a note plays into its Note element: a Points timeline for each expression that DAWproject
@@ -29,9 +33,9 @@ namespace gnubase::engine
 
 	// The expression points inside a Note element, sorted by position. note has its length, channel and pitch already;
 	// start is where it starts on the timeline, in ticks; seconds is the time unit around the element. Linear segments
-	// become steps up to the note's end, as playback has no ramps, while rampPoints, which counts the points they add
-	// to the file's notes, is below g_maxRampPoints. Expressions and units that GNUbase doesn't know, and points whose
-	// time or value isn't a finite number, are left out; values out of range are clamped.
+	// become steps up to the note's end, as playback has no ramps. rampPoints counts the points they add to the file's
+	// notes: once it is above g_maxRampPoints, steps were left out. Expressions and units that GNUbase doesn't know,
+	// and points whose time or value isn't a finite number, are left out; values out of range are clamped.
 	std::vector<ExpressionPoint> readNoteExpressions(const pugi::xml_node& element, const Note& note,
 		const time::TempoMap& tempo, double start, bool seconds, size_t& rampPoints);
 }

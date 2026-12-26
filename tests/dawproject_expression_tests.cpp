@@ -57,9 +57,11 @@ namespace
 
 	// Saves a project whose MIDI part has a note of each pitch from 60 on with these expressions, each a beat long, on
 	// channel 2 and with this release phase. Returns the project.
-	Json saveNotes(Client& client, const std::string& file, const std::vector<Json>& expressions, Ticks release = 0)
+	Json saveNotes(Client& client, const std::string& file, const std::vector<Json>& expressions, Ticks release = 0,
+		const char* timeBase = "musical")
 	{
-		const Json track = run(client, "track.add", {{"type", "instrument"}, {"name", "Keys"}}).at("track");
+		const Json track =
+			run(client, "track.add", {{"type", "instrument"}, {"name", "Keys"}, {"timeBase", timeBase}}).at("track");
 		const Json part = run(client, "midiPart.add",
 			{{"track", track.at("id")}, {"position", 4 * g_ticksPerQuarter}, {"length", 16 * g_ticksPerQuarter}})
 							  .at("part");
@@ -89,10 +91,10 @@ namespace
 		return elements;
 	}
 
-	// The note that another application's file has in a clip at beat 4, with content inside the Note element. The
-	// tempo is 120 BPM up to beat 6 and 60 BPM from there on.
-	Note readNote(const std::string& content, const std::string& clip = R"(playStart="0")",
-		const std::string& timing = R"(time="1" duration="4")")
+	// The part of another application's file with these Note elements in a clip at beat 4. The tempo is 120 BPM up to
+	// beat 6 and 60 BPM from there on.
+	MidiPart readPart(const std::string& notes, const std::string& clip = R"(playStart="0")",
+		std::vector<std::string>* warnings = nullptr)
 	{
 		std::string xml = R"(<?xml version="1.0" encoding="UTF-8"?>
 <Project version="1.0">
@@ -106,7 +108,7 @@ namespace
       <Lanes track="keys" id="keysLanes">
         <Clips id="clips">
           <Clip time="4" duration="16" CLIP>
-            <Notes id="notes"><Note TIMING channel="2" key="60" vel="0.5">CONTENT</Note></Notes>
+            <Notes id="notes">CONTENT</Notes>
           </Clip>
         </Clips>
       </Lanes>
@@ -122,15 +124,27 @@ namespace
 		const auto fill = [&xml](const std::string& name, const std::string& text)
 		{ xml.replace(xml.find(name), name.size(), text); };
 		fill("CLIP", clip);
-		fill("TIMING", timing);
-		fill("CONTENT", content);
+		fill("CONTENT", notes);
 		const TempDir dir;
 		const std::string file = (dir.path() / "other.dawproject").u8string();
 		writeZip(file, {{"project.xml", xml}});
-		const Project project = loadDawProject(file, (dir.path() / "media").u8string());
+		const Project project = loadDawProject(file, (dir.path() / "media").u8string(), true, warnings);
 		REQUIRE(project.midiParts.size() == 1);
-		REQUIRE(project.midiParts.begin()->second.notes.size() == 1);
-		return project.midiParts.begin()->second.notes.begin()->second;
+		return project.midiParts.begin()->second;
+	}
+
+	std::string noteElement(const std::string& timing, const std::string& content)
+	{
+		return "<Note " + timing + R"( channel="2" key="60" vel="0.5">)" + content + "</Note>";
+	}
+
+	// The one note of such a file, with content inside its element.
+	Note readNote(const std::string& content, const std::string& clip = R"(playStart="0")",
+		const std::string& timing = R"(time="1" duration="4")")
+	{
+		const MidiPart part = readPart(noteElement(timing, content), clip);
+		REQUIRE(part.notes.size() == 1);
+		return part.notes.begin()->second;
 	}
 
 	// A Points timeline with RealPoints, its target and each point given by their attributes.
@@ -327,6 +341,21 @@ TEST_CASE("note expression comes back from GNUbase's entry, or from project.xml 
 	CHECK(expressionsOf(after, 62).empty());
 }
 
+TEST_CASE("note expression on a linear track comes back from project.xml", "[integration]")
+{
+	const TempDir dir;
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const Json points = Json::array({point("tuning", 0, 1.0), point("tuning", g_ticksPerQuarter / 2, 2.0)});
+	saveNotes(client, file, {points}, 0, "linear");
+	std::map<std::string, std::string> entries = readZip(file);
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	writeZip(file, entries);
+	run(client, "project.load", {{"path", file}});
+	CHECK(expressionsOf(run(client, "project.get"), 60) == points);
+}
+
 TEST_CASE("another application's note expression is read in its unit", "[integration]")
 {
 	using Values = std::vector<double>;
@@ -454,15 +483,43 @@ TEST_CASE("another application's ramps in a note become steps", "[integration]")
 	CHECK(std::abs(read[0].value - 1.0) < 1e-9);
 }
 
+TEST_CASE("a ramp is linear in its timeline's unit, and only its steps are clamped", "[integration]")
+{
+	// The values of a ramp of gain over a beat, at its start, a quarter, half and its end.
+	const auto ramp = [](const std::string& unit, const std::string& from, const std::string& to)
+	{
+		const std::vector<ExpressionPoint> read =
+			readNote(lane(R"(expression="gain")", unit, {at("0", from, "linear"), at("1", to)})).expressions;
+		REQUIRE(read.size() == 64 + 1);
+		return std::vector<double>{read[0].value, read[16].value, read[32].value, read[64].value};
+	};
+	CHECK(near(ramp("decibel", "-60", "0"), {0.001, std::pow(10.0, -45.0 / 20.0), std::pow(10.0, -30.0 / 20.0), 1.0}));
+	CHECK(near(ramp("linear", "0", "8"), {0.0, 2.0, 4.0, 4.0}));
+	CHECK(near(ramp("linear", "-1", "1"), {0.0, 0.0, 0.0, 1.0}));
+	// Silence has no finite value in decibels: from and to it the ramp is linear in gain.
+	CHECK(near(ramp("decibel", "-inf", "0"), {0.0, 0.25, 0.5, 1.0}));
+	CHECK(near(ramp("decibel", "0", "-inf"), {1.0, 0.75, 0.5, 0.0}));
+	// Beyond the range all the way, it needs no steps.
+	CHECK(transposed({at("0", "200", "linear"), at("1", "300")}) ==
+		std::vector<ExpressionPoint>{tuning(0, 120.0), tuning(g_ticksPerQuarter, 120.0)});
+}
+
 TEST_CASE("odd points in another application's notes are sorted, left out or cut", "[integration]")
 {
 	using Points = std::vector<ExpressionPoint>;
-	// Unsorted, several at one time (the last one counts), and in two timelines of one expression.
+	// Unsorted, and several at one time (the last one counts).
 	CHECK(transposed({at("2", "2"), at("0", "0"), at("1", "5"), at("1", "1")}) ==
 		Points{tuning(0, 0.0), tuning(g_ticksPerQuarter, 1.0), tuning(2 * g_ticksPerQuarter, 2.0)});
-	const std::string two =
-		lane(g_transpose, "semitones", {at("1", "1")}) + lane(g_transpose, "semitones", {at("0", "0")});
-	CHECK(readNote("<Lanes>" + two + "</Lanes>").expressions == Points{tuning(0, 0.0), tuning(g_ticksPerQuarter, 1.0)});
+
+	// Of several timelines of one expression the last one in the document that has points counts, at any depth.
+	const auto one = [](const char* value) { return lane(g_transpose, "semitones", {at("0", value)}); };
+	const std::string ramp = lane(g_transpose, "linear", {at("0", "0", "linear"), at("4", "8")});
+	CHECK(readNote("<Lanes>" + ramp + one("1") + "</Lanes>").expressions == Points{tuning(0, 1.0)});
+	CHECK(readNote("<Lanes><Lanes>" + one("1") + "</Lanes>" + one("2") + "</Lanes>").expressions ==
+		Points{tuning(0, 2.0)});
+	CHECK(readNote("<Lanes>" + one("1") + "<Lanes><Lanes>" + one("2") + "</Lanes>" + one("3") + "</Lanes>" +
+			  one("nan") + "</Lanes>")
+			  .expressions == Points{tuning(0, 3.0)});
 
 	// Times that aren't finite, and points without a time or value; a time far away is cut.
 	CHECK(transposed({at("nan", "1"), at("inf", "1"), at("-inf", "1"), "time=\"1\"", "value=\"1\""}).empty());
@@ -494,6 +551,46 @@ TEST_CASE("the ramps of a file add no more points than their limit", "[unit]")
 	CHECK(added == 1023);
 	added = g_maxRampPoints - 10;
 	CHECK(readNoteExpressions(element, note, tempo, 0.0, false, added).size() == 2 + 10);
-	CHECK(added == g_maxRampPoints);
+	CHECK(added > g_maxRampPoints); // steps were left out
 	CHECK(readNoteExpressions(element, note, tempo, 0.0, false, added).size() == 2);
+}
+
+TEST_CASE("a file with more ramp steps than are read loads with a warning", "[integration]")
+{
+	// A hidden note before the clip's playStart takes no steps from the one that plays.
+	std::vector<std::string> points;
+	for (int i = 0; i <= 1100; ++i)
+		points.push_back(at(std::to_string(16 * i), i % 2 == 0 ? "0" : "64", "linear"));
+	const std::string plays =
+		noteElement(R"(time="1" duration="4")", lane(g_transpose, "", {at("0", "0", "linear"), at("1", "64")}));
+	std::vector<std::string> warnings;
+	MidiPart part = readPart(noteElement(R"(time="0" duration="20000")", lane(g_transpose, "", points)) + plays,
+		R"(playStart="1")", &warnings);
+	REQUIRE(warnings.size() == 1);
+	CHECK(warnings[0].find(std::to_string(g_maxRampPoints)) != std::string::npos);
+	REQUIRE(part.hiddenNotes.size() == 1);
+	CHECK(part.hiddenNotes.begin()->second.expressions.size() == g_maxRampPoints + points.size());
+	REQUIRE(part.notes.size() == 1);
+	CHECK(part.notes.begin()->second.expressions.size() == 64 + 1);
+
+	warnings.clear();
+	part = readPart(plays, R"(playStart="0")", &warnings);
+	CHECK(warnings.empty());
+}
+
+TEST_CASE("another application's notes without a finite time are left out", "[integration]")
+{
+	const std::string clip = R"(playStart="0" contentTimeUnit=)";
+	for (const char* unit : {R"("beats")", R"("seconds")"})
+		for (const char* time : {"nan", "inf", "-inf"})
+		{
+			INFO(unit << " " << time);
+			const MidiPart part = readPart(noteElement("time=\"" + std::string(time) + R"(" duration="1")", "") +
+					noteElement(R"(time="1" duration="1")", ""),
+				clip + unit);
+			CHECK(part.notes.size() == 1);
+			CHECK(part.hiddenNotes.empty());
+		}
+	// A finite one far away is cut.
+	CHECK(readPart(noteElement(R"(time="1e300" duration="1")", ""), clip + R"("seconds")").notes.size() == 1);
 }

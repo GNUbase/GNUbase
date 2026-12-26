@@ -63,16 +63,21 @@ are. Every point is written as `hold`, as playback plays it. On reading:
 
 - Points after the note's end are kept, but don't play, as the format doesn't say what they mean and the note gets no
   release phase from them.
-- A `linear` segment becomes steps of 1/64 of a beat up to the note's end, or 1024 longer ones; the segments of a file
-  add at most 1048576 points in all, and after that only their ends are read. An `interpolation` left out is `hold`, as
-  the format has it.
+- A `linear` segment becomes steps of 1/64 of a beat up to the note's end, or 1024 longer ones. It is linear in the
+  timeline's unit, so a ramp in decibels is one, and only its steps are clamped; from or to `-inf` decibels it is
+  linear in gain. It is linear in beats also where times are in seconds: a tempo change inside it puts its steps
+  slightly off. An `interpolation` left out is `hold`, as the format has it.
+- The segments of a file add at most 1048576 points, those of hidden notes as many again. The steps after that are left
+  out, which is one of the load's `warnings`.
 - Points are in the time unit of the nearest timeline inside the note that has one, else in the clip's; seconds follow
   the tempo from the note's start on, and so does the length of a note in a clip in seconds.
 - What holds or a ramp has reached at the note's start becomes its initial point; earlier points are left out. Of
-  several points at one time the last one counts.
-- Values out of range are clamped. Left out are points without a finite time and value (`-inf` decibels are silence),
-  types and units that the table doesn't have, a controller without a number from 0 to 127, and MIDI messages for
-  another channel or key than the note's. Without a `unit`, values are in the one GNUbase writes.
+  several points at one time the last one counts, and of several timelines of one expression the last one with points,
+  both in the document's order.
+- Values out of range are clamped. Left out are notes without a finite time, points without a finite time and value
+  (`-inf` decibels are silence), types and units that the table doesn't have, a controller without a number from 0 to
+  127, and MIDI messages for another channel or key than the note's. Without a `unit`, values are in the one GNUbase
+  writes.
 
 **Release phase** (#1515, p. 1313). A note's `releaseLength` (`note.add`, `note.set`, in ticks, 0 by default) is how
 long after its end its points still play, while the instrument lets it fade: up to the part's end, and until another
@@ -356,7 +361,7 @@ processing threads.
 `tests/dawproject_expression_tests.cpp` checks the notes' expression in `project.xml`: types, units, times and
 interpolation as written, a note without any and what is left out; loading with GNUbase's entry, without it and after a
 change by another application; units, time units with a tempo change, ramps, points before the note's start, odd and
-missing values, and the limit of what ramps add.
+missing values, hidden notes, a linear track, and the limit of what ramps add with its warning.
 
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
