@@ -63,8 +63,11 @@ add_executable(gnubase-tests
 	automationvalues_tests.cpp
 	automationwrite_tests.cpp
 	backup_tests.cpp
+	bounce_tests.cpp
+	bounce_ui_tests.cpp
 	bus_tests.cpp
 	busautomation_tests.cpp
+	businserts_tests.cpp
 	canvas_tests.cpp
 	ccautomation_tests.cpp
 	ccautomation_ui_tests.cpp
@@ -97,6 +100,7 @@ add_executable(gnubase-tests
 	drummachine_ui_tests.cpp
 	drummaps_tests.cpp
 	editors_tests.cpp
+	effectchains_tests.cpp
 	effects_tests.cpp
 	emptytracks_tests.cpp
 	engine_tests.cpp
@@ -138,6 +142,7 @@ add_executable(gnubase-tests
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
 	layered_tests.cpp
+	link_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
@@ -267,6 +272,7 @@ add_executable(gnubase-tests
 	stylerules_tests.cpp
 	svg_tests.cpp
 	syncinput_tests.cpp
+	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
 	tempodetection_tests.cpp

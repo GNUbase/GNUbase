@@ -241,10 +241,12 @@ mode, and checks the channel settings window's title.
   (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table
   (`autoFades.*`), keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events
   and Import MIDI File take their titles, labels, question and buttons from the table (`repeatEvents.*`,
-  `importMidi.*`), as do the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
+  `importMidi.*`), as do the OMF import and export options dialogs and the question before the import (`omf.*`,
+  `exchange.*`) and the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
   `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
-  dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.
+  dialog, the OMF export and import options dialogs with the question before the import, Repeat Events, Import MIDI
+  File and both preset name dialogs in pseudo mode.
 - **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
   dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
   `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.

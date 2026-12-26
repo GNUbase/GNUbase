@@ -390,12 +390,18 @@ namespace gnubase::engine
 				[range](time::Samples frame) { return range.moveAnchor(frame); },
 				[range](time::Samples frame) { return range.contains(frame); }};
 			const bool draw = parameters.at("operation") == "draw"; // replacing samples keeps every frame's place
+			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
 			const ObjectId clip = replaceClipMedia(project, model, context,
 				{original, all ? 0 : selected.id, media.id, draw ? nullptr : &move},
 				[&](Clip& changed)
 				{
 					if (!draw)
 						processWarp(changed.warp, range, media.length);
+					// A new start or end of the file doesn't have the bounced one's fade.
+					if (parameters.at("start") == 0)
+						changed.fadedIn = false;
+					if (parameters.at("end") == oldLength)
+						changed.fadedOut = false;
 				});
 			return {{"clip", clip}, {"media", media.id}, {"length", media.length}};
 		}
