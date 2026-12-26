@@ -1650,6 +1650,16 @@ TEST_CASE("the offline processing window has no untranslated text in pseudo mode
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
 }
 
+TEST_CASE("the harmony voices dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "audio.generateHarmonyVoices");
+	auditAndCancel(app, "harmony-voices", "#harmony-voices");
+}
+
 TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
