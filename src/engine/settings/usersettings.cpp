@@ -1468,9 +1468,9 @@ namespace gnubase::engine::settings
 					Json::array()},
 				{"plugins.scanCache",
 					"What the plugin scan (#66) found in each plugin file, by path: the file's modification time, "
-					"size, format and plugins. A scan of a file whose path, modification time and size are the same "
-					"as the entry's skips its host process; a new or changed file is scanned "
-					"(docs/features/plugin-manager.md).",
+					"size, format and plugins, and bridged for a file that needs a plugin bridge. A scan of a file "
+					"whose path, modification time and size are the same as the entry's skips its host process; a new "
+					"or changed file is scanned (docs/features/plugin-manager.md).",
 					Json{{"type", "array"},
 						{"items",
 							{{"type", "object"},
@@ -1478,7 +1478,7 @@ namespace gnubase::engine::settings
 									{{"path", {{"type", "string"}, {"minLength", 1}}},
 										{"modified", {{"type", "integer"}}},
 										{"size", {{"type", "integer"}, {"minimum", 0}}},
-										{"format", {{"type", "string"}}},
+										{"format", {{"type", "string"}}}, {"bridged", {{"type", "boolean"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
 								{"additionalProperties", false}}}},

@@ -14,6 +14,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__) && defined(__i386__)
+#include <sys/personality.h>
+#endif
+
 namespace gnubase::pluginhost
 {
 	namespace
@@ -314,6 +318,11 @@ namespace gnubase::pluginhost
 	{
 		// This thread loads the plugins. A broken plugin file must fail to load, not wait for somebody to press OK.
 		platform::disableErrorDialogs();
+#if defined(__linux__) && defined(__i386__)
+		// A 32-bit host on a 64-bit kernel: uname, whose machine names the folder of a VST3 bundle's library, then says
+		// i686 instead of x86_64.
+		personality(PER_LINUX32);
+#endif
 
 		try
 		{

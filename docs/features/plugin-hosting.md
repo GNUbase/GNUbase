@@ -9,7 +9,8 @@ How plugins are grouped into host processes is a user setting, `plugins.hostingM
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
 instances, and `perInstance` gives every instance its own. The default hosting mode is `perVendor`. A plugin can have a
 mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to isolate an unstable plugin.
-Both settings are restored when GNUbase starts, before any plugin loads.
+Both settings are restored when GNUbase starts, before any plugin loads. Plugins of another architecture, such as 32-bit
+ones, run in processes of a plugin host for that architecture: [plugin-bridges.md](plugin-bridges.md).
 
 `pluginhost.get` returns `mode`, `defaultMode`, `overrides`, `hosts` and `deactivated`. `pluginhost.setMode` changes
 the mode, and `pluginhost.setOverride` sets or removes (with `null`) one plugin's override; both save the user setting
@@ -125,6 +126,10 @@ is answered within the same cycle. The deadlines for late blocks stay as they ar
 The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin API ([plugin-api.md](../plugin-api.md));
 [clap-adapter.md](clap-adapter.md) has the full mapping, including that of `clap.gui` to the `Gui` and `HostGui`
 extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows the editors open in.
+
+## LV2 adapter
+
+The LV2 adapter (`src/pluginhost/lv2`, #149) runs LV2 plugins on Linux; [lv2-adapter.md](lv2-adapter.md) has the mapping.
 
 ## FST adapter
 

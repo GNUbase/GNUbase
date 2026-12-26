@@ -30,6 +30,9 @@ GNUbase is licensed under the GPL-3.0-or-later, so everything that goes into it 
 | [Ableton Link](https://github.com/Ableton/link) | `ext/link` (4.1.1) | tempo, beat and start/stop sync with other applications ([features/link.md](features/link.md)) | yes, header-only | GPL-2.0-or-later, the open option of its dual license (the other is proprietary) | `ext/link/LICENSE.md` |
 | [CLAP](https://github.com/free-audio/clap) | `ext/clap` | the CLAP plugin interface, for the CLAP adapter of the plugin host and the test plugins | yes, in `gnubase-pluginhost`; header-only | MIT | `ext/clap/LICENSE` |
 | [VST3 SDK](https://github.com/GNUbase/vst3sdk) | `ext/vst3sdk` (GNUbase mirror, [dependencies.md](dependencies.md#vst3-sdk)) | the VST3 plugin interfaces, for the VST3 adapter of the plugin host and the test plugins; the module loader and host classes, for the adapter | yes, in `gnubase-pluginhost`, linked statically (the interfaces and parts of `public.sdk`) | MIT | `ext/vst3sdk/LICENSE.txt` |
+| [lilv](https://github.com/lv2/lilv) | `ext/lilv` | finding, reading and loading LV2 plugins, for the LV2 adapter of the plugin host ([features/lv2-adapter.md](features/lv2-adapter.md)) | Linux only: in `gnubase-pluginhost`, linked statically | ISC | `ext/lilv/COPYING` |
+| [LV2](https://github.com/lv2/lv2) | `ext/lv2` | the LV2 plugin interface, for lilv, the LV2 adapter and its test plugins | Linux only: its headers, in `gnubase-pluginhost` | ISC | `ext/lv2/COPYING` |
+| [Serd](https://github.com/drobilla/serd), [Sord](https://github.com/drobilla/sord), [Sratom](https://github.com/lv2/sratom), [Zix](https://github.com/drobilla/zix) | `ext/serd`, `ext/sord`, `ext/sratom`, `ext/zix` | what lilv is made of: reading and writing Turtle, its statements, atoms as Turtle, and utilities | Linux only: in `gnubase-pluginhost`, linked statically | ISC | `COPYING` in each folder |
 | [FST](https://git.iem.at/zmoelnig/FST) 0.177.0 | `ext/fst` | the VST2-compatible plugin interface, for the FST adapter of the plugin host and the test plugins | yes, in `gnubase-pluginhost`; header-only | GPL-3.0-or-later | `ext/fst/LICENSE` |
 | [ASIO SDK](https://github.com/GNUbase/asio) 2.3.4 | `ext/asio` (GNUbase mirror, [dependencies.md](dependencies.md)) | the ASIO audio backend | Windows only: its headers | GPL-3.0-only, the open option of its dual license (the other is proprietary) | `ext/asio/LICENSE.txt` |
 | [Catch2](https://github.com/catchorg/Catch2) | `ext/Catch2` | tests | no, only test programs | BSL-1.0 | `ext/Catch2/LICENSE.txt` |
@@ -58,7 +61,7 @@ The JSON library's repository also contains files under Apache-2.0, BSD-3-Clause
 
 ## Why these licenses are compatible
 
-- **zlib, MIT, BSD-3-Clause and BSL-1.0** are permissive licenses that the Free Software Foundation lists as GPL-compatible.
+- **zlib, MIT, ISC, BSD-3-Clause and BSL-1.0** are permissive licenses that the Free Software Foundation lists as GPL-compatible.
 - **Unlicense and MIT-0** put the code in the public domain or allow everything without conditions, so they are compatible with any license.
 - **GPL-3.0** is GNUbase's own license; HIDAPI is used under it or under BSD-3-Clause.
 - **GPL-2.0-or-later** lets Rubber Band Library, FAAD2 and Ableton Link be used under the GPL-3.0, GNUbase's license. The authors of Rubber Band Library and Link also offer them under a proprietary license, which GNUbase doesn't need.
@@ -66,7 +69,7 @@ The JSON library's repository also contains files under Apache-2.0, BSD-3-Clause
 - **FreeType** may be used under GPL-2.0-or-later, and so under the GPL-3.0, or under the FreeType License, a BSD-style license that its authors state is compatible with the GPLv3 (not with the GPLv2). Either way GNUbase credits the FreeType Project here, and in the About dialog once there is one, as the FreeType License asks.
 - **SIL Open Font License 1.1** is for fonts. It explicitly allows fonts to be "bundled, embedded, redistributed and/or sold with any software". GNUbase's rules already allow fonts under this license (CLAUDE.md, "Platforms and dependencies").
 
-Binary releases must include the copyright notices and license texts of the MIT, BSD-3-Clause, FreeType License and SIL Open Font License components, and their documentation must credit the FreeType Project and carry FAAD2's message, "Code from FAAD2 is copyright (c) Nero AG, www.nero.com" (in the About dialog once there is one). zlib and BSL-1.0 only require them in source distributions, and the Unlicense and MIT-0 components need none, but shipping them too costs nothing.
+Binary releases must include the copyright notices and license texts of the MIT, ISC, BSD-3-Clause, FreeType License and SIL Open Font License components, and their documentation must credit the FreeType Project and carry FAAD2's message, "Code from FAAD2 is copyright (c) Nero AG, www.nero.com" (in the About dialog once there is one). zlib and BSL-1.0 only require them in source distributions, and the Unlicense and MIT-0 components need none, but shipping them too costs nothing.
 
 ## Not part of GNUbase
 

@@ -203,9 +203,9 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 VST3, AU and FST) are processed by the adapter in sub-blocks split at those events, with a shared helper that also
 adjusts the transport and steady time of each sub-block. Their minimum sub-block is 32 frames
 (`plugin::g_minParameterSubBlock`, a constant, not a setting), which bounds the overhead of frequent parameter changes
-and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. Plugins
-that demand fixed block sizes (LV2's `bufsz:fixedBlockLength`) are never split; their changes apply at the start of the
-block. FST plugins can't say so and are always split.
+and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. LV2 plugins
+that demand fixed block sizes (`bufsz:fixedBlockLength`) are left out of the plugin list. FST plugins can't say so and
+are always split.
 
 ## Parameters and automation
 
@@ -253,7 +253,7 @@ a hung host stalls a command at most once.
   ignored.
 - **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
-- **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of the URI for `patch:` parameters. A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
+- **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable; `patch:` properties aren't parameters yet (#3082). A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
 
 ## State and presets
 
@@ -401,13 +401,13 @@ The tables name each format's own functions and flags. Where a format has no equ
 | API | CLAP | VST3 | AU (v2 / v3) | LV2 | FST |
 |---|---|---|---|---|---|
 | `Factory` | `clap_plugin_factory` | `IPluginFactory` (2, 3) | `AudioComponentFindNext` | lilv's world and plugin list | `VSTPluginMain`; shell plugins via `effShellGetNextPlugin` |
-| `init` | `init` | `IComponent::initialize`, controller created and connected (`IConnectionPoint`) | `AudioComponentInstanceNew` / `instantiate` | `instantiate` (needs the sample rate: done at the first `activate`) | `effOpen` |
-| `activate` | `activate` | `setupProcessing` (`kSample32`, max block, process mode), `setBusArrangements`, `activateBus`, `setActive(true)` | stream formats, `MaximumFramesPerSlice`, `AudioUnitInitialize` / `allocateRenderResources` | `options` (block lengths), `connect_port`, `activate`; a new sample rate instantiates again | `effSetSampleRate`, `effSetBlockSize`, `effMainsChanged(1)` |
+| `init` | `init` | `IComponent::initialize`, controller created and connected (`IConnectionPoint`) | `AudioComponentInstanceNew` / `instantiate` | `instantiate` at 48 kHz | `effOpen` |
+| `activate` | `activate` | `setupProcessing` (`kSample32`, max block, process mode), `setBusArrangements`, `activateBus`, `setActive(true)` | stream formats, `MaximumFramesPerSlice`, `AudioUnitInitialize` / `allocateRenderResources` | `options` (block lengths), `connect_port`, `activate`; another sample rate or longer blocks instantiate again and restore the state | `effSetSampleRate`, `effSetBlockSize`, `effMainsChanged(1)` |
 | `startProcessing` / `stopProcessing` | same | `setProcessing(true/false)` | none | none | `effStartProcess` / `effStopProcess` |
-| `reset` | `reset` | `setProcessing(false)` then `true` | `AudioUnitReset` / `reset` | none: `deactivate` and `activate` on the main thread instead | none: all notes off and all sound off before the next block |
+| `reset` | `reset` | `setProcessing(false)` then `true` | `AudioUnitReset` / `reset` | none: all sound off and all notes off on every MIDI input | none: all notes off and all sound off before the next block |
 | `process` | `process` | `process` with `ProcessData` | `AudioUnitRender` with a render callback for the inputs / `internalRenderBlock` | `run` (in sub-blocks, see "Events and notes") | `processReplacing` |
 | constant masks | `constant_mask` | `silenceFlags` | none: computed by the adapter | none | none |
-| status | `clap_process_status` | always continue | always continue | always continue | always continue |
+| status | `clap_process_status` | always continue | always continue | continue; with an audio input and no MIDI output, `ContinueIfNotQuiet` | always continue |
 | `setProcessMode` | `render.set` on the main thread; prefetch maps to realtime | `processMode` in `setupProcessing`: `kRealtime`, `kPrefetch`, `kOffline` | `OfflineRender` property while uninitialized / `isRenderingOffline` | `lv2:freeWheeling` port, set in every `run` from the mode | the answer to `audioMasterGetCurrentProcessLevel` |
 | transport | `clap_event_transport` per segment | `ProcessContext` per sub-block, only the fields the component asks for with `IProcessContextRequirements` (a component without it gets the full context) | host callbacks / `musicalContextBlock`, `transportStateBlock` | `time:Position` atom | `audioMasterGetTime` (`VstTimeInfo`) |
 | steady time | `steady_time` | `continousTimeSamples` | the render timestamp's sample time | none | none |
@@ -420,16 +420,16 @@ The tables name each format's own functions and flags. Where a format has no equ
 |---|---|---|---|---|---|
 | `AudioPorts` | `audio-ports` | audio buses, `kMain` / `kAux`, speaker arrangements | elements, channel layouts, supported channel counts | `lv2:AudioPort`s and port groups | `numInputs`, `numOutputs`, in pairs |
 | `ConfigurableAudioPorts` | `configurable-audio-ports` | `setBusArrangements` | `SupportedNumChannels`, `AudioChannelLayout` | none | not yet (`effSetSpeakerArrangement`): stereo ports |
-| `AudioPortsActivation` | `audio-ports-activation`; on the audio thread if `can_activate_while_processing` | `activateBus`, inactive only | enabling elements, while uninitialized | `connectionOptional` ports | none: the adapter passes silence |
+| `AudioPortsActivation` | `audio-ports-activation`; on the audio thread if `can_activate_while_processing` | `activateBus`, inactive only | enabling elements, while uninitialized | none: the adapter passes silence | none: the adapter passes silence |
 | `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
 | notes | `CLAP_EVENT_NOTE_*` | `kNoteOnEvent`, `kNoteOffEvent` with note ids | `MusicDeviceMIDIEvent` / MIDI event blocks | MIDI in an atom sequence | `VstMidiEvent` via `effProcessEvents` |
-| expressions | `CLAP_EVENT_NOTE_EXPRESSION` | `kNoteExpressionValueEvent`, `INoteExpressionController`; custom types as the plugin's own expression ids | MPE / MIDI 2.0 | MPE | MPE |
+| expressions | `CLAP_EVENT_NOTE_EXPRESSION` | `kNoteExpressionValueEvent`, `INoteExpressionController`; custom types as the plugin's own expression ids | MPE / MIDI 2.0 | pressure as MIDI 1.0 poly pressure, no others | MPE |
 | MIDI CC, pitch bend, pressure | `CLAP_EVENT_MIDI` | `IMidiMapping2` or `IMidiMapping` to parameters, cached on the main thread and read again on `restartComponent(kMidiCCAssignmentChanged)`, reported back as `DontRecord` value events; `kPolyPressureEvent`; legacy CC output | MIDI | MIDI | MIDI |
 | sysex | `CLAP_EVENT_MIDI_SYSEX` | `kDataEvent` | `MusicDeviceSysEx` | MIDI in an atom sequence | `VstMidiSysexEvent` |
 | MIDI output | output events | output event bus | MIDI output callback / block | output atom port | `audioMasterProcessEvents` |
 | `HostNotePorts` | `note-ports.rescan` | `restartComponent(kIoChanged)` | property listeners | none | `audioMasterIOChanged` |
-| `NoteNames` | `note-name` | `IUnitInfo` program pitch names | none | midnam extension | none |
-| `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | midnam extension's host feature `update`, called from `run()` | none |
+| `NoteNames` | `note-name` | `IUnitInfo` program pitch names | none | none | none |
+| `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | none | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 | `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
 
@@ -437,13 +437,13 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 | API | CLAP | VST3 | AU | LV2 | FST |
 |---|---|---|---|---|---|
-| id | `clap_id` | `ParamID` | `AudioUnitParameterID` / 64-bit `AUParameterAddress` (open question) | FNV-1a hash of the control port's `lv2:symbol`; `patch:` parameters by the hash of their URI | index |
+| id | `clap_id` | `ParamID` | `AudioUnitParameterID` / 64-bit `AUParameterAddress` (open question) | FNV-1a hash of the control port's `lv2:symbol` | index |
 | range, steps | plain `min`, `max`; stepped: `max - min` steps | normalized 0 to 1 for every parameter; `stepCount` | plain `minValue`, `maxValue`; indexed: `maxValue - minValue` steps | plain `lv2:minimum`, `lv2:maximum`; `lv2:integer`: `maximum - minimum` steps | normalized 0 to 1 |
 | module | `module` | unit path (`IUnitInfo`) | clumps / parameter groups | port groups | none |
-| unit | none | `ParameterInfo::units` | none | none | `effGetParamLabel` |
+| unit | none | `ParameterInfo::units` | none | `units:unit` | `effGetParamLabel` |
 | flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*` | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
 | value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only) |
-| host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitScheduleParameters` / schedule parameter block | control ports (split at changes), `patch:Set` | `setParameter` (split at changes) |
+| host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitScheduleParameters` / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
 | modulation | `CLAP_EVENT_PARAM_MOD` | none: values | none: values | none: values | none: values |
 | plugin changes, gestures | output events, `CLAP_EVENT_PARAM_GESTURE_*` | `IComponentHandler` `beginEdit`, `performEdit`, `endEdit` | parameter listener with begin and end gesture events / parameter observers | UI port writes, `ui:touch` | `audioMasterBeginEdit`, `audioMasterAutomate`, `audioMasterEndEdit` |
 | `rescanParams` | `params.rescan` | `restartComponent(kParamValuesChanged, kParamTitlesChanged)` | parameter list property change | none | `audioMasterUpdateDisplay` |
@@ -460,7 +460,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `Tail` | `tail` | `getTailSamples` | `TailTime` (seconds) | none: infinite | `effGetTailSize` |
 | `HostTail` | `tail.changed` | none: read again after every restart | `TailTime` property listener | none | none |
 | `LowLatency` | GNUbase's `org.gnubase.low-latency/1` | not mapped yet: the parameter named for the function `LowLatencyMode` (`IParameterFunctionName`, #3092) | none | none | none |
-| `Render` | `render.has_hard_realtime_requirement` | none | none | `lv2:hardRTCapable` (inverted) | none |
+| `Render` | `render.has_hard_realtime_requirement` | none | none | `lv2:isLive` | none |
 | `HostTrackInfo`, `TrackInfoListener` | `track-info`, the plugin's `changed` | `IInfoListener::setChannelContextInfos`, called again on changes | `ContextName` | none | none |
 | `Voices`, `HostVoices` | `voice-info`, `voice-info.changed` | none | none | none | none |
 | `ContextMenu` | `context-menu` (plugin side) | none | none | none | none |
@@ -539,7 +539,7 @@ Each step comes with its tests first.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.
 7. **CLAP adapter (#67)**, then **VST3 adapter (#68)**, each with the format mapping above. **New: shared adapter helpers**: notes to MIDI 1.0, MPE and MIDI 2.0, splitting blocks at events, transport conversion, used by every adapter.
 8. **Parameters and automation (#70)**, **delay compensation (#71)**, **state and presets (#72)**, **instruments (#73)**, **side-chains (#74)**, **editors (#69)**, **MCP tools (#75)**, **crash recovery (#65)**, **IPC budget (#76)**.
-9. **More formats (#148 AU, #149 LV2; the FST adapter, #150, is there: [features/fst-adapter.md](features/fst-adapter.md))** and bridges (#151–#153).
+9. **More formats (#148 AU; the LV2 and FST adapters, #149 and #150, are there: [features/lv2-adapter.md](features/lv2-adapter.md), [features/fst-adapter.md](features/fst-adapter.md))** and the bridge for x86-64 plugins on Apple Silicon (#152; the others are there: [features/plugin-bridges.md](features/plugin-bridges.md)).
 10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175), ARA (#185).
 
 ## Alternatives considered

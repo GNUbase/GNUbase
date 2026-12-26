@@ -19,7 +19,7 @@ add_library(gnubase-pluginhost-shared STATIC
 	library.cpp library.h
 	noteconverter.cpp noteconverter.h)
 target_include_directories(gnubase-pluginhost-shared PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(gnubase-pluginhost-shared PUBLIC gnubase-plugin PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(gnubase-pluginhost-shared PUBLIC gnubase-plugin PRIVATE gnubase-platform ${CMAKE_DL_LIBS})
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-shared PRIVATE "-framework CoreFoundation")
 endif()
@@ -35,6 +35,20 @@ target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-plat
 	PRIVATE gnubase-plugin-remote)
 target_compile_definitions(gnubase-pluginhost-clap PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 gnubase_target_defaults(gnubase-pluginhost-clap)
+
+# The LV2 adapter (lv2/lv2format.h), on Linux: the only code that talks to LV2 plugins, through lilv.
+if(TARGET lilv)
+	add_library(gnubase-pluginhost-lv2 STATIC
+		lv2/lv2format.cpp lv2/lv2format.h
+		lv2/lv2plugin.cpp lv2/lv2plugin.h
+		lv2/lv2ui.cpp lv2/lv2ui.h
+		lv2/lv2world.cpp lv2/lv2world.h
+		lv2/lv2worker.cpp lv2/lv2worker.h)
+	target_include_directories(gnubase-pluginhost-lv2 PUBLIC ${PROJECT_SOURCE_DIR}/src)
+	target_link_libraries(gnubase-pluginhost-lv2 PUBLIC gnubase-plugin gnubase-platform gnubase-ipc
+		gnubase-pluginhost-shared lilv PRIVATE ${CMAKE_DL_LIBS})
+	gnubase_target_defaults(gnubase-pluginhost-lv2)
+endif()
 
 # The FST adapter (fst/fstformat.h): the only code that talks to VST2-compatible plugins, with the FST header.
 add_library(gnubase-pluginhost-fst STATIC
@@ -55,6 +69,9 @@ add_library(gnubase-pluginhost-core STATIC
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
 	gnubase-pluginhost-fst gnubase-pluginhost-vst3)
+if(TARGET gnubase-pluginhost-lv2)
+	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-lv2)
+endif()
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
 elseif(WIN32)
@@ -65,3 +82,6 @@ gnubase_target_defaults(gnubase-pluginhost-core)
 add_executable(gnubase-pluginhost main.cpp)
 target_link_libraries(gnubase-pluginhost PRIVATE gnubase-pluginhost-core)
 gnubase_target_defaults(gnubase-pluginhost)
+if(GNUBASE_BRIDGE_HOST)
+	set_target_properties(gnubase-pluginhost PROPERTIES OUTPUT_NAME gnubase-pluginhost-${GNUBASE_BRIDGE_HOST})
+endif()

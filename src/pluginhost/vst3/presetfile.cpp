@@ -62,7 +62,7 @@ namespace gnubase::pluginhost::vst3
 			out.insert(out.end(), preset.controller.begin(), preset.controller.end());
 		}
 
-		const size_t listOffset = out.size();
+		const uint64_t listOffset = out.size(); // not size_t, which a 32-bit host can't shift that far
 		putId(out, "List");
 		put(out, entries.size(), 4);
 		for (const Entry& entry : entries)

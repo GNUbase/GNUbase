@@ -4,6 +4,9 @@
 #include "pluginhost/clap/clapformat.h"
 #include "pluginhost/fst/fstformat.h"
 #include "pluginhost/vst3/vst3format.h"
+#ifdef __linux__
+#include "pluginhost/lv2/lv2format.h"
+#endif
 
 #include <stdexcept>
 
@@ -84,6 +87,9 @@ namespace gnubase::pluginhost
 		formats.add(makeClapFormat());
 		formats.add(makeVst3Format());
 		formats.add(makeFstFormat());
+#ifdef __linux__
+		formats.add(makeLv2Format());
+#endif
 		return formats;
 	}
 }

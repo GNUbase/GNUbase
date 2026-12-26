@@ -7,6 +7,7 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginbinary.h"
 #include "engine/plugins/pluginscanner.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/store.h"
@@ -23,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -292,8 +294,15 @@ namespace gnubase::engine::plugins
 			return result;
 		}
 
-		// What the cache found in this file with that stamp, or nothing.
-		std::optional<plugin::remote::ScanResult> cachedScan(
+		// Whether an entry of the scan cache is for a file that needs a plugin bridge.
+		bool isBridged(const Json& entry)
+		{
+			const auto bridged = entry.find("bridged");
+			return bridged != entry.end() && bridged->is_boolean() && bridged->get<bool>();
+		}
+
+		// What the cache found in this file with that stamp, and whether the file needs a bridge, or nothing.
+		std::optional<std::pair<plugin::remote::ScanResult, bool>> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
@@ -301,7 +310,7 @@ namespace gnubase::engine::plugins
 			for (const Json& entry : cache)
 				if (isEntryFor(entry, path, stamp))
 					if (std::optional<plugin::remote::ScanResult> result = scanResultFromJson(entry))
-						return result;
+						return std::pair(std::move(*result), isBridged(entry));
 			return std::nullopt;
 		}
 
@@ -316,8 +325,8 @@ namespace gnubase::engine::plugins
 				});
 		}
 
-		Json withScanCache(
-			Json cache, const std::string& path, const FileStamp& stamp, const plugin::remote::ScanResult& result)
+		Json withScanCache(Json cache, const std::string& path, const FileStamp& stamp,
+			const plugin::remote::ScanResult& result, bool bridged)
 		{
 			if (!cache.is_array())
 				cache = Json::array();
@@ -326,6 +335,8 @@ namespace gnubase::engine::plugins
 				plugins.push_back(descriptorJson(descriptor));
 			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size}, {"format", result.format},
 				{"plugins", std::move(plugins)}};
+			if (bridged)
+				entry["bridged"] = true;
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())
@@ -379,20 +390,21 @@ namespace gnubase::engine::plugins
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 					const bool wanted = std::find(extensions.begin(), extensions.end(), extension) != extensions.end();
-					if (!wanted && extension != ".clap" && extension != ".vst3")
+					if (!wanted && extension != ".clap" && extension != ".vst3" && extension != ".lv2")
 						continue;
 					std::error_code typeError;
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					if (wanted && (bundle || it->is_regular_file(typeError)))
+					// An LV2 plugin is always a bundle.
+					if (wanted && (bundle || (extension != ".lv2" && it->is_regular_file(typeError))))
 						files.insert(path.u8string());
 				}
 			}
 		}
 
-		// The plugin files of a scan without paths, sorted: .clap and .vst3 files and bundles, and in the FST folders
-		// the files that may be FST plugins.
+		// The plugin files of a scan without paths, sorted: .clap and .vst3 files and bundles, on Linux .lv2 bundles,
+		// and in the FST folders the files that may be FST plugins.
 		std::vector<std::string> collectPluginFiles(const ScanFolders& folders)
 		{
 			const files::Os os = files::currentOs();
@@ -401,8 +413,11 @@ namespace gnubase::engine::plugins
 				fst = ".dll";
 			else if (os == files::Os::MacOs)
 				fst = ".vst";
+			std::vector<std::string> extensions{".clap", ".vst3"};
+			if (os == files::Os::Linux)
+				extensions.emplace_back(".lv2");
 			std::set<std::string> files;
-			collectPluginFiles(folders.folders, {".clap", ".vst3"}, files);
+			collectPluginFiles(folders.folders, extensions, files);
 			collectPluginFiles(folders.fst, {fst}, files);
 			return {files.begin(), files.end()};
 		}
@@ -463,11 +478,13 @@ namespace gnubase::engine::plugins
 				if (!common)
 					if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
 						common = *programs / "Common Files";
-				if (common)
-				{
-					folders.push_back(*common / "CLAP");
-					folders.push_back(*common / "VST3");
-				}
+				// 32-bit plugins have theirs in the 32-bit programs' folder.
+				for (const std::optional<std::filesystem::path>& files : {common, variable("COMMONPROGRAMFILES(X86)")})
+					if (files)
+					{
+						folders.push_back(*files / "CLAP");
+						folders.push_back(*files / "VST3");
+					}
 				if (const std::optional<std::filesystem::path> local = variable("LOCALAPPDATA"))
 				{
 					folders.push_back(*local / "Programs" / "Common" / "CLAP");
@@ -489,17 +506,34 @@ namespace gnubase::engine::plugins
 				folders.emplace_back("/usr/lib/clap");
 				folders.emplace_back("/usr/local/lib/clap");
 				folders.emplace_back("/usr/lib/vst3");
+				folders.emplace_back("/usr/lib32/clap");
+				folders.emplace_back("/usr/lib32/vst3");
+				for (const char* const libraries : {"/usr/lib", "/usr/lib64", "/usr/lib32", "/usr/local/lib"})
+					folders.push_back(std::filesystem::path(libraries) / "lv2");
 				folders.emplace_back("/usr/local/lib/vst3");
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
 					folders.push_back(*home / ".clap");
 					folders.push_back(*home / ".vst3");
+					folders.push_back(*home / ".lv2");
 				}
 			}
 			addListed(variable("CLAP_PATH"), os, folders);
+			if (os == files::Os::Linux)
+				addListed(variable("LV2_PATH"), os, folders);
 		}
 		addConfigured(configured, folders);
-		return folders;
+		// Two paths may be one folder: Arch Linux's /usr/lib64 is a link to /usr/lib.
+		std::vector<std::filesystem::path> different;
+		for (std::filesystem::path& folder : folders)
+			if (std::none_of(different.begin(), different.end(),
+					[&folder](const std::filesystem::path& other)
+					{
+						std::error_code error;
+						return std::filesystem::equivalent(folder, other, error);
+					}))
+				different.push_back(std::move(folder));
+		return different;
 	}
 
 	std::vector<std::filesystem::path> fstPluginFolders(
@@ -550,6 +584,7 @@ namespace gnubase::engine::plugins
 			bool hasStamp = false; // stamp holds the file's modification time and size
 			FileStamp stamp;
 			bool cached = false;
+			bool bridged = false; // it needs a plugin bridge
 		};
 
 		// A file that a scan is done with, or that the scan itself is done (no file), waiting for the command thread.
@@ -586,9 +621,9 @@ namespace gnubase::engine::plugins
 				}
 				if (useCache && stamp)
 				{
-					if (const auto hit = cachedScan(cache, path, *stamp))
+					if (auto hit = cachedScan(cache, path, *stamp))
 					{
-						file.result = *hit;
+						std::tie(file.result, file.bridged) = std::move(*hit);
 						file.found = true;
 						file.cached = true;
 					}
@@ -602,6 +637,7 @@ namespace gnubase::engine::plugins
 					{
 						file.result = *scanned.found;
 						file.found = true;
+						file.bridged = scanned.bridged;
 					}
 					else
 					{
@@ -686,10 +722,20 @@ namespace gnubase::engine::plugins
 
 	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor)
 	{
+		return noteLoaded(ref, descriptor, !bridgeFor(std::filesystem::u8path(ref.path)).empty());
+	}
+
+	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor, bool bridged)
+	{
+		const Known loaded{descriptor, ref.path, {}, false, bridged};
 		const std::scoped_lock lock(m_mutex);
-		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}, false});
-		if (!inserted && it->second.path.empty() && !ref.path.empty())
-			it->second.path = ref.path; // the scan's entry had no file yet
+		const auto [it, inserted] = m_known.try_emplace(ref.id, loaded);
+		Known& known = it->second;
+		// The scan's entry had no file yet; or it is of the plugin's file for another architecture, which needs a
+		// bridge, and this one doesn't. The two may be different versions.
+		if (!inserted && !ref.path.empty() && known.path != ref.path &&
+			(known.path.empty() || (known.bridged && !bridged)))
+			known = loaded;
 		return inserted;
 	}
 
@@ -939,7 +985,8 @@ namespace gnubase::engine::plugins
 			{
 				const std::scoped_lock lock(m_mutex);
 				for (const plugin::Descriptor& descriptor : result->plugins)
-					m_known.try_emplace(descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true});
+					m_known.try_emplace(
+						descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true, isBridged(entry)});
 			}
 		}
 	}
@@ -1092,7 +1139,7 @@ namespace gnubase::engine::plugins
 				Json ids = Json::array();
 				for (const plugin::Descriptor& descriptor : file.result.plugins)
 				{
-					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
+					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor, file.bridged))
 					{
 						added.push_back(descriptor.id);
 						found = true;
@@ -1100,7 +1147,8 @@ namespace gnubase::engine::plugins
 					if (file.hasStamp)
 					{
 						const std::scoped_lock lock(m_mutex);
-						if (const auto known = m_known.find(descriptor.id); known != m_known.end())
+						if (const auto known = m_known.find(descriptor.id);
+							known != m_known.end() && known->second.path == file.path)
 							known->second.stamp = file.stamp;
 					}
 					ids.push_back(descriptor.id);
@@ -1111,7 +1159,7 @@ namespace gnubase::engine::plugins
 				unblocklistFile(context, file.path);
 				if (!file.cached && file.hasStamp)
 				{
-					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result);
+					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result, file.bridged);
 					cacheChanged = true;
 				}
 			}
@@ -1211,12 +1259,13 @@ namespace gnubase::engine::plugins
 			{"plugins.scan", 3,
 				"Scans plugin files for their plugins (reference manual pp. 999, 1002): each file in a plugin host "
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
-				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
-				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
-				"bundles, and the standard folders of VST2-compatible (FST) plugins, those in the VST_PATH environment "
-				"variable and those in the plugins.fstFolders user setting for .dll (Windows) or .so (Linux) files or "
-				".vst bundles (macOS), of which a library that is no plugin is reported without plugins; a scan of "
-				"them also runs when GNUbase starts, unless third-party plugins are deactivated, "
+				"paths, scans the standard CLAP, VST3 and, on Linux, LV2 folders of the OS, the folders in the "
+				"CLAP_PATH and LV2_PATH environment variables and those in the plugins.folders user setting, "
+				"recursively for .clap and .vst3 files and bundles and .lv2 bundles, and the standard folders of "
+				"VST2-compatible (FST) plugins, those in the VST_PATH environment variable and those in the "
+				"plugins.fstFolders user setting for .dll (Windows) or .so (Linux) files or .vst bundles (macOS), of "
+				"which a library that is no plugin is reported without plugins; a scan of them also runs when GNUbase "
+				"starts, unless third-party plugins are deactivated, "
 				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
 				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "

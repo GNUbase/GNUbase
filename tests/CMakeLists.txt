@@ -377,6 +377,16 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
+	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)
+	list(JOIN GNUBASE_BRIDGES "," bridges)
+	set_property(SOURCE pluginbridge_tests.cpp PROPERTY COMPILE_DEFINITIONS
+		"GNUBASE_BRIDGES=\"${bridges}\""
+		"GNUBASE_BRIDGE_PLUGINS_DIR=\"${CMAKE_BINARY_DIR}/bridge-?/plugins/$<CONFIG>\""
+		"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+	foreach(bridge IN LISTS GNUBASE_BRIDGES)
+		add_dependencies(gnubase-tests gnubase-bridge-${bridge})
+	endforeach()
 	if(WIN32)
 		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
 	endif()
@@ -396,6 +406,15 @@ if(GNUBASE_TEST_PLUGINS)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_PLUGINHOST="$<TARGET_FILE:gnubase-testpluginhost>")
 	add_dependencies(gnubase-tests gnubase-testpluginhost gnubase-pluginhost)
+	# The LV2 adapter's tests and their bundle (lv2adapter/README.md), where the plugin host has the adapter.
+	if(TARGET gnubase-pluginhost-lv2)
+		add_subdirectory(lv2adapter)
+		target_sources(gnubase-tests PRIVATE lv2_adapter_tests.cpp)
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-lv2)
+		set_property(SOURCE lv2_adapter_tests.cpp PROPERTY COMPILE_DEFINITIONS
+			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
+		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
+	endif()
 else()
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_NO_TEST_PLUGINS)
 endif()
