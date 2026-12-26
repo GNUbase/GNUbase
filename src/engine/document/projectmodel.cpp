@@ -1765,7 +1765,7 @@ namespace gnubase::engine
 			{
 				require(busOrNull(project, owner) != nullptr, "no track or bus " + idText(owner));
 				lane.bus = owner;
-				lane.target = busAutomationTarget(busWithId(project, owner), target);
+				lane.target = busAutomationTarget(project, busWithId(project, owner), target);
 			}
 			if (AutomationLane* has = laneOf(project, owner, lane.target))
 				return *has;
