@@ -393,8 +393,9 @@ size. The job's result and a `plugin.editorResized` event carry the slot and the
 `shown` asks the plugin's `Gui` extension to show or hide its window (`guiShow` or `guiHide`), asking for the state the
 editor already has is a no-op without an event, and the job's result has the slot and `shown`. When the state changes
 it announces `plugin.editorShown` or `plugin.editorHidden` with the slot, and it fails when the slot has no plugin, its
-plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows and
-Close All Plug-in Windows use it for the open editors ([plugin-editor-windows.md](plugin-editor-windows.md)).
+plugin failed, its editor isn't open, the plugin has no editor or refuses to show or hide it. Hide Plug-in Windows
+shows and hides the open editors with it, and Close All Plug-in Windows closes them with `plugin.closeEditor`
+([plugin-editor-windows.md](plugin-editor-windows.md)).
 A plugin can ask its host for the same through `HostGui`: `guiRequestResize` updates an open editor's tracked `width`
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and

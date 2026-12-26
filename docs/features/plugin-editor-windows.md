@@ -90,7 +90,7 @@ Dispatching AppKit's events to windows comes with the frames.
 - `tests/inserts_ui_tests.cpp` checks the edit button, opening an effect's editor when it is added, Hide and Close All
   Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events.
 - `tests/instrumentrack_ui_tests.cpp` checks the instrument rack's and inspector's Edit Instrument opening a hosted
-  instrument's own editor.
+  instrument's own editor, also showing it again when Window > Hide Plug-in Windows hid it.
 - `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, and that work a plug-in posts to its main thread runs
   without an editor, on Windows and macOS. On Windows the test format refuses to load a plug-in file before COM is
   initialized, in scan hosts too.

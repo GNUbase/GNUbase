@@ -1956,14 +1956,14 @@ TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrume
 		}));
 	REQUIRE(app.waitUntil([&] { return elements(app, row(added) + " .instrument-edit").size() == 1; }));
 	engine::Client client(app.engine());
-	const auto opened = [&]
+	const auto heard = [&](const std::string& name)
 	{
 		return app.waitUntil(
 			[&]
 			{
 				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
-					if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
-						event->name == "plugin.editorOpened" && event->data.value("slot", uint64_t{0}) == channel)
+					if (const auto* event = std::get_if<engine::Event>(&*message);
+						event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == channel)
 						return true;
 				return false;
 			},
@@ -1972,30 +1972,36 @@ TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrume
 
 	// The rack's Edit opens the hosted instrument's editor, not the generic control panel.
 	click(app, row(added) + " .instrument-edit");
-	REQUIRE(opened());
+	REQUIRE(heard("plugin.editorOpened"));
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
 
 	// Close it; the inspector's Edit opens it again.
 	app.call("plugin.closeEditor", {{"slot", channel}});
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
-				if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
-					event->name == "plugin.editorClosed" && event->data.value("slot", uint64_t{0}) == channel)
-					return true;
-			return false;
-		},
-		std::chrono::seconds(30)));
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json button = elements(app, ".inspector .inspector-edit-instrument");
-			return button.size() == 1 && !button[0].at("attributes").contains("disabled");
-		}));
+	REQUIRE(heard("plugin.editorClosed"));
+	const auto editable = [&]
+	{
+		const Json button = elements(app, ".inspector .inspector-edit-instrument");
+		return button.size() == 1 && !button[0].at("attributes").contains("disabled");
+	};
+	REQUIRE(app.waitUntil(editable));
 	click(app, ".inspector .inspector-edit-instrument");
-	REQUIRE(opened());
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Hide it with Window > Hide Plug-in Windows; the inspector's Edit shows it again while it stays open.
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return elements(app, hide).size() == 1 && !elements(app, hide).at(0).at("attributes").contains("disabled");
+		}));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil(editable));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(heard("plugin.editorShown"));
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
 }

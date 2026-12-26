@@ -619,7 +619,8 @@ namespace gnubase::ui
 			return position == KI_OEM_COMMA ? SDL_SCANCODE_COMMA : SDL_SCANCODE_UNKNOWN;
 		}
 
-		// The key identifier a character types, or KI_UNKNOWN for one that has none of its own.
+		// The key identifier a character types, or KI_UNKNOWN for one that has none of its own: control characters
+		// have none, as Ctrl+M arrives as 13 but is the M key.
 		Rml::Input::KeyIdentifier characterKey(uint32_t character)
 		{
 			using namespace Rml::Input;
@@ -631,11 +632,6 @@ namespace gnubase::ui
 				return static_cast<KeyIdentifier>(KI_0 + (character - '0'));
 			switch (character)
 			{
-			case '\r':
-			case '\n':
-				return KI_RETURN;
-			case '\t':
-				return KI_TAB;
 			case ' ':
 				return KI_SPACE;
 			case '.':
@@ -651,14 +647,27 @@ namespace gnubase::ui
 				return KI_UNKNOWN;
 			}
 		}
+
+		bool keypadScancode(SDL_Scancode code)
+		{
+			const int value = static_cast<int>(code);
+			if (value >= SDL_SCANCODE_KP_DIVIDE && value <= SDL_SCANCODE_KP_PERIOD)
+				return true;
+			if (value >= SDL_SCANCODE_KP_LEFTPAREN && value <= SDL_SCANCODE_KP_HEXADECIMAL)
+				return true;
+			return code == SDL_SCANCODE_KP_EQUALS || code == SDL_SCANCODE_KP_COMMA ||
+				code == SDL_SCANCODE_KP_EQUALSAS400 || code == SDL_SCANCODE_KP_00 || code == SDL_SCANCODE_KP_000;
+		}
 	}
 
 	KeyPress editorKeyPress(uint32_t scancode, uint32_t character, int modifiers, bool repeat)
 	{
 		using namespace Rml::Input;
 		KeyPress keys;
-		keys.position = positionOf(static_cast<SDL_Scancode>(scancode));
-		keys.key = character != 0 ? characterKey(character) : KI_UNKNOWN;
+		const SDL_Scancode code = static_cast<SDL_Scancode>(scancode);
+		keys.position = positionOf(code);
+		// A keypad key stays the keypad key whatever character it types, since NumLock makes the digits type theirs.
+		keys.key = !keypadScancode(code) && character != 0 ? characterKey(character) : KI_UNKNOWN;
 		if (keys.key == KI_UNKNOWN)
 			keys.key = keys.position;
 		keys.modifiers = modifiers & (KM_CTRL | KM_ALT | KM_SHIFT | KM_META);

@@ -153,11 +153,12 @@ and regular instrument tracks.
 ## Instrument control panels
 
 Edit Instrument opens a hosted instrument's own editor for an instrument track or return whose instrument is a
-third-party plug-in, like the Inserts rack's edit button; if the plug-in has no editor or can't open it, and for a
-built-in track instrument or return, it opens a separate generic control panel (reference manual pp. 982–988). Opening
-it again raises the same window. Each panel shows the track and instrument names, editable parameter values and the
-instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag changes in one
-gesture form one undo step. Programs and changes from other clients update the displayed controls.
+third-party plug-in, like the Inserts rack's edit button, and shows it again when Window > Hide Plug-in Windows hid it;
+if the plug-in has no editor or can't open it, and for a built-in track instrument or return, it opens a separate
+generic control panel (reference manual pp. 982–988). Opening it again raises the same window. Each panel shows the
+track and instrument names, editable parameter values and the instrument's factory programs. Parameter edits share the
+engine's undo history; successive wheel or drag changes in one gesture form one undo step. Programs and changes from
+other clients update the displayed controls.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,

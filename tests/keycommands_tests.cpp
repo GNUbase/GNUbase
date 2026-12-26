@@ -144,6 +144,33 @@ TEST_CASE("a plugin editor's key event maps to a key press for the key commands"
 	CHECK(keys.position == KI_1);
 	keys = ui::editorKeyPress(0, 0, 0, false);
 	CHECK(keys.key == KI_UNKNOWN);
+	// A keypad key stays a keypad key, even when it types the character of a main keyboard key.
+	keys = ui::editorKeyPress(89, '1', 0, false);
+	CHECK(keys.key == KI_NUMPAD1);
+	CHECK(keys.position == KI_NUMPAD1);
+	keys = ui::editorKeyPress(87, '+', 0, false);
+	CHECK(keys.key == KI_ADD);
+	CHECK(keys.position == KI_ADD);
+	keys = ui::editorKeyPress(88, 13, 0, false);
+	CHECK(keys.key == KI_NUMPADENTER);
+	CHECK(keys.position == KI_NUMPADENTER);
+	// A control character is no key of its own: Ctrl+M, Ctrl+I and Ctrl+J arrive as 13, 9 and 10, and stay M, I and J.
+	keys = ui::editorKeyPress(16, 13, KM_CTRL, false);
+	CHECK(keys.key == KI_M);
+	CHECK(keys.position == KI_M);
+	keys = ui::editorKeyPress(12, 9, KM_CTRL, false);
+	CHECK(keys.key == KI_I);
+	CHECK(keys.position == KI_I);
+	keys = ui::editorKeyPress(13, 10, KM_CTRL, false);
+	CHECK(keys.key == KI_J);
+	CHECK(keys.position == KI_J);
+	// The real Return and Tab keys still follow their scancodes.
+	keys = ui::editorKeyPress(40, '\r', 0, false);
+	CHECK(keys.key == KI_RETURN);
+	CHECK(keys.position == KI_RETURN);
+	keys = ui::editorKeyPress(43, '\t', 0, false);
+	CHECK(keys.key == KI_TAB);
+	CHECK(keys.position == KI_TAB);
 }
 
 TEST_CASE("the default key map binds the engine's commands as the reference does, per platform", "[unit]")

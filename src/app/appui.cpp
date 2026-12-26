@@ -880,7 +880,14 @@ namespace gnubase::app
 		// The hosted instrument's plugin has no editor, or it can't open: the generic control panel has its
 		// parameters.
 		if (job.at("state") != "done")
+		{
 			openInstrumentPanel(channel);
+			return;
+		}
+		// An editor that Window > Hide Plug-in Windows hid is still open, so opening it was a no-op: show it.
+		const engine::Json& result = job.at("result");
+		if (result.is_object() && !result.value("shown", true))
+			m_binding.send("plugin.setEditorShown", {{"slot", channel}, {"shown", true}}, [](const engine::Result&) {});
 	}
 
 	void AppUi::editorKey(const engine::Json& data)
