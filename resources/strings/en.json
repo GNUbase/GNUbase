@@ -3368,6 +3368,7 @@
 	"preferences.defaults": "Defaults",
 	"preferences.doubleClickOpensEditor": "Double-click opens Editor",
 	"preferences.exportAutomation": "Export Automation",
+	"preferences.exportDelay": "Export includes Delay",
 	"preferences.exportInspectorPatch": "Export Inspector Patch",
 	"preferences.exportInspectorVolumePan": "Export Inspector Volume/Pan",
 	"preferences.exportInserts": "Export Inserts",

@@ -309,7 +309,8 @@ namespace gnubase::engine
 			}
 			const auto held = [&notes, firstNote](const RenderController& event, time::Samples at)
 			{
-				at = std::max<time::Samples>(at, 0); // a delay may move it before the project's start (startAtZero)
+				at = std::max<time::Samples>(
+					at, 0); // a delay may move it before the project's start (midi::startAtZero)
 				if (event.type != ControllerType::PolyPressure)
 					return true;
 				return std::any_of(notes.begin() + static_cast<std::ptrdiff_t>(firstNote), notes.end(),
@@ -467,7 +468,8 @@ namespace gnubase::engine
 		// instrument's source: the notes and controllers play as the source plays them, through its modifiers, and
 		// those that pass the layer's filter play on, transposed by the layer's and through the modifiers of the
 		// layer's own channel. All of it plays later by the track's delay (#2930), or earlier if that is negative: the
-		// notes from the project's start on, with their length and expression, the controllers as startAtZero has them.
+		// notes from the project's start on, with their length and expression, the controllers as midi::startAtZero has
+		// them.
 		void compilePart(const Project& project, ObjectId partId, const MidiPart& part, const ChordFollower& follower,
 			RenderChannel& channel, time::Samples delay, std::vector<SlotNote>* slotNotes,
 			const InstrumentLayer* layer = nullptr, const midi::Modifiers* source = nullptr)
@@ -615,32 +617,6 @@ namespace gnubase::engine
 					id > midi::g_lastEventId});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
-		}
-
-		// Nothing plays before the project's start: controllers that a delay moved there go out at the start, of each
-		// kind only the last, as at a jump, so that those of up to two seconds don't fill a block's event buffer. The
-		// parameter numbers (CC 96 to 101) and data entries (CC 6 and 38) all go out: they only mean something in
-		// their order.
-		void startAtZero(std::vector<RenderController>& controllers)
-		{
-			std::stable_sort(controllers.begin(), controllers.end(),
-				[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
-			const auto parameter = [](const RenderController& each)
-			{
-				return each.type == ControllerType::Control &&
-					(each.number == 6 || each.number == 38 || (each.number >= 96 && each.number <= 101));
-			};
-			std::set<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>> sent;
-			std::vector<RenderController> kept; // from the last to the first
-			for (auto each = controllers.rbegin(); each != controllers.rend(); ++each)
-				if (each->position >= 0 || !each->data.empty() || parameter(*each) ||
-					sent.insert({each->type, each->number, each->channel, each->output}).second)
-				{
-					each->position = std::max<time::Samples>(each->position, 0);
-					kept.push_back(std::move(*each));
-				}
-			std::reverse(kept.begin(), kept.end());
-			controllers = std::move(kept);
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -2418,7 +2394,9 @@ namespace gnubase::engine
 				moveAudio(channel.audioEvents, channel.delay);
 			if (channel.delay < 0 || early.count(channel.id) != 0)
 				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-					startAtZero(*controllers);
+					midi::startAtZero(
+						*controllers, [](auto& each) -> auto& { return each; },
+						[](const RenderController& each) { return uint64_t{each.output}; });
 			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
 				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
 			// At one sample key switches come first (#175): at the project's start one can't come a sample before.

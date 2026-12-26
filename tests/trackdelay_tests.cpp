@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/midifile/smf.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
@@ -65,7 +66,7 @@ namespace
 	public:
 		explicit Song(int blockSize = 64, int64_t moved = 0) : m_moved(moved)
 		{
-			run(client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 0}, {"captureSeconds", 2}});
+			run(client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 0}, {"captureSeconds", 8}});
 			run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
 		}
 
@@ -524,6 +525,43 @@ TEST_CASE("a frozen track has its delay in the freeze file and can't change it",
 	song.delay(audio, 1.0);
 }
 
+TEST_CASE(
+	"a delayed track's notes restart modulators where they play, also frozen or silenced by solo", "[integration]")
+{
+	const double ms = GENERATE(12.5, -12.5);
+	INFO("delay " << ms);
+	Song song;
+	const Added synth = song.add("instrument", {{"instrument", "testSynth"}});
+	song.addNote(song.addPart(synth, 0), 24000, 30000, 60);
+	song.delay(synth, ms);
+	const Added midi = song.add("midi");
+	song.addNote(song.addPart(midi, 0), 24000, 30000, 60);
+	song.delay(midi, ms);
+	const Added other = song.add("audio");
+	for (const Added& trigger : {synth, midi})
+	{
+		const Json modulator = run(song.client, "modulator.add",
+			{{"track", other.track}, {"type", "lfo"}, {"parameters", {{"retriggerMode", 2}}}})
+								   .at("modulator")
+								   .at("id");
+		run(song.client, "modulator.set", {{"modulator", modulator}, {"trigger", trigger.track}});
+	}
+	const auto triggers = [&song, &other]
+	{
+		std::vector<std::vector<int64_t>> result;
+		for (const RenderModulator& modulator : song.rendered(other).modulators)
+			result.push_back(modulator.triggers);
+		return result;
+	};
+	const std::vector<int64_t> played = {24000 + static_cast<int64_t>(ms * g_ms)};
+	const std::vector<std::vector<int64_t>> expected = {played, played};
+	CHECK(triggers() == expected);
+	run(song.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+	run(song.client, "channel.set", {{"channel", other.channel}, {"solo", true}});
+	REQUIRE(song.rendered(midi).notes.empty());
+	CHECK(triggers() == expected);
+}
+
 TEST_CASE("render in place renders a track's events where its delay plays them", "[integration]")
 {
 	const double ms = GENERATE(10.0, -10.0, -100.0, 1200.0); // the last one beyond the part's end
@@ -897,4 +935,278 @@ TEST_CASE("a track preset has the delay, which a frozen track keeps", "[integrat
 	run(client, "track.unfreeze", {{"tracks", {to.track}}});
 	import();
 	CHECK(delayOf(to.track) == 12.5);
+}
+
+namespace
+{
+	// What a track plays, whatever the order of what plays on one sample: its notes, controllers and expressions.
+	Json playedBy(Song& song, const Added& track)
+	{
+		const RenderChannel& channel = song.rendered(track);
+		std::vector<Json> notes;
+		std::vector<Json> controllers;
+		std::vector<Json> expressions;
+		for (const RenderNote& note : channel.notes)
+			notes.push_back({note.start, note.end, note.pitch, note.velocity, note.channel});
+		for (const RenderController& each : channel.controllers)
+			controllers.push_back(
+				{each.position, static_cast<int>(each.type), each.number, each.value, each.channel, each.data});
+		for (const RenderExpression& each : channel.expressions)
+			expressions.push_back({each.position, each.pitch, each.value});
+		for (std::vector<Json>* each : {&notes, &controllers, &expressions})
+			std::sort(each->begin(), each->end());
+		return {{"notes", notes}, {"controllers", controllers}, {"expressions", expressions}};
+	}
+
+	// A tempo track with a jump and a ramp in the first two seconds.
+	void addTempoChanges(Song& song)
+	{
+		run(song.client, "project.set", {{"tempoTrackActive", true}});
+		run(song.client, "tempo.add", {{"position", ticks(14000)}, {"bpm", 60.0}, {"ramp", false}});
+		run(song.client, "tempo.add", {{"position", ticks(60000)}, {"bpm", 170.0}, {"ramp", true}});
+	}
+
+	Json freezeModifiers(Song& song, const Added& track)
+	{
+		return run(song.client, "midi.freezeModifiers", {{"tracks", {track.track}}}).at("changedParts");
+	}
+}
+
+TEST_CASE("Freeze MIDI Modifiers writes the delay into the events, which sound the same", "[integration]")
+{
+	const double ms = GENERATE(30.0, -30.0, 0.25, -400.0, 1500.0);
+	const char* type = GENERATE("instrument", "midi");
+	const char* base = GENERATE("linear", "musical");
+	INFO("delay " << ms << ", " << type << ", " << base);
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const Added track = std::string(type) == "midi" ? song.add("midi", {{"output", probe.channel}}) : probe;
+	run(song.client, "track.set", {{"track", track.track}, {"timeBase", base}});
+	std::vector<ObjectId> parts;
+	for (const int64_t position : {0, 24000}) // back to back
+	{
+		const int64_t length = 24000;
+		const bool musical = std::string(base) == "musical";
+		const auto part = run(song.client, "midiPart.add",
+			{{"track", track.track}, {"position", musical ? ticks(position) : position},
+				{"length", musical ? ticks(length) : length}})
+							  .at("part")
+							  .at("id")
+							  .get<ObjectId>();
+		parts.push_back(part);
+		run(song.client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", 0}, {"length", ticks(900)}, {"pitch", 60}, {"velocity", 0.8}},
+						{{"position", ticks(500)}, {"length", ticks(9000)}, {"pitch", 64}, {"velocity", 0.7},
+							{"releaseLength", ticks(30000)},
+							{"expressions",
+								{{{"type", "brightness"}, {"position", ticks(700)}, {"value", 0.25}},
+									{{"type", "brightness"}, {"position", ticks(12000)}, {"value", 0.75}}}}},
+						// To the part's end and past it, and one that starts there and doesn't play.
+						{{"position", ticks(23000)}, {"length", ticks(5000)}, {"pitch", 67}, {"velocity", 0.6}},
+						{{"position", ticks(24000)}, {"length", ticks(500)}, {"pitch", 71}, {"velocity", 0.6}}}}});
+		run(song.client, "controller.add",
+			{{"part", part},
+				{"controllers",
+					{{{"position", 0}, {"number", 1}, {"value", 0.1}},
+						{{"position", ticks(20000)}, {"number", 1}, {"value", 0.9}, {"curve", "ramp"}, {"bend", 0.4}},
+						{{"position", ticks(23975)}, {"number", 7}, {"value", 0.5}},
+						{{"position", ticks(600)}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
+						{{"position", ticks(9000)}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
+							{"curve", "ramp"}}}}});
+	}
+	addTempoChanges(song);
+	song.delay(track, ms);
+	const Json before = run(song.client, "project.get");
+	const Json played = playedBy(song, track);
+	const std::vector<float> samples = song.play(0, 90000);
+	const std::vector<float> later = song.play(70000, 90000);
+	REQUIRE(peak(samples) > 1.0F);
+
+	CHECK(freezeModifiers(song, track) == Json(parts));
+	CHECK(song.channel(track).at("delay") == 0.0);
+	const Json frozen = playedBy(song, track);
+	for (const char* events : {"notes", "controllers", "expressions"})
+	{
+		INFO(events);
+		CHECK(frozen.at(events) == played.at(events));
+	}
+	CHECK(firstDifference(song.play(0, 90000), samples) == -1);
+	CHECK(firstDifference(song.play(70000, 90000), later) == -1);
+	CHECK(freezeModifiers(song, track).empty()); // nothing is left, so this adds no undo step
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("Freeze MIDI Modifiers plays the delayed events into the modifiers and MIDI inserts", "[integration]")
+{
+	const double ms = GENERATE(30.0, -30.0);
+	INFO("delay " << ms);
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	song.addNote(part, 0, 20000, 60);
+	song.addNote(part, 6000, 20000, 64);
+	song.delay(probe, ms);
+	run(song.client, "channel.set",
+		{{"channel", probe.channel}, {"modifiers", {{"transpose", 2}, {"lengthCompression", {3, 4}}}},
+			{"midiInserts", {{"divider", 0}, {"slots", {{{"effect", "arpeggiator"}}}}}}});
+	const std::vector<float> samples = song.play(0, 60000);
+	REQUIRE(peak(samples) >= 1.0F);
+	freezeModifiers(song, probe);
+	CHECK(song.channel(probe).at("delay") == 0.0);
+	CHECK(firstDifference(song.play(0, 60000), samples) == -1);
+}
+
+TEST_CASE("Freeze MIDI Modifiers keeps the order of the notes a delay holds at the project start", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	song.addNote(part, 9000, 10000, 60); // added first, played last
+	song.addNote(part, 0, 6000, 60);
+	song.addNote(part, 60000, 61000, 72); // past the part's end, which gets no further than it
+	run(song.client, "event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", 12000 - 48000}});
+	song.delay(probe, -240.0); // 11520 samples: the part's end goes to 480, before the notes' ends
+	const auto notes = [&]
+	{
+		std::vector<std::pair<int64_t, int64_t>> result;
+		for (const RenderNote& note : song.rendered(probe).notes)
+			result.emplace_back(note.start, note.end);
+		return result;
+	};
+	const std::vector<std::pair<int64_t, int64_t>> held = {{0, 6000}, {0, 1000}};
+	REQUIRE(notes() == held);
+	freezeModifiers(song, probe);
+	CHECK(notes() == held);
+	const Json project = run(song.client, "project.get");
+	const Json& frozen = project.at("midiParts").at(0);
+	CHECK(frozen.at("position") == 0);
+	CHECK(frozen.at("length") == 6000);
+	CHECK(frozen.at("notes").size() == 3);
+}
+
+TEST_CASE("Freeze MIDI Modifiers writes a layered instrument's delay, but leaves its layers' own", "[integration]")
+{
+	Song song;
+	const ObjectId folder = run(song.client, "layered.create").at("folder").at("id").get<ObjectId>();
+	const auto source = run(song.client, "layered.list").at("layered").at(0).at("source").get<ObjectId>();
+	const auto layer = run(song.client, "layered.addLayer", {{"folder", folder}, {"instrument", "noteProbe"}})
+						   .at("track")
+						   .at("id")
+						   .get<ObjectId>();
+	Added sourceTrack{source, 0};
+	Added layerTrack{layer, 0};
+	const Json project = run(song.client, "project.get");
+	for (const Json& item : project.at("tracks"))
+		for (Added* added : {&sourceTrack, &layerTrack})
+			if (item.at("id") == added->track)
+				added->channel = item.at("channel").get<ObjectId>();
+	const auto part =
+		run(song.client, "midiPart.add", {{"track", source}, {"position", ticks(24000)}, {"length", ticks(48000)}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	song.addNote(part, 700, 6000, 60);
+	song.delay(sourceTrack, 20.0);
+	song.delay(layerTrack, 5.0);
+	const auto start = [&]
+	{
+		const std::vector<RenderNote> notes = song.rendered(layerTrack).notes;
+		REQUIRE(notes.size() == 1);
+		return notes[0].start;
+	};
+	REQUIRE(start() == 24700 + (25 * g_ms));
+	run(song.client, "midi.freezeModifiers", {{"tracks", {source, layer}}});
+	CHECK(start() == 24700 + (25 * g_ms));
+	CHECK(song.channel(sourceTrack).at("delay") == 0.0);
+	CHECK(song.channel(layerTrack).at("delay") == 5.0);
+}
+
+TEST_CASE("notes with a delay written into them still reset to where they were before quantizing", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 24000);
+	song.addNote(part, 700, 6000, 60);
+	run(song.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}}}});
+	REQUIRE(song.rendered(probe).notes.at(0).start == 24000);
+	song.delay(probe, 20.0);
+	freezeModifiers(song, probe);
+	REQUIRE(song.rendered(probe).notes.at(0).start == 24000 + (20 * g_ms));
+	run(song.client, "quantize.reset", {{"part", part}});
+	CHECK(song.rendered(probe).notes.at(0).start == 24700 + (20 * g_ms));
+}
+
+namespace
+{
+	// The notes and control changes of an exported file's last track: tick (960 to a quarter note), status byte and
+	// data. A note-off's status is 0x80 and its velocity left out.
+	std::vector<std::vector<int64_t>> exportedMidi(Song& song, Json options)
+	{
+		const std::string path = (song.dir.path() / "song.mid").u8string();
+		options["path"] = path;
+		options["ppq"] = 960;
+		run(song.client, "midiFile.export", options);
+		std::vector<std::vector<int64_t>> events;
+		const midifile::File file = midifile::load(path);
+		for (const midifile::Event& event : file.tracks.back().events)
+			if (event.status >= 0x80 && event.status < 0xF0)
+				events.push_back({event.tick, event.status & 0xF0, event.data1,
+					(event.status & 0xF0) == 0x80 ? int64_t{0} : int64_t{event.data2}});
+		return events;
+	}
+}
+
+TEST_CASE("midiFile.export writes the events where the delay plays them, if it is asked to", "[integration]")
+{
+	// Twice as slow from the second quarter note on: 50 ms are 96 ticks before it and 48 after.
+	const double ms = GENERATE(50.0, -50.0);
+	const bool modified = GENERATE(false, true); // through the modifiers, as merge writes them
+	INFO("delay " << ms << ", modified " << modified);
+	Song song;
+	const Added track = song.add("midi");
+	run(song.client, "track.set", {{"track", track.track}, {"timeBase", "musical"}});
+	run(song.client, "project.set", {{"tempoTrackActive", true}});
+	run(song.client, "tempo.add", {{"position", ticks(24000)}, {"bpm", 60.0}, {"ramp", false}});
+	const ObjectId part =
+		run(song.client, "midiPart.add", {{"track", track.track}, {"position", 0}, {"length", ticks(96000)}})
+			.at("part")
+			.at("id")
+			.get<ObjectId>();
+	song.addNote(part, 0, 6000, 60);
+	song.addNote(part, 12000, 18000, 62);
+	song.addNote(part, 48000, 60000, 64);
+	run(song.client, "controller.add",
+		{{"part", part},
+			{"controllers",
+				{{{"position", 0}, {"number", 1}, {"value", 0.0}},
+					{{"position", ticks(50)}, {"number", 1}, {"value", 1.0}},
+					{{"position", ticks(72000)}, {"number", 1}, {"value", 0.0}}}}});
+	Json options = {{"inserts", true}};
+	const int64_t up = modified ? 1 : 0;
+	if (modified)
+		run(song.client, "channel.set", {{"channel", track.channel}, {"modifiers", {{"transpose", 1}}}});
+	const std::vector<std::vector<int64_t>> written = {{0, 0xB0, 1, 0}, {0, 0x90, 60 + up, 102}, {2, 0xB0, 1, 127},
+		{240, 0x80, 60 + up, 0}, {480, 0x90, 62 + up, 102}, {720, 0x80, 62 + up, 0}, {1920, 0x90, 64 + up, 102},
+		{2400, 0x80, 64 + up, 0}, {2880, 0xB0, 1, 0}};
+	CHECK(exportedMidi(song, options) == written);
+	song.delay(track, ms);
+	CHECK(exportedMidi(song, options) == written); // where they are in the project
+	options["delay"] = true;
+	const std::vector<std::vector<int64_t>> later = {{96, 0xB0, 1, 0}, {96, 0x90, 60 + up, 102}, {98, 0xB0, 1, 127},
+		{336, 0x80, 60 + up, 0}, {576, 0x90, 62 + up, 102}, {816, 0x80, 62 + up, 0}, {1968, 0x90, 64 + up, 102},
+		{2448, 0x80, 64 + up, 0}, {2928, 0xB0, 1, 0}};
+	// The first note is held at the project's start, with its length, after the last controller before it.
+	const std::vector<std::vector<int64_t>> earlier = {{0, 0xB0, 1, 127}, {0, 0x90, 60 + up, 102},
+		{240, 0x80, 60 + up, 0}, {384, 0x90, 62 + up, 102}, {624, 0x80, 62 + up, 0}, {1872, 0x90, 64 + up, 102},
+		{2352, 0x80, 64 + up, 0}, {2832, 0xB0, 1, 0}};
+	CHECK(exportedMidi(song, options) == (ms > 0 ? later : earlier));
+	// A range has what plays in it.
+	options["range"] = {{"start", ticks(12000)}, {"end", ticks(48000)}};
+	std::vector<std::vector<int64_t>> ranged = {{96, 0x90, 62 + up, 102}, {336, 0x80, 62 + up, 0}};
+	if (ms < 0)
+		ranged = {{1392, 0x90, 64 + up, 102}, {1440, 0x80, 64 + up, 0}}; // cut at its end
+	CHECK(exportedMidi(song, options) == ranged);
 }

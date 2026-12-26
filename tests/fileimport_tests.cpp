@@ -930,7 +930,8 @@ TEST_CASE("File > Export > MIDI File exports through the save dialog and Export 
 	const uint64_t track = added.at("track").at("id").get<uint64_t>();
 	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
 	app.call("channel.set",
-		{{"channel", channel}, {"program", 5}, {"bank", 130}, {"midiVolume", 90}, {"midiPan", 64}, {"midiChannel", 2}});
+		{{"channel", channel}, {"program", 5}, {"bank", 130}, {"midiVolume", 90}, {"midiPan", 64}, {"midiChannel", 2},
+			{"delay", 250.0}});
 	const uint64_t part =
 		app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * time::g_ticksPerQuarter}})
 			.at("part")
@@ -958,7 +959,9 @@ TEST_CASE("File > Export > MIDI File exports through the save dialog and Export 
 	CHECK(checked(app, "#midi-export-locator-range"));
 	CHECK(!checked(app, "#midi-export-type0"));
 	CHECK(checked(app, "#midi-export-inspector-patch"));
+	CHECK(checked(app, "#midi-export-delay"));
 	click(app, "#midi-export-type0");
+	click(app, "#midi-export-delay");
 	click(app, "#midi-export-options-dialog button.primary");
 	const std::filesystem::path written = dir.path() / "song.mid";
 	REQUIRE(app.waitUntil([&written] { return std::filesystem::exists(written); }));
@@ -977,6 +980,29 @@ TEST_CASE("File > Export > MIDI File exports through the save dialog and Export 
 	}
 	CHECK(notes == std::vector<int>{64}); // only the note in the locator range, moved to the file's start
 	CHECK(program);
+
+	// Export includes Delay, off above and on now, writes it where the track's delay plays it: half a quarter later.
+	const auto noteTicks = [&written]
+	{
+		std::vector<int64_t> ticks;
+		const engine::midifile::File exported = engine::midifile::load(written.u8string());
+		for (const engine::midifile::Event& event : exported.tracks.at(0).events)
+			if ((event.status & 0xF0) == 0x90)
+				ticks.push_back(event.tick);
+		return ticks;
+	};
+	CHECK(noteTicks() == std::vector<int64_t>{0});
+	std::filesystem::remove(written);
+	app.keys().run("file.exportMidi", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {written}));
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#midi-export-options-dialog").size() == 1; }));
+	CHECK(checked(app, "#midi-export-delay")); // as the setting has it
+	click(app, "#midi-export-type0");
+	click(app, "#midi-export-locator-range");
+	click(app, "#midi-export-options-dialog button.primary");
+	REQUIRE(app.waitUntil([&written] { return std::filesystem::exists(written); }));
+	CHECK(noteTicks() == std::vector<int64_t>{48, 144});
 
 	// A failed export says why in the project error dialog.
 	app.keys().run("file.exportMidi", Json::object(), app.main(), nullptr);
