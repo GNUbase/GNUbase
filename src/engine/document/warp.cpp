@@ -645,16 +645,8 @@ namespace gnubase::engine
 		const std::vector<dsp::WarpPoint> now = markerMap(warp, static_cast<double>(length));
 		const auto moved = [&](double frame)
 		{ return mapped ? dsp::warpTarget(heard.map, frame) : dsp::warpTarget(now, at(dsp::warpSource(old, frame))); };
-		moveGrid(warp, moved, bends, [](double) { return false; }, oldLength, length, sampleRate);
-	}
-
-	void moveGrid(ClipWarp& warp, const std::function<double(double)>& moved, const std::vector<double>& bends,
-		const std::function<bool(double)>& skipped, time::Samples oldLength, time::Samples length, double sampleRate)
-	{
-		const auto oldEnd = static_cast<double>(oldLength);
 		const auto gridStart = static_cast<double>(warp.gridStart);
-		const time::Samples newStart =
-			std::min<time::Samples>(std::llround(moved(gridStart)), std::max<time::Samples>(0, length - 1));
+		const time::Samples newStart = std::min<time::Samples>(std::llround(moved(gridStart)), length - 1);
 		if (warp.tempo <= 0.0)
 		{
 			warp.gridStart = newStart;
@@ -663,8 +655,7 @@ namespace gnubase::engine
 		const Definition grid(warp, warp.tempo, sampleRate);
 		std::map<int64_t, double> beats; // to their frames before the edit
 		for (const BeatEdit& edit : warp.beats)
-			if (!skipped(static_cast<double>(edit.frame)))
-				beats[edit.beat] = static_cast<double>(edit.frame);
+			beats[edit.beat] = static_cast<double>(edit.frame);
 		double last = gridStart;
 		for (const double frame : bends)
 		{
@@ -673,13 +664,10 @@ namespace gnubase::engine
 			last = std::max(last, frame);
 			const double beat = grid.beatAt(frame);
 			for (const double whole : {std::floor(beat + 1e-6), std::ceil(beat - 1e-6)})
-			{
-				const double at = grid.frameAt(whole);
-				if (whole > 0.0 && at < oldEnd && !skipped(at))
-					beats.emplace(static_cast<int64_t>(whole), at);
-			}
+				if (whole > 0.0 && grid.frameAt(whole) < oldEnd)
+					beats.emplace(static_cast<int64_t>(whole), grid.frameAt(whole));
 		}
-		if (last < oldEnd && moved(oldEnd) > moved(last))
+		if (last < oldEnd)
 			warp.tempo = std::clamp(
 				warp.tempo * (oldEnd - last) / (moved(oldEnd) - moved(last)), 1.0 / g_maxMovedTempo, g_maxMovedTempo);
 		warp.gridStart = newStart;
