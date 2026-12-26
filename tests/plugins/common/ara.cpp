@@ -240,7 +240,7 @@ namespace gnubase::testplugins
 	const Descriptor& pluginDescriptor()
 	{
 		static const Descriptor descriptor{"org.gnubase.test.ara", "GNUbase Test ARA",
-			"Edits an audio source through ARA: a gain", false, false, false, araFactory};
+			"Edits an audio source through ARA: a gain", false, false, false, false, araFactory};
 		return descriptor;
 	}
 
