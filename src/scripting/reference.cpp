@@ -23,6 +23,9 @@ local ok, problem = pcall(gnubase.track.add, {type = "nonsense"})
 print(version, ok, problem)
 ```
 
+`gnubase.null` is an empty place in a list, where Lua's `nil` would leave a hole:
+`{controls = {gnubase.null, {channel = 0, controller = 7}}}`. In a result such a place is `nil`.
+
 ## Events
 
 - `gnubase.on(name, handler)`: calls `handler(event)` for every event with that name, or `"*"` for all, while the

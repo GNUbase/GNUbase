@@ -109,6 +109,30 @@ TEST_CASE("splitters show the OS's double arrow in the direction they move, also
 	CHECK(pointerOver(app, point(41, from.y)) != "ew-resize");
 }
 
+// A drag moves the locator range in the ruler's upper half, a drag of a handle its locator (reference manual
+// pp. 314-315); a press in the lower half locates (#1857).
+TEST_CASE("the ruler's locator range shows the hand, and its handles the left-right double arrow", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.setDpRatio(1.0F);
+	ui::EventDisplay& display = app.appUi().showProject();
+	display.zoomTo(0.0, 8.0);
+	app.call("transport.set", {{"left", 96000}, {"right", 288000}}); // from 2 to 6 seconds
+	const auto range = [&app] { return app.ui().dom(std::nullopt, ".locator-range.shown", 0).at("elements"); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = range();
+			return found.size() == 1 && found[0].at("box").at("width").get<double>() * display.view().scale > 3.9;
+		}));
+	const ui::Target middleOfRange = middle(app, ".locator-range");
+	CHECK(pointerOver(app, middleOfRange) == "pointer");
+	CHECK(pointerOver(app, middle(app, ".locator-handle.left-locator")) == "ew-resize");
+	CHECK(pointerOver(app, middle(app, ".locator-handle.right-locator")) == "ew-resize");
+	const ui::Point inside = middleOfRange.point.value_or(ui::Point{});
+	CHECK(pointerOver(app, point(inside.x, inside.y + 12)).empty()); // the ruler's lower half
+}
+
 TEST_CASE("the MIDI inserts' divider and the edit history's separator show the up-down double arrow", "[ui]")
 {
 	test::UiApp app({1200, 900});
