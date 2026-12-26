@@ -18,9 +18,9 @@ namespace gnubase::engine
 }
 
 // GNUbase's built-in processors: they run inside the engine, unlike third-party plugins. The mixing effects (EQ,
-// gate, compressor, limiter, delay, reverb, dither; effects.h), and test processors (generators, gain and pan, a
-// simple synth), so MIDI-to-audio paths can be tested before plugin hosting. builtinplugin.h offers them all through
-// the plugin API.
+// gate, compressor, limiter, delay, reverb, dither, drum chain, voice chain; effects.h), and test processors
+// (generators, gain and pan, a simple synth), so MIDI-to-audio paths can be tested before plugin hosting.
+// builtinplugin.h offers them all through the plugin API.
 namespace gnubase::engine::processors
 {
 	struct ParameterInfo
@@ -88,8 +88,9 @@ namespace gnubase::engine::processors
 		std::vector<std::pair<uint32_t, double>> values;
 	};
 
-	// The programs of the built-in processor with this id, in order: the test synth's only, Pluck and Pad, for tests of
-	// the instrument track's Programs. The others have none.
+	// The programs of the built-in processor with this id, in order: the test synth's, Pluck and Pad, for tests of the
+	// instrument track's Programs, and the factory presets of the drum and the voice chain (#1873). The others have
+	// none.
 	const std::vector<ProgramInfo>& builtinPrograms(const std::string& id);
 
 	// Registers processor.list, which returns builtins().
