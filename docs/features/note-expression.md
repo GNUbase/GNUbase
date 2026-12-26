@@ -182,6 +182,25 @@ snapshot marks which of the three each note has a point of at its start, so this
 recording of an MPE controller plays back to an MPE instrument as it was played. MIDI sends before the modifiers get
 the notes' expression too.
 
+**Jumping into a note** (#1516). Where playback starts, is located or cycles into a note, the note is chased
+(`midi.chaseNotes`, [playback.md](playback.md)) with its expression: right after its note-on, at the same sample, as
+the plugin formats need it, come the last value of each of its expressions since its start, MPE's initial values
+included, except where a point at the position itself plays there. In `midi.capture` they come before the note-on, as a
+note's initial values do. Without note chasing neither the note nor its expression plays. A note's poly pressure points
+go with it the same way. The other MIDI expressions are messages for the whole channel, so of each message the
+channel's latest point since the note's start counts, also one of another note; where several notes sound on a
+channel, it comes once, with the first of them that it counts for. Control changes and pitch bends follow
+their own chase settings too (`midi.chaseControllers`, `midi.chasePitchBend`), and data entry and the parameter numbers
+aren't chased, as with controller events. Where the track's parts changed the same message after the point, the point
+isn't sent. A note whose expression doesn't fit into the sequencer's events of a block any more starts with it in the
+next block, where the channel's messages come again.
+The command thread indexes the points by note pitch or channel and expression
+(`MidiSequence::chasedExpressions`), so the audio thread finds each value by binary search.
+
+**Through the MIDI effects** (#1516). The arpeggiator and the chord generator play a note's common expressions and poly
+pressure on the notes they make of it, as the transformer does ([midi-effects.md](midi-effects.md)). The other MIDI
+expressions pass as the channel's messages they are.
+
 The acceptance test plays MPE into a dummy MIDI port set to MPE's lower zone, records it and plays it back to the note
 probe, comparing what the instrument gets with what was played (`tests/mpeinput_tests.cpp`). Its other tests check
 `midi::MpeInput` with the lower and upper zone, both zones at once, channel rotation, Send Initial Value and without Use
@@ -294,6 +313,14 @@ twice, one undo step, a change of nothing leaving the project unmodified, its re
 copies following it; and the bound of point positions in `note.add`, `note.set` and `note.replaceExpression`, and
 loading cutting them there.
 
+`tests/expressionchase_tests.cpp` checks the expression a jump into notes sends, for several block sizes: its values and
+order, a point at the position, an earlier note of the same pitch, no note chasing, the MIDI expressions with another
+note's points, the part's own events and the chase settings, drum sounds on outputs of their own, a full block, and
+50 notes with 20 control changes of their channel. It also checks a start, a locate and a cycle jump in the engine, the
+MIDI effects' notes with the expression they come with, the pitches that chords share, and chased notes through chord
+generators and arpeggiators, of two MIDI tracks into one instrument and of another instrument track, with one and four
+processing threads.
+
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
@@ -328,5 +355,10 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
   `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
   hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch
-  range other than 48, chasing expression after a jump into a note, per-note expression in DAWproject's own note content,
-  and the arpeggiator and chord generator moving the expression of the notes they play (#1516).
+  range other than 48, and per-note expression in DAWproject's own note content (#1516).
+- After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
+  a MIDI expression of a note against a later event of the same message on another track that plays to its
+  instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's
+  next point. A later event of the parts always keeps the point from being chased, but isn't always chased itself:
+  channel and poly pressure never are, and with `midi.chaseBeyondParts` off only the events of the parts under the
+  position. Then neither value is sent.

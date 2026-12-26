@@ -99,7 +99,8 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   bank select precedes its program change). A kind with an event at the position itself, on any of the tracks chased,
   isn't chased: that event plays there. Then the controller events at the position, then the notes that sound there: of
   each channel and pitch the last note that started before the position, with its velocity, if it hasn't ended, so a
-  pitch that started again sounds as the later note; then the notes that start there. A locate while stopped sends the
+  pitch that started again sounds as the later note, and with its per-note expression as it is there (#1516,
+  [note-expression.md](note-expression.md)); then the notes that start there. A locate while stopped sends the
   controller events alone, up to and including those at the cursor (a program change on a part's first tick), so the
   instrument is ready for live playing. The user settings `midi.chaseNotes`, `midi.chaseControllers`,
   `midi.chasePrograms` and `midi.chasePitchBend` (all on) choose what is chased; channel and polyphonic pressure and
