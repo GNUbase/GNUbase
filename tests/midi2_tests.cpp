@@ -309,18 +309,24 @@ TEST_CASE("a SysEx message becomes data packets of type 3, in chunks of six byte
 	// A message that isn't a SysEx makes none.
 	CHECK(midi::sysex7Packets(sysex({0xF8, 0, 0}), 0, words.data(), words.size() / 2) == 0);
 	CHECK(midi::sysex7Packets(sysex({0x90, 60, 100}), 0, words.data(), words.size() / 2) == 0);
-	// One that fits in six bytes is one complete packet: the device inquiry F0 7E 7F 06 01 F7.
+	// One that doesn't end in F7 makes none.
+	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01}), 0, words.data(), words.size() / 2) == 0);
+	// One that fits in six data bytes is one complete packet: the device inquiry F0 7E 7F 06 01 F7, whose packets
+	// carry only the bytes between the F0 and the F7 (the system adds those two).
 	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}), 2, words.data(), words.size() / 2) == 1);
 	CHECK(std::vector<uint32_t>(words.begin(), words.begin() + 2) ==
-		std::vector<uint32_t>{0x3206F07E, 0x7F0601F7}); // group 2, status 0, count 6
-	// A longer one is a start, continues and ends: MTC's full frame, 10 bytes.
+		std::vector<uint32_t>{0x32047E7F, 0x06010000}); // group 2, status 0, count 4, then 7E 7F; then 06 01
+	// A longer one is a start, continues and ends: MTC's full frame, 10 bytes, 8 of them data.
 	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x00, 0x00, 0xF7}), 0, words.data(),
 			  words.size() / 2) == 2);
-	// The first packet: group 0, status 1 (start) and count 6 in its second byte, then F0 7F; then 7F 01 01 20.
-	CHECK(words[0] == 0x3016F07F);
-	CHECK(words[1] == 0x7F010120);
-	CHECK(words[2] == 0x30340000); // the second: status 3 (end), count 4, then 00 00
-	CHECK(words[3] == 0x00F70000); // 00 F7
-	// One that doesn't fit makes none.
-	CHECK(midi::sysex7Packets(sysex(std::vector<uint8_t>(32, 0xF0)), 0, words.data(), 2) == 0);
+	// The first packet: group 0, status 1 (start) and count 6 in its second byte, then 7F 7F; then 01 01 20 00.
+	CHECK(words[0] == 0x30167F7F);
+	CHECK(words[1] == 0x01012000);
+	CHECK(words[2] == 0x30320000); // the second: status 3 (end), count 2, then 00 00
+	CHECK(words[3] == 0x00000000);
+	// One that doesn't fit makes none: 32 bytes are 30 data bytes, five packets.
+	std::vector<uint8_t> longSysex(32, 0x7F);
+	longSysex[0] = 0xF0;
+	longSysex[31] = 0xF7;
+	CHECK(midi::sysex7Packets(sysex(longSysex), 0, words.data(), 2) == 0);
 }

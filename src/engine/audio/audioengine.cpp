@@ -942,6 +942,7 @@ namespace gnubase::engine
 
 	void AudioEngine::placeTransport(const TransportState& state)
 	{
+		m_recordWhenLocked = false; // another project opened: a record that waited for the timecode is off
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto samples = [&snapshot](time::Ticks position)
 		{
@@ -5734,10 +5735,7 @@ namespace gnubase::engine
 			if (!m_sync.mmcLocate(
 					m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
 				!m_sync.mmcPlay())
-				throw CommandError("the machine control output " +
-					(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)")
-												: m_sync.mmcOutput()) +
-					" is not connected: MMC master cannot send play");
+				refuseMmcSend("play");
 			if (m_sync.mmcPlayWaits())
 				return;
 		}
@@ -5860,6 +5858,19 @@ namespace gnubase::engine
 		m_link.startMoved(sendRecord(countInAt(m_transport.startPosition())));
 	}
 
+	void AudioEngine::refuseMmcSend(const std::string& command) const
+	{
+		throw CommandError("the machine control output " +
+			(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)") : m_sync.mmcOutput()) +
+			" is not connected: MMC master cannot send " + command);
+	}
+
+	void AudioEngine::syncSettingsChanged()
+	{
+		if (!m_sync.mmcPlayWaits())
+			m_recordWhenLocked = false; // MMC master no longer waits for the timecode: no record starts on a lock
+	}
+
 	void AudioEngine::record(bool on)
 	{
 		if (on && m_transport.countingIn())
@@ -5868,6 +5879,10 @@ namespace gnubase::engine
 			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
 				throw CommandError(
 					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
+		// Before anything is stopped or discarded: a record MMC master can't tell the machine about is refused, as
+		// a play is, whatever the timecode source is.
+		if (on && m_sync.mmcMaster() && !m_sync.mmcOutputConnected())
+			refuseMmcSend("record");
 		time::Samples from = -1;
 		if (on && !m_transport.playing())
 		{
@@ -5905,20 +5920,22 @@ namespace gnubase::engine
 					!m_sync.mmcPlay() || !m_sync.mmcRecord(true))
 				{
 					m_recordWhenLocked = false;
-					throw CommandError("the machine control output " +
-						(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)")
-													: m_sync.mmcOutput()) +
-						" is not connected: MMC master cannot send record");
+					refuseMmcSend("record");
 				}
 				return;
 			}
 			if (m_sync.mmcMaster())
 			{
-				// The machine gets locate and play as well, so that it starts and sends timecode back.
-				m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
-				m_sync.mmcPlay();
+				// The machine gets locate and play as well, so that it starts and sends timecode back; a record it
+				// can't be told is refused, as a play is.
+				if (!m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+					!m_sync.mmcPlay() || !m_sync.mmcRecord(true))
+					refuseMmcSend("record");
 			}
-			m_sync.mmcRecord(true);
+			else
+			{
+				m_sync.mmcRecord(true); // nothing without MMC master
+			}
 			m_link.started(sendRecord(countIn, from)); // the peers play on through a Re-Record
 			return;
 		}
@@ -5979,7 +5996,7 @@ namespace gnubase::engine
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"recordMode", g_recordModes.at(static_cast<size_t>(settings.recordMode))},
 			{"recordStart", g_recordStarts.at(static_cast<size_t>(settings.recordStart))},
-			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
+			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits() || m_recordWhenLocked},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
 			{"locates", m_transport.locates()},
 			{"arrangerJumps", m_transport.arrangerJumps()}, // the arranger turns while playing, counted on the same way
@@ -6744,8 +6761,10 @@ namespace gnubase::engine
 				const std::string setting = parameters.value("setting", "");
 				if (setting == "record")
 				{
-					// Also while it waits for where it starts, during the pre-roll: off cancels it (#583).
-					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits();
+					// Also while it waits for where it starts, during the pre-roll (#583), or for the timecode to
+					// lock while MMC master waits: off cancels it.
+					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits() ||
+						m_recordWhenLocked;
 					if (on)
 						unlocked(parameters, true);
 					// Re-Record: Record starts the recording that runs again.
@@ -6935,7 +6954,8 @@ namespace gnubase::engine
 				"After a locate the cursor is where it goes, even before the audio thread has applied it. countingIn: "
 				"the metronome counts in before a recording from stop (see transport.record); meanwhile playing is "
 				"true, and recording is whether recording starts where playback starts. recordWaiting: a recording "
-				"waits for where it starts, the end of the pre-roll or the punch in position; meanwhile "
+				"waits for where it starts, the end of the pre-roll or the punch in position, or for the incoming "
+				"timecode to lock while MMC master waits (sync.set machineControl); meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
 				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "

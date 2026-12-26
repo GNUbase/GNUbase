@@ -145,15 +145,17 @@ namespace gnubase::midi
 
 	size_t sysex7Packets(const audio::MidiMessage& message, uint8_t group, uint32_t* out, size_t maxPackets) noexcept
 	{
-		if (message.bytes[0] != 0xf0 || message.size < 2)
+		// The packets of type 3 carry only the 7-bit bytes between the F0 and the F7; the system adds those two.
+		if (message.bytes[0] != 0xf0 || message.size < 2 || message.bytes[message.size - 1] != 0xf7)
 			return 0;
-		const size_t chunks = (message.size + 5) / 6; // up to 6 data bytes per packet
+		const size_t dataBytes = message.size - 2;
+		const size_t chunks = (dataBytes + 5) / 6; // up to 6 data bytes per packet
 		if (chunks > maxPackets)
 			return 0;
 		for (size_t chunk = 0; chunk < chunks; ++chunk)
 		{
 			const size_t first = chunk * 6;
-			const size_t count = std::min<size_t>(6, message.size - first);
+			const size_t count = std::min<size_t>(6, dataBytes - first);
 			// 0 complete, 1 start, 2 continue, 3 end.
 			uint32_t status = 0;
 			if (chunks > 1)
@@ -171,7 +173,7 @@ namespace gnubase::midi
 			words[1] = 0;
 			for (size_t i = 0; i < count; ++i)
 			{
-				const uint32_t byte = message.bytes[first + i];
+				const uint32_t byte = message.bytes[first + i + 1]; // after the F0
 				if (i < 2)
 					words[0] |= byte << (8U * static_cast<uint32_t>(1 - i));
 				else

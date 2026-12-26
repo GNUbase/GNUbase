@@ -221,6 +221,9 @@ namespace gnubase::engine
 		// opened, which sync() gives the transport.
 		TransportState transportState() const;
 		void restoreTransport(const TransportState& state) { m_restoredTransport = state; }
+		// Command thread, after the synchronization setup's settings changed (sync.set, a restart): a record that
+		// waits for the timecode to lock is off when MMC master no longer waits for it.
+		void syncSettingsChanged();
 		// Command thread: the transport's status if sync() moved it since the last call, for another project, tempo or
 		// sample rate, or its modes changed with the user settings, for the caller to announce with transport.changed;
 		// else null.
@@ -672,6 +675,9 @@ namespace gnubase::engine
 		void stop();
 		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
+		// Command thread: throws the CommandError that refuses an MMC command the machine control output didn't
+		// take, naming the output.
+		void refuseMmcSend(const std::string& command) const;
 		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
 		time::Samples recordFrom() const;
 		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a

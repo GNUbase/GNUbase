@@ -512,6 +512,11 @@ namespace gnubase::engine
 		return mmcMaster() && m_settings.at("sources").at("timecode") == "mtc";
 	}
 
+	bool SyncOutput::mmcOutputConnected() const
+	{
+		return !m_mmcOutput.empty() && m_midi != nullptr && m_midi->hasOutput(m_mmcOutput);
+	}
+
 	namespace
 	{
 		// An MMC command (SysEx F0 7F <deviceId> 06 <command and data> F7) as a message.

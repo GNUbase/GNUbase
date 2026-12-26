@@ -318,6 +318,12 @@ namespace gnubase::engine
 		return sendTo(m_outputs.at(static_cast<size_t>(slot)), message, hostTime());
 	}
 
+	bool MidiPorts::hasOutput(const std::string& key)
+	{
+		listOnce();
+		return presentOutput(key) != nullptr;
+	}
+
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 		int64_t onlyOutput, bool ownEnds) noexcept
 	{

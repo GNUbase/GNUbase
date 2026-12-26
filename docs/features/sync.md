@@ -37,8 +37,12 @@ settings are the user setting `sync.setup`, so they stay after a restart, extern
   position (`44 06 01` hours minutes seconds frames subframes), play, stop, and record on (`06`, Record Strobe) or off
   (`07`, Record Exit). Play sends the locate and play, and while the timecode source is MTC it waits for the incoming
   timecode to start playback instead of starting on the internal clock (p. 1513); with the source internal, playback
-  starts at once as well. `input` is the MIDI input port the machine is connected to, for the 2-way communication MMC
-  needs. A play or record with no machine control output, or one that is gone, is refused with the reason.
+  starts at once as well. A record from stop sends the locate to where recording starts, play and the record command,
+  and while the timecode source is MTC it waits like a play: recording starts where the timecode locks, and the wait is
+  counted in `transport.get`'s `recordWaiting` until `transport.toggle` with record cancels it, MMC master no longer
+  waits (a `sync.set` that turns it or external sync off) or another project opens. `input` is the MIDI input port the
+  machine is connected to, for the 2-way communication MMC needs. A play or record with no machine control output, or
+  one that is gone, is refused with the reason — a Re-Record before its running recording is thrown away.
 
 ## Following MIDI timecode
 
@@ -161,9 +165,12 @@ commands send to the machine control output, with Play waiting for the timecode 
 it, and nothing sent without MMC master active. Also: the locate command's `44 06 01` form with the subframes; play
 sent and playback started at once with the timecode source internal; a record from stop that starts recording where
 the timecode locks, and a Re-Record that records again where it locks; the record's locate at the left locator with
-`recordStart` `leftLocator`; a locate while stopped sending the full frame; and play refused with the reason when
-the machine control output is missing or gone. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the UMP type-3
-packets a SysEx becomes.
+`recordStart` `leftLocator`; a locate while stopped sending the full frame; play refused with the reason when
+the machine control output is missing or gone; the waiting record counted in `transport.get`'s `recordWaiting`,
+cancelled by `transport.toggle` with record, and off when MMC master no longer waits or another project opens; a
+Re-Record refused with the output gone that keeps the running recording; and a record with the source internal and
+no output refused as a play is. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the UMP type-3 packets a SysEx
+becomes, carrying only the bytes between the `F0` and the `F7`.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
 shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and

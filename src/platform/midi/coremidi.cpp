@@ -180,16 +180,11 @@ namespace gnubase::midi
 					const size_t packets = sysex7Packets(message, 0, words.data(), words.size() / 2);
 					if (packets == 0)
 						return;
-					// A MIDIEventList holds one packet's first word; this one has room for them all.
-					struct
-					{
-						MIDIEventList list;
-						UInt32 extra[15];
-					} storage{};
-					MIDIEventListAdd(&storage.list, sizeof(storage),
-						MIDIEventListInit(&storage.list, kMIDIProtocol_1_0), toMach(time),
+					// One packet holds 64 words, enough for a SysEx's.
+					MIDIEventList list{};
+					MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_1_0), toMach(time),
 						static_cast<UInt32>(packets * 2), words.data());
-					MIDISendEventList(m_port, m_destination, &storage.list);
+					MIDISendEventList(m_port, m_destination, &list);
 					m_last = std::max(m_last, time);
 					return;
 				}

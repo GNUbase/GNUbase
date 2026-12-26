@@ -2317,6 +2317,151 @@ TEST_CASE("Play with MMC master and no machine control output there is refused w
 	CHECK(run(setup.client, "transport.get").at("playing") == false);
 }
 
+// A record that waits for the timecode to lock (p. 1513) is counted in transport.get's recordWaiting, Record cancels
+// it, and it is off as soon as MMC master no longer waits, so that no later playback starts a recording.
+TEST_CASE("a record waiting for the timecode is cancelled by Record, and off when MMC master no longer waits",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+
+	run(setup.client, "transport.record", {{"record", true}});
+	REQUIRE(setup.waitFor(mmc, 3).size() == 3); // locate, play, Record Strobe
+	Json transport = run(setup.client, "transport.get");
+	CHECK(transport.at("recording") == false);
+	CHECK(transport.at("recordWaiting") == true); // it waits for the timecode to lock
+
+	// Record again cancels the waiting record: the machine gets Record Exit.
+	run(setup.client, "transport.toggle", {{"setting", "record"}});
+	const std::vector<std::vector<int>> messages = setup.waitFor(mmc, 4);
+	REQUIRE(messages.size() == 4);
+	CHECK(messages[3] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x07, 0xF7}); // Record Exit
+	transport = run(setup.client, "transport.get");
+	CHECK(transport.at("recordWaiting") == false);
+	CHECK(transport.at("recording") == false);
+
+	// Asked for again, it waits again.
+	run(setup.client, "transport.record", {{"record", true}});
+	REQUIRE(setup.waitFor(mmc, 7).size() == 7);
+	CHECK(run(setup.client, "transport.get").at("recordWaiting") == true);
+
+	// MMC master off while it waits: the wait is off, and the timecode that locks then starts playback without a
+	// recording.
+	run(setup.client, "sync.set", {{"machineControl", {{"active", false}}}});
+	CHECK(run(setup.client, "transport.get").at("recordWaiting") == false);
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02}) // 00:00:10:00 at 25 fps
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		synth->send(message, past);
+	}
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == true);    // locked to the timecode
+	CHECK(transport.at("recording") == false); // and no recording started
+}
+
+// Another project opens while a record waits for the timecode: the wait is off, and the timecode that locks then
+// starts playback without a recording.
+TEST_CASE("a record waiting for the timecode is off when another project opens", "[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+	run(setup.client, "transport.record", {{"record", true}});
+	REQUIRE(setup.waitFor(mmc, 3).size() == 3);
+	CHECK(run(setup.client, "transport.get").at("recordWaiting") == true);
+
+	run(setup.client, "project.new");
+	run(setup.client, "audio.render", {{"frames", 64}}); // the opened project places the transport
+	CHECK(run(setup.client, "transport.get").at("recordWaiting") == false);
+
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02}) // 00:00:10:00 at 25 fps
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		synth->send(message, past);
+	}
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	const Json transport = run(setup.client, "transport.get");
+	CHECK(transport.at("playing") == true);    // locked to the timecode
+	CHECK(transport.at("recording") == false); // and no recording started
+}
+
+// A Re-Record that MMC master can't tell the machine about is refused before the running recording is thrown away.
+TEST_CASE("a Re-Record with MMC master and no machine control output there is refused and keeps the recording",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames", 100}}}});
+	run(setup.client, "transport.set", {{"recordMode", "reRecord"}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02}) // 00:00:10:00 at 25 fps
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		synth->send(message, past);
+	}
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	REQUIRE(run(setup.client, "transport.get").at("playing") == true); // locked
+	run(setup.client, "transport.record", {{"record", true}});
+	setup.render();
+	REQUIRE(run(setup.client, "transport.get").at("recording") == true); // punched in
+
+	// The machine control output is gone now: the Re-Record is refused and the running recording stays.
+	run(setup.client, "sync.set", {{"machineControl", {{"output", "dummy/out/Unused"}}}});
+	CHECK_THAT(reject(setup.client, "transport.record", {{"record", true}}), ContainsSubstring("dummy/out/Unused"));
+	CHECK(run(setup.client, "transport.get").at("recording") == true);
+}
+
+// With the timecode source internal, a record with MMC master and no machine control output is refused as a play is.
+TEST_CASE("Record with MMC master, the source internal and no machine control output there is refused with a reason",
+	"[integration]")
+{
+	Setup setup;
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}}}, {"sources", {{"externalSync", true}, {"timecode", "internal"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+	CHECK_THAT(
+		reject(setup.client, "transport.record", {{"record", true}}), ContainsSubstring("machine control output"));
+	Json transport = run(setup.client, "transport.get");
+	CHECK(transport.at("recording") == false);
+	CHECK(transport.at("playing") == false);
+
+	// One that is gone (never connected) says so as well.
+	run(setup.client, "sync.set", {{"machineControl", {{"output", "dummy/out/Unused"}}}});
+	CHECK_THAT(reject(setup.client, "transport.record", {{"record", true}}), ContainsSubstring("dummy/out/Unused"));
+	CHECK(run(setup.client, "transport.get").at("recording") == false);
+}
+
 TEST_CASE("without MMC master active the transport commands go nowhere, and Play starts on the internal clock",
 	"[integration]")
 {

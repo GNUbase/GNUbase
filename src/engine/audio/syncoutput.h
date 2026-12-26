@@ -135,6 +135,8 @@ namespace gnubase::engine
 		bool mmcRecord(bool on);
 		// Command thread: the machine control output's key, empty for none.
 		const std::string& mmcOutput() const { return m_mmcOutput; }
+		// Command thread: whether the machine control output is a present output port now.
+		bool mmcOutputConnected() const;
 
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and

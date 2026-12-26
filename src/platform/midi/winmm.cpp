@@ -228,17 +228,17 @@ namespace gnubase::midi
 					{
 						// The header must stay valid until the driver is done with it. One that never gives it
 						// back, e.g. after its device was unplugged, would hold this port's lock forever: give up
-						// after a short wait and reset, which returns the buffers.
-						int tries = 0;
+						// after a second and reset, which returns the buffers.
+						const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(1);
 						while (midiOutUnprepareHeader(m_handle, &header, sizeof(header)) == MIDIERR_STILLPLAYING)
 						{
-							if (++tries > 100) // a second
+							if (std::chrono::steady_clock::now() >= giveUp)
 							{
 								midiOutReset(m_handle);
 								midiOutUnprepareHeader(m_handle, &header, sizeof(header));
 								break;
 							}
-							std::this_thread::sleep_for(std::chrono::milliseconds(10));
+							std::this_thread::sleep_for(std::chrono::milliseconds(1));
 						}
 					}
 					return;
