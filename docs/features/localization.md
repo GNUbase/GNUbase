@@ -1,12 +1,13 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
-lookup, translations, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
-Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
-bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
-color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
-key commands dialogs, the channel settings window's title, the Audio Connections dialog, the track controls settings
-dialog and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are
-migrated. The rest of the UI follows in later slices of #52.
+lookup, translations, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and
+exposes it to RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool
+dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
+the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
+dialog, the preferences and key commands dialogs, the channel settings window's title, the Audio Connections dialog,
+the track controls settings dialog, the chord pads, the sampler and drum machine panels, the pattern editor and the
+project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The
+rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -399,6 +400,11 @@ mode, and checks the channel settings window's title.
   parameter names and options from `processor.list` stay user data marked on their labels and controls. Engine errors
   show a translated prefix with the error in a `data-i18n-user` span. `tests/drummachine_ui_tests.cpp` audits the panel,
   its pages and the empty state in pseudo mode.
+- **Pattern editor.** `ui::PatternEditor` takes its toolbar, pattern management menu, length, resolution and direction
+  menus, step lane controls, parameter lane and messages from the table (`pattern.*`); `ui::MidiEditor` passes the
+  table on. Pattern names, lane names and the selected note value are user data marked `data-i18n-user`, while fixed
+  menu entries and buttons beside them remain audited. `tests/patterneditor_ui_tests.cpp` audits the editor, its
+  parameter lane and all four menus in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused

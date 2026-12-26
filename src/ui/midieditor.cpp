@@ -442,7 +442,7 @@ namespace gnubase::ui
 		else if (shown == "pattern")
 		{
 			added->SetClass("pattern-editor", true);
-			m_pattern = std::make_unique<PatternEditor>(m_binding, *added, m_name);
+			m_pattern = std::make_unique<PatternEditor>(m_binding, m_strings, *added, m_name);
 		}
 		else if (shown == "audioPart")
 		{
