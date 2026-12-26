@@ -1,16 +1,22 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Edit Panel window of a MIDI device's panels (docs/features/midi-devices.md, the separate document MIDI
-     Devices, pp. 10-12): the device panel's Edit Panel and New Panel open it with the device's name and the panel's
-     (gnubase.ui.openPanelEditor). It edits one panel: its name and MIDI channel, and its controls, each a name, a kind
-     (knob, fader or switch), the MIDI controller it sends, its range and its default. Add Control and Remove add and
-     remove controls in the window; Apply writes the panel with midiDevice.set, which refuses what isn't valid. -->
+     Devices, pp. 9-12): the device panel's Edit Panel and New Panel open it with the device's name and the panel's
+     (gnubase.ui.openPanelEditor). It edits one panel: its name, MIDI channel and size in dp, and its controls placed
+     on the edit area, each with its name, a kind (knob, fader, data entry, switch, label or background), the MIDI
+     controller it sends, its range and its default, and for a background its color. A background's color is user
+     data: background-color from Lua (tests/stylerules_tests.cpp). Objects are selected, moved (drag, the arrow keys,
+     snapped to the raster when Use Raster is on), resized with their handles, aligned and spaced evenly, sent to
+     front or background, and cut, copied, pasted and deleted. Add Control adds an object of the chosen kind; Remove
+     takes the selected ones out; Apply writes the panel with midiDevice.set, which refuses what isn't valid. The
+     controls' rows below the edit area are the Control Parameter Assignment: a row per control, and a double click
+     on an object opens its row. -->
 <rml>
 <head>
 	<title>Edit Panel</title>
 	<style>
 		dialog
 		{
-			width: 560dp;
+			width: 600dp;
 		}
 
 		.row
@@ -25,10 +31,110 @@
 			margin-right: 6dp;
 		}
 
+		.row input.text
+		{
+			width: 52dp;
+			margin-right: 6dp;
+		}
+
+		#panel-width, #panel-height, #raster-value
+		{
+			width: 44dp;
+		}
+
+		#edit-area-wrap
+		{
+			margin: 8dp 12dp 0 12dp;
+			max-height: 240dp;
+			overflow: auto;
+		}
+
+		#panel-stage
+		{
+			position: relative;
+			display: block;
+			margin: 12dp auto;
+			padding: 0;
+			tab-index: auto;
+			overflow: hidden;
+		}
+
+		.panel-object
+		{
+			position: absolute;
+			box-sizing: border-box;
+			height: auto;
+			padding: 2dp;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+
+		.panel-object.kind-background
+		{
+			border-width: 1dp;
+			padding: 0;
+		}
+
+		.panel-object.kind-background .panel-object-name
+		{
+			display: none;
+		}
+
+		.panel-object.removed
+		{
+			display: none;
+		}
+
+		.panel-handle
+		{
+			position: absolute;
+			width: 8dp;
+			height: 8dp;
+			border-width: 1dp;
+			box-sizing: border-box;
+		}
+
+		/* Inset, not straddling the corner: the object clips its overflow, and a handle's centre on its very edge
+		   would be clipped away (the automation, like a user, needs the centre in view). */
+		.panel-handle.nw { left: 0; top: 0; }
+		.panel-handle.ne { right: 0; top: 0; }
+		.panel-handle.sw { left: 0; bottom: 0; }
+		.panel-handle.se { right: 0; bottom: 0; }
+
+		#marquee
+		{
+			position: absolute;
+			display: none;
+			border-width: 1dp;
+			box-sizing: border-box;
+		}
+
+		#marquee.shown
+		{
+			display: block;
+		}
+
+		#new-control-kind
+		{
+			margin-right: 6dp;
+		}
+
+		.toolbar
+		{
+			flex-wrap: wrap;
+		}
+
+		.toolbar button
+		{
+			margin-right: 6dp;
+			margin-bottom: 4dp;
+		}
+
 		#panel-controls
 		{
 			display: block;
-			max-height: 260dp;
+			max-height: 200dp;
 			overflow-y: auto;
 		}
 
@@ -52,6 +158,11 @@
 		.control-row input.control-name, .control-head .control-name
 		{
 			width: 130dp;
+		}
+
+		.control-row input.control-color, .control-head .control-color
+		{
+			width: 238dp;
 		}
 
 		.control-row select.control-kind, .control-head .control-kind
@@ -86,11 +197,23 @@
 	</style>
 	<script>
 		PanelEditor = {}
-		-- The controls being edited: tables of their fields as text, in the order of their rows; a removed one stays
+		-- The controls being edited, in their z-order (the first at the back), as tables of their fields as text,
+		-- their place as numbers (nil when the panel doesn't place them) and a removed flag; a removed one stays
 		-- (hidden) until the rows are made again, as a button can't remove the row it is in while it is clicked.
 		local controls = {}
-		local fields = {"name", "kind", "controller", "min", "max", "default"}
-		local kinds = {"knob", "fader", "dataEntry", "switch", "label"}
+		-- The controls selected in the edit area, as the tables themselves.
+		local selected = {}
+		-- The cut or copied controls, for pasting.
+		local clipboard = {}
+		-- The drag in progress: its mode ("move", "resize" or "marquee"), where the mouse went down and where each
+		-- selected control started.
+		local drag = nil
+		local fields = {"name", "kind", "controller", "min", "max", "default", "color"}
+		local kinds = {"knob", "fader", "dataEntry", "switch", "label", "background"}
+		-- The size a new object of each kind gets, in dp; a background gets the panel's size.
+		local defaultSize = {knob = {56, 80}, fader = {32, 140}, dataEntry = {72, 48}, switch = {32, 48},
+			label = {96, 20}}
+		local generalSize = {352, 352}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -123,19 +246,128 @@
 		local function collect(document)
 			for i, control in ipairs(controls) do
 				for _, field in ipairs(fields) do
-					control[field] = value(document, '[control="' .. i .. '"][field="' .. field .. '"]')
+					local element = document:QuerySelector('[control="' .. i .. '"][field="' .. field .. '"]')
+					if element ~= nil then
+						control[field] = tostring(element:GetAttribute("value") or "")
+					end
 				end
 			end
 		end
 
-		local function render(document)
-			local kept = {}
-			for _, control in ipairs(controls) do
-				if not control.removed then
-					kept[#kept + 1] = control
+		local function indexOf(control)
+			for i, each in ipairs(controls) do
+				if each == control then
+					return i
 				end
 			end
-			controls = kept
+			return nil
+		end
+
+		local function isSelected(control)
+			for _, each in ipairs(selected) do
+				if each == control then
+					return true
+				end
+			end
+			return false
+		end
+
+		local function selectOnly(control)
+			selected = control ~= nil and {control} or {}
+		end
+
+		local function panelWidth(document)
+			return tonumber(document:GetElementById("panel-width"):GetAttribute("value")) or generalSize[1]
+		end
+
+		local function panelHeight(document)
+			return tonumber(document:GetElementById("panel-height"):GetAttribute("value")) or generalSize[2]
+		end
+
+		-- The control's size on the stage: its own when it has one, else the kind's default, a background's the
+		-- panel's.
+		local function sizeOf(document, control)
+			if control.width ~= nil and control.height ~= nil then
+				return control.width, control.height
+			end
+			local kind = control.kind ~= "" and control.kind or "knob"
+			if kind == "background" then
+				return control.width or panelWidth(document), control.height or panelHeight(document)
+			end
+			local size = defaultSize[kind] or defaultSize.knob
+			return control.width or size[1], control.height or size[2]
+		end
+
+		local function raster(document)
+			if document:GetElementById("use-raster"):HasAttribute("checked") then
+				return tonumber(document:GetElementById("raster-value"):GetAttribute("value")) or 5
+			end
+			return nil
+		end
+
+		local function snap(document, v)
+			local r = raster(document)
+			if r ~= nil and r > 0 then
+				return math.floor(v / r + 0.5) * r
+			end
+			return v
+		end
+
+		local function clamp(document, control)
+			local w, h = sizeOf(document, control)
+			control.x = math.max(0, math.min(control.x or 0, math.max(0, panelWidth(document) - w)))
+			control.y = math.max(0, math.min(control.y or 0, math.max(0, panelHeight(document) - h)))
+			-- A background without a size of its own follows the panel's, so it keeps none.
+			if control.kind ~= "background" then
+				control.width, control.height = w, h
+			end
+		end
+
+		-- One object of the edit area.
+		local function objectRml(document, i, control)
+			local w, h = sizeOf(document, control)
+			local class = "panel-object list-item kind-" .. (control.kind ~= "" and control.kind or "knob")
+			if isSelected(control) then
+				class = class .. " selected"
+			end
+			if control.removed then
+				class = class .. " removed"
+			end
+			local style = string.format("left:%ddp;top:%ddp;width:%ddp;height:%ddp", control.x or 0, control.y or 0,
+				w, h)
+			local handles = ""
+			if isSelected(control) and not control.removed and control.kind ~= "background" then
+				for _, corner in ipairs({"nw", "ne", "sw", "se"}) do
+					handles = handles .. '<div class="panel-handle ' .. corner .. '" handle="' .. corner .. '"/>'
+				end
+			end
+			return '<div class="' .. class .. '" object="' .. i .. '" style="' .. style .. '"><span class="panel-object-name" data-i18n-user="">' ..
+				escape(control.name) .. "</span>" .. handles .. "</div>"
+		end
+
+		local function renderObjects(document)
+			local stage = document:GetElementById("panel-stage")
+			local objects = {}
+			for i, control in ipairs(controls) do
+				objects[#objects + 1] = objectRml(document, i, control)
+			end
+			objects[#objects + 1] = '<div id="marquee"/>'
+			stage.inner_rml = table.concat(objects)
+			stage.style.width = panelWidth(document) .. "dp"
+			stage.style.height = panelHeight(document) .. "dp"
+			-- A background's color is user data (tests/stylerules_tests.cpp).
+			for i, control in ipairs(controls) do
+				if control.kind == "background" and not control.removed and control.color ~= nil and control.color ~= "" then
+					local element = stage:QuerySelector('.panel-object[object="' .. i .. '"]')
+					if element ~= nil then
+						element.style["background-color"] = control.color
+					end
+				end
+			end
+		end
+
+		-- The Control Parameter Assignment: a row per control with its fields.
+		local function renderRows(document)
 			local rows = {}
 			for i, control in ipairs(controls) do
 				local options = {}
@@ -148,20 +380,40 @@
 					'"/>',
 					'<select class="control-kind" control="' .. i .. '" field="kind" title="' ..
 					escape(translate("panelEditor.kind")) .. '">' .. table.concat(options) .. "</select>"}
-				for _, field in ipairs({"controller", "min", "max", "default"}) do
-					cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
-						'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
-						'"/>'
+				if control.kind == "background" then
+					cells[#cells + 1] = '<input type="text" class="text control-color" data-i18n-user="" control="' .. i ..
+						'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
+						escape(translate("panelEditor.color")) .. '"/>'
+				elseif control.kind ~= "label" then
+					for _, field in ipairs({"controller", "min", "max", "default"}) do
+						cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
+							'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
+							'"/>'
+					end
 				end
 				cells[#cells + 1] = '<button class="remove-control" control="' .. i ..
 					'" onclick="PanelEditor.remove(document, ' .. i .. ')">' .. escape(translate("common.remove")) ..
 					"</button>"
-				rows[i] = '<div class="control-row" control="' .. i .. '">' .. table.concat(cells) .. "</div>"
+				rows[i] = '<div class="control-row' .. (control.removed and " removed" or "") .. '" control="' .. i ..
+					'">' .. table.concat(cells) .. "</div>"
 			end
 			document:GetElementById("panel-controls").inner_rml = table.concat(rows)
 		end
 
+		local function render(document)
+			local kept = {}
+			for _, control in ipairs(controls) do
+				if not control.removed then
+					kept[#kept + 1] = control
+				end
+			end
+			controls = kept
+			renderRows(document)
+			renderObjects(document)
+		end
+
 		function PanelEditor.load(document)
+			PanelEditor.document = document
 			local panel
 			for _, candidate in ipairs(device(document) and device(document).panels or {}) do
 				panel = panel or (candidate.name == document:GetAttribute("panel") and candidate or nil)
@@ -172,9 +424,19 @@
 			end
 			document:GetElementById("panel-name"):SetAttribute("value", panel.name)
 			document:GetElementById("panel-channel"):SetAttribute("value", tostring(panel.channel or 1))
+			document:GetElementById("panel-width"):SetAttribute("value", tostring(panel.width or generalSize[1]))
+			document:GetElementById("panel-height"):SetAttribute("value", tostring(panel.height or generalSize[2]))
+			local options = {}
+			for i, kind in ipairs(kinds) do
+				options[i] = '<option value="' .. kind .. '"' .. (i == 1 and " selected" or "") .. ">" ..
+					escape(translate("panelEditor." .. kind)) .. "</option>"
+			end
+			document:GetElementById("new-control-kind").inner_rml = table.concat(options)
 			controls = {}
+			selected = {}
 			for i, control in ipairs(panel.controls) do
-				controls[i] = {}
+				controls[i] = {x = tonumber(control.x), y = tonumber(control.y), width = tonumber(control.width),
+					height = tonumber(control.height)}
 				for _, field in ipairs(fields) do
 					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
 						field == "max" and 127 or field == "controller" and 0 or ""))
@@ -183,8 +445,13 @@
 			render(document)
 		end
 
+		function PanelEditor.unload()
+			PanelEditor.document = nil
+		end
+
 		function PanelEditor.add(document)
 			collect(document)
+			local kind = value(document, "#new-control-kind")
 			local used, names = {}, {}
 			for _, control in ipairs(controls) do
 				used[tonumber(control.controller) or -1] = true
@@ -197,15 +464,510 @@
 			while names[translate("panelEditor.newControl") .. " " .. number] do
 				number = number + 1
 			end
-			controls[#controls + 1] = {name = translate("panelEditor.newControl") .. " " .. number, kind = "knob",
-				controller = tostring(controller), min = "0", max = "127", default = ""}
+			local w, h = defaultSize[kind] and defaultSize[kind][1] or panelWidth(document),
+				defaultSize[kind] and defaultSize[kind][2] or panelHeight(document)
+			local placed = #controls
+			local control = {name = translate("panelEditor.newControl") .. " " .. number, kind = kind,
+				controller = tostring(controller), min = "0", max = "127", default = "", color = "",
+				x = 8 + 16 * placed, y = 8 + 16 * placed, width = w, height = h}
+			if control.x + w > panelWidth(document) then
+				control.x = 8
+			end
+			if control.y + h > panelHeight(document) then
+				control.y = 8
+			end
+			controls[#controls + 1] = control
+			selectOnly(control)
 			render(document)
+			local field = document:QuerySelector('[control="' .. #controls .. '"][field="name"]')
+			if field ~= nil then
+				field:Focus()
+			end
 		end
 
 		function PanelEditor.remove(document, index)
 			collect(document)
 			controls[index].removed = true
-			document:QuerySelector('.control-row[control="' .. index .. '"]'):SetClass("removed", true)
+			local row = document:QuerySelector('.control-row[control="' .. index .. '"]')
+			if row ~= nil then
+				row:SetClass("removed", true)
+			end
+			local object = document:QuerySelector('.panel-object[object="' .. index .. '"]')
+			if object ~= nil then
+				object:SetClass("removed", true)
+			end
+			selected = {}
+		end
+
+		-- The selected objects out of the edit area.
+		function PanelEditor.removeSelected(document)
+			collect(document)
+			for _, control in ipairs(selected) do
+				control.removed = true
+			end
+			selected = {}
+			render(document)
+		end
+
+		local function moveSelected(document, dx, dy)
+			for _, control in ipairs(selected) do
+				control.x = snap(document, (control.x or 0) + dx)
+				control.y = snap(document, (control.y or 0) + dy)
+				clamp(document, control)
+				local i = indexOf(control)
+				if i ~= nil then
+					local w, h = sizeOf(document, control)
+					local object = document:GetElementById("panel-stage"):QuerySelector('.panel-object[object="' .. i .. '"]')
+					if object ~= nil then
+						object.style.left = control.x .. "dp"
+						object.style.top = control.y .. "dp"
+						object.style.width = w .. "dp"
+						object.style.height = h .. "dp"
+					end
+				end
+			end
+		end
+
+		-- To Front / To Background: the controls' order in the panel is their z-order.
+		local function reorder(document, front)
+			collect(document)
+			local chosen, rest = {}, {}
+			for _, control in ipairs(controls) do
+				if isSelected(control) then
+					chosen[#chosen + 1] = control
+				else
+					rest[#rest + 1] = control
+				end
+			end
+			controls = {}
+			if front then
+				for _, control in ipairs(rest) do controls[#controls + 1] = control end
+				for _, control in ipairs(chosen) do controls[#controls + 1] = control end
+			else
+				for _, control in ipairs(chosen) do controls[#controls + 1] = control end
+				for _, control in ipairs(rest) do controls[#controls + 1] = control end
+			end
+			render(document)
+		end
+
+		function PanelEditor.toFront(document)
+			reorder(document, true)
+		end
+
+		function PanelEditor.toBackground(document)
+			reorder(document, false)
+		end
+
+		-- Align Left/Center/Right or Top/Middle/Bottom: with several selected, to each other; with one, to the panel.
+		function PanelEditor.align(document, edge)
+			collect(document)
+			if #selected == 0 then
+				return
+			end
+			local horizontal = edge == "left" or edge == "center" or edge == "right"
+			local values = {}
+			for _, control in ipairs(selected) do
+				local w, h = sizeOf(document, control)
+				values[#values + 1] = horizontal and {c = control, at = control.x or 0, size = w}
+					or {c = control, at = control.y or 0, size = h}
+			end
+			local target
+			if #values == 1 then
+				local panel = horizontal and panelWidth(document) or panelHeight(document)
+				if edge == "left" or edge == "top" then
+					target = 0
+				elseif edge == "center" or edge == "middle" then
+					target = math.floor((panel - values[1].size) / 2)
+				else
+					target = panel - values[1].size
+				end
+			else
+				local first, last, total = math.huge, -math.huge, 0
+				for _, v in ipairs(values) do
+					first = math.min(first, v.at)
+					last = math.max(last, v.at + v.size)
+					total = total + v.size
+				end
+				if edge == "left" or edge == "top" then
+					target = first
+				elseif edge == "right" or edge == "bottom" then
+					target = last
+				else -- center or middle: the mean centre of them all
+					local centres = 0
+					for _, v in ipairs(values) do
+						centres = centres + v.at + v.size / 2
+					end
+					centres = centres / #values
+					for _, v in ipairs(values) do
+						v.at = math.floor(centres - v.size / 2)
+					end
+					for _, v in ipairs(values) do
+						if horizontal then v.c.x = v.at else v.c.y = v.at end
+						clamp(document, v.c)
+					end
+					renderObjects(document)
+					return
+				end
+			end
+			for _, v in ipairs(values) do
+				if horizontal then
+					v.c.x = edge == "right" and target - v.size or target
+				else
+					v.c.y = edge == "bottom" and target - v.size or target
+				end
+				clamp(document, v.c)
+			end
+			renderObjects(document)
+		end
+
+		-- Space Evenly Horizontally/Vertically: identical gaps between the selected objects, the first and the last
+		-- staying where they are.
+		function PanelEditor.spaceEvenly(document, horizontal)
+			collect(document)
+			if #selected < 2 then
+				return
+			end
+			local values = {}
+			for _, control in ipairs(selected) do
+				local w, h = sizeOf(document, control)
+				values[#values + 1] = horizontal and {c = control, at = control.x or 0, size = w}
+					or {c = control, at = control.y or 0, size = h}
+			end
+			table.sort(values, function(a, b) return a.at < b.at end)
+			local first, last = values[1], values[#values]
+			local total = 0
+			for _, v in ipairs(values) do
+				total = total + v.size
+			end
+			local gap = ((last.at + last.size) - first.at - total) / (#values - 1)
+			local at = first.at
+			for _, v in ipairs(values) do
+				if horizontal then
+					v.c.x = math.floor(at + 0.5)
+				else
+					v.c.y = math.floor(at + 0.5)
+				end
+				clamp(document, v.c)
+				at = at + v.size + gap
+			end
+			renderObjects(document)
+		end
+
+		local function copySelected(document)
+			collect(document)
+			clipboard = {}
+			for _, control in ipairs(selected) do
+				local copy = {x = control.x, y = control.y, width = control.width, height = control.height}
+				for _, field in ipairs(fields) do
+					copy[field] = control[field]
+				end
+				clipboard[#clipboard + 1] = copy
+			end
+		end
+
+		function PanelEditor.copy(document)
+			copySelected(document)
+		end
+
+		function PanelEditor.cut(document)
+			copySelected(document)
+			PanelEditor.removeSelected(document)
+		end
+
+		function PanelEditor.paste(document)
+			collect(document)
+			local names, used = {}, {}
+			for _, control in ipairs(controls) do
+				names[control.name] = true
+				used[tonumber(control.controller) or -1] = true
+			end
+			local pasted = {}
+			for _, copy in ipairs(clipboard) do
+				local name, number = copy.name, 2
+				while names[name] do
+					name = copy.name .. " " .. number
+					number = number + 1
+				end
+				names[name] = true
+				local control = {name = name, x = (copy.x or 0) + 8, y = (copy.y or 0) + 8, width = copy.width,
+					height = copy.height}
+				for _, field in ipairs(fields) do
+					control[field] = copy[field]
+				end
+				if control.kind ~= "background" and control.kind ~= "label" and used[tonumber(control.controller)] then
+					local controller = 1
+					while used[controller] do
+						controller = controller + 1
+					end
+					used[controller] = true
+					control.controller = tostring(controller)
+				end
+				clamp(document, control)
+				controls[#controls + 1] = control
+				pasted[#pasted + 1] = control
+			end
+			selected = pasted
+			render(document)
+		end
+
+		-- The edit area's top left corner in the window's coordinates, as the mouse's are.
+		local function origin(element)
+			local x, y = element.client_left, element.client_top
+			while element do
+				x, y = x + element.offset_left, y + element.offset_top
+				element = element.offset_parent
+				if element then x, y = x - element.scroll_left, y - element.scroll_top end
+			end
+			return x, y
+		end
+
+		-- The attribute of the element or one of its parents up to the stage, e.g. an object's or a handle's.
+		local function attributeOf(element, name, stage)
+			while element ~= nil and element ~= stage do
+				if element:HasAttribute(name) then
+					return element:GetAttribute(name)
+				end
+				element = element.parent_node
+			end
+			return nil
+		end
+
+		function PanelEditor.down(document, event)
+			local p = event.parameters
+			-- Only the left button selects and drags; the right button's context menu leaves the selection alone.
+			if p.button ~= nil and p.button ~= 0 then
+				return
+			end
+			local stage = document:GetElementById("panel-stage")
+			stage:Focus()
+			local ox, oy = origin(stage)
+			local x, y = p.mouse_x - ox, p.mouse_y - oy
+			local handle = attributeOf(event.target_element, "handle", stage)
+			local object = attributeOf(event.target_element, "object", stage)
+			local function held(key)
+				local v = p[key]
+				return v == true or (type(v) == "number" and v ~= 0)
+			end
+			if handle ~= nil and object ~= nil then
+				local control = controls[tonumber(object)]
+				if not isSelected(control) then
+					selectOnly(control)
+				end
+				drag = {mode = "resize", handle = handle, primary = control, start = {}}
+				for _, each in ipairs(selected) do
+					local w, h = sizeOf(document, each)
+					drag.start[#drag.start + 1] = {c = each, x = each.x or 0, y = each.y or 0, w = w, h = h}
+				end
+				drag.x, drag.y = x, y
+			elseif object ~= nil then
+				local control = controls[tonumber(object)]
+				if held("shift_key") then
+					if isSelected(control) then
+						local kept = {}
+						for _, each in ipairs(selected) do
+							if each ~= control then
+								kept[#kept + 1] = each
+							end
+						end
+						selected = kept
+					else
+						selected[#selected + 1] = control
+					end
+				else
+					selectOnly(control)
+				end
+				drag = {mode = "move", start = {}}
+				for _, each in ipairs(selected) do
+					drag.start[#drag.start + 1] = {c = each, x = each.x or 0, y = each.y or 0}
+				end
+				drag.x, drag.y = x, y
+			else
+				if not held("shift_key") then
+					selected = {}
+				end
+				drag = {mode = "marquee", x = x, y = y, w = 0, h = 0}
+			end
+			-- No re-render here: replacing the edit area's elements would swallow the mouse-up that ends this
+			-- press, and a later mouse move would then drag with it. PanelEditor.up renders when the press ends.
+		end
+
+		function PanelEditor.move(document, event)
+			if drag == nil then
+				return
+			end
+			local stage = document:GetElementById("panel-stage")
+			local ox, oy = origin(stage)
+			local x, y = event.parameters.mouse_x - ox, event.parameters.mouse_y - oy
+			local dx, dy = x - drag.x, y - drag.y
+			if drag.mode == "move" then
+				for _, s in ipairs(drag.start) do
+					s.c.x = math.max(0, snap(document, s.x + dx))
+					s.c.y = math.max(0, snap(document, s.y + dy))
+					clamp(document, s.c)
+					local i = indexOf(s.c)
+					if i ~= nil then
+						local object = stage:QuerySelector('.panel-object[object="' .. i .. '"]')
+						if object ~= nil then
+							local w, h = sizeOf(document, s.c)
+							object.style.left = s.c.x .. "dp"
+							object.style.top = s.c.y .. "dp"
+							object.style.width = w .. "dp"
+							object.style.height = h .. "dp"
+						end
+					end
+				end
+			elseif drag.mode == "resize" then
+				local s
+				for _, each in ipairs(drag.start) do
+					if each.c == drag.primary then
+						s = each
+					end
+				end
+				local nx, ny, nw, nh = s.x, s.y, s.w, s.h
+				if drag.handle == "se" then
+					nw, nh = s.w + dx, s.h + dy
+				elseif drag.handle == "ne" then
+					nw, nh = s.w + dx, s.h - dy
+					ny = s.y + dy
+				elseif drag.handle == "sw" then
+					nw, nh = s.w - dx, s.h + dy
+					nx = s.x + dx
+				elseif drag.handle == "nw" then
+					nw, nh = s.w - dx, s.h - dy
+					nx, ny = s.x + dx, s.y + dy
+				end
+				s.c.x = math.max(0, snap(document, nx))
+				s.c.y = math.max(0, snap(document, ny))
+				s.c.width = math.max(8, snap(document, nw))
+				s.c.height = math.max(8, snap(document, nh))
+				clamp(document, s.c)
+				local i = indexOf(s.c)
+				if i ~= nil then
+					local object = stage:QuerySelector('.panel-object[object="' .. i .. '"]')
+					if object ~= nil then
+						object.style.left = s.c.x .. "dp"
+						object.style.top = s.c.y .. "dp"
+						object.style.width = s.c.width .. "dp"
+						object.style.height = s.c.height .. "dp"
+					end
+				end
+			else -- marquee: the selection rectangle
+				drag.w, drag.h = x - drag.x, y - drag.y
+				local marquee = stage:QuerySelector("#marquee")
+				if marquee ~= nil then
+					marquee:SetClass("shown", true)
+					marquee.style.left = math.min(drag.x, x) .. "dp"
+					marquee.style.top = math.min(drag.y, y) .. "dp"
+					marquee.style.width = math.abs(drag.w) .. "dp"
+					marquee.style.height = math.abs(drag.h) .. "dp"
+				end
+			end
+		end
+
+		function PanelEditor.up(document, event)
+			if drag == nil then
+				return
+			end
+			local stage = document:GetElementById("panel-stage")
+			if drag.mode == "marquee" then
+				local marquee = stage:QuerySelector("#marquee")
+				if marquee ~= nil then
+					marquee:SetClass("shown", false)
+				end
+				local left = math.min(drag.x, drag.x + drag.w)
+				local top = math.min(drag.y, drag.y + drag.h)
+				local right, bottom = left + math.abs(drag.w), top + math.abs(drag.h)
+				for i, control in ipairs(controls) do
+					if not control.removed then
+						local w, h = sizeOf(document, control)
+						local x, y = control.x or 0, control.y or 0
+						if x < right and x + w > left and y < bottom and y + h > top then
+							selected[#selected + 1] = control
+						end
+					end
+				end
+			elseif drag.mode == "resize" and #selected > 1 then
+				-- Resizing one of several selected objects makes them all the same size.
+				for _, each in ipairs(selected) do
+					each.width, each.height = drag.primary.width, drag.primary.height
+				end
+			end
+			drag = nil
+			renderObjects(document)
+			document.context:Update()
+		end
+
+		-- A double click on an object opens its Control Parameter Assignment: its row, focused on its name.
+		function PanelEditor.openAssignment(document, event)
+			local stage = document:GetElementById("panel-stage")
+			local object = attributeOf(event.target_element, "object", stage)
+			if object == nil then
+				return
+			end
+			local control = controls[tonumber(object)]
+			selectOnly(control)
+			renderObjects(document)
+			local field = document:QuerySelector('[control="' .. indexOf(control) .. '"][field="name"]')
+			if field ~= nil then
+				field:Focus()
+			end
+		end
+
+		-- The arrow keys move the selected objects one dp, ten with Shift, snapped to the raster; Delete and
+		-- Backspace take them out; Ctrl/Cmd+A selects the whole panel; Ctrl/Cmd+X, C and V cut, copy and paste.
+		function PanelEditor.key(document, event)
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			-- In a text field of the Control Parameter Assignment, the keys edit its text; on a checkbox they
+			-- still move the selected objects.
+			local target = event.target_element
+			if target ~= nil then
+				local tag, type = target.tag_name, target:GetAttribute("type")
+				if tag == "textarea" or tag == "select" or (tag == "input" and type ~= "checkbox" and
+					type ~= "radio") then
+					return
+				end
+			end
+			local function held(key)
+				local v = event.parameters[key]
+				return v == true or (type(v) == "number" and v ~= 0)
+			end
+			local control = held("ctrl_key") or held("meta_key")
+			if control and pressed == keys.A then
+				selected = {}
+				for _, each in ipairs(controls) do
+					if not each.removed then
+						selected[#selected + 1] = each
+					end
+				end
+				renderObjects(document)
+			elseif control and pressed == keys.C then
+				PanelEditor.copy(document)
+			elseif control and pressed == keys.X then
+				PanelEditor.cut(document)
+			elseif control and pressed == keys.V then
+				PanelEditor.paste(document)
+			elseif (pressed == keys.DELETE or pressed == keys.BACK) and #selected > 0 then
+				PanelEditor.removeSelected(document)
+			elseif pressed == keys.LEFT or pressed == keys.RIGHT or pressed == keys.UP or pressed == keys.DOWN then
+				if #selected == 0 then
+					return
+				end
+				local step = held("shift_key") and 10 or 1
+				local dx = pressed == keys.LEFT and -step or pressed == keys.RIGHT and step or 0
+				local dy = pressed == keys.UP and -step or pressed == keys.DOWN and step or 0
+				moveSelected(document, dx, dy)
+			else
+				return
+			end
+			event:StopPropagation()
+		end
+
+		-- The panel's size changed: keep the objects inside it.
+		function PanelEditor.sizeChanged(document)
+			for _, control in ipairs(controls) do
+				clamp(document, control)
+			end
+			renderObjects(document)
 		end
 
 		function PanelEditor.apply(document)
@@ -218,14 +980,29 @@
 				end
 				return parsed
 			end
+			-- A place the mouse gave as a float, as the engine takes whole numbers.
+			local function whole(value)
+				return math.floor(value)
+			end
 			local ok, result = pcall(function()
 				for _, control in ipairs(controls) do
-					if control.kind == "label" and not control.removed then
-						list[#list + 1] = {name = control.name, kind = control.kind} -- only text
-					elseif not control.removed then
-						list[#list + 1] = {name = control.name, kind = control.kind,
-							controller = number(control.controller), min = number(control.min, true),
-							max = number(control.max, true), default = number(control.default, true)}
+					if not control.removed then
+						local entry = {name = control.name, kind = control.kind}
+						if control.kind == "background" then
+							if control.color ~= nil and control.color ~= "" then
+								entry.color = control.color
+							end
+						elseif control.kind ~= "label" then
+							entry.controller = number(control.controller)
+							entry.min = number(control.min, true)
+							entry.max = number(control.max, true)
+							entry.default = number(control.default, true)
+						end
+						if control.x ~= nil then entry.x = whole(control.x) end
+						if control.y ~= nil then entry.y = whole(control.y) end
+						if control.width ~= nil then entry.width = whole(control.width) end
+						if control.height ~= nil then entry.height = whole(control.height) end
+						list[#list + 1] = entry
 					end
 				end
 				local current = device(document)
@@ -239,7 +1016,8 @@
 					if panel.name == document:GetAttribute("panel") then
 						found = true
 						panels[i] = {name = value(document, "#panel-name"), channel = number(value(document, "#panel-channel"),
-							true), controls = list}
+							true), width = number(value(document, "#panel-width")), height = number(value(document, "#panel-height")),
+							controls = list}
 					end
 				end
 				if not found then
@@ -258,7 +1036,9 @@
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.midiPanelEditor" onshow="PanelEditor.load(document)" data-i18n-document-title="panelEditor.title">
+<body data-i18n-help="help.dialog.midiPanelEditor" onshow="PanelEditor.load(document)" onunload="PanelEditor.unload()"
+	onmousemove="PanelEditor.move(document, event)" onmouseup="PanelEditor.up(document, event)"
+	onkeydown="PanelEditor.key(document, event)" data-i18n-document-title="panelEditor.title">
 	<dialog id="midi-panel-editor">
 		<div class="dialog-titlebar" data-i18n="panelEditor.title">Edit Panel</div>
 		<div class="row">
@@ -268,6 +1048,32 @@
 			<span data-i18n="panelEditor.channel">MIDI Channel</span>
 			<input type="text" class="text" id="panel-channel" title="MIDI Channel"
 				data-i18n-title="panelEditor.channel"/>
+			<span data-i18n="panelEditor.width">Width</span>
+			<input type="text" class="text" id="panel-width" title="Width" data-i18n-title="panelEditor.width"
+				onchange="PanelEditor.sizeChanged(document)"/>
+			<span data-i18n="panelEditor.height">Height</span>
+			<input type="text" class="text" id="panel-height" title="Height" data-i18n-title="panelEditor.height"
+				onchange="PanelEditor.sizeChanged(document)"/>
+		</div>
+		<div class="row toolbar">
+			<select id="new-control-kind" title="Kind" data-i18n-title="panelEditor.kind"/>
+			<button id="add-control" onclick="PanelEditor.add(document)"
+				data-i18n="panelEditor.addControl">Add Control</button>
+			<button id="remove-selected" onclick="PanelEditor.removeSelected(document)"
+				data-i18n="common.remove">Remove</button>
+			<button id="to-front" onclick="PanelEditor.toFront(document)"
+				data-i18n="panelEditor.toFront">To Front</button>
+			<button id="to-background" onclick="PanelEditor.toBackground(document)"
+				data-i18n="panelEditor.toBackground">To Background</button>
+			<input type="checkbox" id="use-raster"/>
+			<span data-i18n="panelEditor.useRaster">Use Raster</span>
+			<input type="text" class="text" id="raster-value" value="5" title="Raster"
+				data-i18n-title="panelEditor.raster"/>
+		</div>
+		<div id="edit-area-wrap">
+			<div id="panel-stage" class="panel" data-i18n-title="panelEditor.editArea"
+				onmousedown="PanelEditor.down(document, event)" ondblclick="PanelEditor.openAssignment(document, event)"
+				contextmenu="edit-area-menu"/>
 		</div>
 		<div class="row control-head">
 			<span class="control-name" data-i18n="common.name">Name</span>
@@ -278,15 +1084,30 @@
 			<span data-i18n="panelEditor.default">Default</span>
 		</div>
 		<div class="row" id="panel-controls"/>
-		<div class="row">
-			<button id="add-control" onclick="PanelEditor.add(document)"
-				data-i18n="panelEditor.addControl">Add Control</button>
-		</div>
 		<div class="row buttons">
 			<div id="panel-editor-message"/>
 			<button id="panel-editor-apply" onclick="PanelEditor.apply(document)" data-i18n="midiDevices.apply">Apply</button>
 			<button id="panel-editor-close" class="primary" result="ok" data-i18n="common.close">Close</button>
 		</div>
+		<menu id="edit-area-menu">
+			<menuitem id="menu-to-front" onclick="PanelEditor.toFront(PanelEditor.document)" data-i18n="panelEditor.toFront">To Front</menuitem>
+			<menuitem id="menu-to-background" onclick="PanelEditor.toBackground(PanelEditor.document)" data-i18n="panelEditor.toBackground">To Background</menuitem>
+			<menuitem class="menu-separator"/>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'left')" id="menu-align-left" data-i18n="panelEditor.alignLeft">Align Left</menuitem>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'center')" id="menu-align-center" data-i18n="panelEditor.alignCenter">Align Center</menuitem>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'right')" id="menu-align-right" data-i18n="panelEditor.alignRight">Align Right</menuitem>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'top')" id="menu-align-top" data-i18n="panelEditor.alignTop">Align Top</menuitem>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'middle')" id="menu-align-middle" data-i18n="panelEditor.alignMiddle">Align Middle</menuitem>
+			<menuitem onclick="PanelEditor.align(PanelEditor.document, 'bottom')" id="menu-align-bottom" data-i18n="panelEditor.alignBottom">Align Bottom</menuitem>
+			<menuitem class="menu-separator"/>
+			<menuitem id="menu-space-h" onclick="PanelEditor.spaceEvenly(PanelEditor.document, true)" data-i18n="panelEditor.spaceEvenlyHorizontal">Space Evenly Horizontally</menuitem>
+			<menuitem id="menu-space-v" onclick="PanelEditor.spaceEvenly(PanelEditor.document, false)" data-i18n="panelEditor.spaceEvenlyVertical">Space Evenly Vertically</menuitem>
+			<menuitem class="menu-separator"/>
+			<menuitem id="menu-cut" onclick="PanelEditor.cut(PanelEditor.document)" data-i18n="menu.edit.cut">Cut</menuitem>
+			<menuitem id="menu-copy" onclick="PanelEditor.copy(PanelEditor.document)" data-i18n="menu.edit.copy">Copy</menuitem>
+			<menuitem id="menu-paste" onclick="PanelEditor.paste(PanelEditor.document)" data-i18n="menu.edit.paste">Paste</menuitem>
+			<menuitem id="menu-delete" onclick="PanelEditor.removeSelected(PanelEditor.document)" data-i18n="common.delete">Delete</menuitem>
+		</menu>
 	</dialog>
 </body>
 </rml>

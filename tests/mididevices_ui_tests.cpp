@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -983,6 +984,275 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return panels().size() == 2; }));
 	CHECK(panels()[0].at("name") == "Filter");
 	CHECK(panels()[1].at("name") == "Panel");
+}
+
+TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[ui]")
+{
+	// Building device panels, the separate document MIDI Devices pp. 9-12: the edit area shows the panel at its
+	// size with its objects at their places; objects are added, moved by drag and the arrow keys, resized with their
+	// handles, aligned and spaced evenly, sent to front or background, and cut, copied, pasted and deleted; Apply
+	// writes the panel with all of it.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"channel", 2}, {"width", 352}, {"height", 200},
+		{"controls",
+			{{{"name", "Back"}, {"kind", "background"}, {"x", 0}, {"y", 0}, {"width", 352}, {"height", 100},
+				 {"color", "#204060"}},
+				{{"name", "Cutoff"}, {"controller", 74}, {"default", 64}, {"x", 8}, {"y", 12}, {"width", 48},
+					{"height", 64}},
+				{{"name", "Notes"}, {"kind", "label"}, {"x", 8}, {"y", 180}, {"width", 96}, {"height", 20}}}}};
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {filter}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+
+	// The device panel's window shows the objects at their places, the background behind them, at the panel's size.
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control.placed", panel).size() == 3; }));
+	const auto box = [&](const std::string& selector) { return elements(app, selector, panel)[0].at("box"); };
+	CHECK(box(".device-panel-area").at("width") == 352);
+	CHECK(box(".device-panel-area").at("height") == 200);
+	CHECK(box(".device-background").at("width") == 352);
+	CHECK(box(".device-control[control=\"2\"]").at("width") == 48); // Cutoff is the second control
+	CHECK(box(".device-control[control=\"2\"]").at("height") == 64);
+
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor", panel).empty(); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 3; }));
+	REQUIRE(elements(app, ".control-row", panel).size() == 3);
+	CHECK(attribute(app, "#panel-width", "value", panel) == "352");
+	CHECK(attribute(app, "#panel-height", "value", panel) == "200");
+	// The background's row has its color, not a controller.
+	CHECK(attribute(app, "input[control=\"1\"][field=\"color\"]", "value", panel) == "#204060");
+	CHECK(elements(app, "[control=\"1\"][field=\"controller\"]", panel).empty());
+	const auto stageBox = [&] { return box("#panel-stage"); };
+	// The objects' object attribute is their row's, one-based.
+	const auto objectBox = [&](int i) { return box(".panel-object[object=\"" + std::to_string(i) + "\"]"); };
+	CHECK(stageBox().at("width") == 352);
+	CHECK(stageBox().at("height") == 200);
+	CHECK(objectBox(2).at("x").get<int>() - stageBox().at("x").get<int>() == 8); // Cutoff
+	CHECK(objectBox(2).at("y").get<int>() - stageBox().at("y").get<int>() == 12);
+	CHECK(objectBox(2).at("width") == 48);
+
+	const auto controls = [&] { return devices(app).at("Rack").at("panels")[0].at("controls"); };
+	const auto control = [&](const std::string& name)
+	{
+		for (const Json& each : controls())
+			if (each.at("name") == name)
+				return each;
+		return Json();
+	};
+	const auto objectOf = [&](const std::string& name)
+	{
+		const Json list = controls();
+		for (size_t i = 0; i < list.size(); ++i)
+			if (list[i].at("name") == name)
+				return ".panel-object[object=\"" + std::to_string(i + 1) + "\"]";
+		return std::string();
+	};
+	// The control Add Control added, the one that isn't one of the panel's own three.
+	const auto extra = [&]
+	{
+		for (const Json& each : controls())
+			if (each.at("name") != "Back" && each.at("name") != "Cutoff" && each.at("name") != "Notes")
+				return each;
+		return Json();
+	};
+	const auto apply = [&]
+	{
+		click(app, "#panel-editor-apply", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto message = [&] { return elements(app, "#panel-editor-message", panel)[0].value("text", std::string()); };
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+
+	// Add Control adds an object of the chosen kind at a free place, with a row for its assignment.
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 4; }));
+	REQUIRE(elements(app, ".control-row", panel).size() == 4);
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 4; }));
+	const Json added = extra();
+	REQUIRE(added.is_object());
+	const std::string addedName = added.at("name").get<std::string>();
+	CHECK(added.at("kind") == "knob");
+	CHECK(added.at("controller") == 1); // the lowest the panel's controls don't use
+	CHECK(added.at("x").get<int>() >= 8);
+	CHECK(added.at("y").get<int>() >= 8);
+	CHECK(added.at("width") == 56);
+	CHECK(added.at("height") == 80);
+
+	// Dragging an object moves it by where the mouse goes.
+	{
+		const Json before = extra();
+		const Json object = objectBox(4);
+		const int targetX = stageBox().at("x").get<int>() + 200;
+		const int targetY = stageBox().at("y").get<int>() + 120;
+		const int dx = targetX - (object.at("x").get<int>() + object.at("width").get<int>() / 2);
+		const int dy = targetY - (object.at("y").get<int>() + object.at("height").get<int>() / 2);
+		app.ui().drag(panel, {objectOf(addedName), 0, std::nullopt}, {"", 0, ui::Point{targetX, targetY}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("x") == before.at("x").get<int>() + dx; }));
+		CHECK(extra().at("y") == before.at("y").get<int>() + dy);
+	}
+
+	// The arrow keys move the selected object one dp, ten with Shift; a click selects it and focuses the edit area.
+	click(app, objectOf(addedName), 1, panel);
+	{
+		const int x = extra().at("x").get<int>();
+		app.ui().key(panel, "Right");
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("x") == x + 1; }));
+		app.ui().key(panel, "Shift+Right");
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("x") == x + 11; }));
+	}
+
+	// With Use Raster on, the moves snap to the raster.
+	click(app, "#use-raster", 1, panel);
+	type("#raster-value", "20");
+	click(app, objectOf(addedName), 1, panel); // typing in the raster's field left the focus there
+	{
+		const int x = extra().at("x").get<int>();
+		app.ui().key(panel, "Right");
+		apply();
+		const int snapped = static_cast<int>(std::floor((x + 1) / 20.0 + 0.5) * 20);
+		CHECK(app.waitUntil([&] { return extra().at("x") == snapped; }));
+	}
+	click(app, "#use-raster", 1, panel);
+
+	// A handle resizes the object, by where the mouse goes from the handle's centre.
+	{
+		const Json handle = box(objectOf(addedName) + " .panel-handle.se");
+		const int targetX = handle.at("x").get<int>() + handle.at("width").get<int>() / 2 + 16;
+		const int targetY = handle.at("y").get<int>() + handle.at("height").get<int>() / 2 + 16;
+		app.ui().drag(panel, {objectOf(addedName) + " .panel-handle.se", 0, std::nullopt},
+			{"", 0, ui::Point{targetX, targetY}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("width") == 72; }));
+		CHECK(extra().at("height") == 96);
+	}
+
+	// Move Notes aside, so that the three controls have distinct places, then select them all: Shift-click adds to
+	// the selection, and the context menu's Space Evenly Horizontally gives them identical gaps, the first and the
+	// last staying where they are.
+	click(app, objectOf("Notes"), 1, panel);
+	{
+		const Json object = objectBox(3);
+		const int targetX = stageBox().at("x").get<int>() + 120;
+		const int targetY = stageBox().at("y").get<int>() + 150;
+		app.ui().drag(panel, {objectOf("Notes"), 0, std::nullopt}, {"", 0, ui::Point{targetX, targetY}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return control("Notes").at("x") == 72; }));
+	}
+	click(app, objectOf("Cutoff"), 1, panel);
+	app.ui().click(panel, {objectOf("Notes"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	app.ui().click(panel, {objectOf(addedName), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 3; }));
+	app.ui().click(panel, {objectOf(addedName), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	click(app, "#menu-space-h", 1, panel);
+	apply();
+	// The gaps become identical, 14 dp: Cutoff 8..56, Notes 70..166, Control 4 180..252, the last staying put.
+	REQUIRE(app.waitUntil([&] { return control("Notes").at("x") == 70; }));
+	CHECK(control("Cutoff").at("x") == 8);
+	CHECK(extra().at("x") == 180);
+	// Align Left puts them all at the leftmost of them.
+	app.ui().click(panel, {objectOf(addedName), 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	click(app, "#menu-align-left", 1, panel);
+	apply();
+	REQUIRE(app.waitUntil([&] { return control("Cutoff").at("x") == 8 && control("Notes").at("x") == 8; }));
+	CHECK(extra().at("x") == 8);
+
+	// A drag over an empty part of the edit area drags a selection rectangle around the objects it covers: here
+	// Notes and the added control, not the background or Cutoff. Shift-click adds one to the selection, and
+	// takes it out again when it is in it.
+	app.ui().drag(panel, {"", 0, ui::Point{stageBox().at("x").get<int>() + 5, stageBox().at("y").get<int>() + 150}},
+		{"", 0, ui::Point{stageBox().at("x").get<int>() + 340, stageBox().at("y").get<int>() + 190}}, {});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
+	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 3; }));
+	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	CHECK(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
+
+	// To Front and To Background reorder the objects, the panel's z-order.
+	click(app, objectOf("Back"), 1, panel);
+	click(app, "#to-front", 1, panel);
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().back().at("name") == "Back"; }));
+	click(app, objectOf("Back"), 1, panel);
+	click(app, "#to-background", 1, panel);
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().front().at("name") == "Back"; }));
+
+	// Cut takes the selected object out, paste brings it back with a name of its own, beside where it was.
+	click(app, objectOf(addedName), 1, panel);
+	const Json cut = extra();
+	app.ui().key(panel, "Mod+X");
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 3 && extra().is_null(); }));
+	app.ui().key(panel, "Mod+V");
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 4; }));
+	const Json pasted = extra();
+	REQUIRE(pasted.is_object());
+	CHECK(pasted.at("name") == addedName); // the name is free again after the cut
+	CHECK(pasted.at("x") == cut.at("x").get<int>() + 8);
+	CHECK(pasted.at("controller") == 1);
+
+	// Delete takes the selected object out for good. The pasted control overlaps Notes, so the click lands on
+	// the part of Notes it doesn't cover.
+	{
+		const Json notes = box(objectOf("Notes"));
+		app.ui().click(panel,
+			{"", 0,
+				ui::Point{notes.at("x").get<int>() + notes.at("width").get<int>() - 8,
+					notes.at("y").get<int>() + notes.at("height").get<int>() / 2}},
+			ui::MouseButton::Left, 1, {});
+	}
+	app.ui().key(panel, "Delete");
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 3 && control("Notes").is_null(); }));
+
+	// A background object added from the kind chooser covers the panel, and its row's color goes with it.
+	choose(app, "#new-control-kind", 5, panel); // background
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 4; }));
+	{
+		const size_t rows = elements(app, ".control-row", panel).size();
+		type("input[control=\"" + std::to_string(rows) + "\"][field=\"color\"]", "#ff0000");
+		apply();
+		const auto addedBackground = [&]
+		{
+			for (const Json& each : controls())
+				if (each.at("kind") == "background" && each.at("name") != "Back")
+					return each;
+			return Json();
+		};
+		REQUIRE(app.waitUntil([&] { return addedBackground().at("color") == "#ff0000"; }));
+		CHECK(addedBackground().at("width") == 352);
+		CHECK(!addedBackground().contains("controller"));
+	}
+
+	// The panel's size is edited with its fields; what isn't a whole number is refused and changes nothing.
+	type("#panel-width", "400");
+	apply();
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("panels")[0].at("width") == 400; }));
+	type("#panel-width", "40.5");
+	apply();
+	CHECK(app.waitUntil([&] { return !message().empty(); }));
+	CHECK(devices(app).at("Rack").at("panels")[0].at("width") == 400);
+
+	// The device panel's window follows: the objects at their places, the backgrounds behind them.
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, "#device-controls .device-control.placed", panel).size() == controls().size(); }));
+	CHECK(elements(app, "#device-controls .device-background", panel).size() == 2);
 }
 
 TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of the track's MIDI device", "[ui]")
