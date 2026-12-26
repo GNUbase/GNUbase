@@ -54,7 +54,8 @@ nothing in the project at all.
   around the paste: terminators start gaps up to it and after it (p. 881), unless virgin territory makes them gaps
   anyway. On volume, send level and pre gain lanes an edge gets the value the gain plays there, not the dB halfway along
   a ramp, and a bent segment that an edge cuts keeps its bend as it plays over what remains of it, on both sides, each
-  part with its share of the `curve` (#3065). Like events and parts, points are in the range where they show, in
+  part with its share of the `curve`; a copy or a move out of a bent segment keeps its bend over the part of it that
+  goes into the copy or moves (#3065). Like events and parts, points are in the range where they show, in
   samples: on a musical track a point in the sample an edge lies in, before the edge's tick, is where the edge is, so
   that a point on the downbeat of a part that starts in the range's start sample goes with the part, and one on the
   downbeat of a part that starts in the end sample stays with that part, also when Delete Time moves it back; inserting
@@ -235,8 +236,9 @@ the range or move it to the next or previous hitpoint or audio segment (p. 286).
 - `tests/automation_tests.cpp`, range edits on gain lanes and bent curves (#3065): `automation.delete` in a range on a
   send level and a pre gain lane puts the value the gain plays there at the edges, with the played curve outside the
   range as it was; on a volume lane with a bent segment both sides keep their bends as they played, also with Delete
-  Time; a copy and paste of a send level lane keeps the curve outside the pasted range; and `range.insertSilence` keeps
-  the bent segments outside the silence.
+  Time; a copy and paste of a send level lane keeps the curve outside the pasted range and the pasted range plays what
+  played where it was copied from; a moved range keeps its bent segment; and `range.insertSilence` keeps the bent
+  segments outside the silence.
 - `tests/eventedit_tests.cpp`, the range tests: splitting at both edges and at a range of no length with a locked
   event; deleting with the gap kept and closed, on a linear audio track with pan automation and a musical MIDI track
   with controller automation, and undo; inserting silence; cropping, with and without splitting notes; copying (no

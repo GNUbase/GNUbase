@@ -5129,6 +5129,35 @@ TEST_CASE("copies and pastes of send level automation keep the curve outside the
 		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
 	for (int64_t at = 2048; at <= 4000; at += 64)
 		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	// And the pasted range itself plays what played where it was copied from: the bent segment the copy cuts keeps
+	// its bend over the part of it in the copy (#3065). The point at the right edge plays the curve outside again.
+	for (int64_t at = 1024; at < 2048; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at + 1024)).margin(1e-9));
+}
+
+TEST_CASE("a moved range keeps its bent segment as it played, out of a longer one", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json volume = {{"type", "volume"}};
+	const ObjectId track = trackWithLane(client, volume,
+		{{{"position", 0}, {"value", -60.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 4000}, {"value", 0.0}}});
+	const auto points = [&] { return pointsOf(client, track, volume); };
+	const auto original = points();
+	const auto beforeAt = [&](int64_t at) { return playedDb(original, at); };
+
+	// Move the range [1024, 3072] out of the bent segment to 4096, by 3072.
+	run(client, "range.move", {{"start", 1024}, {"end", 3072}, {"tracks", {track}}, {"position", 4096}});
+
+	// The moved range plays what played in it where it was. The point at the right edge plays the curve outside again.
+	for (int64_t at = 4096; at < 6144; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at - 3072)).margin(1e-9));
+	// And the curve outside it, where it was, plays as it did, on both sides.
+	for (int64_t at = 0; at <= 1024; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
+	for (int64_t at = 3072; at <= 4000; at += 64)
+		CHECK(playedDb(points(), at) == Approx(beforeAt(at)).margin(1e-9));
 }
 
 TEST_CASE("inserting silence keeps the bent segments outside it as they played", "[unit]")

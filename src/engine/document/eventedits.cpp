@@ -2660,18 +2660,6 @@ namespace gnubase::engine
 			return playsAsGain(lane.target) ? storedValue(lane.target, value) : value;
 		}
 
-		// The point that shapes the curve at a position, with its id: the last one before it, or with atToo at it.
-		std::optional<std::pair<ObjectId, AutomationPoint>> shapingPointId(
-			const AutomationLane& lane, int64_t at, bool atToo)
-		{
-			std::optional<std::pair<ObjectId, AutomationPoint>> found;
-			for (const auto& [id, point] : lane.points)
-				if ((point.position.value < at || (atToo && point.position.value == at)) &&
-					(!found || point.position.value >= found->second.position.value))
-					found = std::pair<ObjectId, AutomationPoint>{id, point};
-			return found;
-		}
-
 		// The first point after a position.
 		std::optional<AutomationPoint> afterPoint(const AutomationLane& lane, int64_t at)
 		{
@@ -2771,14 +2759,13 @@ namespace gnubase::engine
 			// the left edge, whose segment now ends there, and the point at or before the right edge, whose segment
 			// the new point at the joint goes on with.
 			const int64_t leftEdge = close ? std::min(from, joint) : from;
-			const std::optional<std::pair<ObjectId, AutomationPoint>> beforeLeft =
-				shapingPointId(lane, leftEdge, false);
+			const std::optional<AutomationPoint> beforeLeft = shapingPoint(lane, leftEdge, false);
 			const std::optional<AutomationPoint> segmentEnd =
-				beforeLeft ? afterPoint(lane, beforeLeft->second.position.value) : std::nullopt;
+				beforeLeft ? afterPoint(lane, beforeLeft->position.value) : std::nullopt;
 			double leftCurve = 0.0;
 			if (beforeLeft && segmentEnd)
-				leftCurve = cutCurve(beforeLeft->second.curve, leftEdge - beforeLeft->second.position.value,
-					segmentEnd->position.value - beforeLeft->second.position.value);
+				leftCurve = cutCurve(beforeLeft->curve, leftEdge - beforeLeft->position.value,
+					segmentEnd->position.value - beforeLeft->position.value);
 			double rightCurve = shape ? shape->curve : 0.0;
 			if (shape)
 				if (const std::optional<AutomationPoint> after = afterPoint(lane, to))
@@ -2801,7 +2788,7 @@ namespace gnubase::engine
 				++point;
 			}
 			if (beforeLeft && segmentEnd)
-				lane.points.at(beforeLeft->first).curve = leftCurve;
+				lane.points.at(beforeLeft->id).curve = leftCurve;
 			// With new ids, as a lane plays the points on one position in the order of their ids: after those that lie
 			// there already and before the joint's own.
 			std::stable_sort(onJoint.begin(), onJoint.end(),
@@ -2846,16 +2833,16 @@ namespace gnubase::engine
 			std::optional<ObjectId> before;
 			double leftCurve = 0.0;
 			double rightCurve = 0.0;
-			if (const std::optional<std::pair<ObjectId, AutomationPoint>> start = shapingPointId(lane, at, false))
+			if (const std::optional<AutomationPoint> start = shapingPoint(lane, at, false))
 			{
-				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->second.position.value);
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->position.value);
 					end && end->position.value > at)
 				{
-					before = start->first;
-					leftCurve = cutCurve(start->second.curve, at - start->second.position.value,
-						end->position.value - start->second.position.value);
-					rightCurve = cutCurve(start->second.curve, end->position.value - at,
-						end->position.value - start->second.position.value);
+					before = start->id;
+					leftCurve =
+						cutCurve(start->curve, at - start->position.value, end->position.value - start->position.value);
+					rightCurve =
+						cutCurve(start->curve, end->position.value - at, end->position.value - start->position.value);
 				}
 			}
 			for (auto& [id, point] : lane.points)
@@ -2896,6 +2883,20 @@ namespace gnubase::engine
 						inGap(project, lane, from, false)));
 			points.push_back(
 				makePoint(base, to, valueAt(lane, to, true), std::nullopt, inGap(project, lane, to, true)));
+			// A segment the copy cuts short keeps its bend over the part of it in the copy, on both edges and at
+			// every point whose next one lies past the range: the part from a to b of a segment is the same bend
+			// with curve * (b - a) (#3065).
+			for (size_t i = 0; i + 1 < points.size(); ++i)
+			{
+				const int64_t q = points[i].position.value;
+				const int64_t r = points[i + 1].position.value;
+				if (r <= q)
+					continue;
+				const std::optional<AutomationPoint> start = shapingPoint(lane, q, true);
+				const std::optional<AutomationPoint> end = start ? afterPoint(lane, q) : std::nullopt;
+				if (start && end)
+					points[i].curve = cutCurve(start->curve, r - q, end->position.value - start->position.value);
+			}
 			AutomationLane copy = lane;
 			copy.points.clear();
 			ObjectId id = 0;
@@ -2950,13 +2951,13 @@ namespace gnubase::engine
 			// before to, whose segment the new point at to goes on with (#3065).
 			std::optional<ObjectId> beforeLeft;
 			double leftCurve = 0.0;
-			if (const std::optional<std::pair<ObjectId, AutomationPoint>> before = shapingPointId(lane, from, false))
+			if (const std::optional<AutomationPoint> before = shapingPoint(lane, from, false))
 			{
-				if (const std::optional<AutomationPoint> end = afterPoint(lane, before->second.position.value))
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, before->position.value))
 				{
-					beforeLeft = before->first;
-					leftCurve = cutCurve(before->second.curve, from - before->second.position.value,
-						end->position.value - before->second.position.value);
+					beforeLeft = before->id;
+					leftCurve = cutCurve(
+						before->curve, from - before->position.value, end->position.value - before->position.value);
 				}
 			}
 			double rightCurve = shape ? shape->curve : 0.0;
@@ -3002,8 +3003,22 @@ namespace gnubase::engine
 			AutomationPoint end =
 				makePoint(start.base, to, valueAt(lane, to, true), std::nullopt, inGap(project, lane, to, true));
 			end.id = lane.points.rbegin()->first + 1;
+			// The segment the cut shortens keeps its bend over what remains of it (#3065).
+			std::optional<AutomationPoint> before;
+			double curve = 0.0;
+			if (const std::optional<AutomationPoint> beforePoint = shapingPoint(lane, to, false))
+			{
+				if (const std::optional<AutomationPoint> segmentEnd = afterPoint(lane, beforePoint->position.value))
+				{
+					before = beforePoint;
+					curve = cutCurve(beforePoint->curve, to - beforePoint->position.value,
+						segmentEnd->position.value - beforePoint->position.value);
+				}
+			}
 			for (auto point = lane.points.begin(); point != lane.points.end();)
 				point = point->second.position.value >= to ? lane.points.erase(point) : std::next(point);
+			if (before)
+				lane.points.at(before->id).curve = curve;
 			lane.points[end.id] = end;
 		}
 
@@ -3763,14 +3778,14 @@ namespace gnubase::engine
 			// The last point before the position, whose segment now ends there instead of at the first point after it.
 			std::optional<ObjectId> before;
 			double curve = 0.0;
-			if (const std::optional<std::pair<ObjectId, AutomationPoint>> start = shapingPointId(lane, at, false))
+			if (const std::optional<AutomationPoint> start = shapingPoint(lane, at, false))
 			{
-				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->second.position.value);
+				if (const std::optional<AutomationPoint> end = afterPoint(lane, start->position.value);
 					end && end->position.value > at)
 				{
-					before = start->first;
-					curve = cutCurve(start->second.curve, at - start->second.position.value,
-						end->position.value - start->second.position.value);
+					before = start->id;
+					curve =
+						cutCurve(start->curve, at - start->position.value, end->position.value - start->position.value);
 				}
 			}
 			for (auto point = lane.points.begin(); point != lane.points.end();)
@@ -4638,8 +4653,23 @@ namespace gnubase::engine
 			std::optional<AutomationPoint> held;
 			if (before && !anyPoint(fitted, to, to + 1))
 				held = makePoint(base, to, valueAt(fitted, to, true), std::nullopt, before->terminator);
+			// The held end cuts the segment at to short: it keeps its bend over what remains of it (#3065).
+			std::optional<AutomationPoint> shaper;
+			double curve = 0.0;
+			if (before)
+			{
+				if (const std::optional<AutomationPoint> segmentEnd = afterPoint(fitted, before->position.value);
+					segmentEnd && segmentEnd->position.value > to)
+				{
+					shaper = before;
+					curve = cutCurve(before->curve, to - before->position.value,
+						segmentEnd->position.value - before->position.value);
+				}
+			}
 			for (auto point = fitted.points.begin(); point != fitted.points.end();)
 				point = point->second.position.value > to ? fitted.points.erase(point) : std::next(point);
+			if (shaper)
+				fitted.points.at(shaper->id).curve = curve;
 			if (held)
 			{
 				const ObjectId last = fitted.points.empty() ? 0 : fitted.points.rbegin()->first;
