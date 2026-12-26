@@ -956,7 +956,8 @@ namespace gnubase::engine
 			"leftToStereo, rightToStereo, merge (the mean) or subtract (half of right minus left)}; pitchShift "
 			"{semitones, cents, timeCorrection: true keeps the length, false changes it with the pitch as another "
 			"playback speed does, preset: a stretch preset name, formants: keeps the spectral envelope, window, "
-			"smear and formantShift: as in media.stretch; all from preset on count with time correction}; resample {difference: how much higher the new sample rate is, in percent of "
+			"smear and formantShift: as in media.stretch; all from preset on count with time correction}; resample "
+			"{difference: how much higher the new sample rate is, in percent of "
 			"the file's, -90 to 900: a higher one plays longer and lower}; timeStretch {ratio: the new length in "
 			"percent, 10 to 1000, 100; preset}. ";
 		const std::string jobText =

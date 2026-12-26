@@ -253,7 +253,7 @@ namespace gnubase::ui
 		void followPlayback(); // watches the playback position while playing
 		// A dialog of the resource folder, not shown yet, or null with a warning when it doesn't load.
 		Rml::ElementDocument* loadDialog(const char* file) const;
-		void placeCursor();    // the project cursor over the lanes (#2880), but in the in-place editor
+		void placeCursor(); // the project cursor over the lanes (#2880), but in the in-place editor
 		void openPresetDialog(const char* file);
 		// Set up Dynamic Mapping (p. 1178) for the track whose settings the lanes show, and a SysEx event's MIDI SysEx
 		// Editor (p. 1258): dialogs that send their changes themselves. A new project closes them, whose ids are
