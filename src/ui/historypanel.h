@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -23,7 +24,7 @@ namespace gnubase::ui
 	class HistoryPanel final : private Rml::EventListener
 	{
 	public:
-		HistoryPanel(EngineBinding& binding, Rml::Element& element);
+		HistoryPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element);
 		~HistoryPanel() override;
 		HistoryPanel(const HistoryPanel&) = delete;
 		HistoryPanel& operator=(const HistoryPanel&) = delete;
@@ -42,6 +43,7 @@ namespace gnubase::ui
 		void describe(Rml::Element& field);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_view;      // the <listview>
 		Rml::ObserverPtr<Rml::Element> m_separator; // between the done and the undone steps: what is dragged
 		engine::Json m_steps = engine::Json::array();

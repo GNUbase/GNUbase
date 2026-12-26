@@ -83,6 +83,7 @@ add_executable(gnubase-tests
 	chordtrack_tests.cpp
 	chordtrack_ui_tests.cpp
 	clock_tests.cpp
+	collectionmenu_tests.cpp
 	color_tests.cpp
 	comping_tests.cpp
 	controllerlanes_tests.cpp
