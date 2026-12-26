@@ -31,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -3326,5 +3327,36 @@ TEST_CASE(
 	}
 	CHECK(arrived);
 	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("a state load that changes an unsorted parameter list keeps a waiting value with its own parameter",
+	"[integration]")
+{
+	plugins::HostManager hosts(LateParams::heldOptions());
+	TestHost host;
+	auto created = hosts.create({"test:reorder", "", "GNUbase"}, &host);
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(slot.activate(48000.0, 128));
+	// A block longer than the offline deadline leaves its value for parameter 50 waiting in the proxy.
+	slot.setParameters({{50, 7.0}, {20, 1.0}});
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	processBlock(slot, left, right);
+	remote.deactivate();
+	// The load changes the list to 50, then 10, and reports its own values for them.
+	std::vector<uint8_t> state(2 * sizeof(double));
+	const double reported50 = 1.0;
+	const double reported10 = 2.0;
+	std::memcpy(state.data(), &reported50, sizeof(double));
+	std::memcpy(state.data() + sizeof(double), &reported10, sizeof(double));
+	REQUIRE(remote.loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project));
+	double value = 0.0;
+	REQUIRE(remote.paramValue(50, value));
+	CHECK(value == 7.0);
+	REQUIRE(remote.paramValue(10, value));
+	CHECK(value == 2.0);
 }
 #endif

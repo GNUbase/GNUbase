@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1004,6 +1005,69 @@ namespace gnubase::testformat
 			return std::make_unique<LateParams>(host);
 		}
 
+		// test:reorder: parameters listed in an order that isn't by id, and a state load that changes the list to
+		// another such order. Stall (id 20) over 0 makes one block take longer than the test's offline deadline.
+		class Reorder final : public testplugins::TestPlugin
+		{
+		public:
+			Reorder() : TestPlugin(params()) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				double stall = 0.0;
+				if (paramValue(g_stallId, stall) && stall >= 1.0)
+				{
+					setParam(g_stallId, 0.0);
+					std::this_thread::sleep_for(std::chrono::milliseconds(300));
+				}
+			}
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (data == nullptr || size != 2 * sizeof(double))
+					return false;
+				double first = 0.0;
+				double second = 0.0;
+				std::memcpy(&first, data, sizeof(double));
+				std::memcpy(&second, data + sizeof(double), sizeof(double));
+				mutableParams().resize(2); // the list becomes 50, then 10
+				setParam(g_firstId, first);
+				setParam(g_secondId, second);
+				return true;
+			}
+
+		private:
+			static constexpr uint32_t g_firstId = 50;  // Value
+			static constexpr uint32_t g_secondId = 10; // Other
+			static constexpr uint32_t g_stallId = 20;  // Stall
+
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				auto param = [](uint32_t id, const char* name, double maximum)
+				{
+					testplugins::ParamInfo info;
+					info.id = id;
+					info.name = name;
+					info.maxValue = maximum;
+					return info;
+				};
+				return {param(g_firstId, "Value", 100.0), param(g_secondId, "Other", 100.0),
+					param(g_stallId, "Stall", 1.0)};
+			}
+		};
+
+		const testplugins::Descriptor& reorderDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.reorder", "GNUbase Test Reorder",
+				"Changes the order of its parameters when it loads a state", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createReorder(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<Reorder>();
+		}
+
 		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
 		// where there is no COM.
 		bool hasComApartment()
@@ -1231,6 +1295,7 @@ namespace gnubase::testformat
 				true, false, {}, false, {true, false, false}, 48000.0},
 			Entry{"manyparams", manyParamsDescriptor, createManyParams},
 			Entry{"lateparams", lateParamsDescriptor, createLateParams},
+			Entry{"reorder", reorderDescriptor, createReorder},
 			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, false, {true, false, false}, 0.0, 300},
 			Entry{"mainloop", mainLoopDescriptor, createMainLoop},

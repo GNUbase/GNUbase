@@ -256,8 +256,8 @@ or loading a state into it never starts a discovery.
 and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
 name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
 A parameter that automation or modulation moves is saved with its own value, as are those of copied settings and FX
-chain presets: while the plugin saves, it gets its own values and its live values back afterwards
-([modulators.md](modulators.md)).
+chain presets: while the plugin saves, a block sends it its own values at its start (or a flush does when no block
+runs) and it gets the signal's last value back afterwards ([modulators.md](modulators.md)).
 Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
 slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
 attributes and emits `plugin.presetsChanged` with the slot and name. `plugin.renamePreset` (`slot`, `name`, `newName`)
@@ -366,8 +366,11 @@ refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop
 removed; `plugin.compare` switches a slot's parameter bank and its preset-loaded state bank between A and B in one undo
 step each, restores both values and the active bank from a DAWproject file's GNUbase entry, and switches them again
 after loading; a plugin that changes its own settings keeps the other bank's settings in the running plugin when
-switching, with each bank's state loaded into the plugin; and presets, copied settings and FX chain presets of hosted
-and built-in effects and hosted instruments keep the own value of a parameter that modulation or automation moves.
+switching, with each bank's state loaded into the plugin; presets, copied settings and FX chain presets of hosted
+and built-in effects and hosted instruments keep the own value of a parameter that modulation or automation moves,
+also with the audio device running in simulated real time, and a lane step held while a preset saves reaches the
+plugin afterwards; and a state load that changes an unsorted parameter list keeps a waiting value with its own
+parameter.
 
 ## FX chain presets (#72)
 

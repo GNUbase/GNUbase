@@ -687,9 +687,12 @@ namespace gnubase::plugin::remote
 	{
 		// A block under way, or one not answered in time, may reach the plugin after a load or activation: what
 		// changed since the last answered block is newer than the values it reports. Between blocks, only changes
-		// since now are.
-		const bool pending = m_busy.load(std::memory_order_acquire) || m_late.load(std::memory_order_acquire);
-		return pending ? m_answered.load(std::memory_order_acquire) : m_changes.load(std::memory_order_acquire);
+		// since now are. m_changes first: a block that begins after makes a newer change, which the busy check then
+		// keeps.
+		const uint64_t changes = m_changes.load(std::memory_order_acquire);
+		if (m_busy.load(std::memory_order_acquire) || m_late.load(std::memory_order_acquire))
+			return m_answered.load(std::memory_order_acquire);
+		return changes;
 	}
 
 	void RemotePlugin::applyReportedValues(
@@ -704,7 +707,7 @@ namespace gnubase::plugin::remote
 		bool changed = false;
 		for (size_t i = 0; i < values.size(); ++i)
 		{
-			const uint32_t id = m_paramIndex[i].first;
+			const uint32_t id = m_info.params[i].id;
 			bool stay = false;
 			if (replaced)
 			{
@@ -717,19 +720,20 @@ namespace gnubase::plugin::remote
 			}
 			else
 			{
+				double seen = m_values[i].load(std::memory_order_acquire);
 				uint64_t changedAt = m_changedAt[i].load(std::memory_order_acquire);
 				if (unprocessed(static_cast<uint32_t>(i), since) ||
 					!m_changedAt[i].compare_exchange_strong(changedAt, done, std::memory_order_acq_rel))
 				{
 					stay = true;
 				}
+				else if (!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
+				{
+					stay = true;
+				}
 				else
 				{
-					double seen = m_values[i].load(std::memory_order_acquire);
-					if (!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
-						stay = true;
-					else
-						changed = changed || seen != values[i];
+					changed = changed || seen != values[i];
 				}
 			}
 			if (stay)

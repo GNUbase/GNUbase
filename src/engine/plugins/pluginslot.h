@@ -267,11 +267,24 @@ namespace gnubase::engine::plugins
 			// While a preset or a duplicate of the plugin saves: the parameter's own value, which the audio thread
 			// gives the plugin instead of automation's or modulation's, so the state it saves has it. NaN otherwise.
 			std::unique_ptr<std::atomic<double>[]> held;
+			// Audio thread: the last signal value it withheld from the plugin while the parameter was held. NaN if
+			// none.
+			std::unique_ptr<std::atomic<double>[]> withheld;
+			// Held values still to send at the start of a block, and those that are. Main thread sets one and counts
+			// it; the audio thread sends it and counts it down.
+			std::unique_ptr<std::atomic<uint8_t>[]> heldPending;
+			std::atomic<uint32_t> heldPendingCount{0};
+			// Counts the times held values were set for delivery and the serial a block has processed: the main thread
+			// waits until heldDelivered reaches the serial it set.
+			std::atomic<uint64_t> heldSerial{0};
+			std::atomic<uint64_t> heldDelivered{0};
 			std::atomic<uint64_t> changes{0}; // counts the calls that marked a value as changed
 			// The index of a parameter, or none.
 			std::optional<uint32_t> indexOf(uint32_t id) const noexcept;
-			// Audio thread: the calls whose values went out, and the gesture each parameter has open, or 0.
+			// Audio thread: the calls whose values went out, the held serial it sent at a block's start, and the
+			// gesture each parameter has open, or 0.
 			uint64_t seenChanges = 0;
+			uint64_t seenHeld = 0;
 			std::vector<uint64_t> openGestures;
 			// The value each parameter has as far as the slot knows: the last one that it got or that the plugin
 			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise. Atomic:
@@ -352,8 +365,10 @@ namespace gnubase::engine::plugins
 		std::atomic<uint64_t> m_settings{0}; // see settingsSerial
 		std::atomic<bool> m_reread{false};   // the plugin's values were read again: ParameterTable::given is outdated
 		std::atomic<bool> m_loading{false};  // see load
-		// Audio thread: counted at the start and end of each block, so the main thread can wait for a block that began
-		// before it held a parameter's own value to end.
+		// Main thread: set while it flushes parameters to an active plugin or changes its held values, so a block that
+		// finds it taken plays without the plugin instead of sharing its connection.
+		std::atomic<bool> m_pluginBusy{false};
+		// Audio thread: counted at the start and end of each block, so the main thread knows that blocks run.
 		std::atomic<uint64_t> m_blocksStarted{0};
 		std::atomic<uint64_t> m_blocksEnded{0};
 
@@ -370,8 +385,9 @@ namespace gnubase::engine::plugins
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;
 		bool m_started = false;
-		bool m_played = false;   // the last block filled m_outputs
-		bool m_dropping = false; // the last block dropped events
+		bool m_played = false;         // the last block filled m_outputs
+		bool m_dropping = false;       // the last block dropped events
+		uint64_t m_sentHeldSerial = 0; // audio thread: the held serial this block sent at its start, or 0
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
 		std::vector<float> m_dry;
