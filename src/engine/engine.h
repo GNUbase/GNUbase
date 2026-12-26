@@ -344,6 +344,7 @@ namespace gnubase::engine
 		// For tests: lists these CD drives, such as a fake one, instead of the OS's (cd::drives); set it before the
 		// audioCd commands run.
 		void setCdDrives(CdDrives drives) { m_cdDrives = std::move(drives); }
+		const CdDrives& cdDrives() const { return m_cdDrives; }
 		// Substitute the plugin factory for tests: for private renders and for the live slots' plugins made from now
 		// on, instrument slots included (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory);

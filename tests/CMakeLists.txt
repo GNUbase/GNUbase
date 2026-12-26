@@ -46,6 +46,7 @@ add_executable(gnubase-tests
 	articulationmaps_ui_tests.cpp
 	articulationnames_tests.cpp
 	audio_tests.cpp
+	audiocd_ui_tests.cpp
 	audioconnections_ui_tests.cpp
 	audiofile_tests.cpp
 	audiofunctions_tests.cpp
@@ -207,6 +208,7 @@ add_executable(gnubase-tests
 	mixerwindow_tests.cpp
 	modulators_tests.cpp
 	monitoring_tests.cpp
+	movieaudio_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
 	noteconverter_tests.cpp
@@ -258,6 +260,7 @@ add_executable(gnubase-tests
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	renderinplace_tests.cpp
+	rexfile_tests.cpp
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp

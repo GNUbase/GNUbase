@@ -44,6 +44,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
 - **A file outside the project** (#196): `file`, a path, instead of `track`, `media` or `clip` plays an audio file that
   needn't be the project's, as the [media rack](media-rack.md)'s previewer does (reference manual p. 784); `position` and
   `end` are its sample frames. The status then has `file`, and the project stays as it is.
+- **An audio CD's track** (#479): `cd` instead of `track`, `media` or `clip` names a `drive` (`audioCd.drives`) and the
+  number of a `track` of the disc in it, with `position` and `end` in its sample frames at 44.1 kHz. The result then has
+  `cd` too. `Playback::Track::source` opens the reader that its disk stream reads instead of a media file.
 - **Auditioning.** The pool panel's Audition button and Space local preview play the selected clip with
   `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
   reference manual pp. 743, 753, 1616).

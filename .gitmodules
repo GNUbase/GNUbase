@@ -98,6 +98,9 @@
 	path = ext/lv2
 	url = https://github.com/lv2/lv2.git
 	shallow = true
+[submodule "ext/velociloops"]
+	path = ext/velociloops
+	url = https://github.com/kunitoki/VelociLoops.git
 [submodule "ext/fst"]
 	path = ext/fst
 	url = https://git.iem.at/zmoelnig/FST.git

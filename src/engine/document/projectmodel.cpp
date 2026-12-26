@@ -4639,6 +4639,12 @@ namespace gnubase::engine
 			event.volume = parameters.value("volume", 0.0);
 			event.mute = parameters.value("mute", false);
 			event.lane = parameters.value("lane", 0);
+			if (parameters.contains("part"))
+			{
+				event.part = parameters.at("part").get<ObjectId>();
+				require(find(project.audioParts, event.part, "audio part").track == event.track,
+					"audio part " + std::to_string(event.part) + " is on another track");
+			}
 			require(!parameters.contains("length") || event.length > 0, "length must be positive");
 			checkAudioEvent(project, event);
 			if (parameters.contains("snapPoint") && !parameters.at("snapPoint").is_null())
@@ -9194,11 +9200,12 @@ namespace gnubase::engine
 				"one event at a time: where events overlap, the one added last plays, unless they crossfade; "
 				"event.toFront brings another one to the front. snapPoint is where in the clip (its sample frames) "
 				"the event snaps, inside it; null or left out: its start. lane puts it on that lane of the track, "
-				"from 0 (default), as event.set does.",
+				"from 0 (default), as event.set does. part puts it into that audio part of the track, where lane is "
+				"one of the part's lanes; position still counts from the project's start.",
 				objectSchema(
 					{{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema}, {"offset", integerSchema},
 						{"length", integerSchema}, {"volume", numberSchema}, {"mute", booleanSchema},
-						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}},
+						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}, {"part", idSchema}},
 					{"track", "clip", "position"}),
 				resultSchema({"event"}), false},
 			addAudioEvent);

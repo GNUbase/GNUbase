@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/aacreader.h"
 
+#include "engine/audiofile/moviereader.h"
+
 #include <neaacdec.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -144,15 +145,6 @@ namespace gnubase::engine::detail
 			uint32_t size = 0;
 		};
 
-		// A length in the units of the file: ticks of the media's time scale (an edit list's start), frames (a
-		// tag's), or, with a scale of 0, output frames.
-		struct Span
-		{
-			uint64_t ticks = 0;
-			uint32_t scale = 0; // ticks per second; 0 for output frames
-			bool known = false;
-		};
-
 		struct Stream
 		{
 			bool adts = false;
@@ -170,6 +162,7 @@ namespace gnubase::engine::detail
 			uint32_t defaultDuration = 0;
 			uint64_t ticks = 0; // the duration of all blocks, in the media's time scale
 			uint32_t mediaScale = 0;
+			std::optional<MovieAudio> movie; // PCM or MP3 instead of AAC, as in video files (#479)
 		};
 
 		void readInto(std::FILE* file, int64_t at, void* bytes, size_t size)
@@ -231,6 +224,51 @@ namespace gnubase::engine::detail
 			}
 		}
 
+		// The kinds of PCM that MOV and MP4 files have, from a sample entry and the boxes in it; none for another
+		// codec.
+		std::optional<MovieAudio> pcmOf(uint32_t type, const View& entry, uint32_t version)
+		{
+			constexpr std::array<uint32_t, 9> types{fourcc("sowt"), fourcc("twos"), fourcc("raw "), fourcc("in24"),
+				fourcc("in32"), fourcc("fl32"), fourcc("fl64"), fourcc("lpcm"), fourcc("ipcm")};
+			if (std::find(types.begin(), types.end(), type) == types.end() && type != fourcc("fpcm"))
+				return std::nullopt;
+			MovieAudio audio;
+			audio.channels = static_cast<int>(entry.u16(16));
+			audio.bits = static_cast<int>(entry.u16(18));
+			audio.sampleRate = entry.u32(24) / 65536.0;
+			audio.bigEndian = type != fourcc("sowt");
+			audio.floating = type == fourcc("fl32") || type == fourcc("fl64") || type == fourcc("fpcm");
+			audio.isUnsigned = type == fourcc("raw ");
+			if (type == fourcc("in24"))
+				audio.bits = 24;
+			else if (type == fourcc("in32") || type == fourcc("fl32"))
+				audio.bits = 32;
+			else if (type == fourcc("fl64"))
+				audio.bits = 64;
+			if (version == 2) // the sample rate, channels, bits and flags are in the fields that it adds
+			{
+				const uint64_t rate = entry.u64(32);
+				std::memcpy(&audio.sampleRate, &rate, sizeof(rate));
+				audio.channels = static_cast<int>(std::min(entry.u32(40), uint32_t{1000}));
+				audio.bits = static_cast<int>(std::min(entry.u32(48), uint32_t{1000}));
+				const uint32_t flags = entry.u32(52);
+				audio.floating = (flags & 1U) != 0;
+				audio.bigEndian = (flags & 2U) != 0;
+				audio.isUnsigned = audio.bits == 8 && (flags & 4U) == 0;
+				return audio;
+			}
+			const View children = entry.from(version == 0 ? 28 : 44);
+			if (const std::optional<View> wave = findBox(children, fourcc("wave")))
+				if (const std::optional<View> little = findBox(*wave, fourcc("enda")); little && little->u16(0) != 0)
+					audio.bigEndian = false;
+			if (const std::optional<View> config = findBox(children, fourcc("pcmC"))) // MP4's
+			{
+				audio.bigEndian = (config->u8(4) & 1U) == 0;
+				audio.bits = static_cast<int>(config->u8(5));
+			}
+			return audio;
+		}
+
 		// The sample entry of an audio track: its codec, and for AAC the decoder's configuration.
 		void readSampleEntry(const View& stsd, Stream& stream)
 		{
@@ -241,16 +279,24 @@ namespace gnubase::engine::detail
 					if (found)
 						return;
 					found = true;
+					const uint32_t version = entry.u16(8);
+					stream.movie = pcmOf(type, entry, version);
+					if (stream.movie)
+						return;
+					if (type == fourcc(".mp3"))
+					{
+						stream.movie.emplace().mp3 = true;
+						return;
+					}
 					if (type != fourcc("mp4a"))
 					{
 						std::string name(4, ' ');
 						for (size_t i = 0; i < 4; ++i)
 							name[i] = static_cast<char>((type >> (24U - (8U * i))) & 0xffU);
-						throw ParseError("the audio is not AAC but '" + name + "'");
+						throw ParseError("its audio ('" + name + "') is neither AAC, PCM nor MP3");
 					}
 					// AudioSampleEntry: 6 reserved bytes, the data reference, then the sound description version
 					// and, from version 1 on, 16 more bytes. Version 2 describes more than AAC takes.
-					const uint32_t version = entry.u16(8);
 					if (version > 1)
 						throw ParseError("the audio sample description is not one that AAC files use");
 					const View children = entry.from(version == 0 ? 28 : 44);
@@ -262,6 +308,11 @@ namespace gnubase::engine::detail
 					if (!esds)
 						throw ParseError("no decoder configuration (esds box)");
 					readDescriptors(esds->from(4), stream, objectType);
+					if (objectType == 0x69 || objectType == 0x6b) // MPEG-2 and MPEG-1 audio
+					{
+						stream.movie.emplace().mp3 = true;
+						return;
+					}
 					if (!isAacObjectType(objectType))
 						throw ParseError("the audio is not AAC (object type " + std::to_string(objectType) + ")");
 					if (stream.config.empty())
@@ -317,6 +368,36 @@ namespace gnubase::engine::detail
 			}
 			if (stream.units.size() != samples)
 				throw ParseError("the sample tables disagree on the number of blocks");
+		}
+
+		// The PCM of an audio track. Its sample tables count frames, which are too many to list, so this goes by
+		// chunks, the frames next to each other in the file.
+		void readPcmChunks(const View& stbl, uint64_t fileSize, uint32_t mediaScale, MovieAudio& audio)
+		{
+			const View runs = requireBox(stbl, fourcc("stsc"), "sample-to-chunk table (stsc box)").from(4);
+			const std::optional<View> chunks32 = findBox(stbl, fourcc("stco"));
+			const View offsets =
+				(chunks32 ? *chunks32 : requireBox(stbl, fourcc("co64"), "chunk offset table (stco box)")).from(4);
+			if (!(audio.sampleRate > 0.0)) // 16 bits don't hold rates from 65536 Hz on
+				audio.sampleRate = mediaScale;
+			const auto frameBytes = static_cast<uint64_t>(audio.channels) * static_cast<uint64_t>(audio.bits) / 8;
+			const uint32_t runCount = runs.u32(0);
+			const uint32_t chunkCount = offsets.u32(0);
+			runs.need(4, static_cast<uint64_t>(runCount) * 12);
+			if (runCount == 0 && chunkCount != 0)
+				throw ParseError("the sample tables disagree on the number of blocks");
+			size_t run = 0;
+			for (uint32_t chunk = 0; chunk < chunkCount; ++chunk)
+			{
+				while (run + 1 < runCount && runs.u32(4 + ((run + 1) * 12)) <= chunk + 1)
+					++run;
+				const uint64_t offset = chunks32 ? offsets.u32(4 + (chunk * 4ULL)) : offsets.u64(4 + (chunk * 8ULL));
+				const uint64_t size = runs.u32(4 + (run * 12) + 4) * frameBytes;
+				if (offset > fileSize || size > fileSize - offset)
+					throw ParseError("the file is cut off in its audio data");
+				if (size != 0)
+					audio.pieces.push_back({offset, size});
+			}
 		}
 
 		// Ticks and the time scale of a media header or movie header box: version 0 has 32-bit times, version 1 64-bit.
@@ -453,7 +534,10 @@ namespace gnubase::engine::detail
 						}
 					});
 			}
-			readSampleTables(stbl, fileSize, stream);
+			if (stream.movie && !stream.movie->mp3)
+				readPcmChunks(stbl, fileSize, mediaScale, *stream.movie);
+			else
+				readSampleTables(stbl, fileSize, stream);
 
 			// All the blocks together last what the time-to-sample table says: the last block may be a short one.
 			if (const std::optional<View> times = findBox(stbl, fourcc("stts")); times && mediaScale != 0)
@@ -641,7 +725,7 @@ namespace gnubase::engine::detail
 				throw ParseError("no audio track");
 			if (stream.fragmented)
 				readFragments(file, at, fileSize, stream);
-			if (stream.units.empty())
+			if (stream.units.empty() && (!stream.movie || stream.movie->pieces.empty()))
 				throw ParseError("the audio has no blocks");
 			stream.total = {stream.ticks, stream.mediaScale, stream.ticks != 0 && stream.mediaScale != 0};
 			return stream;
@@ -807,14 +891,16 @@ namespace gnubase::engine::detail
 			}
 		}
 
-		int64_t framesOf(const Span& span, double sampleRate, int64_t limit)
+		// Whether the file starts with one of the boxes that MP4 and MOV files do: older MOV files have no file type
+		// box.
+		bool isContainer(std::FILE* file)
 		{
-			if (span.scale == 0)
-				return span.ticks >= static_cast<uint64_t>(limit) ? limit : static_cast<int64_t>(span.ticks);
-			const double frames = static_cast<double>(span.ticks) * sampleRate / static_cast<double>(span.scale);
-			if (!(frames < static_cast<double>(limit)))
-				return limit;
-			return std::min<int64_t>(static_cast<int64_t>(std::llround(frames)), limit);
+			std::array<uint8_t, 8> magic{};
+			if (!seekFile(file, 0, SEEK_SET) || std::fread(magic.data(), 1, magic.size(), file) != magic.size())
+				return false;
+			const uint32_t type = View{magic.data(), magic.size()}.u32(4);
+			return type == fourcc("ftyp") || type == fourcc("moov") || type == fourcc("mdat") ||
+				type == fourcc("wide") || type == fourcc("free") || type == fourcc("skip");
 		}
 
 		class AacReader final : public AudioFileReader
@@ -1015,11 +1101,7 @@ namespace gnubase::engine::detail
 
 	bool looksLikeAac(std::FILE* file)
 	{
-		std::array<uint8_t, 8> magic{};
-		const bool started = seekFile(file, 0, SEEK_SET);
-		const size_t size = std::fread(magic.data(), 1, magic.size(), file);
-		const bool container = size == magic.size() && std::memcmp(magic.data() + 4, "ftyp", 4) == 0;
-		const bool found = started && (container || adtsStart(file) >= 0);
+		const bool found = isContainer(file) || adtsStart(file) >= 0;
 		return seekFile(file, 0, SEEK_SET) && found;
 	}
 
@@ -1030,11 +1112,16 @@ namespace gnubase::engine::detail
 			if (!seekFile(file.get(), 0, SEEK_END))
 				throw ParseError("the file can't be read");
 			const int64_t size = tellFile(file.get());
-			std::array<uint8_t, 8> magic{};
-			const bool container = seekFile(file.get(), 0, SEEK_SET) &&
-				std::fread(magic.data(), 1, magic.size(), file.get()) == magic.size() &&
-				std::memcmp(magic.data() + 4, "ftyp", 4) == 0;
-			Stream stream = container ? readMp4(file.get(), size) : readAdts(file.get(), size);
+			Stream stream = isContainer(file.get()) ? readMp4(file.get(), size) : readAdts(file.get(), size);
+			if (stream.movie)
+			{
+				MovieAudio audio = std::move(*stream.movie);
+				for (const Unit& unit : stream.units)
+					audio.pieces.push_back({unit.offset, unit.size});
+				audio.skip = stream.skip;
+				audio.length = stream.length;
+				return openMovieAudio(std::move(file), path, audio);
+			}
 			return std::make_unique<AacReader>(std::move(file), path, std::move(stream));
 		}
 		catch (const ParseError& error)

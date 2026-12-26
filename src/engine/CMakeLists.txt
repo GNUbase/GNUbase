@@ -73,6 +73,15 @@ if(NOT MSVC)
 	target_compile_options(gnubase-faad2 PRIVATE -ffp-contract=off)
 endif()
 
+# VelociLoops (public domain) reads REX loops for audiofile/rexfile.cpp (#479). Third-party code, as above.
+set(velociloops ${PROJECT_SOURCE_DIR}/ext/velociloops)
+add_library(gnubase-velociloops STATIC ${velociloops}/src/velociloops.cpp)
+target_include_directories(gnubase-velociloops SYSTEM PUBLIC ${velociloops}/include)
+target_compile_features(gnubase-velociloops PRIVATE cxx_std_17)
+if(NOT MSVC)
+	target_compile_options(gnubase-velociloops PRIVATE -ffp-contract=off)
+endif()
+
 # libvorbis (BSD-3-Clause) with libogg reads and writes Ogg Vorbis files, and LAME (LGPL-2.0-or-later) writes MP3 files
 # (#2412). Third-party code, without GNUbase's warnings and clang-tidy checks. LAME is plain C here, without its
 # assembler, SSE and decoder parts; what its configure script finds out is given below.
@@ -297,8 +306,10 @@ add_library(gnubase-engine STATIC
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
+	audiofile/moviereader.cpp audiofile/moviereader.h
 	audiofile/reader.cpp
 	audiofile/resampler.cpp audiofile/resampler.h
+	audiofile/rexfile.cpp audiofile/rexfile.h
 	audiofile/writer.cpp
 	automationstamp.h
 	clock.cpp clock.h
@@ -460,5 +471,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-velociloops gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)
