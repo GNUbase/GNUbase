@@ -9899,7 +9899,7 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
-				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
+				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
