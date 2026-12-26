@@ -2,6 +2,8 @@
 #include "engine/media/medialibrary.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/rexfile.h"
+#include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/midifile/smf.h"
@@ -43,8 +45,8 @@ namespace gnubase::engine
 		constexpr std::array<const char*, 8> g_textAttributes = {
 			"category", "subCategory", "style", "subStyle", "character", "key", "author", "comment"};
 
-		constexpr std::array<const char*, 14> g_audioExtensions = {".wav", ".w64", ".rf64", ".bwf", ".aif", ".aiff",
-			".aifc", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".mp4", ".wave"};
+		constexpr std::array<const char*, 17> g_audioExtensions = {".wav", ".w64", ".rf64", ".bwf", ".aif", ".aiff",
+			".aifc", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".mp4", ".wave", ".rx2", ".rex", ".rcy"};
 		constexpr std::array<const char*, 3> g_midiExtensions = {".mid", ".midi", ".smf"};
 
 		void require(bool condition, const std::string& message)
@@ -244,6 +246,14 @@ namespace gnubase::engine
 				{
 					describeMidi(file.u8string(), entry);
 				}
+				else if (isRexFile(file.u8string()))
+				{
+					const RexLoop loop = readRexFile(file.u8string());
+					const auto frames = static_cast<double>(loop.samples.size()) / static_cast<double>(loop.channels);
+					entry["length"] = frames / loop.sampleRate;
+					entry["sampleRate"] = loop.sampleRate;
+					entry["channels"] = loop.channels;
+				}
 				else
 				{
 					const AudioFileInfo info = AudioFileReader::open(file.u8string())->info();
@@ -349,19 +359,7 @@ namespace gnubase::engine
 			return found == attributes.end() ? Json(nullptr) : *found;
 		}
 
-		// A tag as it is compared: ASCII letters and digits only, in lower case, so that "Drum&Percussion",
-		// "Drum & Percussion" and "drum percussion" are one.
-		std::string foldedTag(const std::string& value)
-		{
-			std::string folded;
-			for (const char c : text::asciiLower(value))
-				if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
-					folded += c;
-			return folded;
-		}
-
-		// Whether a media file's category or sub category tags it as drums or effects (reference manual pp. 421, 782):
-		// Drum&Percussion, Drums, Percussion, FX, Effects and the like.
+		// A media file's category or sub category tags it as drums or effects (reference manual pp. 421, 782).
 		bool drumsOrEffects(const Json& attributes)
 		{
 			constexpr std::array<const char*, 2> names = {"category", "subCategory"};
@@ -369,12 +367,8 @@ namespace gnubase::engine
 				[&attributes](const char* name)
 				{
 					const auto found = attributes.find(name);
-					if (found == attributes.end() || !found->is_string())
-						return false;
-					const std::string tag = foldedTag(found->get<std::string>());
-					const bool fx = tag.size() >= 2 && tag.compare(tag.size() - 2, 2, "fx") == 0;
-					return tag.find("drum") != std::string::npos || tag.find("percussion") != std::string::npos ||
-						tag.find("effect") != std::string::npos || fx;
+					return found != attributes.end() && found->is_string() &&
+						drumsOrEffectsTag(found->get<std::string>());
 				});
 		}
 
@@ -740,31 +734,49 @@ namespace gnubase::engine
 					return after;
 				});
 		}
-	}
 
-	std::vector<std::string> independentMediaFiles(
-		const fs::path& settingsDirectory, const std::vector<std::string>& files)
-	{
-		std::vector<std::string> independent;
-		if (settingsDirectory.empty() || files.empty())
-			return independent;
-		const Library library(settingsDirectory);
-		const Json& entries = library.files();
-		const Paths paths(entries);
-		for (const std::string& file : files)
+		// Whether the loaded library tags the file as drums or effects, by its path as the library has it.
+		bool taggedDrumsOrEffects(const Library& library, const std::string& file)
 		{
 			std::string name = file;
 			std::error_code error;
 			if (const fs::path path = fs::absolute(fs::u8path(file), error); !error)
 				name = path.lexically_normal().u8string();
-			const auto entry = entries.find(paths.find(name));
-			if (entry == entries.end())
-				continue;
-			const auto attributes = entry->find("attributes");
-			if (attributes != entry->end() && drumsOrEffects(*attributes))
-				independent.push_back(file);
+			const std::string key = comparable(name);
+			for (const auto& item : library.files().items())
+				if (comparable(item.key()) == key)
+				{
+					const auto attributes = item.value().find("attributes");
+					return attributes != item.value().end() && drumsOrEffects(*attributes);
+				}
+			return false;
 		}
-		return independent;
+	}
+
+	bool drumsOrEffectsTag(const std::string& tag)
+	{
+		std::vector<std::string> words;
+		std::string word;
+		for (const char c : text::asciiLower(tag))
+		{
+			if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+				word += c;
+			else if (!word.empty())
+			{
+				words.push_back(word);
+				word.clear();
+			}
+		}
+		if (!word.empty())
+			words.push_back(std::move(word));
+		const bool chromatic = std::find(words.begin(), words.end(), "chromatic") != words.end();
+		return std::any_of(words.begin(), words.end(),
+			[chromatic](const std::string& each)
+			{
+				const auto startsWith = [&each](const char* prefix) { return each.rfind(prefix, 0) == 0; };
+				return startsWith("drum") || startsWith("effect") || each == "fx" || each == "sfx" ||
+					(!chromatic && startsWith("percussion"));
+			});
 	}
 
 	TextSearch::TextSearch(const std::string& search)
@@ -895,9 +907,10 @@ namespace gnubase::engine
 		return Evaluation(m_parts, text).run();
 	}
 
-	void registerMediaLibraryCommands(Engine& engine, Jobs& jobs)
+	void registerMediaLibraryCommands(Engine& engine, Jobs& jobs, ProjectModel& project)
 	{
 		const auto library = std::make_shared<Library>(engine.settingsDirectory());
+		project.setMediaTagCheck([library](const std::string& file) { return taggedDrumsOrEffects(*library, file); });
 		const Json text = {{"type", "string"}};
 		const Json path = {{"type", "string"}, {"minLength", 1}};
 		const Json integer = {{"type", "integer"}};

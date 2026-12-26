@@ -918,6 +918,25 @@ TEST_CASE("audioFile.import starts events from media files tagged as drums or ef
 	CHECK(byId(updated.at("audioEvents"), again.at("events")[2]).at("globalTranspose") == "follow");
 }
 
+TEST_CASE("audioFile.import starts events from files tagged in an in-memory media library Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	writeFile(loops / "Drums.wav", 4800, 1);
+	// No settings folder: the media library is kept in memory, and its tags still count.
+	Engine engine;
+	Client client(engine);
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	run(client, "mediaLibrary.setAttributes",
+		{{"files", {utf8(loops / "Drums.wav")}}, {"attributes", {{"category", "FX Loops"}}}});
+	const Json result = importAudio(client, {{"files", {utf8(loops / "Drums.wav")}}});
+	REQUIRE(result.at("events").size() == 1);
+	const Json event = byId(run(client, "project.get").at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("globalTranspose") == "independent");
+}
+
 TEST_CASE("a cancelled conversion removes its partial file and adds no undo step", "[integration]")
 {
 	SavedProject song;

@@ -13,7 +13,6 @@
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
-#include "engine/media/medialibrary.h"
 #include "engine/time/tempomap.h"
 
 #include <cmath>
@@ -339,14 +338,12 @@ namespace gnubase::engine
 		Json media = Json::array();
 		Json events = Json::array();
 		std::vector<MediaCopy> copies;
-		const std::vector<std::string> independentList = independentMediaFiles(m_settingsDirectory, files);
-		const std::set<std::string> independentFiles(independentList.begin(), independentList.end());
 		time::Samples next = position; // in the project's sample frames
 		for (size_t i = 0; i < files.size(); ++i)
 		{
 			const std::string& path = files[i];
 			// Files the media library tags as drums or effects start Independent (reference manual p. 421).
-			const bool independent = independentFiles.count(path) != 0;
+			const bool independent = mediaTaggedDrumsOrEffects(path);
 			const Json& prepared = outputs.at(i);
 			require(prepared.is_array() && !prepared.empty(), "outputs has no files for " + path);
 			std::vector<std::string> paths;
