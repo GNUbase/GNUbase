@@ -4158,5 +4158,12 @@
 	"pattern.newPattern": "New Pattern",
 	"pattern.duplicatePattern": "Duplicate Pattern",
 	"pattern.removePattern": "Remove Pattern",
-	"pattern.convertPattern": "Convert Pattern Event to MIDI Part"
+	"pattern.convertPattern": "Convert Pattern Event to MIDI Part",
+	"history.action": "Action",
+	"history.details": "Details",
+	"history.done": "Done",
+	"history.initialState": "Initial state",
+	"history.state": "State",
+	"history.time": "Time",
+	"history.undone": "Undone"
 }

@@ -51,6 +51,11 @@ namespace gnubase::ui
 				cell.SetInnerRML(rml);
 		}
 
+		std::string encode(const std::string& text)
+		{
+			return Rml::StringUtilities::EncodeRml(text);
+		}
+
 		// The table bodies before and after the separator: the rows of the initial state and the done steps, and those
 		// of the undone steps.
 		struct Bodies
@@ -80,15 +85,16 @@ namespace gnubase::ui
 			return Bodies{found[0], found[1]};
 		}
 
-		// The row of the initial state, then a row per step, filled by show.
-		std::string rows(size_t steps)
+		// The row of the initial state, then a row per step, filled by show. The steps' actions, times and details are
+		// engine and user data.
+		std::string rows(const StringTable& strings, size_t steps)
 		{
-			std::string rml = R"(<tr value="0"><td class="action">Initial state</td><td class="time"/>)"
-							  R"(<td class="state"/><td class="details"/></tr>)";
+			std::string rml = R"(<tr value="0"><td class="action">)" + encode(strings.text("history.initialState")) +
+				R"(</td><td class="time"/><td class="state"/><td class="details"/></tr>)";
 			for (size_t i = 1; i <= steps; ++i)
 				rml += R"(<tr value=")" + std::to_string(i) +
-					R"("><td class="action"/><td class="time"/><td class="state"/>)"
-					R"(<td class="details"><input type="text"/></td></tr>)";
+					R"("><td class="action" data-i18n-user=""/><td class="time" data-i18n-user=""/><td class="state"/>)"
+					R"(<td class="details" data-i18n-user=""><input type="text"/></td></tr>)";
 			return rml;
 		}
 
@@ -118,16 +124,21 @@ namespace gnubase::ui
 		}
 	}
 
-	HistoryPanel::HistoryPanel(EngineBinding& binding, Rml::Element& element)
-		: m_binding(binding), m_changed(binding.on("history.changed", [this](const engine::Event&) { request(); }))
+	HistoryPanel::HistoryPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element)
+		: m_binding(binding), m_strings(strings),
+		  m_changed(binding.on("history.changed", [this](const engine::Event&) { request(); }))
 	{
 		// The rows move between the tables when the position changes, so that the separator stays between them; RmlUi
 		// lays both tables' columns out the same from their first rows. The separator is a line in a grip that is
 		// taller than the line and reaches over the rows next to it, to be easier to grab. A drag of it past the
 		// list's edges scrolls the list (dragscroll).
 		element.SetInnerRML(
-			R"(<listview id="history" class="history" dragscroll="dragscroll"><table><thead><tr><td class="action">Action</td>)"
-			R"(<td class="time">Time</td><td class="state">State</td><td class="details">Details</td>)"
+			R"(<listview id="history" class="history" dragscroll="dragscroll"><table><thead><tr><td class="action">)" +
+			encode(m_strings.text("history.action")) + R"(</td><td class="time">)" +
+			encode(m_strings.text("history.time")) + R"(</td><td class="state">)" +
+			encode(m_strings.text("history.state")) + R"(</td><td class="details">)" +
+			encode(m_strings.text("history.details")) +
+			R"(</td>)"
 			R"(</tr></thead><tbody/></table><div class="history-grip"><div class="history-separator"/>)"
 			R"(</div><table><tbody/></table></listview>)");
 		Rml::Element* view = element.GetFirstChild();
@@ -221,7 +232,7 @@ namespace gnubase::ui
 		if (body->rows() != count + 1)
 		{
 			body->undone->SetInnerRML("");
-			body->done->SetInnerRML(rows(m_steps.size()));
+			body->done->SetInnerRML(rows(m_strings, m_steps.size()));
 			m_dragging = false; // the rows it measured are gone
 		}
 		Rml::Element* kept = stays < 0 ? nullptr : body->field(stays);
@@ -284,7 +295,7 @@ namespace gnubase::ui
 			Rml::Element* row = body->row(i);
 			const bool done = i <= position;
 			row->SetClass("undone", !done);
-			setText(*row->GetChild(2), done ? "Done" : "Undone");
+			setText(*row->GetChild(2), m_strings.text(done ? "history.done" : "history.undone"));
 		}
 	}
 

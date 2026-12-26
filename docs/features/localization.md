@@ -5,9 +5,9 @@ exposes it to RML, Lua and C++; the script console, the tempo, signature and bar
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
 dialog, the preferences and key commands dialogs, the channel settings window's title, the Audio Connections dialog,
-the track controls settings dialog, the chord pads, the sampler and drum machine panels, the pattern editor and the
-project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The
-rest of the UI follows in later slices of #52.
+the track controls settings dialog, the chord pads, the sampler and drum machine panels, the pattern editor, the
+history panel and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout
+menus are migrated. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -405,6 +405,10 @@ mode, and checks the channel settings window's title.
   table on. Pattern names, lane names and the selected note value are user data marked `data-i18n-user`, while fixed
   menu entries and buttons beside them remain audited. `tests/patterneditor_ui_tests.cpp` audits the editor, its
   parameter lane and all four menus in pseudo mode.
+- **History panel.** `ui::HistoryPanel` takes the column headings, the initial state's row and the Done and Undone
+  states from the table (`history.*`). Each step's action and time, and the details typed into its field, stay as the
+  engine and the user supply them, marked `data-i18n-user`. `tests/historypanel_tests.cpp` audits the panel in pseudo
+  mode with the initial state, steps, a done state and an undone state.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments, Unicode
   and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count, pseudo-localized
   plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and unused

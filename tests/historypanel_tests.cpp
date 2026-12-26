@@ -2,10 +2,12 @@
 // The edit history panel (#95, docs/features/edit-history.md) in the app's project window, driven with ui::Automation
 // as MCP's UI tools drive it: it lists the engine's undo steps, a click on a step undoes or redoes up to it, and so
 // does dragging the separator between the done and the undone steps.
+#include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
 #include "engine/engine.h"
 #include "ui/automation.h"
+#include "ui/pseudolocale.h"
 
 #include <RmlUi/Core/Context.h>
 
@@ -846,4 +848,38 @@ TEST_CASE("a note typed for the last step goes when the step goes off the end", 
 	CHECK(focused(list(app)));
 	app.ui().key(std::nullopt, "Enter");
 	CHECK(app.call("history.get").at("steps").empty());
+}
+
+TEST_CASE("the edit history panel has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.appUi().showProject();
+	app.keys().run("window.history", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return elements(app, "#history tbody tr").size() == 1; }));
+	const auto auditPanel = [&app]
+	{
+		const Json found = app.ui().dom(std::nullopt, "#history", 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	app.shell().step(std::chrono::milliseconds(0));
+	auditPanel();
+	CHECK(cell(app, 0, "action") == ui::pseudoLocalize("Initial state"));
+
+	// The steps' actions and times are engine and user data; their states and the initial row are translated.
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.set", {{"name", "History"}});
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 2, 3); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	auditPanel();
+	CHECK(cell(app, 0, "action") == ui::pseudoLocalize("Initial state"));
+	CHECK(cell(app, 1, "state") == ui::pseudoLocalize("Done"));
+
+	// Undo the last step: its row shows the undone state translated too.
+	click(app, "#history tbody tr", 1);
+	REQUIRE(app.waitUntil([&app] { return showsPosition(app, 1, 3); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	auditPanel();
+	CHECK(cell(app, 2, "state") == ui::pseudoLocalize("Undone"));
 }
