@@ -265,6 +265,7 @@
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
 				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.importOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.importTracks" data-i18n="menu.file.tracksFromProjectOrTrackArchive">Tracks from Project or Track Archive...</menuitem>
 			</menu>
 		</menuitem>
@@ -275,6 +276,7 @@
 				<menuitem command="file.exportMidi" data-i18n="menu.file.exportMidi">MIDI File...</menuitem>
 				<menuitem command="file.exportTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.exportMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.exportOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.exportTracks" data-i18n="menu.file.selectedTracks">Selected Tracks...</menuitem>
 				<menuitem command="keyCommands.exportAssignments" data-i18n="menu.file.keyCommandAssignments">Key Command Assignments...</menuitem>
 			</menu>
@@ -601,6 +603,9 @@
 		</menuitem>
 		<!-- Volume curves (reference manual p. 401, docs/features/volume-curves.md) -->
 		<menuitem command="audio.removeVolumeCurve" data-i18n="menu.audio.removeVolumeCurve">Remove Volume Curve</menuitem>
+		<menuseparator/>
+		<!-- Harmony voices (reference manual pp. 690-691, docs/features/harmony-voices.md) -->
+		<menuitem command="audio.generateHarmonyVoices" data-i18n="menu.audio.generateHarmonyVoices">Generate Harmony Voices...</menuitem>
 		<menuseparator/>
 		<!-- The audio functions (reference manual pp. 603-609, docs/features/audio-functions.md) -->
 		<menuitem data-i18n-help="help.audioAdvanced" id="audio-advanced-submenu"><span data-i18n="menu.audio.advanced">Advanced</span>

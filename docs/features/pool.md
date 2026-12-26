@@ -47,9 +47,9 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
     (`Vocals-2.wav`), and Revert deletes it there if it is to delete the new files; clips that swapped names swap them
     back. While an export, a render or a backup reads the project's files, a project with names to give back can't
     close, except for the backup that opens itself (`project.backup` with `activate`). Nor can it while a job writes
-    audio files (`clip.process`, `sampleEditor.process`, `event.closeGaps`, imports, conversions and copies into the
-    project folder), which removes its file by name if the project closes first and could so delete one that got that
-    name back, nor while a recording runs, whose open files Windows doesn't rename
+    audio files (`clip.process`, `sampleEditor.process`, `event.closeGaps`, `event.generateHarmonyVoices`, imports,
+    conversions and copies into the project folder), which removes its file by name if the project closes first and could
+    so delete one that got that name back, nor while a recording runs, whose open files Windows doesn't rename
     (`ProjectModel::requireFileNamesRestorable`).
   - After a crash the files keep the new names, which the auto saves have. Find Missing Files finds them for the project
     file, but not one whose old name another file took since: nothing is missing then, and the project file plays that

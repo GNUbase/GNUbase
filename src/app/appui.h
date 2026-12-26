@@ -445,6 +445,8 @@ namespace gnubase::app
 		// quantizeTarget gives, and the dialogs of Transpose Setup, Merge MIDI in Loop, Dissolve Part and Restrict
 		// Polyphony (resources/ui/midi-function.rml).
 		void addMidiFunctions();
+		// File > Import > OMF and File > Export > OMF (#202, docs/features/omf.md, appomf.cpp).
+		void addOmf();
 		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
@@ -527,6 +529,8 @@ namespace gnubase::app
 		// remove when one of them is processed.
 		bool canProcess(const std::string& process, const ProcessTarget& target) const;
 		void addAudioProcesses();
+		// Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md).
+		void addHarmonyVoices();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, what a focused MIDI editor does itself (editorCommand), Delete on selected markers, time
 		// signature or arranger events, Mute and Unmute on the focused key editor's selected notes (#2342), the event
@@ -728,6 +732,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
 		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
+		Rml::ObserverPtr<Rml::Element> m_harmonyVoices;       // the open Generate Harmony Voices dialog's document
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog

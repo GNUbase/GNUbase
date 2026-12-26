@@ -47,6 +47,18 @@ namespace gnubase::engine::plugins
 		files::Os os, const files::Environment& environment, const Json& configured);
 	inline constexpr const char* g_noStandardPluginFoldersVariable = "GNUBASE_NO_STANDARD_PLUGIN_FOLDERS";
 
+	// The same for FST plugins, which have folders of their own because their files' extensions are those of every
+	// library: the standard folders of os, those in the VST_PATH environment variable and those in the
+	// plugins.fstFolders setting.
+	std::vector<std::filesystem::path> fstPluginFolders(
+		files::Os os, const files::Environment& environment, const Json& configured);
+
+	struct ScanFolders
+	{
+		std::vector<std::filesystem::path> folders; // pluginFolders()
+		std::vector<std::filesystem::path> fst;     // fstPluginFolders()
+	};
+
 	// What the scan keeps of a plugin's file: when it changed and how big it is, without reading its contents.
 	struct FileStamp
 	{
@@ -120,7 +132,8 @@ namespace gnubase::engine::plugins
 
 		std::optional<Known> lookup(const std::string& id) const;
 		// [startup] Makes the plugins of the scan cache known whose files are still in the folders.
-		void loadCache(const std::vector<std::filesystem::path>& folders);
+		void loadCache(const ScanFolders& folders);
+		ScanFolders scanFolders() const;
 		// [command thread] A scan is done with a file and found these plugins in it: those known from the cache are
 		// confirmed if they are still the same, and forgotten otherwise. Returns the ids that the file no longer has.
 		std::vector<std::string> confirmCached(const std::string& path, const std::vector<plugin::Descriptor>& found);
@@ -130,8 +143,8 @@ namespace gnubase::engine::plugins
 		// plugin loads, and returns at once. With no paths, scans the plugin files in folders.
 		// Each file's result waits until the engine runs plugins.check. A startup scan leaves out the files that failed
 		// a scan and did not change since, and isn't reported when no file is left.
-		void startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
-			std::chrono::milliseconds timeout, bool useCache, bool startup);
+		void startScan(std::vector<std::string> paths, ScanFolders folders, std::chrono::milliseconds timeout,
+			bool useCache, bool startup);
 		void scanJobs();
 		// [command thread] Applies the files that scans are done with since the last call, on the command thread where
 		// the settings, the cache and the known plugins belong, emits plugins.scanned for each scan that finished and

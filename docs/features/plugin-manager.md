@@ -34,7 +34,11 @@ process creates a plugin and when a scan found it, and `removed` with the ids of
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
 scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3 folders of the operating
 system, the folders in the `CLAP_PATH` environment variable and the folders in the `plugins.folders` user setting,
-recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A scan of those folders also runs when
+recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. VST2-compatible (FST) plugins have
+folders of their own, because their files have the extension of every library: the operating system's standard ones, those
+in the `VST_PATH` environment variable and those in the `plugins.fstFolders` user setting (the VST 2 plug-in paths,
+reference manual p. 1003). There the scan takes every `.dll` (Windows), `.so` (Linux) or `.vst` bundle (macOS); a library
+that is no plugin is reported without plugins and doesn't go on the blocklist. A scan of those folders also runs when
 GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
 manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
 returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
@@ -95,7 +99,7 @@ its path, and one that loads comes off it and its plugins become known. The plug
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
 `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out of the
 Default collections, not in the list. `plugins.folders` lists additional folders to scan, and `plugins.scanCache` holds
-what the scan found, by file. A blocklisted file that was deleted or moved stays listed until it is reactivated, which
+what the scan found, by file. `plugins.fstFolders` lists the additional folders of FST plugins. A blocklisted file that was deleted or moved stays listed until it is reactivated, which
 has nothing to scan then; a plugin that failed while it ran is listed by its id, so it stays blocklisted when its file
 moves. `PluginManager::blocklist` writes an entry unless its id is there already, except that the scan's entry takes the
 reason the file failed with last, and emits `plugins.changed` for what it wrote; the plugin host manager calls it when a
@@ -185,10 +189,10 @@ Studio > Plug-in Manager (`window.pluginManager`, `resources/ui/plugin-manager.r
 - **Scan.** Scan for New and Blocked Plug-ins runs `plugins.scan`, which the window follows through `plugins.scanned`.
 - **Report.** Plug-in Report (the UI command `pluginManager.report`) asks for a file and has `plugins.report` write it.
 
-Not yet: Enable VST 2 Plug-ins and the VST 2 path settings (pp. 1002-1004), which wait for the FST adapter (#150). The
-AU, LV2 and FST adapters do not exist yet, so only CLAP and VST3 files can be scanned. The insert effect selector lists
-the active collection's plugins without its order, folders and separators (#3089); the instrument selector shows them
-([instrument-rack.md](instrument-rack.md)).
+Not yet: Enable VST 2 Plug-ins and the VST 2 path settings (pp. 1002-1004; the `plugins.fstFolders` user setting has
+the folders). The AU and LV2 adapters do not exist yet, so only CLAP, VST3 and FST files can be scanned. The insert
+effect selector lists the active collection's plugins without its order, folders and separators (#3089); the instrument
+selector shows them ([instrument-rack.md](instrument-rack.md)).
 
 ## System Component Information
 
@@ -229,7 +233,7 @@ show, and there is nothing to scan again. The engine side is `src/engine/plugins
   `plugins.folders` —, the isolation switch that leaves out the standard folders and `CLAP_PATH`, a scan without paths
   finding the plugins in a temporary `plugins.folders` folder, a startup scan finding them the same way when the engine
   starts, a plugin loading while the startup scan of a hanging file is still running, and safe mode skipping the startup
-  scan. For the blocklist: a plugin blocklisted for crashing twice is still on it after a restart and a scan, until it
+  scan. FST plugins are found in their own folders only, and other libraries there are passed over. For the blocklist: a plugin blocklisted for crashing twice is still on it after a restart and a scan, until it
   is reactivated; a scan takes only its own entry for a file off it; the startup scan leaves out an unchanged file that
   failed, but not one that changed, came from an older GNUbase or never got a plugin host, and `plugins.scan` and
   `plugins.reactivate` try it again. A project opened while the engine doesn't know its plugin gets it, with its

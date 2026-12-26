@@ -137,6 +137,13 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
 endif()
 add_library(clap-sdk INTERFACE)
 target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
+# The FST header, a free description of the VST2-compatible plugin interface: the plugin host's FST adapter needs it in
+# every build, the FST test plugins too.
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/fst/fst/fst.h")
+	message(FATAL_ERROR "The FST header is missing. Fetch it with\n  git submodule update --init ext/fst")
+endif()
+add_library(fst-sdk INTERFACE)
+target_include_directories(fst-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/fst/fst)
 # Ableton Link, header-only, with the standalone Asio it bundles in a namespace of its own (not the ASIO audio driver SDK).
 # Link's own CMake files do the same with IMPORTED targets, whose headers would get GNUbase's warnings.
 if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include/asio.hpp")

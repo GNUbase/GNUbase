@@ -5,6 +5,7 @@
 
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <system_error>
 #include <utility>
 
@@ -36,7 +37,8 @@ namespace gnubase::engine::omf
 	{
 		const auto id = static_cast<uint32_t>(g_firstObject + m_objects.size());
 		m_objects.emplace_back();
-		set(id, "OMFI:OOBJ:ObjClass", "omfi:ClassID", std::vector<uint8_t>(type, type + 4));
+		set(id, m_firstVersion ? "OMFI:ObjID" : "OMFI:OOBJ:ObjClass", "omfi:ClassID",
+			std::vector<uint8_t>(type, type + 4));
 		return id;
 	}
 
@@ -70,19 +72,24 @@ namespace gnubase::engine::omf
 		set(object, std::move(name), "omfi:String", std::move(bytes));
 	}
 
-	void Writer::rate(uint32_t object, std::string name, uint32_t numerator)
+	void Writer::rate(uint32_t object, std::string name, uint32_t numerator, uint32_t denominator, std::string type)
 	{
 		std::vector<uint8_t> bytes = number(numerator, 4);
-		append(bytes, number(1, 4));
-		set(object, std::move(name), "omfi:Rational", std::move(bytes));
+		append(bytes, number(denominator, 4));
+		set(object, std::move(name), std::move(type), std::move(bytes));
 	}
 
-	void Writer::uid(uint32_t object, std::string name, uint32_t major, uint32_t minor)
+	std::vector<uint8_t> Writer::uidBytes(uint32_t major, uint32_t minor) const
 	{
 		std::vector<uint8_t> bytes = number(7, 4); // prefix, major, minor
 		append(bytes, number(major, 4));
 		append(bytes, number(minor, 4));
-		set(object, std::move(name), "omfi:UID", std::move(bytes));
+		return bytes;
+	}
+
+	void Writer::uid(uint32_t object, std::string name, uint32_t major, uint32_t minor)
+	{
+		set(object, std::move(name), "omfi:UID", uidBytes(major, minor));
 	}
 
 	void Writer::timeStamp(uint32_t object, std::string name, uint32_t seconds)
@@ -97,12 +104,39 @@ namespace gnubase::engine::omf
 		set(object, std::move(name), "omfi:ObjRef", number(key(object, target), 4));
 	}
 
+	// The number of references in an array, which has 16 bits.
+	std::vector<uint8_t> Writer::count(size_t references) const
+	{
+		if (references > std::numeric_limits<uint16_t>::max())
+			throw Error("the OMF file would have more than 65535 clips on a track or objects in a list");
+		return number(references, 2);
+	}
+
 	void Writer::references(uint32_t object, std::string name, const std::vector<uint32_t>& targets)
 	{
-		std::vector<uint8_t> bytes = number(targets.size(), 2);
+		std::vector<uint8_t> bytes = count(targets.size());
 		for (const uint32_t target : targets)
 			append(bytes, number(key(object, target), 4));
 		set(object, std::move(name), "omfi:ObjRefArray", std::move(bytes));
+	}
+
+	void Writer::mobIndex(
+		uint32_t object, std::string name, uint32_t major, const std::vector<std::pair<uint32_t, uint32_t>>& targets)
+	{
+		std::vector<uint8_t> bytes = count(targets.size());
+		for (const auto& [minor, target] : targets)
+		{
+			append(bytes, uidBytes(major, minor));
+			append(bytes, number(key(object, target), 4));
+		}
+		set(object, std::move(name), "omfi:MobIndex", std::move(bytes));
+	}
+
+	std::vector<uint32_t> Writer::objects() const
+	{
+		std::vector<uint32_t> all(m_objects.size());
+		std::iota(all.begin(), all.end(), g_firstObject);
+		return all;
 	}
 
 	// References are keys of their object, here other numbers than the objects'.
@@ -228,7 +262,8 @@ namespace gnubase::engine::omf
 						entry(1, {object, name, type});
 					else
 						entry(2, {name, type});
-					const bool references = property.type == "omfi:ObjRef" || property.type == "omfi:ObjRefArray";
+					const bool references = property.type == "omfi:ObjRef" || property.type == "omfi:ObjRefArray" ||
+						property.type == "omfi:MobIndex";
 					const bool listHere = m_referenceLists && keys != m_keys.end();
 					if (listHere && !m_referenceListAfterValue && references)
 						entry(15, {object + g_listOffset});
@@ -281,7 +316,7 @@ namespace gnubase::engine::omf
 			append(label, {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7});
 			append(label, number(0, 2));                  // flags
 			append(label, number(g_blockSize / 1024, 2)); // block size in KiB
-			append(label, number(2, 2));                  // OMF 2.0
+			append(label, number(m_firstVersion ? 1 : 2, 2));
 			append(label, number(m_large ? 1 : 0, 2));
 			append(label, number(m_large ? 0 : dataSize, 4));
 			append(label, number(m_large ? 0 : toc.size(), 4));
