@@ -1869,7 +1869,7 @@ TEST_CASE("range.cutTail ends the automation in a gap with virgin territory, and
 	const Listed pan = f.points(f.pan);
 	// The pre gain lane plays as a gain, so the edge at halfway a 0 dB to -12 dB ramp gets the gain's value there,
 	// not -6 dB (#3065).
-	const double atCut = 20.0 * std::log10((1.0 + (std::pow(10.0, -12.0 / 20.0) - 1.0) * 0.5));
+	const double atCut = 20.0 * std::log10((1.0 + ((std::pow(10.0, -12.0 / 20.0) - 1.0) * 0.5)));
 
 	// A track named: its curve only. A bus named: that alone, and no events.
 	f.call("range.cutTail", {{"position", g_end}, {"tracks", {f.audioTrack}}});
