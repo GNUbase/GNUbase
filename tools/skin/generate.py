@@ -1163,6 +1163,26 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
         ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
         ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
+        # The panner's views (#188, docs/features/surround.md): the room's outline in the border color, the overview
+        # lines and the position a source outside the room plays at in the muted color, the position handle in the
+        # accent, a stereo source's sides in the warning and danger colors, and the speaker buttons lit by their
+        # state (p. 829): soloed in the accent, muted in the warning, disabled muted
+        ("panner", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner curve.panner-room", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("panner curve.panner-overview-lines", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("panner .panner-handle", {"background-color": c["accent"]}),
+        ("panner .panner-side.left", {"background-color": c["warning"]}),
+        ("panner .panner-side.right", {"background-color": c["danger"]}),
+        ("panner .panner-effective", {"background-color": c["textMuted"]}),
+        ("panner .panner-speaker", {"color": c["text"], "background-color": c["surfaceRaised"],
+                                    "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
+                                    "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner .panner-speaker.solo", {"color": c["background"], "background-color": c["accent"],
+                                         "border-color": c["accent"]}),
+        ("panner .panner-speaker.muted", {"color": c["background"], "background-color": c["warning"],
+                                          "border-color": c["warning"]}),
+        ("panner .panner-speaker.disabled", {"color": c["textMuted"], "background-color": c["surfaceRaised"],
+                                             "border-color": c["border"], "opacity": ".6"}),
         # The faders' and the meter scales' marks, small enough that each fits between its neighbors
         (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
          {"font-size": f"{sizes['micro']}dp"}),

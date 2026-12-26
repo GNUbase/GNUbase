@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The panner's views (ui/pannerview.h, #188, docs/features/surround.md, reference manual pp. 815-820): the room from
+   the top and from the rear, drawn as <curve> elements over the view, with the speaker buttons around it and the
+   source's handle(s) to drag. The miniature views in the mixer, the channel settings window and the inspector use the
+   same element with their classes; the colors come from the themes. */
+panner
+{
+	display: block;
+	position: relative;
+	overflow: hidden;
+	drag: drag;
+	cursor: crosshair;
+}
+
+panner curve
+{
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+}
+
+panner .panner-handle, panner .panner-side, panner .panner-effective
+{
+	position: absolute;
+	transform: translate(-50%, -50%);
+	border-radius: 8dp;
+	cursor: move;
+}
+
+panner .panner-handle.hidden, panner .panner-side.hidden, panner .panner-effective.hidden
+{
+	display: none;
+}
+
+panner .panner-speaker
+{
+	position: absolute;
+	transform: translate(-50%, -50%);
+	width: 22dp;
+	height: 22dp;
+	padding: 0;
+	font-size: 8dp;
+	line-height: 22dp;
+	text-align: center;
+}
+
+/* The miniature at the top of a mixer strip's fader section (reference manual p. 820), only while the strip is
+   .surround. */
+.mixer-fader panner.mixer-panner-view
+{
+	display: none;
+	height: 90dp;
+	margin: 2dp 4dp;
+}
+
+.mixer-channel.surround .mixer-fader panner.mixer-panner-view
+{
+	display: block;
+}
+
+.mixer-channel.surround .mixer-fader panner.mixer-panner-view .panner-speaker
+{
+	width: 16dp;
+	height: 16dp;
+	line-height: 16dp;
+	font-size: 7dp;
+}
+
+/* The channel settings window's miniature is the same element, bigger. */
+.channel-settings panner.mixer-panner-view
+{
+	height: 180dp;
+}
+
+/* The inspector's Surround Pan section's miniature (reference manual p. 820). */
+.inspector-section panner.inspector-panner
+{
+	display: block;
+	position: relative;
+	height: 160dp;
+	margin: 4dp;
+}

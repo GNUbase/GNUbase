@@ -1,0 +1,111 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The panner's window (#188, docs/features/surround.md, reference manual pp. 815-820): ui::PannerPanel fills
+     #panner with the channel's panner — the room from the top (#panner-top) and from the rear (#panner-rear, shown
+     with the extended display), the movement restriction, overview, orbit, counter shot and radius controls, and the
+     speaker buttons around the pan areas. The app opens the window with a double click on a miniature view in the
+     mixer, the channel settings window or the inspector (p. 815). -->
+<rml>
+<head>
+	<title>Surround Panner</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#panner
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		.panner-views
+		{
+			flex: 1;
+			display: flex;
+			flex-direction: row;
+			min-height: 0;
+		}
+
+		.panner-view
+		{
+			flex: 1;
+			position: relative;
+			margin: 8dp;
+		}
+
+		#panner-rear
+		{
+			display: none;
+		}
+
+		#panner.extended #panner-rear
+		{
+			display: block;
+		}
+
+		#panner.no-panner .panner-views,
+		#panner.no-panner .panner-controls
+		{
+			display: none;
+		}
+
+		.panner-controls
+		{
+			flex: none;
+			display: flex;
+			flex-direction: column;
+			gap: 4dp;
+			padding: 4dp 8dp 8dp 8dp;
+		}
+
+		.panner-row
+		{
+			display: flex;
+			flex-direction: row;
+			align-items: center;
+			gap: 4dp;
+		}
+
+		.panner-row .label
+		{
+			width: 90dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.pannerWindow" help-link="surround.md" data-i18n-document-title="panner.title">
+	<div id="panner">
+		<div class="panner-views">
+			<panner id="panner-top" class="panner-view"/>
+			<panner id="panner-rear" class="panner-view" view="rear"/>
+		</div>
+		<div class="panner-controls">
+			<div class="panner-row">
+				<button type="toggle" class="toggle text panner-restriction" restriction="none" data-i18n="panner.standard" data-i18n-title="panner.standardTip">Standard</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="horizontal" data-i18n="panner.horizontal" data-i18n-title="panner.horizontalTip">H</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="vertical" data-i18n="panner.vertical" data-i18n-title="panner.verticalTip">V</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="diagonal" data-i18n="panner.diagonal" data-i18n-title="panner.diagonalTip">/</button>
+				<button type="toggle" class="toggle text panner-restriction" restriction="antidiagonal" data-i18n="panner.antidiagonal" data-i18n-title="panner.antidiagonalTip">\\</button>
+				<button type="toggle" class="toggle text" control="overview" data-i18n="panner.overview" data-i18n-title="panner.overviewTip">Overview</button>
+				<button type="toggle" class="toggle text checked" control="extended" data-i18n="panner.extended" data-i18n-title="panner.extendedTip">Extended</button>
+			</div>
+			<div class="panner-row">
+				<span class="label" data-i18n="panner.orbit"/>
+				<knob id="panner-orbit" title="Orbit Center" min="-180" max="180" default="0" step="1" unit="°" decimals="0"/>
+				<button id="panner-counter-shot" class="text" data-i18n="panner.counterShot" data-i18n-title="panner.counterShotTip">Counter Shot</button>
+				<span class="label" data-i18n="panner.radius"/>
+				<knob id="panner-radius" title="Radius" min="0" max="100" default="100" step="1" unit="%" decimals="0"/>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>
