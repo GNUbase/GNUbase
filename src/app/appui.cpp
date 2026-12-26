@@ -1297,7 +1297,7 @@ namespace gnubase::app
 		m_docking.add({"drumMachine", "Drum Machine", "project", "lower", [this](Rml::Element& element)
 			{
 				auto drums = std::make_shared<ui::DrumMachinePanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](uint64_t track, int pad)
 					{
 						const ui::Window* window = m_docking.windowOf("drumMachine");
