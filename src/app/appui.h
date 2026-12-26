@@ -317,6 +317,11 @@ namespace gnubase::app
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
 		ui::KeyCommands& keyCommands() { return m_keys; }
+		// Shows the project window's menus in the OS's menu bar, for every window (macOS, reference manual p. 55), and
+		// hides the windows' own menu bars. The windowed app calls it once the project window shows, where the window
+		// system has such a menu bar (WindowSystem::hasSystemMenuBar); the UI tests' windows keep their menu bars, so
+		// that the tests click the same menus on every platform.
+		void useSystemMenuBar();
 		// The project window's main menu, or null before the project window shows.
 		ui::MainMenu* mainMenu() { return m_menu.get(); }
 		ui::Docking& docking() { return m_docking; }
@@ -783,6 +788,7 @@ namespace gnubase::app
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
+		std::function<ui::Window&()> m_barWindow; // where its items run while the OS's menu bar has them
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;

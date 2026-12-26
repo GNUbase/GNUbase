@@ -973,6 +973,8 @@ namespace gnubase::ui
 				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send("automation.fillGaps", {{"tracks", tracks}, {"currentValue", currentValue}});
 			};
+		// Select All Events (p. 875): every point of the selected automation tracks.
+		m_actions["automation.selectAllEvents"] = [this] { m_display.selectAllPoints(selectedLanes()); };
 		m_actions["automation.deleteInRange"] = [this]
 		{
 			m_binding.send("transport.get", Json::object(),
@@ -1342,6 +1344,19 @@ namespace gnubase::ui
 		readLayout(false);
 		m_display.onLayout([this] { layout(); });
 		m_display.onAddTrack([this] { addTrack(); });
+		m_display.useLaneSelection([this] { return selectedLanes(true); },
+			[this](uint64_t lane)
+			{
+				m_selectedLanes.clear();
+				if (lane != 0)
+					m_selectedLanes.insert(lane);
+				showLaneSelection();
+			},
+			[this](uint64_t lane, uint64_t by) // layout() shows it
+			{
+				if (m_selectedLanes.erase(lane) != 0)
+					m_selectedLanes.insert(by);
+			});
 		m_display.onTracksImported([this](const std::vector<uint64_t>& tracks) { selectAdded(tracks); });
 		layout();
 	}
@@ -1350,6 +1365,7 @@ namespace gnubase::ui
 	{
 		m_display.onLayout({});
 		m_display.onAddTrack({});
+		m_display.useLaneSelection({}, {}, {});
 		m_display.onTracksImported({});
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_removeDialog.get()))
 		{
@@ -1477,6 +1493,7 @@ namespace gnubase::ui
 				folders.erase(parent);
 		if (folders != m_folded)
 			fold(std::move(folders));
+		deselectLanes();
 		select(tracks);
 		reveal(tracks.back());
 		reveal(tracks.front()); // the first one shows also when they don't all fit
@@ -4280,6 +4297,13 @@ namespace gnubase::ui
 			m_selectedLanes = {lane}; // a right click on one that isn't selected selects it, for the context menu
 		}
 		showLaneSelection();
+	}
+
+	void TrackList::deselectLanes()
+	{
+		m_selectedLanes.clear();
+		if (alive())
+			showLaneSelection();
 	}
 
 	void TrackList::showLaneSelection()

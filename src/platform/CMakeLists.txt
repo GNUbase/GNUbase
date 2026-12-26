@@ -43,8 +43,10 @@ if(WIN32)
 	target_include_directories(gnubase-platform SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/asio/common)
 elseif(APPLE)
 	target_sources(gnubase-platform PRIVATE
-		audio/coreaudio.cpp audio/coreaudio.h)
-	target_link_libraries(gnubase-platform PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+		audio/coreaudio.cpp audio/coreaudio.h
+		audio/coreaudiosettings.cpp audio/coreaudiosettings.h)
+	target_link_libraries(gnubase-platform PRIVATE
+		"-framework CoreAudio" "-framework CoreFoundation" "-framework CoreServices")
 endif()
 # A bridge (GNUBASE_BRIDGE_HOST) is a plugin host only: it opens no devices and has no worker pool, so on Linux it needs
 # none of these libraries for its architecture.

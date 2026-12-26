@@ -98,7 +98,7 @@ needs no choice.
 | `dcOffset` | none: subtracts the section's mean from every channel | p. 594 |
 | `envelope` | `points`: `position` (frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve | p. 589 |
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
-| `pitchShift` | `semitones`, `cents`, `timeCorrection` (`true` keeps the length, `false` changes it with the pitch, as another playback speed does), `preset` (a stretch preset, `quality`) `formants`, `window`, `smear` and `formantShift` ([time-stretch.md](../time-stretch.md#the-spectral-presets)), which count with time correction | pp. 592-594 |
+| `pitchShift` | `semitones`, `cents`, `timeCorrection` (`true` keeps the length, `false` changes it with the pitch, as another playback speed does), `preset` (a stretch preset, `quality`), `formants`, `window`, `smear` and `formantShift` ([time-stretch.md](../time-stretch.md#the-spectral-presets)), which count with time correction | pp. 592-594 |
 | `resample` | `difference`: how much higher the new sample rate is, in percent of the file's, -90 to 900 (0). A higher one plays longer and lower | p. 595 |
 | `timeStretch` | `ratio`: the new length in percent, 10 to 1000 (100); `preset` (`quality`) | pp. 596-597 |
 

@@ -2,6 +2,9 @@
 #include "ui/sdlwindowsystem.h"
 
 #include "platform/log.h"
+#ifdef __APPLE__
+#include "ui/macmenubar.h"
+#endif
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -314,6 +317,7 @@ namespace gnubase::ui
 		SDL_Event event;
 		while (m_dialogEvent != 0 && SDL_PeepEvents(&event, 1, SDL_GETEVENT, m_dialogEvent, m_dialogEvent) == 1)
 			const std::unique_ptr<DialogResult> unused(static_cast<DialogResult*>(event.user.data1));
+		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -701,6 +705,26 @@ namespace gnubase::ui
 		}
 		CheckMenuItem(menu, g_showMenuBar, MF_BYCOMMAND | (shown ? MF_CHECKED : MF_UNCHECKED));
 #endif
+	}
+
+	bool SdlWindowSystem::hasSystemMenuBar() const
+	{
+		return std::string(driver()) == "cocoa";
+	}
+
+	void SdlWindowSystem::setSystemMenuBar([[maybe_unused]] const SystemMenuBar& menuBar)
+	{
+#ifdef __APPLE__
+		m_systemMenuBar.reset(); // before the next takes over
+		if (hasSystemMenuBar())
+			m_systemMenuBar = showMacMenuBar(menuBar);
+#endif
+	}
+
+	WindowId SdlWindowSystem::focusedWindow() const
+	{
+		SDL_Window* window = SDL_GetKeyboardFocus();
+		return window != nullptr ? SDL_GetWindowID(window) : 0;
 	}
 
 	void SdlWindowSystem::destroyWindow(WindowId window)

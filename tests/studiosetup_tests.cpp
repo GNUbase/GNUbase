@@ -93,9 +93,12 @@ namespace
 	class FakeBackend : public audio::Backend
 	{
 	public:
-		explicit FakeBackend(std::string missingInput = {}) : m_missingInput(std::move(missingInput)) {}
+		explicit FakeBackend(std::string missingInput = {}, std::string name = "fake")
+			: m_missingInput(std::move(missingInput)), m_name(std::move(name))
+		{
+		}
 
-		std::string name() const override { return "fake"; }
+		std::string name() const override { return m_name; }
 		std::vector<audio::DeviceInfo> devices() override { return {fakeInfo()}; }
 
 		std::unique_ptr<audio::Device> open(const audio::DeviceConfig& config) override
@@ -107,6 +110,7 @@ namespace
 
 	private:
 		std::string m_missingInput; // why its device has no inputs
+		std::string m_name;
 	};
 
 	// The fake interface's driver before the dummy device's.
@@ -744,6 +748,22 @@ TEST_CASE("the studio setup dialog leaves the clock source alone when the device
 	click(app, "#ok");
 	CHECK(closed(app));
 	CHECK(lastRun(app, "audio.set") == Json{{"clockSource", "Internal"}});
+}
+
+TEST_CASE("a CoreAudio device's control panel button opens its configuration application", "[ui]")
+{
+	std::vector<std::unique_ptr<audio::Backend>> backends;
+	backends.push_back(std::make_unique<FakeBackend>("", "coreaudio"));
+	backends.push_back(std::make_unique<audio::DummyBackend>());
+	test::UiApp app({900, 640}, keyboard(), std::move(backends));
+	openDialog(app);
+	CHECK(element(app, "#control-panel").at("text") == "Control Panel");
+	click(app, "#cancel");
+	CHECK(closed(app));
+	app.call("audio.setDevice", {{"backend", "coreaudio"}, {"device", "fake-1"}});
+	openDialog(app);
+	CHECK(element(app, "#control-panel").at("text") == "Open Config App");
+	click(app, "#cancel");
 }
 
 TEST_CASE("the studio setup command brings the open dialog to the front instead of opening another", "[ui]")

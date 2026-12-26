@@ -76,9 +76,13 @@ namespace gnubase::ui
 		// Whether the track is in the list: not one that the track visibility hides (a folded folder's tracks are).
 		bool shows(uint64_t track) const;
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
-		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
-		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
+		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. So do presses in
+		// the event display: one on an automation track selects it, a right click elsewhere deselects them. Unadded
+		// lanes (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
 		std::vector<uint64_t> selectedLanes(bool unadded = false) const;
+		// Deselects them, as a click on a track's own row does: for the user selecting tracks elsewhere, e.g. in a
+		// mixer.
+		void deselectLanes();
 		// The element in a track's row that hosts its in-place editor's keyboard (#1766, reference manual p. 1259):
 		// the .track-keyboard at the row's right edge, while the track's in-place editor is open, else null. The
 		// in-place editor fills it with the keyboard (ui/inplaceeditor.h, ui/keyeditor.h).

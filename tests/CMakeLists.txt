@@ -59,6 +59,7 @@ add_executable(gnubase-tests
 	audioquantize_tests.cpp
 	audioquantize_ui_tests.cpp
 	automation_tests.cpp
+	automationclipboard_tests.cpp
 	automationtrim_tests.cpp
 	automationpanel_ui_tests.cpp
 	automationtracks_tests.cpp
@@ -349,6 +350,13 @@ target_link_libraries(gnubase-tests PRIVATE
 	gnubase-scripting
 	gnubase-testutils
 	pugixml::pugixml)
+
+if(APPLE)
+	target_sources(gnubase-tests PRIVATE coreaudiosettings_tests.cpp macmenubar_tests.mm)
+	set_source_files_properties(macmenubar_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-tests PRIVATE
+		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
+endif()
 
 # The UI's tests (#48, #49) use SDL directly.
 target_link_libraries(gnubase-tests PRIVATE gnubase-ui SDL3::SDL3)

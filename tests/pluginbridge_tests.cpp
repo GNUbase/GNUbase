@@ -86,6 +86,12 @@ namespace
 		return (std::filesystem::u8path(folder) / format / ("gnubase-test-" + name + "." + extension)).u8string();
 	}
 
+	// Whether a format's parameters take plain values, as dB, and not ones from 0 to 1.
+	bool plainValues(const std::string& format)
+	{
+		return format == "clap" || format == "au";
+	}
+
 	// The id of a test plugin's first parameter: an FST plugin's parameters have their index.
 	uint32_t firstParam(const std::string& format)
 	{
@@ -352,8 +358,8 @@ TEST_CASE("a plugin for another architecture processes audio through its bridge 
 			CHECK((hosts[0].group == "vendor:GNUbase (" + bridge + ")" ||
 				hosts[1].group == "vendor:GNUbase (" + bridge + ")"));
 
-			setParam(*native, firstParam(format), format == "clap" ? -12.0 : 0.5);
-			setParam(*bridged, firstParam(format), format == "clap" ? -12.0 : 0.5);
+			setParam(*native, firstParam(format), plainValues(format) ? -12.0 : 0.5);
+			setParam(*bridged, firstParam(format), plainValues(format) ? -12.0 : 0.5);
 			const std::vector<float> expected = render(*native);
 			const std::vector<float> actual = render(*bridged);
 			REQUIRE(actual.size() == expected.size());
@@ -385,7 +391,7 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 			plugins::HostManager manager(shippedHost());
 			const auto bridged = load(manager, {id, testPlugin(format, "stateblob", bridge), "GNUbase"});
 			const std::vector<uint8_t> before = stateOf(*bridged);
-			setParam(*bridged, firstParam(format), format == "clap" ? 77.0 : 0.25);
+			setParam(*bridged, firstParam(format), plainValues(format) ? 77.0 : 0.25);
 			const std::vector<uint8_t> state = stateOf(*bridged);
 			CHECK(state != before);
 

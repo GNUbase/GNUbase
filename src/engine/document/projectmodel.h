@@ -257,6 +257,28 @@ namespace gnubase::engine
 		std::vector<Lane> lanes;      // in the order of their tracks
 	};
 
+	// What automationPoint.copy and automationPoint.cut keep for automationPoint.paste (#2876, projectmodel.cpp): the
+	// points of lanes, or of their trim curves, as they are, in their lanes' time bases. Not part of the project or of
+	// undo.
+	struct AutomationPointClipboard
+	{
+		struct Lane
+		{
+			ObjectId owner = 0; // the track or bus
+			AutomationTarget target;
+			bool trim = false;    // the points are the trim curve's
+			bool stepped = false; // or those of a step curve
+			double minimum = 0.0; // the values they could have
+			double maximum = 1.0;
+			std::vector<AutomationPoint> points; // as the curve plays them, at least one
+		};
+
+		time::Samples start = 0; // the earliest point, in project samples and in ticks
+		time::Ticks startTicks = 0;
+		double sampleRate = 0.0; // the project's when they were copied, which their samples count in
+		std::vector<Lane> lanes;
+	};
+
 	// The project document, its commands, its undo history and its render snapshots. The commands run on the engine's
 	// command thread, the only thread that touches the document; every command that changes it records an undo step
 	// and publishes a new render snapshot for the audio thread.
@@ -1134,6 +1156,8 @@ namespace gnubase::engine
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste
 		std::optional<AutomationClipboard> m_automationClipboard;
+		// What automationPoint.copy or cut copied, for automationPoint.paste. Shared like m_clipboard.
+		std::shared_ptr<const AutomationPointClipboard> m_pointClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;
