@@ -530,6 +530,40 @@ TEST_CASE("Enter applies and Delete discards, in the panel and in the list", "[u
 	REQUIRE(f.waitTypes(f.clip, {}));
 }
 
+TEST_CASE("a setting typed while the process changes stays until it is applied or discarded", "[ui]")
+{
+	Fixture f;
+	f.open(false);
+	f.add("gain");
+	f.click("#offline-apply");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	REQUIRE(f.waitSelected("Gain"));
+	const Json process = f.stack(f.clip).at(0).at("id");
+
+	// As when the settings applied before are done only once the next ones are typed.
+	const auto change = [&](double gain, bool bypass)
+	{
+		f.app.call("clip.setProcess",
+			{{"clip", f.clip}, {"process", process}, {"settings", {{"gain", gain}}}, {"bypass", bypass}});
+		REQUIRE(f.app.waitUntil([&] { return f.elements(row(0) + " .bypass.checked").empty() != bypass; }));
+	};
+	f.type("#offline-setting-gain", "-7");
+	change(-5.0, true);
+	CHECK(f.number("#offline-setting-gain") == Approx(-7.0));
+	REQUIRE(f.enabled("#offline-discard"));
+
+	f.click(row(0) + " .name");
+	f.key("Delete");
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-discard"); }));
+	CHECK(f.types(f.clip) == std::vector<std::string>{"gain"});
+	CHECK(f.number("#offline-setting-gain") == Approx(-5.0));
+
+	f.type("#offline-setting-gain", "-8");
+	change(-4.0, false);
+	f.click("#offline-apply");
+	CHECK(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("gain") == -8.0; }));
+}
+
 TEST_CASE("an envelope copied to stretched audio starts with the section there", "[ui]")
 {
 	Fixture f;

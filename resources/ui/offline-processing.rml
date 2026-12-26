@@ -290,6 +290,12 @@
 				keyOf(window.form:settings()) == keyOf(row.process.settings) then
 				window.panelShown = key
 			end
+			-- A setting changed and not applied yet stays when the process changes meanwhile, as when what was applied
+			-- before is done only now.
+			if window.dirty and window.panelShown and row and window.form.process == row.type and
+				(window.renamed[window.panelRow] or window.panelRow) == row.value then
+				window.panelShown, window.panelRow = key, row.value
+			end
 			if key ~= window.panelShown then
 				window.panelShown, window.panelRow = key, not window.adding and row and row.value or nil
 				window.dirty = false
