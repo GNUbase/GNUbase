@@ -295,6 +295,8 @@ namespace gnubase::engine
 			});
 		// OMF files write their embedded media files where audioFile.import writes the files it converts.
 		registerOmfCommands(*this, engine, [this] { return writeFolder(); });
+		// AAF files too (#201).
+		registerAafCommands(*this, engine, [this] { return writeFolder(); });
 		// Splitting tracks into mono files and merging them, as splitChannels splits imported files (#169).
 		registerMultiChannelCommands(*this, engine);
 	}

@@ -33,6 +33,7 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
 	aacreader_tests.cpp
+	aafimport_tests.cpp
 	accessibility_tests.cpp
 	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp

@@ -10,7 +10,8 @@
 
 // OMF 1.0 and 2.0 files (Open Media Framework Interchange, reference manual pp. 1549-1551) as far as an import of audio
 // events needs them: read() takes the tracks of a file's compositions with the clips on its audio tracks and the media
-// they play, embedded in the file or referenced by path. The file is a Bento container: values stored anywhere in the
+// they play, embedded in the file or referenced by path. The AAF reader (src/engine/aaf/aaf.h, #201) fills the same
+// model, so the import commands work on either. The file is a Bento container: values stored anywhere in the
 // file and a table of contents at its end that gives each object's properties, with their names as objects of their
 // own. Only the command thread reads files. docs/features/omf.md has the details.
 namespace gnubase::engine::omf
@@ -30,9 +31,12 @@ namespace gnubase::engine::omf
 	struct Media
 	{
 		std::string name;               // the source's name, empty without one
-		std::vector<Piece> embedded;    // the WAV or AIFF file's bytes when the OMF file contains it, else empty
+		std::vector<Piece> embedded;    // the WAV or AIFF file's bytes in the exchange file, when it contains them
+		std::string embeddedStream;     // the container's stream with the embedded file's bytes (AAF essence data)
 		std::string extension;          // of the embedded file: ".wav" or ".aif"
-		std::vector<std::string> paths; // where the file was when the OMF file was written, for media not embedded
+		std::vector<std::string> paths; // where the file was when the file was written, for media not embedded
+
+		bool hasEmbedded() const { return !embedded.empty() || !embeddedStream.empty(); }
 	};
 
 	// The gain a clip plays with at a time, in seconds from the composition's start.
