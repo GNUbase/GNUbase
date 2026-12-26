@@ -321,7 +321,8 @@ namespace gnubase::engine
 			"the fader, the pan, the pre section (filters, gain and phase), the equalizer, the strip modules, the "
 			"sends "
 			"and the inserts of the channels with audio, the faders of the VCA channels, and the faders, pre sections, "
-			"equalizers and strip modules of the busses, with the inserts of output busses; not MIDI channels and not "
+			"equalizers and strip modules of the busses, with the inserts of top-level busses; not MIDI channels and "
+			"not "
 			"automation";
 
 		engine.registerCommand(

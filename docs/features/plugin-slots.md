@@ -1,6 +1,6 @@
 # Plugin slots
 
-Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands
+Each channel with audio and each top-level bus has up to 16 plugin slots (#282, #2911, #3045). The `plugin.*` commands
 change them in the document; the audio engine makes and runs their plugins from the render snapshot.
 
 ## Plugins in the engine
@@ -46,28 +46,39 @@ slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot ro
 leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
 `preFaderSlots` with the inserts.
 
-## Output busses: master effects (#2911)
+## Busses: master effects and input effects (#2911, #3045)
 
-A top-level output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545); input busses
-and child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The
-commands take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a
-bus), `plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only
-the plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
+A top-level input or output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545);
+child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The commands
+take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a bus),
+`plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only the
+plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
 `bus.changed` where a channel's announces `channel.changed`.
 
 The order is a channel's: the pre section, the slots before the fader, the equalizer and dynamics, the fader, the slots
 after it. In the graph a bus with slots gets a `busSource` node, which everything that plays into the bus reaches, the
 metronome's click too, then its slot nodes, with a `busFader` node before the first post-fader one. The bus's own node
 comes last and is what the device, recordings of the bus and exports take; without post-fader slots it runs the fader
-itself. The plugins' latency counts in the bus's path, so every output that plays on the device is as late. The bus's
-meter shows its output, after the post-fader slots, with `meter.position` `postPanner`.
+itself. For an input bus with slots the device's input is written into its `busSource` node before the pre section and
+slots, so what tracks record from it goes through them and their latency is compensated in the recording like the bus's
+own sections ([recording.md](recording.md)). The plugins' latency counts in the bus's path: on an output bus it delays
+every output that plays on the device as much; on an input bus it delays the live input the bus brings, which the
+recording compensates for, not the clips of the tracks it feeds, which play in time. The bus's meter shows its output,
+after the post-fader slots, with `meter.position` `postPanner`.
 
 The slots go with their bus (`bus.remove`, `bus.applyPreset`; presets keep no inserts) and come back with undo. Reset
 Mixer Channels empties them, and mixer snapshots keep and recall them. A complete signal path rendered in place has them
-only with + Master FX. In `project.xml` they are devices of the bus's master channel.
+only with + Master FX. In `project.xml` output busses' slots are devices of the master channel; input busses and their
+slots stay in GNUbase's entry.
 
 A plugin on a bus can take side-chain sources (`plugin.set` `sideChain`), but nothing is routed to its side-chain input
-as an output or send, its output can't be split, and its parameters have no automation lanes (#3045).
+as an output or send, and its output can't be split. A track that records a child bus of the plugin's bus can't be a
+side-chain source, since the parent, the child and the track would close a loop; `plugin.set` and `channel.set` refuse
+it in either order. Its parameters have automation lanes owned by the bus (#3045): `automationLane.add` and
+`automationLane.targets` take them as `plugin` targets, `parameter.set` and the plugin's own editor write them while the
+lane or the bus writes, and they play behind the latency of the slots before ([automation.md](automation.md),
+[channel-strip.md](channel-strip.md)). The lanes go when the plugin is removed or moves to another channel or bus, and
+undo brings them back.
 
 ## Moving and copying (#2914)
 
@@ -516,8 +527,8 @@ after its prefix: `#inspector-effect-menu`, `#inspector-insert-menu`, `#inspecto
 chain menu, with the FX chain presets, is the context menu of the section's header: the inspector section's, or
 `.mixer-inserts-header` on top of the rack in a mixer strip and in the channel settings window. The mixer hides the
 Inserts section unless Set up Window Layout shows it (reference manual p. 477); the channel settings window shows it by
-default. The mixer's strips of top-level output busses have the rack too (#2913), without the split row and the quick
-control menu items, which need a track. Input busses, child busses, MIDI channels and VCA faders have no rack.
+default. The mixer's strips of top-level input and output busses have the rack too (#2913, #3045), without the split row
+and the quick control menu items, which need a track. Child busses, MIDI channels and VCA faders have no rack.
 
 A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
 built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
@@ -577,9 +588,13 @@ no line, and the drop does nothing.
   sections; their latency with tracks, the metronome and another output, sample for sample and with 1 and 8 threads; an
   export against playback; the commands, events, undo and refusals on a bus; removing and replacing a bus; FX chain
   presets and mixer snapshots; saving, also from `project.xml` alone; render in place with and without Master FX; a
-  side-chain source; `plugin.copy`; a split that a move turns off; and that a new order is what plays.
-- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on an output bus's strip, and dragging inserts:
-  the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
+  side-chain source; `plugin.copy`; a split that a move turns off; that a new order is what plays; an input bus's
+  inserts, their parameters' automation lanes and W writing, and that an insert's parameter changes with the bus's Write
+  Automation, not a track's; and a recording through an input bus's inserts with their latency compensated by
+  `adjustRecordLatency`. It also checks that a side-chain can't close a loop through an input bus's child, in either
+  order.
+- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on a top-level bus's strip, and dragging
+  inserts: the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
   alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
   GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every

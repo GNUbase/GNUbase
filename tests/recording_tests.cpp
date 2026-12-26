@@ -422,6 +422,54 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("an input bus's inserts are recorded with their effect, and their latency is compensated", "[integration]")
+{
+	const bool adjust = GENERATE(true, false);
+	CAPTURE(adjust);
+	Setup setup({{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()},
+		{"adjustRecordLatency", adjust}});
+	Client& client = setup.client;
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	const ObjectId gain =
+		idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:gainPan"}}), "slot");
+	const ObjectId limiter =
+		idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(client, gain);
+	gnubase::test::waitForPlugin(client, limiter);
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}}, {"value", -6.0}});
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", limiter}, {"parameter", 1}}}, {"value", 0.0}});
+	// A second track records another input bus's device input as it is.
+	const ObjectId plain =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"ports", {"Input 1", "Input 2"}}}), "bus");
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(second, "channel")}, {"input", plain}, {"recordEnable", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+
+	const auto take = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 0);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	const std::vector<float> processed = take(setup.track);
+	const std::vector<float> raw = take(idOf(second, "track"));
+	REQUIRE(processed.size() == 4800);
+	REQUIRE(raw.size() == 4800);
+	const auto gainValue = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	const size_t late = adjust ? 0 : 48; // the limiter's 1 ms look-ahead at 48 kHz
+	for (size_t f = late; f < raw.size(); ++f)
+	{
+		const float expected = raw[f - late] * gainValue;
+		if (std::abs(processed[f] - expected) > 1e-6f)
+			FAIL("frame " << f << ": " << processed[f] << " != " << expected);
+	}
+}
+
 TEST_CASE("an input bus's own latency doesn't make its recordings late", "[integration]")
 {
 	const bool adjust = GENERATE(true, false);
@@ -504,10 +552,10 @@ TEST_CASE("arming a track on an input bus with latency doesn't split a running t
 	CHECK(events[0].at("length") == 4800);
 	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
 	REQUIRE(samples.size() == 4800);
-	// The whole input, from what came in with the start of the main mix, which the limited bus makes 48 frames late.
+	// The whole input, lined up with the project, as arming another track on a bus with latency doesn't move it.
 	for (size_t f = 0; f < samples.size(); ++f)
 	{
-		const double cycles = static_cast<double>(f + 48) * 440.0 / 48000.0;
+		const double cycles = static_cast<double>(f) * 440.0 / 48000.0;
 		const double expected = 0.5 * std::sin(2.0 * 3.14159265358979323846 * cycles);
 		if (std::abs(samples[f] - expected) > 1e-4)
 			FAIL("frame " << f << ": " << samples[f] << " != " << expected);

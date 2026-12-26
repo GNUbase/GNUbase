@@ -1542,7 +1542,7 @@ TEST_CASE("an output bus's mixer strip has the insert rack for master effects", 
 	const Window window = openMixer(app);
 	const std::string rack = strip(main) + " [section=inserts]";
 	CHECK(elements(app, window, rack + " .insert").size() == 16);
-	CHECK(elements(app, window, strip(busId(app, "input")) + " .insert").empty());
+	CHECK(elements(app, window, strip(busId(app, "input")) + " .insert").size() == 16);
 	CHECK(elements(app, window, strip(child) + " .insert").empty());
 
 	// The empty first row selects an effect, whose control panel opens and changes its parameter.

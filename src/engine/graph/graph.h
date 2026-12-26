@@ -69,6 +69,8 @@ namespace gnubase::engine::graph
 		// An output bus that plays on the device: no parent bus, no parent channel (#71). With plugin slots, each of
 		// its nodes, from its source node to its own (#2911).
 		bool toDevice = false;
+		// A top-level input bus's entry node, into whose buffer the device's input is written before it processes.
+		bool deviceInput = false;
 		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
 		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
 		// because something other than the graph reads its buffers or events after process, as the audio thread's
@@ -116,10 +118,13 @@ namespace gnubase::engine::graph
 		int from = 0;
 		int to = 0;
 		int port = -1;
+		// Live input that an input bus brings a track it feeds: the bus's latency delays the input itself, but not
+		// the track's own material, which plays in time.
+		bool liveInput = false;
 
 		bool operator==(const Connection& other) const
 		{
-			return from == other.from && to == other.to && port == other.port;
+			return from == other.from && to == other.to && port == other.port && liveInput == other.liveInput;
 		}
 	};
 
@@ -418,6 +423,7 @@ namespace gnubase::engine::graph
 			int outputChannels = 0;               // what it sends to its receivers; its buffers are the wider of both
 			Processor* processor = nullptr;       // owned by m_processors
 			std::vector<int> audioInputs;         // node indices, ascending
+			std::vector<uint8_t> audioInputsLive; // per audio input: live input, whose latency doesn't count
 			std::vector<std::vector<Tap>> taps;   // per audio input, how its channels reach this node's
 			std::vector<InputDelay> delays;       // per audio input, to line it up with the others
 			std::vector<SideChainBus> sideChains; // the side-chain input buses, by side-chain input
@@ -428,8 +434,9 @@ namespace gnubase::engine::graph
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
-			bool toDevice = false; // a node of an output bus that plays on the device
-			bool live = true;      // processed in the device's block; otherwise prefetched
+			bool toDevice = false;    // a node of an output bus that plays on the device
+			bool deviceInput = false; // device input is written into this node's buffer before it processes
+			bool live = true;         // processed in the device's block; otherwise prefetched
 		};
 
 		// A prefetched node's way to the live side (#192): its audio, a ring of capacity frames per channel, and its

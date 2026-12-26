@@ -950,19 +950,22 @@ namespace gnubase::engine
 			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
 			{"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
 		json.update(toJson(bus.sections));
-		if (bus.parent == 0 && bus.direction == BusDirection::Output)
+		if (bus.parent == 0)
 		{
-			Json routes = Json::array({{{"slot", 1}, {"format", formatName(bus.format)}, {"ports", bus.ports},
-				{"active", (bus.directRouting.actives & 1u) != 0}}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-			{
-				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
-				routes.push_back({{"slot", slot + 1}, {"format", formatName(route.format)}, {"ports", route.ports},
-					{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
-			}
-			json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
 			json["slots"] = bus.slots;
 			json["preFaderSlots"] = bus.preFaderSlots;
+			if (bus.direction == BusDirection::Output)
+			{
+				Json routes = Json::array({{{"slot", 1}, {"format", formatName(bus.format)}, {"ports", bus.ports},
+					{"active", (bus.directRouting.actives & 1u) != 0}}});
+				for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+				{
+					const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
+					routes.push_back({{"slot", slot + 1}, {"format", formatName(route.format)}, {"ports", route.ports},
+						{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
+				}
+				json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
+			}
 		}
 		return json;
 	}
@@ -2473,9 +2476,10 @@ namespace gnubase::engine
 				if (bus == project.busses.end())
 					throw std::invalid_argument(name + " is on no bus");
 				if (const Json& type = item.at("target").at("type");
-					type != "strip" && !(type == "directRoute" && hasHardwareRouting(*bus)))
+					type != "strip" && type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
 					throw std::invalid_argument(name +
-						" is on a bus but its target isn't a strip parameter or one of its direct routing switches");
+						" is on a bus but its target isn't a strip parameter, a plugin parameter or one of its "
+						"direct routing switches");
 			}
 			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
 			{
@@ -2542,9 +2546,11 @@ namespace gnubase::engine
 			}
 			case AutomationTargetType::Plugin:
 			{
-				// A slot of the track's channel; the plugin's range applies when it plays, like an instrument's.
+				// A slot of the track's channel or of the bus; the plugin's range applies when it plays, like an
+				// instrument's.
 				const auto slot = project.slots.find(lane.target.slot);
-				fits = slot != project.slots.end() && slot->second.channel == track.channel;
+				fits = slot != project.slots.end() &&
+					slot->second.channel == (onBus ? lane.bus : project.trackById.at(lane.track).channel);
 				minimum = std::numeric_limits<double>::lowest();
 				maximum = std::numeric_limits<double>::max();
 				break;
@@ -4001,8 +4007,8 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 			if (const std::string problem = busProblem(project, bus); !problem.empty())
 				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);
-		// Every slot is in the list of its channel, which has audio, or output bus, once, and none lists more than it
-		// may. A VCA channel's go with its list.
+		// Every slot is in the list of its channel, which has audio, or top-level bus, once, and none lists more than
+		// it may. A VCA channel's go with its list.
 		for (const Json& item : json.value("slots", Json::array()))
 		{
 			Slot slot = slotFromJson(item);
@@ -4013,7 +4019,7 @@ namespace gnubase::engine
 					continue;
 			if (!insertChain(project, slot.channel))
 				throw std::invalid_argument(
-					"slot " + std::to_string(slot.id) + " is on no channel with audio or output bus");
+					"slot " + std::to_string(slot.id) + " is on no channel with audio or top-level bus");
 			const ObjectId id = slot.id;
 			if (!project.slots.emplace(id, std::move(slot)).second)
 				throw std::invalid_argument("slot " + std::to_string(id) + " is there twice");
