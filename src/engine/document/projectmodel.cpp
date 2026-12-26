@@ -17,6 +17,7 @@
 #include "engine/document/editors.h"
 #include "engine/document/exportqueue.h"
 #include "engine/document/folderparts.h"
+#include "engine/document/harmonyvoices.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/lanes.h"
 #include "engine/document/latencycommands.h"
@@ -9252,6 +9253,7 @@ namespace gnubase::engine
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
 		registerBounceCommands(*this, engine);
+		registerHarmonyVoiceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);
