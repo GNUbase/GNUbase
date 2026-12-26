@@ -249,6 +249,9 @@ namespace gnubase::ui
 			}));
 		const auto takePreview = [this](const Json& value)
 		{
+			// Older than the previewer's own changes on their way: it would set them back until their events come.
+			if (m_savesSent != 0)
+				return;
 			m_loop = value.value("loop", false);
 			m_autoPlay = value.value("autoPlay", false);
 			m_level = value.value("level", 1.0);
@@ -933,7 +936,13 @@ namespace gnubase::ui
 
 	void MediaRack::savePreview()
 	{
+		++m_savesSent;
 		m_binding.send("settings.set",
-			{{"key", g_previewSetting}, {"value", {{"loop", m_loop}, {"autoPlay", m_autoPlay}, {"level", m_level}}}});
+			{{"key", g_previewSetting}, {"value", {{"loop", m_loop}, {"autoPlay", m_autoPlay}, {"level", m_level}}}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& /*result*/)
+			{
+				if (!alive.expired())
+					--m_savesSent;
+			});
 	}
 }

@@ -145,6 +145,7 @@ namespace gnubase::ui
 		bool m_loop = false;
 		bool m_autoPlay = false;
 		double m_level = 1.0;
+		int m_savesSent = 0;              // the previewer's settings.set that aren't answered yet
 		std::vector<MediaItem> m_dragged; // what a mouse button went down on
 		bool m_dragStarted = false;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went

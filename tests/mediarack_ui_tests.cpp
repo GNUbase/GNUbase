@@ -15,10 +15,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -407,6 +410,47 @@ TEST_CASE("the media rack previews audio files, by hand and once they are select
 	REQUIRE(f.app.waitUntil([&] { return started().back() == f.path("Drums.wav"); }));
 	CHECK(f.previews().back().at("level") == level());
 	CHECK(f.project().at("media").empty());
+}
+
+TEST_CASE("the media previewer keeps quick changes while the events of older ones come in", "[ui]")
+{
+	// Holds the second settings.set of the previewer before its event and answer go out.
+	struct Hold
+	{
+		std::atomic<int> sets = 0;
+		std::promise<void> release;
+		std::shared_future<void> released = release.get_future().share();
+	};
+	const auto hold = std::make_shared<Hold>();
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.engine().setCommandRanHook(
+		[hold](const std::string& command)
+		{
+			if (command == "settings.set" && ++hold->sets == 2)
+				hold->released.wait_for(std::chrono::minutes(1));
+		});
+	// Without a step between them, so that the first change's event comes after the second change.
+	f.app.ui().click(std::nullopt, {"#media-loop", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.app.ui().click(std::nullopt, {"#media-auto-play", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	CHECK(f.app.waitUntil([&hold] { return hold->sets == 2; }));
+	f.app.shell().step(std::chrono::milliseconds(0)); // brings the first change's event and answer
+	CHECK(f.app.appUi().binding().waiting("settings.set") == 1);
+	CHECK(f.elements("#media-loop[checked]").size() == 1);
+	CHECK(f.elements("#media-auto-play[checked]").size() == 1);
+	hold->release.set_value();
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.engine().setCommandRanHook({});
+	CHECK(f.elements("#media-auto-play[checked]").size() == 1);
+	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value") ==
+		Json{{"loop", true}, {"autoPlay", true}, {"level", 1.0}});
+
+	// A change from elsewhere shows once the previewer's own are answered.
+	f.app.call(
+		"settings.set", {{"key", "ui.mediaPreview"}, {"value", {{"loop", false}, {"autoPlay", true}, {"level", 1.0}}}});
+	CHECK(f.app.waitUntil([&f] { return f.elements("#media-loop[checked]").empty(); }));
 }
 
 TEST_CASE("media files go into the project with a double click and by drag and drop", "[ui]")
