@@ -9987,6 +9987,7 @@ namespace gnubase::engine
 						parameter.automatable = each.at("automatable").get<bool>();
 						parameter.hidden = each.at("hidden").get<bool>();
 						parameter.readOnly = each.at("readOnly").get<bool>();
+						parameter.file = each.value("file", false);
 						parameter.value = each.at("value").get<double>();
 						parameter.interpolates = each.value("interpolated", false);
 						// A value the host set for the slot is the one to play and send, not the plugin's state value.

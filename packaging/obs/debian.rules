@@ -25,6 +25,11 @@ override_dh_auto_build:
 		cmake --build build --target gnubase gnubase-pluginhost; \
 	fi
 
+# The 32-bit plugin host's libraries are the Recommends in debian.control, not hard dependencies: leave the x86
+# host out of the shlibs analysis on amd64.
+override_dh_shlibdeps:
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then 		dh_shlibdeps -X gnubase-pluginhost-x86; 	else 		dh_shlibdeps; 	fi
+
 override_dh_auto_test:
 	build/bin/gnubase --version
 	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \

@@ -19,9 +19,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -96,6 +96,12 @@ namespace gnubase::pluginhost::lv2
 			return std::isfinite(value) ? value : fallback;
 		}
 
+		// A stepped parameter's step count, which a wide range would overflow.
+		uint32_t stepCountOf(double minimum, double maximum)
+		{
+			return static_cast<uint32_t>(std::clamp(maximum - minimum, 0.0, 4294967295.0));
+		}
+
 		bool sameText(std::string_view a, std::string_view b)
 		{
 			return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y)
@@ -123,6 +129,21 @@ namespace gnubase::pluginhost::lv2
 		bool fits(const LV2_Atom_Forge& forge, uint32_t bytes) noexcept
 		{
 			return forge.size - forge.offset >= sizeof(LV2_Atom_Event) + lv2_atom_pad_size(bytes);
+		}
+	}
+
+	std::pair<double, double> Lv2Plugin::typeRange(Property::Range range)
+	{
+		switch (range)
+		{
+		case Property::Range::Int:
+			return {static_cast<double>(INT32_MIN), static_cast<double>(INT32_MAX)};
+		case Property::Range::Long:
+			return {static_cast<double>(INT64_MIN), static_cast<double>(INT64_MAX)};
+		case Property::Range::Float:
+			return {-static_cast<double>(FLT_MAX), static_cast<double>(FLT_MAX)};
+		default:
+			return {-DBL_MAX, DBL_MAX};
 		}
 	}
 
@@ -482,24 +503,33 @@ namespace gnubase::pluginhost::lv2
 			}
 			else
 			{
-				info.minimum = numberOf(minimum.get(), 0.0f) * scale;
-				info.maximum = numberOf(maximum.get(), 1.0f) * scale;
+				// A number the plugin gives no range for has its type's range: an integer's own, a wide one
+				// otherwise, rather than 0 to 1.
+				const auto [typeMin, typeMax] = typeRange(property.range);
+				info.minimum = (minimum ? numberOf(minimum.get(), 0.0f) : typeMin) * scale;
+				info.maximum = (maximum ? numberOf(maximum.get(), 1.0f) : typeMax) * scale;
+				if (!std::isfinite(info.minimum) || !std::isfinite(info.maximum)) // a wide range scaled up
+				{
+					info.minimum = typeMin;
+					info.maximum = typeMax;
+				}
 				if (!(info.maximum > info.minimum))
 					info.maximum = info.minimum + 1.0;
 				info.defaultValue = std::clamp(numberOf(fallback.get(), 0.0f) * scale, info.minimum, info.maximum);
 				if (property.range == Property::Range::Int || property.range == Property::Range::Long)
 				{
 					info.flags |= plugin::ParamInfo::Stepped;
-					info.stepCount = static_cast<uint32_t>(std::lround(info.maximum - info.minimum));
+					info.stepCount = stepCountOf(info.minimum, info.maximum);
 				}
 			}
-			if (writable)
-				info.flags |= plugin::ParamInfo::Automatable;
-			else
-				info.flags |= plugin::ParamInfo::ReadOnly;
 			property.value = info.defaultValue;
 			property.shown.store(bitsOf(info.defaultValue), std::memory_order_relaxed);
 		}
+		// A file parameter is automatable too, so that parameter.list has it and parameter.set's text reaches it.
+		if (writable)
+			info.flags |= plugin::ParamInfo::Automatable;
+		else
+			info.flags |= plugin::ParamInfo::ReadOnly;
 		// The next free id in the order of the properties, should two URIs have one hash, as for control ports.
 		uint32_t id = hashOf(uri);
 		const auto taken = [this, &id]
@@ -609,8 +639,27 @@ namespace gnubase::pluginhost::lv2
 		const Node maximum(maximumNode);
 		// Ranges that are multiples of the sample rate are those of 48 kHz at every rate, so that automation stays.
 		const double scale = has(LV2_CORE__sampleRate) ? g_defaultSampleRate : 1.0;
-		info.minimum = numberOf(minimum.get(), 0.0f) * scale;
-		info.maximum = numberOf(maximum.get(), 1.0f) * scale;
+		// A number the plugin gives no range for has a wide one, and an integer the integer's own, rather than 0
+		// to 1: a port's value is a float whatever its range says. A toggle stays 0 to 1.
+		double typeMin = -static_cast<double>(FLT_MAX);
+		double typeMax = static_cast<double>(FLT_MAX);
+		if (has(LV2_CORE__toggled))
+		{
+			typeMin = 0.0;
+			typeMax = 1.0;
+		}
+		else if (has(LV2_CORE__integer))
+		{
+			typeMin = static_cast<double>(INT32_MIN);
+			typeMax = static_cast<double>(INT32_MAX);
+		}
+		info.minimum = (minimum ? numberOf(minimum.get(), 0.0f) : typeMin) * scale;
+		info.maximum = (maximum ? numberOf(maximum.get(), 1.0f) : typeMax) * scale;
+		if (!std::isfinite(info.minimum) || !std::isfinite(info.maximum)) // a wide range scaled up
+		{
+			info.minimum = typeMin;
+			info.maximum = typeMax;
+		}
 		if (!(info.maximum > info.minimum))
 			info.maximum = info.minimum + 1.0;
 		info.defaultValue = std::clamp(numberOf(fallback.get(), 0.0f) * scale, info.minimum, info.maximum);
@@ -639,7 +688,7 @@ namespace gnubase::pluginhost::lv2
 		else if (has(LV2_CORE__integer) || (enumeration && whole))
 		{
 			info.flags |= plugin::ParamInfo::Stepped;
-			info.stepCount = static_cast<uint32_t>(std::lround(info.maximum - info.minimum));
+			info.stepCount = stepCountOf(info.minimum, info.maximum);
 			if (enumeration && port.scalePoints.size() == size_t{info.stepCount} + 1)
 				info.flags |= plugin::ParamInfo::Enum;
 		}
@@ -807,6 +856,7 @@ namespace gnubase::pluginhost::lv2
 
 	bool Lv2Plugin::paramValue(uint32_t param, double& value) const
 	{
+		drainIncomingPaths(); // a path the plugin sent may be waiting
 		if (const Port* const port = paramPort(param); port != nullptr)
 		{
 			value = shownValue(*port, port->shown.load(std::memory_order_relaxed));
@@ -853,6 +903,7 @@ namespace gnubase::pluginhost::lv2
 
 	bool Lv2Plugin::paramValueToText(uint32_t param, double value, std::string& text) const
 	{
+		drainIncomingPaths(); // a path the plugin sent may be waiting
 		if (const Port* const port = paramPort(param); port != nullptr)
 		{
 			if (!port->inverted)
@@ -886,6 +937,7 @@ namespace gnubase::pluginhost::lv2
 
 	bool Lv2Plugin::paramTextToValue(uint32_t param, std::string_view text, double& value) const
 	{
+		drainIncomingPaths(); // a path the plugin sent may be waiting
 		if (const Port* const port = paramPort(param); port != nullptr)
 		{
 			if (!port->inverted)
@@ -958,40 +1010,54 @@ namespace gnubase::pluginhost::lv2
 		property.shown.store(bitsOf(value), std::memory_order_relaxed);
 	}
 
+	// [main] Adds a path to the property's list, which only grows while the plugin lives. The node is published with
+	// a release store, so the audio thread that walks the list with acquire loads sees it whole.
 	void Lv2Plugin::rememberPath(Property& property, uint32_t hash, std::string_view path) noexcept
 	{
-		if (path.size() >= Property::g_maxPath)
+		if (path.empty() || path.size() >= Property::g_maxPath)
 			return;
-		const uint32_t index = property.pathNext.fetch_add(1, std::memory_order_relaxed) % Property::g_pathSlots;
-		Property::PathSlot& slot = property.paths[index];
-		const uint32_t seq = slot.seq.load(std::memory_order_relaxed);
-		slot.seq.store(seq + 1, std::memory_order_relaxed); // odd: being written
-		slot.hash = hash;
-		std::memcpy(slot.text.data(), path.data(), path.size());
-		slot.text[path.size()] = '\0';
-		slot.seq.store(seq + 2, std::memory_order_release);
+		for (const Property::PathNode* node = property.pathHead.load(std::memory_order_acquire); node != nullptr;
+			node = node->next)
+			if (node->hash == hash)
+				return; // already there
+		auto* const node =
+			new Property::PathNode{property.pathHead.load(std::memory_order_relaxed), hash, std::string(path)};
+		property.pathHead.store(node, std::memory_order_release);
 	}
 
+	// [main and audio] The path of a hash, copied out. The list only grows and its nodes are never rewritten, so a
+	// plain walk is enough; no allocation on either thread.
 	bool Lv2Plugin::pathText(const Property& property, uint32_t hash, char* out, uint32_t& size) noexcept
 	{
-		for (uint32_t attempt = 0; attempt < 4; ++attempt)
-			for (const Property::PathSlot& slot : property.paths)
+		for (const Property::PathNode* node = property.pathHead.load(std::memory_order_acquire); node != nullptr;
+			node = node->next)
+			if (node->hash == hash)
 			{
-				const uint32_t before = slot.seq.load(std::memory_order_acquire);
-				if ((before & 1U) != 0 || slot.hash != hash)
-					continue;
-				uint32_t length = 0;
-				while (length < Property::g_maxPath - 1 && slot.text[length] != '\0')
-					++length;
-				std::memcpy(out, slot.text.data(), length);
-				if (slot.seq.load(std::memory_order_relaxed) == before) // not rewritten while it was read
-				{
-					out[length] = '\0';
-					size = length;
-					return true;
-				}
+				const size_t length = std::min(node->path.size(), static_cast<size_t>(Property::g_maxPath - 1));
+				std::memcpy(out, node->path.data(), length);
+				out[length] = '\0';
+				size = static_cast<uint32_t>(length);
+				return true;
 			}
 		return false;
+	}
+
+	// [main] Moves what the plugin sent as paths on the audio thread into the properties' lists.
+	void Lv2Plugin::drainIncomingPaths() const
+	{
+		auto& self = *const_cast<Lv2Plugin*>(this);
+		for (Property& property : self.m_properties)
+		{
+			for (; property.incomingDrained < Property::g_incomingPaths; ++property.incomingDrained)
+			{
+				Property::IncomingPath& slot = property.incoming[property.incomingDrained];
+				const uint32_t seq = slot.seq.load(std::memory_order_acquire);
+				if ((seq & 1U) != 0 || seq == 0)
+					break; // unwritten, or being written now
+				if (slot.size != 0 && slot.size < Property::g_maxPath)
+					rememberPath(property, slot.hash, std::string_view(slot.text.data(), slot.size));
+			}
+		}
 	}
 
 	Lv2Plugin::Port* Lv2Plugin::changedPort(const plugin::Event& event) noexcept
@@ -1064,6 +1130,7 @@ namespace gnubase::pluginhost::lv2
 
 	void Lv2Plugin::flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept
 	{
+		drainIncomingPaths();
 		if (!m_gate.tryEnter())
 		{
 			keepEvents(in);
@@ -1262,11 +1329,21 @@ namespace gnubase::pluginhost::lv2
 		takeEdits(process.eventsOut);
 
 		const plugin::EventList& events = process.eventsIn;
+		// A patch: property's change goes to the plugin as a patch:Set at its frame within the block (fillAtoms), and
+		// is applied to the mirror before the block runs, so that what the plugin reports during it (a rounded
+		// integer, a confirmed file) is the value the mirror keeps.
+		for (const plugin::Event& event : events)
+			if (event.offset < process.frames && changedProperty(event) != nullptr)
+				applyParam(event);
 		size_t next = 0;
 		for (uint32_t start = 0; start < process.frames;)
 		{
 			while (next < events.size() && events[next].offset <= start)
-				applyParam(events[next++]);
+			{
+				if (changedProperty(events[next]) == nullptr) // applied above
+					applyParam(events[next]);
+				++next;
+			}
 			uint32_t end = process.frames;
 			for (size_t i = next; i < events.size(); ++i)
 				// A control port has one value per run(), so the block splits at its change; a patch: property goes
@@ -1281,7 +1358,11 @@ namespace gnubase::pluginhost::lv2
 			start = end;
 		}
 		while (next < events.size())
-			applyParam(events[next++]);
+		{
+			if (changedProperty(events[next]) == nullptr || events[next].offset >= process.frames)
+				applyParam(events[next]);
+			++next;
+		}
 		reportOutputs(process.frames > 0 ? process.frames - 1 : 0, process.eventsOut);
 		m_gate.leave();
 		// Without an audio input, or with MIDI to send, silence doesn't say that the plugin is done.
@@ -1328,6 +1409,7 @@ namespace gnubase::pluginhost::lv2
 
 	void Lv2Plugin::onMainThread()
 	{
+		drainIncomingPaths(); // paths the plugin sent on the audio thread
 		if (!m_latencyChanged.exchange(false, std::memory_order_acq_rel) || !m_active)
 			return;
 		if (m_hostLatency != nullptr)
@@ -1416,10 +1498,10 @@ namespace gnubase::pluginhost::lv2
 			lv2_atom_forge_double(&forge, value);
 			break;
 		case Property::Range::Int:
-			lv2_atom_forge_int(&forge, static_cast<int32_t>(value));
+			lv2_atom_forge_int(&forge, static_cast<int32_t>(std::lround(value)));
 			break;
 		case Property::Range::Long:
-			lv2_atom_forge_long(&forge, static_cast<int64_t>(value));
+			lv2_atom_forge_long(&forge, static_cast<int64_t>(std::llround(value)));
 			break;
 		case Property::Range::Bool:
 			lv2_atom_forge_bool(&forge, value >= 0.5);
@@ -1491,6 +1573,20 @@ namespace gnubase::pluginhost::lv2
 
 	void Lv2Plugin::fillAtoms(const plugin::Process& process, uint32_t start, uint32_t end) noexcept
 	{
+		// The values asked for with patch:Get, and the property changes that came while no block ran, go first, at
+		// the block's frame 0: an atom sequence is in the order of its frames, and a plugin that writes from the last
+		// event to this one reads a frame 0 after a later one as a wrapped-around distance. The waiting patch:Sets
+		// come before the patch:Gets, so that the plugin answers the Gets with the values those set.
+		if (start == 0 && m_patchIn.has_value())
+		{
+			for (Property& property : m_properties)
+				if (std::exchange(property.pending, false) && property.writable)
+					addPatchSet(0, property, property.value);
+			if (m_askProperties.exchange(false, std::memory_order_acq_rel))
+				for (const Property& property : m_properties)
+					addPatchGet(0, property);
+		}
+
 		// What the editor sent since the last block.
 		ipc::MessageHeader header;
 		while (const std::byte* message = m_editorAtoms.read(header))
@@ -1540,28 +1636,17 @@ namespace gnubase::pluginhost::lv2
 				break;
 			if (event.offset < start || event.space != plugin::g_coreEventSpace)
 				continue;
-			// A patch: property's change goes to the plugin as a patch:Set at its frame, without splitting the block.
+			addTransportUntil(event.offset);
+			// A patch: property's change goes to the plugin as a patch:Set at its frame, without splitting the block,
+			// after the transport's changes that come earlier in the sequence.
 			if (const Property* const property = changedProperty(event); property != nullptr)
 				addPatchSet(event.offset - start, *property, event.value);
-			addTransportUntil(event.offset);
 			const size_t notePort = event.port < 0 ? 0 : static_cast<size_t>(event.port);
 			if (notePort < m_midiInputs.size())
 				addNote(m_ports[m_midiInputs[notePort]], event.offset - start, event, process.eventsIn);
 		}
 		addTransportUntil(end - 1);
 		advance(m_transport, end - heardAt, m_sampleRate);
-
-		// The values asked for with patch:Get, and the property changes that came while no block ran. Both go after
-		// the block's patch:Sets, so that the plugin answers the Gets with the values those set.
-		if (start == 0 && m_patchIn.has_value())
-		{
-			for (Property& property : m_properties)
-				if (std::exchange(property.pending, false) && property.writable)
-					addPatchSet(0, property, property.value);
-			if (m_askProperties.exchange(false, std::memory_order_acq_rel))
-				for (const Property& property : m_properties)
-					addPatchGet(0, property);
-		}
 	}
 
 	void Lv2Plugin::addNote(
@@ -1675,7 +1760,20 @@ namespace gnubase::pluginhost::lv2
 				return;
 			const std::string_view path(text, length);
 			number = static_cast<double>(hashOf(path));
-			rememberPath(*property, static_cast<uint32_t>(number), path);
+			// The audio thread can't grow the list (it would allocate), so it leaves the path for the main thread.
+			for (Property::IncomingPath& slot : property->incoming)
+			{
+				uint32_t expected = 0;
+				if (slot.seq.compare_exchange_strong(expected, 1U, std::memory_order_acq_rel))
+				{
+					slot.hash = static_cast<uint32_t>(number);
+					slot.size = length;
+					std::memcpy(slot.text.data(), text, length);
+					slot.seq.store(2U, std::memory_order_release);
+					m_host.requestCallback(); // the main thread moves it into the list
+					break;
+				}
+			}
 		}
 		else if (value->type == m_types.floatType && value->size == sizeof(float))
 		{
@@ -1757,6 +1855,8 @@ namespace gnubase::pluginhost::lv2
 
 	Lv2Plugin::Snapshot Lv2Plugin::capture(uint32_t flags)
 	{
+		drainIncomingPaths();
+		deliverPending(); // a change that waits for a block belongs to the state too
 		const auto portValue = [](const char* symbol, void* self, uint32_t* size, uint32_t* type) -> const void*
 		{
 			// The snapshot copies each value before it asks for the next one.
@@ -1813,7 +1913,43 @@ namespace gnubase::pluginhost::lv2
 		// The state is only complete with the work's answers, and it may be saved before the next run().
 		m_worker.deliver();
 		m_gate.leave();
+		for (Property& property : m_properties)
+			property.pending = false; // the state's values win over what waited; they come back with patch:Get
 		m_askProperties.store(true, std::memory_order_release); // read what the state set, in the next block
+	}
+
+	// [main] Gives the property changes that wait for a block to the plugin with a run() of 0 frames, so that a state
+	// saved before any block runs holds them too. An inactive instance is activated for the one run, as
+	// measureLatency() does.
+	void Lv2Plugin::deliverPending()
+	{
+		if (!m_instance || !m_patchIn.has_value())
+			return;
+		bool any = false;
+		for (const Property& property : m_properties)
+			if (property.pending && property.writable)
+			{
+				any = true;
+				break;
+			}
+		if (!any)
+			return;
+		m_gate.enter();
+		const bool wasActive = m_active;
+		if (!wasActive)
+		{
+			activateInstance();
+			connect();
+		}
+		beginAtoms();
+		for (Property& property : m_properties)
+			if (std::exchange(property.pending, false) && property.writable)
+				addPatchSet(0, property, property.value);
+		endAtoms();
+		run(0);
+		if (!wasActive)
+			deactivateInstance();
+		m_gate.leave();
 	}
 
 	bool Lv2Plugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)

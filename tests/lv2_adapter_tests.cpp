@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -394,7 +395,7 @@ TEST_CASE(
 	Fixture fixture;
 	const auto props = fixture.create(g_props);
 	const std::map<std::string, plugin::ParamInfo> params = paramsOf(*props);
-	REQUIRE(params.size() == 6);
+	REQUIRE(params.size() == 9);
 	using Flags = plugin::ParamInfo::Flags;
 	const plugin::ParamInfo& rate = params.at("Rate");
 	CHECK(rate.id == 0x46C4A00DU); // FNV-1a of the property's URI: saved projects depend on it
@@ -414,11 +415,26 @@ TEST_CASE(
 	CHECK(toggle.defaultValue == 1.0);
 	const plugin::ParamInfo& file = params.at("File");
 	CHECK(file.id == 0xF2D4F259U);
-	CHECK(file.flags == Flags::File);
+	CHECK(file.flags == (Flags::Automatable | Flags::File));
 	CHECK(file.minimum == 0.0);
 	CHECK(file.maximum == 4294967295.0);
 	CHECK(params.at("Set Frame").flags == (Flags::ReadOnly | Flags::Stepped));
 	CHECK(params.at("Runs").flags == (Flags::ReadOnly | Flags::Stepped));
+	// A number the plugin gives no range for has its type's range, not 0 to 1.
+	const plugin::ParamInfo& plain = params.at("Plain");
+	CHECK(plain.flags == Flags::Automatable);
+	CHECK(plain.minimum == -std::numeric_limits<float>::max());
+	CHECK(plain.maximum == std::numeric_limits<float>::max());
+	const plugin::ParamInfo& plainInt = params.at("Plain Int");
+	CHECK(plainInt.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(plainInt.minimum == -2147483648.0);
+	CHECK(plainInt.maximum == 2147483647.0);
+	CHECK(plainInt.stepCount == 4294967295U); // the whole int range fits
+	const plugin::ParamInfo& plainLong = params.at("Plain Long");
+	CHECK(plainLong.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(plainLong.minimum == -9223372036854775808.0);
+	CHECK(plainLong.maximum == 9223372036854775807.0);
+	CHECK(plainLong.stepCount == 4294967295U); // clamped: the long range doesn't fit
 
 	// Texts: a number with its unit, On/Off for a boolean, and for a file the path, with the hash of it as the value.
 	auto& extension = ext<plugin::Params>(*props);
@@ -451,15 +467,18 @@ TEST_CASE(
 	CHECK(valueOf(*props, "File") == defaultHash);
 	CHECK((extension.paramValueToText(file.id, valueOf(*props, "File"), text) && text == defaultPath));
 
-	// A change goes to the plugin as a patch:Set at its frame, without splitting the block: one run() for it.
-	CHECK(block.process({paramEvent(*props, "Rate", 1000.0, 100), paramEvent(*props, "Toggle", 1.0, 150)}) ==
-		plugin::ProcessStatus::Continue);
+	// A change goes to the plugin as a patch:Set at its frame, without splitting the block: one run() for it. An
+	// integer's value is rounded, not cut off: 2.9 reaches the plugin as 3, which it confirms.
+	CHECK(block.process({paramEvent(*props, "Rate", 1000.0, 100), paramEvent(*props, "Count", 2.9, 120),
+			  paramEvent(*props, "Toggle", 1.0, 150)}) == plugin::ProcessStatus::Continue);
 	reported.clear();
 	for (const plugin::Event& event : block.out)
 		reported[event.param] = event;
 	CHECK(reported.at(params.at("Set Frame").id).value == 150.0); // the frame of the last patch:Set
 	CHECK(reported.at(params.at("Runs").id).value == 2.0);        // one run() for the block
+	CHECK(reported.at(count.id).value == 3.0);                    // the plugin's confirmation of the rounded value
 	CHECK(valueOf(*props, "Rate") == 1000.0);
+	CHECK(valueOf(*props, "Count") == 3.0);
 	CHECK(valueOf(*props, "Toggle") == 1.0);
 
 	// A file is set through the path's text: the value is the hash of the path, and the plugin gets the path.
@@ -523,6 +542,107 @@ TEST_CASE(
 	rt::setViolationHandler(previous);
 	CHECK(g_violations.load() == 0);
 	Fixture::stop(*rtProps);
+}
+
+TEST_CASE("an LV2 plugin's atom sequence is in the order of its frames, and its files stay known", "[integration]")
+{
+	Fixture fixture;
+	const auto props = fixture.create(g_props);
+	const std::map<std::string, plugin::ParamInfo> params = paramsOf(*props);
+	const plugin::ParamInfo& file = params.at("File");
+	auto& extension = ext<plugin::Params>(*props);
+
+	// Right after the activation, one block with a transport change (a loop jump), a note and a property change
+	// behind them: the patch:Gets and the waiting patch:Sets come first at frame 0, and each event after the ones
+	// with earlier frames, in the one sequence the control port carries.
+	Fixture::start(*props);
+	Block block(*props);
+	const std::vector<plugin::TransportSegment> jump{playing(0, 0, 120.0), playing(40, 96, 120.0)};
+	CHECK(block.process({note(plugin::EventType::NoteOn, 100, 60, 1.0), paramEvent(*props, "Rate", 500.0, 150)},
+			  jump) == plugin::ProcessStatus::Continue);
+	const auto& log = hooks().atomLog;
+	const size_t logged = hooks().atomLogSize;
+	REQUIRE(logged == 13); // 9 patch:Gets, 2 positions, a note, a patch:Set
+	for (size_t i = 1; i < logged; ++i)
+		CHECK(log[i].frame >= log[i - 1].frame); // the order of the frames
+	for (size_t i = 0; i < 9; ++i)
+		CHECK((log[i].kind == 3 && log[i].frame == 0)); // the patch:Gets first, at frame 0
+	CHECK((log[9].kind == 4 && log[9].frame == 0));     // the transport's start
+	CHECK((log[10].kind == 4 && log[10].frame == 40));  // the loop jump
+	CHECK((log[11].kind == 1 && log[11].frame == 100)); // the note
+	CHECK((log[12].kind == 2 && log[12].frame == 150)); // the patch:Set, after the transport's changes
+	CHECK(valueOf(*props, "Rate") == 500.0);
+
+	// A change that waits for a block doesn't overwrite a state that is loaded while no block runs: the slot's
+	// change goes with a flush, a preset comes, and the first block asks with patch:Get and sends no patch:Set.
+	Fixture::stop(*props);
+	const auto other = fixture.create(g_props);
+	Fixture::start(*other);
+	Block otherBlock(*other);
+	otherBlock.process({paramEvent(*other, "Rate", 1000.0, 10)});
+	const std::vector<uint8_t> state = stateOf(*other);
+	Fixture::stop(*other);
+	const auto idle = fixture.create(g_props);
+	plugin::EventList in(2);
+	plugin::EventList none(2);
+	REQUIRE(in.push(paramEvent(*idle, "Rate", 1234.5)));
+	ext<plugin::Params>(*idle).flushParams(in, none);
+	CHECK(valueOf(*idle, "Rate") == 1234.5);
+	loadState(*idle, state);
+	Fixture::start(*idle);
+	Block idleBlock(*idle);
+	idleBlock.process();
+	CHECK(valueOf(*idle, "Rate") == 1000.0); // the state's value won, asked with patch:Get
+	const auto& idleLog = hooks().atomLog;
+	for (size_t i = 0; i < hooks().atomLogSize; ++i)
+		CHECK(idleLog[i].kind != 2); // no patch:Set waited over the restored state
+	Fixture::stop(*idle);
+
+	// A change that waits for a block is in the state saved before any block runs, a file as its path: the slot
+	// is off, the file is set, and the project is saved without playing.
+	const auto offline = fixture.create(g_props);
+	const std::string chosen = "/home/user/samples/offline.wav";
+	double chosenHash = 0.0;
+	REQUIRE(ext<plugin::Params>(*offline).paramTextToValue(file.id, chosen, chosenHash));
+	plugin::EventList in2(2);
+	plugin::EventList none2(2);
+	REQUIRE(in2.push(paramEvent(*offline, "File", chosenHash)));
+	ext<plugin::Params>(*offline).flushParams(in2, none2);
+	const std::vector<uint8_t> saved = stateOf(*offline); // no block ran: capture() gives the waiting value with run(0)
+	const std::string savedText(saved.begin(), saved.end());
+	CHECK(savedText.find(chosen) != std::string::npos);
+	const auto fresh = fixture.create(g_props);
+	loadState(*fresh, saved);
+	Fixture::start(*fresh);
+	Block freshBlock(*fresh);
+	freshBlock.process();
+	CHECK(valueOf(*fresh, "File") == chosenHash); // the path came back with the patch:Get's answer
+	std::string freshText;
+	CHECK((ext<plugin::Params>(*fresh).paramValueToText(file.id, chosenHash, freshText) && freshText == chosen));
+	Fixture::stop(*fresh);
+
+	// Every path stays known while the plugin lives, however many files are set: the tenth one's hash still has
+	// its text, and a value that is no file's hash is ignored, sent to the plugin as nothing.
+	std::vector<std::pair<double, std::string>> files;
+	for (int i = 0; i < 10; ++i)
+	{
+		const std::string path = "/home/user/samples/file" + std::to_string(i) + ".wav";
+		double hash = 0.0;
+		REQUIRE(extension.paramTextToValue(file.id, path, hash));
+		files.emplace_back(hash, path);
+	}
+	for (const auto& [hash, path] : files)
+	{
+		std::string text;
+		CHECK(extension.paramValueToText(file.id, hash, text));
+		CHECK(text == path);
+	}
+	Block pathBlock(*props);
+	Fixture::start(*props);
+	CHECK(pathBlock.process({paramEvent(*props, "File", 12345.0, 60)}) == plugin::ProcessStatus::Continue);
+	for (size_t i = 0; i < hooks().atomLogSize; ++i)
+		CHECK(hooks().atomLog[i].kind != 2); // no path for that value: nothing was sent
+	Fixture::stop(*props);
 }
 
 TEST_CASE("an LV2 effect gets its parameters at their frames and its side-chain", "[integration]")

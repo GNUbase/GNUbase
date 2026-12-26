@@ -106,6 +106,10 @@
 	lv2:minimum 0 ; lv2:maximum 1000000 .
 <urn:gnubase:test:runs> a lv2:Parameter ; rdfs:label "Runs" ; rdfs:range atom:Int ;
 	lv2:minimum 0 ; lv2:maximum 1000000 .
+# Numbers without lv2:minimum and lv2:maximum: the type's range is the parameter's, not 0 to 1.
+<urn:gnubase:test:plain> a lv2:Parameter ; rdfs:label "Plain" ; rdfs:range atom:Float .
+<urn:gnubase:test:plainint> a lv2:Parameter ; rdfs:label "Plain Int" ; rdfs:range atom:Int .
+<urn:gnubase:test:plainlong> a lv2:Parameter ; rdfs:label "Plain Long" ; rdfs:range atom:Long .
 
 <urn:gnubase:test:props>
 	a lv2:Plugin , lv2:UtilityPlugin ;
@@ -118,11 +122,13 @@
 		<urn:gnubase:test:file> "/usr/share/sounds/gnubase-test.wav"^^atom:Path ] ;
 	lv2:port
 		[ a lv2:InputPort , atom:AtomPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In" ;
-			atom:bufferType atom:Sequence ; atom:supports patch:Message ; lv2:designation lv2:control ] ,
+			atom:bufferType atom:Sequence ; atom:supports patch:Message , midi:MidiEvent , time:Position ;
+			lv2:designation lv2:control ] ,
 		[ a lv2:OutputPort , atom:AtomPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out" ;
 			atom:bufferType atom:Sequence ; atom:supports patch:Message ; lv2:designation lv2:control ] ;
 	patch:writable <urn:gnubase:test:rate> , <urn:gnubase:test:count> , <urn:gnubase:test:toggle> ,
-		<urn:gnubase:test:file> ;
+		<urn:gnubase:test:file> , <urn:gnubase:test:plain> , <urn:gnubase:test:plainint> ,
+		<urn:gnubase:test:plainlong> ;
 	patch:readable <urn:gnubase:test:frame> , <urn:gnubase:test:runs> .
 
 <urn:gnubase:test:effect-ui>

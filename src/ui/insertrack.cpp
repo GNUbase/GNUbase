@@ -522,6 +522,8 @@ namespace gnubase::ui
 			if (target == parameter.end() || !target->is_object() || target->value("type", std::string()) != "plugin" ||
 				target->value("slot", uint64_t{0}) != slot)
 				continue;
+			if (parameter.value("file", false))
+				continue; // no control for a file yet: the panel would show the hash as a number
 			parameters.push_back(&parameter);
 		}
 		return parameters;

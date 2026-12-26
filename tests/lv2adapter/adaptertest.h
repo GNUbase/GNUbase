@@ -24,6 +24,17 @@ namespace gnubase::lv2test
 		std::atomic<bool> overlapped{false};  // two of these calls came at the same time for one instance
 		std::atomic<bool> holdRestore{false}; // restore() waits until this is false
 		std::atomic<bool> restoring{false};   // it does
+
+		// One event of the atom sequence the properties plugin's input port held in its last run(), in order.
+		struct AtomEvent
+		{
+			int64_t frame = 0;
+			uint32_t kind = 0; // 1 MIDI, 2 patch:Set, 3 patch:Get, 4 position, else 0
+			uint32_t key = 0;  // a patch: event's property
+		};
+		static constexpr size_t g_maxAtomLog = 64;
+		std::array<AtomEvent, g_maxAtomLog> atomLog{}; // written in run(), read after it returned
+		size_t atomLogSize = 0;
 	};
 
 	struct Editor

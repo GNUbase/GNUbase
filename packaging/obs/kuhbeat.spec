@@ -55,18 +55,20 @@ BuildRequires:  pkgconfig(xtst)
 BuildRequires:  glibc-devel.i686
 BuildRequires:  libstdc++-devel.i686
 %else
+# -m32 also needs GCC's own 32-bit files; gcc-c++-32bit brings all of them.
+BuildRequires:  gcc-32bit
+BuildRequires:  gcc-c++-32bit
 BuildRequires:  glibc-devel-32bit
 BuildRequires:  libstdc++-devel-32bit
 %endif
 %endif
 
-%description
-Open-source digital audio workstation: recording, editing, MIDI and mixing,
-with third-party plugins running in separate host processes.
-
 %ifarch x86_64
-# The 32-bit runtime libraries that the x86 plugin host needs to run, as an optional package: not everyone has 32-bit
-# plugins.
+# The 32-bit plugin host's libraries are the optional Recommends below, so rpmbuild must not turn the ones it
+# finds with readelf into hard requirements of this package.
+%global __requires_exclude_from %{_libdir}/%{name}/gnubase-pluginhost-x86$
+# The 32-bit runtime libraries that the x86 plugin host needs to run, as an optional package: not everyone has
+# 32-bit plugins.
 %if 0%{?fedora}
 Recommends:       glibc(x86-32)
 Recommends:       libstdc++(x86-32)
@@ -75,6 +77,10 @@ Recommends:       glibc-32bit
 Recommends:       libstdc++6-32bit
 %endif
 %endif
+
+%description
+Open-source digital audio workstation: recording, editing, MIDI and mixing,
+with third-party plugins running in separate host processes.
 
 %prep
 # The sources come from obs_scm (tar_scm can't fetch Git LFS files, and OBS has no tar service), whose archive OBS

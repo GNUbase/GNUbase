@@ -292,9 +292,11 @@ namespace gnubase::lv2test
 			LV2_URID atomObject = 0;
 			LV2_URID intType = 0;
 			LV2_URID pathType = 0;
+			LV2_URID midiEvent = 0;
+			LV2_URID position = 0;
 			LV2_URID frameKey = 0;
 			LV2_URID runsKey = 0;
-			std::array<PropValue, 8> dict{};
+			std::array<PropValue, 16> dict{};
 			int32_t frame = -1; // the frame of the last patch:Set
 			int32_t runs = 0;
 		};
@@ -334,12 +336,15 @@ namespace gnubase::lv2test
 			props->atomObject = urid(LV2_ATOM__Object);
 			props->intType = urid(LV2_ATOM__Int);
 			props->pathType = urid(LV2_ATOM__Path);
+			props->midiEvent = urid(LV2_MIDI__MidiEvent);
+			props->position = urid(LV2_TIME__Position);
 			props->frameKey = urid("urn:gnubase:test:frame");
 			props->runsKey = urid("urn:gnubase:test:runs");
 			// The dict knows the properties, so that restore() can fill them.
 			size_t i = 0;
 			for (const char* uri : {"urn:gnubase:test:rate", "urn:gnubase:test:count", "urn:gnubase:test:toggle",
-					 "urn:gnubase:test:file", "urn:gnubase:test:frame", "urn:gnubase:test:runs"})
+					 "urn:gnubase:test:file", "urn:gnubase:test:frame", "urn:gnubase:test:runs",
+					 "urn:gnubase:test:plain", "urn:gnubase:test:plainint", "urn:gnubase:test:plainlong"})
 				props->dict[i++].key = urid(uri);
 			return props.release();
 		}
@@ -348,6 +353,7 @@ namespace gnubase::lv2test
 		{
 			auto& self = *static_cast<Props*>(instance);
 			++self.runs;
+			g_hooks.atomLogSize = 0; // what this run's input sequence holds, for the tests to check its order
 			const auto* const in = static_cast<const LV2_Atom*>(self.ports[0]);
 			auto* const out = static_cast<LV2_Atom*>(self.ports[1]);
 			lv2_atom_forge_set_buffer(&self.forge, reinterpret_cast<uint8_t*>(out), out->size + sizeof(LV2_Atom));
@@ -358,6 +364,30 @@ namespace gnubase::lv2test
 			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
 				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
 			{
+				// Log the event, so that the tests see the order of the sequence's frames.
+				if (g_hooks.atomLogSize < g_hooks.g_maxAtomLog)
+				{
+					Hooks::AtomEvent& logged = g_hooks.atomLog[g_hooks.atomLogSize++];
+					logged.frame = event->time.frames;
+					logged.kind = 0;
+					logged.key = 0;
+					if (event->body.type == self.midiEvent)
+						logged.kind = 1;
+					else if (event->body.type == self.atomObject)
+					{
+						const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
+						if (object->body.otype == self.patchSet || object->body.otype == self.patchGet)
+						{
+							logged.kind = object->body.otype == self.patchSet ? 2 : 3;
+							const LV2_Atom* property = nullptr;
+							lv2_atom_object_get(object, self.patchProperty, &property, 0);
+							if (property != nullptr && property->type == self.atomUrid)
+								logged.key = reinterpret_cast<const LV2_Atom_URID*>(property)->body;
+						}
+						else if (object->body.otype == self.position)
+							logged.kind = 4;
+					}
+				}
 				if (event->body.type != self.atomObject)
 					continue;
 				const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
@@ -378,6 +408,7 @@ namespace gnubase::lv2test
 								each.size = value->size;
 								std::memcpy(each.bytes.data(), value + 1, value->size);
 								self.frame = static_cast<int32_t>(frame);
+								propSendEntry(self, each, frame); // confirm it, as eg-sampler does
 							}
 							break;
 						}
@@ -403,14 +434,20 @@ namespace gnubase::lv2test
 					}
 				}
 			}
-			// Say at which frame the last patch:Set came and how often run() came.
+			// Say at which frame the last patch:Set came and how often run() came, at the last event's frame, so
+			// that the output sequence stays in the order of its frames.
+			int64_t lastFrame = 0;
+			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
+				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
+				if (event->time.frames > lastFrame)
+					lastFrame = event->time.frames;
 			if (self.frame >= 0)
 			{
 				const int32_t frame = self.frame;
-				propSend(self, self.frameKey, self.intType, &frame, sizeof(frame), 0);
+				propSend(self, self.frameKey, self.intType, &frame, sizeof(frame), static_cast<uint32_t>(lastFrame));
 			}
 			const int32_t runs = self.runs;
-			propSend(self, self.runsKey, self.intType, &runs, sizeof(runs), 0);
+			propSend(self, self.runsKey, self.intType, &runs, sizeof(runs), static_cast<uint32_t>(lastFrame));
 			lv2_atom_forge_pop(&self.forge, &sequence);
 		}
 

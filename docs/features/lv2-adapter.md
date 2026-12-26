@@ -39,15 +39,22 @@ or a power-of-two length, which GNUbase's blocks aren't.
   shorter than 32 frames (`plugin::g_minParameterSubBlock`): a change that comes sooner waits that long.
 - **patch: properties** (#3082). A plugin lists its properties with `patch:writable` and `patch:readable`, and describes
   them in its Turtle as an `lv2:Parameter`: `rdfs:label`, `rdfs:range`, `lv2:minimum`, `lv2:maximum`, `lv2:default` and
-  `units:unit`. They go through the atom port that supports `patch:Message`, the one designated `lv2:control` when
-  there is one. A change reaches the plugin as a `patch:Set` in that port's sequence at its frame, so the block isn't
-  split as for a control port; what the plugin sends as `patch:Set` comes back as output `ParamValue` events that
-  aren't recorded, and the values are asked for with a `patch:Get` in the first block after the plugin is activated or a
-  state is restored, so the engine's mirror follows the plugin's own changes too. A property whose range is `atom:Path`
-  is a file: its parameter's value is the FNV-1a hash of the path and its text is the path
+  `units:unit`. A number the plugin gives no range for has its type's range, an integer's own and a wide one
+  otherwise, rather than 0 to 1, and an integer's value is rounded, not cut off. They go through the atom port that
+  supports `patch:Message`, the one designated `lv2:control` when there is one, whose sequence carries the MIDI and
+  the transport too. A sequence is in the order of its frames: the `patch:Get`s of the first block after the plugin is
+  activated or a state is restored and the `patch:Set`s that waited for a block come first, at frame 0, and each
+  change goes at its own frame, after the transport's changes that come earlier, so the block isn't split as for a
+  control port. What the plugin sends as `patch:Set` comes back as output `ParamValue` events that aren't recorded, so
+  the engine's mirror follows the plugin's own changes too. A property whose range is `atom:Path` is a file: its
+  parameter's value is the FNV-1a hash of the path and its text is the path
   (`ParamInfo::File`, [plugin-api.md](../plugin-api.md)), so a file is set through the engine API's text, as
-  `parameter.set`'s `text`, and so through MCP and Lua. The state holds the properties: they are properties of the
-  plugin's state, which its state interface saves and restores, as LV2 plans them.
+  `parameter.set`'s `text`, and so through MCP and Lua. Every path stays known while the plugin lives, in a list the
+  main thread grows, so a hash always has its text again; a value that is no path's hash is sent to the plugin as
+  nothing. The generic panel has no control for a file yet, so it doesn't list file parameters (`parameter.list`'s
+  `file`). The state holds the properties: they are properties of the plugin's state, which its state interface saves
+  and restores, as LV2 plans them, and a change that waits for a block is given to the plugin with a `run()` of 0
+  frames before the state is saved, and doesn't go over a state that was just restored.
 - **Sample rate.** An LV2 plugin is made for one sample rate and a longest block. Activating it at another rate or with
   longer blocks makes a new instance, which gets the old one's state; an open editor closes.
 - **Restoring a state** must not come at the same time as `run()`. Meanwhile the audio thread doesn't wait but gives
@@ -84,7 +91,11 @@ list of plugins, ports and parameters, sub-blocks, side-chain, bypass, MIDI and 
 checker, the worker in real time and offline, state at another sample rate, blocks that come during a restore, presets,
 latency, an editor that opens no window, and the `patch:` properties in both directions: set at their frames without
 splitting the block, the plugin's own changes and its answers to `patch:Get`, a file set through its path, the state
-that holds them, and all of it through a host process. "the installed LV2 plugins
+that holds them, and all of it through a host process. "an LV2 plugin's atom sequence is in the order of its
+frames, and its files stay known" checks the frames of a block with a note, a loop jump and a change behind them right
+after the activation, a change that waits for a block not going over a restored state, the waiting value in a state
+saved before any block runs, every path staying known, and a value that is no path's hash sent as nothing. "the
+installed LV2 plugins
 load, process, keep their state and load their presets" does so with every bundle in the folder that
 `GNUBASE_TEST_LV2_FOLDER` names, each in a host process, and is skipped without it. CI's `linux-x64-gcc` job installs
 the x42 and Calf plugins and sets it to `/usr/lib/lv2`.
