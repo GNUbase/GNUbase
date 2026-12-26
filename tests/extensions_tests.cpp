@@ -229,7 +229,7 @@ TEST_CASE("a clip gets an extension, plays through it and loses it again", "[int
 	const Json settings = processes.at(1).at("settings");
 	CHECK(settings.at("plugin") == plugin);
 	CHECK(settings.at("name") == "GNUbase Test ARA");
-	CHECK(settings.at("state") != ""); // the plugin's edits as it starts
+	CHECK(!settings.at("state").get_ref<const std::string&>().empty()); // the plugin's edits as it starts
 	CHECK(same(song.played(song.clip), times(song.audio, -1.0F)));
 
 	// Only the extension's own commands change the clip's processes now.

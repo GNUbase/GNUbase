@@ -354,10 +354,14 @@ namespace gnubase::pluginhost::ara
 			}
 			m_controller->destroyDocumentController();
 		}
-		if (m_initialized && --uses()[&m_factory] == 0)
+		if (!m_initialized)
+			return;
+		auto& factories = uses();
+		const auto factory = factories.find(&m_factory);
+		if (factory != factories.end() && --factory->second == 0)
 		{
 			m_factory.uninitializeARA();
-			uses().erase(&m_factory);
+			factories.erase(factory);
 		}
 	}
 

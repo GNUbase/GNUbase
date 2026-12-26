@@ -15,6 +15,7 @@
 #include "platform/log.h"
 #include "platform/systeminfo.h"
 #include "platform/text.h"
+#include "plugin/extensions.h"
 
 #include <algorithm>
 #include <array>

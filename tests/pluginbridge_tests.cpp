@@ -422,11 +422,12 @@ TEST_CASE("bridges load ARA-capable plugins without offering ARA", "[integration
 			CAPTURE(bridge, format);
 			const std::string path = testPlugin(format, "ara", bridge);
 			REQUIRE(plugins::bridgeFor(std::filesystem::u8path(path)) == bridge);
-			const auto scan = plugins::PluginScanner(shippedHost()).scan(path, test::g_waitTimeout);
+			const auto scan = plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(path, test::g_waitTimeout);
 			INFO(scan.error);
 			REQUIRE(scan.ok());
-			REQUIRE(scan.found->plugins.size() == 1);
-			const plugin::Descriptor& descriptor = scan.found->plugins.front();
+			const plugin::remote::ScanResult found = scan.found.value_or(plugin::remote::ScanResult());
+			REQUIRE(found.plugins.size() == 1);
+			const plugin::Descriptor& descriptor = found.plugins.front();
 			CHECK(std::find(descriptor.features.begin(), descriptor.features.end(), plugin::g_randomAccessFeature) ==
 				descriptor.features.end());
 			plugins::HostManager manager(shippedHost());

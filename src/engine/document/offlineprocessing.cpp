@@ -855,8 +855,9 @@ namespace gnubase::engine
 			"choose sharedCopies: newVersion or all");
 		const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
 		requireEditable(project, clip, newVersion);
-		const MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
-		require(OfflineFrames(stack, source.length).length <= time::g_maxPosition,
+		const auto source =
+			std::make_shared<const MediaFile>(project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media));
+		require(OfflineFrames(stack, source->length).length <= time::g_maxPosition,
 			"the processed clip exceeds the maximum length");
 		const bool render =
 			std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
@@ -871,7 +872,7 @@ namespace gnubase::engine
 			parameters["event"] = newVersion;
 		return engine.startJob("clip.process",
 			[&engine, source, stack = std::move(stack), folder = std::move(folder), parameters = std::move(parameters)](
-				JobContext& job) { return renderClip(engine, job, source, stack, folder, parameters); });
+				JobContext& job) { return renderClip(engine, job, *source, stack, folder, parameters); });
 	}
 
 	OfflineFrames::OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength)
