@@ -93,18 +93,20 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_channels; // as the last channel.changed of each brought it
 	};
 
-	// The project reads of the views that read the whole project (project.get) after a change (#625, #378): the MIDI
-	// editors, the event display, the marker lines, the markers window and the automation panel ask after a change, and
+	// The project reads of the views that read the whole project (project.get) after a change (#625, #378, #1880):
 	// those that ask while the binding hands on the same answer or event share one project.get. One asked later, while
 	// that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the
-	// read went out. Use it on the UI thread; the binding must outlive it.
+	// read went out. So does one asked after the binding sent a command that may change the project
+	// (EngineBinding::changesSent), whose change the read out doesn't have. Use it on the UI thread. The binding has
+	// the one that its views share (EngineBinding::projectReads); it must outlive any other.
 	class ProjectReads
 	{
 	public:
 		explicit ProjectReads(EngineBinding& binding) : m_binding(binding) {}
 
 		// Calls done with project.get's result once a read answers that was sent while the binding handed on what it
-		// hands on now (EngineBinding::handed), or later.
+		// hands on now (EngineBinding::handed) and after every command sent so far that may change the project, or
+		// later.
 		void read(std::function<void(const engine::Result&)> done);
 
 	private:
@@ -112,7 +114,8 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		bool m_loading = false;
-		uint64_t m_sentAt = 0; // EngineBinding::handed() when the read out was sent
+		uint64_t m_sentAt = 0;        // EngineBinding::handed() when the read out was sent
+		uint64_t m_changesBefore = 0; // EngineBinding::changesSent() then
 		std::vector<std::function<void(const engine::Result&)>> m_current; // waiting for the read out
 		std::vector<std::function<void(const engine::Result&)>> m_next;    // for the next one
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);      // for answers that come after it went
@@ -171,7 +174,7 @@ namespace gnubase::ui
 
 		// Sends a command, like send, but not the steps that wait first: for state that isn't the project, such as
 		// transport.setSelection, which the UI keeps current while a drag's steps wait, and which no undo step or
-		// project change depends on.
+		// project change depends on, or editor.inPlace without tracks, which only lists the open in-place editors.
 		engine::RequestId sendState(std::string command, engine::Json parameters = engine::Json::object(),
 			std::function<void(const engine::Result&)> done = {});
 
@@ -254,6 +257,10 @@ namespace gnubase::ui
 		// what an answer said later, rather than in its handler, keeps this with it to ask ahead().
 		uint64_t handed() const { return m_handed; }
 
+		// How many commands that may change the project the binding has sent, all but queries and sendState's: a
+		// project read sent before one of them doesn't have its change (ProjectReads).
+		uint64_t changesSent() const { return m_changesSent; }
+
 		// Whether the control that sends the steps of what is ahead of the engine's answer that update() handed on as
 		// handed() returned read: a step of it is on its way, or the engine announced the last one that it took after
 		// that answer, with its first event (with its answer if it announced none), so that a view that takes the
@@ -289,6 +296,9 @@ namespace gnubase::ui
 		// what a user script ran through the UI is in the script's undo step (docs/features/scripts.md). Returns false
 		// if they are still out after the timeout.
 		bool settle(std::chrono::milliseconds timeout);
+
+		// The project reads that this binding's views share.
+		ProjectReads& projectReads() { return m_projectReads; }
 
 		// Calls handler in update() with every event of that name while the subscription exists.
 		[[nodiscard]] Subscription on(std::string event, std::function<void(const engine::Event&)> handler);
@@ -409,6 +419,7 @@ namespace gnubase::ui
 
 		std::atomic<bool> m_woken{false}; // woken was called and update() hasn't run since
 		engine::Client m_client;
+		ProjectReads m_projectReads{*this};
 		std::function<void()> m_handled;
 		std::map<engine::RequestId, Waiting> m_waiting; // commands sent, until their results arrive
 		std::map<uint64_t, Handler> m_handlers;
@@ -423,6 +434,7 @@ namespace gnubase::ui
 		std::deque<std::function<void()>> m_held;          // afterAwaited's, in order
 		bool m_runningHeld = false;                        // runHeld runs one
 		uint64_t m_handed = 0;
+		uint64_t m_changesSent = 0;
 		uint64_t m_projectRead = 0; // m_handed when the last successful project.get's answer was handed on
 		uint64_t m_owners = 0;      // stepOwner's
 		uint64_t m_nextId = 1;

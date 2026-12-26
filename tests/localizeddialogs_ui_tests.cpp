@@ -1618,6 +1618,16 @@ TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", 
 	}
 }
 
+TEST_CASE("the harmony voices dialog has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "audio.generateHarmonyVoices");
+	auditAndCancel(app, "harmony-voices", "#harmony-voices");
+}
+
 TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -1920,12 +1930,16 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 	};
-	for (const char* page : {"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote"})
+	for (const char* page :
+		{"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote", "#devices-generic-remote"})
 	{
 		INFO(page);
 		click(app, window, page);
 		auditDialog();
 	}
+	click(app, window, "#devices-generic-remote");
+	click(app, window, "#generic-add");
+	auditDialog();
 	click(app, window, "#devices-system");
 	typeText(app, window, "#record-shift", "soon");
 	click(app, window, "#ok");

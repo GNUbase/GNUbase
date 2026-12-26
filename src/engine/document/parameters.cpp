@@ -1676,14 +1676,14 @@ namespace gnubase::engine
 				"and in touch mode the release is the punch out of a running pass (reference manual p. 894). With held "
 				"false (default true) the change comes from a control that can't tell when it is let go, such as a "
 				"MIDI "
-				"controller of the generic remote: a jump then ends its pass without blocking the lane. Returns the "
-				"parameter.",
+				"controller of the generic remote: a jump then ends its pass without blocking the lane. With automate "
+				"false (default true) the change isn't written as automation. Returns the parameter.",
 				objectSchema(
 					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
 						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}},
 						{"released", {{"type", "boolean"}}}, {"held", {{"type", "boolean"}}},
-						{"from", {{"type", "number"}}}},
+						{"automate", {{"type", "boolean"}}}, {"from", {{"type", "number"}}}},
 					{"channel", "target"}),
 				parameterResult, false},
 			[this](Project& project, CommandContext& context)
@@ -1699,13 +1699,14 @@ namespace gnubase::engine
 					// A direct routing switch switches other slots too, and other channels' with quickLink or a link
 					// group: each is written, not only the target's.
 					std::map<ObjectId, uint8_t> actives;
-					if (parameters.at("target").value("type", "") == "directRoute")
+					const bool automate = parameters.value("automate", true);
+					if (automate && parameters.at("target").value("type", "") == "directRoute")
 						for (const auto& [id, each] : project.channels)
 							actives[id] = each.directRouting.actives;
 					AutomationWrite write;
 					write.held = parameters.value("held", true);
 					const bool writes =
-						actives.empty() && writesAutomation(project) && project.trackById.count(track) != 0;
+						automate && actives.empty() && writesAutomation(project) && project.trackById.count(track) != 0;
 					if (writes)
 					{
 						const Channel& changed = found->second;
@@ -1907,10 +1908,12 @@ namespace gnubase::engine
 		{
 			return {{"type", "object"},
 				{"properties",
-					{{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+					{{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}},
+						{"pickup", {{"type", "boolean"}}},
 						{"controls",
 							{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
 								{"items", remoteControlBindingSchema()}}}}},
+				// Setups saved before the MIDI output have none.
 				{"required", {"input", "pickup", "controls"}}, {"additionalProperties", false}};
 		}
 
@@ -1919,7 +1922,7 @@ namespace gnubase::engine
 			Json controls = Json::array();
 			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
 				controls.push_back(nullptr);
-			return {{"input", ""}, {"pickup", false}, {"controls", std::move(controls)}};
+			return {{"input", ""}, {"output", ""}, {"pickup", false}, {"controls", std::move(controls)}};
 		}
 
 		const settings::Format& quickControlRemoteFormat()
@@ -1927,13 +1930,14 @@ namespace gnubase::engine
 			static const settings::Format format{"quick-control-remote", 1,
 				{{"quickControl.remote",
 					 "The track quick controls' remote control setup (quickControl.setRemote, reference manual pp. "
-					 "1088-1089): the MIDI input port, pick-up mode and the control change of each slot.",
+					 "1088-1089): the MIDI input and output ports, pick-up mode and the control change of each slot.",
 					 remoteControlSchema(), remoteControlDefault()},
 					{"quickControl.globalRemote",
 						"The global (VST) quick controls' remote control setup (quickControl.setGlobalRemote, "
 						"reference "
-						"manual pp. 1089-1090): the MIDI input port, pick-up mode and the control change of each "
-						"slot.",
+						"manual pp. 1089-1090): the MIDI input and output ports, pick-up mode and the control change "
+						"of "
+						"each slot.",
 						remoteControlSchema(), remoteControlDefault()}},
 				{}};
 			return format;
@@ -1953,6 +1957,8 @@ namespace gnubase::engine
 			{
 				const Json& value = store.value(key);
 				input = value.at("input").get<std::string>();
+				output = value.value("output", std::string());
+				sent.fill(-1);
 				pickup = value.at("pickup").get<bool>();
 				const Json& listed = value.at("controls");
 				for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
@@ -1964,11 +1970,13 @@ namespace gnubase::engine
 			settings::Store store;
 			std::string key;
 			std::string input;
+			std::string output; // where the feedback goes, "" for nowhere
 			bool pickup = false;
 			std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls> controls{};
 			int learn = -1;     // the slot waiting for a control change, -1 for none
 			ObjectId track = 0; // the focused track, 0 for none
 			std::array<SlotState, g_maxQuickControls> states{};
+			std::array<int, g_maxQuickControls> sent{}; // what each control of the device shows, -1 when unknown
 		};
 
 		Json remoteControlsJson(
@@ -1983,18 +1991,21 @@ namespace gnubase::engine
 
 		Json remoteToJson(const QuickControlRemote& remote)
 		{
-			return {{"input", remote.input}, {"pickup", remote.pickup},
+			return {{"input", remote.input}, {"output", remote.output}, {"pickup", remote.pickup},
 				{"controls", remoteControlsJson(remote.controls)},
 				{"learn", remote.learn >= 0 ? Json(remote.learn) : Json(nullptr)},
 				{"track", remote.track != 0 ? Json(remote.track) : Json(nullptr)}};
 		}
 
-		void storeRemote(QuickControlRemote& remote, std::string input, bool pickup,
+		void storeRemote(QuickControlRemote& remote, std::string input, std::string output, bool pickup,
 			const std::array<std::optional<QuickControlRemoteBinding>, g_maxQuickControls>& controls)
 		{
-			remote.store.set(
-				remote.key, {{"input", input}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
+			remote.store.set(remote.key,
+				{{"input", input}, {"output", output}, {"pickup", pickup}, {"controls", remoteControlsJson(controls)}});
+			if (output != remote.output || controls != remote.controls)
+				remote.sent.fill(-1);
 			remote.input = std::move(input);
+			remote.output = std::move(output);
 			remote.pickup = pickup;
 			remote.controls = controls;
 		}
@@ -2043,6 +2054,7 @@ namespace gnubase::engine
 			state.tracking = true;
 			state.hardware = hardware;
 			state.parameterValue = result.at("parameter").at("value").get<double>();
+			remote.sent.at(slot) = hardware;
 			return true;
 		}
 
@@ -2132,6 +2144,48 @@ namespace gnubase::engine
 			return applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
 		}
 
+		// Sends the slots' controls the values that their parameters show, when they changed since the device last got
+		// or sent them: the control change that a control sends, with the value of its parameter; 0 for an empty slot
+		// (MIDI Output, pp. 1088, 1090).
+		void sendQuickControlFeedback(const ProjectModel& model, const Project& project, const CommandContext& context,
+			QuickControlRemote& remote, bool global)
+		{
+			if (remote.output.empty())
+				return;
+			for (const std::string& event : context.eventNames())
+				if (event == "midi.changed")
+					remote.sent.fill(-1); // the device may be back, without what it was sent before
+			const auto track = project.trackById.find(remote.track);
+			const Channel* own = nullptr;
+			if (track != project.trackById.end())
+				if (const auto found = project.channels.find(track->second.channel); found != project.channels.end())
+					own = &found->second;
+			std::vector<std::optional<AutomationTarget>> targets;
+			if (global && own != nullptr && !own->instrument.empty())
+				targets = globalQuickControlTargets(model, project, *own);
+			else if (!global && own != nullptr)
+				targets.assign(track->second.quickControls.begin(), track->second.quickControls.end());
+			targets.resize(g_maxQuickControls);
+			for (size_t slot = 0; slot < g_maxQuickControls; ++slot)
+			{
+				const std::optional<QuickControlRemoteBinding>& binding = remote.controls.at(slot);
+				if (!binding)
+					continue;
+				int shown = 0;
+				if (const std::optional<AutomationTarget>& target = targets.at(slot))
+					if (const Channel* on = global ? own : quickControlChannel(project, track->second, slot))
+						shown = static_cast<int>(
+							std::lround(model.controlPosition(*on, toJson(*target)).value_or(0.0) * 127.0));
+				if (shown == remote.sent.at(slot))
+					continue;
+				audio::MidiMessage message;
+				message.size = 3;
+				message.bytes = {static_cast<uint8_t>(0xB0 | binding->channel),
+					static_cast<uint8_t>(binding->controller), static_cast<uint8_t>(shown)};
+				remote.sent.at(slot) = model.playMidiOutput(remote.output, message) ? shown : -1;
+			}
+		}
+
 		void applyRemoteInput(
 			ProjectModel& model, Project& project, CommandContext& context, QuickControlRemote& remote, bool global)
 		{
@@ -2173,12 +2227,41 @@ namespace gnubase::engine
 				context.markUnchanged(); // such as a controller that no slot has, which mustn't keep a movement going
 			if (learned)
 			{
-				storeRemote(remote, remote.input, remote.pickup, controls);
+				storeRemote(remote, remote.input, remote.output, remote.pickup, controls);
 				remote.states = {};
 				context.emit(
 					global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged", remoteToJson(remote));
 			}
 		}
+	}
+
+	std::optional<double> ProjectModel::controlPosition(const Channel& channel, const Json& named) const
+	{
+		try
+		{
+			const ChannelParameter parameter = findParameter(m_project, channel, target(named));
+			const processors::ParameterInfo& info = parameter.info;
+			if (!(info.maximum > info.minimum))
+				return std::nullopt;
+			double shown = value(m_project, channel, parameter);
+			const Json name = toJson(parameter.target);
+			for (const Json& played : m_announcedValues)
+				if (played.value("channel", ObjectId{0}) == channel.id)
+					for (const Json& each : played.at("values"))
+						if (each.at("target") == name)
+							shown = each.at("value").get<double>();
+			return std::clamp((shown - info.minimum) / (info.maximum - info.minimum), 0.0, 1.0);
+		}
+		catch (const CommandError&)
+		{
+			return std::nullopt; // the channel hasn't that parameter
+		}
+	}
+
+	void ProjectModel::sendRemoteFeedback(CommandContext& context) const
+	{
+		for (const auto& send : m_remoteFeedback)
+			send(context);
 	}
 
 	std::string ProjectModel::remoteMovement(const Json& parameters)
@@ -2390,19 +2473,19 @@ namespace gnubase::engine
 
 		// The track quick controls' and the global (VST) quick controls' remote control setups (reference manual
 		// pp. 1088-1090).
-		const Json remoteResult =
-			objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-							 {"controls",
-								 {{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
-									 {"items", remoteControlBindingSchema()}}},
-							 {"learn", {{"type", {"integer", "null"}}}}, {"track", {{"type", {"integer", "null"}}}}},
-				{"input", "pickup", "controls", "learn", "track"});
-		const Json remoteSetSchema =
-			objectSchema({{"input", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
-							 {"controls",
-								 {{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
-									 {"items", remoteControlBindingSchema()}}}},
-				{});
+		const Json remoteResult = objectSchema(
+			{{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+				{"controls",
+					{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
+						{"items", remoteControlBindingSchema()}}},
+				{"learn", {{"type", {"integer", "null"}}}}, {"track", {{"type", {"integer", "null"}}}}},
+			{"input", "output", "pickup", "controls", "learn", "track"});
+		const Json remoteSetSchema = objectSchema(
+			{{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}}, {"pickup", {{"type", "boolean"}}},
+				{"controls",
+					{{"type", "array"}, {"minItems", g_maxQuickControls}, {"maxItems", g_maxQuickControls},
+						{"items", remoteControlBindingSchema()}}}},
+			{});
 		const Json remoteEventsSchema = objectSchema(
 			{{"events",
 				 {{"type", "array"},
@@ -2443,7 +2526,9 @@ namespace gnubase::engine
 				{prefix, 1,
 					title + "' remote control setup" + pages +
 						": input, the MIDI input port its control changes come from "
-						"(an input key, backend/in/id, or empty for none); pickup, whether pick-up mode waits until "
+						"(an input key, backend/in/id, or empty for none); output, the MIDI output port that the "
+						"controls get their parameters' values on, for motor faders and LED rings (an output key, "
+						"backend/out/id, or empty for none); pickup, whether pick-up mode waits until "
 						"the "
 						"control reaches the parameter's value; controls, the control change (channel 0 to 15, "
 						"controller 0 "
@@ -2458,7 +2543,8 @@ namespace gnubase::engine
 				{setter, 1,
 					"Changes " + title + "' remote control setup (see " + prefix +
 						") and keeps the members the call "
-						"leaves out: input, the MIDI input port key backend/in/id (empty for none), pickup, whether "
+						"leaves out: input, the MIDI input port key backend/in/id (empty for none), output, the MIDI "
+						"output port key backend/out/id (empty for none), pickup, whether "
 						"pick-up "
 						"mode is on, and controls, the 8 slots' control changes (channel 0 to 15, controller 0 to 127) "
 						"or "
@@ -2471,6 +2557,7 @@ namespace gnubase::engine
 				{
 					const Json& parameters = context.parameters();
 					std::string port = remote->input;
+					std::string output = parameters.value("output", remote->output);
 					bool pickup = remote->pickup;
 					auto controls = remote->controls;
 					if (parameters.contains("input"))
@@ -2486,7 +2573,7 @@ namespace gnubase::engine
 								: std::optional<QuickControlRemoteBinding>(QuickControlRemoteBinding{
 									  item.at("channel").get<int>(), item.at("controller").get<int>()});
 						}
-					storeRemote(*remote, std::move(port), pickup, controls);
+					storeRemote(*remote, std::move(port), std::move(output), pickup, controls);
 					remote->states = {};
 					setInput(remote->input);
 					const Json state = remoteToJson(*remote);
@@ -2576,6 +2663,8 @@ namespace gnubase::engine
 					return Json::object();
 				},
 				[this](const Json& parameters) { return remoteMovement(parameters); });
+			addRemoteFeedback([this, remote, global](CommandContext& context)
+				{ sendQuickControlFeedback(*this, m_project, context, *remote, global); });
 		};
 		registerRemote(std::make_shared<QuickControlRemote>(engine.settingsDirectory(), "quickControl.remote"), false);
 		registerRemote(

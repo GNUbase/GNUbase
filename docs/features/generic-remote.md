@@ -6,7 +6,8 @@ remote control ([quick-controls.md](quick-controls.md)): it is saved in the sett
 not in the project. The code is `src/engine/midi/genericremote.cpp`.
 
 - **Setup.** `genericRemote.setup` returns it and `genericRemote.set` changes the members it is given (`input`,
-  `controls`, `banks`, `bank`), emits `genericRemote.changed` and returns it. `input` is the MIDI input port the remote
+  `output`, `smartSwitchDelay`, `autoSelect`, `controls`, `banks`, `bank`), emits `genericRemote.changed` and returns
+  it. A setup saved before a member or flag existed loads with it off. `input` is the MIDI input port the remote
   listens on (a key `backend/in/id`, empty for none): the port is opened also when it is hidden from All MIDI Inputs,
   as the reference asks for its remote input (p. 1078). `learn` (the control waiting for a message) and `track` (the
   focused track) are session state.
@@ -14,21 +15,23 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   `programChange`, `programChangeTrigger`, `channelPressure`, `pitchBend`, `nrpn` or `rpn`), a MIDI `channel` (0 to 15),
   an `address` (the controller, note, program or parameter number; `programChange`, `channelPressure` and `pitchBend`
   have none), a `maxValue` (what the control sends at its top, 127 or, for 14-bit statuses, up to 16383) and the flags
-  `receive`, `relative` and `pickup`. The flag Transmit and the MIDI output, which send feedback to the device, are not
-  there yet.
+  `receive`, `transmit`, `relative` and `pickup`.
 - **Banks** (the lower table, pp. 1093-1094). A bank has a name and one assignment, or null, for each control, so a
   device with 16 faders can control 32 channels with two banks; `bank` is the one in use. An assignment has a `target`
-  and the flags `pushButton` and `toggle`. The target is `{type: "parameter", channel, target}`, a parameter of a
-  mixer channel as `parameter.list` names it, or `{type: "command", command, parameters}`, any engine command: the
-  reference's Command, Transport, Metronome and Control Room devices all come down to commands. Because the setup is
-  global and ids belong to a project, `channel` is the channel's position among the mixer's channels (from 0: the
-  tracks that have a channel, in the track list's order, as the 16 faders of a bank map onto channels, p. 1094),
-  looked up when a message comes in, so the same setup drives the channels of whichever project is open; a position
-  past the last channel does nothing. `channel` null is the focused track (the reference's Selected; the app sends the
-  track selected in the project window with `genericRemote.focus`). A command that switches banks, `genericRemote.set`
-  with `bank`, is the reference's bank pop-up menu on a button. `genericRemote.set` with controls but no banks cuts or
-  pads the banks' assignments to the new number of controls; every bank always has exactly one assignment, or null,
-  for each control.
+  and the flags `pushButton`, `toggle` and `notAutomated`. The target is `{type: "parameter", channel, target}`, a
+  parameter of a mixer channel as `parameter.list` names it, `{type: "quickControl", slot}`, a global quick control of
+  the instrument with the remote-control focus ([quick-controls.md](quick-controls.md)), `{type: "command", command,
+  parameters}`, any engine command, or `{type: "uiCommand", command, parameters}`, a command of the user interface: the
+  reference's Command, Transport, Metronome and Control Room devices all come down to commands. The engine announces a
+  UI command as `genericRemote.uiCommand`, and the app runs it in the main window as its key would
+  (`app::AppUi::followGenericRemote`). Because the setup is global and ids belong to a project, `channel` is the
+  channel's position among the mixer's channels (from 0: the tracks that have a channel, in the track list's order, as
+  the 16 faders of a bank map onto channels, p. 1094), looked up when a message comes in, so the same setup drives the
+  channels of whichever project is open; a position past the last channel does nothing. `channel` null is the focused
+  track (the reference's Selected; the app sends the track selected in the project window with `genericRemote.focus`). A
+  command that switches banks, `genericRemote.set` with `bank`, is the reference's bank pop-up menu on a button.
+  `genericRemote.set` with controls but no banks cuts or pads the banks' assignments to the new number of controls;
+  every bank always has exactly one assignment, or null, for each control.
 - **Messages to values.** A message acts on the controls whose status, channel and address match and that have
   `receive`. A note-on with velocity 0 is a note-off and the other way round, so a `noteOn` control also sees the
   release as value 0 and a `noteOff` control sees the release velocity; a program change is a `programChange` message
@@ -43,7 +46,24 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   started on. `toggle` switches the parameter between its minimum and maximum on each message; `pushButton` ignores
   messages with value 0, so a button's release doesn't act (with both, press and release together make one toggle,
   p. 1093). A command assignment runs its command for each message, or only for those with a value other than 0 with
-  `pushButton`.
+  `pushButton`. `notAutomated` sets the parameter without writing automation (`parameter.set` with `automate` false,
+  p. 1093).
+- **Feedback** (`transmit` and `output`, pp. 1091-1092). After every command that announced something, each control with
+  `transmit` whose assignment in the current bank has a value gets it on the MIDI output port `output` (a key
+  `backend/out/id`, empty for none), as the message that the control itself would send: motor faders, LED rings and
+  buttons follow changes from anywhere, undo, the bank, the focused track and what the automation plays
+  (`ProjectModel::controlPosition`). Only what changed since the device last got it or sent it goes out, so a control
+  that moves gets no echo of its own value; a stepped parameter's rounded value does go back. A channel that isn't there
+  shows 0. Once the ports changed (`midi.changed`) everything is sent again, as the device may have been away. A command
+  has no value to send, nor has a `programChangeTrigger`. The messages leave on the command thread.
+- **Smart switch** (`smartSwitchDelay` in ms, 0 for never, p. 1081). A button that toggles a parameter (`pushButton` and
+  `toggle`) switches it back on its release when it was held for at least the delay, so that the function stays on only
+  while the button is held.
+- **Auto select** (`autoSelect`, p. 1081). A control that changes a channel named by its position gives that channel's
+  track the focus, and `genericRemote.autoSelected` tells the app to select it in the project window.
+- **Setup files** (Import and Export, p. 1092). `genericRemote.export` writes the controls and banks as XML of GNUbase's
+  own, and `genericRemote.import` replaces them with a file's; the ports and options stay, as they belong to the
+  machine. The manual doesn't describe the reference's files, so those are not read.
 - **Learn** (p. 1095). `genericRemote.learn` with a control index sets that control from the next message that can be
   learned: its status, channel and address, with `maxValue` at the status's usual top. Note-offs, a note-on with value 0,
   a plain program change and the controllers that select an RPN or NRPN are skipped; a program change is learned as
@@ -59,9 +79,20 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   controls' remotes are ([quick-controls.md](quick-controls.md), #2936); a command runs as if called, and one that fails
   announces `genericRemote.failed` with the control, command and error while the other messages go on. Nothing runs on
   an audio thread but the queueing, which the real-time rules allow (no allocation, a lock-free queue).
-- **Not yet:** the Studio Setup page for the table (Import and Export of the reference's setup files, the Bank menu and
-  the Add and Delete buttons), the Not Automated flag, the Transmit flag and the MIDI output, Smart Switch Delay and
-  Enable Auto Select (p. 1081), the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie
-  Control and HUI protocols.
-- **Tests:** `tests/genericremote_tests.cpp` covers saving and checking the setup, every status, the flags, banks and
-  commands, learning, RPN and NRPN, and the MIDI input through the dummy backend.
+- **Studio Setup** ([studio-setup.md](studio-setup.md)) has the page Generic Remote (`resources/ui/generic-remote.lua`):
+  the ports and options, the table of controls and the current bank's table of assignments, each with the selected
+  control's fields below it, Add, Delete, Learn, Import and Export, and the bank list with Rename, Add Bank and Delete
+  Bank. The Device list has Command (every command a key can run, by area), Mixer (Selected or a channel by its
+  position, with the current project's channel names and parameters) and Global Quick Controls. The page edits a copy of
+  the setup that Apply and OK send whole; Learn, Import and Export send it first, since the engine learns into its own
+  setup and exports that. While the engine doesn't have the copy, because a number is wrong or the engine refused it,
+  the page keeps it, so that it can be corrected.
+- **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
+  protocols. Output busses and MIDI tracks' volume and pan can't be assigned, and Transmit shows nothing for Transport,
+  Metronome and Control Room functions, as they are commands, which have no value (#3084).
+- **Tests:** `tests/genericremote_tests.cpp` covers saving and checking the setup, one saved before the output, every
+  status, the flags, banks and commands, learning, RPN and NRPN, the MIDI input through the dummy backend, the feedback
+  on a dummy MIDI output (changes, undo, the focused track, automation, a device unplugged and back), the smart switch,
+  auto select, Not Automated, global quick controls, UI commands and setup files. `tests/studiosetup_tests.cpp` drives
+  the page: controls, assignments and banks, Apply and Cancel, a wrong number, Learn, Import and Export; and the app
+  running a UI command and selecting the track of the control that moved.

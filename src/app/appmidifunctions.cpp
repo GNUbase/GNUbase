@@ -410,24 +410,25 @@ namespace gnubase::app
 					dialog.location = "SysEx.syx";
 				else
 					dialog.filters.push_back({"All files", "*"});
-				dialog.parent = callingWindow().id();
-				m_shell.showFileDialog(dialog,
-					[this, save, id = dialog.parent](const ui::FileDialogResult& result)
-					{
-						if (!result.error.empty())
-							logging::warning("The file dialog failed: {}", result.error);
-						const ui::Window* window = m_shell.find(id);
-						Rml::ElementDocument* editor = window != nullptr && !result.files.empty()
-							? window->context().GetDocument("sysex-editor")
-							: nullptr;
-						if (editor == nullptr)
-							return;
-						std::filesystem::path file = result.files.front();
-						if (save && file.extension().empty())
-							file += ".syx";
-						editor->SetAttribute("file", file.u8string());
-						editor->DispatchEvent(save ? "sysexsave" : "sysexopen", Rml::Dictionary());
-					});
+				chooseDocumentFile(std::move(dialog), "sysex-editor", save ? "sysexsave" : "sysexopen");
+				return Json::object();
+			});
+		// The generic remote's Import and Export (p. 1092, docs/features/generic-remote.md): the same for the studio
+		// setup dialog, with the events remotesetupopen and remotesetupsave.
+		m_lua.addFunction("ui.chooseRemoteSetup",
+			[this](const Json& parameters)
+			{
+				const bool save = parameters.is_object() && parameters.value("save", false);
+				ui::FileDialog dialog;
+				dialog.kind = save ? ui::FileDialogKind::Save : ui::FileDialogKind::Open;
+				dialog.title = save ? "Export Remote Setup" : "Import Remote Setup";
+				dialog.filters = {{"Remote setups", "xml"}};
+				if (save)
+					dialog.location = "Generic Remote.xml";
+				else
+					dialog.filters.push_back({"All files", "*"});
+				chooseDocumentFile(
+					std::move(dialog), "studio-setup-document", save ? "remotesetupsave" : "remotesetupopen");
 				return Json::object();
 			});
 		// The MIDI device manager's Export Setup and Import Setup (pp. 1110, 1115, docs/features/midi-devices.md): the

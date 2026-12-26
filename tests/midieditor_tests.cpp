@@ -670,6 +670,22 @@ TEST_CASE("a project read asked for after the binding handed on something else i
 	CHECK(again == later);
 }
 
+TEST_CASE("a project read asked for after a command that changes the project has the change (#1880)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	ui::EngineBinding& binding = app.appUi().binding();
+	ui::ProjectReads reads(binding);
+	// The binding hands on nothing between the two reads, but the first one went out before the command.
+	double before = 0.0;
+	double after = 0.0;
+	reads.read([&](const engine::Result& result) { before = result.value.at("maxVolume").get<double>(); });
+	binding.send("project.set", {{"maxVolume", 12.0}});
+	reads.read([&](const engine::Result& result) { after = result.value.at("maxVolume").get<double>(); });
+	REQUIRE(app.waitUntil([&] { return after != 0.0; }));
+	CHECK(before == 6.0);
+	CHECK(after == 12.0);
+}
+
 TEST_CASE("the MIDI menu opens the selected MIDI parts in the editor window's key, drum or list editor (#719)", "[ui]")
 {
 	test::UiApp app({1200, 700});

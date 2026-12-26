@@ -84,9 +84,125 @@
 			vertical-align: middle;
 		}
 
-		.remote-control.selected
+		.remote-control.selected, .generic-row.selected
 		{
 			font-weight: bold;
+		}
+
+		/* The Generic Remote page: its rows of fields and buttons, and the tables, which scroll on their own. */
+		.remote-row
+		{
+			display: flex;
+			align-items: center;
+			height: 28dp;
+		}
+
+		.remote-row .label
+		{
+			width: 160dp;
+		}
+
+		.remote-row button, .remote-row select, .remote-row input.text
+		{
+			margin-right: 6dp;
+		}
+
+		.remote-row .flag
+		{
+			margin: 0 12dp 0 4dp;
+		}
+
+		.remote-row input.text
+		{
+			width: 60dp;
+		}
+
+		#generic-control-name, #generic-bank-name, #generic-bank
+		{
+			width: 110dp;
+		}
+
+		.remote-row #generic-control-channel
+		{
+			width: 60dp;
+		}
+
+		#generic-banks .label
+		{
+			width: 40dp;
+		}
+
+		#generic-category-field select, #generic-action-field select
+		{
+			width: 190dp;
+		}
+
+		#generic-bank-field, #generic-category-field, #generic-action-field
+		{
+			display: flex;
+		}
+
+		#generic-device
+		{
+			width: 150dp;
+		}
+
+		.remote-table
+		{
+			height: 92dp;
+			overflow-y: auto;
+		}
+
+		.remote-table table
+		{
+			margin-top: 0;
+		}
+
+		/* Control Name, MIDI Status, Channel, Address, Max. Value and Flags */
+		.generic-controls td:nth-child(1)
+		{
+			width: 106dp;
+		}
+
+		.generic-controls td:nth-child(2)
+		{
+			width: 118dp;
+		}
+
+		.generic-controls td:nth-child(3)
+		{
+			width: 54dp;
+		}
+
+		.generic-controls td:nth-child(4)
+		{
+			width: 56dp;
+		}
+
+		.generic-controls td:nth-child(5)
+		{
+			width: 72dp;
+		}
+
+		/* Control Name, Device, Channel/Category, Value/Action and Flags */
+		.generic-assignments td:nth-child(1)
+		{
+			width: 106dp;
+		}
+
+		.generic-assignments td:nth-child(2)
+		{
+			width: 100dp;
+		}
+
+		.generic-assignments td:nth-child(3)
+		{
+			width: 124dp;
+		}
+
+		.generic-assignments td:nth-child(4)
+		{
+			width: 130dp;
 		}
 
 		/* I/O, Port System Name, Show As, Visible, State and, for MIDI, In 'All MIDI Inputs' */
@@ -615,23 +731,31 @@
 			return table.concat(rows)
 		end
 
-		local function remotePage(remote, ports, global)
-			local base = remoteBase(global)
-			local options = {option("", gnubase.ui.translate{id="studioSetup.none"}, remote.input == "")}
-			local found = remote.input == ""
+		-- A list of the MIDI inputs or outputs with None first; the port with the key current is selected, also when it
+		-- isn't there now.
+		local function portSelect(id, ports, current, input, attributes)
+			local options = {option("", gnubase.ui.translate{id="studioSetup.none"}, current == "")}
+			local found = current == ""
 			for _, port in ipairs(ports) do
-				if port.input then
-					local key = port.backend .. "/in/" .. port.id
-					local selected = key == remote.input
+				if port.input == input then
+					local key = port.backend .. (input and "/in/" or "/out/") .. port.id
+					local selected = key == current
 					found = found or selected
 					options[#options + 1] = option(key, port.backend .. " - " .. port.showAs, selected, true)
 				end
 			end
 			if not found then
-				options[#options + 1] = option(remote.input, remote.input, true, true)
+				options[#options + 1] = option(current, current, true, true)
 			end
+			return '<select id="' .. id .. '"' .. (attributes or "") .. ">" .. table.concat(options) .. "</select>"
+		end
+
+		local function remotePage(remote, ports, global)
+			local base = remoteBase(global)
 			return field(gnubase.ui.translate{id="studioSetup.midiInput"},
-				'<select id="' .. base .. '-input">' .. table.concat(options) .. "</select>") ..
+				portSelect(base .. "-input", ports, remote.input, true)) ..
+				field(gnubase.ui.translate{id="studioSetup.midiOutput"},
+					portSelect(base .. "-output", ports, remote.output, false)) ..
 				field(gnubase.ui.translate{id="studioSetup.pickupMode"},
 					checkbox('id="' .. base .. '-pickup"', remote.pickup)) ..
 				field(gnubase.ui.translate{id="studioSetup.learn"},
@@ -852,6 +976,11 @@
 			fill(document, "mpe", mpe, kept.mpe)
 			fill(document, "remote", remote, kept.remote)
 			fill(document, "global-remote", globalRemote, kept["global-remote"])
+			if keep then
+				setup.generic.showPorts(document)
+			else
+				setup.generic.load(document)
+			end
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
 			for _, item in ipairs(document:QuerySelectorAll(".devices-mpe-device")) do
@@ -905,6 +1034,10 @@
 			end
 		end
 
+		function setup.genericRemoteChanged(event)
+			undisturbed(function() setup.generic.changed(event) end)
+		end
+
 		-- The devices or ports changed, here or elsewhere: what is "audio" or "midi".
 		local function follow(what)
 			if follows() then
@@ -938,6 +1071,7 @@
 					gnubase.midi.activityListen({on = true, listener = "studioSetup"})
 					gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
 					gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+					gnubase.on("genericRemote.changed", setup.genericRemoteChanged)
 					gnubase.on("audio.changed", setup.audioChanged)
 					gnubase.on("audio.portsChanged", setup.audioChanged)
 					gnubase.on("midi.changed", setup.midiChanged)
@@ -1068,6 +1202,7 @@
 				pcall(gnubase.quickControl.learnGlobalRemote, {})
 				setup.globalLearnOn = false
 			end
+			setup.generic.stopLearning()
 		end
 
 		-- The handler goes with the document: the next one that opens loads this script again.
@@ -1075,6 +1210,7 @@
 			setup.document = nil
 			setup.left()
 			if setup.subscribed then
+				gnubase.off("genericRemote.changed", setup.genericRemoteChanged)
 				gnubase.off("midi.activity", setup.activityArrived)
 				gnubase.off("quickControl.remoteChanged", setup.remoteChanged)
 				gnubase.off("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
@@ -1152,7 +1288,7 @@
 				document:GetElementById("mpe-input"):SetAttribute("value", tostring(device))
 				setup.showMpeInput(document, device)
 			end
-			for _, name in ipairs{"system", "device", "midi", "mpe", "remote", "global-remote"} do
+			for _, name in ipairs{"system", "device", "midi", "mpe", "remote", "global-remote", "generic-remote"} do
 				document:GetElementById("page-" .. name):SetClass("shown", name == page)
 			end
 		end
@@ -1306,18 +1442,24 @@
 				end
 			end
 			local remoteInput = valueOf(document:GetElementById("remote-input")) or ""
+			local remoteOutput = valueOf(document:GetElementById("remote-output")) or ""
 			local remotePickup = checked(document:GetElementById("remote-pickup"))
 			if setup.remote ~= nil and
-				(remoteInput ~= setup.remote.input or remotePickup ~= setup.remote.pickup) then
-				call(errors, gnubase.quickControl.setRemote, {input = remoteInput, pickup = remotePickup})
+				(remoteInput ~= setup.remote.input or remoteOutput ~= setup.remote.output or
+					remotePickup ~= setup.remote.pickup) then
+				call(errors, gnubase.quickControl.setRemote,
+					{input = remoteInput, output = remoteOutput, pickup = remotePickup})
 			end
 			local globalRemoteInput = valueOf(document:GetElementById("global-remote-input")) or ""
+			local globalRemoteOutput = valueOf(document:GetElementById("global-remote-output")) or ""
 			local globalRemotePickup = checked(document:GetElementById("global-remote-pickup"))
 			if setup.globalRemote ~= nil and
-				(globalRemoteInput ~= setup.globalRemote.input or globalRemotePickup ~= setup.globalRemote.pickup) then
+				(globalRemoteInput ~= setup.globalRemote.input or globalRemoteOutput ~= setup.globalRemote.output or
+					globalRemotePickup ~= setup.globalRemote.pickup) then
 				call(errors, gnubase.quickControl.setGlobalRemote,
-					{input = globalRemoteInput, pickup = globalRemotePickup})
+					{input = globalRemoteInput, output = globalRemoteOutput, pickup = globalRemotePickup})
 			end
+			setup.generic.apply(document, errors)
 			-- Last, as it replaces the ports that the pages show.
 			local services = document:GetElementById("windows-midi-services")
 			if services ~= nil and checked(services) ~= (setup.midiServices ~= "off") then
@@ -1368,10 +1510,17 @@
 				row:QuerySelector("input.visible"):SetAttribute("checked", "")
 			end
 		end
+
+		-- For the Generic Remote page.
+		setup.widgets = {escape = escape, option = option, checkbox = checkbox, field = field, valueOf = valueOf,
+			checked = checked, portSelect = portSelect, call = call, report = report}
 	</script>
+	<script src="generic-remote.lua"/>
 </head>
-<body data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
-	oncategoryshown="StudioSetup.shown(document)" oncategoryleft="StudioSetup.left()"
+<body id="studio-setup-document" data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)"
+	onunload="StudioSetup.close()" oncategoryshown="StudioSetup.shown(document)" oncategoryleft="StudioSetup.left()"
+	onremotesetupopen="StudioSetup.generic.fileChosen(document, gnubase.genericRemote.import)"
+	onremotesetupsave="StudioSetup.generic.fileChosen(document, gnubase.genericRemote.export)"
 	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
 		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>
@@ -1383,6 +1532,7 @@
 				<listitem id="devices-mpe" value="mpe" data-i18n="studioSetup.pageMpe">Note Expression Input</listitem>
 				<listitem id="devices-remote" value="remote" data-i18n="studioSetup.pageRemote">Track Quick Controls</listitem>
 				<listitem id="devices-global-remote" value="global-remote" data-i18n="studioSetup.pageGlobalRemote">Global Quick Controls</listitem>
+				<listitem id="devices-generic-remote" value="generic-remote" data-i18n="studioSetup.pageGenericRemote">Generic Remote</listitem>
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
@@ -1390,6 +1540,7 @@
 			<div class="page" id="page-mpe"/>
 			<div class="page" id="page-remote"/>
 			<div class="page" id="page-global-remote"/>
+			<div class="page" id="page-generic-remote"/>
 		</div>
 		<div class="row">
 			<div id="studio-setup-message"/>
