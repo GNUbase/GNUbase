@@ -5041,9 +5041,9 @@ TEST_CASE("range edits put the played value at the edges of send level and pre g
 	// The points at the edges hold what the curve plays there: halfway a ramp from -60 dB to 0 dB the gain is
 	// (10^-3 + 1) / 2, about -6 dB, not -30 dB (#3065).
 	const double send2000 = 20.0 * std::log10((gain(-60.0) + gain(0.0)) / 2.0);
-	const double send3000 = 20.0 * std::log10(gain(-60.0) + 0.75 * (gain(0.0) - gain(-60.0)));
+	const double send3000 = 20.0 * std::log10((gain(-60.0) + 0.75 * (gain(0.0) - gain(-60.0))));
 	const double pre2000 = 20.0 * std::log10((gain(-24.0) + gain(6.0)) / 2.0);
-	const double pre3000 = 20.0 * std::log10(gain(-24.0) + 0.75 * (gain(6.0) - gain(-24.0)));
+	const double pre3000 = 20.0 * std::log10((gain(-24.0) + 0.75 * (gain(6.0) - gain(-24.0))));
 	REQUIRE(pointAt(send(), 2000) != nullptr);
 	REQUIRE(pointAt(send(), 3000) != nullptr);
 	REQUIRE(pointAt(pre(), 2000) != nullptr);

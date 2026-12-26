@@ -2821,7 +2821,9 @@ namespace gnubase::engine
 				addPoint(project, lane, point);
 			}
 			else if (!leftGap && !close && !project.virginTerritory)
+			{
 				addPoint(project, lane, makePoint(base, to, left, std::nullopt, true)); // the held value ends there
+			}
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
@@ -2981,7 +2983,9 @@ namespace gnubase::engine
 				addPoint(project, lane, point);
 			}
 			else if (gaps)
+			{
 				addPoint(project, lane, makePoint(base, to, last.value, std::nullopt, true));
+			}
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 		}
 
