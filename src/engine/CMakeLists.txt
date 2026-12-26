@@ -299,6 +299,7 @@ add_library(gnubase-engine STATIC
 	clock.cpp clock.h
 	controllerautomation.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
+	dawproject/noteexpressions.cpp dawproject/noteexpressions.h
 	document/arranger.cpp
 	document/audiofilecommands.cpp
 	document/audiofunctions.cpp document/audiofunctions.h
