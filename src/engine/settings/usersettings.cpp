@@ -1545,6 +1545,23 @@ namespace gnubase::engine::settings
 					"plugin.clearDefaultPreset and plugin.defaultPresets change and list them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}},
 					Json::object()},
+				{"plugins.presetFavorites",
+					"The plugin presets marked as favorites (plugin.setPresetFavorite), by plugin id: each preset's "
+					"source (plugin or user), name, location and key identify it, and favorite is true to list it "
+					"under Favorites or false to unmark one the plugin itself reports as a favorite. plugin.presets "
+					"reports the mark in each preset's favorite flag.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false},
+										{"required", Json::array({"source", "favorite"})},
+										{"properties",
+											{{"source", {{"type", "string"}, {"enum", {"plugin", "user"}}}},
+												{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
+												{"key", {{"type", "string"}}},
+												{"favorite", {{"type", "boolean"}}}}}}}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",

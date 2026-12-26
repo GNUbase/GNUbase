@@ -251,6 +251,16 @@ plugin's list is discovered once and cached by plugin id and the plugin file's m
 already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
 or loading a state into it never starts a discovery.
 
+`plugin.setPresetFavorite` marks a slot plugin's preset as a favorite or removes the mark (reference manual p. 568). The
+slot is an insert slot or a hosted instrument's slot, and the preset is named as in `plugin.loadPreset`: a user preset
+by `name`, which must exist, or a plugin preset by `source` `plugin` with its `name`, `location` and `key`. `favorite`
+true marks it and false unmarks it, also one the plugin itself reports as a favorite, and `plugin.presets` returns the
+mark in each preset's `favorite` flag. Favorites belong to the plugin and are kept in the user setting
+`plugins.presetFavorites`, not in the project: an object from plugin id to a list of presets, each with its source,
+name, location, key and favorite flag. `plugin.renamePreset` follows a user preset's favorite to its new name and
+`plugin.removePreset` drops it. Favorites do not change the order `plugin.presets` lists presets in, so
+`plugin.stepPreset` steps in the same order; the preset browser lists favorites first.
+
 `plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
 `attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
 and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
@@ -565,9 +575,11 @@ it.
 
 The field above the pop-up (`.insert-preset-field`) shows the preset that the slot loaded last (`plugin.presets`'
 `current`), or No Preset, and opens the preset browser (pp. 564, 567): the dialog of the instruments' presets
-(`instrument-presets.rml`, [instrument-rack.md](instrument-rack.md)) for the slot, which its attribute `slot` names. It
-loads, renames and removes presets, saves them with attributes and sets or clears the default one, and closes when the
-slot goes.
+(`instrument-presets.rml`, [instrument-rack.md](instrument-rack.md)) for the slot, which its attribute `slot` names. Its
+Results list favorites first and filters by a search text and by the category and style attributes; its Favorite button
+marks or unmarks the chosen hosted plugin preset with `plugin.setPresetFavorite`. It loads, renames and removes presets,
+saves them with attributes and sets or clears the default one, and closes when the slot goes. Loading a preset keeps the
+browser open, and Revert to Last Setting (p. 568) loads the preset that was selected when the browser opened again.
 
 Alt/Opt-click on a slot's Bypass sends `plugin.set` `active` instead (p. 547).
 
@@ -664,8 +676,10 @@ no line, and the drop does nothing.
 - `tests/inserts_ui_tests.cpp` also covers dragging an effect to another slot of its channel, below the last one and
   to another channel, copying it with Alt, an empty slot with nothing to drag and Alt-click on Bypass; and the preset
   browser field: saving, loading and renaming a preset in the browser, the field's name, Save as Default Preset, and
-  the browser closing with its slot. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and
-  `tests/pluginpresets_tests.cpp` the `current` preset and `plugin.savePreset` with `default`.
+  the browser closing with its slot. Its browser test for the scanned test gain marks a factory preset a favorite and
+  checks it is listed first, filters the Results by search text, category and style, keeps the browser open after a load
+  and reverts to the preset selected when it opened. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and
+  `tests/pluginpresets_tests.cpp` the `current` preset, `plugin.savePreset` with `default` and preset favorites.
 - `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
   presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
   the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
@@ -782,6 +796,9 @@ no line, and the drop does nothing.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
+  `plugin.setPresetFavorite` marks user and plugin presets in `plugins.presetFavorites`, reports them in
+  `plugin.presets`' `favorite` flag, unmarks them, and follows renamed and removed user presets, refusing a missing user
+  preset and an unknown source.
   `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject
   file, and loads the other bank into a plugin whose settings changed in its own editor. `plugin.presets`,
   `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`, `plugin.removePreset`, `plugin.copySettings` and
@@ -846,9 +863,8 @@ no line, and the drop does nothing.
   either.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Favorites of plugin presets, and filters and Revert to Last Setting in the preset browser (p. 568), are not in the
-  UI, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
-  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 

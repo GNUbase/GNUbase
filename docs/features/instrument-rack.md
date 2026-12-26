@@ -227,12 +227,15 @@ subscriptions, and different instruments have independent windows and controls.
 
 Presets on a rack slot or in its generic panel opens Instrument Sound Presets in that window (reference manual pp.
 988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
-browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
-that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
-Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
-with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
-Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
-instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
+browser lists the user's compatible presets by name, filters Results by a search text and the category and style
+attributes, and lists favorites first. Save as stores the current sound under the entered name, replacing that name;
+Load applies the selected sound and keeps the browser open, Revert to Last Setting loads the preset that was selected
+when the browser opened again, and Cancel closes it without changing the sound. Saving adds no undo step; loading is one
+undo step. Show Attribute Inspector shows the attributes the preset is saved with (reference manual pp. 795, 989):
+Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text. Missing sample files are named after
+saving. An unloaded slot disables Presets. Removing the target or replacing its instrument/project closes the browser.
+The docked rack, floating rack and panel share the same library. For a hosted instrument the presets are the plugin's,
+and the Favorite button marks or unmarks the chosen preset with `plugin.setPresetFavorite`.
 
 `instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
 `subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving

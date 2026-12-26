@@ -7,6 +7,7 @@
 		local browser = InstrumentPresets
 		local events = {"instrument.presetsChanged", "plugin.presetsChanged", "plugin.removed", "channel.changed", "track.removed",
 			"project.reset", "job.finished"}
+		local attributeNames = {"category", "subCategory", "style", "subStyle", "character", "author", "comment"}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
 		end
@@ -44,7 +45,53 @@
 			end
 			return nil
 		end
-		-- Default shows whether the chosen preset is its instrument's default preset; the actions match the selection.
+		local function copyPreset(preset)
+			local copy = {}
+			for key, value in pairs(preset) do copy[key] = value end
+			return copy
+		end
+		local function attributeOf(preset, name)
+			local attributes = preset.attributes
+			if attributes and attributes[name] and attributes[name] ~= "" then return tostring(attributes[name]) end
+			if name == "category" and preset.category and preset.category ~= "" then return tostring(preset.category) end
+			return ""
+		end
+		local function presetHaystack(preset)
+			local text = tostring(preset.name or "")
+			for _, attribute in ipairs(attributeNames) do
+				local value = attributeOf(preset, attribute)
+				if value ~= "" then text = text .. "\x1f" .. value end
+			end
+			return text:lower()
+		end
+		local function filterValues(st, name)
+			local seen, values = {}, {}
+			for _, preset in ipairs(st.presets or {}) do
+				local value = attributeOf(preset, name)
+				if value ~= "" and not seen[value] then
+					seen[value] = true
+					table.insert(values, value)
+				end
+			end
+			table.sort(values)
+			return values
+		end
+		local function fillFilter(document, id, allKey, values, chosenValue)
+			local element = document:GetElementById(id)
+			local select = Element.As.ElementFormControlSelect(element)
+			select:RemoveAll()
+			select:Add(escape(gnubase.ui.translate{id=allKey}), "")
+			local present = false
+			for _, value in ipairs(values) do
+				local index = select:Add(escape(value), value)
+				select.options[index + 1].element:SetAttribute("data-i18n-user", "")
+				if value == chosenValue then present = true end
+			end
+			if chosenValue ~= "" and not present then chosenValue = "" end
+			element:SetAttribute("value", chosenValue)
+			return chosenValue
+		end
+		-- Default and Favorite show whether the chosen preset has each mark; the actions match the selection.
 		function browser.selected(document)
 			local st = browser.current
 			if not st then return end
@@ -57,12 +104,99 @@
 				setDisabled(document, "instrument-preset-" .. action, fixed)
 			end
 			setDisabled(document, "instrument-preset-save", st.readOnly or busy)
+			setDisabled(document, "instrument-preset-favorite", busy or preset == nil or not st.hosted)
+			setDisabled(document, "instrument-preset-revert", busy or st.last == nil)
 			local button = document:GetElementById("instrument-preset-default")
 			if preset ~= nil and preset.default == true then
 				button:SetAttribute("checked", "")
 			else
 				button:RemoveAttribute("checked")
 			end
+			local favorite = document:GetElementById("instrument-preset-favorite")
+			if preset ~= nil and preset.favorite == true then
+				favorite:SetAttribute("checked", "")
+			else
+				favorite:RemoveAttribute("checked")
+			end
+		end
+		local function matchesFilters(st, preset)
+			local filters = st.filters
+			if filters.category ~= "" and attributeOf(preset, "category") ~= filters.category then return false end
+			if filters.style ~= "" and attributeOf(preset, "style") ~= filters.style then return false end
+			if filters.search ~= "" and not presetHaystack(preset):find(filters.search:lower(), 1, true) then
+				return false
+			end
+			return true
+		end
+		local function shownPresets(st)
+			local shown = {}
+			for index, preset in ipairs(st.presets or {}) do
+				if matchesFilters(st, preset) then table.insert(shown, {index = index, preset = preset}) end
+			end
+			-- Favorites come first; the rest keep the plugin.presets order.
+			table.sort(shown, function(a, b)
+				local aFavorite = a.preset.favorite == true
+				local bFavorite = b.preset.favorite == true
+				if aFavorite ~= bFavorite then return aFavorite end
+				return a.index < b.index
+			end)
+			return shown
+		end
+		local function showList(document)
+			local st = browser.current
+			if not st then return end
+			local element = document:GetElementById("instrument-preset-list")
+			local shown = shownPresets(st)
+			local previous = chosen(document)
+			local selected, kept = previous, false
+			for _, entry in ipairs(shown) do
+				if presetValue(st, entry.preset, entry.index) == previous then kept = true; break end
+			end
+			if not kept then
+				selected = ""
+				for _, entry in ipairs(shown) do
+					if entry.preset.current == true then
+						selected = presetValue(st, entry.preset, entry.index)
+						kept = true
+						break
+					end
+				end
+				if not kept and #shown > 0 then
+					selected = presetValue(st, shown[1].preset, shown[1].index)
+					kept = true
+				end
+			end
+			-- A select's inner_rml would add the options to those it has.
+			local select = Element.As.ElementFormControlSelect(element)
+			select:RemoveAll()
+			for _, entry in ipairs(shown) do
+				local value = presetValue(st, entry.preset, entry.index)
+				local added = select:Add(escape(entry.preset.name), value)
+				select.options[added + 1].element:SetAttribute("data-i18n-user", "")
+			end
+			if #shown == 0 then
+				local key = #(st.presets or {}) > 0 and "instrumentPresets.noMatches"
+					or (st.hosted and "instrumentPresets.noHostedPresets" or "instrumentPresets.noPresets")
+				select:Add(escape(gnubase.ui.translate{id=key}), "")
+			end
+			element:SetAttribute("value", kept and selected or "")
+			document:GetElementById("instrument-preset-label").inner_rml =
+				escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.preset" or "instrumentPresets.userPreset"})
+			if not st.initialized then
+				if st.hosted then
+					for _, preset in ipairs(st.presets or {}) do
+						if preset.current == true then
+							st.last = copyPreset(preset)
+							break
+						end
+					end
+				else
+					local preset = chosenPreset(st, kept and selected or "")
+					if preset then st.last = copyPreset(preset) end
+				end
+				st.initialized = true
+			end
+			browser.selected(document)
 		end
 		local function refresh(document)
 			local st = browser.current
@@ -93,32 +227,26 @@
 			end
 			st.plugin = st.hosted and st.instrument or nil
 			st.presets, st.pending = presets, pending
-			local element = document:GetElementById("instrument-preset-list")
-			local selected, kept = chosen(document), false
-			-- A select's inner_rml would add the options to those it has.
-			local select = Element.As.ElementFormControlSelect(element)
-			select:RemoveAll()
-			for index, preset in ipairs(presets) do
-				local value = presetValue(st, preset, index)
-				local added = select:Add(escape(preset.name), value)
-				select.options[added + 1].element:SetAttribute("data-i18n-user", "")
-				-- It opens with the preset that was loaded last.
-				if value == selected or (not st.listed and preset.current) then selected, kept = value, true end
-			end
-			if #presets == 0 then
-				select:Add(escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.noHostedPresets"
-					or "instrumentPresets.noPresets"}), "")
-			end
-			local first = #presets > 0 and presetValue(st, presets[1], 1) or ""
-			element:SetAttribute("value", kept and selected or first)
-			document:GetElementById("instrument-preset-label").inner_rml =
-				escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.preset" or "instrumentPresets.userPreset"})
-			st.refreshing, st.listed = false, true
-			browser.selected(document)
+			st.filters.category = fillFilter(document, "instrument-preset-filter-category",
+				"instrumentPresets.allCategories", filterValues(st, "category"), st.filters.category)
+			st.filters.style = fillFilter(document, "instrument-preset-filter-style",
+				"instrumentPresets.allStyles", filterValues(st, "style"), st.filters.style)
+			showList(document)
+			st.refreshing = false
 			if st.refreshAgain then
 				st.refreshAgain = false
 				refresh(document)
 			end
+		end
+		function browser.filterChanged(document)
+			local st = browser.current
+			if not st or st.refreshing then return end
+			st.filters.search = tostring(document:GetElementById("instrument-preset-search"):GetAttribute("value") or "")
+			st.filters.category = tostring(
+				document:GetElementById("instrument-preset-filter-category"):GetAttribute("value") or "")
+			st.filters.style = tostring(
+				document:GetElementById("instrument-preset-filter-style"):GetAttribute("value") or "")
+			showList(document)
 		end
 		local function finishJob(document, job)
 			local st = browser.current
@@ -211,9 +339,24 @@
 				on and gnubase.ui.translate{id="instrumentPresets.noDefault"}
 					or gnubase.ui.translate{id="instrumentPresets.defaultPresetSet"})
 		end
-		function browser.open(document)
-			browser.current = {document = document}
+		function browser.favorite(document)
 			local st = browser.current
+			if not st then return end
+			local preset = chosenPreset(st, chosen(document))
+			if not preset or not st.hosted then return end
+			local favorite = preset.favorite ~= true
+			library(document, gnubase.plugin.setPresetFavorite,
+				{slot = target(document), name = preset.name, source = preset.source, location = preset.location,
+					key = preset.key, favorite = favorite},
+				gnubase.ui.translate{id = favorite and "instrumentPresets.favoriteAdded"
+					or "instrumentPresets.favoriteRemoved"})
+		end
+		function browser.open(document)
+			browser.current = {document = document, presets = {}, filters = {search = "", category = "", style = ""}}
+			local st = browser.current
+			local search = document:GetElementById("instrument-preset-search")
+			search:SetAttribute("placeholder", gnubase.ui.translate{id = "instrumentPresets.search"})
+			search:SetAttribute("value", "")
 			st.follow = function(event)
 				if event.name == "job.finished" then
 					finishJob(document, event.data.job)
@@ -252,7 +395,6 @@
 			end
 		end
 		-- Show Attribute Inspector (reference manual p. 989): the attributes the preset is saved with.
-		local attributeNames = {"category", "subCategory", "style", "subStyle", "character", "author", "comment"}
 		function browser.attributes(document)
 			local section = document:GetElementById("instrument-preset-attributes")
 			local shown = not section:IsClassSet("shown")
@@ -294,30 +436,39 @@
 				message(document, gnubase.ui.translate{id="instrumentPresets.saved"})
 			end
 		end
-		function browser.load(document)
+		local function loadPreset(document, preset)
 			local st = browser.current
-			if not st then return end
-			local channel = target(document)
+			if not st or not preset then return end
 			if st.hosted then
-				local preset = chosenPreset(st, chosen(document))
-				if not preset then return end
-				startJob(document, gnubase.plugin.loadPreset, {slot = channel, name = preset.name,
-					source = preset.source, location = preset.location, key = preset.key, category = preset.category},
+				startJob(document, gnubase.plugin.loadPreset, {slot = target(document), name = preset.name,
+					source = preset.source, location = preset.location, key = preset.key,
+					category = preset.category or ""},
 					function(doc, job)
 						if job.state == "done" then
-							doc:Close()
+							refresh(doc)
 						else
 							jobFailed(doc, job)
 						end
 					end)
 				return
 			end
-			local ok, result = pcall(gnubase.instrument.loadPreset, {channel = channel, name = chosen(document)})
+			local ok, result = pcall(gnubase.instrument.loadPreset,
+				{channel = target(document), name = preset.name})
 			if not ok then
 				userMessage(document, result)
 				return
 			end
-			document:Close()
+			refresh(document)
+		end
+		function browser.load(document)
+			local st = browser.current
+			if not st then return end
+			loadPreset(document, chosenPreset(st, chosen(document)))
+		end
+		function browser.revert(document)
+			local st = browser.current
+			if not st or not st.last then return end
+			loadPreset(document, st.last)
 		end
 	</script>
 </head>
@@ -325,6 +476,14 @@
 	data-i18n-document-title="instrumentPresets.title">
 	<dialog id="instrument-presets-dialog">
 		<div class="dialog-titlebar" data-i18n="instrumentPresets.dialogTitle"/>
+		<div class="preset-row"><input id="instrument-preset-search" type="text"
+			data-i18n-title="instrumentPresets.search"
+			onchange="InstrumentPresets.filterChanged(document)"/></div>
+		<div class="preset-row">
+			<select id="instrument-preset-filter-category" data-i18n-title="instrumentPresets.filterCategory"
+				onchange="InstrumentPresets.filterChanged(document)"/>
+			<select id="instrument-preset-filter-style" data-i18n-title="instrumentPresets.filterStyle"
+				onchange="InstrumentPresets.filterChanged(document)"/></div>
 		<div class="preset-row"><label id="instrument-preset-label" for="instrument-preset-list"/>
 			<select id="instrument-preset-list" onchange="InstrumentPresets.selected(document)"/></div>
 		<div class="preset-buttons">
@@ -332,6 +491,8 @@
 				data-i18n="instrumentPresets.rename" onclick="InstrumentPresets.rename(document)"/>
 			<button id="instrument-preset-remove" disabled data-i18n="common.remove"
 				onclick="InstrumentPresets.remove(document)"/>
+			<button id="instrument-preset-favorite" disabled data-i18n-title="instrumentPresets.favoriteTip"
+				data-i18n="instrumentPresets.favorite" onclick="InstrumentPresets.favorite(document)"/>
 			<button id="instrument-preset-default" disabled data-i18n-title="instrumentPresets.defaultTip"
 				data-i18n="instrumentPresets.default" onclick="InstrumentPresets.default(document)"/></div>
 		<div class="preset-row"><label for="instrument-preset-name" data-i18n="instrumentPresets.saveAs"/>
@@ -354,7 +515,9 @@
 			<div class="preset-row"><label for="instrument-preset-comment" data-i18n="instrumentPresets.comment"/>
 				<input id="instrument-preset-comment" type="text" attribute="comment"/></div></div>
 		<p id="instrument-preset-message"/>
-		<div class="preset-buttons"><button result="cancel" data-i18n="common.cancel"/>
+		<div class="preset-buttons"><button id="instrument-preset-revert" disabled data-i18n-title="instrumentPresets.revertTip"
+				data-i18n="instrumentPresets.revert" onclick="InstrumentPresets.revert(document)"/>
+			<button result="cancel" data-i18n="common.cancel"/>
 			<button id="instrument-preset-save" data-i18n="common.save" onclick="InstrumentPresets.save(document)"/>
 			<button id="instrument-preset-load" disabled class="primary" data-i18n="instrumentPresets.load"
 				onclick="InstrumentPresets.load(document)"/></div>

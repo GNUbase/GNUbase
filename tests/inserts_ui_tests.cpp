@@ -390,13 +390,15 @@ TEST_CASE("the insert rack's preset browser loads, renames and sets the default 
 		app.waitUntil([&] { return element(app, window, "#instrument-preset-message").value("text", "") == "Saved"; }));
 	setValue(3.0);
 	click(app, window, "#instrument-preset-load");
-	REQUIRE(app.waitUntil(closed));
-	CHECK(value(slotId) == -6.0);
+	REQUIRE(app.waitUntil([&] { return value(slotId) == -6.0; }));
+	// The browser stays open after loading, so Revert to Last Setting can return to the setting it opened with.
+	CHECK(!closed());
 	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("text") == "Quiet & soft"; }));
 
 	// Renamed.
-	open();
 	click(app, window, "#instrument-preset-name");
+	app.ui().key(window, "Mod+A");
+	app.ui().key(window, "Backspace");
 	app.ui().text(window, "Softer");
 	click(app, window, "#instrument-preset-rename");
 	REQUIRE(app.waitUntil([&] { return presets().at(0).at("name") == "Softer"; }));
@@ -1335,6 +1337,177 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return elements(app, window, menu + " menuitem.insert-preset").size() == 3; }));
 	CHECK(elements(app, window, item("user", "Stage")).empty());
 	CHECK(element(app, window, deleteItem).at("attributes").contains("disabled"));
+}
+
+TEST_CASE(
+	"the insert rack's preset browser lists favorites first, filters its results and reverts the last setting", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "gain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForGainPlugin(app);
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Json slot = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:gain"}}).at("slot");
+	const uint64_t slotId = slot.at("id").get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+	Json gainTarget;
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters = app.call("parameter.list", {{"channel", guitar.channel}}).at("parameters");
+			const auto found = std::find_if(parameters.begin(), parameters.end(),
+				[&](const Json& parameter)
+				{
+					const Json& target = parameter.at("target");
+					return target.at("type") == "plugin" && target.at("slot") == slotId &&
+						parameter.at("name") == "Gain";
+				});
+			if (found == parameters.end())
+				return false;
+			gainTarget = found->at("target");
+			return true;
+		},
+		std::chrono::seconds(30)));
+	const auto parameterValue = [&]
+	{
+		return app.call("parameter.get", {{"channel", guitar.channel}, {"target", gainTarget}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	app.call("plugin.savePreset",
+		{{"slot", slotId}, {"name", "Warm"}, {"attributes", {{"category", "Pad"}, {"style", "Warm"}}}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json listed = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::any_of(listed.begin(), listed.end(),
+				[](const Json& preset) { return preset.at("source") == "user" && preset.at("name") == "Warm"; });
+		},
+		std::chrono::seconds(30)));
+
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	const std::string first = rack + " .insert[slot=0]";
+	const std::string field = first + " .insert-preset-field";
+	const std::string dialog = "#instrument-presets-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field).size() == 1; }));
+	click(app, window, field);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+
+	const auto options = [&] { return test::selectOptions(app, "#instrument-preset-list", window); };
+	const auto names = [&]
+	{
+		std::vector<std::string> result;
+		for (const Json& option : options())
+			result.push_back(option.at("text").get<std::string>());
+		return result;
+	};
+	const auto selectedValue = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, window))
+			if (option.at("selected").get<bool>())
+				return option.at("value").get<std::string>();
+		return std::string();
+	};
+	const auto choose = [&](const std::string& selector, const std::string& value)
+	{
+		const Json listed = test::selectOptions(app, selector, window);
+		size_t wanted = listed.size();
+		size_t current = 0;
+		for (size_t i = 0; i < listed.size(); ++i)
+		{
+			if (listed[i].at("value") == value)
+				wanted = i;
+			if (listed[i].at("selected").get<bool>())
+				current = i;
+		}
+		REQUIRE(wanted < listed.size());
+		click(app, window, selector);
+		while (current < wanted)
+		{
+			app.ui().key(window, "Down");
+			++current;
+		}
+		while (current > wanted)
+		{
+			app.ui().key(window, "Up");
+			--current;
+		}
+		click(app, window, selector);
+		REQUIRE(app.waitUntil([&] { return selectedValue(selector) == value; }));
+	};
+	const auto search = [&](const std::string& text)
+	{
+		click(app, window, "#instrument-preset-search");
+		app.ui().key(window, "Mod+A");
+		app.ui().key(window, "Backspace");
+		if (!text.empty())
+			app.ui().text(window, text);
+		app.ui().key(window, "Enter");
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	REQUIRE(app.waitUntil([&] { return options().size() == 4; }, std::chrono::seconds(30)));
+	CHECK(names() == std::vector<std::string>{"Unity", "Loud", "Quiet", "Warm"});
+
+	// The Results list filters by text, category and style attributes.
+	search("lou");
+	REQUIRE(app.waitUntil([&] { return names() == std::vector<std::string>{"Loud"}; }));
+	search("");
+	REQUIRE(app.waitUntil([&] { return names().size() == 4; }));
+	choose("#instrument-preset-filter-category", "Pad");
+	REQUIRE(app.waitUntil([&] { return names() == std::vector<std::string>{"Warm"}; }));
+	choose("#instrument-preset-filter-category", "");
+	REQUIRE(app.waitUntil([&] { return names().size() == 4; }));
+	choose("#instrument-preset-filter-style", "Warm");
+	REQUIRE(app.waitUntil([&] { return names() == std::vector<std::string>{"Warm"}; }));
+	choose("#instrument-preset-filter-style", "");
+	REQUIRE(app.waitUntil([&] { return names().size() == 4; }));
+
+	// Marking a plugin preset as a favorite lists it first, and the engine keeps the mark.
+	choose("#instrument-preset-list", "3"); // Quiet
+	click(app, window, "#instrument-preset-favorite");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json listed = app.call("plugin.presets", {{"slot", slotId}}).at("presets");
+			return std::any_of(listed.begin(), listed.end(),
+				[](const Json& preset) { return preset.at("name") == "Quiet" && preset.at("favorite") == true; });
+		}));
+	REQUIRE(app.waitUntil([&] { return names() == std::vector<std::string>{"Quiet", "Unity", "Loud", "Warm"}; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, "#instrument-preset-favorite").at("attributes").contains("checked"); }));
+
+	// Loading keeps the browser open; Revert to Last Setting returns to the preset selected when it opened.
+	click(app, window, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == -12.0; }, std::chrono::seconds(30)));
+	CHECK(elements(app, window, dialog).size() == 1);
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+	click(app, window, field);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return options().size() == 4; }));
+	CHECK(!element(app, window, "#instrument-preset-revert").at("attributes").contains("disabled"));
+	choose("#instrument-preset-list", "2"); // Loud
+	click(app, window, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == 6.0; }, std::chrono::seconds(30)));
+	CHECK(elements(app, window, dialog).size() == 1);
+	click(app, window, "#instrument-preset-revert");
+	REQUIRE(app.waitUntil([&] { return parameterValue() == -12.0; }, std::chrono::seconds(30)));
+	CHECK(elements(app, window, dialog).size() == 1);
 }
 #endif
 
