@@ -994,7 +994,7 @@ TEST_CASE("the remote proxy covers every plugin extension id of the API", "[inte
 		plugin::Latency::extensionId(), plugin::Tail::extensionId(), plugin::Render::extensionId(),
 		plugin::KeySwitches::extensionId(), plugin::Voices::extensionId(), plugin::ContextMenu::extensionId(),
 		plugin::RemoteControls::extensionId(), plugin::Gui::extensionId(), plugin::TrackInfoListener::extensionId(),
-		plugin::LowLatency::extensionId(), plugin::NoteExpressions::extensionId()};
+		plugin::LowLatency::extensionId(), plugin::NoteExpressions::extensionId(), plugin::MenuPopup::extensionId()};
 	LocalHost host;
 	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
 	for (const std::string_view id : ids)
@@ -2585,6 +2585,7 @@ TEST_CASE("the host process checks blocks and activation against what the plugin
 	create.string("test:gain");
 	create.string("");
 	create.u8(0); // no track info
+	create.u8(0); // no menus
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
@@ -2655,6 +2656,7 @@ TEST_CASE("the host process hands a block's slot back only once the block's answ
 	create.string("test:stall");
 	create.string("");
 	create.u8(0); // no track info
+	create.u8(0); // no menus
 	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 5s).ok);
 	ipc::Connection audio = ipc::Connection::create(plugin::remote::audioConfig(2, 2, g_maxFrames));
 	plugin::remote::Writer activate;
@@ -4139,6 +4141,44 @@ TEST_CASE("the plugin protocol's reader never reads past its data", "[unit]")
 	CHECK(!plugin::remote::read(truncated, info));
 }
 
+TEST_CASE("the entries a plugin adds to the host's menu are checked: count, labels and submenus", "[unit]")
+{
+	using plugin::MenuItem;
+	const MenuItem entry{MenuItem::Kind::Entry, 1, "Entry", true, false};
+	const MenuItem begin{MenuItem::Kind::BeginSubmenu, 0, "More", true, false};
+	const MenuItem end{MenuItem::Kind::EndSubmenu, 0, "", true, false};
+	CHECK(plugin::remote::validMenu({}));
+	CHECK(plugin::remote::validMenu({entry, begin, begin, entry, end, end, entry}));
+	CHECK(!plugin::remote::validMenu({begin, entry}));
+	CHECK(!plugin::remote::validMenu({end, begin}));
+	CHECK(!plugin::remote::validMenu({begin, end, end}));
+
+	CHECK(plugin::remote::validMenu(std::vector<MenuItem>(plugin::remote::g_maxMenuItems, entry)));
+	CHECK(!plugin::remote::validMenu(std::vector<MenuItem>(plugin::remote::g_maxMenuItems + 1, entry)));
+	MenuItem labelled = entry;
+	labelled.label.assign(plugin::remote::g_maxMenuLabel, 'x');
+	CHECK(plugin::remote::validMenu({labelled}));
+	plugin::remote::Writer largest; // a question with the largest menu: no larger one is taken from a host process
+	for (uint32_t field = 0; field < 4; ++field) // the time left, the parameter and the position
+		largest.u32(field);
+	write(largest, std::vector<MenuItem>(plugin::remote::g_maxMenuItems, labelled));
+	CHECK(largest.data().size() == plugin::remote::g_maxQuestion);
+	labelled.label += 'x';
+	CHECK(!plugin::remote::validMenu({labelled}));
+
+	for (const char* valid : {"\xc3\xbc", "\xe2\x82\xac 1", "\xf0\x9f\x8e\xb9"})
+	{
+		labelled.label = valid;
+		CHECK(plugin::remote::validMenu({labelled}));
+	}
+	// Not valid UTF-8: a byte on its own, cut short, overlong, a surrogate and beyond Unicode.
+	for (const char* invalid : {"a\xfc", "\x80", "\xe2\x82", "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80"})
+	{
+		labelled.label = invalid;
+		CHECK(!plugin::remote::validMenu({labelled}));
+	}
+}
+
 TEST_CASE("the plugin protocol reads at most one audio port request per port", "[unit]")
 {
 	const auto roundTrip = [](uint32_t count)
@@ -4367,6 +4407,261 @@ TEST_CASE("the host process serves the timers and file descriptor watches a plug
 #ifndef _WIN32
 	CHECK(unregistered.files == 1);
 #endif
+}
+
+namespace
+{
+	// A plugin with an editor that keeps what it hears of its popups.
+	class MenuPlugin final : public plugin::Plugin, public plugin::MenuPopup, public plugin::Gui
+	{
+	public:
+		const plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		plugin::ProcessStatus process(const plugin::Process& /*process*/) noexcept override
+		{
+			return plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return plugin::provide<plugin::MenuPopup, plugin::Gui>(this, id);
+		}
+
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			++closed;
+			lastPopup = popup;
+			lastChosen = chosen;
+			lastAction = action;
+		}
+
+		bool guiIsApiSupported(plugin::WindowApi /*api*/, bool /*floating*/) const override { return true; }
+		bool guiCreate(plugin::WindowApi /*api*/, bool /*floating*/) override { return true; }
+		void guiDestroy() override {}
+		bool guiSetScale(double /*scale*/) override { return true; }
+		bool guiSize(uint32_t& /*width*/, uint32_t& /*height*/) const override { return false; }
+		bool guiCanResize() const override { return false; }
+		bool guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const override { return false; }
+		bool guiSetSize(uint32_t /*width*/, uint32_t /*height*/) override { return false; }
+		bool guiSetParent(const plugin::WindowHandle& /*parent*/) override { return true; }
+		bool guiSetTransient(const plugin::WindowHandle& /*owner*/) override { return true; }
+		bool guiShow() override { return true; }
+		bool guiHide() override { return true; }
+
+		int closed = 0;
+		uint32_t lastPopup = 0;
+		bool lastChosen = false;
+		uint32_t lastAction = 0;
+
+	private:
+		plugin::Descriptor m_descriptor{"test:menu", "test", "org.gnubase.test.menu", "Menu", "GNUbase", "1", {}};
+	};
+}
+
+TEST_CASE("the stub tells a plugin only of its open popup and of the entries it offered", "[unit]")
+{
+	using plugin::MenuItem;
+	using plugin::remote::Message;
+	plugin::remote::PluginStub stub;
+	uint32_t shown = 0;
+	int questions = 0;
+	const auto answer = [&](Message question, const std::vector<uint8_t>& /*body*/, std::vector<uint8_t>& reply)
+	{
+		++questions;
+		plugin::remote::Writer writer;
+		if (question == Message::HostMenuPopupWith)
+			writer.u32(++shown);
+		else
+			writer.u8(1);
+		reply = writer.data();
+		return true;
+	};
+	stub.setHostMenus(plugin::remote::OffersContextMenu, answer);
+	CHECK(plugin::extension<plugin::HostContextMenu>(stub) != nullptr);
+	CHECK(plugin::extension<plugin::HostMenuPopup>(stub) == nullptr); // the engine has none
+	stub.setHostMenus(plugin::remote::OffersContextMenu | plugin::remote::OffersMenuPopup, answer);
+	REQUIRE(plugin::extension<plugin::HostMenuPopup>(stub) != nullptr);
+
+	auto owned = std::make_unique<MenuPlugin>();
+	const MenuPlugin& plugin = *owned;
+	stub.setPlugin(std::move(owned));
+	const auto handle = [&](Message type, const plugin::remote::Writer& body)
+	{
+		plugin::remote::Reader request(body.data());
+		plugin::remote::Writer reply;
+		std::string error;
+		return stub.handle(type, request, reply, error);
+	};
+	const auto close = [&](uint32_t popup, uint32_t action)
+	{
+		plugin::remote::Writer body;
+		body.u32(popup);
+		body.u8(1);
+		body.u32(action);
+		REQUIRE(handle(Message::HostMenuClosed, body));
+	};
+	const std::vector<MenuItem> items{
+		{MenuItem::Kind::Entry, 5, "On", true, false}, {MenuItem::Kind::Entry, 6, "Off", false, false}};
+	const auto open = [&] { return stub.popUpHostMenu(plugin::g_noParam, items, 1, 2); };
+
+	REQUIRE(open() == 1);
+	close(2, 5); // another popup
+	CHECK(plugin.closed == 0);
+	close(1, 5);
+	CHECK(plugin.closed == 1);
+	CHECK(plugin.lastPopup == 1);
+	CHECK(plugin.lastChosen);
+	CHECK(plugin.lastAction == 5);
+	close(1, 5); // closed already
+	CHECK(plugin.closed == 1);
+	REQUIRE(open() == 2);
+	close(2, 6); // a disabled entry: closed without a choice
+	CHECK(plugin.closed == 2);
+	CHECK(!plugin.lastChosen);
+
+	// A popup without entries of the plugin replaces the open one, and closing the editor drops it.
+	REQUIRE(open() == 3);
+	REQUIRE(stub.hostContextMenuPopup(plugin::g_noParam, 1, 2));
+	close(3, 5);
+	CHECK(plugin.closed == 2);
+	REQUIRE(open() == 4);
+	REQUIRE(handle(Message::GuiDestroy, {}));
+	close(4, 5);
+	CHECK(plugin.closed == 2);
+
+	CHECK(!handle(Message::HostMenuClosed, {})); // cut short
+
+	// Neither broken entries nor a call off the main thread reach the engine.
+	questions = 0;
+	CHECK(stub.popUpHostMenu(plugin::g_noParam, {{MenuItem::Kind::EndSubmenu, 0, "", true, false}}, 1, 2) == 0);
+	bool offThread = true;
+	std::thread([&] { offThread = stub.hostContextMenuCanPopup(); }).join();
+	CHECK(!offThread);
+	CHECK(questions == 0);
+}
+
+namespace
+{
+	// The engine's side of the menu for test:menu: notes the entries it runs.
+	class MenuEngine final : public plugin::Host, public plugin::HostContextMenu
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostContextMenu>(this, id); }
+		bool populateHostContextMenu(uint32_t /*param*/, std::vector<plugin::MenuItem>& /*items*/) override
+		{
+			return false;
+		}
+		bool performHostContextMenuAction(uint32_t /*param*/, uint32_t action) override
+		{
+			performed.push_back(action);
+			return true;
+		}
+		bool hostContextMenuCanPopup() const override { return false; }
+		bool hostContextMenuPopup(uint32_t /*param*/, int32_t /*x*/, int32_t /*y*/) override { return false; }
+
+		std::vector<uint32_t> performed;
+	};
+
+	// test:menu in a host process of its own, whose questions only the test answers, with refresh().
+	struct MenuFixture
+	{
+		MenuFixture()
+		{
+			REQUIRE(remote.init());
+			remote.onNotification(
+				[this]
+				{
+					++notified;
+					while (hold)
+						std::this_thread::sleep_for(1ms);
+				});
+		}
+		~MenuFixture() { hold = false; }
+		MenuFixture(const MenuFixture&) = delete;
+		MenuFixture& operator=(const MenuFixture&) = delete;
+		MenuFixture(MenuFixture&&) = delete;
+		MenuFixture& operator=(MenuFixture&&) = delete;
+
+		static std::shared_ptr<plugin::remote::HostConnection> launch()
+		{
+			plugin::remote::LaunchOptions options;
+			options.executable = GNUBASE_PLUGINHOST;
+			return plugin::remote::HostConnection::launch(options);
+		}
+		static plugin::remote::Deadlines deadlines()
+		{
+			plugin::remote::Deadlines patient;
+			patient.query = 30s; // so a loaded machine doesn't make the test's own calls late
+			return patient;
+		}
+		void ask(double value)
+		{
+			plugin::EventList in(1);
+			plugin::EventList out(4);
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.param = 1;
+			event.value = value;
+			in.push(event);
+			remote.flushParams(in, out);
+		}
+
+		MenuEngine engine;
+		std::atomic<int> notified{0};
+		std::atomic<bool> hold{false}; // the plugin control thread stays in the next notification
+		plugin::remote::RemotePlugin remote{"test:menu", "", launch(), deadlines(), &engine};
+	};
+}
+
+TEST_CASE("a menu question outside a request is over once the rest of the plugin's time is", "[integration]")
+{
+	MenuFixture f;
+	// The first answer comes so late that the second question has at most 300 ms left. On a loaded machine it can come
+	// too late altogether: then there is no second question, and the plugin asks again.
+	REQUIRE(eventually(
+		[&]
+		{
+			f.engine.performed.clear();
+			f.notified = 0;
+			f.ask(1.0);
+			if (!eventually([&] { return f.notified == 1; }))
+				return false;
+			std::this_thread::sleep_for(700ms);
+			f.remote.refresh();
+			const auto end = std::chrono::steady_clock::now() + plugin::remote::g_answerTimeout;
+			while (f.notified < 2 && std::chrono::steady_clock::now() < end)
+				std::this_thread::sleep_for(1ms);
+			return f.notified == 2;
+		}));
+	REQUIRE(f.engine.performed == std::vector<uint32_t>{1});
+
+	// The plugin has given up on it, but sends nothing that says so. A whole second hasn't passed yet.
+	std::this_thread::sleep_for(400ms);
+	f.remote.refresh();
+	CHECK(f.engine.performed == std::vector<uint32_t>{1});
+}
+
+TEST_CASE("a menu question that the engine reads only after the plugin gave up is over", "[integration]")
+{
+	MenuFixture f;
+	// The plugin control thread is busy while the plugin asks and gives up, so the question is new when it reads it.
+	f.hold = true;
+	f.ask(2.0);
+	REQUIRE(eventually([&] { return f.notified == 1; }));
+	std::thread request([&] { f.ask(3.0); });
+	std::this_thread::sleep_for(plugin::remote::g_answerTimeout + 500ms);
+	f.hold = false;
+	request.join(); // the reply, which follows the question, says that the plugin has gone on
+	CHECK(f.notified == 2);
+	f.remote.refresh();
+	CHECK(f.engine.performed.empty());
 }
 
 TEST_CASE("a plugin's side-chain input is delay-compensated in process and through a host process", "[integration]")

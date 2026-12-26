@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #include "platform/process.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -72,7 +73,7 @@ namespace gnubase::pluginhost
 	{
 		while (m_exitCode < 0)
 		{
-			const ipc::WaitResult wait = m_control.waitForControl(g_poll);
+			const ipc::WaitResult wait = m_control.waitForControl(m_waiting.empty() ? g_poll : 0ms);
 			EditorFrames::pump([this] { serve(); });
 			if (m_exitCode >= 0)
 				break;
@@ -106,13 +107,14 @@ namespace gnubase::pluginhost
 		};
 		const ServingEnd end{m_serving};
 		ipc::ReadStatus status = ipc::ReadStatus::Empty;
-		while (m_exitCode < 0 && (status = m_reader.read(m_message)) == ipc::ReadStatus::Ok)
+		while (m_exitCode < 0 && (status = next(m_message)) == ipc::ReadStatus::Ok)
 			handle(m_message);
 		if (status == ipc::ReadStatus::Corrupt)
 		{
 			logging::error("The engine broke the protocol");
 			m_exitCode = 3;
 		}
+		m_answerTime = g_answerTimeout; // no request of the engine waits behind the questions so far
 		if (m_exitCode < 0)
 		{
 			// What the plugins asked of the engine.
@@ -147,6 +149,63 @@ namespace gnubase::pluginhost
 		return released;
 	}
 
+	ipc::ReadStatus PluginHost::next(ControlMessage& message)
+	{
+		if (m_waiting.empty())
+			return m_reader.read(message);
+		message = std::move(m_waiting.front());
+		m_waiting.pop_front();
+		return ipc::ReadStatus::Ok;
+	}
+
+	bool PluginHost::ask(
+		Message question, uint32_t instance, const std::vector<uint8_t>& body, std::vector<uint8_t>& answer)
+	{
+		// The plugin is in the middle of a call on this thread, so requests that arrive meanwhile wait until it
+		// returns. They wait behind all of its questions, which share one time limit.
+		const auto asked = std::chrono::steady_clock::now();
+		const auto deadline = asked + m_answerTime;
+		struct Spent
+		{
+			std::chrono::steady_clock::duration& left;
+			std::chrono::steady_clock::time_point asked;
+			~Spent() { left -= std::min(left, std::chrono::steady_clock::now() - asked); }
+		};
+		const Spent spent{m_answerTime, asked};
+		const auto timeout = std::chrono::duration_cast<std::chrono::milliseconds>(m_answerTime);
+		if (timeout <= 0ms)
+			return false; // the last ones have used it up
+		if (++m_question == 0)
+			++m_question;
+		Writer timed;
+		timed.u32(static_cast<uint32_t>(timeout.count())); // the engine leaves it out once that is over
+		timed.raw(body.data(), body.size());
+		if (m_writer.send(question, ControlHeader{m_question, instance}, timed.data(), timeout) != SendResult::Sent)
+			return false;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const ipc::WaitResult wait = m_control.waitForControl(g_poll);
+			ControlMessage message;
+			ipc::ReadStatus status = ipc::ReadStatus::Empty;
+			while ((status = m_reader.read(message)) == ipc::ReadStatus::Ok)
+			{
+				if (message.type != Message::Answer)
+				{
+					m_waiting.push_back(std::move(message));
+					message = ControlMessage();
+				}
+				else if (message.header.request == m_question && !message.tooLarge)
+				{
+					answer = std::move(message.body);
+					return true;
+				}
+			}
+			if (status == ipc::ReadStatus::Corrupt || wait == ipc::WaitResult::PeerClosed)
+				return false; // the main loop ends the process
+		}
+		return false;
+	}
+
 	void PluginHost::send(Message type, const ControlHeader& header, const std::vector<uint8_t>& body)
 	{
 		if (m_writer.send(type, header, body, g_sendTimeout) != SendResult::Sent)
@@ -179,6 +238,8 @@ namespace gnubase::pluginhost
 	void PluginHost::handle(const ControlMessage& message)
 	{
 		const ControlHeader& header = message.header;
+		if (message.type == Message::Answer)
+			return; // it came too late: the plugin has given up on it
 		if (message.tooLarge)
 		{
 			reply(header, false, "the request is too large", {});
@@ -277,6 +338,7 @@ namespace gnubase::pluginhost
 		plugin::TrackInfo track;
 		const bool hasTrack = request.u8() != 0;
 		const bool trackRead = !hasTrack || read(request, track);
+		const uint8_t menus = request.u8();
 		if (!trackRead || !request.ok() || instance == 0 || m_stubs.count(instance) != 0)
 		{
 			error = "invalid request";
@@ -285,6 +347,9 @@ namespace gnubase::pluginhost
 		auto stub = std::make_unique<PluginStub>(m_editorFrames.factory());
 		if (hasTrack)
 			stub->setTrackInfo(std::move(track)); // before init(), so the plugin can read it there
+		stub->setHostMenus(menus,
+			[this, instance](Message question, const std::vector<uint8_t>& body, std::vector<uint8_t>& answer)
+			{ return ask(question, instance, body, answer); });
 		std::unique_ptr<plugin::Plugin> plugin = m_formats.create(id, path, *stub);
 		if (!plugin->init())
 		{

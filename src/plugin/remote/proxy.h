@@ -104,7 +104,7 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, LowLatency and
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls, Gui, LowLatency and
 	// NoteExpressions, for the ids the remote plugin has, and TrackInfoListener for the engine. The others come with
 	// their tickets.
 	class RemotePlugin final : public Plugin,
@@ -124,6 +124,7 @@ namespace gnubase::plugin::remote
 							   public KeySwitches,
 							   public Voices,
 							   public ContextMenu,
+							   public MenuPopup,
 							   public RemoteControls,
 							   public Gui,
 							   public TrackInfoListener,
@@ -172,6 +173,10 @@ namespace gnubase::plugin::remote
 		// ContextMenu
 		bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override;
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
+
+		// MenuPopup: doesn't wait until the host has handled it, only for room to send it, for Deadlines::query at
+		// most. Does nothing once the plugin failed.
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
 
 		// RemoteControls: from the proxy's cache, so reading them never waits for the host.
 		std::vector<RemoteControlsPage> remoteControlsPages() override;
@@ -264,8 +269,9 @@ namespace gnubase::plugin::remote
 		// the new host, so its monitor never sees a live plugin with a failed instance.
 		void recover() noexcept { m_failure.store(0, std::memory_order_release); }
 
-		// [main] Fetches what the plugin's notifications said changed (parameters, ports, latency, tail, state) and
-		// passes the notifications on to the engine's host extensions. Returns false if the host doesn't answer.
+		// [main] Answers the plugin's questions for the engine's menus (HostContextMenu, HostMenuPopup), fetches what
+		// its notifications said changed (parameters, ports, latency, tail, state) and passes the notifications on to
+		// the engine's host extensions. Returns false if the host doesn't answer.
 		bool refresh();
 
 		// [any] What the audio connection has carried so far.
@@ -301,7 +307,7 @@ namespace gnubase::plugin::remote
 		{
 			std::shared_ptr<HostConnection> host;
 			uint32_t instance = 0;
-			bool created = false;
+			std::atomic<bool> created{false}; // set after `instance`; hostMenuClosed reads it without m_callMutex
 			bool active = false;
 			ipc::Connection audio; // while active
 			// While active: channels per port, as the instance was activated with.
@@ -329,6 +335,21 @@ namespace gnubase::plugin::remote
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
 		void notified(Notification notification, uint32_t detail, uint32_t extra);
+		void wake(); // calls m_onNotification
+		// A question of an instance about the engine's menus, until refresh() answers it.
+		struct Question
+		{
+			std::weak_ptr<HostConnection> host; // the instance's when it asked; it may have moved since
+			uint32_t instance = 0;
+			Message type = Message::HostMenuPopulate;
+			uint32_t id = 0;
+			std::vector<uint8_t> body;
+			std::chrono::steady_clock::time_point asked; // when it arrived
+			std::chrono::milliseconds wait{0};           // for how long the plugin waits then, see asked()
+		};
+		void asked(Question question);
+		void answerQuestions();
+		void answer(const Question& question, Writer& writer) const;
 		void applyInfo(PluginInfo info, bool keepValues);
 		void setParams(const PluginInfo& info);
 		// Takes over the values the plugin reported, but for changes after `since`, which it may not have had yet.
@@ -399,6 +420,8 @@ namespace gnubase::plugin::remote
 		HostVoices* m_hostVoices = nullptr;
 		HostTrackInfo* m_hostTrackInfo = nullptr;
 		HostGui* m_hostGui = nullptr;
+		HostContextMenu* m_hostContextMenu = nullptr;
+		HostMenuPopup* m_hostMenuPopup = nullptr;
 		std::function<void()> m_onDestroy;
 
 		// Serializes the slow main-thread calls, which are never meant to overlap. Lock order: after a slot's
@@ -480,6 +503,8 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
 		std::vector<KeyEvent> m_keys; // keys the editor didn't handle, in order, until refresh; guarded by m_mutex
+
+		std::vector<Question> m_questions; // guarded by m_mutex
 
 		// The binding the audio thread uses: m_busy is set while it does, so the main thread knows when an old
 		// binding is free. m_idled counts the blocks that ended, so a wait can't miss the short pause between two.

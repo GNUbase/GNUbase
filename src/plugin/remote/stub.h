@@ -12,6 +12,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,8 +39,9 @@ namespace gnubase::plugin::remote
 	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostNoteNames,
 	// HostParams, HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and
 	// HostFileDescriptors, and passes what the plugin asks of the engine on: as notifications (idle) or as flags of the
-	// next block's result. Nothing from the engine is trusted: requests and blocks are checked against what the plugin
-	// was activated with before the plugin sees them.
+	// next block's result. HostContextMenu and HostMenuPopup, offered if the engine has them, ask the engine and wait
+	// for its answer. Nothing from the engine is trusted: requests and blocks are checked against what the plugin was
+	// activated with before the plugin sees them.
 	class PluginStub final : public Host,
 							 public HostAudioPorts,
 							 public HostNotePorts,
@@ -51,6 +53,8 @@ namespace gnubase::plugin::remote
 							 public HostVoices,
 							 public HostTrackInfo,
 							 public HostGui,
+							 public HostContextMenu,
+							 public HostMenuPopup,
 							 public HostTimers,
 							 public HostFileDescriptors,
 							 private EditorFrameListener
@@ -73,7 +77,8 @@ namespace gnubase::plugin::remote
 		// [main] Handles a request for this instance: Activate, Deactivate, SaveState, LoadState, Presets, LoadPreset,
 		// ParamToText, TextToParam, FlushParams, Describe, SetProcessMode, SetLowLatency, KeySwitches, NoteNames,
 		// NoteExpressions, ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo,
-		// RemoteControls and the Gui calls. Writes what it returns into `reply`, or returns false with the reason.
+		// RemoteControls, HostMenuClosed and the Gui calls. Writes what it returns into `reply`, or returns false with
+		// the reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
 		{
 			const bool done = handleRequest(type, request, reply, error);
@@ -99,8 +104,12 @@ namespace gnubase::plugin::remote
 			if (id == HostFileDescriptors::extensionId())
 				return static_cast<HostFileDescriptors*>(this);
 #endif
+			if (id == HostContextMenu::extensionId() && (m_hostMenus & OffersContextMenu) == 0)
+				return nullptr;
+			if (id == HostMenuPopup::extensionId() && (m_hostMenus & OffersMenuPopup) == 0)
+				return nullptr;
 			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostNoteNames, HostParams, HostState, HostLatency,
-				HostTail, HostVoices, HostTrackInfo, HostGui>(this, id);
+				HostTail, HostVoices, HostTrackInfo, HostGui, HostContextMenu, HostMenuPopup>(this, id);
 		}
 
 		// Host extensions
@@ -138,6 +147,20 @@ namespace gnubase::plugin::remote
 			info = m_trackInfo;
 			return true;
 		}
+		// [main] Asks the engine a question and waits for its answer, for g_answerTimeout at most. False without one.
+		using AskEngine =
+			std::function<bool(Message question, const std::vector<uint8_t>& body, std::vector<uint8_t>& answer)>;
+		// The menu extensions the engine has (HostMenus flags) and how to reach them, before init().
+		void setHostMenus(uint8_t menus, AskEngine ask)
+		{
+			m_hostMenus = menus;
+			m_ask = std::move(ask);
+		}
+		bool populateHostContextMenu(uint32_t param, std::vector<MenuItem>& items) override;
+		bool performHostContextMenuAction(uint32_t param, uint32_t action) override;
+		bool hostContextMenuCanPopup() const override;
+		bool hostContextMenuPopup(uint32_t param, int32_t x, int32_t y) override;
+		uint32_t popUpHostMenu(uint32_t param, const std::vector<MenuItem>& items, int32_t x, int32_t y) override;
 		// Timers and file descriptor watches are served by the host process's main loop (idle) and never cross to the
 		// engine.
 		uint32_t registerTimer(uint32_t periodMs) override;
@@ -171,6 +194,8 @@ namespace gnubase::plugin::remote
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
 		void frameResized(uint32_t width, uint32_t height) override;
 		void frameClosed() override;
+		std::vector<uint8_t> ask(Message question, const Writer& body) const; // empty without an answer
+		bool closeHostMenu(Reader& request, std::string& error);
 		void serveTimers();
 		void serveFileDescriptors();
 		bool activate(Reader& request, Writer& reply, std::string& error);
@@ -188,6 +213,11 @@ namespace gnubase::plugin::remote
 		AudioPortsActivation* m_audioPortActivation = nullptr; // looked up once, called on the audio thread
 		TrackInfo m_trackInfo;
 		bool m_hasTrackInfo = false; // the engine pushed it (main thread only)
+		uint8_t m_hostMenus = 0;     // HostMenus the engine offers; like the next four, main thread only
+		AskEngine m_ask;
+		std::thread::id m_mainThread = std::this_thread::get_id();
+		uint32_t m_hostMenu = 0;                 // the plugin's open popup (popUpHostMenu); 0: none
+		std::vector<uint32_t> m_hostMenuActions; // of the plugin's entries in it that can be chosen
 		std::vector<PluginTimer> m_timers;
 		std::vector<WatchedFileDescriptor> m_fileDescriptors;
 		std::vector<uint32_t> m_dueTimers;                        // fired timers of one idle(), to allow unregistering

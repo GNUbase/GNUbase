@@ -65,6 +65,10 @@ namespace gnubase::plugin::remote
 
 		// The parameter values a block or a flush has room for: the host's event list keeps the rest for ends.
 		constexpr size_t g_maxValues = g_maxEvents - (g_maxEvents / 8);
+
+		// The most questions a proxy keeps until refresh(). A host's main thread asks one at a time; while the plugin
+		// moves there are two hosts.
+		constexpr size_t g_maxQuestions = 4;
 	}
 
 	std::chrono::nanoseconds Deadlines::forBlock(uint32_t frames, double sampleRate, bool offlineBlock) const noexcept
@@ -113,6 +117,8 @@ namespace gnubase::plugin::remote
 			m_hostVoices = plugin::extension<HostVoices>(*m_host);
 			m_hostTrackInfo = plugin::extension<HostTrackInfo>(*m_host);
 			m_hostGui = plugin::extension<HostGui>(*m_host);
+			m_hostContextMenu = plugin::extension<HostContextMenu>(*m_host);
+			m_hostMenuPopup = plugin::extension<HostMenuPopup>(*m_host);
 		}
 	}
 
@@ -168,8 +174,13 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		binding.instance = binding.host->newInstance();
-		binding.host->listen(binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
-			{ notified(notification, detail, extra); });
+		// The listener keeps no reference to the connection, which owns it.
+		binding.host->listen(
+			binding.instance, [this](Notification notification, uint32_t detail, uint32_t extra)
+			{ notified(notification, detail, extra); },
+			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
+				Message type, uint32_t id, std::vector<uint8_t> body)
+			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -179,6 +190,8 @@ namespace gnubase::plugin::remote
 		writer.u8(hasTrack ? 1 : 0);
 		if (hasTrack)
 			write(writer, track);
+		writer.u8(static_cast<uint8_t>((m_hostContextMenu != nullptr ? OffersContextMenu : 0) |
+			(m_hostMenuPopup != nullptr ? OffersMenuPopup : 0)));
 		const HostConnection::Reply reply = call(binding, Message::Create, writer.data(), m_deadlines.job);
 		if (!reply.ok)
 		{
@@ -481,6 +494,11 @@ namespace gnubase::plugin::remote
 				m_keys.push_back(unpackKey(detail, extra));
 		}
 		m_notifications.fetch_or(uint32_t{1} << static_cast<uint32_t>(notification), std::memory_order_acq_rel);
+		wake();
+	}
+
+	void RemotePlugin::wake()
+	{
 		std::function<void()> callback;
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -488,6 +506,104 @@ namespace gnubase::plugin::remote
 		}
 		if (callback)
 			callback();
+	}
+
+	void RemotePlugin::asked(Question question)
+	{
+		const std::chrono::milliseconds wait{Reader(question.body).u32()}; // 0 if it is cut short
+		question.wait = std::min(wait, g_answerTimeout);                   // whatever the host process says
+		{
+			// The host's main thread asks one question at a time, so when there are more, the plugin has given up on
+			// the oldest while the job thread was busy, or the host misbehaves.
+			const std::scoped_lock lock(m_mutex);
+			if (m_questions.size() >= g_maxQuestions)
+				m_questions.erase(m_questions.begin());
+			m_questions.push_back(std::move(question));
+		}
+		wake();
+	}
+
+	void RemotePlugin::answerQuestions()
+	{
+		std::vector<Question> questions;
+		std::shared_ptr<HostConnection> currentHost;
+		uint32_t currentInstance = 0;
+		{
+			const std::scoped_lock lock(m_mutex);
+			questions.swap(m_questions);
+			currentHost = m_binding->host;
+			currentInstance = m_binding->instance;
+		}
+		for (const Question& question : questions)
+		{
+			// The instance is gone or replaced, or has given up on the question and goes on without the menu: showing
+			// one now would be wrong. The age is for a plugin that has given up without a later message of its host:
+			// it hasn't returned to it yet, or asked outside a request, e.g. after a click in its editor.
+			const std::shared_ptr<HostConnection> host = question.host.lock();
+			if (!host || host != currentHost || question.instance != currentInstance || host->exited() ||
+				!host->waitsFor(question.id) || std::chrono::steady_clock::now() - question.asked >= question.wait)
+				continue;
+			Writer writer;
+			try
+			{
+				answer(question, writer);
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("The host's menu for the plugin {} failed: {}", m_id, std::string_view(error.what()));
+				writer = Writer();
+			}
+			host->answer(question.instance, question.id, writer.data(), m_deadlines.query);
+		}
+	}
+
+	void RemotePlugin::answer(const Question& question, Writer& writer) const
+	{
+		Reader reader(question.body);
+		reader.u32(); // Question::wait
+		const uint32_t param = question.type == Message::HostMenuCanPopup ? g_noParam : reader.u32();
+		switch (question.type)
+		{
+		case Message::HostMenuPopulate:
+		{
+			std::vector<MenuItem> items;
+			if (reader.ok() && m_hostContextMenu != nullptr && m_hostContextMenu->populateHostContextMenu(param, items))
+			{
+				writer.u8(1);
+				write(writer, items);
+			}
+			return;
+		}
+		case Message::HostMenuPerform:
+		{
+			const uint32_t action = reader.u32();
+			if (reader.ok() && m_hostContextMenu != nullptr)
+				writer.u8(m_hostContextMenu->performHostContextMenuAction(param, action) ? 1 : 0);
+			return;
+		}
+		case Message::HostMenuCanPopup:
+			if (m_hostContextMenu != nullptr)
+				writer.u8(m_hostContextMenu->hostContextMenuCanPopup() ? 1 : 0);
+			return;
+		case Message::HostMenuPopup:
+		case Message::HostMenuPopupWith:
+		{
+			const auto x = static_cast<int32_t>(reader.u32());
+			const auto y = static_cast<int32_t>(reader.u32());
+			if (question.type == Message::HostMenuPopup)
+			{
+				if (reader.ok() && m_hostContextMenu != nullptr)
+					writer.u8(m_hostContextMenu->hostContextMenuPopup(param, x, y) ? 1 : 0);
+				return;
+			}
+			std::vector<MenuItem> items;
+			if (read(reader, items) && validMenu(items) && m_hostMenuPopup != nullptr)
+				writer.u32(m_hostMenuPopup->popUpHostMenu(param, items, x, y));
+			return;
+		}
+		default:
+			return;
+		}
 	}
 
 	IpcStatistics RemotePlugin::ipcStatistics() const noexcept
@@ -517,6 +633,8 @@ namespace gnubase::plugin::remote
 	bool RemotePlugin::refresh()
 	{
 		rt::assertNotRealtime("RemotePlugin::refresh");
+		// First, and without m_callMutex: the plugin's main thread waits for the answers.
+		answerQuestions();
 		uint32_t bits = 0;
 		uint32_t paramRescan = 0;
 		uint32_t notePortRescan = 0;
@@ -756,8 +874,8 @@ namespace gnubase::plugin::remote
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener,
-			LowLatency, NoteExpressions>(this, id);
+			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls, Gui,
+			TrackInfoListener, LowLatency, NoteExpressions>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1546,6 +1664,29 @@ namespace gnubase::plugin::remote
 			return false;
 		const bool performed = reader.u8() != 0;
 		return performed && reader.ok();
+	}
+
+	void RemotePlugin::hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		try
+		{
+			rt::assertNotRealtime("RemotePlugin::hostMenuClosed");
+			const std::shared_ptr<Binding> current = binding();
+			if (!current->created || failure() != Failure::None) // created first: then the host is set for good
+				return;
+			Writer writer;
+			writer.u32(popup);
+			writer.u8(chosen ? 1 : 0);
+			writer.u32(action);
+			current->host->post(Message::HostMenuClosed, current->instance, writer.data(), m_deadlines.query);
+			if (chosen)
+				m_textSerial.fetch_add(1, std::memory_order_acq_rel); // the plugin's entry may change what texts say
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning(
+				"Cannot tell the plugin {} that its menu closed: {}", m_id, std::string_view(error.what()));
+		}
 	}
 
 	std::vector<RemoteControlsPage> RemotePlugin::remoteControlsPages()
