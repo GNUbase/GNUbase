@@ -1339,26 +1339,31 @@ namespace gnubase::ui
 			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
-		m_subscriptions.push_back(m_binding.on("channel.changed",
-			[this](const engine::Event& event)
+		const auto onStripChanged = [this](const engine::Event& event, const char* key, const char* list)
+		{
+			// The Channel Latency section follows what changes a channel's or a bus's latency: its slots, the strip
+			// limiter, whether it records. Nothing here changes m_project, so a reference into it is enough.
+			const Json& changed = event.data.at(key);
+			const Json* before = nullptr;
+			if (const auto items = m_project.find(list); items != m_project.end())
+				for (const Json& each : *items)
+					if (each.value("id", Json()) == changed.value("id", Json()))
+						before = &each;
+			const auto relevant = [](const Json& item)
 			{
-				// The Channel Latency section follows what changes a channel's latency: its slots, the strip
-				// limiter, whether it records. Nothing here changes m_project, so a reference into it is enough.
-				const Json& changed = event.data.at("channel");
-				const Json* before = nullptr;
-				if (const auto channels = m_project.find("channels"); channels != m_project.end())
-					for (const Json& each : *channels)
-						if (each.value("id", Json()) == changed.value("id", Json()))
-							before = &each;
-				const auto relevant = [](const Json& channel)
-				{
-					return Json{{"slots", channel.value("slots", Json::array())},
-						{"recordEnable", channel.value("recordEnable", false)},
-						{"limiter", channel.value("strip", Json::object()).value("limiter", Json::object())}};
-				};
-				if (before == nullptr || relevant(*before) != relevant(changed))
-					requestLatencies();
-			}));
+				return Json{{"slots", item.value("slots", Json::array())},
+					{"recordEnable", item.value("recordEnable", false)},
+					{"limiter", item.value("strip", Json::object()).value("limiter", Json::object())}};
+			};
+			if (before == nullptr || relevant(*before) != relevant(changed))
+				requestLatencies();
+		};
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[onStripChanged](const engine::Event& event) { onStripChanged(event, "channel", "channels"); }));
+		m_subscriptions.push_back(m_binding.on(
+			"bus.changed", [onStripChanged](const engine::Event& event) { onStripChanged(event, "bus", "busses"); }));
+		m_subscriptions.push_back(m_binding.on("bus.sections.changed",
+			[onStripChanged](const engine::Event& event) { onStripChanged(event, "bus", "busses"); }));
 		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
 		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
 		// The automation moves the faders, knobs and buttons (reference manual p. 873, #2874).
@@ -2741,8 +2746,8 @@ namespace gnubase::ui
 			}
 			rml += "</div>";
 			// The Channel Latency section (reference manual p. 498): the channel's total latency, and the button
-			// that opens the Channel Latency Overview. Only an audio channel has it.
-			if (audio)
+			// that opens the Channel Latency Overview. Only an audio channel or a bus has it.
+			if (audio || channel->bus != nullptr)
 				rml += R"(<div class="mixer-latency" section="latency" label="Channel Latency" default="hidden">)"
 					   R"(<span class="mixer-latency-value" title="Channel Latency"/>)"
 					   R"(<button class="mixer-latency-overview" latency-overview="" )"
@@ -4401,13 +4406,13 @@ namespace gnubase::ui
 	}
 
 	// The Channel Latency section and overview (#119, reference manual pp. 498-499): channel.latency for the shown
-	// channels, kept in m_latency by channel id.
+	// channels and busses, kept in m_latency by channel or bus id.
 	void Mixer::requestLatencies()
 	{
-		// The busses the mixer shows have no channel in the project, so no latency either.
 		std::vector<uint64_t> channels;
 		for (const MixerChannel& channel : m_channels)
-			if (channel.channel != nullptr && std::find(m_shown.begin(), m_shown.end(), channel.id) != m_shown.end())
+			if ((channel.channel != nullptr || channel.bus != nullptr) &&
+				std::find(m_shown.begin(), m_shown.end(), channel.id) != m_shown.end())
 				channels.push_back(channel.id);
 		if (channels.empty())
 		{

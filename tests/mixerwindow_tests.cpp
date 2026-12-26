@@ -4757,6 +4757,49 @@ TEST_CASE("the mixer's Channel Latency section and overview show a channel's lat
 		[&] { return element(app, window, strip(guitar.channel) + " .mixer-latency-value").at("text") == "2.00 ms"; }));
 }
 
+TEST_CASE("the mixer shows a bus's latency and the effect latency constraining has on the main mix", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	addTrack(app, "audio", "Guitar");
+	const uint64_t output = bus(app, "output");
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+
+	// An output bus has the Channel Latency section too, hidden until it is shown, and no latency yet.
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=latency]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, strip(output) + " .mixer-latency"), "hidden"); }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(output) + " .mixer-latency-value").at("text") == "0.00 ms"; }));
+	CHECK(element(app, window, strip(output) + " .mixer-latency-overview").at("attributes").contains("disabled"));
+
+	// A limiter on the main mix shows its look-ahead in the strip and in the overview.
+	const Json slot = app.call("plugin.insert", {{"channel", output}, {"plugin", "builtin:limiter"}}).at("slot");
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("plugin.get", {{"slot", slot.at("id")}}).at("slot").at("status") == "active"; }));
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(output) + " .mixer-latency-value").at("text") == "1.00 ms"; }));
+	CHECK(!element(app, window, strip(output) + " .mixer-latency-overview").at("attributes").contains("disabled"));
+	click(app, window, strip(output) + " .mixer-latency-overview");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog .latency-rows tr").size() == 2; }));
+	const Json rows = elements(app, window, "#channel-latency-dialog .latency-rows tr");
+	CHECK(rows.at(0).at("text").get<std::string>().find("Limiter") == 0);
+	CHECK(rows.at(0).at("text").get<std::string>().find("Insert effect") != std::string::npos);
+	CHECK(rows.at(0).at("text").get<std::string>().find("48") != std::string::npos);
+	click(app, window, "#channel-latency-dialog .buttons button");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#channel-latency-dialog").empty(); }));
+
+	// Constraining latency turns the main mix's insert off, which the strip shows as no latency.
+	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(output) + " .mixer-latency-value").at("text") == "0.00 ms"; }));
+	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, strip(output) + " .mixer-latency-value").at("text") == "1.00 ms"; }));
+}
+
 TEST_CASE("the mixer selects channels, and the agents and Move Selected Channels work on the selection", "[ui]")
 {
 	test::UiApp app({1200, 700});

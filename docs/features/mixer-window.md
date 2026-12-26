@@ -124,8 +124,8 @@ values.
       .mixer-fader[section=fader]       Fader: the panner (.mixer-pan), M, S and L (button[control], solo-mute-listen.md), the fader and .mixer-volume
         .mixer-automation              R, W and T (button[control=read], [control=write], [control=trim], automation.md)
         button.mixer-edit               Edit Channel Settings on a track's channel (channel-settings.md)
-      .mixer-latency[section=latency]  Channel Latency (audio channels), hidden by default: .mixer-latency-value, the total in ms,
-        and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
+      .mixer-latency[section=latency]  Channel Latency (audio channels and busses), hidden by default: .mixer-latency-value,
+        the total in ms, and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of audio
@@ -310,16 +310,16 @@ values.
   changes, so a note still being typed counts as one. Another project that came in the meantime (`project.reset`) drops
   it, as the inspector does. The picture section shows the track's picture (an `<img>`, or an `<svg>` for SVG files); a
   double click opens the OS's file dialog for a picture, in the mixer's window, then `track.set`.
-- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's
-  strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its readout
-  (`.mixer-latency-value`) shows the channel's total latency in ms, with the samples in its tooltip, from the engine's
-  `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or the channel's
-  slots, strip limiter or record enable change; while the total is 0, the section's Open Channel Latency Overview button
-  (`.mixer-latency-overview`) is disabled, as the overview is available only if latencies are present (p. 498). The
-  button opens the Channel Latency Overview dialog (`resources/ui/channel-latency.rml`) for the channel: one row per
-  source of its `channel.latency` — its name, its type (insert effect, channel strip module or panner), its latency in
-  ms (an insert's marked `(*)` if its plugin has a low-latency mode, `(**)` if not) and in samples — and a
-  Total Channel Latency row.
+- **Channel Latency** (pp. 498-499, #119, [latency-and-monitoring.md](latency-and-monitoring.md)): an audio channel's or
+  a bus's strip has a Channel Latency section, hidden by default and shown from the Set up Window Layout pane. Its
+  readout (`.mixer-latency-value`) shows the channel's or bus's total latency in ms, with the samples in its tooltip,
+  from the engine's `channel.latency`, which the mixer reads when the project, a slot's plugin, latency constraining or
+  the channel's slots, strip limiter or record enable change, or a bus's slots or limiter change; while the total is 0,
+  the section's Open Channel Latency Overview button (`.mixer-latency-overview`) is disabled, as the overview is
+  available only if latencies are present (p. 498). The button opens the Channel Latency Overview dialog
+  (`resources/ui/channel-latency.rml`) for the channel or bus: one row per source of its `channel.latency` — its name,
+  its type (insert effect, channel strip module or panner), its latency in ms (an insert's marked `(*)` if its plugin
+  has a low-latency mode, `(**)` if not) and in samples — and a Total Channel Latency row.
 
 ## Windows and the lower zone
 
@@ -431,11 +431,11 @@ workspaces ([workspaces.md](workspaces.md)).
   the strip made again shows the engine's volume; a strip made again while its fader's step is in flight shows the
   engine's volume at once, not the widget's default. The lower zone's mixer in the default theme, with colored and plain
   names, is compared with the golden image `lower-zone-mixer.png`.
-  The Channel Latency section, shown from the setup pane, reads the channel's total latency from `channel.latency`
-  as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open Channel Latency
-  Overview button opens the dialog with the insert and panner rows and the total in ms and samples and is disabled
-  while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
-  `tests/channellatency_tests.cpp`).
+  The Channel Latency section, shown from the setup pane, reads a channel's or a bus's total latency from
+  `channel.latency` as a limiter in a slot reports its 1 ms and the strip's limiter adds its look-ahead, the Open
+  Channel Latency Overview button opens the dialog with the insert and panner rows and the total in ms and samples and
+  is disabled while there is no latency (#119, [latency-and-monitoring.md](latency-and-monitoring.md),
+  `tests/channellatency_tests.cpp`). On an output bus its readout turns off when latency constraining does.
 - `tests/inserts_ui_tests.cpp` checks the mixer's Inserts section: hidden until Set up Window Layout shows it, the
   shared rack's effect selector, control panel, bypass, deactivate, split destinations and slot context menu, the same
   rack in the channel settings window replacing an effect in one undo step, and its pseudo-localization audit.

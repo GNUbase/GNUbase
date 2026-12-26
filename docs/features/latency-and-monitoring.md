@@ -59,16 +59,17 @@ How recorded input lines up with what played, and how input is heard while it is
   `tests/latency_tests.cpp` covers direct monitoring, its panning and its fallback to the graph, also for input busses
   with inserts and for a child whose parent bus has them.
 - **The channel latency overview** (#119, reference manual pp. 498-499). `channel.latency` reads, for every channel of
-  the project or those given, what adds latency on it and the total, in samples and in milliseconds: `sources` lists
-  each insert slot with its plugin's name and the latency the plugin reports (a slot whose plugin isn't made yet, with
-  no device open or inactive reports 0; a bypassed one still delays the audio, so it counts), then the channel strip's
-  modules that add latency (the limiter's 1 ms look-ahead while it is on or an automation lane could turn it on), then
-  the panner (GNUbase's panners add none yet). Each source has its `type`: `insert`, `strip` or `panner`. The slots'
+  the project or those given (channels and busses alike), what adds latency on it and the total, in samples and in
+  milliseconds: `sources` lists each insert slot with its plugin's name and the latency the plugin reports (a slot
+  whose plugin isn't made yet, with no device open or inactive reports 0; a bypassed one still delays the audio, so it
+  counts), then the channel strip's modules that add latency (the limiter's 1 ms look-ahead while it is on or an
+  automation lane could turn it on), then the panner (GNUbase's panners add none yet). A bus's sources are its inserts
+  and its strip's limiter in the same way. Each source has its `type`: `insert`, `strip` or `panner`. The slots'
   latencies come from the audio engine (`AudioEngine::slotLatency` through `PluginSlot::latency`), which also reports
   whether the plugin has a low-latency mode (`hasLowLatency`) and which of them latency constraining turned off (`off`)
-  or switched to that mode (`lowLatency`). The mixer shows the overview in its Channel Latency section and dialog,
-  marking each insert's latency (*) with a mode or (**) without, whether or not constraining is on (p. 499)
-  ([mixer-window.md](mixer-window.md)).
+  or switched to that mode (`lowLatency`). The mixer shows the overview in the Channel Latency section and dialog of
+  audio channels and busses, marking each insert's latency (*) with a mode or (**) without, whether or not constraining
+  is on (p. 499) ([mixer-window.md](mixer-window.md)).
 - **Latency constraining** (#119, reference manual p. 994, Constrain Delay Compensation; the threshold is the Delay
   Compensation Threshold for Recording on p. 1622). While the user setting `audio.constrainLatency` is on, the insert
   slots of channels on a live path — instrument channels, record-enabled audio tracks, group and output channels;
