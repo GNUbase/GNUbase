@@ -1,0 +1,300 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Control Room window (docs/features/control-room.md, reference manual pp. 520-532): Studio > Control Room and
+     the Control Room page of Audio Connections open it with the UI command window.controlRoom. It shows a section for
+     the control room channel and one for each of its other channels and the project's cue mixes. A control names the
+     channel it changes with type and number (none: the control room channel) and its value with field. It sends the
+     controlRoom commands, a drag's steps without saving them, and follows controlRoom.changed. -->
+<rml>
+<head>
+	<title>Control Room</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			overflow-y: auto;
+		}
+
+		.room-section
+		{
+			padding: 6dp 10dp;
+		}
+
+		.room-title
+		{
+			font-weight: bold;
+			margin-bottom: 4dp;
+		}
+
+		.room-row
+		{
+			display: flex;
+			align-items: center;
+			margin-bottom: 4dp;
+		}
+
+		.room-row > span
+		{
+			width: 104dp;
+			flex-shrink: 0;
+		}
+
+		.room-row > select, .room-row > valuefield
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			width: auto;
+		}
+
+		.room-row > button
+		{
+			margin-right: 4dp;
+		}
+
+		#control-room-off, body.disabled #control-room-sections
+		{
+			display: none;
+		}
+
+		body.disabled #control-room-off
+		{
+			display: block;
+		}
+	</style>
+	<script>
+		ControlRoom = {}
+		local events = {"controlRoom.changed", "cue.added", "cue.changed", "cue.removed", "project.reset",
+			"settings.changed"}
+		-- The markup shown, and whether the controls are being set, whose changes then aren't the user's.
+		local shown = nil
+		local filling = false
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function text(name)
+			local id = "controlRoom." .. name
+			return escape(gnubase.ui.translate{id = id})
+		end
+
+		-- What a control's handlers read: the channel's type and number and the field.
+		local function target(type, number, field)
+			return ' room-type="' .. type .. '" room-number="' .. number .. '" room-field="' .. field .. '"'
+		end
+
+		local function toggle(type, number, field, label, tip)
+			return '<button type="toggle" class="toggle text"' .. target(type, number, field) .. ' title="' ..
+				text(tip or label) .. '" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
+		end
+
+		-- default is what Ctrl-click sets: 0 dB without it. The levels in atReference go to the reference level instead
+		-- (refresh sets it, as a new default here would replace the controls during its drag).
+		local function level(type, number, field, label, min, max, default)
+			return '<div class="room-row"><span>' .. text(label) .. "</span><valuefield" .. target(type, number, field) ..
+				' min="' .. min .. '" max="' .. max .. '" default="' .. (default or 0) .. '" step="0.5" decimals="1" unit="' ..
+				text("decibels") .. '" title="' ..
+				text(label) .. '" onchange="ControlRoom.change(document, event)" ongestureend="ControlRoom.save(document)"/></div>'
+		end
+
+		local function option(value, label, user)
+			return '<option value="' .. value .. '"' .. (user and ' data-i18n-user=""' or "") .. ">" .. label .. "</option>"
+		end
+
+		-- value is what the control room has. If there is no such cue mix, input or monitor, it is listed as missing.
+		local function choice(type, number, field, label, options, value)
+			options = table.concat(options)
+			if not options:find('<option value="' .. value .. '"', 1, true) then
+				local kind, slot = tostring(value):match("^(%a*)(%d+)$")
+				local id = "controlRoom.missing." .. (kind == "" and field or kind)
+				options = options .. option(value, escape(gnubase.ui.translate{id = id, arguments = {number = slot}}))
+			end
+			return '<div class="room-row"><span>' .. text(label) .. "</span><select" .. target(type, number, field) ..
+				' title="' .. text(label) .. '" onchange="ControlRoom.change(document, event)">' .. options .. "</select></div>"
+		end
+
+		local function section(id, title, user, body)
+			return '<div class="room-section" room="' .. id .. '"><div class="room-title"' ..
+				(user and ' data-i18n-user=""' or "") .. ">" .. title .. "</div>" .. body .. "</div>"
+		end
+
+		local function markup(room, cues)
+			local sources = {option("mix", text("mix"))}
+			for _, cue in ipairs(cues) do
+				sources[#sources + 1] = option("cue" .. cue.slot, escape(cue.name), true)
+			end
+			for i, external in ipairs(room.externals) do
+				sources[#sources + 1] = option("external" .. i, escape(external.name), true)
+			end
+			local monitors, disable = {}, {}
+			for i, monitor in ipairs(room.monitors) do
+				monitors[i] = option(i, escape(monitor.name), true)
+			end
+			for i, when in ipairs({"off", "recording", "playback"}) do
+				disable[i] = option(when, text("autoDisable." .. when))
+			end
+			local rows = {section("room", text("channel"), false, '<div class="room-row">' ..
+				toggle("room", 0, "on", "on") .. toggle("room", 0, "listen", "listen", "listenTip") ..
+				toggle("room", 0, "dim", "dim", "dimTip") .. '<button id="reference-level" title="' ..
+				text("referenceTip") .. '" onclick="ControlRoom.reference(document)">' .. text("reference") ..
+				"</button></div>" .. choice("room", 0, "source", "source", sources, room.source) ..
+				(#monitors > 0 and choice("room", 0, "monitor", "monitor", monitors, room.monitor) or "") ..
+				level("room", 0, "level", "level", -144, 6) ..
+				level("room", 0, "dimLevel", "dimLevel", -144, 0, -30) ..
+				level("room", 0, "referenceLevel", "referenceLevel", -144, 6) ..
+				level("setting", 0, "audio.listenLevel", "listenLevel", -144, 12) ..
+				level("setting", 0, "audio.listenDim", "listenDim", -144, 0, -144))}
+			if #room.phones > 0 then
+				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
+					toggle("phones", 1, "on", "on") .. toggle("phones", 1, "listen", "listen", "listenTip") .. "</div>" ..
+					choice("phones", 1, "source", "source", sources, room.phones[1].source) ..
+					level("phones", 1, "level", "level", -144, 6))
+			end
+			if #room.talkbacks > 0 then
+				rows[#rows + 1] = section("talkback", escape(room.talkbacks[1].name), true, '<div class="room-row">' ..
+					toggle("room", 0, "talk", "talk", "talkTip") .. toggle("room", 0, "dimCues", "dimCues") .. "</div>" ..
+					level("room", 0, "talkDim", "talkDim", -144, 0, -20) ..
+					choice("room", 0, "autoDisableTalkback", "autoDisable", disable, room.autoDisableTalkback))
+			end
+			for _, cue in ipairs(cues) do
+				rows[#rows + 1] = section("cue" .. cue.slot, escape(cue.name), true, '<div class="room-row">' ..
+					toggle("cue", cue.slot, "on", "on") ..
+					toggle("cue", cue.slot, "talkback", "talkback", "talkbackTip") .. "</div>" ..
+					choice("cue", cue.slot, "source", "source", sources, room.cues[tostring(cue.slot)].source) ..
+					level("cue", cue.slot, "level", "level", -144, 6) ..
+					level("cue", cue.slot, "talkbackLevel", "talkbackLevel", -144, 6))
+			end
+			for _, input in ipairs({{"monitor", room.monitors}, {"phones", room.phones}, {"external", room.externals},
+				{"talkback", room.talkbacks}}) do
+				for i, channel in ipairs(input[2]) do
+					rows[#rows + 1] = section("gain-" .. input[1] .. i, escape(channel.name), true,
+						level(input[1], i, "gain", "inputGain", -24, 24) ..
+						'<div class="room-row">' .. toggle(input[1], i, "phase", "phase", "phaseTip") .. "</div>")
+				end
+			end
+			return table.concat(rows)
+		end
+
+		-- The levels that Ctrl-click sets to the reference level (pp. 526-527).
+		local atReference = {room = true, phones = true}
+		local lists = {monitor = "monitors", phones = "phones", external = "externals", talkback = "talkbacks"}
+
+		function ControlRoom.refresh(document)
+			local room = gnubase.controlRoom.get()
+			local cues = gnubase.project.get().cueMixes
+			document:SetClass("disabled", not room.enabled)
+			local rml = markup(room, cues)
+			filling = true
+			if rml ~= shown then
+				document:GetElementById("control-room-sections").inner_rml = rml
+				shown = rml
+			end
+			for _, control in ipairs(document:QuerySelectorAll("[room-field]")) do
+				local type, number = control:GetAttribute("room-type"), tonumber(control:GetAttribute("room-number"))
+				local field = control:GetAttribute("room-field")
+				local value
+				if type == "setting" then
+					value = gnubase.settings.get{key = field}.value
+				elseif type == "cue" then
+					value = room.cues[tostring(number)][field]
+				else
+					value = (type == "room" and room or room[lists[type]][number])[field]
+				end
+				if control.tag_name ~= "button" then
+					control:SetAttribute("given", tostring(value))
+					if field == "level" and atReference[type] then
+						control:SetAttribute("default", tostring(room.referenceLevel))
+					end
+					control:SetAttribute("value", tostring(value))
+				elseif value then
+					control:SetAttribute("checked", "")
+				else
+					control:RemoveAttribute("checked")
+				end
+			end
+			filling = false
+		end
+
+		local function send(document, command, parameters)
+			local ok, result = pcall(command, parameters)
+			document:GetElementById("control-room-message").inner_rml = ok and "" or
+				'<span data-i18n-user="">' .. escape(result) .. "</span>"
+			return ok
+		end
+
+		function ControlRoom.change(document, event)
+			local control = event.current_element
+			-- The text field in a value field being typed into sends changes too, before the value field's own.
+			if filling or event.target_element ~= control then
+				return
+			end
+			local type, field = control:GetAttribute("room-type"), control:GetAttribute("room-field")
+			local value = event.parameters.value
+			if control.tag_name == "button" then
+				value = control:HasAttribute("checked")
+			elseif control.tag_name == "valuefield" then
+				value = tonumber(value)
+			elseif tostring(value) == control:GetAttribute("given") then
+				return -- a new select tells its value once more in the next update, which nobody chose
+			elseif field == "monitor" then
+				value = math.floor(tonumber(value))
+			end
+			if type == "setting" then
+				send(document, gnubase.settings.set, {key = field, value = value})
+				return
+			end
+			-- ControlRoom.save writes a value field's change once it is let go.
+			local parameters = {[field] = value, save = control.tag_name ~= "valuefield"}
+			if type ~= "room" then
+				parameters.type = type
+				parameters.number = math.floor(tonumber(control:GetAttribute("room-number")))
+			end
+			local command = type == "room" and gnubase.controlRoom.set or gnubase.controlRoom.setChannel
+			local given = control:GetAttribute("given")
+			control:SetAttribute("given", tostring(value))
+			if not send(document, command, parameters) then
+				control:SetAttribute("given", given)
+			end
+		end
+
+		function ControlRoom.save(document)
+			send(document, gnubase.controlRoom.set, {save = true})
+		end
+
+		function ControlRoom.reference(document)
+			send(document, gnubase.controlRoom.set, {level = gnubase.controlRoom.get().referenceLevel})
+		end
+
+		function ControlRoom.follow()
+			if ControlRoom.document ~= nil then
+				ControlRoom.refresh(ControlRoom.document)
+			end
+		end
+
+		function ControlRoom.load(document)
+			ControlRoom.document = document
+			shown = nil
+			ControlRoom.refresh(document)
+			for _, name in ipairs(events) do gnubase.on(name, ControlRoom.follow) end
+		end
+
+		function ControlRoom.close()
+			ControlRoom.document = nil
+			for _, name in ipairs(events) do gnubase.off(name, ControlRoom.follow) end
+		end
+	</script>
+</head>
+<body class="panel-window" data-i18n-help="help.dialog.controlRoom" onload="ControlRoom.load(document)"
+	onunload="ControlRoom.close()" data-i18n-document-title="controlRoom.title">
+	<div id="control-room-off" class="room-section">
+		<div class="room-row" data-i18n="controlRoom.disabled">The control room is disabled</div>
+		<button id="control-room-enable" onclick="gnubase.controlRoom.set{enabled = true}"
+			data-i18n="controlRoom.enable">Enable Control Room</button>
+	</div>
+	<div id="control-room-sections"/>
+	<div id="control-room-message" class="room-section"/>
+</body>
+</rml>

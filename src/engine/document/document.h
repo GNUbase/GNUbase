@@ -5,6 +5,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
+#include "engine/document/surroundpan.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/effects.h"
 #include "engine/midi/logical.h"
@@ -163,6 +164,7 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
+		SurroundPan surround; // an audio channel's; busses have no panner
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -202,7 +204,8 @@ namespace gnubase::engine
 		HardwareRouting directRouting = {};
 		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
 		bool writeAutomation = false;
-		// Top-level output busses: the insert slots (master effects, reference manual p. 545), as Channel::slots.
+		// Top-level busses: the insert slots (master effects and input effects, reference manual p. 545), as
+		// Channel::slots.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<ObjectId> slots = {};
 		size_t preFaderSlots = g_maxSlots; // as Channel::preFaderSlots
@@ -243,8 +246,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
-		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter) ==
-			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter);
+		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
+				   a.surround) ==
+			std::tie(
+				b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.surround);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -460,6 +465,9 @@ namespace gnubase::engine
 		double panLeft = -1.0; // the combined panner's positions of the left and the right channel, -1 to 1
 		double panRight = 1.0;
 		bool panBypass = false; // mono channels play at the center, stereo ones hard left and right
+		// Mono audio tracks: the one channel of their input bus that they take (reference manual p. 472), counted from
+		// 0, or none: the whole input. singleInputChannel says whether it applies.
+		std::optional<int> inputChannel = std::nullopt;
 		// MIDI channels: the MIDI volume (CC 7) and pan (CC 10, 64 is the center) sent to the instrument, 0 to 127;
 		// none sends nothing, which leaves the instrument's own.
 		std::optional<int> midiVolume = std::nullopt;
@@ -528,6 +536,10 @@ namespace gnubase::engine
 		// (docs/features/latency-and-monitoring.md, docs/features/midi-recording.md).
 		bool monitor = false;
 		bool recordEnable = false;
+		// Whether the track is record-enabled because it is selected (recording.followSelection,
+		// docs/features/midi-recording.md). Not saved and not compared (operator==), so that no undo step has it.
+		bool recordFollows = false;
+		bool armed() const { return recordEnable || recordFollows; }
 		// MIDI and instrument tracks: where their MIDI input comes from, "all" (all MIDI inputs), "chordPads" (only
 		// the chord pads, reference manual p. 1367), "none", or a single MIDI input port, by its midi.portSettings key
 		// such as "dummy/in/Keys" (p. 348, #641).
@@ -863,15 +875,17 @@ namespace gnubase::engine
 
 	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
 	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
-	// envelope, stereoFlip or pitchShift), whether it is bypassed, the section of the clip it works on in clip frames,
-	// and its own settings as JSON text, as the commands checked them.
+	// envelope, stereoFlip, pitchShift, resample or timeStretch), whether it is bypassed, the section it works on, and
+	// its own settings as JSON text, as the commands checked them. The section, and an envelope's points, are in frames
+	// of the source file, so that they stay on the same audio while processes before it change the clip's length; they
+	// can be between two frames where the audio is stretched (OfflineFrames).
 	struct OfflineProcess
 	{
 		ObjectId id = 0;
 		std::string type;
 		bool bypass = false;
-		time::Samples start = 0;
-		time::Samples end = 0;
+		double start = 0.0;
+		double end = 0.0;
 		std::string settings = "{}";
 	};
 
@@ -1224,6 +1238,9 @@ namespace gnubase::engine
 		Text,
 		Lyrics,
 		Smf,
+		// A dynamics symbol (#737, reference manual pp. 1177-1179): number is the symbol, pppp (0) to ffff
+		// (g_dynamicsSymbols - 1). It holds until the part's next one, and plays as the track's dynamics mapping says.
+		Dynamics,
 	};
 
 	inline constexpr uint32_t g_noBank = 0xFFFFFFFFU;
@@ -1243,10 +1260,11 @@ namespace gnubase::engine
 		return type == ControllerType::Text || type == ControllerType::Lyrics || type == ControllerType::Smf;
 	}
 
-	// Whether events of the type have a MIDI channel: all but SysEx, directions and meta events.
+	// Whether events of the type have a MIDI channel: all but SysEx, directions, dynamics and meta events.
 	constexpr bool hasChannel(ControllerType type)
 	{
-		return type != ControllerType::SysEx && type != ControllerType::Articulation && !isMeta(type);
+		return type != ControllerType::SysEx && type != ControllerType::Articulation &&
+			type != ControllerType::Dynamics && !isMeta(type);
 	}
 
 	// Whether a controller lane of the type shows the events of one number: all but a program change lane, whose
@@ -1427,6 +1445,12 @@ namespace gnubase::engine
 		ObjectId slot = 0;      // Plugin: the slot
 	};
 
+	inline bool operator==(const AutomationTarget& a, const AutomationTarget& b)
+	{
+		return std::tie(a.type, a.parameter, a.slot, a.number, a.channel) ==
+			std::tie(b.type, b.parameter, b.slot, b.number, b.channel);
+	}
+
 	// A track has at most this many quick controls (reference manual p. 1007).
 	inline constexpr size_t g_maxQuickControls = 8;
 
@@ -1444,6 +1468,69 @@ namespace gnubase::engine
 	inline bool operator==(const PitchbendGrid& a, const PitchbendGrid& b)
 	{
 		return std::tie(a.show, a.snap, a.up, a.down, a.link) == std::tie(b.show, b.snap, b.up, b.down, b.link);
+	}
+
+	// The dynamics symbols, pppp, ppp, pp, p, mp, mf, f, ff, fff and ffff (#737, reference manual pp. 1177-1179).
+	inline constexpr size_t g_dynamicsSymbols = 10;
+	inline constexpr int g_maxDynamicsVelocity = 200; // percent
+
+	// What a dynamics symbol plays as: the share of their velocities that the notes play with, in percent, the volume
+	// it sends and the value of the controller it sends, both 0-127.
+	struct DynamicsLevel
+	{
+		int velocity = 100;
+		int volume = 0;
+		int controller = 0;
+	};
+
+	inline bool operator==(const DynamicsLevel& a, const DynamicsLevel& b)
+	{
+		return std::tie(a.velocity, a.volume, a.controller) == std::tie(b.velocity, b.volume, b.controller);
+	}
+
+	using DynamicsLevels = std::array<DynamicsLevel, g_dynamicsSymbols>;
+
+	// What Initialize Dynamic Mapping sets (p. 1178): the levels in even steps over the whole dynamic range, or over pp
+	// to ff alone, with pppp and ppp as pp and fff and ffff as ff. mf keeps the velocities as they are.
+	constexpr DynamicsLevels initialDynamicsLevels(bool wholeRange)
+	{
+		constexpr int mezzoForte = 5;
+		const int first = wholeRange ? 0 : 2;
+		const int last = wholeRange ? 9 : 7;
+		DynamicsLevels levels;
+		for (int i = 0; i < static_cast<int>(levels.size()); ++i)
+		{
+			const int symbol = std::clamp(i, first, last);
+			const int value = 127 * (symbol - first + 1) / (last - first + 1);
+			levels[static_cast<size_t>(i)] = {100 + ((symbol - mezzoForte) * (wholeRange ? 10 : 15)), value, value};
+		}
+		return levels;
+	}
+
+	// How a dynamics mapping sends the volume (p. 1179): not at all, as CC 11 (Expression) or CC 7 (Main Volume), or
+	// as the notes' volume expression, for a track that plays an instrument.
+	enum class DynamicsVolume : uint8_t
+	{
+		Off,
+		Expression,
+		MainVolume,
+		NoteVolume,
+	};
+
+	// How the dynamics symbols of a MIDI or instrument track play (#737, pp. 1178-1179), saved with the project.
+	struct DynamicsMapping
+	{
+		bool active = false;          // the track plays its dynamics
+		bool changeVelocities = true; // Change Velocities
+		DynamicsVolume volume = DynamicsVolume::Off;
+		int controller = -1; // Send Controller: the controller, 0-127, or -1 for none
+		DynamicsLevels levels = initialDynamicsLevels(true);
+	};
+
+	inline bool operator==(const DynamicsMapping& a, const DynamicsMapping& b)
+	{
+		return std::tie(a.active, a.changeVelocities, a.volume, a.controller, a.levels) ==
+			std::tie(b.active, b.changeVelocities, b.volume, b.controller, b.levels);
 	}
 
 	struct Track
@@ -1481,6 +1568,7 @@ namespace gnubase::engine
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		PitchbendGrid pitchbendGrid = {};
+		DynamicsMapping dynamicsMapping = {}; // MIDI and instrument tracks
 		// Audio, instrument and MIDI tracks: their versions in the order they were made; none for a track that has
 		// only its first one, v1 with ID 1 (versionsOf). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
@@ -2475,6 +2563,75 @@ namespace gnubase::engine
 		}
 	};
 
+	// A node of a shaper's envelope (ModulatorType::Shaper): curve, -1 to 1, bends the segment after it.
+	struct ModulatorNode
+	{
+		double position = 0.0; // 0 to 1
+		double value = 0.0;    // 0 to 1
+		double curve = 0.0;
+
+		bool operator==(const ModulatorNode& other) const
+		{
+			return std::tie(position, value, curve) == std::tie(other.position, other.value, other.curve);
+		}
+	};
+
+	// What a modulator moves: a parameter of its track's channel, or with modulator one of that modulator of the track,
+	// target's parameter (a ModulatorParameter) alone.
+	struct ModulatorConnection
+	{
+		ObjectId id = 0;
+		AutomationTarget target;
+		ObjectId modulator = 0;
+		double depth = 0.0;   // -1 to 1, of the parameter's range
+		bool bipolar = false; // the signal goes from -1 to 1 instead of 0 to 1
+		bool bypass = false;
+
+		bool operator==(const ModulatorConnection& other) const
+		{
+			return target == other.target &&
+				std::tie(id, modulator, depth, bipolar, bypass) ==
+				std::tie(other.id, other.modulator, other.depth, other.bipolar, other.bypass);
+		}
+	};
+
+	// A modulator (#187, docs/features/modulators.md) of a track with an audio channel.
+	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+	struct Modulator
+	{
+		ObjectId id = 0;
+		ObjectId track = 0;
+		std::string type; // modulatorTypes()
+		std::string name;
+		bool bypass = false;
+		std::map<uint32_t, double>
+			parameters;                   // the values set, by ModulatorParameter; the others are at their defaults
+		std::vector<ModulatorNode> nodes; // a shaper's, by position
+		ObjectId trigger = 0; // the MIDI or instrument track whose notes retrigger it, or 0 for its own track
+		std::vector<ModulatorConnection> connections;
+
+		bool operator==(const Modulator& other) const
+		{
+			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, connections) ==
+				std::tie(other.id, other.track, other.type, other.name, other.bypass, other.parameters, other.nodes,
+					other.trigger, other.connections);
+		}
+	};
+
+	// The independent track loop of an editor: its MIDI parts, whose events from start to end, project ticks, play
+	// again and again (#719).
+	struct TrackLoop
+	{
+		std::vector<ObjectId> parts;
+		time::Ticks start = 0;
+		time::Ticks end = 0;
+	};
+
+	inline bool operator==(const TrackLoop& a, const TrackLoop& b)
+	{
+		return std::tie(a.parts, a.start, a.end) == std::tie(b.parts, b.start, b.end);
+	}
+
 	// What a project file keeps of the transport (#2881, reference manual pp. 313-319): the project cursor, the
 	// locators and the punch points as musical positions, which a tempo change doesn't move.
 	struct TransportState
@@ -2557,6 +2714,7 @@ namespace gnubase::engine
 		std::map<ObjectId, ArticulationMap> articulationMaps; // (#175)
 		std::map<ObjectId, Pattern> patterns;                 // the pattern editor's (#181)
 		std::vector<LayeredInstrument> layered;               // the layered instruments (#1854)
+		std::vector<Modulator> modulators;                    // the tracks', each track's in their order (#187)
 		// The project input transformer's modules, which the MIDI and instrument tracks whose input transformer is in
 		// project mode share (#178).
 		midi::InputTransformerModules inputTransformer;
@@ -2594,6 +2752,11 @@ namespace gnubase::engine
 		// only the events of these parts play, and with a MIDI part among them of the MIDI parts only these; none until
 		// an editor soloes. Set from the editor views (editors.cpp); not part of undo or the file.
 		std::optional<std::vector<ObjectId>> soloParts;
+		// Independent Track Loop (reference manual pp. 700-701, 1142): the loops of the editors that have it on, and
+		// the project cycle's start and end while it is on, which starts the loops anew. Set from the editor views and
+		// the transport; not part of undo or the file.
+		std::vector<TrackLoop> trackLoops;
+		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility
@@ -2720,6 +2883,10 @@ namespace gnubase::engine
 	// channel.set and parameter.set both pass it on (docs/features/link-groups.md): by as much, stopping at its ends,
 	// on a channel that has it. A channel with audio has both, a VCA fader's channel only the fader.
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved);
+	// By how much the channels linked to one whose volume or send level goes from one level to another move theirs, in
+	// dB: a level below -60 dB, silence too, counts as -60 dB. So a move into silence and back keeps the offsets
+	// between linked channels, and a step out of silence isn't one of 84 dB.
+	double linkedLevelMove(double from, double to);
 
 	// Gives a part's notes and controllers new ids, hidden ones too.
 	void renumber(Project& project, MidiPart& part);
@@ -2788,7 +2955,7 @@ namespace gnubase::engine
 		return std::any_of(project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
 	}
 
-	// The insert slots of a channel with audio or of a top-level output bus, which Slot::channel names; no slots
+	// The insert slots of a channel with audio or of a top-level bus, which Slot::channel names; no slots
 	// (nullptr) for anything else.
 	template <typename Ids, typename Count> struct InsertChainOf
 	{
@@ -2828,6 +2995,10 @@ namespace gnubase::engine
 	// The channel whose audio something routed to an object reaches: a slot's own channel, and any other object itself.
 	ObjectId routedObject(const Project& project, ObjectId destination);
 
+	// The format of what a channel plays into, which decides its panner (pannerFor): its output, or without one its
+	// first active direct routing destination; None for a channel that plays into nothing.
+	ChannelFormat destinationFormat(const Project& project, const Channel& channel);
+
 	// Whether an object can be an output or direct routing destination: an output bus, or what sends can go to
 	// (isRouteDestination).
 	bool isOutputDestination(const Project& project, ObjectId output);
@@ -2857,6 +3028,9 @@ namespace gnubase::engine
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
 	// would come back to the track is routingLoops's.
 	bool isInputSource(const Project& project, ObjectId source);
+
+	// The channel's inputChannel if it can take it: it is mono and its input is an input bus that has that channel.
+	std::optional<int> singleInputChannel(const Project& project, const Channel& channel);
 
 	// The MIDI insert (number 0 to 3) or send (4 to 7) slot of a channel, as AutomationTarget::number counts them.
 	inline const midi::EffectSlot& midiEffectSlot(const Channel& channel, uint8_t number)
@@ -2907,15 +3081,15 @@ namespace gnubase::engine
 			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
 		return sameInstrumentState &&
 			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
-				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
+				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
+				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
 				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
 				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
-				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
-				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
+				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
+				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
 				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
@@ -3239,12 +3413,6 @@ namespace gnubase::engine
 				b.controlSources, b.controlNumbers);
 	}
 
-	inline bool operator==(const AutomationTarget& a, const AutomationTarget& b)
-	{
-		return std::tie(a.type, a.parameter, a.slot, a.number, a.channel) ==
-			std::tie(b.type, b.parameter, b.slot, b.number, b.channel);
-	}
-
 	inline bool operator==(const AutomationPoint& a, const AutomationPoint& b)
 	{
 		return std::tie(a.id, a.position, a.value, a.shape, a.curve, a.terminator) ==
@@ -3264,12 +3432,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan

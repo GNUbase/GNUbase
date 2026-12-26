@@ -13,6 +13,7 @@
 #include "testutils/heldcuethread.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #include "pluginhost/testformat.h"
@@ -968,6 +969,58 @@ TEST_CASE("a plugin's gesture writes touch automation at the sample it processed
 	const Json points = lanePoints(client, track, lane);
 	REQUIRE(points.size() == 2);
 	CHECK(points.at(1).at("position") == 25); // a quarter into the 100-frame block
+	CHECK_THAT(points.at(1).at("value").get<double>(), WithinAbs(6.0, 1e-9));
+
+	// Playback sends the written value at that sample.
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "audio.render", {{"frames", 100}});
+	bool atSample = false;
+	for (size_t i = 0; i < touch->receivedCount.load(); ++i)
+		if (touch->received[i].param == g_bellGain && touch->received[i].offset == 25 &&
+			std::abs(touch->received[i].value - 6.0) < 1e-9)
+			atSample = true;
+	CHECK(atSample);
+}
+
+TEST_CASE("a plugin's gesture on an output bus insert writes touch automation of the bus", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	auto made = std::make_shared<std::unique_ptr<gnubase::plugin::Plugin>>(std::make_unique<TouchPlugin>());
+	auto* touch = static_cast<TouchPlugin*>(made->get());
+	engine.setRenderPluginFactory([made](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) { return std::move(*made); });
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	ObjectId bus = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& each : project.at("busses"))
+		if (each.at("direction") == "output")
+			bus = each.at("id").get<ObjectId>();
+	REQUIRE(bus != 0);
+	const Json slot = insert(client, bus, "builtin:eq");
+	waitForPlugin(client, slot, "active");
+	const ObjectId lane = run(client, "automationLane.add",
+		{{"bus", bus}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", g_bellGain}}}, {"write", true}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	const auto pointsOf = [&client, bus, lane]()
+	{
+		const Json listed = run(client, "automationLane.list", {{"bus", bus}});
+		for (const Json& each : listed.at("lanes"))
+			if (each.at("id") == lane)
+				return each.at("points");
+		return Json::array();
+	};
+	REQUIRE(until([&] { return pointsOf().size() > 1; }));
+	const Json points = pointsOf();
+	REQUIRE(points.size() == 2);
+	// A bus lane's points are musical ticks: a quarter into the 100-frame block.
+	CHECK(points.at(1).at("position") == gnubase::test::ticks(25));
 	CHECK_THAT(points.at(1).at("value").get<double>(), WithinAbs(6.0, 1e-9));
 
 	// Playback sends the written value at that sample.

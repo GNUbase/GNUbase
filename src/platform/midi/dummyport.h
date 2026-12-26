@@ -11,7 +11,7 @@ namespace gnubase::midi
 {
 	// MIDI ports without hardware, for tests and headless runs. It starts without ports. A loopback is an output and
 	// an input that share a name and an id: what is sent to the output arrives at the input at once, stamped with the
-	// time it was sent at, with its MIDI 2.0 note-on attribute when it is a MIDI 2.0 loopback. Adding and removing
+	// time it was sent at; its MIDI 2.0 packet and note-on attribute only pass a MIDI 2.0 loopback. Adding and removing
 	// loopbacks simulates plugging devices in and out.
 	class DummyBackend : public Backend
 	{

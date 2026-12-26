@@ -10,6 +10,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -210,6 +211,9 @@ namespace gnubase::engine
 					sources.push_back(part);
 					if (project.patterns.count(part.pattern) != 0)
 						sources.back().notes = midi::playedNotes(project, part);
+					// The layers' tracks have no dynamics mapping: their parts have what the source's plays (#737).
+					if (std::optional<MidiPart> dynamics = midi::playedDynamics(project, sources.back()))
+						sources.back() = std::move(*dynamics);
 				}
 			for (const InstrumentLayer& layer : layered.layers)
 				for (const MidiPart& part : sources)
@@ -301,6 +305,29 @@ namespace gnubase::engine
 			++layered;
 		}
 		return changed;
+	}
+
+	bool copyLayered(const Project& from, Project& to, const std::function<ObjectId(ObjectId)>& copyOf)
+	{
+		std::vector<LayeredInstrument> copies;
+		for (const LayeredInstrument& layered : from.layered)
+		{
+			LayeredInstrument copy{copyOf(layered.folder), copyOf(layered.source), {}};
+			if (copy.folder == 0 || copy.source == 0)
+				continue;
+			for (InstrumentLayer layer : layered.layers)
+				if (layer.track = copyOf(layer.track); layer.track != 0)
+					copy.layers.push_back(layer);
+			copies.push_back(std::move(copy));
+		}
+		to.layered.insert(to.layered.end(), copies.begin(), copies.end());
+		return !copies.empty();
+	}
+
+	bool isLayeredFolder(const Project& project, ObjectId track)
+	{
+		return std::any_of(project.layered.begin(), project.layered.end(),
+			[track](const LayeredInstrument& layered) { return layered.folder == track; });
 	}
 
 	std::set<ObjectId> layeredTracks(const Project& project)

@@ -153,4 +153,5 @@ allocating; `tests/drummachine_ui_tests.cpp` drives the panel (following the sel
 own, groups, pages, controls, playing a pad with a click and ending its note outside the panel, outside its window and
 with the panel, a color outside the set, saving and loading track presets, renaming, coloring, copying (a synth pad's
 copy shown by the sound it was copied from), cutting, pasting, resetting and dropping a file on a pad) and the Add Track
-dialog's Drum page, from the Project menu's command and from the empty panel.
+dialog's Drum page, from the Project menu's command and from the empty panel. It also audits the panel, its editing
+pages and the empty state in pseudo mode.

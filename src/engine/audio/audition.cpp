@@ -7,6 +7,8 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/media/audiocd.h"
+#include "platform/cd/drive.h"
 
 #include <algorithm>
 #include <array>
@@ -426,7 +428,7 @@ namespace gnubase::engine
 
 	void AudioEngine::registerAuditionCommands(Engine& engine)
 	{
-		const Json status = Json::parse(R"({"type": "object", "additionalProperties": false,
+		Json status = Json::parse(R"({"type": "object", "additionalProperties": false,
 			"required": ["track", "media", "clip", "mode"], "properties": {"track": {"type": "integer"},
 			"media": {"type": "integer"}, "clip": {"type": "integer"},
 			"mode": {"type": "string", "enum": ["off", "play", "scrub"]}, "loop": {"type": "boolean"},
@@ -446,6 +448,10 @@ namespace gnubase::engine
 		startParameters["properties"]["sections"] = Json::parse(R"({"type":"array", "maxItems":65536,
 			"items":{"type":"object", "additionalProperties":false, "required":["start","end"],
 			"properties":{"start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":0}}}})");
+		const Json cdSchema = Json::parse(R"({"type":"object","additionalProperties":false,
+			"required":["drive","track"],"properties":{"drive":{"type":"string"},"track":{"type":"integer"}}})");
+		startParameters["properties"]["cd"] = cdSchema;
+		status["properties"]["cd"] = cdSchema;
 		Json scrubParameters = parameters;
 		scrubParameters["properties"]["seconds"] = {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1}};
 		const auto current = [this]
@@ -459,6 +465,8 @@ namespace gnubase::engine
 				result["file"] = subject.file;
 			if (m_audition.looping())
 				result["loop"] = true;
+			if (!subject.cdDrive.empty())
+				result["cd"] = {{"drive", subject.cdDrive}, {"track", subject.cdTrack}};
 			return result;
 		};
 		const auto report = [current](CommandContext& context)
@@ -486,9 +494,9 @@ namespace gnubase::engine
 		{
 			require(m_device != nullptr, "there is no audio device; set one with audio.setDevice");
 			require(given.count("track") + given.count("tracks") + given.count("media") + given.count("clip") +
-						given.count("file") ==
+						given.count("file") + given.count("cd") ==
 					1,
-				"give either track, tracks, media, clip or file");
+				"give either track, tracks, media, clip, file or cd");
 			Source result;
 			result.mediaPaths = m_mediaPaths;
 			const RenderSnapshot& snapshot = m_snapshots.latest();
@@ -558,6 +566,32 @@ namespace gnubase::engine
 				result.position = position;
 				if (end != given.end())
 					result.end = end->get<time::Samples>();
+			}
+			else if (given.contains("cd"))
+			{
+				require(!given.contains("events") && !given.contains("sections"),
+					"events require a track, and sections a media file or clip");
+				const CdTrack track = findCdTrack(m_engine->cdDrives(), given.at("cd").at("drive").get<std::string>(),
+					given.at("cd").at("track").get<int>());
+				result.subject.cdDrive = track.drive->id();
+				result.subject.cdTrack = track.track.number;
+				const time::Samples length = track.track.sectors * cd::g_framesPerSector;
+				require(position >= 0 && position < length,
+					"position must be 0 to " + std::to_string(length - 1) + " sample frames of the CD track");
+				const auto samples = [&snapshot](time::Samples frames)
+				{ return std::llround(static_cast<double>(frames) * snapshot.sampleRate / cd::g_sampleRate); };
+				PlaylistEntry entry;
+				entry.end = samples(length);
+				entry.media = 1; // any: the track's source plays it
+				entry.channels = 2;
+				Playlist playlist;
+				playlist.layers.push_back({entry});
+				result.playback = {
+					1, std::make_shared<const Playlist>(std::move(playlist)), [track] { return openCdTrack(track); }};
+				result.position = samples(position);
+				if (end != given.end())
+					result.end = std::max<time::Samples>(
+						result.position + 1, samples(std::min(end->get<time::Samples>(), length)));
 			}
 			else
 			{
@@ -661,8 +695,11 @@ namespace gnubase::engine
 				"events that play it. Or, instead of either, a clip: its media file so, with the clip's fades, as the "
 				"sample editor plays its clip; the result's clip is then the clip, and media its media file. Or, "
 				"instead of any of them, file: the path of an audio file that needn't be the project's, as the media "
-				"rack's previewer plays it; its result has file. Ends what was auditioned before. With loop, which "
-				"needs an end, it goes back from there to position without a "
+				"rack's previewer plays it; its result has file. Or cd: the audio track with the number track of the "
+				"CD "
+				"in drive (an id from audioCd.drives), as the Import from Audio CD dialog plays it, with position and "
+				"end in its sample frames at 44.1 kHz; its result has cd. Ends what was auditioned before. With loop, "
+				"which needs an end, it goes back from there to position without a "
 				"gap, on and on until audition.stop, and the result has loop true; from position to end must then be "
 				"at least 0.01 seconds, and more than a quarter of the device's block. Optional level (0 to 1, default "
 				"1) sets the preview gain. Optional events (ids of the track's audio events, at least one) plays only "
@@ -684,9 +721,12 @@ namespace gnubase::engine
 					require(given.end.value_or(given.position) - given.position >= shortest,
 						"a loop must be at least " + std::to_string(shortest) + " samples of the project long");
 				}
-				m_audition.play(given.subject, given.playback, given.mediaPaths, m_snapshots.latest().sampleRate,
-					given.position, given.end.value_or(g_maxPosition + 1), given.channels, m_device->format().blockSize,
-					context.parameters().value("level", 1.0f), given.sections, given.together, loop);
+				// A CD's track has a source of its own, and no media file's streams may play for it.
+				const std::map<ObjectId, std::string> none;
+				m_audition.play(given.subject, given.playback, given.playback.source ? none : given.mediaPaths,
+					m_snapshots.latest().sampleRate, given.position, given.end.value_or(g_maxPosition + 1),
+					given.channels, m_device->format().blockSize, context.parameters().value("level", 1.0f),
+					given.sections, given.together, loop);
 				return report(context);
 			});
 		engine.registerCommand(

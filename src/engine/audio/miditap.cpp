@@ -176,7 +176,63 @@ namespace gnubase::engine
 			event.value = midi::pitchBendFromMidi1(static_cast<uint16_t>(data1 | (uint32_t{data2} << 7U)));
 			break;
 		}
+		if (message.packet[0] != 0)
+		{
+			if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+				event.velocity = static_cast<uint16_t>(message.packet[1] >> 16U);
+			else if (event.type != Type::Program)
+				event.value = message.packet[1];
+		}
 		return event;
+	}
+
+	bool MidiTap::toExpression(const audio::MidiMessage& message, graph::ProcessEvent& event) noexcept
+	{
+		plugin::NoteExpression kind = plugin::NoteExpression::Tuning;
+		if (!plugin::perNoteExpression(message.packet[0], message.packet[1], kind, event.parameterValue))
+			return false;
+		event.offset = message.offset;
+		event.type = Type::NoteExpression;
+		event.channel = static_cast<uint8_t>((message.packet[0] >> 16U) & 0x0FU);
+		event.key = static_cast<uint8_t>((message.packet[0] >> 8U) & 0x7FU);
+		event.parameter = plugin::expressionId(kind);
+		return true;
+	}
+
+	std::array<uint32_t, 2> MidiTap::toPacket(const graph::ProcessEvent& event) noexcept
+	{
+		const auto packet = [&event](uint32_t status, uint32_t index, uint32_t value)
+		{ return std::array<uint32_t, 2>{(0x4U << 28U) | ((status | (event.channel & 0x0FU)) << 16U) | index, value}; };
+		const uint32_t key = (event.key & 0x7FU) << 8U;
+		switch (event.type)
+		{
+		case Type::NoteOn:
+			return packet(0x90U, key | event.attributeType, (uint32_t{event.velocity} << 16U) | event.attributeData);
+		case Type::NoteOff:
+			return packet(0x80U, key, uint32_t{event.velocity} << 16U);
+		case Type::Controller:
+			return packet(0xB0U, key, event.value);
+		case Type::PolyPressure:
+			return packet(0xA0U, key, event.value);
+		case Type::ChannelPressure:
+			return packet(0xD0U, 0, event.value);
+		case Type::PitchBend:
+			return packet(0xE0U, 0, event.value);
+		case Type::Program: // the bank's MSB and LSB, and the bit that says there is one
+			return event.value <= g_maxBank
+				? packet(0xC0U, 1, (key << 16U) | ((event.value >> 7U) << 8U) | (event.value & 0x7FU))
+				: packet(0xC0U, 0, key << 16U);
+		case Type::NoteExpression:
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Tuning))
+				return packet(0x60U, key, midi::semitonesToBend(event.parameterValue, plugin::g_perNoteBendRange));
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Pressure))
+				return packet(0xA0U, key, midi::controllerFromUnit(event.parameterValue));
+			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Brightness))
+				return packet(0x00U, key | 74U, midi::controllerFromUnit(event.parameterValue));
+			return {};
+		default:
+			return {};
+		}
 	}
 
 	MidiTap::MidiTap() : m_waiting(g_size)

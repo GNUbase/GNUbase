@@ -35,6 +35,9 @@ namespace gnubase::ui
 	// control.
 	std::string trackControlRml(const StringTable& strings, const std::string& control);
 
+	class MeterReader;
+	class TrackMeters;
+
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
 	// with its name (.track-name) and its controls (button.toggle with a control attribute) in its controls area
@@ -51,7 +54,8 @@ namespace gnubase::ui
 	class TrackList final : private Rml::EventListener
 	{
 	public:
-		TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root);
+		TrackList(EventDisplay& display, EngineBinding& binding, MeterReader& meters, const StringTable& strings,
+			Rml::Element& root);
 		~TrackList() override;
 		TrackList(const TrackList&) = delete;
 		TrackList& operator=(const TrackList&) = delete;
@@ -117,6 +121,8 @@ namespace gnubase::ui
 		// Down, in the list too, which also select the first event on the new track while the event display has one
 		// selected, unless ui.upDownSelectsTracksOnly), track.rename (the first selected track),
 		// track.removeSelected (asks first for tracks that aren't empty, see warnsBeforeRemoving),
+		// track.muteSelected, track.soloSelected, track.recordEnableSelected, track.monitorSelected and
+		// track.writeSelected (the selected tracks' switches, toggleSelected),
 		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
@@ -246,6 +252,15 @@ namespace gnubase::ui
 		// done: a refused command shows the engine's state again.
 		std::function<void(const engine::Result&)> showClick(
 			Rml::Element& button, uint64_t track, const std::string& name, bool checked, bool defeated = false);
+		// The same without the button, for a switch that a command changed: showState shows it.
+		std::function<void(const engine::Result&)> switchSent(
+			uint64_t track, const std::string& name, bool checked, bool defeated);
+		// Whether a track's switch is on, by the display's project: mute, solo, record, monitor, write and the other
+		// channel switches, and the chord and transpose tracks' own.
+		bool switchedOn(const Row& row, const engine::Json& track, const std::string& name) const;
+		// Mute, Solo, Record Enable, Monitor and Write of the selected tracks (reference manual pp. 1562-1564): all on
+		// if one of them is off, else all off, as one undo step. Tracks without the switch are left out.
+		void toggleSelected(const std::string& name, const std::string& description);
 		// The click a switch shows instead of the display's project, or null once the project has caught up with it.
 		const PendingClick* pendingClick(uint64_t track, const std::string& name) const;
 		// A marker chosen in a marker track's Locate, Cycle or Zoom list.
@@ -444,6 +459,7 @@ namespace gnubase::ui
 		};
 		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		SoloHold m_soloHold;
+		std::unique_ptr<TrackMeters> m_meters; // the rows' level meters (#2891)
 
 		std::map<std::string, std::function<void()>> m_actions;
 		std::function<void()> m_onSelected;

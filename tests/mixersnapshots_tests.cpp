@@ -151,11 +151,15 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	const ObjectId first = f.channel("audio");
 	const ObjectId second = f.channel("audio");
 	for (const ObjectId id : {first, second})
-		f.call("channel.set", {{"channel", id}, {"volume", -6.0}, {"pan", -0.5}, {"pre", {{"gain", 3.0}}}});
+		f.call("channel.set",
+			{{"channel", id}, {"volume", -6.0}, {"pan", -0.5}, {"surround", {{"front", -0.5}, {"lfe", 25.0}}},
+				{"pre", {{"gain", 3.0}}}});
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:eq"}});
 	f.call("mixer.saveSnapshot");
 	for (const ObjectId id : {first, second})
-		f.call("channel.set", {{"channel", id}, {"volume", 0.0}, {"pan", 0.5}, {"pre", {{"gain", 0.0}}}});
+		f.call("channel.set",
+			{{"channel", id}, {"volume", 0.0}, {"pan", 0.5}, {"surround", {{"front", 0.5}, {"lfe", 0.0}}},
+				{"pre", {{"gain", 0.0}}}});
 	f.call("plugin.insert", {{"channel", first}, {"plugin", "builtin:limiter"}});
 
 	// Only the volume, and only of the first channel.
@@ -165,6 +169,8 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 				{"pan", false}, {"channels", {first}}}) == Json{{"channels", {first}}, {"automation", Json::array()}});
 	CHECK(f.find("channels", first).at("volume") == -6.0);
 	CHECK(f.find("channels", first).at("pan") == 0.5);
+	CHECK(f.find("channels", first).at("surround").at("front") == 0.5); // part of the pan
+	CHECK(f.find("channels", first).at("surround").at("lfe") == 0.0);
 	CHECK(f.find("channels", first).at("pre").at("gain") == 0.0);
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});
 	CHECK(f.find("channels", second).at("volume") == 0.0);
@@ -176,6 +182,8 @@ TEST_CASE("the recall settings and the selected channels limit what a snapshot r
 	{
 		CHECK(f.find("channels", id).at("volume") == 0.0);
 		CHECK(f.find("channels", id).at("pan") == -0.5);
+		CHECK(f.find("channels", id).at("surround").at("front") == -0.5);
+		CHECK(f.find("channels", id).at("surround").at("lfe") == 25.0);
 		CHECK(f.find("channels", id).at("pre").at("gain") == 3.0);
 	}
 	CHECK(f.plugins(first) == std::vector<std::string>{"builtin:eq", "builtin:limiter"});

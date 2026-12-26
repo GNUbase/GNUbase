@@ -90,13 +90,15 @@ TEST_CASE(
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", {target}}}), ContainsSubstring("nothing"));
 
 	run(client, "channel.set",
-		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"pre", {{"gain", 6.0}, {"phase", true}}},
+		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"surround", {{"front", -1.0}, {"lfe", 50.0}}},
+			{"pre", {{"gain", 6.0}, {"phase", true}}},
 			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", -4.5}}}}}},
 			{"strip", {{"compressor", {{"on", true}, {"ratio", 8.0}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -3.0}}}}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:eq"}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:gainPan"}});
 	run(client, "plugin.insert", {{"channel", target}, {"plugin", "builtin:limiter"}});
+	run(client, "channel.set", {{"channel", target}, {"surround", {{"front", 0.25}}}});
 	run(client, "channel.copySettings", {{"channel", source}});
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", Json::array()}}),
 		ContainsSubstring("parameters.channels must have at least 1 item"));
@@ -114,8 +116,10 @@ TEST_CASE(
 		CHECK(channel.at("strip").at("compressor").at("ratio") == 8.0);
 		CHECK(channel.at("sends").at(0).at("destination") == effect);
 		CHECK(channel.at("sends").at(0).at("level") == -3.0);
-		// The fader stays the channel's own.
+		// The fader and the panner stay the channel's own.
 		CHECK(channel.at("volume") == 0.0);
+		CHECK(channel.at("surround").at("front") == (id == target ? 0.25 : 1.0));
+		CHECK(channel.at("surround").at("lfe") == 0.0);
 		CHECK(channel.at("preFaderSlots") == 1);
 		// The inserts are copies of the source's, in their order, instead of the channel's own.
 		CHECK(plugins(client, id) == std::vector<std::string>{"builtin:eq", "builtin:gainPan"});

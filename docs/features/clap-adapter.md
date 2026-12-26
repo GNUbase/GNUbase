@@ -111,7 +111,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 ## Not yet
 
-Embedded editors on macOS and X11, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper and Wayland
+Embedded editors on X11, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper and Wayland
 transient handles wait for #69. Also not mapped: `audio-ports-config` (a plugin's list of whole port configurations;
 layouts are requested through `configurable-audio-ports` only) and the thread pool ([plugin-api.md](../plugin-api.md),
 open questions). The remote stub and the engine do not implement `HostContextMenu` and `HostMenuPopup` yet, so a plugin

@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +31,15 @@ using engine::Json;
 
 namespace
 {
+	// Stands in for Windows MIDI Services on a Windows without them.
+	class MissingServices : public midi::DummyBackend
+	{
+	public:
+		std::string name() const override { return "services"; }
+		std::string replaces() const override { return "dummy"; }
+		std::vector<midi::PortInfo> ports() override { throw std::runtime_error("not on this system"); }
+	};
+
 	struct Fixture
 	{
 		explicit Fixture(bool pseudoLocalized = false) : app({1000, 700}, pseudoLocalized)
@@ -694,6 +704,27 @@ TEST_CASE("the studio setup follows the devices and ports in the settings window
 	f.app.call("audio.setDevice", {{"backend", "none"}, {"device", "gone"}, {"fallBackToDummy", true}});
 	REQUIRE(f.app.waitUntil([&] { return !f.message("#studio-setup-message").empty(); }));
 	CHECK(f.app.ui().dom(std::nullopt, "#project-error-dialog", 0).at("elements").empty());
+}
+
+TEST_CASE("the studio setup follows the choice of Windows MIDI Services in the settings window (#1871)", "[ui]")
+{
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::make_unique<MissingServices>());
+	auto dummy = std::make_unique<midi::DummyBackend>();
+	dummy->addLoopback("Keys");
+	backends.push_back(std::move(dummy));
+	Fixture f(std::move(backends));
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-midi");
+	CHECK_FALSE(f.element("#windows-midi-services").at("attributes").contains("checked"));
+	const Json status = f.element("#midi-services-status").at("text");
+	f.type("#midi-ports tr[index=1] input.show-as", "Piano"); // not applied yet
+
+	// They aren't available, so the ports stay the same, and only the choice and the text beside it change.
+	f.app.call("settings.set", {{"key", "midi.windowsMidiServices"}, {"value", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.element("#midi-services-status").at("text") != status; }));
+	CHECK(f.element("#windows-midi-services").at("attributes").contains("checked"));
+	CHECK(f.value("#midi-ports tr[index=1] input.show-as") == "Piano");
 }
 
 TEST_CASE("Apply in the settings window sends the changes to several ports of each page (#1868)", "[ui]")

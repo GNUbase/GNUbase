@@ -72,8 +72,8 @@ The instrument selector (reference manual p. 984) lists No Instrument, then the 
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
 name, in the collection's order, with its folders as headers and its separators; the loaded one is checked. Built-in
 instruments come from `processor.list`; third-party instruments come from `plugins.get` and must be instruments that
-are not hidden or blocklisted. The search field keeps the instruments whose name or category (the plugin's features
-from `plugins.get`) has the text, in any case, and the headers with a kept instrument under them; the collection's
+are not hidden or blocklisted. The search field keeps the instruments whose name, category or features (from
+`plugins.get`) have the text, in any case, and the headers with a kept instrument under them; the collection's
 separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
 the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
 its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
@@ -87,8 +87,8 @@ Add Track Instrument opens the existing add-track dialog on its Instrument page,
 Count, placement and undo behavior are those of [the add-track dialog](add-track.md).
 
 Add MIDI Track on an entry adds a MIDI track with that instrument track's name and its channel as the output, through
-one `track.add`. Undo removes that MIDI track in one step. The rack shows the engine's error if the track cannot be
-added, for example if another client removed the instrument while the rack was still showing it.
+one `track.add`, and selects it. Undo removes that MIDI track in one step. The rack shows the engine's error if the
+track cannot be added, for example if another client removed the instrument while the rack was still showing it.
 
 ## Input options and freeze
 
@@ -126,11 +126,13 @@ indicator the sampler's panel uses too (`.event-indicator`).
 
 ## Plug-in windows
 
-Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual p. 983) minimizes every open instrument
-panel, the plug-in windows of GNUbase's built-in instruments, and is checked while they are hidden; choosing it again
-(Show Plug-in Windows) restores them. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them all.
-Both are disabled while no panel is open, and hiding ends when the last panel closes. A panel opened while the others
-are hidden opens normally. They are UI commands, which the MCP UI tools reach (`ui.command`).
+Window > Hide Plug-in Windows (`window.hidePluginWindows`, reference manual pp. 566, 983) minimizes every open
+instrument panel, the plug-in windows of GNUbase's built-in instruments, and hides every open hosted plug-in editor
+through `plugin.setEditorShown`; it is checked while they are hidden, and choosing it again (Show Plug-in Windows)
+restores the panels and shows the editors. Close All Plug-in Windows (`window.closePluginWindows`, p. 984) closes them
+all, closing the editors through `plugin.closeEditor`. Both are disabled while no panel or editor is open, and hiding
+ends when the last one closes. A panel or editor opened while the others are hidden opens normally. They are UI
+commands, which the MCP UI tools reach (`ui.command`).
 
 Freeze on a track-instrument or standalone-return slot opens the existing Freeze Channel Options dialog in that rack's
 window (reference manual pp. 991–993). It targets that instrument independently of the project track-list selection.
@@ -150,10 +152,13 @@ and regular instrument tracks.
 
 ## Instrument control panels
 
-Edit Instrument opens a separate generic control panel for a built-in track instrument or return (reference manual pp.
-982–988). Opening it again raises the same window. Each panel shows the track and instrument names, editable parameter
-values and the instrument's factory programs. Parameter edits share the engine's undo history; successive wheel or drag
-changes in one gesture form one undo step. Programs and changes from other clients update the displayed controls.
+Edit Instrument opens a hosted instrument's own editor for an instrument track or return whose instrument is a
+third-party plug-in, like the Inserts rack's edit button, and shows it again when Window > Hide Plug-in Windows hid it;
+if the plug-in has no editor or can't open it, and for a built-in track instrument or return, it opens a separate
+generic control panel (reference manual pp. 982–988). Opening it again raises the same window. Each panel shows the
+track and instrument names, editable parameter values and the instrument's factory programs. Parameter edits share the
+engine's undo history; successive wheel or drag changes in one gesture form one undo step. Programs and changes from
+other clients update the displayed controls.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,

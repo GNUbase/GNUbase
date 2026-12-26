@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -54,8 +55,8 @@ namespace gnubase::ui
 		// manual p. 1379), such as with a file dialog, and gives its path to import, which imports it with
 		// chordPads.setPattern file; why that failed shows in the pattern information field.
 		using ImportLoop = std::function<void(std::function<void(const std::string& file)> import)>;
-		ChordPadsPanel(EngineBinding& binding, Rml::Element& element, DropTarget dropOn = {},
-			Selection selectedEvents = {}, ImportLoop importLoop = {});
+		ChordPadsPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
+			DropTarget dropOn = {}, Selection selectedEvents = {}, ImportLoop importLoop = {});
 		~ChordPadsPanel() override;
 		ChordPadsPanel(const ChordPadsPanel&) = delete;
 		ChordPadsPanel& operator=(const ChordPadsPanel&) = delete;
@@ -112,6 +113,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		DropTarget m_dropOn;
 		Selection m_selectedEvents;
 		ImportLoop m_importLoop;

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/document/document.h"
+#include "engine/graph/graph.h"
+#include "platform/audio/device.h"
+#include "platform/rt/triplebuffer.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace gnubase::engine
+{
+	class CommandContext;
+	class Engine;
+	struct RenderSnapshot;
+}
+
+namespace gnubase::engine::settings
+{
+	class Store;
+}
+
+// The control room (#191, reference manual pp. 520-532): what the engineer and the performers hear, on ports of its
+// own, without touching the mix (docs/features/control-room.md).
+namespace gnubase::engine
+{
+	// Where the control room's channels meet a graph and a device: built with the graph on the command thread, read on
+	// the audio thread.
+	struct ControlRoomRouting
+	{
+		static constexpr size_t g_externals = 6;
+		static constexpr size_t g_monitors = 4;
+		static constexpr size_t g_sources =
+			1 + g_maxCueMixes + g_externals; // the mix, the cue mixes, the external inputs
+
+		// What an output can play: a bus of the graph, or device input ports. Neither: silence.
+		struct Source
+		{
+			int node = -1;
+			std::vector<int> ports;
+		};
+
+		// What plays the sources: device output ports, with each source's conversion to them, the listen bus's (in the
+		// main mix's format) and the talkback's. The control room channel itself has no ports: it plays into room,
+		// which the monitors play.
+		struct Output
+		{
+			std::vector<int> ports;
+			std::array<std::vector<float>, g_sources> sources;
+			std::vector<float> listen;
+			std::vector<float> talkback;
+		};
+
+		struct Monitor
+		{
+			std::vector<int> ports;
+			std::vector<float> gains; // from the main mix's format to the monitor's
+		};
+
+		uint64_t number = 0;     // which channels, formats and ports it was built from (ControlRoom::m_number)
+		bool monitoring = false; // a monitor channel takes the monitoring over from the main mix's ports
+		std::array<Source, g_sources> sources;
+		std::vector<int> talkback; // its input port
+		Output channel;            // the control room channel; its ports are room's channels
+		Output phones;
+		std::array<Output, g_maxCueMixes> cues;
+		std::vector<Monitor> monitors;
+		std::vector<bool> taken;         // the device output ports the control room plays, which no bus does
+		mutable std::vector<float> room; // audio thread: the control room channel's audio, a block per channel
+		mutable std::vector<float*> roomAudio;
+	};
+
+	class ControlRoom
+	{
+	public:
+		// The user settings are the engine's; only the command thread reads them.
+		explicit ControlRoom(const settings::Store& settings);
+
+		// Registers controlRoom.get, controlRoom.set, controlRoom.addChannel, controlRoom.setChannel and
+		// controlRoom.removeChannel.
+		void registerCommands(Engine& engine);
+
+		// Command thread, after a command: takes audio.controlRoom if something else changed it, which it announces on
+		// the engine, if there is one. True if the graph must be built again, as the channels, their formats or their
+		// ports changed since the last call.
+		bool sync(Engine* engine);
+
+		// Command thread: the routing for a graph of the snapshot and a device with these ports, or null while the
+		// control room is disabled.
+		std::unique_ptr<const ControlRoomRouting> routing(const RenderSnapshot& snapshot, double centerGain,
+			const std::vector<std::string>& inputs, const std::vector<std::string>& outputs, uint32_t blockSize);
+
+		// Command thread: the names of its enabled channels that use the device port.
+		Json users(const std::string& port, bool input) const;
+
+		// What a block hands the control room besides the device's audio.
+		struct Block
+		{
+			const graph::CompiledGraph& graph;
+			float* const* listen; // the listen bus and auditions, in the main mix's format, at the listen level
+			int listenChannels = 0;
+			float listenDim = 1.0f; // what the main mix is turned down to while channels listen, else 1
+			bool playing = false;
+			bool recording = false;
+		};
+
+		// Audio thread, after the graph played: adds what the control room's channels play to the device's outputs.
+		void process(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept;
+
+	private:
+		enum class AutoDisable : uint8_t
+		{
+			Off,
+			Recording,
+			Playback, // during playback and recording
+		};
+
+		// One output's source, as an index into ControlRoomRouting::sources, and its gain, 0 while it is off.
+		struct Play
+		{
+			size_t source = 0;
+			float gain = 0.0f;
+			bool listen = false;
+			float talkback = 0.0f;
+		};
+
+		// The values that change without a new graph, which the audio thread glides to over a block.
+		struct Levels
+		{
+			uint64_t number = 0; // of the routing they belong to; until one as new plays, the last levels stay
+			Play channel;
+			Play phones;
+			std::array<Play, g_maxCueMixes> cues;
+			std::array<float, ControlRoomRouting::g_externals> externals{};
+			std::array<float, ControlRoomRouting::g_monitors> monitors{}; // 0 but for the monitor selected
+			float talkback = 0.0f;                                        // 0 while nobody talks
+			float talkDim = 1.0f;
+			bool dimCues = false;
+			AutoDisable autoDisable = AutoDisable::Off;
+		};
+
+		// The gains an output's last block ended with (audio thread).
+		struct Playing
+		{
+			std::array<float, ControlRoomRouting::g_sources> sources{};
+			float listen = 0.0f;
+			float talkback = 0.0f;
+		};
+
+		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
+			const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
+			float talking, Playing& playing) noexcept;
+		// Makes next the state in a command: keeps it in the user setting unless the command's save is false, applies
+		// and announces it. Returns the state.
+		Json change(Engine& engine, CommandContext& context, const Json& next);
+		// Sets what parameters give of the channel of that type (cue: a cue channel, by slot), as
+		// controlRoom.setChannel does.
+		static void setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters);
+		void apply(Json next);
+		Json state() const; // m_state with talk
+
+		const settings::Store& m_settings;
+		Json m_state;           // audio.controlRoom with every member, ahead of the setting during a drag
+		Json m_saved;           // the setting as it was seen last
+		Json m_routed;          // the channels, formats and ports a routing is built from
+		uint64_t m_number = 0;  // counts the changes of m_routed
+		uint64_t m_synced = 0;  // m_number at the last sync()
+		bool m_talking = false; // for this session only
+		rt::TripleBuffer<Levels> m_levels;
+
+		Levels m_current; // audio thread, as all below: the newest levels whose routing plays
+		Playing m_channel;
+		Playing m_phones;
+		std::array<Playing, g_maxCueMixes> m_cues;
+		std::array<float, ControlRoomRouting::g_monitors> m_monitors{};
+	};
+
+	// The JSON schema of the user setting audio.controlRoom.
+	Json controlRoomSchema();
+}
