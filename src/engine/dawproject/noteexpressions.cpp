@@ -214,7 +214,7 @@ namespace gnubase::engine
 			const bool inSeconds = own.empty() ? unit : std::string_view(own.as_string()) == "seconds";
 			if (std::string_view(node.name()) != "Points")
 			{
-				for (pugi::xml_node child = node.last_child(); child; child = child.previous_sibling())
+				for (pugi::xml_node child = node.last_child(); !child.empty(); child = child.previous_sibling())
 					if (const std::string_view name = child.name(); name == "Lanes" || name == "Points")
 						open.emplace_back(child, inSeconds);
 				continue;
