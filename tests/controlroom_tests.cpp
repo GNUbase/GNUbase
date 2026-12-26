@@ -77,7 +77,7 @@ namespace
 		}
 
 		// The device input's samples from from to to, which every output that plays an input carries.
-		std::vector<float> sine(int64_t from, int64_t to) const
+		static std::vector<float> sine(int64_t from, int64_t to)
 		{
 			std::vector<float> samples;
 			for (int64_t i = from; i < to; ++i)
@@ -435,13 +435,14 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	studio.render(); // the sources and the click glide in over this block
 	run(studio.client, "transport.play");
 
-	constexpr int64_t g_beat = 24000; // a beat at 120 bpm and 48 kHz
+	constexpr int64_t beatFrames = 24000; // a beat at 120 bpm and 48 kHz
 	// What an output carries besides the input it plays: the click.
 	const auto clickOf = [&](int output, int64_t from, int64_t to)
 	{
 		const std::vector<float> samples = studio.capture(output, from, to);
 		const std::vector<float> sine = studio.sine(from, to);
 		std::vector<float> click;
+		click.reserve(samples.size());
 		for (size_t i = 0; i < samples.size(); ++i)
 			click.push_back(samples[i] - sine[i]);
 		return click;
@@ -456,10 +457,10 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	// Renders one beat, in which the beat's click starts, and returns the click on the given outputs.
 	const auto beat = [&](const std::vector<int>& outputs)
 	{
-		studio.render(g_beat);
+		studio.render(beatFrames);
 		std::map<int, std::vector<float>> result;
 		for (const int output : outputs)
-			result[output] = clickOf(output, studio.end - g_beat, studio.end);
+			result[output] = clickOf(output, studio.end - beatFrames, studio.end);
 		return result;
 	};
 
@@ -480,7 +481,7 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	const auto bar = [&](int beats)
 	{
 		for (int i = 0; i < beats; ++i)
-			studio.render(g_beat);
+			studio.render(beatFrames);
 	};
 
 	// At -6 dB the click is at that gain.

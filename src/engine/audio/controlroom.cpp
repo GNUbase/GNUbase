@@ -314,7 +314,7 @@ namespace gnubase::engine
 	Json ControlRoom::meters() const
 	{
 		if (!enabled())
-			return Json();
+			return {};
 		const auto decibels = [](float level)
 		{
 			const std::optional<double> db = analysis::decibels(level);
@@ -335,9 +335,13 @@ namespace gnubase::engine
 		Json sources = Json::array();
 		for (size_t s = 0; s < ControlRoomRouting::g_sources; ++s)
 		{
-			std::string name = s == 0 ? "mix" : (s <= g_maxCueMixes ? "cue" : "external");
+			std::string name = "mix";
 			if (s > 0)
-				name += std::to_string(s <= g_maxCueMixes ? s : s - g_maxCueMixes);
+			{
+				const bool cue = s <= g_maxCueMixes;
+				name = cue ? "cue" : "external";
+				name += std::to_string(cue ? s : s - g_maxCueMixes);
+			}
 			sources.push_back(
 				{{"source", std::move(name)}, {"peak", decibels(m_sourcePeak[s].load(std::memory_order_relaxed))}});
 		}
@@ -508,9 +512,9 @@ namespace gnubase::engine
 			if (port < 0 || port >= channels)
 				continue;
 			// On a stereo output the pan places the mono click; wider ones carry it centered, mono as it is.
-			const float gain = output.ports.size() == 2
-				? (c == 0 ? static_cast<float>(left) : static_cast<float>(right))
-				: output.click[c];
+			float gain = output.click[c];
+			if (output.ports.size() == 2)
+				gain = c == 0 ? static_cast<float>(left) : static_cast<float>(right);
 			if (gain == 0.0f)
 				continue;
 			add(to[port], audio, device.frames, from * gain, next * gain);
@@ -544,10 +548,12 @@ namespace gnubase::engine
 						peak = std::max(peak, std::abs(audio[c][i]));
 			}
 			else
+			{
 				for (const int port : source.ports)
 					if (port >= 0)
 						for (uint32_t i = 0; i < device.frames; ++i)
 							peak = std::max(peak, std::abs(device.inputs[static_cast<size_t>(port)][i]));
+			}
 			m_sourceWindow[s] = std::max(m_sourceWindow[s], peak);
 		}
 		m_sourceFrames += device.frames;

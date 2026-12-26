@@ -178,7 +178,7 @@ namespace gnubase::engine
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
 			float talking, Playing& playing) noexcept;
 		// Adds the metronome's click to an output, panned on a stereo one, gliding its gain over the block.
-		void click(const audio::DeviceBlock& device, const ControlRoomRouting& routing,
+		static void click(const audio::DeviceBlock& device, const ControlRoomRouting& routing,
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Block& block,
 			const Play& play, Playing& playing) noexcept;
 		// Audio thread: measures the room bus and every source for the meters.
