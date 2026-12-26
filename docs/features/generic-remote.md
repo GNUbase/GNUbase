@@ -28,7 +28,9 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   channel's position among the mixer's channels (from 0: the tracks that have a channel, in the track list's order, as
   the 16 faders of a bank map onto channels, p. 1094), looked up when a message comes in, so the same setup drives the
   channels of whichever project is open; a position past the last channel does nothing. `channel` null is the focused
-  track (the reference's Selected; the app sends the track selected in the project window with `genericRemote.focus`). A
+  track (the reference's Selected; the app sends the track selected in the project window with `genericRemote.focus`).
+  A parameter target with `bus` (`input` or `output`) is the volume of a bus: `channel` is its position among the
+  top-level busses of that direction, as the mixer shows them, and `{type: "volume"}` the only target (#3084). A
   command that switches banks, `genericRemote.set` with `bank`, is the reference's bank pop-up menu on a button.
   `genericRemote.set` with controls but no banks cuts or pads the banks' assignments to the new number of controls;
   every bank always has exactly one assignment, or null, for each control.
@@ -40,6 +42,12 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   after an RPN or NRPN selection (controllers 101/100 and 99/98, then 6 and 38) is decoded as `rpn` or `nrpn` with the
   selected parameter number as its address and the 14-bit data as its value; the null RPN deselects. The value over
   `maxValue` is the amount.
+- **Busses and MIDI tracks** (#3084). A bus's volume and a MIDI track's volume and pan are no parameters:
+  `parameter.list` names what automation lanes and quick controls can have, a bus's volume has no lane, and a MIDI
+  track's volume and pan already have those of CC 7 and CC 10. So the remote sets them with `bus.set` (`volume`) and
+  `channel.set` (`midiVolume`, `midiPan`; `src/engine/document/midifader.h`), which write no automation. The flags,
+  the undo steps and Transmit work as for parameters. A MIDI track without a value counts as volume 127 and pan 64
+  (the center), and a 14-bit control's amount is rounded to the controller's 7 bits.
 - **Flags.** Absolute controls set the parameter to the amount of its range. `relative` (an endless encoder) moves it
   by the amount of the turns: bit 6 of the value is the direction and the lower six bits the number of turns, over
   `maxValue`. `pickup` holds an absolute change back until the control reaches the parameter's value from the side it
@@ -54,8 +62,15 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   buttons follow changes from anywhere, undo, the bank, the focused track and what the automation plays
   (`ProjectModel::controlPosition`). Only what changed since the device last got it or sent it goes out, so a control
   that moves gets no echo of its own value; a stepped parameter's rounded value does go back. A channel that isn't there
-  shows 0. Once the ports changed (`midi.changed`) everything is sent again, as the device may have been away. A command
-  has no value to send, nor has a `programChangeTrigger`. The messages leave on the command thread.
+  shows 0, and a control whose assignment has no value any more, e.g. in another bank, goes to 0. A 14-bit control on a
+  MIDI track's volume or pan gets a value only when it stands in another of the 128 steps, so that the rounding doesn't
+  pull at a moving fader. Once the ports changed (`midi.changed`) everything is sent again, as the device may have been
+  away. The messages leave on the command thread.
+- **Lights of transport and metronome buttons** (#3084). A control with `transmit` gets `maxValue` while the function of
+  its command is on and 0 while it is off: `transport.play` and `transport.toggle` show playback, `transport.toggle`
+  with a `setting` that setting, `transport.record` and the setting `record` recording with its count-in and pre-roll,
+  and `transport.set` and `metronome.set` with switches or modes whether these are as the command sets them. Other
+  commands, also `transport.stop`, have no value to send, nor has a `programChangeTrigger`.
 - **Smart switch** (`smartSwitchDelay` in ms, 0 for never, p. 1081). A button that toggles a parameter (`pushButton` and
   `toggle`) switches it back on its release when it was held for at least the delay, so that the function stays on only
   while the button is held.
@@ -82,17 +97,17 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
 - **Studio Setup** ([studio-setup.md](studio-setup.md)) has the page Generic Remote (`resources/ui/generic-remote.lua`):
   the ports and options, the table of controls and the current bank's table of assignments, each with the selected
   control's fields below it, Add, Delete, Learn, Import and Export, and the bank list with Rename, Add Bank and Delete
-  Bank. The Device list has Command (every command a key can run, by area), Mixer (Selected or a channel by its
-  position, with the current project's channel names and parameters) and Global Quick Controls. The page edits a copy of
+  Bank. The Device list has Command (every command a key can run, by area), Mixer (Selected, a channel by its
+  position, with the current project's channel names and parameters, or an output or input bus by its position, with
+  its volume) and Global Quick Controls. The page edits a copy of
   the setup that Apply and OK send whole; Learn, Import and Export send it first, since the engine learns into its own
   setup and exports that. While the engine doesn't have the copy, because a number is wrong or the engine refused it,
   the page keeps it, so that it can be corrected.
 - **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
-  protocols. Output busses and MIDI tracks' volume and pan can't be assigned, and Transmit shows nothing for Transport,
-  Metronome and Control Room functions, as they are commands, which have no value (#3084).
+  protocols. Transmit shows nothing for Control Room functions.
 - **Tests:** `tests/genericremote_tests.cpp` covers saving and checking the setup, one saved before the output, every
   status, the flags, banks and commands, learning, RPN and NRPN, the MIDI input through the dummy backend, the feedback
-  on a dummy MIDI output (changes, undo, the focused track, automation, a device unplugged and back), the smart switch,
-  auto select, Not Automated, global quick controls, UI commands and setup files. `tests/studiosetup_tests.cpp` drives
-  the page: controls, assignments and banks, Apply and Cancel, a wrong number, Learn, Import and Export; and the app
+  on a dummy MIDI output (busses, MIDI tracks, transport and metronome buttons, changes, undo, the focused track,
+  automation, a device unplugged and back), the smart switch, auto select, Not Automated, global quick controls, UI
+  commands and setup files. `tests/studiosetup_tests.cpp` drives the page: controls, assignments and banks, Apply and Cancel, a wrong number, Learn, Import and Export; and the app
   running a UI command and selecting the track of the control that moved.

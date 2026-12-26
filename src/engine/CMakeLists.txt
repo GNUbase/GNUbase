@@ -345,6 +345,7 @@ add_library(gnubase-engine STATIC
 	document/linkgroups.cpp document/linkgroups.h
 	document/markers.cpp
 	document/midiedits.cpp
+	document/midifader.h
 	document/midifilecommands.cpp
 	document/mixdownresult.cpp document/mixdownresult.h
 	document/mixerfunctions.cpp document/mixerfunctions.h

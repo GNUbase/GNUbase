@@ -9,6 +9,7 @@
 // instrument into its parameters. The quickControl.* commands (#195, docs/features/quick-controls.md) assign those
 // parameters to a track's quick control slots and change their values.
 #include "engine/document/document.h"
+#include "engine/document/midifader.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -2293,6 +2294,15 @@ namespace gnubase::engine
 
 	std::optional<double> ProjectModel::controlPosition(const Channel& channel, const Json& named) const
 	{
+		// A MIDI channel's volume and pan are controllers: what their lanes play is in shown, as channel.set names it.
+		if (const std::optional<MidiFader> midi = midiFader(m_project, channel, named))
+		{
+			int shown = midi->of(channel);
+			for (const Json& played : m_announcedValues)
+				if (played.value("channel", ObjectId{0}) == channel.id)
+					shown = played.at("shown").value(midi->key, shown);
+			return static_cast<double>(shown) / g_midiFaderMaximum;
+		}
 		try
 		{
 			const ChannelParameter parameter = findParameter(m_project, channel, target(named));

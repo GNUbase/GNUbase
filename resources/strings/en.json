@@ -2726,6 +2726,8 @@
 	"studioSetup.bufferSize": "Buffer Size",
 	"studioSetup.cannotUse": "Cannot use {device}: {reason}; {instead} plays instead",
 	"studioSetup.categoryChannel": "{number} - {name}",
+	"studioSetup.categoryInput": "Input {number} - {name}",
+	"studioSetup.categoryOutput": "Output {number} - {name}",
 	"studioSetup.cc": "CC {number}",
 	"studioSetup.ccBrightness": "CC {number} (Brightness)",
 	"studioSetup.center64": "Center (64)",

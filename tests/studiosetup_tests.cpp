@@ -1007,6 +1007,53 @@ TEST_CASE("the studio setup dialog's Generic Remote page sets up controls, banks
 	CHECK(app.call("genericRemote.setup") == saved);
 }
 
+TEST_CASE("the Generic Remote page assigns the volume of busses and a MIDI track's volume and pan", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("track.add", {{"type", "midi"}, {"name", "Notes"}});
+	const auto bus = app.call("bus.add", {{"direction", "output"}, {"name", "Phones"}}).at("bus").at("id");
+	int position = -1;
+	const Json project = app.call("project.get");
+	for (const Json& each : project.at("busses"))
+		if (each.at("direction") == "output" && each.at("parent") == 0)
+			++position; // the bus just added is the last one
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	click(app, "#generic-add");
+	click(app, "#generic-add");
+
+	const std::string phones = "Output " + std::to_string(position + 1) + " - Phones";
+	click(app, "#generic-controls tr[control=\"1\"]");
+	pick(app, "generic-device", "Mixer");
+	pick(app, "generic-category", phones);
+	CHECK(selected(app, "generic-action") == "Volume");
+	CHECK(test::selectOptions(app, "#generic-action").size() == 1);
+	CHECK(cells(app, "generic-assignments", 1) == std::vector<std::string>{"Control 1", "Mixer", phones, "Volume", ""});
+	click(app, "#generic-controls tr[control=\"2\"]");
+	pick(app, "generic-device", "Mixer");
+	pick(app, "generic-category", phones); // and from a bus back to a channel
+	pick(app, "generic-category", "1 - Notes");
+	pick(app, "generic-action", "Pan");
+	CHECK(
+		cells(app, "generic-assignments", 2) == std::vector<std::string>{"Control 2", "Mixer", "1 - Notes", "Pan", ""});
+	click(app, "#apply");
+
+	const Json assigned = app.call("genericRemote.setup").at("banks")[0].at("assignments");
+	CHECK(assigned.at(0).at("target") ==
+		Json{{"type", "parameter"}, {"bus", "output"}, {"channel", position}, {"target", {{"type", "volume"}}}});
+	CHECK(assigned.at(1).at("target") == Json{{"type", "parameter"}, {"channel", 0}, {"target", {{"type", "pan"}}}});
+
+	// A bus that isn't there any more stays assigned, by its position.
+	click(app, "#cancel");
+	CHECK(closed(app));
+	app.call("bus.remove", {{"bus", bus}});
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	click(app, "#generic-controls tr[control=\"1\"]");
+	CHECK_THAT(selected(app, "generic-category"), ContainsSubstring("Output " + std::to_string(position + 1)));
+	CHECK(selected(app, "generic-action") == "Volume");
+}
+
 TEST_CASE("the Generic Remote page keeps what isn't applied yet when a number is wrong", "[ui]")
 {
 	test::UiApp app({900, 640}, keyboard());
