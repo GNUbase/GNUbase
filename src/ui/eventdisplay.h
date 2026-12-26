@@ -500,6 +500,9 @@ namespace gnubase::ui
 		// project cursor), and with midi.importSinglePart into one part, on the MIDI or instrument track whose lane
 		// or track list row they are dropped on if any.
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
+		// The media rack's Insert into Project (#196, reference manual p. 801): imports the files onto new tracks at
+		// the project cursor, as files dropped beside the lanes.
+		void insertFiles(const std::vector<std::string>& files);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
 		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or
@@ -1148,8 +1151,6 @@ namespace gnubase::ui
 		std::vector<uint64_t> fadedAudio() const;
 		// The selected MIDI parts, by id.
 		std::vector<uint64_t> selectedMidi() const;
-		// A click on one of the Tempo Detection dialog's buttons: tempo.detect with what they say.
-		void detectTempo(const std::string& button);
 		// Opens a dialog of the display's document folder whose Lua reads the attributes when it shows.
 		void openFadeDialog(const char* file, const std::vector<std::pair<std::string, std::string>>& attributes);
 
@@ -1713,19 +1714,10 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_dialog; // the dialog document open now
 		std::vector<uint64_t> m_tempoParts;      // what the open Calculate Tempo dialog calculates from
 		bool m_dialogForObjects = false;         // whether it is for objects of the project, which project.reset closes
-		// What the Tempo Detection dialog analyzes, and how its buttons changed the result.
-		struct TempoDetection
-		{
-			uint64_t event = 0; // an audio event or a MIDI part
-			double factor = 1.0;
-			bool offbeat = false;
-			bool smooth = false;
-		};
-		TempoDetection m_detection;
-		engine::Json m_organized;      // the presets that the organize dialog lists, by index
-		Import m_import;               // the files the Import Options dialog imports
-		ImportOptions m_importOptions; // the options it showed when it opened
-		bool m_importSaved = false;    // the project had a file then
+		engine::Json m_organized;                // the presets that the organize dialog lists, by index
+		Import m_import;                         // the files the Import Options dialog imports
+		ImportOptions m_importOptions;           // the options it showed when it opened
+		bool m_importSaved = false;              // the project had a file then
 
 		std::map<uint64_t, std::vector<uint64_t>> m_openAutomation; // the lanes each track shows, in order
 		std::map<uint64_t, AutomationView> m_automation;            // every lane of the project, and the unadded ones

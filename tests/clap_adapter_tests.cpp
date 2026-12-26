@@ -7,6 +7,7 @@
 #include "engine/plugins/pluginslot.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
+#include "plugin/clap/lowlatency.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
 #include "plugin/remote/proxy.h"
@@ -725,6 +726,11 @@ namespace
 			bool guiOpenAtDestroy = false; // the plugin was destroyed while its editor was still open
 			int trackInfoChanges = 0;
 			bool trackInfoOnMain = false;
+			// GNUbase's low-latency extension.
+			bool lowLatency = false;
+			bool acceptLowLatency = true;
+			int lowLatencySets = 0;
+			bool lowLatencyOnMain = false;
 		};
 
 		Record g_record;
@@ -1541,6 +1547,24 @@ namespace
 		}
 		const clap_plugin_track_info_t g_trackInfo = {trackInfoChanged};
 
+		bool setLowLatency(const clap_plugin_t* /*plugin*/, bool enabled)
+		{
+			++g_record.lowLatencySets;
+			g_record.lowLatencyOnMain = isMain();
+			if (g_record.acceptLowLatency)
+				g_record.lowLatency = enabled;
+			return g_record.acceptLowLatency;
+		}
+
+		bool lowLatency(const clap_plugin_t* /*plugin*/)
+		{
+			return g_record.lowLatency;
+		}
+
+		const clap_plugin_gnubase_low_latency_t g_lowLatency = {setLowLatency, lowLatency};
+		// What the plugin offers as the extension: nothing, unless a test sets it.
+		const clap_plugin_gnubase_low_latency_t* g_offeredLowLatency = nullptr;
+
 		bool fromLocation(const clap_plugin_t* /*plugin*/, uint32_t kind, const char* location, const char* loadKey)
 		{
 			++g_presetLoadCalls;
@@ -1562,6 +1586,8 @@ namespace
 				return g_trackInfoCompat ? nullptr : &g_trackInfo;
 			if (std::strcmp(id, CLAP_EXT_TRACK_INFO_COMPAT) == 0)
 				return &g_trackInfo;
+			if (std::strcmp(id, CLAP_EXT_GNUBASE_LOW_LATENCY) == 0)
+				return g_offeredLowLatency;
 			const std::pair<const char*, const void*> extensions[] = {{CLAP_EXT_AUDIO_PORTS, &g_audioPorts},
 				{CLAP_EXT_CONFIGURABLE_AUDIO_PORTS, &g_configurableAudioPorts},
 				{CLAP_EXT_AUDIO_PORTS_ACTIVATION, &g_audioPortsActivation}, {CLAP_EXT_SURROUND, &g_surround},
@@ -2422,6 +2448,90 @@ TEST_CASE("the CLAP latency test plugin reports its latency and asks for a resta
 		CHECK(host.latencyChanges == 2);
 		plugin.deactivate();
 	}
+}
+
+TEST_CASE("the CLAP latency test plugin's low-latency mode cuts its latency to a quarter", "[integration]")
+{
+	Pair pair("latency");
+	for (const bool clap : {true, false})
+	{
+		INFO((clap ? "clap" : "test"));
+		plugin::Plugin& plugin = clap ? *pair.clap : *pair.test;
+		auto& low = ext<plugin::LowLatency>(plugin);
+		const std::vector<float> input(128, 0.5f);
+		CHECK(!low.lowLatency());
+		for (const bool enabled : {true, false})
+		{
+			REQUIRE(low.setLowLatency(enabled));
+			CHECK(low.lowLatency() == enabled);
+			const uint32_t latency = enabled ? 16 : 64;
+			start(plugin);
+			CHECK(ext<plugin::Latency>(plugin).latency() == latency);
+			Runner runner(plugin);
+			const std::vector<float> output = runner.run(input, {});
+			CHECK(output[latency - 1] == 0.0f);
+			CHECK(output[latency] == 0.5f);
+			stop(plugin);
+		}
+	}
+	// A plugin without a low-latency mode doesn't get one from the adapter.
+	const Pair gain("gain");
+	CHECK(plugin::extension<plugin::LowLatency>(*gain.clap) == nullptr);
+}
+
+TEST_CASE("a CLAP plugin's low-latency extension passes the adapter", "[integration]")
+{
+	struct ResetLowLatency
+	{
+		ResetLowLatency() = default;
+		~ResetLowLatency() { recorder::g_offeredLowLatency = nullptr; }
+		ResetLowLatency(const ResetLowLatency&) = delete;
+		ResetLowLatency& operator=(const ResetLowLatency&) = delete;
+	} const reset;
+	recorder::g_record.lowLatency = false;
+	recorder::g_record.acceptLowLatency = true;
+	recorder::g_record.lowLatencySets = 0;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const auto create = [&](const clap_plugin_gnubase_low_latency_t* offered)
+	{
+		recorder::g_offeredLowLatency = offered;
+		std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+
+	// Without the extension, or with one that lacks a function, the plugin has no low-latency mode.
+	const clap_plugin_gnubase_low_latency_t noSet = {nullptr, recorder::lowLatency};
+	const clap_plugin_gnubase_low_latency_t noGet = {recorder::setLowLatency, nullptr};
+	CHECK(plugin::extension<plugin::LowLatency>(*create(nullptr)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noSet)) == nullptr);
+	CHECK(plugin::extension<plugin::LowLatency>(*create(&noGet)) == nullptr);
+
+	const std::unique_ptr<plugin::Plugin> plugin = create(&recorder::g_lowLatency);
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	CHECK(!low.lowLatency());
+	REQUIRE(low.setLowLatency(true));
+	CHECK(low.lowLatency());
+	CHECK(recorder::g_record.lowLatencyOnMain);
+	CHECK(recorder::g_record.lowLatencySets == 1);
+
+	// Only while inactive: an active plugin isn't asked.
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 1);
+	CHECK(low.lowLatency());
+	plugin->deactivate();
+
+	// The plugin may refuse.
+	recorder::g_record.acceptLowLatency = false;
+	CHECK(!low.setLowLatency(false));
+	CHECK(recorder::g_record.lowLatencySets == 2);
+	CHECK(low.lowLatency());
+	recorder::g_record.acceptLowLatency = true;
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!low.lowLatency());
 }
 
 TEST_CASE("the CLAP synth test plugin reports its tail at the sample rate it is activated with", "[integration]")

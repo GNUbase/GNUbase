@@ -1677,8 +1677,8 @@ namespace gnubase::engine::settings
 					"auto"},
 				{"transport.playbackToggleLocalPreview",
 					"Playback Toggle Triggers Local Preview (reference manual p. 1616): while on, Space with an audio "
-					"clip selected in the pool starts or stops the clip's local preview instead of toggling transport "
-					"playback.",
+					"clip selected in the pool, or an audio file in the media rack, starts or stops its local preview "
+					"instead of toggling transport playback.",
 					Json{{"type", "boolean"}}, true, true},
 				{"transport.userFramesPerSecond",
 					"The frame rate of the user frames time format, fps (User) (reference manual pp. 69-70, 1616): "
@@ -1828,6 +1828,15 @@ namespace gnubase::engine::settings
 					"Whether the markers window and the project window select the same markers. It pauses while "
 					"recording.",
 					Json{{"type", "boolean"}}, true},
+				{"ui.mediaPreview",
+					"The media rack's previewer (reference manual p. 784): loop, whether it repeats the file; "
+					"autoPlay, "
+					"whether it plays a file once it is selected; and level, its linear gain.",
+					Json{{"type", "object"},
+						{"properties",
+							{{"loop", {{"type", "boolean"}}}, {"autoPlay", {{"type", "boolean"}}},
+								{"level", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
+					Json::object()},
 				{"ui.noWorkspaceLayout",
 					"The window layout without a workspace (workspace.activate, docs/features/workspaces.md): a copy "
 					"of ui.layout as it was when a workspace last became active while none was, which No Workspace "

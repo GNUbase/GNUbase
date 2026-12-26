@@ -164,6 +164,8 @@ add_executable(gnubase-tests
 	mcp_tests.cpp
 	mcpevents_tests.cpp
 	mcptools_tests.cpp
+	medialibrary_tests.cpp
+	mediarack_ui_tests.cpp
 	menubaralt_tests.cpp
 	meter_tests.cpp
 	meterpanel_tests.cpp
@@ -277,6 +279,7 @@ add_executable(gnubase-tests
 	syncsetup_ui_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
+	tempoaccuracy_tests.cpp
 	tempodetection_tests.cpp
 	tempotrack_ui_tests.cpp
 	testing_tests.cpp

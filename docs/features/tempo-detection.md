@@ -7,18 +7,49 @@ track itself is [tempo-track.md](tempo-track.md)'s, the hitpoints that audio det
 
 ## Beat tracking
 
-`analysis::detectBeats` (`src/engine/analysis/tempodetect.h`) takes where sounds start (pulses: seconds and a weight)
-and finds the beats, which may drift:
+`analysis::PulseDetector` (`src/engine/analysis/tempodetect.h`) hears where sounds start (pulses: seconds and a weight):
+the onsets that hitpoint detection finds, weighed by their peaks, and where none of those is within 50 ms, sounds that
+only the spectrum shows, such as legato notes of bowed strings (#1863): the peaks of the spectral flux (how much the
+compressed magnitudes of 40 ms windows rise, every 10 ms) that stand out from the half second around them. They weigh
+half as much as the average onset.
+
+`analysis::detectBeats` finds the beats in them, whose tempo may change:
 
 1. The pulses make an onset envelope at 200 frames per second, blurred by a Gaussian of 10 ms and scaled to a standard
    deviation of 1.
-2. Its autocorrelation over lags of 40 to 240 BPM, weighted by a log-Gaussian of one octave around 120 BPM, gives the
-   beat period, refined between frames by a parabola.
+2. Every half second, the autocorrelation of the 8 seconds around (of an envelope blurred by 25 ms) over lags of 40 to
+   240 BPM says how well each beat period fits there: what it has within 6 % of the period, as playing wavers, weighted
+   by a log-Gaussian of one octave around 120 BPM. The path through these estimates that fits best while its tempo changes
+   little from one to the next (Viterbi) gives the period at each time.
 3. Dynamic programming (D. Ellis, "Beat Tracking by Dynamic Programming", 2007) finds the beats: each frame scores its
-   envelope plus the best score of a beat half a period to two periods before, less 100 times the squared log of how
-   far that gap is from the period. The beats run back from the best frame in the last period.
+   envelope plus the best score of a beat half a period to two periods before, less 25 times the squared log of how
+   far that gap is from the period there. The beats run back from the best frame in the last period.
 4. A beat within an eighth of a beat of a pulse moves onto it, so a steady performance gives exact tempos; the beats
    before the first such beat and after the last are left out.
+
+Beats to keep (`kept`), such as those up to one corrected by hand, stay as they are, and the detection goes on after
+the last one: every beat follows from it, the tempo is sought around that of the last beats kept rather than around 120
+BPM, and loud sounds count no more than others, as the listener knows better which of them are the beats.
+
+The detection uses no other thread, and gives the same beats whatever blocks the audio comes in.
+
+### How accurate it is
+
+`tests/tempoaccuracy_tests.cpp` scores it on 14 performances of half a minute, synthesized with beats known to the sample:
+the F-measure of the beats found within 70 ms. The first algorithm (#158) had one period for all of the material and
+only the onsets of hitpoint detection.
+
+| Material | First algorithm | Now |
+|---|---|---|
+| Steady: drums at 138 BPM, syncopated ones at 92 BPM | 1.00 | 1.00 |
+| Changing: drums from 88 to 132, 160 to 95 and at once from 100 to 144 BPM | 0.70 | 1.00 |
+| Rubato: plucked phrases whose tempo sways by a quarter, hands 8 ms apart | 0.60 | 0.87 |
+| Swing at 112 and 168 BPM | 0.83 | 0.83 |
+| Sparse: fewer than two of three beats sound | 1.00 | 1.00 |
+| No percussion: legato strings at 76 and 108 BPM | 0.07 | 0.99 |
+
+Where it misses, it hears every other beat (the fast swing) or the eighths (one of the rubato phrases): what Multiply by
+2 and Divide by 2 are for.
 
 `rescaleBeats` makes beats a factor as fast (a beat between each two for 2, every other one for 0.5, 4/3 and 3/4 by
 interpolating between them) and moves them by half a beat (offbeat); `smoothBeats` puts them on the straight line that
@@ -27,15 +58,18 @@ fits them best, one steady tempo. Everything runs on the command thread.
 ## Engine
 
 - **`tempo.detect`** (Tempo Detection, pp. 1460-1461) takes an audio event or a MIDI part (`event`) of 7 seconds or
-  more. An audio event's pulses are the onsets of its clip's section (`detectHitpoints`, the hitpoint detection), weighed
-  by their peaks; a MIDI part's are its notes, weighed by velocity. First, every musical track that holds events, parts,
+  more. An audio event's pulses are what `PulseDetector` hears in its clip's section; a MIDI part's are its notes, weighed
+  by velocity. First, every musical track that holds events, parts,
   markers or automation becomes linear (`track.set`), so that nothing moves in time while the tempo changes, as the
   reference manual says, and the tempo events inside the event, but the first, go: what an earlier detection made. Then
   the beats, a quarter apart, go on the tempo track (below). `factor` (Multiply by 2, Divide by 2, Multiply by 4/3 and
   by 3/4), `offbeat` (Offbeat Correction) and `smooth` (Smooth Tempo) change the beats first; `reset` (Reset the
   analysis result) only removes the tempo events inside the event, in the tempo track's own ticks also while it is
   inactive. Audio in musical mode is refused, as the reference manual says (p. 1460). Each call is one undo step,
-  "Detect tempo".
+  "Detect tempo". `keep` names beats that stay (above), as project samples; the factor, Offbeat Correction and Smooth
+  Tempo then change them too. It returns the beats' `positions`.
+- **`tempo.detectBeats`**, a query, finds the beats that `tempo.detect` would with the same parameters and changes
+  nothing. It also returns the `sounds` they were found from.
 - **`tempo.fromMidi`** (Calculate Tempo from MIDI Events, pp. 1130, 1459-1460) takes MIDI parts (`parts`) and the selected
   notes among them (`notes`, all without), `distance`, the Distance of Notes in ticks (a quarter by default), and
   `beginAtBarStart`. Notes that start within 30 ms of each other are one tap, such as a chord. One undo step, "Calculate
@@ -54,18 +88,24 @@ fits them best, one steady tempo. Everything runs on the command thread.
 ## UI
 
 - **Project > Tempo Track > Tempo Detection...** (`tempo.detection`) opens `resources/ui/tempo-detection.rml` for the
-  first selected audio event, or else MIDI part, in the project window: `#tempo-detection-analyze` detects afresh,
+  first selected audio event, or else MIDI part, in the project window. It shows the beats (`.td-beat`,
+  `tempo.detectBeats`) over the event's waveform, or the part's notes, before anything changes; more than 30 seconds
+  scroll. Dragging a beat, which sticks to a sound within 6 pixels, corrects it: it and those before it stay (`.kept`)
+  and those after it are detected again from there. `#tempo-detection-apply` applies the beats shown
+  (`tempo.detect`), `#tempo-detection-analyze` detects afresh, without the corrections,
   `#tempo-detection-double`, `-halve`, `-four-thirds` and `-three-quarters` multiply the factor, `-offbeat` and
-  `-smooth` switch Offbeat Correction and Smooth Tempo on and off, `.checked` while on, each sending `tempo.detect`
-  again with them (`EventDisplay::detectTempo`); `#tempo-detection-reset` resets. Close or Escape closes it.
+  `-smooth` switch Offbeat Correction and Smooth Tempo on and off, `.checked` while on, each applying at once;
+  `#tempo-detection-reset` resets. Close or Escape closes it. The document's Lua does all of this through the engine
+  API.
 - **MIDI > Functions > Calculate Tempo from MIDI Events...** (`midi.calculateTempo`, a new MIDI menu) opens
   `resources/ui/calculate-tempo.rml` for the selected MIDI parts, or from an editor those it edits (#2899): `select#calculate-tempo-distance` (whole to sixteenth
   notes, triplets and dotted values, a quarter first) and `#calculate-tempo-bar-start`; OK sends `tempo.fromMidi`.
 
 ## Not yet
 
-The Tempo Detection panel as a panel that stays open, its event name and the direction of reanalysis buttons for
-correcting the curve by hand, time signature events from the analysis and resetting the tempo the first event had
+Real recordings with beats checked by hand in the accuracy test's set (#1863); the Tempo Detection panel as a panel that
+stays open, its event name and the direction of reanalysis buttons for correcting the curve by hand (a corrected beat
+detects forwards only), time signature events from the analysis and resetting the tempo the first event had
 before (Edit > Undo does, as the reference manual recommends), detecting the tempo of a range or a whole project,
 Set Tempo from Event (p. 1457, which needs the musical definition of clips, #144), the selected notes of a MIDI editor in
 Calculate Tempo from MIDI Events (the engine takes `notes`), and ramps between the calculated tempo events.
@@ -79,4 +119,6 @@ beats within 5 ms) and one speeding up from 92 to 108 BPM after half a second of
 rescaling and smoothing; the factors, offbeat correction, smoothing, detecting again, reset and undo, tracks becoming
 linear, MIDI parts and parts shorter than 7 seconds, audio in musical mode, reset with an inactive tempo track;
 `tempo.fromMidi` with quarters and eighths, selected notes, Begin at Bar Start and its errors, a ramp after the notes,
-notes keeping their time. `tests/tempotrack_ui_tests.cpp` drives both dialogs in the app, with the switches' state.
+notes keeping their time; `tempo.detectBeats` and going on from beats kept. `tests/tempoaccuracy_tests.cpp`: the
+accuracy above with a least score per kind of material, and the same beats from other block sizes.
+`tests/tempotrack_ui_tests.cpp` drives both dialogs in the app, with the switches' state and a beat dragged elsewhere.

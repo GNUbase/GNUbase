@@ -1463,6 +1463,56 @@ TEST_CASE("Close Gaps time stretch follows musical warping and rolls back failed
 	CHECK(f.clipJson() == before.at("clips")[0]);
 }
 
+TEST_CASE("Close Gaps time stretch shifts a stretched clip's formants once", "[integration]")
+{
+	Fixture f;
+	// Eight harmonics of 220 Hz at falling levels.
+	test::Audio tone;
+	for (int i = 0; i < 192000; ++i)
+	{
+		double value = 0.0;
+		for (int harmonic = 1; harmonic <= 8; ++harmonic)
+			value += std::sin(2.0 * 3.14159265358979 * 220.0 * harmonic * i / 48000.0) / harmonic;
+		tone.samples.push_back(static_cast<float>(0.25 * value));
+	}
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"preset", "spectral"}, {"formantShift", 7}});
+	f.call("audioEvent.set", {{"event", f.event}, {"length", 24000}});
+	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 24000}, {"mode", "timeStretch"}});
+	const auto second =
+		f.call("audioEvent.add", {{"track", f.track}, {"clip", f.clip}, {"position", 156000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	// How steep the waveform the event plays is for its level: higher the more its high partials have.
+	const auto brightness = [&f]
+	{
+		const Json project = f.call("project.get");
+		const auto find = [&project](const char* list, const Json& id)
+		{
+			for (const Json& each : project.at(list))
+				if (each.at("id") == id)
+					return each;
+			return Json();
+		};
+		const Json clip = find("clips", find("audioEvents", f.event).at("clip"));
+		const test::Audio audio = test::readWav(find("media", clip.at("media")).at("path").get<std::string>());
+		double steps = 0.0;
+		double level = 0.0;
+		for (size_t i = 9600; i < 38400; ++i)
+		{
+			steps += std::pow(static_cast<double>(audio.samples.at(i)) - audio.samples.at(i - 1), 2.0);
+			level += std::pow(static_cast<double>(audio.samples.at(i)), 2.0);
+		}
+		return std::sqrt(steps / level);
+	};
+	f.call("event.flatten", {{"events", {f.event}}});
+	const double played = brightness();
+	f.call("history.undo");
+	f.stretch(Json::array({f.event, second}));
+	CHECK(brightness() == Catch::Approx(played).epsilon(0.03));
+}
+
 TEST_CASE("Close Gaps crossfades selected slices without moving their starts", "[integration]")
 {
 	Fixture f;

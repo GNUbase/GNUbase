@@ -26,7 +26,7 @@ namespace gnubase::engine::dsp
 			{StretchMode::Offline, "offline"},
 		}};
 
-		constexpr std::array<std::pair<StretchPreset, std::string_view>, 8> g_presetNames{{
+		constexpr std::array<std::pair<StretchPreset, std::string_view>, 10> g_presetNames{{
 			{StretchPreset::Quality, "quality"},
 			{StretchPreset::Efficient, "efficient"},
 			{StretchPreset::Drums, "drums"},
@@ -35,6 +35,8 @@ namespace gnubase::engine::dsp
 			{StretchPreset::Vocals, "vocals"},
 			{StretchPreset::Mix, "mix"},
 			{StretchPreset::Solo, "solo"},
+			{StretchPreset::Spectral, "spectral"},
+			{StretchPreset::Smear, "smear"},
 		}};
 
 		template <typename Value, size_t Count>
@@ -107,6 +109,9 @@ namespace gnubase::engine::dsp
 			case StretchPreset::Solo:
 				return RubberBandStretcher::OptionEngineFaster | RubberBandStretcher::OptionTransientsCrisp |
 					RubberBandStretcher::OptionDetectorSoft;
+			case StretchPreset::Spectral: // not Rubber Band's
+			case StretchPreset::Smear:
+				break;
 			}
 			return RubberBandStretcher::DefaultOptions;
 		}
@@ -123,28 +128,14 @@ namespace gnubase::engine::dsp
 			return result;
 		}
 
-		struct Limits
+		bool isSpectral(StretchPreset preset)
 		{
-			double minRatio;
-			double maxRatio;
-			double maxSemitones;
-		};
-
-		Limits limits(StretchMode mode)
-		{
-			if (mode == StretchMode::RealTime)
-				return {g_minRealtimeRatio, g_maxRealtimeRatio, g_maxRealtimePitchSemitones};
-			return {g_minStretchRatio, g_maxStretchRatio, g_maxPitchSemitones};
+			return preset == StretchPreset::Spectral || preset == StretchPreset::Smear;
 		}
 
-		double clampRatio(double ratio, StretchMode mode)
+		double clampedPitchScale(double semitones, double cents, double maxSemitones)
 		{
-			return std::clamp(ratio, limits(mode).minRatio, limits(mode).maxRatio);
-		}
-
-		double clampedPitchScale(double semitones, double cents, StretchMode mode)
-		{
-			const double limit = pitchScale(limits(mode).maxSemitones, 0.0);
+			const double limit = pitchScale(maxSemitones, 0.0);
 			return std::clamp(pitchScale(semitones, cents), 1.0 / limit, limit);
 		}
 
@@ -185,6 +176,15 @@ namespace gnubase::engine::dsp
 		return namesOf(g_presetNames);
 	}
 
+	StretchLimits stretchLimits(StretchPreset preset, StretchMode mode)
+	{
+		if (isSpectral(preset))
+			return {g_minStretchRatio, g_maxSpectralRatio, g_maxPitchSemitones};
+		if (mode == StretchMode::RealTime)
+			return {g_minRealtimeRatio, g_maxRealtimeRatio, g_maxRealtimePitchSemitones};
+		return {};
+	}
+
 	double pitchScale(double semitones, double cents)
 	{
 		return std::pow(2.0, (semitones + (cents / 100.0)) / 12.0);
@@ -198,7 +198,15 @@ namespace gnubase::engine::dsp
 	struct TimeStretcher::Impl
 	{
 		std::unique_ptr<RubberBandStretcher> stretcher;
+		std::unique_ptr<SpectralStretcher> spectral; // the spectral presets', instead of it
+		StretchLimits limits;
 		bool started = false; // offline mode: study or process was called, so the settings are fixed
+
+		// The spectral envelope as the settings say.
+		void setFormants(const StretchSettings& settings) const noexcept
+		{
+			spectral->setFormants(settings.preserveFormants, pitchScale(settings.formantShift, 0.0));
+		}
 	};
 
 	TimeStretcher::TimeStretcher(const StretchSettings& settings)
@@ -207,14 +215,32 @@ namespace gnubase::engine::dsp
 		check(settings.channels > 0, "a time stretcher needs at least one channel");
 		check(settings.sampleRate > 0.0, "the sample rate must be positive");
 		check(settings.maxBlockFrames > 0, "the block size must be positive");
-		const Limits range = limits(settings.mode);
-		check(settings.ratio >= range.minRatio && settings.ratio <= range.maxRatio,
-			settings.mode == StretchMode::RealTime ? "the stretch ratio must be between 0.25 and 4 in real time"
-												   : "the stretch ratio must be between 0.1 and 10");
+		check(std::abs(settings.formantShift) <= g_maxFormantShift, "the formant shift must be within 24 semitones");
+		const StretchLimits range = m_impl->limits = stretchLimits(settings.preset, settings.mode);
+		const bool narrow = range.minRatio == g_minRealtimeRatio;
+		const char* ratios = "the stretch ratio must be between 0.1 and 10";
+		if (isSpectral(settings.preset))
+			ratios = "the stretch ratio must be between 0.1 and 100";
+		else if (narrow)
+			ratios = "the stretch ratio must be between 0.25 and 4 in real time";
+		check(settings.ratio >= range.minRatio && settings.ratio <= range.maxRatio, ratios);
 		check(std::abs(settings.semitones + (settings.cents / 100.0)) <= range.maxSemitones,
-			settings.mode == StretchMode::RealTime ? "the pitch shift must be within 24 semitones in real time"
-												   : "the pitch shift must be within 48 semitones");
-		const double scale = clampedPitchScale(settings.semitones, settings.cents, settings.mode);
+			narrow ? "the pitch shift must be within 24 semitones in real time"
+				   : "the pitch shift must be within 48 semitones");
+		if (isSpectral(settings.preset))
+		{
+			check(settings.spectral.window >= g_minSpectralWindow && settings.spectral.window <= g_maxSpectralWindow,
+				"the window must be from 10 to 1000 ms");
+			check(settings.spectral.smear >= 0.0 && settings.spectral.smear <= 100.0,
+				"the smear must be from 0 to 100 %");
+			m_impl->spectral = std::make_unique<SpectralStretcher>(settings.channels, settings.sampleRate,
+				settings.maxBlockFrames, settings.preset == StretchPreset::Smear, settings.spectral);
+			m_impl->spectral->setRatio(settings.ratio);
+			m_impl->spectral->setPitch(pitchScale(settings.semitones, settings.cents));
+			m_impl->setFormants(settings);
+			return;
+		}
+		const double scale = clampedPitchScale(settings.semitones, settings.cents, range.maxSemitones);
 		m_impl->stretcher = std::make_unique<RubberBandStretcher>(static_cast<size_t>(std::lround(settings.sampleRate)),
 			static_cast<size_t>(settings.channels), std::make_shared<Logger>(), options(settings), settings.ratio,
 			scale);
@@ -248,8 +274,11 @@ namespace gnubase::engine::dsp
 	{
 		if (m_impl->started)
 			return;
-		m_settings.ratio = clampRatio(ratio, m_settings.mode);
-		m_impl->stretcher->setTimeRatio(m_settings.ratio);
+		m_settings.ratio = std::clamp(ratio, m_impl->limits.minRatio, m_impl->limits.maxRatio);
+		if (m_impl->spectral)
+			m_impl->spectral->setRatio(m_settings.ratio);
+		else
+			m_impl->stretcher->setTimeRatio(m_settings.ratio);
 	}
 
 	void TimeStretcher::setPitch(double semitones, double cents) noexcept
@@ -258,7 +287,11 @@ namespace gnubase::engine::dsp
 			return;
 		m_settings.semitones = semitones;
 		m_settings.cents = cents;
-		m_impl->stretcher->setPitchScale(clampedPitchScale(semitones, cents, m_settings.mode));
+		const double scale = clampedPitchScale(semitones, cents, m_impl->limits.maxSemitones);
+		if (m_impl->spectral)
+			m_impl->spectral->setPitch(scale);
+		else
+			m_impl->stretcher->setPitchScale(scale);
 	}
 
 	void TimeStretcher::setPreserveFormants(bool preserve) noexcept
@@ -266,24 +299,28 @@ namespace gnubase::engine::dsp
 		if (m_impl->started || preserve == m_settings.preserveFormants)
 			return;
 		m_settings.preserveFormants = preserve;
-		m_impl->stretcher->setFormantOption(
-			preserve ? RubberBandStretcher::OptionFormantPreserved : RubberBandStretcher::OptionFormantShifted);
+		if (m_impl->spectral)
+			m_impl->setFormants(m_settings);
+		else
+			m_impl->stretcher->setFormantOption(
+				preserve ? RubberBandStretcher::OptionFormantPreserved : RubberBandStretcher::OptionFormantShifted);
 	}
 
 	size_t TimeStretcher::startPad() const noexcept
 	{
-		return m_impl->stretcher->getPreferredStartPad();
+		return m_impl->spectral ? m_impl->spectral->startPad() : m_impl->stretcher->getPreferredStartPad();
 	}
 
 	size_t TimeStretcher::latency() const noexcept
 	{
-		return m_impl->stretcher->getStartDelay();
+		return m_impl->spectral ? m_impl->spectral->latency() : m_impl->stretcher->getStartDelay();
 	}
 
 	void TimeStretcher::setInputLength(size_t frames)
 	{
 		rt::assertNotRealtime("TimeStretcher::setInputLength");
-		m_impl->stretcher->setExpectedInputDuration(frames);
+		if (!m_impl->spectral)
+			m_impl->stretcher->setExpectedInputDuration(frames);
 	}
 
 	void TimeStretcher::study(const float* const* input, size_t frames, bool final)
@@ -291,41 +328,51 @@ namespace gnubase::engine::dsp
 		rt::assertNotRealtime("TimeStretcher::study");
 		GNUBASE_ASSERT(m_settings.mode == StretchMode::Offline);
 		m_impl->started = true;
-		m_impl->stretcher->study(input, frames, final);
+		if (!m_impl->spectral)
+			m_impl->stretcher->study(input, frames, final);
 	}
 
 	size_t TimeStretcher::inputRequired() const noexcept
 	{
-		return std::min(m_impl->stretcher->getSamplesRequired(), m_settings.maxBlockFrames);
+		return std::min(m_impl->spectral ? m_impl->spectral->inputRequired() : m_impl->stretcher->getSamplesRequired(),
+			m_settings.maxBlockFrames);
 	}
 
 	void TimeStretcher::process(const float* const* input, size_t frames, bool final) noexcept
 	{
 		GNUBASE_ASSERT(frames <= m_settings.maxBlockFrames);
 		m_impl->started = m_settings.mode == StretchMode::Offline;
-		m_impl->stretcher->process(input, std::min(frames, m_settings.maxBlockFrames), final);
+		if (m_impl->spectral)
+			m_impl->spectral->process(input, std::min(frames, m_settings.maxBlockFrames), final);
+		else
+			m_impl->stretcher->process(input, std::min(frames, m_settings.maxBlockFrames), final);
 	}
 
 	size_t TimeStretcher::available() const noexcept
 	{
+		if (m_impl->spectral)
+			return m_impl->spectral->available();
 		return static_cast<size_t>(std::max(m_impl->stretcher->available(), 0));
 	}
 
 	bool TimeStretcher::finished() const noexcept
 	{
-		return m_impl->stretcher->available() < 0;
+		return m_impl->spectral ? m_impl->spectral->finished() : m_impl->stretcher->available() < 0;
 	}
 
 	size_t TimeStretcher::retrieve(float* const* output, size_t frames) noexcept
 	{
-		return m_impl->stretcher->retrieve(output, frames);
+		return m_impl->spectral ? m_impl->spectral->retrieve(output, frames)
+								: m_impl->stretcher->retrieve(output, frames);
 	}
 
 	void TimeStretcher::reset()
 	{
 		rt::assertNotRealtime("TimeStretcher::reset");
-		RubberBandStretcher& stretcher = *m_impl->stretcher;
-		stretcher.reset();
+		if (m_impl->spectral)
+			(*m_impl->spectral).reset();
+		else
+			(*m_impl->stretcher).reset();
 		m_impl->started = false;
 	}
 
@@ -472,7 +519,7 @@ namespace gnubase::engine::dsp
 		void run(
 			const StretchSettings& settings, int64_t inputFrames, const std::function<Source()>& open, const Sink& sink)
 		{
-			if (settings.mode == StretchMode::Offline)
+			if (settings.mode == StretchMode::Offline && !isSpectral(settings.preset))
 				runOffline(settings, inputFrames, open, sink);
 			else
 				runRealtime(settings, inputFrames, open(), sink);

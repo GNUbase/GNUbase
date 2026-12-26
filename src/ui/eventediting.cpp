@@ -1072,8 +1072,8 @@ namespace gnubase::ui
 					const std::vector<uint64_t> audio = selectedAudio();
 					if (audio.empty() && parts.empty())
 						return;
-					m_detection = TempoDetection{audio.empty() ? parts.front() : audio.front()};
-					openDialog("tempo-detection.rml");
+					openFadeDialog("tempo-detection.rml",
+						{{"event", std::to_string(audio.empty() ? parts.front() : audio.front())}});
 				}},
 			{"edit.toRealCopy", onSelection("event.toRealCopy", Json::object())},
 			// Group and Ungroup (reference manual p. 274).

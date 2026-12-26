@@ -1253,7 +1253,7 @@ namespace gnubase::engine
 		{
 			paths[media.id] = media.path;
 			if (!media.warp.empty())
-				warps[media.id] = {media.warp, media.preset, media.pitch};
+				warps[media.id] = {media.warp, media.algorithm, media.pitch};
 		}
 		m_mediaPaths = paths;
 		m_auditionTracks.clear();
@@ -2019,13 +2019,18 @@ namespace gnubase::engine
 				}
 				const auto slot = std::static_pointer_cast<plugins::PluginSlot>(node.processor);
 				m_constrainedOff.erase(node.object); // set again below if it is turned off now
-				const bool hasLowLatency = plugin::extension<plugin::LowLatency>(slot->plugin()) != nullptr;
+				// One that refused the mode is turned off like one without it, until constraining releases the slot.
+				const bool hasLowLatency = plugin::extension<plugin::LowLatency>(slot->plugin()) != nullptr &&
+					!m_slots->refusedLowLatency(node.object);
 				// A plugin already in its low-latency mode keeps playing even if that still reports more than the
 				// threshold: the decision below answers Keep for it, so the graph doesn't drop it for good.
 				switch (constrainDecision(
 					slot->latency(), m_constrainThreshold, hasLowLatency, m_slots->lowLatency(node.object)))
 				{
 				case Constrained::Keep:
+					// One that refused to leave the mode is wanted in it again, so the next release asks it again.
+					if (m_slots->lowLatency(node.object))
+						m_slots->setLowLatency(node.object, true);
 					break;
 				case Constrained::LowLatency:
 					// The plugin leaves the graph while the job thread deactivates, switches and activates it

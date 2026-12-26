@@ -251,7 +251,7 @@ TEST_CASE("every audio process applies with its dialog's defaults, and the dialo
 			{{"type", "pitchShift"},
 				{"settings",
 					{{"semitones", 0.0}, {"cents", 0.0}, {"timeCorrection", true}, {"preset", "quality"},
-						{"formants", false}}}}},
+						{"formants", false}, {"formantShift", 0.0}, {"window", 100.0}, {"smear", 50.0}}}}},
 		{"audio.processRemoveDcOffset", {{"type", "dcOffset"}, {"settings", Json::object()}}},
 		{"audio.processReverse", {{"type", "reverse"}, {"settings", Json::object()}}},
 		{"audio.processSilence", {{"type", "silence"}, {"settings", Json::object()}}},

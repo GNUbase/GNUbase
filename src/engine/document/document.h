@@ -850,8 +850,11 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
-		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
+		double stretch = 1.0;            // within the real-time range of the preset (dsp::stretchLimits)
 		std::string preset = "quality";
+		double window = 100.0;     // the spectral presets' window in ms (dsp::SpectralSettings)
+		double smear = 50.0;       // the smear preset's, in percent
+		double formantShift = 0.0; // semitones (dsp::StretchAlgorithm)
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
 		// Creation Rules to remove (reference manual p. 380).
@@ -2999,9 +3002,9 @@ namespace gnubase::engine
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
 		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
-				   a.quantizeOrigin, a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
-				b.quantizeOrigin, b.created);
+				   a.window, a.smear, a.formantShift, a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset, b.window,
+				b.smear, b.formantShift, b.quantizeOrigin, b.created);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
