@@ -311,8 +311,7 @@ TEST_CASE("note expression comes back from GNUbase's entry, or from project.xml 
 	// Another application changes one note's bend and deletes another's: nothing of GNUbase's entry comes back.
 	pugi::xml_document document;
 	const std::map<int, pugi::xml_node> notes = noteElements(file, document);
-	pugi::xml_node changed = notes.at(61);
-	changed.child("Points").child("RealPoint").attribute("value") = 7.0;
+	notes.at(61).child("Points").child("RealPoint").attribute("value") = 7.0;
 	pugi::xml_node deleted = notes.at(62);
 	REQUIRE(deleted.remove_child("Points"));
 	std::ostringstream xml;
@@ -365,24 +364,24 @@ TEST_CASE("another application's note expression is read in its unit", "[integra
 	// A MIDI message is the note's only on its channel (2) and key (60), and a controller needs its number.
 	const auto typesOf = [](const std::string& target)
 	{
-		std::vector<NoteExpression> types;
+		std::vector<uint32_t> types;
 		for (const ExpressionPoint& read : readNote(lane(target, "normalized", {at("0", "0.5")})).expressions)
-			types.push_back(read.type);
+			types.push_back(expressionId(read.type));
 		return types;
 	};
-	using Types = std::vector<NoteExpression>;
-	const auto controller = [](int number)
-	{ return static_cast<NoteExpression>(static_cast<int>(NoteExpression::MidiControlFirst) + number); };
-	CHECK(typesOf(R"(expression="channelController" channel="2" controller="74")") == Types{controller(74)});
-	CHECK(typesOf(R"(expression="channelController" controller="127")") == Types{controller(127)});
+	using Types = std::vector<uint32_t>;
+	const uint32_t controllers = expressionId(NoteExpression::MidiControlFirst);
+	CHECK(typesOf(R"(expression="channelController" channel="2" controller="74")") == Types{controllers + 74});
+	CHECK(typesOf(R"(expression="channelController" controller="127")") == Types{controllers + 127});
 	CHECK(typesOf(R"(expression="channelController" channel="3" controller="74")").empty());
 	CHECK(typesOf(R"(expression="channelController" controller="128")").empty());
 	CHECK(typesOf(R"(expression="channelController")").empty());
-	CHECK(typesOf(R"(expression="polyPressure" channel="2" key="60")") == Types{NoteExpression::MidiPolyPressure});
+	CHECK(typesOf(R"(expression="polyPressure" channel="2" key="60")") ==
+		Types{expressionId(NoteExpression::MidiPolyPressure)});
 	CHECK(typesOf(R"(expression="polyPressure" key="61")").empty());
 	CHECK(typesOf(R"(parameter="tempo")").empty());
 	// A common expression is the note's whatever its target says besides.
-	CHECK(typesOf(R"(expression="pressure" channel="5" key="61")") == Types{NoteExpression::Pressure});
+	CHECK(typesOf(R"(expression="pressure" channel="5" key="61")") == Types{expressionId(NoteExpression::Pressure)});
 }
 
 TEST_CASE("the points of another application's notes count from the note's start, in beats or seconds", "[integration]")
@@ -390,6 +389,7 @@ TEST_CASE("the points of another application's notes count from the note's start
 	const auto beatsOf = [](const Note& note)
 	{
 		std::vector<double> beats;
+		beats.reserve(note.expressions.size());
 		for (const ExpressionPoint& read : note.expressions)
 			beats.push_back(static_cast<double>(read.position) / static_cast<double>(g_ticksPerQuarter));
 		return beats;
@@ -415,7 +415,7 @@ TEST_CASE("the points of another application's notes count from the note's start
 	const std::string timing = R"(time="0.5" duration="1.5")";
 	note = readNote(points, clip, timing);
 	CHECK(std::abs(note.position - g_ticksPerQuarter) <= 1);
-	CHECK(std::abs(note.length - 2 * g_ticksPerQuarter) <= 1);
+	CHECK(std::abs(note.length - (2 * g_ticksPerQuarter)) <= 1);
 	CHECK(near(beatsOf(note), {0.0, 1.0, 2.0}));
 	CHECK(near(beatsOf(readNote(R"(<Lanes timeUnit="beats">)" + points + "</Lanes>", clip, timing)), {0.0, 0.5, 1.5}));
 }
