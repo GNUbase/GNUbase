@@ -237,7 +237,7 @@ namespace gnubase::engine::midi
 			double hardware = -1.0;
 			double value = 0.0;
 			// Relative on a MIDI controller, which keeps whole steps only: where the turns are, and of what (the
-			// project, channel and key), so that small turns add up.
+			// project, channel and target), so that small turns add up.
 			double unrounded = 0.0;
 			Json turned;
 		};
@@ -860,8 +860,7 @@ namespace gnubase::engine::midi
 			const auto control = change.at("control").get<size_t>();
 			PickupState& state = remote.pickups[control];
 			double target = amount;
-			const Json turned =
-				midi ? Json::array({model.openedRevision(), changed.channel, midi->key}) : Json(nullptr);
+			const Json turned = Json::array({model.openedRevision(), changed.channel, changed.target});
 			if (mode == "relative")
 			{
 				if (midi && state.turned == turned && state.value == current)
@@ -871,7 +870,7 @@ namespace gnubase::engine::midi
 			else if (mode == "toggle")
 			{
 				// From the center of a pan to the right, also where the center is 64 of 127.
-				target = (midi ? current > g_midiFaderCenter : position > 0.5) ? 0.0 : 1.0;
+				target = position > (midi ? g_midiFaderCenter / maximum : 0.5) ? 0.0 : 1.0;
 			}
 			else if (change.at("pickup").get<bool>() && (!state.tracking || state.value != current))
 			{
