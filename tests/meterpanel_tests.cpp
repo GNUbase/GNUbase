@@ -3,6 +3,7 @@
 // ui::Automation as MCP's UI tools drive it: the master meter and the loudness meter show what the engine measures
 // of the main mix, read once a frame, and each page's reset starts its own values over; the mixer's channel meters
 // (#636) share the frames they read.
+#include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
 #include "engine/engine.h"
@@ -11,6 +12,7 @@
 #include "ui/meterpanel.h"
 #include "ui/renderer.h"
 #include "ui/shell.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Context.h>
@@ -1036,4 +1038,70 @@ TEST_CASE("the meters draw a scale's color handles as solid slices, and the them
 	CHECK(background(channelSlices.back()) == Rml::Colourb(0x20, 0x40, 0x60, 255));
 	// The master meter, on the digital scale, has no handles any more.
 	CHECK(!master()->IsClassSet("colored"));
+}
+
+TEST_CASE("the meter display has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 700}, true);
+	app.appUi().showProject();
+	app.call("audio.setDevice",
+		{{"blockSize", 64},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	const auto channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", channel}, {"monitor", true}});
+	app.appUi().docking().open("meter");
+	REQUIRE(app.waitUntil([&app] { return shown(app, ".meter-master .meter-configure"); }));
+	const auto audit = [&app]
+	{
+		const Json found = app.ui().dom(std::nullopt, ".meter-display", 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(found[0].dump());
+		CHECK(found[0].at("visible") == true);
+		CHECK(test::translatedTree(found[0]));
+	};
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+
+	// The settings pane: its thresholds, fields, lists and buttons, with a saved preset as user data.
+	click(app, ".meter-master .meter-configure");
+	REQUIRE(app.waitUntil([&app] { return shown(app, ".meter-settings"); }));
+	click(app, ".meter-preset-name");
+	app.ui().text(std::nullopt, "Streaming");
+	click(app, ".meter-preset-save");
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json presets = elements(app, ".meter-presets");
+			return !presets.empty() && presets[0].at("options").size() == 2;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+
+	// A second of playback: the readouts and their units are translated, with the values as arguments.
+	app.call("transport.play");
+	app.call("audio.render", {{"frames", 48000}});
+	const ui::StringTable& strings = app.appUi().strings();
+	REQUIRE(app.waitUntil(
+		[&app, &strings]
+		{
+			return text(app, ".peak-max") == strings.text("meter.decibels", {{"value", "-6.0"}}) &&
+				text(app, ".integrated") == strings.text("meter.lufs", {{"value", "-6.0"}});
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+
+	// The loudness page: its readouts and buttons, then in LU, and the silence of dBTP after a reset.
+	click(app, ".meter-tab[value=loudness]");
+	REQUIRE(app.waitUntil([&app] { return shown(app, ".meter-loudness"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+	click(app, ".meter-unit");
+	REQUIRE(app.waitUntil([&app, &strings] { return text(app, ".meter-unit") == strings.text("meter.unitLu"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
+	click(app, ".meter-loudness .meter-reset");
+	REQUIRE(
+		app.waitUntil([&app, &strings] { return text(app, ".true-peak-max") == strings.text("meter.dbtpSilence"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	audit();
 }
