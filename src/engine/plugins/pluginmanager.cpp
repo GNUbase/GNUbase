@@ -1102,8 +1102,8 @@ namespace gnubase::engine::plugins
 	void PluginManager::startScan(std::vector<std::string> paths, ScanFolders folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
-		const auto scanner = std::make_shared<const PluginScanner>(m_hosts.executable(), m_hosts.launchTimeout());
-		const Json cache = m_store.value(g_scanCacheKey);
+		PluginScanner scanner(m_hosts.executable(), m_hosts.launchTimeout());
+		Json cache = m_store.value(g_scanCacheKey);
 		// Only a file that is still on the blocklist is left out: without its entry nothing would say why.
 		Json failures = Json::array();
 		if (startup)
@@ -1116,14 +1116,14 @@ namespace gnubase::engine::plugins
 		const std::shared_ptr<PendingScans> pending = m_pendingScans;
 		Engine* engine = &m_engine;
 		const std::atomic<bool>* stop = &m_scanStopping;
-		std::function<void()> job = [stop, pending, engine, scanner, paths = std::move(paths), timeout, useCache, cache,
-										failures = std::move(failures), startup, folders = std::move(folders),
-										scan = ++m_scans]
+		std::function<void()> job = [stop, pending, engine, scanner = std::move(scanner), paths = std::move(paths),
+										timeout, useCache, cache = std::move(cache), failures = std::move(failures),
+										startup, folders = std::move(folders), scan = ++m_scans]
 		{
 			bool any = false;
 			try
 			{
-				PendingScans::scan(*scanner, paths, folders, timeout, useCache, cache, failures, stop,
+				PendingScans::scan(scanner, paths, folders, timeout, useCache, cache, failures, stop,
 					[&any, &pending, engine, scan](PendingScans::File file)
 					{
 						any = true;
