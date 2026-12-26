@@ -301,9 +301,13 @@ namespace gnubase::engine::midi
 							}
 						}
 						else if (target.at("type") == "quickControl")
+						{
 							require(target.contains("slot"), "a quick control assignment names its slot");
+						}
 						else
+						{
 							require(target.contains("command"), "a command assignment names its command");
+						}
 					}
 			}
 		}
@@ -449,7 +453,7 @@ namespace gnubase::engine::midi
 		{
 			if (named.contains("bus"))
 				return {0, busVolume(),
-					named.at("target") == busVolume()
+					named.value("target", Json(nullptr)) == busVolume()
 						? busAt(project, named.at("bus"), named.value("channel", Json(nullptr)))
 						: nullptr};
 			if (!named.contains("slot"))
@@ -873,8 +877,8 @@ namespace gnubase::engine::midi
 				"(quickControl.globalRemoteFocus), {type: \"command\", command, parameters}, any engine command, or "
 				"{type: \"uiCommand\", command, parameters}, a command of the user interface that a key command can "
 				"run, which the event genericRemote.uiCommand hands on. A control with transmit gets maxValue while "
-				"the "
-				"function of its command is on and 0 while it is off: transport.play and transport.toggle (playback), "
+				"the function of its command is on and 0 while it is off: transport.play and transport.toggle "
+				"(playback), "
 				"transport.toggle with a setting, transport.record, and transport.set and metronome.set with switches "
 				"or modes (on while they are as the command sets them); other commands send nothing. The setup is "
 				"saved globally in the settings "
