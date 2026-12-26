@@ -5,6 +5,7 @@
 #include "app/appui.h"
 #include "ui/audioparteditor.h"
 #include "ui/poolpanel.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -185,7 +186,7 @@ namespace gnubase::app
 		}
 		const ProcessTarget target = processTarget(window, zone);
 		ui::WindowSpec spec;
-		spec.title = "Offline Processing";
+		spec.title = m_strings.text("offlineProcessing.title");
 		spec.size = {680, 420};
 		spec.bounds = m_docking.bounds("offlineProcessing");
 		spec.hidden = m_hidden;
@@ -291,7 +292,8 @@ namespace gnubase::app
 							{{"command", "clip.makeProcessingPermanent"}, {"parameters", {{"clip", clip->at("id")}}}});
 				if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Make offline processing permanent"}, {"commands", std::move(commands)}},
+						{{"description", m_strings.text("undo.makeOfflineProcessingPermanent")},
+							{"commands", std::move(commands)}},
 						[this, id = window.id()](const engine::Result& result)
 						{
 							if (!result.ok())

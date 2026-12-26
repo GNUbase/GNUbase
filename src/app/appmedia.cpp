@@ -38,7 +38,7 @@ namespace gnubase::app
 
 	void AppUi::addMediaRack()
 	{
-		m_docking.add({"media", "Media", "project", "right", [this](Rml::Element& element)
+		m_docking.add({"media", "panel.media", "project", "right", [this](Rml::Element& element)
 			{
 				ui::MediaRack::Actions actions;
 				actions.insert = [this](const std::vector<ui::MediaItem>& items) { insertMedia(items); };
@@ -104,7 +104,7 @@ namespace gnubase::app
 							  const char* command, Json parameters, std::function<void(const engine::Result&)> done)
 		{
 			m_binding.send("history.transaction",
-				{{"description", "Add effect track"}, {"merge", merge},
+				{{"description", m_strings.text("undo.addEffectTrack")}, {"merge", merge},
 					{"commands", Json::array({{{"command", command}, {"parameters", std::move(parameters)}}})}},
 				std::move(done));
 		};

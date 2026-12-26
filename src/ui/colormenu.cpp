@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 #include "ui/tracklist.h"
 #include "ui/widgets.h"
 
@@ -184,8 +185,8 @@ namespace gnubase::ui
 		for (const uint64_t track : m_track != 0 ? std::vector<uint64_t>{m_track} : tracks->selection())
 			commands.push_back({{"command", "track.set"}, {"parameters", {{"track", track}, {"color", value}}}});
 		if (!commands.empty())
-			m_binding.send(
-				"history.transaction", {{"description", "Colorize Tracks"}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction",
+				{{"description", display->strings().text("undo.colorizeTracks")}, {"commands", std::move(commands)}});
 	}
 
 	uint64_t ColorMenu::trackAt(Rml::Event& event) const

@@ -95,8 +95,9 @@ namespace gnubase::ui
 
 	// The message that taps on Tap Tempo show (reference manual p. 1455): where the tempo they beat goes by the Tap
 	// Tempo Mode (transport.tapTempoMode), in the tempo mode, with or without a selection, playing or stopped, as
-	// tempo.tap applies it.
-	std::string tapTempoMessage(const std::string& mode, bool tempoTrackActive, bool selection, bool playing);
+	// tempo.tap applies it. Its text comes from the string table (transport.tapTempo*).
+	std::string tapTempoMessage(
+		const StringTable& strings, const std::string& mode, bool tempoTrackActive, bool selection, bool playing);
 
 	class TransportControls final : private Rml::EventListener
 	{

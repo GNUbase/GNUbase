@@ -169,6 +169,8 @@ namespace gnubase::ui
 		EventDisplay& operator=(EventDisplay&&) = delete;
 
 		const TimelineView& view() const { return m_view; }
+		// The string table, for the views that hang off the display, such as its marker lines and global lanes.
+		const StringTable& strings() const { return m_strings; }
 		// The project cursor, in seconds.
 		double cursor() const { return m_cursor; }
 		// The seconds that the event lanes show across.

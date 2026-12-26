@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "ui/infoline.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -1269,7 +1270,8 @@ namespace gnubase::ui
 		if (commands.size() == 1)
 			send("Move", "clip.set", commands[0].at("parameters"));
 		else
-			send("Move", "history.transaction", {{"description", "Move clips"}, {"commands", commands}});
+			send("Move", "history.transaction",
+				{{"description", m_strings.text("undo.moveClips")}, {"commands", commands}});
 	}
 
 	void PoolPanel::addFolder()

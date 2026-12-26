@@ -763,8 +763,8 @@ namespace gnubase::ui
 				commands.push_back(
 					{{"command", "marker.set"}, {"parameters", {{"marker", id}, {"position", "cursor"}}}});
 			if (!commands.empty())
-				m_binding.send(
-					"history.transaction", {{"description", "Move Markers to Cursor"}, {"commands", commands}});
+				m_binding.send("history.transaction",
+					{{"description", m_strings.text("undo.moveMarkersToCursor")}, {"commands", commands}});
 		}
 		else if (on("reassign-position-ids") || on("reassign-cycle-ids"))
 		{

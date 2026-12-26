@@ -15,6 +15,7 @@
 #include "ui/audioparteditor.h"
 #include "ui/keyeditor.h"
 #include "ui/listeditor.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -582,8 +583,8 @@ namespace gnubase::app
 				if (commands.size() == 1)
 					m_binding.send("midi.bounce", commands[0].at("parameters"));
 				else if (!commands.empty())
-					m_binding.send(
-						"history.transaction", {{"description", "Bounce MIDI"}, {"commands", std::move(commands)}});
+					m_binding.send("history.transaction",
+						{{"description", m_strings.text("undo.bounceMidi")}, {"commands", std::move(commands)}});
 			}});
 		m_keys.enableWhen("midi.bounceMidi", hasParts);
 
@@ -618,7 +619,8 @@ namespace gnubase::app
 					m_binding.send("noteExpression.convert", commands[0].at("parameters"));
 				else if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Convert to note expression"}, {"commands", std::move(commands)}});
+						{{"description", m_strings.text("undo.convertToNoteExpression")},
+							{"commands", std::move(commands)}});
 			}});
 		m_keys.enableWhen("midi.convertToNoteExpression", hasTarget);
 

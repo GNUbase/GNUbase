@@ -122,7 +122,7 @@ namespace
 	{
 		explicit TestPanel(test::UiApp& app, const std::string& id = "test")
 		{
-			app.appUi().docking().add({id, "Test", "project", "lower",
+			app.appUi().docking().add({id, "panel.mixer", "project", "lower",
 				[this, created = created, content = id + "-content"](Rml::Element& element)
 				{
 					++*created;
@@ -206,7 +206,7 @@ namespace
 	// with a main window as the project window and a test panel in its lower zone.
 	struct FakeDocking
 	{
-		FakeDocking() { docking.add({"test", "Test", "project", "lower", {}}); }
+		FakeDocking() { docking.add({"test", "panel.mixer", "project", "lower", {}}); }
 
 		engine::Engine engine;
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
@@ -908,7 +908,7 @@ TEST_CASE("a panel moves between its zone and a window of its own", "[ui]")
 	CHECK(*panel.alive == 1); // the one in the zone went
 	const Json windows = app.ui().windows().at("windows");
 	REQUIRE(windows.size() == 2);
-	CHECK(windows[1].at("documents")[0].at("title") == "Test");
+	CHECK(windows[1].at("documents")[0].at("title") == "Mixer");
 
 	// Dock puts it back into its zone.
 	app.ui().click(window, at("#dock"), ui::MouseButton::Left, 1, {});
@@ -940,7 +940,7 @@ TEST_CASE("Tab and Shift+Tab move between the controls of a panel in a window of
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
-	docking.add({"controls", "Controls", "project", "lower", [](Rml::Element& element)
+	docking.add({"controls", "panel.inspector", "project", "lower", [](Rml::Element& element)
 		{
 			element.SetInnerRML("<input type='text' id='controls-first'/><input type='text' id='controls-second'/>");
 			return std::shared_ptr<void>();
@@ -1258,7 +1258,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 		root.SetInnerRML(rml);
 		ui::sectionsAdded(root);
 	};
-	docking.add({"routingSource", "Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingSource", "panel.visibility", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1281,7 +1281,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 	REQUIRE(elements(app, "#panel-routing-menu [setup-section=sends]", window).size() == 1);
 	app.ui().click(window, at("#panel-routing-menu [setup-section=sends]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-sends", window), "hidden"); }));
-	docking.add({"routingPeer", "Other Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingPeer", "panel.editor", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1711,7 +1711,7 @@ TEST_CASE("a window learns a set from containers in a docked panel's content", "
 	REQUIRE(app.waitUntil([&docking, &layout] { return docking.layout() == layout; }));
 
 	// The panel makes its channel only when it shows, after attach has looked at the document.
-	docking.add({"channels", "Channels", "test", "left", [](Rml::Element& element)
+	docking.add({"channels", "panel.channel", "test", "left", [](Rml::Element& element)
 		{
 			element.SetInnerRML(R"(<div id="panel-channel" class="channel" sections="channel">
 				<div section="routing" label="Routing"/><div section="eq" label="EQ"/>
@@ -1748,7 +1748,7 @@ namespace
 			  ui(std::move(displays), coordinates)
 		{
 			// ownMenu: the strip's content makes a context menu of its own, as the transport bar's does.
-			docking.addStrip({"statusBar", "test", "Status", [this, ownMenu](Rml::Element& element)
+			docking.addStrip({"statusBar", "test", "windowLayout.statusLine", [this, ownMenu](Rml::Element& element)
 				{
 					element.SetInnerRML(ownMenu
 							? "<div id='status-content'>Status</div><menu id='status-menu'>"
@@ -1760,7 +1760,7 @@ namespace
 					return std::shared_ptr<void>(nullptr, [count = alive](void*) { --*count; });
 				}});
 			// The info strip can dock at the top or bottom but has no content to float.
-			docking.addStrip({"infoBar", "test", "Info", {}});
+			docking.addStrip({"infoBar", "test", "windowLayout.infoLine", {}});
 			document = mainWindow.context().LoadDocument(
 				(std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "ui" / "strips.rml").generic_u8string());
 			REQUIRE(document != nullptr);
@@ -1939,7 +1939,7 @@ TEST_CASE("a panel's and a strip's own windows open at their size in dp on a sca
 	REQUIRE(f.laidOut);
 	REQUIRE(f.mainWindow.pixelSize() == ui::Size{2560, 1600});
 
-	f.docking.add({"panel", "Panel", "test", "main", {}});
+	f.docking.add({"panel", "panel.pool", "test", "main", {}});
 	f.docking.setFloating("panel", true);
 	const ui::Window* panel = f.docking.windowOf("panel");
 	REQUIRE(panel != nullptr);

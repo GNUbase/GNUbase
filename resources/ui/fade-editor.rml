@@ -396,7 +396,7 @@
 				commands[#commands + 1] = {command = "audioEvent.setFades",
 					parameters = {event = event.id, fadeIn = fadeIn, fadeOut = fadeOut}}
 			end
-			local ok, failure = pcall(gnubase.history.transaction, {description = "Change fades", commands = commands})
+			local ok, failure = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.changeFades"}, commands = commands})
 			problem(document, ok and "" or tostring(failure))
 			return ok
 		end
@@ -420,7 +420,7 @@
 					commands[#commands + 1] = {command = "audioEvent.setFades",
 						parameters = {event = event.id, fadeIn = event.fadeIn, fadeOut = event.fadeOut}}
 				end
-				local ok, failure = pcall(gnubase.history.transaction, {description = "Restore fades", commands = commands})
+				local ok, failure = pcall(gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.restoreFades"}, commands = commands})
 				if not ok then
 					problem(document, tostring(failure))
 					return

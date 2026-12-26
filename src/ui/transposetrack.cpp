@@ -2,6 +2,7 @@
 // The transpose events on the transpose track's lane, the chord and scale events on the chord track's and the arranger
 // events on the arranger track's (ui/transposetrack.h).
 #include "ui/transposetrack.h"
+#include "ui/stringtable.h"
 
 #include "ui/widgetutils.h"
 
@@ -664,7 +665,9 @@ namespace gnubase::ui
 						{"parameters", {{"event", id}, {"position", each->position + by}}}});
 			commands.push_back({{"command", "arranger.set"},
 				{"parameters", {{"event", found.id}, {"position", found.position + by}}}});
-			send("history.transaction", {{"description", "Move Arranger Events"}, {"commands", std::move(commands)}},
+			send("history.transaction",
+				{{"description", m_display.strings().text("undo.moveArrangerEvents")},
+					{"commands", std::move(commands)}},
 				answered);
 			return;
 		}

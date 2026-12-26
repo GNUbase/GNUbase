@@ -523,7 +523,8 @@ namespace gnubase::ui
 		// a press in the note display gives the focus (p. 1214, app::AppUi::addMidiFunctions).
 		root.SetAttribute("focuszone", "keyEditor");
 		updateOrder();
-		root.SetInnerRML(R"(<div class="toolbar key-editor-toolbar" sections=")" + kind +
+		root.SetInnerRML(
+			R"(<div class="toolbar key-editor-toolbar" data-i18n-help="help.keyEditor.toolbar" sections=")" + kind +
 			R"(Toolbar" contextmenu="key-toolbar-setup)" + m_menuSuffix + R"(">)" +
 			section("tools", "Tool Buttons", tools) + section("transpose", "Transpose Palette", transpose) + inputs +
 			// Neither is in the in-place editor's toolbar (pp. 1259-1260).
@@ -585,7 +586,7 @@ namespace gnubase::ui
 								R"(" title="Grid Type"/>)")
 				  : "") +
 			R"(</div>)"
-			R"(<div class="info-line key-editor-info empty" sections=")" +
+			R"(<div class="info-line key-editor-info empty" data-i18n-help="help.keyEditor.infoLine" sections=")" +
 			kind + R"(InfoLine" contextmenu="key-info-setup)" + m_menuSuffix +
 			R"("><span class="info-empty">No Object Selected</span>)" + info + R"(</div><div class="editor-parts"/>)" +
 			(inPlace ? "" : R"(<div class="key-editor-ruler"/>)") + R"(<div class="key-editor-body">)" + keysBeside +
@@ -602,6 +603,13 @@ namespace gnubase::ui
 			R"(<slidertrack class="key-editor-hscroll-track"/><sliderbar class="key-editor-hscroll-thumb"/>)"
 			R"(</scrollbarhorizontal></div>)"
 			R"(<div class="controller-lanes"/>)");
+		localize(root, m_strings); // the toolbar's and the info line's help texts (#1869)
+		Rml::ElementList toolbarSections;
+		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
+		for (Rml::Element* toolbarSection : toolbarSections)
+			toolbarSection->SetAttribute("help",
+				m_strings.text(
+					std::string("help.keyEditor.") + toolbarSection->GetAttribute<Rml::String>("section", "")));
 		if (Rml::Element* keysElement = root.QuerySelector(".key-editor-keys"))
 		{
 			buildKeys(*keysElement);
@@ -749,6 +757,8 @@ namespace gnubase::ui
 			if (!menu->IsClassSet("toolbox"))
 				menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (!menu->HasAttribute("help"))
+				menu->SetAttribute("help", m_strings.text("help.keyEditor.menu"));
 			if (menu->GetId() == "key-auto-scroll-menu" + m_menuSuffix)
 				localize(*menu, m_strings);
 			if (menu->GetId() == "key-note-menu" + m_menuSuffix)
@@ -2805,8 +2815,8 @@ namespace gnubase::ui
 		int64_t end = 0;
 		for (const Note* each : notes)
 			end = std::max(end, each->start + each->length);
-		sendCopies(
-			m_binding, m_name, "Duplicate", repeatsOf(m_project, selectedEvents(), end - notes.front()->start, count));
+		sendCopies(m_binding, m_name, m_strings.text("undo.duplicate"),
+			repeatsOf(m_project, selectedEvents(), end - notes.front()->start, count));
 	}
 
 	void KeyEditor::nudge(bool left)
@@ -2834,7 +2844,8 @@ namespace gnubase::ui
 				{"parameters",
 					{{"part", part}, {"notes", std::move(ids.first)}, {"controllers", std::move(ids.second)},
 						{"target", part}, {"ticks", left ? -step : step}}}});
-		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
+		m_binding.send("history.transaction",
+			{{"description", m_strings.text("undo.changeNotes")}, {"commands", std::move(commands)}});
 	}
 
 	void KeyEditor::copyDragged(int64_t dt, int rows)
@@ -2842,7 +2853,7 @@ namespace gnubase::ui
 		for (const Note* each : selectedNotes())
 			if (each->start + dt < partStart(each->part) || shifted(each->pitch, rows) < 0)
 				return; // nothing goes before its part or out of the pitches, as in a move
-		sendCopies(m_binding, m_name, "Add notes",
+		sendCopies(m_binding, m_name, m_strings.text("undo.addNotes"),
 			copiesOf(m_project, selectedEvents(),
 				[this, dt, rows](uint64_t& /*part*/, Json& event)
 				{
@@ -2946,7 +2957,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, ids] : byPart)
 			commands.push_back({{"command", "note.remove"}, {"parameters", {{"part", part}, {"notes", ids}}}});
-		edit("Remove notes", std::move(commands));
+		edit(m_strings.text("undo.removeNotes"), std::move(commands));
 	}
 
 	bool KeyEditor::hasZone(const Rml::Element* zone) const
@@ -3004,7 +3015,8 @@ namespace gnubase::ui
 	{
 		if (notes.empty())
 			return;
-		edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+		edit(m_strings.text("undo.cut"),
+			Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
 	}
 
 	void KeyEditor::paste(const Rml::Element* zone)
@@ -3027,7 +3039,7 @@ namespace gnubase::ui
 		const Part* part = partAt(at);
 		if (part == nullptr)
 			return;
-		edit("Paste",
+		edit(m_strings.text("undo.paste"),
 			Json::array(
 				{{{"command", "note.paste"}, {"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
 	}
@@ -3073,7 +3085,8 @@ namespace gnubase::ui
 			commands.push_back({{"command", "note.move"},
 				{"parameters", {{"part", part}, {"notes", ids}, {"target", part}, {"semitones", semitones}}}});
 		// A transaction also for one part, so that the undo step is "Change notes", as for the other note edits.
-		m_binding.send("history.transaction", {{"description", "Change notes"}, {"commands", std::move(commands)}});
+		m_binding.send("history.transaction",
+			{{"description", m_strings.text("undo.changeNotes")}, {"commands", std::move(commands)}});
 	}
 
 	// The note display's context menu (reference manual pp. 1189-1204). A right click in the note display records
@@ -3318,7 +3331,7 @@ namespace gnubase::ui
 			for (auto& [part, ids] : byPart)
 				commands.push_back(
 					{{"command", "quantize.apply"}, {"parameters", {{"part", part}, {"notes", std::move(ids)}}}});
-			edit("Quantize", std::move(commands));
+			edit(m_strings.text("undo.quantize"), std::move(commands));
 		}
 		else if (action == "transpose")
 		{
@@ -3349,7 +3362,7 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			for (const uint64_t part : parts)
 				commands.push_back({{"command", "noteExpression.convert"}, {"parameters", {{"part", part}}}});
-			edit("Convert to note expression", std::move(commands));
+			edit(m_strings.text("undo.convertToNoteExpression"), std::move(commands));
 		}
 		else if (action == "articulation")
 		{
@@ -3390,7 +3403,7 @@ namespace gnubase::ui
 			for (auto& [part, items] : changes)
 				commands.push_back(
 					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-			edit("Change controllers", std::move(commands));
+			edit(m_strings.text("undo.changeControllers"), std::move(commands));
 			return;
 		}
 		const std::vector<const Note*> notes = selectedNotes();
@@ -3411,7 +3424,7 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-			edit("Change notes", std::move(commands));
+			edit(m_strings.text("undo.changeNotes"), std::move(commands));
 			return;
 		}
 		if (field == "lyric")
@@ -3515,7 +3528,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	// The Lyric field (#1860): the text typed goes over the notes of the first's part from the first one on, a syllable
@@ -3960,7 +3973,7 @@ namespace gnubase::ui
 		}
 		case KeyTool::Erase:
 			if (pressed != nullptr)
-				edit("Remove notes",
+				edit(m_strings.text("undo.removeNotes"),
 					Json::array({{{"command", "note.remove"},
 						{"parameters", {{"part", pressed->part}, {"notes", Json::array({pressed->id})}}}}}));
 			return;
@@ -3988,7 +4001,7 @@ namespace gnubase::ui
 					commands.push_back({{"command", "note.split"},
 						{"parameters", {{"part", part.id}, {"notes", ids}, {"position", cut - part.start}}}});
 			}
-			edit("Split notes", std::move(commands));
+			edit(m_strings.text("undo.splitNotes"), std::move(commands));
 			return;
 		}
 		case KeyTool::Line:
@@ -4032,7 +4045,7 @@ namespace gnubase::ui
 					next = &each;
 			if (next == nullptr)
 				return;
-			edit("Glue notes",
+			edit(m_strings.text("undo.glueNotes"),
 				Json::array({{{"command", "note.glue"},
 					{"parameters", {{"part", pressed->part}, {"note", pressed->id}, {"next", next->id}}}}}));
 			return;
@@ -4629,7 +4642,7 @@ namespace gnubase::ui
 			return; // a click warps nothing
 		const auto [ticks, pitch] = at(event);
 		const TimeContext time = projectTime(m_project, m_userFramesPerSecond);
-		edit("Time Warp",
+		edit(m_strings.text("undo.timeWarp"),
 			Json::array({{{"command", "tempo.warp"},
 				{"parameters",
 					{{"position", m_warpFrom}, {"to", time.tempo.toSamples(std::llround(ticks), time.sampleRate)},
@@ -4648,7 +4661,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, each] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", std::move(each)}}}});
-		edit("Change notes", std::move(commands)); // the name of note.set's step (#2014)
+		edit(m_strings.text("undo.changeNotes"), std::move(commands)); // the name of note.set's step (#2014)
 	}
 
 	void KeyEditor::toggleMute(const std::vector<const Note*>& notes)
@@ -4736,7 +4749,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	void KeyEditor::sound(std::optional<int> pitch, int velocity)
@@ -4812,7 +4825,7 @@ namespace gnubase::ui
 		++m_expressionEdits;
 		// The engine's name for the step, so that the same gesture gets the same name whether it changes one part (a
 		// lone note.replaceExpression) or several (a history.transaction).
-		edit("Change note expression", std::move(commands),
+		edit(m_strings.text("undo.changeNoteExpression"), std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -4881,7 +4894,7 @@ namespace gnubase::ui
 			Json commands = Json::array();
 			for (const auto& [part, notes] : removed)
 				commands.push_back({{"command", "note.remove"}, {"parameters", {{"part", part}, {"notes", notes}}}});
-			edit("Remove notes", std::move(commands));
+			edit(m_strings.text("undo.removeNotes"), std::move(commands));
 			return;
 		}
 		if (gesture == Gesture::Draw)
@@ -4978,7 +4991,7 @@ namespace gnubase::ui
 		for (auto& [part, items] : controllers)
 			commands.push_back(
 				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	engine::midi::StretchSpan KeyEditor::timeStretch(bool end, int64_t dt) const
@@ -5196,7 +5209,7 @@ namespace gnubase::ui
 		if (m_copy)
 		{
 			m_pressed.reset();
-			sendCopies(m_binding, "inPlace:" + std::to_string(track), "Add notes",
+			sendCopies(m_binding, "inPlace:" + std::to_string(track), m_strings.text("undo.addNotes"),
 				copiesOf(m_project, selectedEvents(),
 					[this, dt, semitones, targetStart, to = target->at("id").get<uint64_t>()](
 						uint64_t& part, Json& event)
@@ -5223,7 +5236,7 @@ namespace gnubase::ui
 					{{"part", part}, {"notes", ids.first}, {"controllers", ids.second}, {"target", target->at("id")},
 						{"ticks", dt}, {"semitones", semitones}}}});
 		m_pressed.reset();
-		edit("Move notes", std::move(commands));
+		edit(m_strings.text("undo.moveNotes"), std::move(commands));
 	}
 
 	// With the object selection tool a double click on a note deletes it, in the empty grid it inserts a note of the
@@ -5265,7 +5278,7 @@ namespace gnubase::ui
 			}
 			else if (pressed->editable)
 			{
-				edit("Remove notes",
+				edit(m_strings.text("undo.removeNotes"),
 					Json::array({{{"command", "note.remove"},
 						{"parameters", {{"part", pressed->part}, {"notes", Json::array({pressed->id})}}}}}));
 			}
@@ -5321,7 +5334,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	const Json* KeyEditor::activeMap() const

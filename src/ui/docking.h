@@ -45,7 +45,7 @@ namespace gnubase::ui
 	struct Panel
 	{
 		std::string id;     // e.g. "mixer"
-		std::string title;  // its tab's and its window's title
+		std::string title;  // the string-table id of its tab's and its window's title, e.g. "panel.mixer"
 		std::string window; // the docking window it docks in, e.g. "project"
 		std::string zone;   // its zone there, e.g. "lower"
 		// Fills the element the panel shows in, wherever it is shown; what it returns lives as long as the panel shows
@@ -62,7 +62,7 @@ namespace gnubase::ui
 	{
 		std::string id;     // the strip attribute's value, e.g. "transportBar"
 		std::string window; // the docking window it belongs to, e.g. "project"
-		std::string title;  // the floating window's title
+		std::string title;  // the string-table id of the floating window's title, e.g. "windowLayout.statusLine"
 		// Fills the strip's element in its window of its own; what it returns lives as long as the strip floats there.
 		// Optional: without it the strip can dock but not float.
 		std::function<std::shared_ptr<void>(Rml::Element& element)> create;

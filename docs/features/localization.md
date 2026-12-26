@@ -4,10 +4,11 @@ lookup, translations, named arguments, plural selection and pseudo-localized loo
 exposes it to RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
-dialog, the preferences and key commands dialogs, the channel settings window's title, the Audio Connections dialog,
-the track controls settings dialog, the chord pads, the sampler and drum machine panels, the pattern editor and the
-project window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated. The
-rest of the UI follows in later slices of #52.
+dialog, the preferences and key commands dialogs, the channel settings window's title, the Audio Connections dialog, the
+track controls settings dialog, the chord pads, the sampler and drum machine panels, the pattern editor and the project
+window's File, Edit, Media, Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the
+panels' and strips' titles, the windows' native titles, the undo step names the UI gives its transactions, the Track
+Versions pop-up menu and the Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -22,8 +23,9 @@ rest of the UI follows in later slices of #52.
   `app::AppUi::chooseLanguage` puts the translation's messages in place of the English ones (`StringTable::translate`)
   before any text shows. What a translation lacks stays English, and so does an entry that doesn't fit, one with other
   arguments than the English message, for example, with a warning in the log. A language without a file is English.
-  Pseudo mode changes the translated messages. Engine errors, undo step names, command descriptions and the UI that
-  isn't migrated yet (above) are English in every language. There is a German translation of the menus, the toolbar, the
+  Pseudo mode changes the translated messages. Engine errors, command descriptions and the undo steps the engine names
+  itself (from a command's name) are English in every language; the undo steps the UI names come from the table
+  (`undo.*`). There is a German translation of the menus, the toolbar, the
   transport, the start screen, the project files' questions, Add Track, the workspaces and the settings window.
 - **Translating.** Contributors need no build, only an installed GNUbase and Python:
   1. `python tools/translations.py fr` makes `resources/strings/fr.json`, or brings an existing one up to date: it puts
@@ -189,14 +191,16 @@ rest of the UI follows in later slices of #52.
 - **Transport and time display.** `resources/ui/transport.rml`, the fragment `app::AppUi` fills into the transport bar
   and the transport panel, and `time-display.rml` take their section labels and tooltips, button texts, setup pane
   buttons and the Tap Tempo and time format menus from the table (`transport.*`, `timeFormat.*`, `timeDisplay.*` and
-  `setup.*`); the two windows' native titles come from `transport.window` and `timeDisplay.window`. The Tap Tempo
-  message `ui::tapTempoMessage` still writes English.
+  `setup.*`); the two windows' native titles come from `transport.window` and `timeDisplay.window`, and the Tap Tempo
+  message `ui::tapTempoMessage` comes from `transport.tapTempoMessage`, with where the tapped tempo goes in
+  `transport.tapTempo*`.
 - **Project window.** The menu bar's buttons, the toolbar's section labels, tooltips and button texts, the track list
   header, the status line's tooltips, the Workspaces, Window and window layout menus and the setup panes take their text
   from the table (`menu.*`, `toolbar.*`, `workspaces.*`, `windowMenu.*`, `windowLayout.*`, `statusLine.*` and
-  `setup.*`). The File, Edit, Media, Project, Audio, MIDI, Transport and Studio menus take their item labels from the
-  table too, as do the track list's context menu, the event display's context menu and the toolbar's pop-up menus for
-  Automation Mode, Snap Type, Grid Type, object sizing, line, play and time warp modes, nudge and auto-scroll (`menu.*`,
+  `setup.*`). The File, Edit, Media, Project, Audio, MIDI, Transport, Studio and Help menus take their item labels
+  from the table too, as do the track list's context menu, the event display's context menu and the toolbar's pop-up
+  menus for Automation Mode, Snap Type, Grid Type, object sizing, line, play and time warp modes, nudge and auto-scroll
+  (`menu.*`,
   `automationMode.*`, `snapType.*`, `gridType.*`, `objectSelection.*`, `lineMode.*`, `playMode.*`, `warpMode.*`,
   `autoScroll.*`, `preferences.*` and `toolbar.*`); an item that holds a submenu carries its label in an inner span with
   `data-i18n`, since `data-i18n` replaces the item's children. `ui::EventDisplay` builds the grid type menu and shows
@@ -210,9 +214,11 @@ rest of the UI follows in later slices of #52.
   keeping workspace names as user data in a span of their own. The Audio Device Lost and Audio Device Silent messages
   come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom presets, ruler
   format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`);
-  the project window's document title is `project.window`. The Track Versions pop-up menu at a track's name and most
-  panel and strip titles (their tabs, their items in the zones' tab menus and their windows) still use English and
-  migrate in later slices.
+  the project window's document title is `project.window`. The Track Versions pop-up menu at a track's name takes its
+  fixed items from the table as the Project menu's do (`menu.project.*` and `versions.showVersionName`), with the
+  versions' names and IDs as user data, as do the panels' and strips' titles: `ui::Panel` and `ui::Strip` carry the
+  string-table id of their title, which `ui::Docking` looks up for the tab, the zone's tab menu item and the window's
+  title (`panel.*` and `windowLayout.*`).
 - **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
 choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
 preset list from the table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data,
@@ -332,12 +338,24 @@ mode, and checks the channel settings window's title.
   on-screen keyboard marks the computer key labels as `data-i18n-user`. The editor window's reduced File, Edit and
   Window menus take their labels from `menu.*`, `menu.edit.selectAll`, `menu.edit.selectNone` and `windowMenu.windows`.
   The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
-  from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
-  and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
-  errors still use English, except the key editor's note context menu, whose text comes from the table
+  from a progress handler can take the job's end event, which its outer update would then overwrite. The windows' native
+  titles come from the table (`markers.title`, `onscreenKeyboard.title`, `tempoEditor.title`, `arrangerEditor.title`,
+  `channelSettings.title`, `sampleEditor.title`, `editor.window`, `mixer.title` and `mixer.titleNumbered`), and the undo
+  step names the UI gives its `history.transaction`s come from `undo.*`, as described below. The key, drum, list and
+  audio part editors' C++-built toolbar and menu text and engine errors still use English, except the key editor's note
+  context menu, whose text comes from the table
   (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`); `tests/localizeddialogs_ui_tests.cpp` audits the
   migrated editor windows and dialogs in pseudo mode, including a selected tempo event, a signature event, a user
   preset, the length error message and a Detect Silence analysis.
+- **Undo step names.** The undo steps the UI names itself come from the table: every `history.transaction` the UI sends
+  and every step `EngineBinding::sendStep` carries takes its description from a `undo.*` message, looked up where the
+  edit happens, such as `m_strings.text("undo.changeNotes")`. Ones built from parts take named arguments, such as
+  `undo.changeMarker` ("Change Marker {field}"); the list editor's step names are whole messages per action and target
+  (`undo.addEvents`, `undo.addNotes`, `undo.addControllers` and the remove and change ones), and the dialogs' Lua looks
+  its step up in the table (`undo.dialog.*`) through `gnubase.ui.translate`. Left English are the chord pads',
+  sampler's, drum machine's and pattern editor's panels' step names, the steps the engine names itself from a lone
+  command's name, and command descriptions. The History panel shows what `history.get` returns, so it shows the UI's
+  steps translated.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
@@ -460,4 +478,8 @@ mode, and checks the channel settings window's title.
   sampler panel, drum machine panel and pattern editor audits are in `tests/chordpads_ui_tests.cpp`,
   `tests/sampler_ui_tests.cpp`, `tests/drummachine_ui_tests.cpp` and `tests/patterneditor_ui_tests.cpp`, covering every
   pane, the assistant and chord editor, empty states, envelopes and context menus, the editing pages and all pattern
-  menus.
+  menus. `tests/trackversions_ui_tests.cpp` audits the Track Versions pop-up menu at a track's name in pseudo mode, and
+  `tests/localizeddialogs_ui_tests.cpp` the project window's zone tabs and tab menu, the floating panel window's native
+  and document titles, the markers, on-screen keyboard, tempo track and arranger windows' native titles, and a UI-named
+  undo step after removing a selected track, all in pseudo mode; `tests/tempocontrols_ui_tests.cpp` checks the Tap Tempo
+  message's English and pseudo lookups.

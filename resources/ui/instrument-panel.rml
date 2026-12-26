@@ -208,7 +208,7 @@
 			-- A drag holds the control for automation writing until it ends; anything else lets go at once.
 			if merge then st.held = {merge = merge, control = command.parameters}
 			else command.parameters.released = true end
-			call(st, gnubase.history.transaction, {description = "Change Instrument Parameter", commands = {command},
+			call(st, gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.changeInstrumentParameter"}, commands = {command},
 				merge = merge})
 		end
 		function panels.release(document)
@@ -216,7 +216,7 @@
 			local held = st and st.held
 			if not held then return end
 			st.held = nil
-			call(st, gnubase.history.transaction, {description = "Change Instrument Parameter", merge = held.merge,
+			call(st, gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.changeInstrumentParameter"}, merge = held.merge,
 				commands = {{command = "automation.release", parameters = {controls = {held.control}}}}})
 		end
 		function panels.activate(document)
@@ -258,7 +258,7 @@
 					parameters = {lane = lane.id, [flag] = not on}}
 			end
 			if #commands > 0 then
-				call(st, gnubase.history.transaction, {description = "Instrument Automation", commands = commands})
+				call(st, gnubase.history.transaction, {description = gnubase.ui.translate{id="undo.dialog.instrumentAutomation"}, commands = commands})
 			end
 		end
 		function panels.presets(document)
@@ -290,7 +290,7 @@
 					target = parameter.target, value = parameter.value, released = true}}
 			end
 			call(st, gnubase.history.transaction,
-				{description = "Paste Instrument Parameter Settings", commands = commands})
+				{description = gnubase.ui.translate{id="undo.dialog.pasteInstrumentParameterSettings"}, commands = commands})
 		end
 		function panels.open(document)
 			local key = document:GetAttribute("window")

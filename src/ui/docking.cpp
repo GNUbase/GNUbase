@@ -737,7 +737,7 @@ namespace gnubase::ui
 					Rml::Element* item = menu->AppendChild(document->CreateElement("menuitem"));
 					item->SetAttribute("type", "toggle");
 					item->SetAttribute("tab", panel.id);
-					item->SetInnerRML(panel.title);
+					item->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text(panel.title)));
 				}
 		}
 	}
@@ -1879,7 +1879,7 @@ namespace gnubase::ui
 				const Panel& info = *panel(shown[i]);
 				Rml::ElementPtr tab = document->CreateElement("tab");
 				tab->SetAttribute("panel", info.id);
-				tab->SetInnerRML(info.title);
+				tab->SetInnerRML(Rml::StringUtilities::EncodeRml(m_strings.text(info.title)));
 				tabset->SetTab(static_cast<int>(i), std::move(tab));
 				Rml::ElementPtr page = document->CreateElement("panel");
 				page->SetAttribute("panel", info.id);
@@ -1955,7 +1955,7 @@ namespace gnubase::ui
 			else if (open && alone && shown.window == 0)
 			{
 				WindowSpec spec;
-				spec.title = panel.title;
+				spec.title = m_strings.text(panel.title);
 				spec.size = g_panelWindowSize;
 				spec.hidden = m_hiddenWindows;
 				spec.bounds = savedBounds(find(m_layout, {"panels", panel.id}), g_panelWindowSize, m_shell.displays());
@@ -2006,7 +2006,7 @@ namespace gnubase::ui
 
 	bool Docking::fillPanelWindow(const Panel& panel, Shown& shown, Rml::ElementDocument& document)
 	{
-		document.SetTitle(panel.title);
+		document.SetTitle(m_strings.text(panel.title));
 		document.SetAttribute("panel", panel.id);
 		listen(document, true);
 		shown.document = document.GetObserverPtr();
@@ -2044,7 +2044,7 @@ namespace gnubase::ui
 			else if (open && alone && shown.window == 0)
 			{
 				WindowSpec spec;
-				spec.title = strip.title;
+				spec.title = m_strings.text(strip.title);
 				spec.hidden = m_hiddenWindows;
 				// Where it was last, on a connected monitor; without saved bounds as wide as its window and as high
 				// as the strip was, centred.
@@ -2090,7 +2090,7 @@ namespace gnubase::ui
 	bool Docking::fillStripWindow(const Strip& strip, StripShown& shown, Rml::ElementDocument& document)
 	{
 		auto attached = m_windows.find(strip.window);
-		document.SetTitle(strip.title);
+		document.SetTitle(m_strings.text(strip.title));
 		document.SetAttribute("strip", strip.id);
 		listen(document, true);
 		shown.document = document.GetObserverPtr();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/midieditor.h"
+#include "ui/localization.h"
 
 #include "engine/midi/chords.h"
 #include "platform/text.h"
@@ -100,7 +101,7 @@ namespace gnubase::ui
 			// clips them.
 			const bool window = m_name == "window";
 			root.SetInnerRML(R"(<div class="midi-editor" editor=")" + m_name +
-				R"("><div class="toolbar midi-editor-toolbar">)"
+				R"("><div class="toolbar midi-editor-toolbar" data-i18n-help="help.midiEditor.toolbar">)"
 				R"x(<button id="editor-keep-contents" title="Keep Editor Contents (Don't follow Project window event )x"
 				R"x(selection)">Keep Editor Contents</button>)x"
 				R"(<button id="editor-editing-mode" menu="editor-editing-mode-menu" title="Part Editing Mode">)"
@@ -111,12 +112,16 @@ namespace gnubase::ui
 				(window ? R"(<button id="editor-move" title="Open in Lower Zone">Open in Lower Zone</button>)"
 						: R"(<button id="editor-move" title="Open in Separate Window">Open in Separate Window</button>)") +
 				R"(</div>)" + (window ? R"(<div class="editor-global-tracks"/>)" : "") + R"(</div>)");
+			localize(root, m_strings); // the toolbar's help text (#1869)
 			showContent();
 			Rml::ElementDocument* document = root.GetOwnerDocument();
 			for (const char* menu : {"editor-editing-mode-menu", "editor-active-part-menu"})
 			{
 				const Rml::ElementPtr holder = document->CreateElement("div");
-				holder->SetInnerRML(std::string(R"(<menu id=")") + menu + R"("/>)");
+				holder->SetInnerRML(
+					std::string(R"(<menu id=")") + menu + R"(" data-i18n-help="help.midiEditor.menu"/>)");
+				localize(
+					*holder, m_strings); // the menu's own help text: localize skips the element it starts from (#1869)
 				Rml::Element* added = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 				added->AddEventListener(Rml::EventId::Click, this);
 				added->AddEventListener(Rml::EventId::Change, this);
@@ -127,6 +132,7 @@ namespace gnubase::ui
 		else if (m_part == EditorPart::Visibility)
 		{
 			root.SetInnerRML(R"(<div class="editor-visibility"/>)");
+			localize(root, m_strings);
 		}
 		else
 		{
@@ -145,14 +151,15 @@ namespace gnubase::ui
 				voicings += std::string(R"(<button class="editor-voicing" voicing=")") + voicing + R"(">)" + label +
 					"</button>";
 			const std::string chordEditing =
-				R"(<div class="editor-chord-editing"><div class="section-header">Chord Editing</div>)"
+				R"(<div class="editor-chord-editing" data-i18n-help="help.midiEditor.chordEditing"><div class="section-header">Chord Editing</div>)"
 				R"(<div class="editor-chord-type display"/><div class="editor-chords">)" +
 				chords + R"(</div><div class="editor-voicings">)" + voicings + "</div></div>";
 			root.SetInnerRML(m_part == EditorPart::GlobalTracks
-					? R"(<div class="editor-global-tracks-section"><div class="section-header">Global )"
+					? R"(<div class="editor-global-tracks-section" data-i18n-help="help.midiEditor.globalTracks"><div class="section-header">Global )"
 					  R"(Tracks</div><div class="editor-global-track-list"/></div>)" +
 						chordEditing
 					: chordEditing);
+			localize(root, m_strings); // the sections' help texts (#1869)
 			// Until the lower zone shows the key editor with parts, the Editor tab is empty (p. 77).
 			if (m_part == EditorPart::EditorInspector)
 				if (Rml::Element* section = root.QuerySelector(".editor-chord-editing"))
@@ -511,7 +518,8 @@ namespace gnubase::ui
 		if (commands.size() == 1)
 			m_binding.send("note.voicing", commands[0].at("parameters"));
 		else if (!commands.empty())
-			m_binding.send("history.transaction", {{"description", "Change chord"}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction",
+				{{"description", m_strings.text("undo.changeChord")}, {"commands", std::move(commands)}});
 	}
 
 	// In the editor window, the global tracks it shows, in the track list's order (p. 1145); in the inspector's

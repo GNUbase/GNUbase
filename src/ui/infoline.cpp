@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/infoline.h"
+#include "ui/stringtable.h"
 
 #include "engine/midi/chords.h"
 #include "ui/widgetutils.h"
@@ -926,10 +927,12 @@ namespace gnubase::ui
 			show(); // the value that holds
 			return;
 		}
-		const std::map<std::string, const char*> labels = {{"name", m_arranger ? "Name" : "Description"},
-			{"start", m_arranger ? "Start" : "Position"}, {"end", "End"}, {"length", "Length"}};
-		const std::string description =
-			std::string(m_arranger ? "Change Arranger Event " : "Change Marker ") + labels.at(field);
+		const std::map<std::string, std::string> labels = {
+			{"name", m_strings.text(m_arranger ? "common.name" : "undo.field.description")},
+			{"start", m_strings.text(m_arranger ? "common.start" : "undo.field.position")},
+			{"end", m_strings.text("undo.field.end")}, {"length", m_strings.text("undo.field.length")}};
+		const std::string description = m_strings.text(
+			m_arranger ? "undo.changeArrangerEvent" : "undo.changeMarker", {{"field", labels.at(field)}});
 		m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
 	}
 
@@ -1257,10 +1260,10 @@ namespace gnubase::ui
 			show(); // the value that holds
 			return;
 		}
-		const std::map<std::string, const char*> labels = {
-			{"start", "Position"}, {"value", "Value"}, {"terminator", "Terminator"}};
+		const std::map<std::string, std::string> labels = {{"start", m_strings.text("undo.field.position")},
+			{"value", m_strings.text("undo.field.value")}, {"terminator", m_strings.text("undo.field.terminator")}};
 		m_binding.send("history.transaction",
-			{{"description", std::string("Change Automation Point ") + labels.at(field)},
+			{{"description", m_strings.text("undo.changeAutomationPoint", {{"field", labels.at(field)}})},
 				{"commands", std::move(commands)}});
 	}
 
@@ -1502,8 +1505,10 @@ namespace gnubase::ui
 			show(); // the value that holds
 			return;
 		}
-		const std::map<std::string, std::string> labels = {{"releaseVelocity", "Off Velocity"}};
-		std::string label = labels.count(field) != 0 ? labels.at(field) : field;
+		const std::map<std::string, const char*> labelIds = {{"releaseVelocity", "undo.field.offVelocity"},
+			{"velocity", "undo.field.velocity"}, {"pitch", "undo.field.pitch"}, {"channel", "undo.field.channel"}};
+		const char* labelId = labelIds.count(field) != 0 ? labelIds.at(field) : nullptr;
+		std::string label = labelId != nullptr ? m_strings.text(labelId) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
 		// A drag, wheel turns or a held arrow key on the velocity: one undo step for each selection, as for the events.
 		std::vector<uint64_t> ids;
@@ -1512,7 +1517,7 @@ namespace gnubase::ui
 			ids.push_back(note.id);
 		const std::string key = stepKey(m_stepOwner, "notes", field);
 		m_binding.sendStep(
-			gesture, key, "Change " + label, std::move(commands),
+			gesture, key, m_strings.text("undo.changeControl", {{"field", label}}), std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && !result.ok())
@@ -1676,15 +1681,19 @@ namespace gnubase::ui
 			show(); // the value that holds
 			return;
 		}
-		const std::map<std::string, std::string> labels = {
-			{"rootKey", "Root Key"}, {"globalTranspose", "Global Transpose"}, {"invertPhase", "Invert Phase"}};
-		std::string label = labels.count(field) != 0 ? labels.at(field) : field;
+		const std::map<std::string, const char*> labelIds = {{"rootKey", "undo.field.rootKey"},
+			{"globalTranspose", "undo.field.globalTranspose"}, {"invertPhase", "undo.field.invertPhase"},
+			{"start", "undo.field.start"}, {"end", "undo.field.end"}, {"length", "undo.field.length"},
+			{"name", "undo.field.name"}, {"volume", "undo.field.volume"}, {"transpose", "undo.field.transpose"},
+			{"velocity", "undo.field.velocity"}, {"mute", "undo.field.mute"}, {"lock", "undo.field.lock"}};
+		const char* labelId = labelIds.count(field) != 0 ? labelIds.at(field) : nullptr;
+		std::string label = labelId != nullptr ? m_strings.text(labelId) : field;
 		label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
 		// A drag, wheel turns or a held arrow key on the volume: one undo step, for each selection of its own, also
 		// when another one shows during the gesture (mergeName).
 		const std::string key = stepKey(m_stepOwner, "events", field);
 		m_binding.sendStep(
-			gesture, key, "Change " + label, std::move(commands),
+			gesture, key, m_strings.text("undo.changeControl", {{"field", label}}), std::move(commands),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && !result.ok())

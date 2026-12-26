@@ -1361,6 +1361,65 @@ TEST_CASE("the channel settings window's title has no untranslated text in pseud
 	CHECK(test::translated(title));
 }
 
+// The windows that open in their own: their native titles come from the string table, as their documents' do.
+TEST_CASE("the editors' and other windows' native titles have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const auto otherWindows = [&app]
+	{
+		const Json all = app.ui().windows();
+		Json found = Json::array();
+		for (const Json& window : all.at("windows"))
+			if (!window.at("main").get<bool>())
+				found.push_back(window);
+		return found;
+	};
+	// The window's title with the project's name after it, as the shell composes it: the title part is translated.
+	for (const auto& [command, title] :
+		{std::pair{"window.markers", "Markers"}, {"window.onScreenKeyboard", "On-Screen Keyboard"},
+			{"window.tempoTrack", "Tempo Track"}, {"window.arranger", "Arranger"}})
+	{
+		INFO(command);
+		const size_t before = otherWindows().size();
+		run(app, command);
+		REQUIRE(app.waitUntil([&otherWindows, before] { return otherWindows().size() > before; }));
+		const Json opened = otherWindows().back();
+		INFO(opened.dump());
+		const std::string native = opened.at("title").get<std::string>();
+		CHECK(native.find(ui::pseudoLocalize(title)) != std::string::npos);
+		run(app, command); // closes it again
+		REQUIRE(app.waitUntil([&otherWindows, before] { return otherWindows().size() == before; }));
+	}
+}
+
+// The undo steps the UI names: their descriptions come from the string table, so the history shows them translated.
+TEST_CASE("the UI's undo step names have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	app.appUi().showProject();
+	const uint64_t track =
+		app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}}).at("track").at("id").get<uint64_t>();
+	selectTrack(app, track);
+	run(app, "track.removeSelected");
+	// The track's row goes from the track list once the step is done.
+	REQUIRE(app.waitUntil(
+		[&app, track]
+		{
+			return app.ui()
+				.dom(std::nullopt, "#track-list listitem[value=\"" + std::to_string(track) + "\"]", 0)
+				.at("elements")
+				.empty();
+		}));
+	const Json history = app.call("history.get");
+	const Json& steps = history.at("steps");
+	REQUIRE(!steps.empty());
+	const std::string action = steps.at(history.at("position").get<size_t>() - 1).at("action").get<std::string>();
+	INFO(action);
+	CHECK(test::translated(action));
+	CHECK(action == ui::pseudoLocalize("Remove Selected Tracks"));
+}
+
 TEST_CASE("the project window's menu bar, toolbar and layout menus have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1280, 700}, true);
@@ -1400,22 +1459,31 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	}
 	CHECK(checked >= 10);
 
-	// A zone's tab menu: the item that docking.cpp adds. The panels' titles under it are still English.
+	// A zone's tabs and its tab menu: the tabs' titles and the menu's items, which docking.cpp writes from the
+	// panels' string-table entries, together with the Open in Separate Window item.
 	app.appUi().docking().setVisible("project", "lower", true);
 	app.shell().step(std::chrono::milliseconds(0));
+	const Json tabs = app.ui().dom(std::nullopt, "tab[panel]", 32).at("elements");
+	REQUIRE(!tabs.empty());
+	for (const Json& tab : tabs)
+	{
+		INFO(tab.dump());
+		CHECK(test::translatedTree(tab));
+	}
 	app.ui().click(std::nullopt, {"tab[panel=mixer]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	const Json open = app.ui().dom(std::nullopt, "#tab-menu-lower menuitem[action=float]", 4).at("elements");
-	REQUIRE(open.size() == 1);
-	INFO(open[0].dump());
-	CHECK(open[0].at("visible") == true);
-	CHECK(test::translatedTree(open[0]));
+	const Json tabMenu = app.ui().dom(std::nullopt, "#tab-menu-lower", 32).at("elements");
+	REQUIRE(tabMenu.size() == 1);
+	CHECK(tabMenu[0].at("visible") == true);
+	INFO(tabMenu[0].dump());
+	CHECK(test::translatedTree(tabMenu[0]));
 	app.ui().key(std::nullopt, "Escape");
 	app.shell().step(std::chrono::milliseconds(0));
 
 	// The Workspaces and Window menus and the window layout menu, opened from their buttons.
 	for (const auto& [button, menu] : {std::pair{"#menu-bar button[menu=workspaces-menu]", "#workspaces-menu"},
 			 std::pair{"#menu-bar button[menu=window-menu]", "#window-menu"},
+			 std::pair{"#menu-bar button[menu=help-menu]", "#help-menu"},
 			 std::pair{"#window-layout", "#window-layout-menu"}, std::pair{"#toolbar-setup", "#toolbar-setup"}})
 	{
 		INFO(button);
@@ -1910,6 +1978,17 @@ TEST_CASE("the floating panel window has no untranslated text in pseudo mode", "
 	REQUIRE(app.waitUntil([&app] { return app.appUi().docking().windowOf("automation") != nullptr; }));
 	const ui::WindowId window = app.appUi().docking().windowOf("automation")->id();
 	app.shell().step(std::chrono::milliseconds(0));
+	// Its title comes from the panel's string-table entry: the window's native one and the document's.
+	const Json windows = app.ui().windows().at("windows");
+	const Json* floating = nullptr;
+	for (const Json& open : windows)
+		if (open.at("id") == window)
+			floating = &open;
+	REQUIRE(floating != nullptr);
+	INFO(floating->dump());
+	// The shell composes the window's native title with the project's name after it, which is user data.
+	CHECK(floating->at("title").get<std::string>().find(ui::pseudoLocalize("Automation")) != std::string::npos);
+	CHECK(test::translated(shownDocument(app, "panel-window").second));
 	const auto auditPart = [&app, window](const std::string& selector)
 	{
 		const Json elements = app.ui().dom(window, selector, 32).at("elements");

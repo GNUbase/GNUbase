@@ -5,13 +5,14 @@ assigned now, and a link to the docs (#1869). The reference has no such panel (i
 is GNUbase's own. The code is `ui::ContextHelp` and `ui::HelpPanel` (`src/ui/helppanel.h`); `app::AppUi` gives the
 docking system the panel.
 
-- **Opening it.** The UI command `window.help` (Window > Context Help; no default keys, the key commands dialog gives it
-  some) shows the panel as the left zone's active tab, with the zone shown, and hides it again while it shows. The
-  project window has no Help menu yet, so the menu item is in the Window menu. Its tab starts hidden (`Panel::hidden`),
-  so a new layout has no Help tab until the command shows it; the layout keeps that the user showed it. The panel is an
-  ordinary [docking](docking.md) panel, so it can also open in a window of its own (Open in Separate Window in the tab
-  menu): it follows the mouse in the project window and in every other window all the same. Which tab is active, hidden
-  or floating is part of the layout (`ui.layout`), so a [workspace](workspaces.md) saves it.
+- **Opening it.** The UI command `window.help` (Help > Context Help; no default keys, the key commands dialog gives it
+  some) shows the panel as the left zone's active tab, with the zone shown, and hides it again while it shows. The menu
+  item is in the project window's Help menu, the menu bar's last title (`help-menu`, labelled `menu.help`). Its tab
+  starts hidden (`Panel::hidden`), so a new layout has no Help tab until the command shows it; the layout keeps that the
+  user showed it. The panel is an ordinary [docking](docking.md) panel, so it can also open in a window of its own (Open
+  in Separate Window in the tab menu): it follows the mouse in the project window and in every other window all the
+  same. Which tab is active, hidden or floating is part of the layout (`ui.layout`), so a [workspace](workspaces.md)
+  saves it.
 - **What it shows.** Until the mouse has been over an element with help, a message says so. Then the panel shows the
   name, in bold; the description; Key command with the keys, or "none assigned" if the command has none, only for an
   element that runs a command; and Read more in the docs, only if the element has a page. The panel keeps what it shows
@@ -44,14 +45,21 @@ docking system the panel.
   what the dialog does when they have nothing of their own, except two: `project.rml` has texts per item (its menus,
   toolbar and clickable status fields), and `transport.rml` is a fragment that `app::AppUi` fills into other documents,
   so it has one `help` per section, which the buttons that pass parameters (Punch In, Cycle, Record and the others)
-  take. Controls that C++ makes, such as the panels' and the track list's rows, need a `title` or a `help` where they
-  are made, and the editors' and the mixer's panels have none yet.
+  take. Controls that C++ makes set their `help` where they are made, localized from the table where their RML says
+  `data-i18n-help`: the track list's rows, its track controls and its automation rows (`help.trackList.*` and
+  `help.trackControl.*`), the inspector's sections and pop-up menus (`help.inspector.*`), the mixer's strip sections and
+  buttons (`help.mixer.*` and `help.trackControl.*`), and the editors' toolbar sections, info lines and pop-up menus
+  (`help.keyEditor.*`, `help.audioPartEditor.*`, `help.listEditor.*` and `help.midiEditor.*`). The dialogs' controls
+  still use their document-wide help.
 - **Tests:** `tests/helppanel_tests.cpp` moves the mouse over a toolbar button and a menu item and reads the panel:
   name, description, keys as assigned (also after a new binding) and "none assigned", including the tool and the zone
   toggle's implied commands; the panel keeps what it shows while the mouse is in it or crosses its tab, and its link
   opens the page through the app's open-URL hook; the panel in a window of its own follows the mouse in the project
   window and keeps the control's help and link while the mouse crosses its Dock button and empty space; `window.help`
-  shows and hides the panel and has its menu item; an item that passes parameters shows the help of its submenu and not
+  shows and hides the panel, and the menu bar ends with the Help menu holding its item; the C++-built panels and strips
+  have help texts, read with `ui::helpFor` on the track list's rows and controls, the inspector's sections, the mixer
+  window's strips, and the key editor window's toolbar sections, buttons and pop-up menus; an item that passes
+  parameters shows the help of its submenu and not
   its command's description; every button, menu item, field and clickable element of every document of `resources/ui`,
   loaded into a window of its own (a fragment into the body of one, as `AppUi` does), has a description from `help` or
   from a command that the registry describes; and every `help-link` names a page of `docs/features`.

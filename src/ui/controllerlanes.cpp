@@ -1736,7 +1736,7 @@ namespace gnubase::ui
 				const uint64_t part = idAttribute(*handle, "part");
 				const uint64_t controller = idAttribute(*handle, "controller");
 				const std::string curve = attribute(*handle, "curve") == "ramp" ? "step" : "ramp";
-				edit("Change controllers",
+				edit(m_strings.text("undo.changeControllers"),
 					Json::array({{{"command", "controller.set"},
 						{"parameters",
 							{{"part", part},
@@ -1877,7 +1877,7 @@ namespace gnubase::ui
 					if (event.at("id") == direction)
 					{
 						const Json change = {{"id", event.at("id")}, {"reset", !event.value("reset", false)}};
-						edit("Reset",
+						edit(m_strings.text("undo.reset"),
 							Json::array({{{"command", "controller.set"},
 								{"parameters", {{"part", part->at("id")}, {"controllers", Json::array({change})}}}}}));
 					}
@@ -1950,7 +1950,8 @@ namespace gnubase::ui
 						{{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 				}
 			}
-			edit(action.rfind("apply", 0) == 0 ? "Apply note modifiers" : "Change notes", std::move(commands));
+			edit(m_strings.text(action.rfind("apply", 0) == 0 ? "undo.applyNoteModifiers" : "undo.changeNotes"),
+				std::move(commands));
 		}
 	}
 
@@ -1985,7 +1986,8 @@ namespace gnubase::ui
 	void ControllerLanes::cutSelected()
 	{
 		if (hasSelection())
-			edit("Cut", Json::array({{{"command", "controller.cut"}, {"parameters", {{"copies", selectedCopies()}}}}}));
+			edit(m_strings.text("undo.cut"),
+				Json::array({{{"command", "controller.cut"}, {"parameters", {{"copies", selectedCopies()}}}}}));
 	}
 
 	void ControllerLanes::copySelected()
@@ -2011,7 +2013,7 @@ namespace gnubase::ui
 			commands = articulationRemovals();
 		const bool changesNotes = std::any_of(
 			commands.begin(), commands.end(), [](const Json& each) { return each.at("command") == "note.set"; });
-		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
+		edit(m_strings.text(changesNotes ? "undo.changeNotes" : "undo.removeControllers"), std::move(commands));
 	}
 
 	void ControllerLanes::paste()
@@ -2414,7 +2416,7 @@ namespace gnubase::ui
 		}
 		else if (m_tool == "erase" && m_pressed && !notes)
 		{
-			edit("Erase",
+			edit(m_strings.text("undo.erase"),
 				Json::array({{{"command", "controller.remove"},
 					{"parameters", {{"part", m_pressed->part}, {"controllers", Json::array({m_pressed->id})}}}}}));
 		}
@@ -2725,7 +2727,7 @@ namespace gnubase::ui
 		}
 		// The preview's elements stay until the project brings the bend back.
 		m_bendPreview.reset();
-		edit("Change controllers",
+		edit(m_strings.text("undo.changeControllers"),
 			Json::array({{{"command", "controller.set"},
 				{"parameters",
 					{{"part", m_pressed->part},
@@ -2751,7 +2753,8 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", isNoteLane(shown.type) ? "note.set" : "controller.set"},
 				{"parameters", {{"part", part}, {isNoteLane(shown.type) ? "notes" : "controllers", items}}}});
-		edit(isNoteLane(shown.type) ? "Change notes" : "Change controllers", std::move(commands));
+		edit(m_strings.text(isNoteLane(shown.type) ? "undo.changeNotes" : "undo.changeControllers"),
+			std::move(commands));
 	}
 
 	// Painting (p. 1180): on a note lane the notes from the first point to the last take the value painted nearest
@@ -2793,7 +2796,7 @@ namespace gnubase::ui
 					changes[item.part].push_back(noteChange(shown, item.id, valueAt(item.start)));
 			for (auto& [part, items] : changes)
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-			edit("Change notes", std::move(commands));
+			edit(m_strings.text("undo.changeNotes"), std::move(commands));
 			return;
 		}
 		if (m_editExisting)
@@ -2805,7 +2808,7 @@ namespace gnubase::ui
 			for (auto& [part, items] : changes)
 				commands.push_back(
 					{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-			edit("Change controllers", std::move(commands));
+			edit(m_strings.text("undo.changeControllers"), std::move(commands));
 			return;
 		}
 		// The part where the paint started, wherever it ended.
@@ -2852,7 +2855,7 @@ namespace gnubase::ui
 		}
 		commands.push_back(
 			{{"command", "controller.add"}, {"parameters", {{"part", part->id}, {"controllers", added}}}});
-		edit("Add controllers", std::move(commands));
+		edit(m_strings.text("undo.addControllers"), std::move(commands));
 	}
 
 	// The line tool (p. 1186): controller.line in its mode from where the drag started to where it ended, in the
@@ -2916,7 +2919,7 @@ namespace gnubase::ui
 				parameters["notes"] = notes;
 		}
 		commands.push_back({{"command", "controller.line"}, {"parameters", std::move(parameters)}});
-		edit("Draw controller line", std::move(commands));
+		edit(m_strings.text("undo.drawControllerLine"), std::move(commands));
 	}
 
 	// A drag from beside the events drew the selection rectangle (p. 1187): the lane's editable events inside it
@@ -3040,7 +3043,7 @@ namespace gnubase::ui
 					{{"part", part}, {"controllers", ids}, {"mode", m_smart}, {"from", from}, {"to", to},
 						{"delta", delta}, {"center", center}}}});
 		}
-		edit("Edit controller events", std::move(commands));
+		edit(m_strings.text("undo.editControllerEvents"), std::move(commands));
 		if (moves)
 		{
 			// The range moves with the drag as its edges would: Compress Left its start, Compress Right its end,
@@ -3294,7 +3297,7 @@ namespace gnubase::ui
 				return;
 			if (direction)
 			{
-				edit("Remove Articulation",
+				edit(m_strings.text("undo.removeArticulation"),
 					Json::array({{{"command", "controller.remove"},
 						{"parameters", {{"part", part}, {"controllers", Json::array({id})}}}}}));
 				return;
@@ -3305,7 +3308,7 @@ namespace gnubase::ui
 					auto names = note.value("articulations", std::vector<std::string>());
 					names.erase(std::remove(names.begin(), names.end(), name), names.end());
 					const Json change = {{"id", id}, {"articulations", names}};
-					edit("Remove Articulation",
+					edit(m_strings.text("undo.removeArticulation"),
 						Json::array({{{"command", "note.set"},
 							{"parameters", {{"part", part}, {"notes", Json::array({change})}}}}}));
 				}
@@ -3330,7 +3333,7 @@ namespace gnubase::ui
 					return;
 				const Json added = {
 					{"position", position - part->start}, {"type", "articulation"}, {"articulation", name}};
-				edit("Add Articulation",
+				edit(m_strings.text("undo.addArticulation"),
 					Json::array({{{"command", "controller.add"},
 						{"parameters", {{"part", part->id}, {"controllers", Json::array({added})}}}}}));
 			}
@@ -3367,7 +3370,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [part, items] : changes)
 			commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part}, {"notes", items}}}});
-		edit("Change notes", std::move(commands));
+		edit(m_strings.text("undo.changeNotes"), std::move(commands));
 	}
 
 	// The object selection tool on the lane (p. 1289): a click selects the direction pressed, or the note of the
@@ -3516,7 +3519,7 @@ namespace gnubase::ui
 		for (auto& [part, items] : changes)
 			commands.push_back(
 				{{"command", "controller.set"}, {"parameters", {{"part", part}, {"controllers", items}}}});
-		edit("Change controllers", std::move(commands));
+		edit(m_strings.text("undo.changeControllers"), std::move(commands));
 	}
 
 	// The mute tool on the lane (#1684, p. 1289): a click on a direction or an attribute mutes it, or unmutes it.
@@ -3535,7 +3538,7 @@ namespace gnubase::ui
 				{
 					const bool mutes = !event.value("muted", false);
 					const Json change = {{"id", id}, {"muted", mutes}};
-					edit(mutes ? "Mute Articulation" : "Unmute Articulation",
+					edit(m_strings.text(mutes ? "undo.muteArticulation" : "undo.unmuteArticulation"),
 						Json::array({{{"command", "controller.set"},
 							{"parameters", {{"part", part.id}, {"controllers", Json::array({change})}}}}}));
 				}
@@ -3557,7 +3560,7 @@ namespace gnubase::ui
 				else
 					muted.erase(was);
 				const Json change = {{"id", id}, {"mutedArticulations", muted}};
-				edit(mutes ? "Mute Articulation" : "Unmute Articulation",
+				edit(m_strings.text(mutes ? "undo.muteArticulation" : "undo.unmuteArticulation"),
 					Json::array({{{"command", "note.set"},
 						{"parameters", {{"part", part.id}, {"notes", Json::array({change})}}}}}));
 			}
