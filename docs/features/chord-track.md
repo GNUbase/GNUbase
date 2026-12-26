@@ -173,6 +173,7 @@ options.
 ## Not yet
 
 - Audio and pitch-corrected audio segments following the chord track, which need the audio pitch editing of #183.
+  Harmony voices made from audio take the chords as they are when they are made ([harmony-voices.md](harmony-voices.md)).
 - The chord editor's buttons, keyboard display and Activate MIDI Input; the chord track's Chord Assistant (the chord
   pads have the List and Circle of Fifths assistants, [chord-pads.md](chord-pads.md)) and its Detected tab, whose
   chords `chord.get` already lists; the info line of chord and scale events with its per-event Voicing; the Musical

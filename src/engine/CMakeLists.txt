@@ -251,6 +251,7 @@ add_library(gnubase-engine STATIC
 	analysis/analysis.cpp analysis/analysis.h
 	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
+	analysis/pitch.cpp analysis/pitch.h
 	analysis/statistics.cpp analysis/statistics.h
 	analysis/tempodetect.cpp analysis/tempodetect.h
 	audio/analysiscommands.cpp
@@ -318,6 +319,7 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.h
 	document/fadeedits.cpp
 	document/folderparts.cpp document/folderparts.h
+	document/harmonyvoices.cpp document/harmonyvoices.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
 	document/lanes.cpp document/lanes.h
@@ -361,11 +363,13 @@ add_library(gnubase-engine STATIC
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
 	dsp/biquad.cpp dsp/biquad.h
+	dsp/chains.cpp dsp/chains.h
 	dsp/delay.cpp dsp/delay.h
 	dsp/dither.cpp dsp/dither.h
 	dsp/dsp.h
 	dsp/dynamics.cpp dsp/dynamics.h
 	dsp/equalizer.cpp dsp/equalizer.h
+	dsp/pitchvoice.cpp dsp/pitchvoice.h
 	dsp/reverb.cpp dsp/reverb.h
 	dsp/timestretch.cpp dsp/timestretch.h
 	dsp/warp.cpp dsp/warp.h

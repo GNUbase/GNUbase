@@ -2249,7 +2249,10 @@ namespace gnubase::plugin::remote
 		data = reader.bytes();
 		if (!reader.ok())
 			return false;
-		// The engine keeps the last state it saved of every remote plugin, to reload a failed one with it.
+		// A preset may leave data out, such as an FST plugin's other programs, so a reload can't start from one.
+		if (context == StateContext::Preset)
+			return true;
+		// The engine keeps the last whole state it saved of every remote plugin, to reload a failed one with it.
 		m_lastState = data;
 		m_lastUnprocessed = unprocessedValues(processed); // after the state, so none is older than the state's
 		m_hasState = true;

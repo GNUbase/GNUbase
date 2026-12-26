@@ -14,17 +14,38 @@ target_include_directories(gnubase-pluginhost-vst3 PUBLIC ${PROJECT_SOURCE_DIR}/
 target_link_libraries(gnubase-pluginhost-vst3 PUBLIC gnubase-plugin gnubase-platform PRIVATE vst3-hosting)
 gnubase_target_defaults(gnubase-pluginhost-vst3)
 
+# What the adapters of the formats whose plugins are plain shared libraries or take MIDI share.
+add_library(gnubase-pluginhost-shared STATIC
+	library.cpp library.h
+	noteconverter.cpp noteconverter.h)
+target_include_directories(gnubase-pluginhost-shared PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(gnubase-pluginhost-shared PUBLIC gnubase-plugin PRIVATE ${CMAKE_DL_LIBS})
+if(APPLE)
+	target_link_libraries(gnubase-pluginhost-shared PRIVATE "-framework CoreFoundation")
+endif()
+gnubase_target_defaults(gnubase-pluginhost-shared)
+
 # The CLAP adapter (clap/clapformat.h): the only code that talks to CLAP plugins, with the CLAP SDK's headers.
 add_library(gnubase-pluginhost-clap STATIC
 	clap/clapformat.cpp clap/clapformat.h
 	clap/clapplugin.cpp clap/clapplugin.h
-	noteconverter.cpp noteconverter.h
 	popupitems.h)
 target_include_directories(gnubase-pluginhost-clap PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform clap-sdk
-	PRIVATE gnubase-plugin-remote ${CMAKE_DL_LIBS})
+target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform gnubase-pluginhost-shared clap-sdk
+	PRIVATE gnubase-plugin-remote)
 target_compile_definitions(gnubase-pluginhost-clap PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 gnubase_target_defaults(gnubase-pluginhost-clap)
+
+# The FST adapter (fst/fstformat.h): the only code that talks to VST2-compatible plugins, with the FST header.
+add_library(gnubase-pluginhost-fst STATIC
+	fst/fstapi.h
+	fst/fstformat.cpp fst/fstformat.h
+	fst/fstplugin.cpp fst/fstplugin.h
+	fst/presetfile.cpp fst/presetfile.h
+	popupitems.h)
+target_include_directories(gnubase-pluginhost-fst PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(gnubase-pluginhost-fst PUBLIC gnubase-plugin gnubase-platform gnubase-pluginhost-shared fst-sdk)
+gnubase_target_defaults(gnubase-pluginhost-fst)
 
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a
 # host of their own from it with a test format added (tests/pluginhost).
@@ -33,7 +54,7 @@ add_library(gnubase-pluginhost-core STATIC
 	formats.cpp formats.h
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
-	gnubase-pluginhost-vst3)
+	gnubase-pluginhost-fst gnubase-pluginhost-vst3)
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
 elseif(WIN32)
