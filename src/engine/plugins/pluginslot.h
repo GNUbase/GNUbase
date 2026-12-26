@@ -32,6 +32,9 @@ namespace gnubase::engine::plugins
 		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated):
 		// automation ramps then reach it as breakpoints instead of sampled values.
 		bool interpolates = false;
+		// On a values rescan: whether the plugin's value differs from the last one the slot gave it or heard from it,
+		// so its own change, e.g. a preset it loaded and told only by asking for a rescan.
+		bool changed = false;
 	};
 
 	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the
@@ -177,8 +180,11 @@ namespace gnubase::engine::plugins
 		// [main] Takes back the last loadState or loadPreset: loads the state the plugin had before it, which holds the
 		// values set that the plugin had then, so setParameters doesn't send these again.
 		bool restoreState(const std::vector<uint8_t>& before);
-		// [main] Saves the plugin's state with the context, e.g. for a preset file.
-		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
+		// [main] Saves the plugin's state with the context, e.g. for a preset file. For a preset or a duplicate, `own`
+		// holds the own values of parameters that automation or modulation moves: the plugin gets them and keeps them
+		// while it saves, so its state has them, and gets the values it had before back afterwards.
+		bool saveState(
+			std::vector<uint8_t>& data, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 		// [main] Whether the plugin has a state to save.
 		bool hasState() const;
 		// [main] Loads one of the plugin's presets; the plugin reports changed parameters through its host.
@@ -258,6 +264,9 @@ namespace gnubase::engine::plugins
 			// Values from setParameters that the plugin doesn't have yet.
 			std::unique_ptr<std::atomic<double>[]> targets;
 			std::unique_ptr<std::atomic<bool>[]> changed;
+			// While a preset or a duplicate of the plugin saves: the parameter's own value, which the audio thread
+			// gives the plugin instead of automation's or modulation's, so the state it saves has it. NaN otherwise.
+			std::unique_ptr<std::atomic<double>[]> held;
 			std::atomic<uint64_t> changes{0}; // counts the calls that marked a value as changed
 			// The index of a parameter, or none.
 			std::optional<uint32_t> indexOf(uint32_t id) const noexcept;
@@ -265,8 +274,9 @@ namespace gnubase::engine::plugins
 			uint64_t seenChanges = 0;
 			std::vector<uint64_t> openGestures;
 			// The value each parameter has as far as the slot knows: the last one that it got or that the plugin
-			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise.
-			std::vector<double> given;
+			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise. Atomic:
+			// the main thread compares a rescan's read value with the last one given.
+			std::unique_ptr<std::atomic<double>[]> given;
 			std::vector<int64_t> ownAt; // the steady time of the last value that the plugin reported as its own, or -1
 		};
 
@@ -342,6 +352,10 @@ namespace gnubase::engine::plugins
 		std::atomic<uint64_t> m_settings{0}; // see settingsSerial
 		std::atomic<bool> m_reread{false};   // the plugin's values were read again: ParameterTable::given is outdated
 		std::atomic<bool> m_loading{false};  // see load
+		// Audio thread: counted at the start and end of each block, so the main thread can wait for a block that began
+		// before it held a parameter's own value to end.
+		std::atomic<uint64_t> m_blocksStarted{0};
+		std::atomic<uint64_t> m_blocksEnded{0};
 
 		// Allocated in prepare, used by the audio thread.
 		std::vector<Port> m_inputPorts;

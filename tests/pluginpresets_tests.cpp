@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -2093,4 +2094,238 @@ TEST_CASE("listing a hosted plugin's presets leaves only the slot's instance in 
 		CHECK(host->request(remote::Message::LoadState, id, state.data(), std::chrono::seconds(30)).ok);
 	}
 	CHECK(instances == 2); // the slot's and the test's
+}
+
+TEST_CASE("presets, copied settings and FX chain presets of a hosted effect keep a moved parameter's own value",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	Client client(engine);
+	REQUIRE(engine.pluginHosts().load({"test:gain", "", "GNUbase"}).get() != nullptr);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 2},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slot);
+	const auto parameterValue = [&client](ObjectId on, const Json& target) -> std::optional<double>
+	{
+		const Result result = client.call("parameter.get", {{"channel", on}, {"target", target}});
+		if (!result.ok())
+			return std::nullopt;
+		return result.value.at("parameter").at("value").get<double>();
+	};
+	const auto settles = [&](ObjectId on, const Json& target, double expected)
+	{
+		return until(
+			[&]
+			{
+				const std::optional<double> value = parameterValue(on, target);
+				return value && std::abs(*value - expected) < 1e-9;
+			});
+	};
+
+	// The plugin's own preset Quiet makes -12 dB its own value, not one set with parameter.set.
+	const Json loadedPreset =
+		run(client, "plugin.loadPreset", {{"slot", slot}, {"name", "Quiet"}, {"key", "quiet"}, {"source", "plugin"}});
+	REQUIRE(gnubase::test::waitForJob(client, loadedPreset.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json gain = pluginTarget(slot, 1);
+	REQUIRE(settles(channel, gain, -12.0));
+	// A modulator moves the live gain to 6 dB.
+	const ObjectId modulator =
+		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", gain}, {"depth", 0.25}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+	REQUIRE(settles(channel, gain, -12.0)); // the document's own value is not the moved one
+
+	// An FX chain preset saved now loads with -12 dB.
+	const Json savedChain = run(client, "channel.saveFxChainPreset", {{"channel", channel}, {"name", "Moved"}});
+	REQUIRE(gnubase::test::waitForJob(client, savedChain.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const ObjectId targetChannel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const Json applied = run(client, "channel.loadFxChainPreset", {{"channel", targetChannel}, {"name", "Moved"}});
+	const ObjectId fxSlot = applied.at("slots").at(0).at("id").get<ObjectId>();
+	gnubase::test::waitForPlugin(client, fxSlot);
+	CHECK(settles(targetChannel, pluginTarget(fxSlot, 1), -12.0));
+
+	// A user preset saved now loads with -12 dB.
+	const Json savedPreset = run(client, "plugin.savePreset", {{"slot", slot}, {"name", "Own"}});
+	REQUIRE(gnubase::test::waitForJob(client, savedPreset.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const ObjectId presetSlot = run(client, "plugin.insert", {{"channel", targetChannel}, {"plugin", "test:gain"}})
+									.at("slot")
+									.at("id")
+									.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, presetSlot);
+	const Json loadedUser =
+		run(client, "plugin.loadPreset", {{"slot", presetSlot}, {"name", "Own"}, {"source", "user"}});
+	REQUIRE(gnubase::test::waitForJob(client, loadedUser.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(targetChannel, pluginTarget(presetSlot, 1), -12.0));
+
+	// Copied settings saved now paste with -12 dB.
+	const ObjectId copySlot = run(client, "plugin.insert", {{"channel", targetChannel}, {"plugin", "test:gain"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, copySlot);
+	const Json copied = run(client, "plugin.copySettings", {{"slot", slot}});
+	REQUIRE(gnubase::test::waitForJob(client, copied.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json pasted = run(client, "plugin.pasteSettings", {{"slot", copySlot}});
+	REQUIRE(gnubase::test::waitForJob(client, pasted.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(targetChannel, pluginTarget(copySlot, 1), -12.0));
+}
+
+TEST_CASE("presets, copied settings and FX chain presets of a built-in effect keep an automated parameter's own value",
+	"[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 2},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slot);
+	const Json gain = pluginTarget(slot, 0);
+	run(client, "parameter.set", {{"channel", channel}, {"target", gain}, {"value", -24.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", track}, {"target", gain}}).at("lane").at("id").get<ObjectId>();
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+	const auto parameterValue = [&client](ObjectId on, const Json& target) -> std::optional<double>
+	{
+		const Result result = client.call("parameter.get", {{"channel", on}, {"target", target}});
+		if (!result.ok())
+			return std::nullopt;
+		return result.value.at("parameter").at("value").get<double>();
+	};
+	const auto settles = [&](ObjectId on, const Json& target, double expected)
+	{
+		return until(
+			[&]
+			{
+				const std::optional<double> value = parameterValue(on, target);
+				return value && std::abs(*value - expected) < 1e-9;
+			});
+	};
+	REQUIRE(settles(channel, gain, -24.0));
+
+	const Json savedChain = run(client, "channel.saveFxChainPreset", {{"channel", channel}, {"name", "Moved"}});
+	REQUIRE(gnubase::test::waitForJob(client, savedChain.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const ObjectId targetChannel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const Json applied = run(client, "channel.loadFxChainPreset", {{"channel", targetChannel}, {"name", "Moved"}});
+	const ObjectId fxSlot = applied.at("slots").at(0).at("id").get<ObjectId>();
+	gnubase::test::waitForPlugin(client, fxSlot);
+	CHECK(settles(targetChannel, pluginTarget(fxSlot, 0), -24.0));
+
+	const Json savedPreset = run(client, "plugin.savePreset", {{"slot", slot}, {"name", "Own"}});
+	REQUIRE(gnubase::test::waitForJob(client, savedPreset.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const ObjectId presetSlot =
+		run(client, "plugin.insert", {{"channel", targetChannel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	gnubase::test::waitForPlugin(client, presetSlot);
+	const Json loadedUser =
+		run(client, "plugin.loadPreset", {{"slot", presetSlot}, {"name", "Own"}, {"source", "user"}});
+	REQUIRE(gnubase::test::waitForJob(client, loadedUser.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(targetChannel, pluginTarget(presetSlot, 0), -24.0));
+
+	const ObjectId copySlot = run(client, "plugin.insert", {{"channel", targetChannel}, {"plugin", "builtin:gainPan"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, copySlot);
+	const Json copied = run(client, "plugin.copySettings", {{"slot", slot}});
+	REQUIRE(gnubase::test::waitForJob(client, copied.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json pasted = run(client, "plugin.pasteSettings", {{"slot", copySlot}});
+	REQUIRE(gnubase::test::waitForJob(client, pasted.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(targetChannel, pluginTarget(copySlot, 0), -24.0));
+}
+
+TEST_CASE("presets and copied settings of a hosted instrument keep an automated parameter's own value", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	Client client(engine);
+	REQUIRE(engine.pluginHosts().load({"test:synth", "", "GNUbase"}).get() != nullptr);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
+	const auto parameterValue = [&client](ObjectId on, const Json& target) -> std::optional<double>
+	{
+		const Result result = client.call("parameter.get", {{"channel", on}, {"target", target}});
+		if (!result.ok())
+			return std::nullopt;
+		return result.value.at("parameter").at("value").get<double>();
+	};
+	const auto settles = [&](ObjectId on, const Json& target, double expected)
+	{
+		return until(
+			[&]
+			{
+				const std::optional<double> value = parameterValue(on, target);
+				return value && std::abs(*value - expected) < 1e-9;
+			});
+	};
+	const auto instrumentChannel = [&](ObjectId* track = nullptr)
+	{
+		const Json added = run(client, "track.add", {{"type", "instrument"}});
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		if (track != nullptr)
+			*track = added.at("track").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+		run(client, "audio.updatePlugins");
+		engine.pluginHosts().run([] {}).get();
+		run(client, "audio.updatePlugins");
+		return channel;
+	};
+	ObjectId trackId = 0;
+	const ObjectId channel = instrumentChannel(&trackId);
+	const Json volume = {{"type", "instrument"}, {"parameter", 1}};
+	REQUIRE(settles(channel, volume, -12.0));
+	run(client, "parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", trackId}, {"target", volume}}).at("lane").at("id").get<ObjectId>();
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -18.0}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+	REQUIRE(settles(channel, volume, -24.0));
+
+	const ObjectId target = instrumentChannel();
+	REQUIRE(settles(target, volume, -12.0));
+	const Json copied = run(client, "plugin.copySettings", {{"slot", channel}});
+	REQUIRE(gnubase::test::waitForJob(client, copied.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json pasted = run(client, "plugin.pasteSettings", {{"slot", target}});
+	REQUIRE(gnubase::test::waitForJob(client, pasted.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(target, volume, -24.0));
+
+	const Json savedPreset = run(client, "plugin.savePreset", {{"slot", channel}, {"name", "Own"}});
+	REQUIRE(gnubase::test::waitForJob(client, savedPreset.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const ObjectId presetChannel = instrumentChannel();
+	REQUIRE(settles(presetChannel, volume, -12.0));
+	const Json loadedUser =
+		run(client, "plugin.loadPreset", {{"slot", presetChannel}, {"name", "Own"}, {"source", "user"}});
+	REQUIRE(gnubase::test::waitForJob(client, loadedUser.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(settles(presetChannel, volume, -24.0));
 }

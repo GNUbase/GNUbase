@@ -3581,3 +3581,54 @@ TEST_CASE("a rescan that changes a parameter's default leaves an inactive plugin
 	CHECK(parameters[0].value == KnobPlugin::g_firstValue);
 	slot.destroy();
 }
+
+TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated parameter", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	Client client(engine);
+	REQUIRE(engine.pluginHosts().load({"test:rescan", "", "GNUbase"}).get() != nullptr);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 128}, {"captureSeconds", 2},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const Json slot = insert(client, channel, "test:rescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Before").is_null(); }));
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 2}};
+	const Json command = {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}};
+	const auto choose = [&](double value)
+	{
+		run(client, "parameter.set", {{"channel", channel}, {"target", command}, {"value", value}});
+		run(client, "audio.render", {{"frames", 128}});
+	};
+	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.2}});
+	const ObjectId modulator =
+		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", target}, {"depth", 0.5}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	CHECK(std::abs(parameterOf(client, channel, "Before").at("value").get<double>() - 0.2) < 1e-9);
+
+	// A rescan that only reads the moved value leaves the document's own value alone.
+	choose(1.0);
+	REQUIRE(until([&] { return !parameterOf(client, channel, "After").is_null(); }));
+	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.2) < 1e-9);
+
+	// The plugin changes the parameter itself and asks for a values rescan: its value becomes the own one.
+	choose(2.0);
+	REQUIRE(until(
+		[&]
+		{
+			const Json reported = parameterOf(client, channel, "After");
+			return !reported.is_null() && std::abs(reported.at("value").get<double>() - 0.75) < 1e-9;
+		}));
+	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.75) < 1e-9);
+}
