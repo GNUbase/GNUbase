@@ -66,7 +66,8 @@ namespace gnubase::engine::graph
 		CountIn countIn{};
 		// The project's tempo map, for the tempo anywhere in the segments, or none: then tempo holds for the block.
 		const gnubase::time::TempoMap* tempoMap = nullptr;
-		bool cycle = false; // playback cycles between the locators: cycle mode is on, outside arranger mode
+		bool cycle = false;    // playback cycles between the locators: cycle mode is on, outside arranger mode
+		uint64_t discards = 0; // how many recordings Re-Record has thrown away so far (Transport::stop)
 		// The generation of the graph that runs: processors play the newest of what was made for it or an earlier one
 		// (rt::GenerationPublisher::acquire). Outside an engine's graphs, the newest.
 		uint64_t generation = std::numeric_limits<uint64_t>::max();
@@ -118,6 +119,11 @@ namespace gnubase::engine::graph
 		// How many frames this processor keeps sounding after its input went quiet, after prepareFor: the echoes of a
 		// delay, a reverb's decay. UINT32_MAX for endless. Read off the audio thread, like latency.
 		virtual uint32_t tail() const { return 0; }
+
+		// Audio thread. Another number than before once its parameters may have got other values than those of the
+		// events it played, e.g. as a plugin loaded a state or its user turned a knob: a modulator sends its values
+		// again then (ModulationPlayer). 0 while a plugin loads them, when a modulator sends it none.
+		virtual uint64_t settingsSerial() const noexcept { return 1; }
 
 		// Audio thread. Forgets the past without reallocating: clears delay lines, filter states and voices. The
 		// parameters keep their values. For hosts that must not let earlier audio ring on, e.g. after a locate.

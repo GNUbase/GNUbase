@@ -102,6 +102,8 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
+		<!-- docs/features/midi-editors.md -->
+		<menuitem command="editor.repeatLoop" data-i18n="menu.midi.repeatLoop">Repeat Loop</menuitem>
 		<menuitem data-i18n-help="help.midiFunctions" help-link="midi-functions.md" id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
 			<menu>
 				<menuitem command="midi.functionsLegato" data-i18n="menu.midi.legato">Legato</menuitem>

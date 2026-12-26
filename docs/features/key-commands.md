@@ -65,6 +65,9 @@ it up in `app::AppUi`.
   in the zones around it, then among the bindings for everywhere: the arrow keys can select events in the project
   window and move notes in an editor (the reference's Navigate commands). A UI command gets the zone element its
   binding was found in, or for a binding for everywhere the innermost zone, so it knows which editor to zoom.
+- **Plugin editors.** A plug-in editor's keys go to the plug-in host process while its window has the focus. Keys the
+  editor didn't handle reach the app as `plugin.editorKey` events and run the key commands they are bound to as if the
+  project window had the focus ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - **What doesn't run.** Nothing runs while a modal document has the focus, so typing into a dialog never edits the
   project. Lock keys (Caps Lock, Num Lock, Scroll Lock) don't change what a key does. A key held down runs its command
   once; the OS's key repeats (`KeyPress::repeat`) don't run it again, so holding Space doesn't start and stop playback
@@ -106,6 +109,7 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Insert | `marker.add` | Insert Marker |
 | Mod+M | `window.markers` (the app's) | Open Markers |
 | Mod+T | `window.tempoTrack` (the app's) | Open Tempo Track Editor ([tempo-track.md](tempo-track.md)) |
+| F7 | `window.offlineProcessing` (the app's) | Open/Close Offline Processing window ([offline-processing.md](offline-processing.md)) |
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 
@@ -120,7 +124,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
 | Alt+S | `zoom.toSelection` | Zoom to Selection |
-| F | `view.autoScroll` | Auto-Scroll On/Off |
+| F | `view.autoScroll`, in a focused key or drum editor its own | Auto-Scroll On/Off |
 | Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
@@ -141,6 +145,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Left, Right | `edit.selectPrevious`, `edit.selectNext` | Navigate Left, Right |
 | Up, Down | `track.selectPrevious`, `track.selectNext`, and the first event on the track while an event is selected, unless `ui.upDownSelectsTracksOnly` ([track-list.md](track-list.md)) | Navigate Up, Down |
 | Alt+F2 | `track.rename` | Rename Track |
+| M, S, R, W | `track.muteSelected`, `track.soloSelected`, `track.recordEnableSelected`, `track.writeSelected` | Mute, Solo, Record Enable, Write: the selected tracks (below) |
 | Mod+E, Return | `editor.openClose` | Open/Close Editor ([midi-editors.md](midi-editors.md)) |
 | Mod+Shift+I | `editor.editInPlace` | Edit In-Place ([in-place-editor.md](in-place-editor.md)) |
 | Mod+X, Mod+C, Mod+V | `edit.cut`, `edit.copy`, `edit.paste` | Cut, Copy, Paste ([range-editing.md](range-editing.md)) |
@@ -155,6 +160,14 @@ UI commands are added after the key map, so their keys are bound where the app a
 | F9, F10 | `tool.previous`, `tool.next` | Select Previous/Next Tool |
 | Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools |
 | Alt+N, Alt+B | `locate.nextHitpoint`, `locate.previousHitpoint` | Locate to Next/Previous Hitpoint ([hitpoints.md](hitpoints.md)) |
+
+M, S, R and W switch the selected tracks as their buttons do ([track-list.md](track-list.md), #2889), and
+`track.monitorSelected`, which has no default key, switches their Monitor: all on if one of them is off, otherwise all
+off, in one undo step (`ui::TrackList::toggleSelected`). Tracks without the switch are left out, and frozen ones for
+Record Enable and Monitor; the chord and transpose tracks switch their own Mute, the chord track also its Record Enable.
+W differs from the button in one case: while a track writes, a click on its button punches out and Write stays on
+(pp. 872, 885), but the key turns Write off.
+An editor zone that binds one of these keys keeps it.
 
 The other edit commands ([parts-and-events.md](parts-and-events.md)) have no default keys in the reference. The
 transport controls' commands (F2, the enter commands, Exchange Time Formats, P for Locators to Selection) are in

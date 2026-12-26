@@ -11,6 +11,8 @@
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/drumtrack.h"
+#include "engine/document/layered.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/samplertrack.h"
@@ -238,6 +240,7 @@ namespace gnubase::engine
 					channel.input = bus(original.input, BusDirection::Input);
 					if (channel.input == 0)
 						channel.input = destination(original.input, false);
+					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
@@ -267,6 +270,9 @@ namespace gnubase::engine
 
 			// The copy of each track copied, by its id in from.
 			const std::map<ObjectId, ObjectId>& copies() const { return m_copies; }
+
+			// The copy of each plugin slot copied, by its id in from.
+			const std::map<ObjectId, ObjectId>& slots() const { return m_slots; }
 
 			// The media files that were added, not the project's that the copies share.
 			const std::vector<ObjectId>& addedMedia() const { return m_addedMedia; }
@@ -353,6 +359,7 @@ namespace gnubase::engine
 				}
 				// Routed in connect.
 				channel.input = original.input;
+				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
 				channel.id = m_to.newId();
 				channel.track = track;
@@ -367,7 +374,7 @@ namespace gnubase::engine
 				for (CueSend& send : channel.cueSends)
 					send.level = std::min(send.level, m_to.maxVolume);
 				channel.monitor = false;
-				channel.recordEnable = false;
+				channel.recordEnable = channel.recordFollows = false;
 				channel.mute = false;
 				channel.solo = false;
 				channel.listen = false;
@@ -701,6 +708,17 @@ namespace gnubase::engine
 				copies.push_back(copy);
 			}
 			copier.connect();
+			const auto copyIn = [](const std::map<ObjectId, ObjectId>& made)
+			{
+				return [&made](ObjectId id) -> ObjectId
+				{
+					const auto copy = made.find(id);
+					return copy == made.end() ? 0 : copy->second;
+				};
+			};
+			copyLayered(from, to, copyIn(copier.copies()));
+			if (options.settings)
+				copyModulators(from, to, copyIn(copier.copies()), copyIn(copier.slots()));
 			to.instrumentNames.insert(from.instrumentNames.begin(), from.instrumentNames.end());
 			if (to.activeMarkerTrack == 0) // as a new marker track is
 				for (const ObjectId copy : copies)
@@ -1143,9 +1161,15 @@ namespace gnubase::engine
 				project.channels[channel.id] = std::move(channel);
 				track.drumMap = source.drumMap;
 				track.articulationMap = source.articulationMap;
+				track.dynamicsMapping = source.dynamicsMapping;
 				// The copy's quick controls, which the copier moved to the inserts the track has now (p. 243).
 				track.quickControls = source.quickControls;
 				track.quickControlTracks = {};
+				// Its modulators, too.
+				keepIf(project.modulators, [id](const Modulator& modulator) { return modulator.track != id; });
+				for (Modulator& modulator : project.modulators)
+					if (modulator.track == copy)
+						modulator.track = id;
 			}
 			// Without automation, importing events or settings resets the track's (the note on Automation, p. 204).
 			if (options.automation || options.events || options.settings)
@@ -1654,7 +1678,10 @@ namespace gnubase::engine
 				"channel.set), MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI channel "
 				"(channel.set midiChannel), the instrument with its parameters "
 				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
-				"not those of other tracks' parameters). Presets are DAWproject files in the folder Track "
+				"not those of other tracks' parameters) and the modulators (modulator.list), which track.addFromPreset "
+				"adds. The folder of a layered instrument (layered.list) saves the "
+				"whole instrument: its folder, source and layers with their filters. Presets are DAWproject files in "
+				"the folder Track "
 				"Presets in the user settings' folder, with the media files of a sampler's and drum pads' samples in "
 				"them; a file that is missing is referred to where it was (missing). keep: of the MIDI tracks' MIDI "
 				"channel and "
@@ -1674,15 +1701,21 @@ namespace gnubase::engine
 				const std::string problem = fileNameProblem(name);
 				require(problem.empty(), problem);
 				const Project& project = model.project();
-				const std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
+				std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
 				for (const ObjectId id : tracks)
 				{
 					const auto track = project.trackById.find(id);
 					require(track != project.trackById.end(), "no track " + std::to_string(id));
-					require(presettable(track->second.type),
+					require(presettable(track->second.type) || isLayeredFolder(project, id),
 						std::string(trackTypeName(track->second.type)) +
-							" tracks have no track presets: audio, instrument, MIDI, group and effect tracks have");
+							" tracks have no track presets: audio, instrument, MIDI, group and effect tracks have, "
+							"and the folder of a layered instrument");
 				}
+				// A layered instrument's source comes along where it is outside the folder (#1854).
+				for (const LayeredInstrument& layered : project.layered)
+					if (std::count(tracks.begin(), tracks.end(), layered.folder) != 0 &&
+						std::count(tracks.begin(), tracks.end(), layered.source) == 0)
+						tracks.push_back(layered.source);
 				const std::string keep = parameters.value("keep", std::string());
 				require(keep.empty() || keep == "channel" || keep == "patch", "keep is channel or patch");
 				require(keep.empty() ||
@@ -1809,13 +1842,15 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"track.loadPreset", 1,
 				"Gives tracks the sound of a track preset (Load Track Preset, reference manual pp. 239-243), in one "
-				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons. Their inserts are "
+				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons, nor modulators: "
+				"theirs stay, but for the connections to the inserts they had. Their inserts are "
 				"replaced by copies of the preset's, the automation of the plugins they had goes with them. The "
 				"tracks must be as many as the preset's, and of the same types in the same order: the first of tracks "
 				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "
 				"return that plays another instrument's output (instrument.setOutputActive). Faders above the "
 				"project's fader top come down "
-				"to it. A sampler's sample and a drum machine's pads with their names and samples come along, their "
+				"to it. A layered instrument's preset is refused: track.addFromPreset adds it. A sampler's sample and "
+				"a drum machine's pads with their names and samples come along, their "
 				"clips into the pool unless it has the same ones, their files shared with the project's that have the "
 				"same audio, and the lanes of a drum track's patterns take the "
 				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, media.added, "
@@ -1828,6 +1863,8 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const std::string name = parameters.at("name").get<std::string>();
 				const Project preset = loadPreset(engine, name);
+				require(preset.layered.empty(),
+					"the track preset " + name + " is a layered instrument: track.addFromPreset adds it");
 				const std::vector<ObjectId> sources = preset.trackOrder();
 				const std::vector<ObjectId> tracks = ids(parameters.at("tracks"));
 				require(tracks.size() == sources.size(),

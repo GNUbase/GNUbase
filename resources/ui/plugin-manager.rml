@@ -7,7 +7,10 @@
      its Hide check box (plugins.setHidden). The collections pane shows the active kind's collections: choosing one
      activates it, and the buttons make, copy, rename and remove collections and add the selected plugins, folders and
      separators to the collection or remove entries (plugins.collection*; the Default collection holds every plugin and
-     only sorts). Scan runs plugins.scan. While open it follows plugins.changed and plugins.scanned, and it
+     only sorts, by category or vendor). Plugins of the lists and entries of the collection are dragged to their place
+     in it. Remove Unavailable Plug-ins runs plugins.removeUnavailable, the display options pick the plugins that the
+     lists show, Scan runs plugins.scan, and Plug-in Report has app::AppUi write plugins.report into a file. While open
+     it follows plugins.changed, plugins.scanned and, for the plugins used in the project, its changes, and it
      unsubscribes when it closes. -->
 <rml>
 <head>
@@ -15,7 +18,7 @@
 	<style>
 		dialog
 		{
-			width: 900dp;
+			width: 960dp;
 		}
 
 		.toolbar, .row
@@ -30,9 +33,20 @@
 			margin-right: 6dp;
 		}
 
+		.toolbar > *
+		{
+			flex: none;
+			white-space: nowrap;
+		}
+
 		.toolbar input.text
 		{
-			width: 220dp;
+			flex: 1;
+		}
+
+		#pm-display
+		{
+			width: 210dp;
 		}
 
 		.spacer
@@ -54,7 +68,7 @@
 
 		.collections
 		{
-			width: 300dp;
+			width: 340dp;
 		}
 
 		.plugin-list
@@ -79,6 +93,19 @@
 			margin-top: 6dp;
 		}
 
+		.plugin-list tbody tr, #pm-entries listitem
+		{
+			drag: drag-drop;
+		}
+
+		/* The line where a drop goes takes the room it has already. */
+		#pm-entries listitem
+		{
+			border: 0dp transparent;
+			border-width: 1dp 0dp;
+			padding-top: 2dp;
+		}
+
 		.collections select, .collections input.text
 		{
 			width: 100%;
@@ -94,11 +121,12 @@
 		.collections .row button
 		{
 			margin-bottom: 4dp;
+			white-space: nowrap;
 		}
 
 		#pm-info
 		{
-			margin: 8dp 12dp 0 12dp;
+			margin-top: 8dp;
 		}
 
 		#pm-info.collapsed
@@ -109,12 +137,13 @@
 		#pm-info .field
 		{
 			display: flex;
-			height: 22dp;
+			min-height: 22dp;
+			word-break: break-word;
 		}
 
 		#pm-info .label
 		{
-			width: 100dp;
+			flex: 0 0 100dp;
 		}
 
 		#pm-message
@@ -235,13 +264,32 @@
 			return nil
 		end
 
+		-- Display Options (p. 1002): all, notActive, doublePrecision or inProject.
+		local function displayOption(document)
+			return tostring(document:GetElementById("pm-display"):GetAttribute("value") or "all")
+		end
+
+		local function contains(list, value)
+			for _, each in ipairs(list or {}) do
+				if each == value then
+					return true
+				end
+			end
+			return false
+		end
+
 		local function pluginRows(document, each)
 			local filter = tostring(document:GetElementById("pm-search"):GetAttribute("value") or ""):lower()
+			local display = displayOption(document)
+			local active = (state.collections[each] or {}).activeCollection
 			local kept = selectedIds(document, "pm-list-" .. each, sorted[each] or {})
 			local list = {}
 			for _, plugin in ipairs(state.plugins) do
 				if plugin.kind == each and not plugin.blocklisted
-					and (filter == "" or plugin.name:lower():find(filter, 1, true) ~= nil) then
+					and (filter == "" or plugin.name:lower():find(filter, 1, true) ~= nil)
+					and (display ~= "notActive" or not contains(plugin.collections, active))
+					and (display ~= "doublePrecision" or plugin.doublePrecision)
+					and (display ~= "inProject" or plugin.inProject) then
 					list[#list + 1] = plugin
 				end
 			end
@@ -295,6 +343,7 @@
 				path = plugin and plugin.path or "",
 				features = plugin and table.concat(plugin.features or {}, ", ") or "",
 				collections = plugin and table.concat(plugin.collections or {}, ", ") or "",
+				precision = plugin and plugin.doublePrecision and tr("pluginManager.supported") or "",
 			}
 			for key, value in pairs(fields) do
 				document:GetElementById("pm-info-" .. key).inner_rml = escape(value)
@@ -333,6 +382,10 @@
 
 		local function showCollections(document)
 			filling = true
+			dialog.marked = nil -- the rows are made anew
+			if dialog.dragged ~= nil and dialog.dragged.values ~= nil then
+				dialog.dragged = nil
+			end
 			local current = kindState()
 			-- A select's inner_rml would add the options to those it has.
 			local select = Element.As.ElementFormControlSelect(document:GetElementById("pm-collection"))
@@ -347,6 +400,9 @@
 			local editable = collection ~= nil and not collection.default
 			for _, id in ipairs({"pm-rename", "pm-delete", "pm-add-selected", "pm-folder", "pm-separator", "pm-remove"}) do
 				enable(document:GetElementById(id), editable)
+			end
+			for _, id in ipairs({"pm-sort-category", "pm-sort-vendor"}) do
+				enable(document:GetElementById(id), collection ~= nil and collection.default)
 			end
 			filling = false
 		end
@@ -384,6 +440,16 @@
 			end
 		end
 
+		-- What the project uses matters while the lists show only that.
+		local function followProject()
+			local document = dialog.document
+			if document ~= nil and displayOption(document) == "inProject" then
+				reload(document)
+			end
+		end
+
+		local projectEvents = {"history.changed", "project.reset"}
+
 		-- A kind's tab: the plugin table, its heads sorting by their column.
 		local function listMarkup(each)
 			local heads = {}
@@ -393,7 +459,8 @@
 					.. escape(tr(key == "name" and "common.name" or "pluginManager." .. key)) .. "</th>"
 			end
 			return '<listview id="pm-list-' .. each .. '" class="plugin-list" multiple '
-				.. 'onchange="PluginManager.select(document)"><table><thead><tr>' .. table.concat(heads) .. "<th>"
+				.. 'onchange="PluginManager.select(document)" ondragstart="PluginManager.dragList(document, event)">'
+				.. '<table><thead><tr>' .. table.concat(heads) .. "<th>"
 				.. escape(tr("pluginManager.hidden")) .. '</th></tr></thead><tbody id="pm-rows-' .. each
 				.. '"/></table></listview>'
 		end
@@ -408,6 +475,9 @@
 				for _, name in ipairs(events) do
 					gnubase.on(name, follow)
 				end
+				for _, name in ipairs(projectEvents) do
+					gnubase.on(name, followProject)
+				end
 			end
 			reload(document)
 		end
@@ -416,6 +486,9 @@
 			dialog.document = nil
 			for _, name in ipairs(events) do
 				gnubase.off(name, follow)
+			end
+			for _, name in ipairs(projectEvents) do
+				gnubase.off(name, followProject)
 			end
 			dialog.subscribed = false
 		end
@@ -436,8 +509,16 @@
 		end
 
 		function dialog.search(document)
-			if not filling then
+			if not filling and dialog.document ~= nil then
 				show(document)
+			end
+		end
+
+		-- Another display option: what the project uses may have changed since the state was read, as followProject
+		-- follows the project only while the lists show that.
+		function dialog.display(document)
+			if not filling and dialog.document ~= nil then
+				reload(document)
 			end
 		end
 
@@ -594,6 +675,205 @@
 			setEntries(document, entries)
 		end
 
+		-- Drag and drop (p. 1004): plugins of the list, or entries of the collection, onto the collection's entries.
+		local function rowOf(element, tag)
+			while element ~= nil and element.tag_name ~= tag do
+				if element.tag_name == "listview" then
+					return nil
+				end
+				element = element.parent_node
+			end
+			return element
+		end
+
+		local function absoluteTop(element)
+			local top = element.offset_top
+			local parent = element.offset_parent
+			while parent ~= nil do
+				top = top + parent.offset_top - parent.scroll_top
+				parent = parent.offset_parent
+			end
+			return top
+		end
+
+		-- The selected rows' values if the dragged row is one of them, else its own.
+		local function draggedValues(document, id, row)
+			local own = tostring(row:GetAttribute("value"))
+			local selected = selection(document, id)
+			for _, value in ipairs(selected) do
+				if value == own then
+					return selected
+				end
+			end
+			return {own}
+		end
+
+		function dialog.dragList(document, event)
+			local row = rowOf(event.target_element, "tr")
+			dialog.dragged = nil
+			if row == nil or kind == nil then
+				return
+			end
+			local ids = {}
+			for _, value in ipairs(draggedValues(document, "pm-list-" .. kind, row)) do
+				local plugin = sorted[kind][tonumber(value)]
+				if plugin ~= nil then
+					ids[#ids + 1] = plugin.id
+				end
+			end
+			dialog.dragged = {plugins = ids}
+		end
+
+		function dialog.dragEntries(document, event)
+			local row = rowOf(event.target_element, "listitem")
+			dialog.dragged = row ~= nil and {values = draggedValues(document, "pm-entries", row)} or nil
+		end
+
+		-- Where a drop goes: the row under the mouse and "before" (its upper half), "after" or, on a folder below its
+		-- upper quarter, "into". No row below the last one.
+		local function dropPlace(event, collection)
+			local row = rowOf(event.target_element, "listitem")
+			if row == nil then
+				return nil
+			end
+			local entry = collection.entries[tonumber(row:GetAttribute("value"))]
+			local folder = entry ~= nil and entry.type == "folder"
+			local at = (event.parameters.mouse_y - absoluteTop(row)) / row.offset_height
+			if at < (folder and 0.25 or 0.5) then
+				return row, "before"
+			end
+			return row, folder and "into" or "after"
+		end
+
+		local function markDrop(row, place)
+			local marked = dialog.marked
+			if marked ~= nil then
+				for _, each in ipairs({"before", "after", "into"}) do
+					marked:SetClass("drop-" .. each, false)
+				end
+			end
+			if row ~= nil then
+				row:SetClass("drop-" .. place, true)
+			end
+			dialog.marked = row
+		end
+
+		function dialog.dragOver(event)
+			local collection = activeCollection()
+			if dialog.dragged ~= nil and collection ~= nil and not collection.default then
+				markDrop(dropPlace(event, collection))
+			end
+		end
+
+		function dialog.dragOut()
+			markDrop(nil)
+		end
+
+		-- The drop: what was dragged leaves its place in the collection and goes where the mouse is. Folders and
+		-- separators stay outside folders: dropped into one, they go behind it.
+		function dialog.drop(document, event)
+			local dragged = dialog.dragged
+			local collection = activeCollection()
+			dialog.dragged = nil
+			markDrop(nil)
+			if dragged == nil or collection == nil or collection.default then
+				return
+			end
+			local row, place = dropPlace(event, collection)
+			local top, sub
+			if row ~= nil then
+				top, sub = tostring(row:GetAttribute("value")):match("^(%d+)%.?(%d*)$")
+				top, sub = tonumber(top), tonumber(sub)
+			end
+
+			local moved, taken = {}, {} -- what goes to the new place, and the plugins and entries that leave theirs
+			for _, id in ipairs(dragged.plugins or {}) do
+				moved[#moved + 1] = {type = "plugin", id = id}
+				taken[id] = true
+			end
+			for _, value in ipairs(dragged.values or {}) do
+				local at, inner = value:match("^(%d+)%.?(%d*)$")
+				local entry = collection.entries[tonumber(at)]
+				if entry ~= nil and inner ~= "" then
+					entry = {type = "plugin", id = entry.plugins[tonumber(inner)]}
+				end
+				-- A plugin selected together with its folder moves with it.
+				local inside = inner ~= "" and taken[collection.entries[tonumber(at)]]
+				if entry ~= nil and not inside then
+					moved[#moved + 1] = entry
+					taken[entry.type == "plugin" and entry.id or entry] = true
+				end
+			end
+			local plain = true -- plugins only, which may go into a folder
+			for _, entry in ipairs(moved) do
+				plain = plain and entry.type == "plugin"
+			end
+
+			local entries = {}
+			local function put()
+				for _, entry in ipairs(moved) do
+					entries[#entries + 1] = entry
+				end
+				moved = {}
+			end
+			for index, entry in ipairs(collection.entries) do
+				local here = index == top
+				if here and place == "before" and (sub == nil or not plain) then
+					put()
+				end
+				if entry.type == "folder" and not taken[entry] then
+					local ids = {}
+					local function fill()
+						for _, each in ipairs(moved) do
+							ids[#ids + 1] = each.id
+						end
+						moved = {}
+					end
+					for position, id in ipairs(entry.plugins or {}) do
+						if here and plain and sub == position and place == "before" then
+							fill()
+						end
+						if not taken[id] then
+							ids[#ids + 1] = id
+						end
+						if here and plain and sub == position and place == "after" then
+							fill()
+						end
+					end
+					if here and plain and place == "into" then
+						fill()
+					end
+					entry.plugins = ids
+				end
+				if not taken[entry.type == "plugin" and entry.id or entry] then
+					entries[#entries + 1] = entry
+				end
+				if here and place ~= "before" then
+					put()
+				end
+			end
+			put()
+			setEntries(document, entries)
+		end
+
+		-- Sort By Category and Sort By Vendor, for the Default collection (p. 1003).
+		function dialog.sortCollection(document, by)
+			message(document, "")
+			if run(document, gnubase.plugins.collectionSort, {kind = lastKind, by = by}) ~= nil then
+				reload(document)
+			end
+		end
+
+		-- Remove Unavailable Plug-ins from All Collections (p. 1003).
+		function dialog.cleanup(document)
+			message(document, "")
+			local result = run(document, gnubase.plugins.removeUnavailable)
+			if result ~= nil then
+				reload(document)
+				message(document, tr("pluginManager.cleanedUp", {count = tostring(#result.removed)}))
+			end
+		end
+
 		function dialog.folder(document)
 			local name = nameField(document)
 			local collection = activeCollection()
@@ -658,6 +938,14 @@
 			<input type="text" id="pm-search" class="text" onchange="PluginManager.search(document)"
 				data-i18n-title="pluginManager.search"/>
 			<button id="pm-scan" onclick="PluginManager.scan(document)" data-i18n="pluginManager.scan"/>
+			<select id="pm-display" onchange="PluginManager.display(document)" data-i18n-title="pluginManager.display">
+				<option value="all" selected data-i18n="pluginManager.displayAll"/>
+				<option value="notActive" data-i18n="pluginManager.displayNotActive"/>
+				<option value="doublePrecision" data-i18n="pluginManager.displayDoublePrecision"/>
+				<option value="inProject" data-i18n="pluginManager.displayInProject"/>
+			</select>
+			<button id="pm-report" onclick="gnubase.ui.command{command = 'pluginManager.report'}"
+				data-i18n="pluginManager.report"/>
 			<input type="checkbox" id="pm-show-info" checked
 				onchange="PluginManager.toggleInfo(document, element)"/>
 			<label for="pm-show-info" data-i18n="pluginManager.showInfo"/>
@@ -697,6 +985,21 @@
 						</div>
 					</panel>
 				</tabset>
+				<div id="pm-info">
+					<div class="field"><span class="label" data-i18n="common.name"/><span id="pm-info-name"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.vendor"/><span id="pm-info-vendor"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.version"/><span id="pm-info-version"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.format"/><span id="pm-info-format"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.path"/><span id="pm-info-path"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.features"/><span id="pm-info-features"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.doublePrecision"/><span id="pm-info-precision"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.inCollections"/><span id="pm-info-collections"/></div>
+					<div class="field"><span class="label" data-i18n="pluginManager.instances"/><span id="pm-info-instances"/></div>
+					<div class="field">
+						<input type="checkbox" id="pm-hide" disabled onchange="PluginManager.hide(document, event)"/>
+						<label for="pm-hide" data-i18n="pluginManager.hide"/>
+					</div>
+				</div>
 			</div>
 			<div class="collections">
 				<div data-i18n="pluginManager.collections"/>
@@ -712,7 +1015,9 @@
 					<button id="pm-rename" onclick="PluginManager.rename(document)" data-i18n="pluginManager.rename"/>
 					<button id="pm-delete" onclick="PluginManager.delete(document)" data-i18n="pluginManager.delete"/>
 				</div>
-				<listview id="pm-entries" multiple/>
+				<listview id="pm-entries" multiple ondragstart="PluginManager.dragEntries(document, event)"
+					ondragmove="PluginManager.dragOver(event)" ondragout="PluginManager.dragOut()"
+					ondragdrop="PluginManager.drop(document, event)"/>
 				<div class="row">
 					<button id="pm-add-selected" onclick="PluginManager.addSelected(document)"
 						data-i18n="pluginManager.addSelected"/>
@@ -720,21 +1025,12 @@
 					<button id="pm-separator" onclick="PluginManager.separator(document)"
 						data-i18n="pluginManager.newSeparator"/>
 					<button id="pm-remove" onclick="PluginManager.remove(document)" data-i18n="common.remove"/>
+					<button id="pm-sort-category" onclick="PluginManager.sortCollection(document, 'category')"
+						data-i18n="pluginManager.sortCategory"/>
+					<button id="pm-sort-vendor" onclick="PluginManager.sortCollection(document, 'vendor')"
+						data-i18n="pluginManager.sortVendor"/>
+					<button id="pm-cleanup" onclick="PluginManager.cleanup(document)" data-i18n="pluginManager.cleanup"/>
 				</div>
-			</div>
-		</div>
-		<div id="pm-info">
-			<div class="field"><span class="label" data-i18n="common.name"/><span id="pm-info-name"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.vendor"/><span id="pm-info-vendor"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.version"/><span id="pm-info-version"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.format"/><span id="pm-info-format"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.path"/><span id="pm-info-path"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.features"/><span id="pm-info-features"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.inCollections"/><span id="pm-info-collections"/></div>
-			<div class="field"><span class="label" data-i18n="pluginManager.instances"/><span id="pm-info-instances"/></div>
-			<div class="field">
-				<input type="checkbox" id="pm-hide" disabled onchange="PluginManager.hide(document, event)"/>
-				<label for="pm-hide" data-i18n="pluginManager.hide"/>
 			</div>
 		</div>
 		<div class="row">

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audio/automation.h"
+#include "engine/audio/eqresponse.h"
 #include "engine/audio/stripsections.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -665,4 +666,72 @@ TEST_CASE("the strip's limiter delays only while its look-ahead counts in the ch
 		else
 			CHECK(limited[i] <= ceiling); // no sample leaves above the threshold
 	CHECK_THAT(limited.back(), WithinAbs(ceiling, 1e-6));
+}
+
+TEST_CASE("the equalizer's computed response is what the engine does to the sound", "[integration]")
+{
+	// Every kind of band, both cuts, and what a bypass leaves of them.
+	const Json settings = GENERATE(Json::parse(R"({"eq": {"bands": [{"band": 1, "on": true, "gain": 6.0},
+			{"band": 2, "on": true, "frequency": 700.0, "gain": -9.0, "q": 2.0},
+			{"band": 3, "on": true, "frequency": 3000.0, "gain": 12.0, "q": 0.5}, {"band": 4, "on": true, "gain": -5.0}]},
+			"pre": {"gain": 0.0}})"),
+		Json::parse(R"({"eq": {"bands": [{"band": 1, "on": true, "type": "lowCut", "frequency": 200.0},
+			{"band": 4, "on": true, "type": "highCut", "frequency": 6000.0}]},
+			"pre": {"lowCut": {"on": true, "frequency": 60.0, "slope": 24},
+				"highCut": {"on": true, "frequency": 9000.0, "slope": 6}}})"),
+		Json::parse(R"({"eq": {"bypass": true, "bands": [{"band": 2, "on": true, "gain": 20.0}]},
+			"pre": {"lowCut": {"on": true, "frequency": 500.0, "slope": 24}}})"));
+	const std::vector<double> frequencies = {50.0, 200.0, 700.0, 2000.0, 8000.0, 14000.0};
+	const std::vector<double> computed = eqResponse(sectionsFromJson(settings), 48000.0, frequencies);
+	REQUIRE(computed.size() == frequencies.size());
+	for (size_t i = 0; i < frequencies.size(); ++i)
+	{
+		INFO(settings.dump() << " at " << frequencies[i] << " Hz");
+		Strip strip(frequencies[i], -30.0);
+		const double before = strip.measure().at("rmsDb").get<double>();
+		strip.set(settings);
+		CHECK_THAT(strip.measure().at("rmsDb").get<double>() - before, WithinAbs(computed[i], 0.05));
+	}
+}
+
+TEST_CASE("meter.get tells by how much the strip's gate, compressor and limiter reduce the level", "[integration]")
+{
+	const std::string direction = GENERATE("", "output"); // a channel's strip and an output bus's
+	Strip strip(1000.0, -6.0, direction);
+	const auto reductions = [&strip]
+	{
+		strip.measure();
+		const Json channels =
+			run(strip.client, "meter.get", {{"channels", {strip.targetBus != 0 ? strip.targetBus : strip.channel}}})
+				.at("channels");
+		REQUIRE(channels.size() == 1);
+		return channels[0].at("gainReduction");
+	};
+	CHECK(reductions() == Json{{"gate", nullptr}, {"compressor", nullptr}, {"limiter", nullptr}});
+
+	// Below the compressor's threshold and the limiter's, and above the gate's, they pass the signal on.
+	strip.set({{"strip",
+		{{"gate", {{"on", true}, {"threshold", -20.0}, {"range", -40.0}}},
+			{"compressor", {{"on", true}, {"threshold", 0.0}, {"ratio", 4.0}}},
+			{"limiter", {{"on", true}, {"threshold", -3.0}}}}}});
+	Json now = reductions();
+	CHECK_THAT(now.at("gate").get<double>(), WithinAbs(0.0, 0.01));
+	CHECK(now.at("compressor") == 0.0);
+	CHECK_THAT(now.at("limiter").get<double>(), WithinAbs(0.0, 0.01));
+
+	// 14 dB over the compressor's threshold at 4:1 are 10.5 dB less, which the makeup gain doesn't count in.
+	strip.set({{"strip", {{"compressor", {{"threshold", -20.0}, {"attack", 0.1}, {"makeup", 6.0}}}}}});
+	CHECK_THAT(reductions().at("compressor").get<double>(), WithinAbs(10.5, 0.2));
+	// Nothing opens the gate: it closes to its range, and what comes after it has nothing to reduce.
+	strip.set({{"strip", {{"gate", {{"threshold", -3.0}, {"release", 10.0}}}, {"compressor", {{"release", 10.0}}}}}});
+	now = reductions();
+	CHECK_THAT(now.at("gate").get<double>(), WithinAbs(40.0, 0.1));
+	CHECK_THAT(now.at("compressor").get<double>(), WithinAbs(0.0, 0.01));
+	// The limiter takes the 14 dB over its threshold.
+	strip.set(
+		{{"strip", {{"gate", {{"on", false}}}, {"compressor", {{"on", false}}}, {"limiter", {{"threshold", -20.0}}}}}});
+	now = reductions();
+	CHECK_THAT(now.at("limiter").get<double>(), WithinAbs(14.0, 0.05));
+	CHECK(now.at("gate").is_null());
+	CHECK(now.at("compressor").is_null());
 }

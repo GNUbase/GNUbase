@@ -780,6 +780,10 @@ extern "C"
 {
 	GNUBASE_PLUGIN_EXPORT vst::IPluginFactory* PLUGIN_API GetPluginFactory()
 	{
+#ifdef _M_IX86
+		// 32-bit Windows decorates the name, which hosts don't look for.
+#pragma comment(linker, "/EXPORT:GetPluginFactory=_GetPluginFactory@0")
+#endif
 		gnubase::testplugins::g_factory.addRef(); // the host releases it
 		return &gnubase::testplugins::g_factory;
 	}

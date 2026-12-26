@@ -196,7 +196,9 @@ namespace gnubase::engine::plugins
 		struct HostStatus
 		{
 			uint32_t process = 0;
-			std::string group; // what its plugins have in common: "shared", "vendor:<vendor>", "plugin:<id>", ...
+			// What its plugins have in common: "shared", "vendor:<vendor>", "plugin:<id>", ..., and for a bridge its
+			// architecture behind it: "shared (x86)".
+			std::string group;
 			std::string state; // "running", "hung" or "exited"
 			std::string log;   // its log file's name in the log folder
 			std::vector<InstanceStatus> instances;
@@ -253,6 +255,7 @@ namespace gnubase::engine::plugins
 			plugin::remote::RemotePlugin* plugin = nullptr;
 			PluginRef ref;
 			std::string group;
+			std::string bridge; // the architecture whose bridge runs the plugin file (bridgeFor); empty: none
 			std::shared_ptr<plugin::remote::HostConnection> host;
 			bool reported = false;
 			bool busy = false; // a job uses the plugin: it isn't destroyed meanwhile
@@ -290,9 +293,10 @@ namespace gnubase::engine::plugins
 			bool stopping = false;
 		};
 
-		static std::string groupOf(const Shared& shared, uint64_t instance, const PluginRef& plugin);
+		static std::string groupOf(
+			const Shared& shared, uint64_t instance, const PluginRef& plugin, const std::string& bridge);
 		std::shared_ptr<plugin::remote::HostConnection> hostFor(
-			const std::string& group, plugin::remote::HostConnection* exclude = nullptr);
+			const std::string& group, const std::string& bridge, plugin::remote::HostConnection* exclude = nullptr);
 		bool answers(const plugin::remote::HostConnection& host) const; // new plugins may go there
 		bool awayFromGroup(const Instance& instance) const;             // with Shared::mutex locked
 		static void post(Shared& shared, std::function<void()> job);

@@ -33,9 +33,10 @@ lock, as locking is a step of its own.
 
 ## Recording
 
-`transport.record` (and `transport.toggle`'s `record`) is refused while a record-enabled track is locked, so that no
-performance is lost; the track's record enable and monitoring still let it be played. An automatic punch in records on
-the other tracks only. A track locked while it records gets no events: the others' recordings are added, and
+`transport.record` (and `transport.toggle`'s `record`) is refused while a record-enabled track is locked, also one that
+is record-enabled because it is selected ([midi-recording.md](midi-recording.md)), so that no performance is lost; a
+Re-Record refused this way leaves the running recording as it is. The track's record enable and monitoring still let it
+be played. An automatic punch in records on the other tracks only. A track locked while it records gets no events: the others' recordings are added, and
 `recording.failed` says that this one's isn't, with the audio file, which stays in the record folder.
 `midi.insertRetrospective` is refused and keeps its buffer.
 

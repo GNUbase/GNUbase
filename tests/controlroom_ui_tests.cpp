@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The control room in the app (#191, docs/features/control-room.md), driven through its automation API: the Control
+// Room page of Audio Connections and the Control Room window.
+#include "uiapp.h"
+
+#include "engine/engine.h"
+#include "testutils/testutils.h"
+#include "ui/automation.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <optional>
+#include <string>
+
+using namespace gnubase;
+using engine::Json;
+
+namespace
+{
+	Json elements(test::UiApp& app, const std::optional<ui::WindowId>& window, const std::string& selector)
+	{
+		return app.ui().dom(window, selector, 0).at("elements");
+	}
+
+	void click(test::UiApp& app, const std::optional<ui::WindowId>& window, const std::string& selector, int count = 1)
+	{
+		INFO(selector);
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, count, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
+	// Types into a value field, whose double click opens it.
+	void enter(test::UiApp& app, ui::WindowId window, const std::string& selector, const std::string& text)
+	{
+		click(app, window, selector, 2);
+		app.ui().key(window, "Mod+A");
+		app.ui().text(window, text);
+		app.ui().key(window, "Enter");
+	}
+
+	// Chooses the option that many places after the one selected.
+	void choose(test::UiApp& app, const std::optional<ui::WindowId>& window, const std::string& selector, int down)
+	{
+		click(app, window, selector);
+		for (int i = 0; i < down; ++i)
+			app.ui().key(window, "Down");
+		click(app, window, selector);
+	}
+
+	Json room(test::UiApp& app)
+	{
+		return app.call("controlRoom.get");
+	}
+
+	bool checked(test::UiApp& app, ui::WindowId window, const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].at("attributes").contains("checked");
+	}
+
+	std::string field(const std::string& type, int number, const std::string& name)
+	{
+		return "[room-type=\"" + type + "\"][room-number=\"" + std::to_string(number) + "\"][room-field=\"" + name +
+			"\"]";
+	}
+}
+
+TEST_CASE("the Control Room page enables the control room and adds, connects and removes its channels", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 4}});
+	app.appUi().showProject();
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
+	const auto main = std::nullopt;
+	REQUIRE(app.waitUntil([&] { return !elements(app, main, "#connections-cues").empty(); }));
+	click(app, main, "#connections-cues");
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "#control-room-enabled")[0].at("visible") == true; }));
+	click(app, main, "#control-room-enabled");
+	REQUIRE(app.waitUntil([&] { return room(app).at("enabled") == true; }));
+
+	// Add Channel lists the types: external input, talkback, phones and monitor.
+	const auto add = [&](int item)
+	{
+		click(app, main, "#control-room-add");
+		app.ui().click(main, {"#control-room-add-menu menuitem", item, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	add(3);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=monitor1]").size() == 1; }));
+	add(1);
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=talkback1]").size() == 1; }));
+	CHECK(room(app).at("monitors")[0].at("ports").empty()); // laying out the port lists doesn't connect it
+	CHECK(elements(app, main, "[room=monitor1] .bus-port").size() == 2);
+	CHECK(elements(app, main, "[room=talkback1] .bus-port").size() == 1);
+
+	// A port, an input for the talkback, whose list then names the channel.
+	choose(app, main, "[room=monitor1] .bus-port[speaker='1']", 3);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("ports") == Json{"Output 3", ""}; }));
+	REQUIRE(app.waitUntil(
+		[&] { return test::selectedOption(app, "[room=monitor1] .bus-port[speaker='1']") == "Output 3 [Monitor 1]"; }));
+	choose(app, main, "[room=talkback1] .bus-port", 2);
+	REQUIRE(app.waitUntil([&] { return room(app).at("talkbacks")[0].at("ports") == Json{"Input 2"}; }));
+
+	click(app, main, "[room=monitor1] .bus-name");
+	app.ui().key(main, "Mod+A");
+	app.ui().text(main, "Big <L>");
+	app.ui().key(main, "Return");
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitors")[0].at("name") == "Big <L>"; }));
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"format", "5.1"}}); // another client's change
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=monitor1] .bus-port").size() == 6; }));
+	click(app, main, "[room=talkback1] .bus-remove");
+	REQUIRE(app.waitUntil([&] { return room(app).at("talkbacks").empty(); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, main, "[room=talkback1]").empty(); }));
+
+	click(app, main, "#control-room-open");
+	CHECK(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+}
+
+TEST_CASE("the Control Room window sets what the control room, the phones and the cue channels play", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.appUi().showProject();
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	const auto shows = [&](const std::string& selector, double value)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && std::stod(found[0].at("attributes").value("value", std::string("0"))) == value;
+	};
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#control-room-enable").empty(); }));
+	click(app, window, "#control-room-enable");
+	REQUIRE(app.waitUntil([&] { return room(app).at("enabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field("room", 0, "on"))[0].at("visible") == true; }));
+	CHECK(elements(app, window, field("room", 0, "monitor")).empty());
+
+	// The channels and the project's cue mixes come and go with the engine's.
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"name", "Big"}});
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"name", "Small"}});
+	app.call("controlRoom.addChannel", {{"type", "talkback"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=cue1]").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=gain-monitor2]").size() == 1; }));
+
+	click(app, window, field("room", 0, "dim"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("dim") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "dim")); }));
+	click(app, window, field("room", 0, "talk"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	choose(app, window, field("room", 0, "source"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("source") == "cue1"; }));
+	choose(app, window, field("room", 0, "monitor"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("monitor") == 2; }));
+
+	// A level typed is heard at once and saved; Use Reference Level sets the level.
+	const auto saved = [&](const char* key)
+	{ return app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value").at(key); };
+	enter(app, window, field("room", 0, "level"), "-9");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -9.0; }));
+	CHECK(app.waitUntil([&] { return saved("level") == -9.0; }));
+	enter(app, window, field("room", 0, "referenceLevel"), "-20");
+	REQUIRE(app.waitUntil([&] { return room(app).at("referenceLevel") == -20.0; }));
+	click(app, window, "#reference-level");
+	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -20.0; }));
+	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -20.0); }));
+
+	// Ctrl-click sets the reference level there and the defaults of the other levels.
+	const auto reset = [&](const std::string& selector)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=phones]").size() == 1; }));
+	app.call("controlRoom.set", {{"level", -1}, {"dimLevel", -1}, {"talkDim", -1}});
+	REQUIRE(app.waitUntil([&] { return shows(field("room", 0, "talkDim"), -1.0); }));
+	reset(field("room", 0, "level"));
+	CHECK(app.waitUntil([&] { return saved("level") == -20.0; }));
+	reset(field("phones", 1, "level"));
+	CHECK(app.waitUntil([&] { return saved("phones")[0].at("level") == -20.0; }));
+	reset(field("room", 0, "dimLevel"));
+	CHECK(app.waitUntil([&] { return saved("dimLevel") == -30.0; }));
+	reset(field("room", 0, "talkDim"));
+	CHECK(app.waitUntil([&] { return saved("talkDim") == -20.0; }));
+	const auto listenDim = [&] { return app.call("settings.get", {{"key", "audio.listenDim"}}).at("value"); };
+	app.call("settings.set", {{"key", "audio.listenDim"}, {"value", -10}});
+	REQUIRE(app.waitUntil([&] { return shows(field("setting", 0, "audio.listenDim"), -10.0); }));
+	reset(field("setting", 0, "audio.listenDim"));
+	CHECK(app.waitUntil([&] { return listenDim() == -144.0; }));
+
+	enter(app, window, field("cue", 1, "talkbackLevel"), "-3");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkbackLevel") == -3.0; }));
+	click(app, window, field("cue", 1, "talkback"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkback") == false; }));
+
+	// Another client's change shows, and the project's cue mixes leave with it.
+	app.call("controlRoom.setChannel", {{"type", "monitor"}, {"number", 2}, {"phase", true}, {"gain", 4}});
+	CHECK(app.waitUntil([&] { return checked(app, window, field("monitor", 2, "phase")); }));
+	app.call("cue.remove", {{"slot", 1}});
+	CHECK(app.waitUntil([&] { return elements(app, window, "[room=cue1]").empty(); }));
+
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	CHECK(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
+}
+
+TEST_CASE("the Control Room window keeps a source that isn't there and changes nothing by itself", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.appUi().showProject();
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.setChannel", {{"type", "phones"}, {"source", "cue1"}});
+	app.call("controlRoom.set", {{"enabled", true}, {"source", "cue2"}});
+	const auto settle = [&]
+	{
+		for (int i = 0; i < 10; ++i)
+		{
+			app.shell().step(std::chrono::milliseconds(0));
+			app.call("engine.version"); // after the commands that the step sent
+		}
+	};
+	settle();
+	engine::Client watch(app.engine());
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	const auto shown = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, window))
+			if (option.at("selected") == true)
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const std::string source = field("room", 0, "source");
+	const std::string phones = field("phones", 1, "source");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=cue1]").size() == 1; }));
+	settle();
+	CHECK(room(app).at("source") == "cue2");
+	CHECK(shown(source) == "Cue Mix 2 (Missing)");
+	CHECK(shown(phones) == "Singer");
+
+	app.call("cue.remove", {{"slot", 1}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=cue1]").empty(); }));
+	settle();
+	CHECK(room(app).at("source") == "cue2");
+	CHECK(room(app).at("phones")[0].at("source") == "cue1");
+	CHECK(shown(phones) == "Cue Mix 1 (Missing)");
+	CHECK(!test::waitForEvent(watch, "controlRoom.changed", nullptr, std::chrono::milliseconds(0)));
+
+	// The user's choice still goes through, and the missing one leaves the list with it.
+	click(app, window, source);
+	app.ui().key(window, "Up");
+	click(app, window, source);
+	REQUIRE(app.waitUntil([&] { return room(app).at("source") == "mix"; }));
+	settle();
+	CHECK(test::selectOptions(app, source, window).size() == 1);
+	CHECK(room(app).at("phones")[0].at("source") == "cue1");
+}

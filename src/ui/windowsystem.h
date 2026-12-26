@@ -57,6 +57,12 @@ namespace gnubase::ui
 		}
 	};
 
+	// A key of a plugin editor's key event as a key press for the key commands: scancode is the USB HID keyboard
+	// usage SDL uses, character the Unicode character the key produced (0 for none), modifiers RmlUi's KeyModifier
+	// flags and repeat one of the OS's key repeats. The key follows a character that has a key of its own, except for
+	// keypad keys, which keep their keypad key; otherwise it is the physical key. position is always the physical key.
+	KeyPress editorKeyPress(uint32_t scancode, uint32_t character, int modifiers, bool repeat);
+
 	enum class WindowEventKind : uint8_t
 	{
 		CloseRequested,   // the user wants to close the window

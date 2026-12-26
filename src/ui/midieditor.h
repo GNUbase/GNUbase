@@ -97,6 +97,10 @@ namespace gnubase::ui
 		bool canRemove(const Rml::Element* zone) const;
 		// Activates the next or previous part of those shown, going round at the ends (reference manual p. 702).
 		void activatePart(bool next);
+		// MIDI > Repeat Loop (p. 1123): fills the active part up with the events of the editor's independent track
+		// loop (midi.repeatLoop), while that is on.
+		bool canRepeatLoop() const { return m_view.value("open", false) && m_view.value("trackLoop", false); }
+		void repeatLoop();
 		// Whether the element is in the editor's part of its window: the editor window's or the lower zone's.
 		bool owns(const Rml::Element* element) const;
 

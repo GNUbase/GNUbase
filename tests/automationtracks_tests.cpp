@@ -2105,6 +2105,45 @@ TEST_CASE("a bus that writes automation has a row whose automation tracks show a
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, busRow).empty(); }));
 }
 
+TEST_CASE("a bus's row automation parameter selector offers its inserts' parameters", "[ui]")
+{
+	BusAutomation f;
+	const uint64_t slot = f.app.call("plugin.insert", {{"channel", f.bus}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	const std::string busRow = row(f.bus);
+	f.click(busRow + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, busRow + " .automation-row").size() == 1; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json* targets = f.display.automationTargets(f.bus);
+			if (targets == nullptr)
+				return false;
+			return std::any_of(targets->begin(), targets->end(),
+				[slot](const Json& each)
+				{
+					return each.at("target").value("type", std::string()) == "plugin" &&
+						each.at("target").value("slot", uint64_t{0}) == slot;
+				});
+		}));
+	const std::string label = "Gain";
+	f.app.ui().click(std::nullopt, {busRow + " .automation-parameter", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"); }));
+	f.click("#automation-parameter-menu .automation-search");
+	f.app.ui().text(std::nullopt, "Gain and pan: Gain");
+	const std::string choice = "#automation-parameter-menu menuitem.automation-target:not(.hidden)";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, choice).size() == 1; }));
+	f.click(choice);
+	REQUIRE(f.app.waitUntil(
+		[&] { return elements(f.app, busRow + " .automation-parameter").at(0).value("text", "") == label; }));
+	const Json* lane = f.display.unaddedLane(f.display.laneAutomation().back());
+	REQUIRE(lane != nullptr);
+	CHECK(lane->at("target") == Json{{"type", "plugin"}, {"slot", slot}, {"parameter", 0}});
+	CHECK(f.busLanes().empty());
+}
+
 TEST_CASE("a bus's row that comes back without the automation tracks it showed comes back closed", "[ui]")
 {
 	BusAutomation f;

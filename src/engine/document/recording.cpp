@@ -8,6 +8,7 @@
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/renderinplace.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -652,6 +653,9 @@ namespace gnubase::engine
 				"latched, the latch buffer's, a value without a pitch holds for the notes that start after it too, and "
 				"replaces their points up to the take's end or a point without a type, a reset of the buffer. "
 				"chordEvents false (midi.insertRetrospective) makes none. "
+				"discarded: Re-Record (transport.set recordMode) threw the recording away: its files only go to the "
+				"pool, as media files and clips without events, MIDI tracks are left out, recording.discarded is "
+				"announced instead of recording.added, and the engine's own call records no undo step. "
 				"One undo step. "
 				"Announces recording.added with the result: the media files, clips and events added and the MIDI "
 				"parts recorded into. project, as project.revision reports it, is the project the recording was made "
@@ -666,12 +670,96 @@ namespace gnubase::engine
 							{"midiMode", {{"type", "string"}, {"enum", g_midiRecordModes}}},
 							{"cycleMode", {{"type", "string"}, {"enum", g_midiCycleRecordModes}}},
 							{"cycle", {{"type", "boolean"}}}, {"snapToBars", {{"type", "boolean"}}},
-							{"chordEvents", {{"type", "boolean"}}}, {"tracks", {{"type", "array"}, {"items", track}}}}},
+							{"chordEvents", {{"type", "boolean"}}}, {"discarded", {{"type", "boolean"}}},
+							{"tracks", {{"type", "array"}, {"items", track}}}}},
 					{"required", {"tracks"}}},
 				{{"type", "object"}, {"properties", {{"media", ids}, {"clips", ids}, {"events", ids}, {"parts", ids}}},
 					{"required", {"media", "clips", "events", "parts"}}},
 				false},
 			[this, &jobs](Project& project, CommandContext& context) { return addRecording(project, context, jobs); });
+	}
+
+	void ProjectModel::registerSelectionCommands(Engine& engine)
+	{
+		addControl(engine,
+			{"recording.followSelection", 1,
+				"Tells which tracks are selected, as the project window does whenever its track selection changes. "
+				"With the user settings editing.recordSelectedMidi (on by default, MIDI and instrument tracks) and "
+				"editing.recordSelectedAudio (off by default, audio tracks), the tracks of that kind that are newly "
+				"selected are record-enabled, and those that this enabled go off again once they are no longer "
+				"selected (reference manual pp. 336, 1600). A track enabled with its button (channel.set "
+				"recordEnable) stays enabled, and one switched off with it stays off until it is selected anew; "
+				"frozen tracks are left alone. While the transport records or counts in, the tracks stay as they are "
+				"until the recording ends. Record enable that follows the selection is no undo step, isn't saved and "
+				"doesn't mark the project as modified. Returns the tracks enabled this way, and whether the selection "
+				"waits for a recording's end.",
+				Json::parse(
+					R"({"type": "object", "additionalProperties": false, "required": ["tracks"], "properties": {
+					"tracks": {"type": "array", "items": {"type": "integer"}}}})"),
+				Json::parse(R"({"type": "object", "required": ["tracks", "waiting"], "properties": {
+					"tracks": {"type": "array", "items": {"type": "integer"}}, "waiting": {"type": "boolean"}}})"),
+				false},
+			[this](CommandContext& context)
+			{
+				const auto tracks = context.parameters().at("tracks").get<std::set<ObjectId>>();
+				m_waitingSelection.reset();
+				if (m_records && m_records())
+					m_waitingSelection = tracks;
+				else
+					followSelection(tracks, context);
+				return Json{{"tracks", m_followedTracks}, {"waiting", m_waitingSelection.has_value()}};
+			});
+	}
+
+	void ProjectModel::followSelection(const std::set<ObjectId>& tracks, CommandContext& context)
+	{
+		const auto follows = [&context](const char* key)
+		{ return context.call("settings.get", {{"key", key}}).at("value").get<bool>(); };
+		const bool midi = follows("editing.recordSelectedMidi");
+		const bool audio = follows("editing.recordSelectedAudio");
+		std::set<ObjectId> followed;
+		for (const ObjectId id : tracks)
+		{
+			const auto track = m_project.trackById.find(id);
+			if (track == m_project.trackById.end())
+				continue;
+			const TrackType type = track->second.type;
+			const bool notes = type == TrackType::Midi || type == TrackType::Instrument;
+			// A track that stays selected keeps what its button made of it since, unless the setting came on.
+			const bool selected = m_selectedTracks.count(id) != 0 && (notes ? m_midiFollows : m_audioFollows);
+			if ((notes ? midi : audio && type == TrackType::Audio) && (!selected || m_followedTracks.count(id) != 0))
+				followed.insert(id);
+		}
+		m_selectedTracks = tracks;
+		m_followedTracks = std::move(followed);
+		m_midiFollows = midi;
+		m_audioFollows = audio;
+		if (!showFollowed(&context))
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+		announceHistory(context, true); // so that views take the channels in; the history stays as it was
+	}
+
+	bool ProjectModel::showFollowed(CommandContext* context)
+	{
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			const bool armed = channel.armed();
+			channel.recordFollows = m_followedTracks.count(channel.track) != 0 && !lockedByFreeze(m_project, channel);
+			if (channel.armed() == armed)
+				continue;
+			changed = true;
+			if (context != nullptr)
+				context->emit("channel.changed", {{"channel", toJson(channel)}});
+		}
+		return changed;
 	}
 
 	Json ProjectModel::addRecording(Project& project, CommandContext& context, Jobs& jobs)
@@ -683,6 +771,7 @@ namespace gnubase::engine
 		const std::string cycleMode =
 			cycle ? parameters.value("cycleMode", std::string(g_midiCycleRecordModes[0])) : std::string("mix");
 		const bool snap = parameters.value("snapToBars", false);
+		const bool discarded = parameters.value("discarded", false);
 		const Run run = [this, &project, &context](const char* command, const Json& commandParameters)
 		{ return runEdit(command, project, commandParameters, context); };
 
@@ -757,7 +846,7 @@ namespace gnubase::engine
 			const TrackType type = found->second.type;
 			if ((type == TrackType::Midi || type == TrackType::Instrument) && entry.contains("overdub"))
 			{
-				changed = overdubExpression(project, run, found->second, entry) || changed;
+				changed = (!discarded && overdubExpression(project, run, found->second, entry)) || changed;
 				continue;
 			}
 			changed = true;
@@ -765,7 +854,7 @@ namespace gnubase::engine
 			{
 				require(!entry.contains("path"),
 					"track " + std::to_string(trackId) + " isn't an audio track: it records MIDI, not a file");
-				if (entry.value("chordsOnly", false))
+				if (entry.value("chordsOnly", false) || discarded)
 					continue; // its notes only make chord events, below
 				for (const Json& part : addMidiRecording(project, run, found->second, entry, midiMode, cycleMode, snap))
 					parts.push_back(part);
@@ -802,6 +891,8 @@ namespace gnubase::engine
 				startDetectHitpointsJob(*this, jobs, clip, false);
 			media.push_back(added.at("id"));
 			clips.push_back(clip);
+			if (discarded)
+				continue;
 			// A cycle recording divides its clip into regions, one per take (reference manual p. 226), named by lap.
 			if (cycle && takeCount[trackId] > 1)
 				for (size_t index = 0; index < takes.size(); ++index)
@@ -877,7 +968,7 @@ namespace gnubase::engine
 		// Recording chord events (#933, reference manual p. 1345): with the chord track record-enabled, the chords
 		// that the notes recorded in each take make replace the chord events over that take, so that the laps of a
 		// cycle recording don't mix and the last lap that recorded notes wins.
-		if (project.chords.recordEnable && parameters.value("chordEvents", true))
+		if (project.chords.recordEnable && parameters.value("chordEvents", true) && !discarded)
 		{
 			struct Lap
 			{
@@ -918,7 +1009,15 @@ namespace gnubase::engine
 		if (!changed)
 			context.markUnchanged(); // every track is gone: the project isn't modified (#546)
 		Json result = {{"media", media}, {"clips", clips}, {"events", events}, {"parts", parts}};
-		context.emit("recording.added", result);
+		if (discarded)
+		{
+			context.markUnrecorded(); // undo doesn't bring it back (reference manual p. 340)
+			ProjectChange added;
+			for (const Json& id : media)
+				added.media.push_back({id.get<ObjectId>(), std::nullopt, project.media.at(id.get<ObjectId>())});
+			noteNewFiles(added, context.internal()); // as an undo step would (project.newFiles)
+		}
+		context.emit(discarded ? "recording.discarded" : "recording.added", result);
 		return result;
 	}
 }

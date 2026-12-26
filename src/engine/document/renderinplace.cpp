@@ -7,9 +7,11 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
@@ -204,7 +206,7 @@ namespace gnubase::engine
 		// (markSilent in rendersnapshot.cpp), which play into the rendered tracks. With a channel soloed, renders take
 		// what plays from the project compiled without solo, and render that project. The editors' solos (Solo
 		// Instrument's Project::soloNotes, Solo Editor's Project::soloParts) leave out notes and events of the live
-		// snapshot as well, so renders don't follow them either.
+		// snapshot as well, so renders don't follow them either, nor the editors' track loops.
 		struct WithoutSolo
 		{
 			std::optional<Json> project; // without solo; none if nothing is soloed
@@ -216,7 +218,7 @@ namespace gnubase::engine
 		{
 			WithoutSolo result;
 			result.snapshot = &live;
-			if (project.soloNotes.empty() && !project.soloParts &&
+			if (project.soloNotes.empty() && !project.soloParts && project.trackLoops.empty() &&
 				std::none_of(project.channels.begin(), project.channels.end(),
 					[](const auto& entry) { return entry.second.solo; }) &&
 				std::none_of(project.trackById.begin(), project.trackById.end(),
@@ -229,6 +231,7 @@ namespace gnubase::engine
 				entry.second.solo = false;
 			unsoloed.soloNotes.clear();
 			unsoloed.soloParts.reset();
+			unsoloed.trackLoops.clear();
 			result.compiled = compile(unsoloed, live.revision);
 			result.snapshot = result.compiled.get();
 			result.project = toJson(unsoloed);
@@ -370,7 +373,8 @@ namespace gnubase::engine
 			// into (#74): their own events and parts.
 			std::set<ObjectId> silent;
 			// Those of them that play an instrument the channel's audio goes through: their parts are in the render, as
-			// an instrument may let the audio through only while a note plays (reference manual p. 996).
+			// an instrument may let the audio through only while a note plays (reference manual p. 996). And those
+			// whose notes restart a modulator of the channel or of what it plays into (#187).
 			std::set<ObjectId> notes;
 		};
 
@@ -388,6 +392,12 @@ namespace gnubase::engine
 						[&project, from](ObjectId instrument) { return midiEventLoops(project, instrument, from); }))
 					result.notes.insert(id);
 			}
+			const std::set<ObjectId> path = signalPath(project, channel).channels;
+			for (const Modulator& modulator : project.modulators)
+				if (retriggeredByNotes(modulator) && result.silent.count(modulator.trigger) != 0 &&
+					(result.silent.count(modulator.track) == 0 || result.notes.count(modulator.track) != 0 ||
+						path.count(project.trackById.at(modulator.track).channel) != 0))
+					result.notes.insert(modulator.trigger);
 			return result;
 		}
 
@@ -710,14 +720,14 @@ namespace gnubase::engine
 			input["tracks"].push_back(value);
 			Json channel = toJson(project.channels.at(track.channel));
 			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
-					 "midiInput", "inputTransformer"})
+					 "inputChannel", "midiInput", "inputTransformer"})
 				channel.erase(key);
 			if (preFader && track.type != TrackType::Midi)
 			{
 				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
-					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})
+					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass", "surround"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -738,7 +748,8 @@ namespace gnubase::engine
 				{
 					const auto type = lane.target.type;
 					const bool pan = type == AutomationTargetType::Pan || type == AutomationTargetType::PanLeft ||
-						type == AutomationTargetType::PanRight;
+						type == AutomationTargetType::PanRight ||
+						(type == AutomationTargetType::Strip && isSurroundPan(lane.target.parameter));
 					const bool fader =
 						type == AutomationTargetType::Volume || type == AutomationTargetType::Mute || (pan && !panned);
 					if (!preFader || track.type == TrackType::Midi || !fader)
@@ -952,6 +963,7 @@ namespace gnubase::engine
 								createFreeFile(render->mixdown.parent_path(), render->mixdown.filename());
 							written.push_back(path.u8string());
 							Json mixed = mixFiles(parts, path, render->sampleFormat, render->sampleRate);
+							mixed["format"] = render->files.front().at("format"); // every part's
 							removeFiles(parts);
 							written = {path.u8string()};
 							render->files = {std::move(mixed)};
@@ -1375,8 +1387,7 @@ namespace gnubase::engine
 							[id](const RenderChannel& candidate) { return candidate.track == id; });
 						if (channel == channels.end())
 							return ChannelFormat::None;
-						const ChannelFormat panned = pannerOutput(channel->panner);
-						return panned == ChannelFormat::None ? channel->format : panned;
+						return channelOutputFormat(*channel);
 					};
 					for (const ObjectId id : tracks)
 						require(completePath(parameters) || format(id) == format(tracks.front()),
@@ -1511,6 +1522,10 @@ namespace gnubase::engine
 							toJson(completeSignalPath(project, track.channel, mode == "completeSignalPathMasterFx"));
 						left = leftOutTracks(project, track.channel);
 					}
+					else if (split) // the notes that restart its modulators, whatever parts are selected
+					{
+						left["noteTracks"] = leftOutTracks(project, track.channel).at("noteTracks");
+					}
 					for (const auto& group : groups[i])
 					{
 						render->tracks.push_back(track.id);
@@ -1529,7 +1544,7 @@ namespace gnubase::engine
 							request["renderEvents"] = group.events;
 							request["keyTracks"] = keyTracks(project, snapshot, track.channel);
 						}
-						if (complete)
+						if (!left.is_null())
 							request.update(left);
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
@@ -1651,8 +1666,9 @@ namespace gnubase::engine
 						{"index",
 							std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), source.id)) +
 								1}};
+					// The bus's or, of a mixdown, the panners' format, by name: several have as many channels.
 					if (complete || !render->mixdown.empty())
-						trackParameters["channels"] = mediaFile.at("channels");
+						trackParameters["format"] = files[i].at("format");
 					else
 						trackParameters["format"] = formatName(from.format);
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.
@@ -1697,11 +1713,16 @@ namespace gnubase::engine
 						channel.panLeft = from.panLeft;
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
+						channel.sections.surround = from.sections.surround;
 					}
 					std::vector<ObjectId> slots;
 					const bool dry = mode == "dry";
 					if (dry)
+					{
+						const SurroundPan surround = channel.sections.surround;
 						channel.sections = from.sections;
+						channel.sections.surround = surround; // as the pan above
+					}
 					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
 					{

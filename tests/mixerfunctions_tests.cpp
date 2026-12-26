@@ -75,7 +75,8 @@ TEST_CASE("mixer.resetChannels resets the given channels and busses in one undo 
 	const ObjectId output = f.call("project.get").at("busses").at(1).at("id").get<ObjectId>();
 	const ObjectId effect = f.channel("effect");
 	f.call("channel.set",
-		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"mute", true}, {"solo", true}, {"pre", {{"gain", 3.0}}},
+		{{"channel", audio}, {"volume", -6.0}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 50.0}}},
+			{"mute", true}, {"solo", true}, {"pre", {{"gain", 3.0}}},
 			{"eq", {{"bands", {{{"band", 1}, {"on", true}, {"gain", 4.0}}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -10.0}}}}});
 	f.call("plugin.insert", {{"channel", audio}, {"plugin", "builtin:eq"}});
@@ -89,6 +90,8 @@ TEST_CASE("mixer.resetChannels resets the given channels and busses in one undo 
 	const Json channel = f.find("channels", audio);
 	CHECK(channel.at("volume") == 0.0);
 	CHECK(channel.at("pan") == 0.0);
+	CHECK(channel.at("surround") == f.find("channels", effect).at("surround")); // the defaults
+	CHECK(channel.at("surround").at("front") == 1.0);
 	CHECK(channel.at("mute") == false);
 	CHECK(channel.at("solo") == false);
 	CHECK(channel.at("pre").at("gain") == 3.0); // the pre section stays
@@ -114,6 +117,7 @@ TEST_CASE("mixer.resetChannels resets the given channels and busses in one undo 
 	const Json back = f.find("channels", audio);
 	CHECK(back.at("volume") == -6.0);
 	CHECK(back.at("pan") == -0.5);
+	CHECK(back.at("surround").at("front") == -1.0);
 	CHECK(back.at("mute") == true);
 	CHECK(back.at("eq").at("bands").at(0).at("gain") == 4.0);
 	CHECK(back.at("sends").at(0).at("destination") == effect);

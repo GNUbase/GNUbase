@@ -2,6 +2,7 @@
 #include "engine/audio/sequencer.h"
 
 #include "engine/audio/automation.h"
+#include "engine/document/layered.h"
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
 #include "engine/midi/articulationmaps.h"
@@ -14,11 +15,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -102,6 +105,7 @@ namespace gnubase::engine
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics:
 				return -1;
 			}
 			return -1;
@@ -187,6 +191,99 @@ namespace gnubase::engine
 			const auto found = std::lower_bound(first, order.begin() + lane.last, position,
 				[&](uint32_t i, int64_t at) { return positionOf(events[i]) < at; });
 			return found == first ? nullptr : &events[*std::prev(found)];
+		}
+
+		constexpr uint32_t g_expressionKinds = 256; // more than there are expressions a note's points can have
+		static_assert(plugin::expressionId(plugin::NoteExpression::MidiControlLast) < g_expressionKinds);
+
+		// The first of the expression kinds (MidiSequence::expressionLanes) of a note, or, with pitch 0, of its
+		// channel.
+		uint32_t expressionKinds(uint32_t output, uint8_t channel, uint8_t pitch) noexcept
+		{
+			return ((((output * 16) + (channel % 16U)) * 128) + (pitch % 128U)) * g_expressionKinds;
+		}
+
+		// Whether an expression is a MIDI message for its whole channel, not for its note alone.
+		bool isChannelWide(plugin::NoteExpression type) noexcept
+		{
+			return type >= plugin::NoteExpression::MidiPitchBend && type <= plugin::NoteExpression::MidiControlLast &&
+				type != plugin::NoteExpression::MidiPolyPressure;
+		}
+
+		// The MIDI expression that plays the same message as a controller event of the parts, if any.
+		std::optional<plugin::NoteExpression> sameMessage(const RenderController& controller)
+		{
+			switch (controller.type)
+			{
+			case ControllerType::Control:
+				return static_cast<plugin::NoteExpression>(
+					plugin::expressionId(plugin::NoteExpression::MidiControlFirst) + (controller.number % 128U));
+			case ControllerType::PitchBend:
+				return plugin::NoteExpression::MidiPitchBend;
+			case ControllerType::ChannelPressure:
+				return plugin::NoteExpression::MidiAftertouch;
+			case ControllerType::PolyPressure:
+				return plugin::NoteExpression::MidiPolyPressure;
+			default:
+				return std::nullopt;
+			}
+		}
+
+		// Command thread: MidiSequence::chasedExpressions and expressionLanes.
+		void indexExpressions(MidiSequence& sequence)
+		{
+			using plugin::NoteExpression;
+			sequence.chasedExpressions.clear();
+			sequence.expressionLanes.clear();
+			std::vector<std::pair<uint32_t, ChasedExpression>> found;
+			const auto add = [&found](uint32_t output, uint8_t channel, uint8_t pitch, const ChasedExpression& chased)
+			{
+				const uint32_t first =
+					expressionKinds(output, channel, isChannelWide(chased.type) ? uint8_t{0} : pitch);
+				found.emplace_back(first + plugin::expressionId(chased.type), chased);
+			};
+			std::bitset<g_expressionKinds> types;
+			for (const RenderExpression& point : sequence.expressions)
+				types.set(plugin::expressionId(point.type) % g_expressionKinds);
+			if (types.none())
+				return;
+			// At one position the parts' events play before the notes' expression.
+			for (const RenderController& controller : sequence.controllers)
+				if (const std::optional<NoteExpression> type = sameMessage(controller);
+					type && types.test(plugin::expressionId(*type)))
+					add(controller.output, controller.channel, static_cast<uint8_t>(controller.number),
+						{controller.position, 0.0, *type, true});
+			for (const RenderExpression& point : sequence.expressions)
+			{
+				// Data entry and the parameter numbers only mean something in their order, as in chaseKind.
+				const uint32_t number =
+					plugin::expressionId(point.type) - plugin::expressionId(NoteExpression::MidiControlFirst);
+				if (number != 6 && number != 38 && (number < 98 || number > 101))
+					add(point.output, point.channel, point.pitch, {point.position, point.value, point.type, false});
+			}
+			std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b)
+				{ return std::tie(a.first, a.second.position) < std::tie(b.first, b.second.position); });
+			sequence.chasedExpressions.reserve(found.size());
+			for (const auto& [kind, chased] : found)
+			{
+				const auto at = static_cast<uint32_t>(sequence.chasedExpressions.size());
+				if (sequence.expressionLanes.empty() || sequence.expressionLanes.back().kind != kind)
+					sequence.expressionLanes.push_back({kind, at, at});
+				sequence.expressionLanes.back().last = at + 1;
+				sequence.chasedExpressions.push_back(chased);
+			}
+		}
+
+		// The expression lanes of a note, or, with pitch 0, of its channel.
+		std::pair<const ChaseLane*, const ChaseLane*> lanesOf(
+			const MidiSequence& sequence, const RenderNote& note, uint8_t pitch) noexcept
+		{
+			const uint32_t kind = expressionKinds(note.output, note.channel, pitch);
+			const ChaseLane* const first = sequence.expressionLanes.data();
+			const ChaseLane* const last = first + sequence.expressionLanes.size();
+			const auto before = [](const ChaseLane& lane, uint32_t wanted) { return lane.kind < wanted; };
+			const ChaseLane* const from = std::lower_bound(first, last, kind, before);
+			return {from, std::lower_bound(from, last, kind + g_expressionKinds, before)};
 		}
 
 		graph::ProcessEvent noteEvent(graph::ProcessEvent::Type type, uint16_t index, uint32_t offset)
@@ -281,6 +378,7 @@ namespace gnubase::engine
 			case ControllerType::Text: // never rendered: meta events play nothing
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics: // never rendered: they play as their track's mapping says
 				event.type = Type::SysEx;
 				event.channel = 0;
 				event.key = 0;
@@ -525,7 +623,7 @@ namespace gnubase::engine
 	MidiSequencer::MidiSequencer(std::shared_ptr<plugin::Factory> effects)
 		: m_factory(effects ? std::move(effects) : builtinEffects()),
 		  m_sequence(std::make_unique<const MidiSequence>()), m_input(graph::g_maxEventsPerBlock),
-		  m_direct(graph::g_maxEventsPerBlock),
+		  m_direct(graph::g_maxEventsPerBlock), m_playedInput(graph::g_maxEventsPerBlock),
 		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock)),
 		  m_live(std::make_shared<LiveControls>()), m_overdubbed(graph::g_maxEventsPerBlock)
 	{
@@ -575,6 +673,7 @@ namespace gnubase::engine
 											 : -1;
 			},
 			sequence->noteOrder, sequence->noteLanes);
+		indexExpressions(*sequence);
 
 		// The chase's scratch holds the kinds the chase tracks use, its parameter slots included: sized by the
 		// sequence, not a fixed table in the sequencer.
@@ -597,6 +696,7 @@ namespace gnubase::engine
 		sequence->chaseScratch.chased.resize(kinds);
 		sequence->chaseScratch.order.resize(kinds);
 		sequence->chaseScratch.resent.resize(kinds);
+		sequence->chaseScratch.expressed.resize(sequence->expressionLanes.size());
 
 		// An effect that stops playing loses its state: one that plays again starts afresh, and so does one that
 		// moves above or below the divider or to another output, or a send whose events come from elsewhere (the
@@ -813,6 +913,8 @@ namespace gnubase::engine
 		m_thruPedals.fill(false);
 		m_thruHolds = false;
 		m_live->clear();
+		m_layerPlayed = {};
+		m_layerDirect = {};
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -888,6 +990,8 @@ namespace gnubase::engine
 			else if (!sequence.effects.empty())
 				m_effectEvents.add(event);
 		}
+		m_playedInput.clear();
+		takeLayerInput(sequence);
 		context.eventsOut.nextSource();
 		context.eventsOut.merge(m_direct);
 		context.eventsOut.nextSource();
@@ -1447,6 +1551,10 @@ namespace gnubase::engine
 				event.output = output;
 			}
 			out.add(event);
+			if (graph::endsNotes(event))
+				m_playedInput.addEnd(event);
+			else
+				m_playedInput.add(event);
 			m_live->follow(event);
 			if (event.type != graph::ProcessEvent::Type::NoteOn && event.type != graph::ProcessEvent::Type::NoteOff)
 				continue;
@@ -1799,6 +1907,48 @@ namespace gnubase::engine
 		return true;
 	}
 
+	size_t MidiSequencer::chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
+		uint8_t chase, uint32_t offset, graph::EventBuffer* out) noexcept
+	{
+		size_t count = 0;
+		const auto send = [&](const ChaseLane& lane) noexcept
+		{
+			uint8_t& sent =
+				sequence.chaseScratch.expressed[static_cast<size_t>(&lane - sequence.expressionLanes.data())];
+			if (sent != 0) // a channel's message, with an earlier note
+				return;
+			const auto first = sequence.chasedExpressions.begin() + lane.first;
+			const auto last = sequence.chasedExpressions.begin() + lane.last;
+			const auto found = std::lower_bound(
+				first, last, position, [](const ChasedExpression& each, int64_t at) { return each.position < at; });
+			if (found == first || (found != last && found->position == position)) // none yet, or one plays there
+				return;
+			const ChasedExpression& chased = *std::prev(found);
+			if (chased.own || chased.position < note.start)
+				return;
+			graph::ProcessEvent event =
+				midi::expressionEvent(chased.type, chased.value, note.channel, note.pitch, offset);
+			if ((event.type == graph::ProcessEvent::Type::Controller && (chase & g_chaseControllers) == 0) ||
+				(event.type == graph::ProcessEvent::Type::PitchBend && (chase & g_chasePitchBend) == 0))
+				return;
+			++count;
+			if (out == nullptr)
+				return;
+			event.output = note.output;
+			out->add(event);
+			sent = 1;
+		};
+		const auto [first, last] = lanesOf(sequence, note, note.pitch);
+		std::for_each(first, last, send);
+		if (note.pitch % 128 == 0) // the channel's are among them
+			return count;
+		const auto [channelFirst, channelLast] = lanesOf(sequence, note, 0);
+		for (const ChaseLane* lane = channelFirst; lane != channelLast; ++lane)
+			if (isChannelWide(sequence.chasedExpressions[lane->first].type))
+				send(*lane);
+		return count;
+	}
+
 	bool MidiSequencer::chaseNotes(
 		const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept
 	{
@@ -1814,18 +1964,28 @@ namespace gnubase::engine
 				m_chasedNotes[count++] = static_cast<uint32_t>(note - sequence.notes.data());
 		}
 		std::sort(m_chasedNotes.begin(), m_chasedNotes.begin() + static_cast<std::ptrdiff_t>(count));
+		std::vector<uint8_t>& sent = sequence.chaseScratch.expressed;
+		std::fill(sent.begin(), sent.end(), uint8_t{0});
+		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
 		for (size_t i = 0; i < count; ++i)
 		{
 			RenderNote note = sequence.notes[m_chasedNotes[i]];
 			uint16_t velocity = 0;
 			if (!note.playsOn(m_pass, velocity))
 				continue;
+			const bool sounding = note.end > position; // else a key switch
 			note.velocity = velocity;
 			note.end = std::max(note.end, position + 1);
 			const auto index = static_cast<uint16_t>(((note.channel % 16) * 128) + (note.pitch % 128));
-			if (!(note.output == 0 ? sounds(index) : routedIndex(index, note.output) < 2 * g_notes) &&
-				!noteOn(note, offset, out)) // sounds: chased in an earlier block
+			if (note.output == 0 ? sounds(index) : routedIndex(index, note.output) < 2 * g_notes)
+				continue; // chased in an earlier block
+			// The note comes with its whole expression or in a later block.
+			const size_t expressed =
+				sounding && !sent.empty() ? chaseExpression(sequence, note, position, chase, offset, nullptr) : 0;
+			if ((expressed > 0 && out.size() + expressed + 1 > out.capacity()) || !noteOn(note, offset, out))
 				return false;
+			if (expressed > 0)
+				chaseExpression(sequence, note, position, chase, offset, &out);
 		}
 		return true;
 	}
@@ -2307,6 +2467,7 @@ namespace gnubase::engine
 			}
 			return;
 		}
+		m_playedInput.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset));
 		if (out.add(noteEvent(graph::ProcessEvent::Type::NoteOff, index, offset)))
 		{
 			m_inputHeld[index] = false;
@@ -2498,6 +2659,106 @@ namespace gnubase::engine
 	{
 		for (size_t control = 0; control < controls.size(); ++control)
 			controls.at(control) = static_cast<uint16_t>(controls.at(control) & live.at(control));
+	}
+
+	void MidiSequencer::takeLayerInput(const MidiSequence& sequence) noexcept
+	{
+		if (sequence.layerSource.get() != m_layerSource)
+		{
+			releaseLayer(m_layerPlayed, m_input);
+			releaseLayer(m_layerDirect, m_direct);
+			m_layerSource = sequence.layerSource.get();
+		}
+		if (m_layerSource == nullptr)
+			return;
+		passLayer(sequence.layer, m_layerSource->playedInput(), m_layerPlayed, m_input);
+		passLayer(sequence.layer, m_layerSource->m_direct, m_layerDirect, m_direct);
+	}
+
+	void MidiSequencer::passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
+		graph::EventBuffer& to) noexcept
+	{
+		using Type = graph::ProcessEvent::Type;
+		constexpr auto nowhere = static_cast<uint16_t>(g_notes);
+		to.nextSource();
+		for (graph::ProcessEvent event : from)
+		{
+			const int note = graph::noteKey(event);
+			if (note < 0)
+			{
+				const bool passes = event.type == Type::SysEx || (layer.channels >> (event.channel % 16U) & 1U) != 0;
+				const bool pedal = event.type == Type::Controller && graph::holdsNotes(event.key);
+				const size_t held = (size_t{event.channel % 16U} * 128) + (event.key % 128U);
+				if (pedal && graph::endsNotes(event))
+				{
+					// A pedal's release passes every filter (layerPassesController).
+					holds.pedals.reset(held);
+					to.addEnd(event);
+				}
+				else if (passes)
+				{
+					if (pedal)
+						holds.pedals.set(held);
+					holds.any = holds.any || pedal;
+					to.add(event);
+				}
+				continue;
+			}
+			uint16_t& target = holds.to[static_cast<size_t>(note)];
+			const auto send = [&event, &target, &to](bool ends)
+			{
+				event.channel = static_cast<uint8_t>(target / 128);
+				event.key = static_cast<uint8_t>(target % 128);
+				return ends ? to.addEnd(event) : to.add(event);
+			};
+			if (event.type == Type::NoteOn)
+			{
+				const int key = event.key + layer.transpose;
+				const bool passes =
+					layerPasses(layer, event.key, midi::velocityToMidi1(event.velocity), event.channel % 16) &&
+					key >= 0 && key <= 127;
+				const auto next = passes ? static_cast<uint16_t>((int{event.channel % 16} * 128) + key) : nowhere;
+				// Played again before its note-off, through another filter: the first one ends.
+				if (target != nowhere && target != next)
+				{
+					graph::ProcessEvent end = event;
+					end.type = Type::NoteOff;
+					end.channel = static_cast<uint8_t>(target / 128);
+					end.key = static_cast<uint8_t>(target % 128);
+					to.addEnd(end);
+				}
+				target = next;
+				if (next != nowhere && !send(false))
+					target = nowhere; // no room: it doesn't play, so nothing has to end
+				holds.any = holds.any || target != nowhere;
+			}
+			else if (target != nowhere)
+			{
+				send(event.type == Type::NoteOff);
+				if (event.type == Type::NoteOff)
+					target = nowhere;
+			}
+		}
+	}
+
+	void MidiSequencer::releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept
+	{
+		if (!holds.any)
+			return;
+		to.nextSource();
+		for (const uint16_t note : holds.to)
+			if (note != g_notes)
+				to.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, note, 0));
+		graph::ProcessEvent release;
+		release.type = graph::ProcessEvent::Type::Controller;
+		for (size_t pedal = 0; pedal < holds.pedals.size(); ++pedal)
+			if (holds.pedals.test(pedal))
+			{
+				release.channel = static_cast<uint8_t>(pedal / 128);
+				release.key = static_cast<uint8_t>(pedal % 128);
+				to.addEnd(release);
+			}
+		holds = {};
 	}
 
 	MidiSendTap::MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot, uint32_t id)

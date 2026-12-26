@@ -145,7 +145,7 @@ namespace gnubase::engine
 				if (target.type == AutomationTargetType::Instrument)
 					shown["instrumentParameters"] = nullptr;
 			}
-			for (const char* key : {"pre", "eq", "strip"})
+			for (const char* key : {"pre", "eq", "strip", "surround"})
 				if (shown.contains(key))
 					shown[key] = toJson(sections).at(key);
 			if (shown.contains("midiInserts"))

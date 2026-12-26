@@ -75,11 +75,11 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   the recorder, and plugins get it as `plugin::Transport::Recording`.
 - **What the transport keeps** (#2881, reference manual pp. 313-319). The project file has the cursor, the locators,
   cycle, the punch settings and the pre-roll and post-roll (`TransportState`, [project-files.md](project-files.md)); the
-  start mode, return to start position and the record modes are the user's, in the settings `transport.startMode`,
-  `transport.returnToStart`, `transport.audioRecordMode`, `transport.midiRecordMode` and
+  start mode, return to start position and the audio and MIDI record modes are the user's, in the settings
+  `transport.startMode`, `transport.returnToStart`, `transport.audioRecordMode`, `transport.midiRecordMode` and
   `transport.midiCycleRecordMode`, which `transport.set` and `transport.toggle` write and the transport follows. A new
-  tempo map or sample rate keeps the cursor, the locators, the punch points and where playback started and stops at
-  their musical positions (`Transport::retime`), and `transport.changed` announces it. The transport holds samples; a
+  tempo map or sample rate keeps the cursor, the locators, the punch points, where playback started and stops and
+  where a count-in's recording starts at their musical positions (`Transport::retime`), and `transport.changed` announces it. The transport holds samples; a
   position on a grid of quarter notes down to 128ths and their tuplets is taken for exactly that position
   (`time::gridTicks`), so a loop set on bar lines stays on them to the sample, while a position off the grid may round
   by a sample at each change. The command thread sends the change with the generation of the graph program that brings
@@ -131,7 +131,8 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   bank select precedes its program change). A kind with an event at the position itself, on any of the tracks chased,
   isn't chased: that event plays there. Then the controller events at the position, then the notes that sound there: of
   each channel and pitch the last note that started before the position, with its velocity, if it hasn't ended, so a
-  pitch that started again sounds as the later note; then the notes that start there. A locate while stopped sends the
+  pitch that started again sounds as the later note, and with its per-note expression as it is there (#1516,
+  [note-expression.md](note-expression.md)); then the notes that start there. A locate while stopped sends the
   controller events alone, up to and including those at the cursor (a program change on a part's first tick), so the
   instrument is ready for live playing. The user settings `midi.chaseNotes`, `midi.chaseControllers`,
   `midi.chasePrograms` and `midi.chasePitchBend` (all on) choose what is chased; channel and polyphonic pressure and

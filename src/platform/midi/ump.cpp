@@ -79,6 +79,79 @@ namespace gnubase::midi
 		return count;
 	}
 
+	size_t receiveMidi2Voice(uint32_t word0, uint32_t word1, std::array<audio::MidiMessage, 4>& out) noexcept
+	{
+		const std::array<uint32_t, 2> packet{word0 & 0xF0FFFFFFU, word1};
+		const uint32_t status = (word0 >> 20U) & 0xFU;
+		if (status <= 0x1U || status == 0x6U) // per-note controllers and pitch bend
+		{
+			out[0] = {};
+			out[0].packet = packet;
+			return 1;
+		}
+		const size_t count = decodeMidi2Voice(word0, word1, out);
+		if (count == 1)
+			out[0].packet = packet;
+		return count;
+	}
+
+	std::array<uint32_t, 2> midi2Packet(const audio::MidiMessage& message) noexcept
+	{
+		if (message.packet[0] != 0)
+			return message.packet;
+		const uint32_t status = message.bytes[0] & 0xF0U;
+		if (messageSize(message.bytes[0]) == 0 || status == 0xF0U)
+			return midi1Packet(message);
+		const uint32_t data1 = message.bytes[1] & 0x7FU;
+		const uint32_t data2 = message.bytes[2] & 0x7FU;
+		const auto packet = [&message](uint32_t statusBits, uint32_t index, uint32_t value)
+		{
+			return std::array<uint32_t, 2>{
+				(0x4U << 28U) | ((statusBits | (message.bytes[0] & 0xFU)) << 16U) | index, value};
+		};
+		// ponytail: bank selects, RPNs and NRPNs stay control changes, as in the plugin hosts' NoteConverter; collect
+		// them per channel if a device wants MIDI 2.0's own messages for them.
+		switch (status)
+		{
+		case 0x90U:
+			if (data2 == 0) // MIDI 1.0's other note-off, which MIDI 2.0 doesn't have
+				return packet(0x80U, data1 << 8U, 0x80000000U);
+			return packet(
+				status, (data1 << 8U) | message.attributeType, (scaleUp(data2, 7, 16) << 16U) | message.attributeData);
+		case 0x80U:
+			return packet(status, data1 << 8U, scaleUp(data2, 7, 16) << 16U);
+		case 0xC0U:
+			return packet(status, 0, data1 << 24U);
+		case 0xD0U:
+			return packet(status, 0, scaleUp(data1, 7, 32));
+		case 0xE0U:
+			return packet(status, 0, scaleUp((data2 << 7U) | data1, 14, 32));
+		default: // poly pressure and controllers
+			return packet(status, data1 << 8U, scaleUp(data2, 7, 32));
+		}
+	}
+
+	std::array<uint32_t, 2> midi1Packet(const audio::MidiMessage& message) noexcept
+	{
+		const uint32_t status = message.bytes[0];
+		if (messageSize(message.bytes[0]) == 0)
+			return {};
+		return {((status >= 0xF0U ? 0x1U : 0x2U) << 28U) | (status << 16U) | (uint32_t{message.bytes[1]} << 8U) |
+				message.bytes[2],
+			0};
+	}
+
+	bool decodeMidi1(uint32_t word, audio::MidiMessage& message) noexcept
+	{
+		message = {};
+		const std::array<uint8_t, 3> bytes{static_cast<uint8_t>(word >> 16U),
+			static_cast<uint8_t>((word >> 8U) & 0x7FU), static_cast<uint8_t>(word & 0x7FU)};
+		message.size = static_cast<uint8_t>(messageSize(bytes[0]));
+		for (size_t i = 0; i < message.size; ++i)
+			message.bytes.at(i) = bytes.at(i);
+		return message.size > 0;
+	}
+
 	uint32_t scaleUp(uint32_t value, int fromBits, int toBits) noexcept
 	{
 		// Values up to the center shift; above it the bits below the top one repeat to fill the new low bits, so the

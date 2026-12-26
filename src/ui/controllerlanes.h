@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/controllernames.h"
+#include "ui/editorgrid.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -24,6 +25,7 @@
 namespace Rml
 {
 	class Element;
+	class ElementDocument;
 }
 
 namespace gnubase::time
@@ -82,6 +84,9 @@ namespace gnubase::ui
 		// editor tells the lanes where the markers its user setting ui.markerLines shows are, as it draws them in the
 		// note display. They take no mouse input.
 		void setMarkers(std::vector<int64_t> ticks);
+		// The note display's lines of bars, beats and the grid (#2895), which the lanes show from the next show or
+		// setRange on.
+		void setGrid(EditorGrid grid) { m_gridLines = std::move(grid); }
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
@@ -93,7 +98,8 @@ namespace gnubase::ui
 		// The project cursor in project ticks, as the lanes follow it (transport.changed, and the playback position
 		// while playing): where the note context menu's Paste goes.
 		int64_t cursorTicks() const { return m_time.tempo.toTicks(m_cursor, m_time.sampleRate); }
-		// Called when the project cursor moves, for the note context menu's Paste state.
+		bool playing() const { return m_playing; }
+		// Called when the project cursor moves and when playback starts or stops.
 		void setCursorChanged(std::function<void()> changed) { m_cursorChanged = std::move(changed); }
 		// Acoustic Feedback for velocity edits (reference manual p. 1259): while the view has acousticFeedback on, a
 		// gesture on the velocity lane calls it with the pitch and MIDI velocity of the note it edits, whenever they
@@ -132,6 +138,9 @@ namespace gnubase::ui
 		// lane its selected directions and attributes, not the notes (p. 1289), in one undo step.
 		void removeSelected();
 		bool canRemove() const;
+		// With the Dynamics lane focused, moves the selected dynamics events through the list of symbols, up toward
+		// louder ones (p. 1178). False with another lane or none.
+		bool stepDynamics(int steps);
 		// The selected controller events, to the lane clipboard.
 		void cutSelected();
 		void copySelected();
@@ -151,10 +160,11 @@ namespace gnubase::ui
 			int64_t start = 0; // project ticks
 			int64_t end = 0;
 			bool editable = false;
-			engine::Json json;  // the part as project.get lists it
-			uint64_t map = 0;   // its track's articulation map, 0 for none
-			uint64_t track = 0; // its track, for the pitchbend lane's grid settings (#737)
-			engine::Json grid;  // the track's pitchbendGrid, as track.set takes it
+			engine::Json json;     // the part as project.get lists it
+			uint64_t map = 0;      // its track's articulation map, 0 for none
+			uint64_t track = 0;    // its track, for the pitchbend lane's grid settings (#737)
+			engine::Json grid;     // the track's pitchbendGrid, as track.set takes it
+			bool dynamics = false; // whether the track's dynamics mapping is active (#737)
 		};
 
 		// A bar or step of a lane: a note's value or a controller event's, 0 to 1 from the lane's bottom to its top.
@@ -182,6 +192,9 @@ namespace gnubase::ui
 			bool curveHandle = false;
 			int64_t curveFrom = 0;       // project ticks of the event before
 			double curveFromValue = 0.0; // its value
+			// What a SysEx or dynamics event shows: its bytes or its symbol. The braced inits that leave it out need
+			// the initializer, or GCC and Clang warn. NOLINTNEXTLINE(readability-redundant-member-init): see above
+			std::string text{};
 		};
 
 		struct Lane
@@ -229,7 +242,7 @@ namespace gnubase::ui
 		void release(Rml::Event& event);
 		void menuItem(Rml::Element& menu, Rml::Element& item);
 		// The menus' ids and items, in m_menus' order; the setup and pitch menus' are render's.
-		std::array<std::pair<const char*, std::string>, 6> menus() const;
+		std::array<std::pair<const char*, std::string>, 7> menus() const;
 		// The pitch of the first selected note, if it's in a part shown.
 		std::optional<int> selectedPitch() const;
 		// The menus without the controllers of ui.hiddenControllers and with those of ui.parameterControllers (p.
@@ -238,7 +251,15 @@ namespace gnubase::ui
 		// Fills the menus again, as the hidden controllers, the names or the track's device changed them.
 		void refreshMenus();
 		void followPlayback(); // watches the playback position while playing
+		// A dialog of the resource folder, not shown yet, or null with a warning when it doesn't load.
+		Rml::ElementDocument* loadDialog(const char* file) const;
+		void placeCursor(); // the project cursor over the lanes (#2880), but in the in-place editor
 		void openPresetDialog(const char* file);
+		// Set up Dynamic Mapping (p. 1178) for the track whose settings the lanes show, and a SysEx event's MIDI SysEx
+		// Editor (p. 1258): dialogs that send their changes themselves. A new project closes them, whose ids are
+		// others.
+		void openEventDialog(const char* file, const std::vector<std::pair<std::string, std::string>>& attributes);
+		void openDynamicsSetup();
 		void dialogEvent(Rml::Event& event);
 		// The pitchbend lane's controls (reference manual pp. 1174-1175): Snap Pitchbend Events toggles the track's
 		// snap with track.set, and Set up Grid opens the Grid Settings pane (pitchbend-grid-settings.rml) for the
@@ -282,7 +303,15 @@ namespace gnubase::ui
 		bool attributeSelected(uint64_t part, uint64_t note, const std::string& name) const;
 		// The commands that remove the Articulations lane's selected directions and attributes, none without any.
 		engine::Json articulationRemovals() const;
-		// The direction whose event pop-up menu opens (p. 1290), none for an element that isn't an editable direction.
+		// A press on a lane of events without a value, SysEx or dynamics (pp. 1158, 1177), after begin found the event
+		// pressed: the draw tool adds one at the quantize grid, the others work as on the lanes with values.
+		void addSymbol(const Lane& lane);
+		// Moves a dynamics event through the list of symbols by steps, and with a selected one every selected one, each
+		// from its own symbol (p. 1177).
+		void moveDynamics(const Item& pressed, int steps);
+		// The dynamics event that an element is or is in, on the Dynamics lane of an editable part.
+		std::optional<Item> dynamicsAt(Rml::Element* element) const;
+		// The direction or dynamics event whose pop-up menu opens (pp. 1177, 1290), none for another element.
 		void directionMenu(const Rml::Element* direction);
 		// The Articulations lane's controls: collapseGroups, expandGroups and soundSlots (pp. 1287-1288).
 		void articulationControl(const std::string& action);
@@ -300,7 +329,7 @@ namespace gnubase::ui
 		std::optional<size_t> laneAt(Rml::Element* target) const;
 		std::pair<double, double> at(const Rml::Event& event, size_t lane) const;
 		int64_t snap(double ticks, bool off) const;
-		static int64_t cell(double ticks, int64_t step); // the start of the step the ticks are in
+		int64_t cell(double ticks, int64_t step) const; // the start of the step the ticks are in
 		int64_t grid() const;
 		int64_t lengthQuantize() const;
 		// The editable part at the ticks, the active one first; with a map, only the parts whose track has it.
@@ -372,6 +401,7 @@ namespace gnubase::ui
 		// The pitchbend lane's semitones grid of the active part's track, else the first part's (#737, pp. 1173-1176).
 		engine::Json m_pitchbendGrid = engine::Json::object();
 		uint64_t m_gridTrack = 0;
+		bool m_dynamicsActive = false; // whether that track's dynamics mapping is
 		std::vector<Part> m_parts;
 		std::map<uint64_t, engine::Json> m_maps;                 // the project's articulation maps by id
 		std::map<uint64_t, size_t> m_partIndex;                  // m_parts by id
@@ -382,6 +412,7 @@ namespace gnubase::ui
 		int64_t m_to = 1;
 		const time::TempoMap* m_tempo = nullptr; // setRange's
 		std::vector<int64_t> m_markers;          // setMarkers'
+		EditorGrid m_gridLines;                  // setGrid's
 		std::string m_rml;                       // the lanes' elements as last set
 		std::vector<std::vector<Item>> m_items;  // each lane's bars or steps as last rendered
 		engine::Json m_presets = engine::Json::array();
@@ -402,9 +433,9 @@ namespace gnubase::ui
 		int m_placed = 0; // the lane list's height as placeDivider set it, dp, 0 for the stylesheet's
 		// Where a drag of the divider started: the mouse's y, px, and the lane list's height, dp.
 		std::pair<float, float> m_dividerFrom;
-		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup, context, direction, pitch menus
+		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // lane, create, setup, context, direction, pitch, dynamics
 		std::optional<size_t> m_menuLane;                    // the lane whose menu opened
-		// The direction whose event pop-up menu opened on the Articulations lane: its part and id.
+		// The direction or dynamics event whose pop-up menu opened: its part and id.
 		std::optional<std::pair<uint64_t, uint64_t>> m_menuDirection;
 		std::optional<size_t> m_keyLane; // the lane a press gave the keyboard focus, no note lane
 		bool m_focused = false;          // the root has the keyboard focus, not a menu or anything else
@@ -412,6 +443,7 @@ namespace gnubase::ui
 		// #1688): what Delete removes of a selected note. A selected note without them has all selected.
 		std::map<std::pair<uint64_t, uint64_t>, std::set<std::string>> m_attributeSelection;
 		Rml::ObserverPtr<Rml::Element> m_dialog;
+		Rml::ObserverPtr<Rml::Element> m_eventDialog;                 // openEventDialog's
 		engine::Json m_organized;                                     // the presets as Organize Presets listed them
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it's gone
 		// The context's root element that a gesture hears the mouseup in, wherever in the window the mouse goes up.

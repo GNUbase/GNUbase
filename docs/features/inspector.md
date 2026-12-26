@@ -142,6 +142,8 @@ no editor is displayed in the lower zone.
                                    instrument tracks: select[control=instrument], button.inspector-edit-instrument,
                                    select[control=program];
                                    MIDI and instrument tracks: select[control=inputTransformer]
+    [section=devicePanel]          MIDI tracks with a device: a panel of it (select[device-panel=choose]),
+                                   button[device-panel=open] and .device-controls ([midi-devices.md](midi-devices.md))
     [section=pre]                  audio channels, hidden by default: .strip-row of valuefield[param="pre.gain"],
                                    button[param="pre.phase"], button[param="pre.lowCut.on"],
                                    select[param="pre.lowCut.slope"], valuefield[param="pre.lowCut.frequency"] and the
@@ -189,6 +191,12 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
+    [section=layers]               instrument tracks and the tracks of a layered instrument (#1854,
+                                   [layered-instruments.md](layered-instruments.md)): .inspector-layers with an
+                                   .inspector-layer[layer=<track>] per layer: its name, button.inspector-layer-remove,
+                                   valuefield[control=layer-<track>-keyLow], -keyHigh, -velocityLow, -velocityHigh and
+                                   -transpose; button.inspector-layer-add, or button.inspector-layers-create for tracks
+                                   that aren't part of one
     [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
                                    .inactive, .open with its control panel, .split with its split output on),
                                    .insert-divider[gap=0..16] (.at at the divider's place, .drop where a dragged
@@ -228,7 +236,7 @@ no editor is displayed in the lower zone.
   step.
 - **Instrument** (pp. 141, 194): on instrument tracks, Routing has the track's instrument, a drop-down list of No
   Instrument and what the instrument rack's selector offers (`channel.set` `instrument`), `e` (Edit Instrument), which
-  opens the instrument's panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
+  opens the instrument's editor or panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
   instrument's programs (`instrument.loadProgram`), as the track list's Programs. Each choice is one undo step. On a
   frozen track both lists are disabled.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
@@ -303,7 +311,7 @@ no editor is displayed in the lower zone.
   slots above it are recorded, marked at their side; a line between the slots that is dragged to another place, p. 1105,
   or chosen from a drop-down list; a drag ends without moving it when the inspector shows another track before it ends,
   also one without a channel), switched-off slots dimmed, and the sends' Pre/Post MIDI Modifiers and Inserts, and per
-  slot Activate, Select Effect Type (No Effect and the effects `midiEffect.list` lists), the sends' output (Track Output
+  slot Activate, Select Effect Type (No Effect and the active effects of `midiEffect.list`), the sends' output (Track Output
   or another instrument track or a visible MIDI output port) and the edit button, which opens and closes the effect's
   control panel below the slot: a drop-down list for each parameter with options, a value field for the others, sent
   with `channel.set` `midiInserts` and `midiSends`. An effect chosen is on and its control panel opens (p. 1105). A
@@ -344,6 +352,10 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
+- **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
+  source and layers, a block per layer with its key and velocity range and its transposition (`layered.setLayer`),
+  Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks Create, which makes one of
+  the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
   slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
   click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
@@ -356,8 +368,9 @@ no editor is displayed in the lower zone.
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No
-  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's control panel opens (p. 563). A
-  loaded slot's name or its edit button opens and closes its control panel below it: a drop-down list for each parameter
+  Effect at its top, which removes the slot's effect (`plugin.remove`). The new effect's own editor opens if it has one,
+  otherwise its control panel (p. 563). A loaded slot's name opens and closes its control panel below it; its edit
+  button opens and closes the plug-in's own editor, or the panel when it has none: a drop-down list for each parameter
   with options, a value field for the others, sent with `parameter.set` (a drag, wheel turns or a held arrow key on a
   value are one undo step); a slot holding a third-party effect shows the parameters `parameter.list` reports for it,
   with the plugin's unit, once its plugin is ready and again after a preset load or A/B switch (p. 563). Bypass and
