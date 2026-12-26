@@ -13,19 +13,31 @@ include /usr/share/dpkg/buildflags.mk
 override_dh_auto_configure:
 	cp -a $(firstword $(wildcard $(OBS_SOURCES)/kuhbeat-*/)). .
 	cp -a $(OBS_SOURCES)/vst3sdk/. ext/vst3sdk/
+	# On amd64 the 32-bit plugin host is built too, next to the native one (docs/features/plugin-bridges.md).
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then bridges="-DGNUBASE_BRIDGES=x86"; else bridges=""; fi; \
 	cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-		-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF
+		-DGNUBASE_WARNINGS_AS_ERRORS=OFF -DGNUBASE_TEST_PLUGINS=OFF $$bridges
 
 override_dh_auto_build:
-	cmake --build build --target gnubase gnubase-pluginhost
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		cmake --build build --target gnubase gnubase-pluginhost gnubase-bridge-x86; \
+	else \
+		cmake --build build --target gnubase gnubase-pluginhost; \
+	fi
 
 override_dh_auto_test:
 	build/bin/gnubase --version
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		readelf -h build/bin/gnubase-pluginhost-x86 | grep -q 'Class:.*ELF32'; \
+	fi
 
 # The program finds its resources next to itself and starts the plugin host from its own folder.
 override_dh_auto_install:
 	install -Dm755 build/bin/gnubase debian/kuhbeat/usr/lib/kuhbeat/gnubase
 	install -Dm755 build/bin/gnubase-pluginhost debian/kuhbeat/usr/lib/kuhbeat/gnubase-pluginhost
+	if [ "$$DEB_HOST_ARCH" = amd64 ]; then \
+		install -Dm755 build/bin/gnubase-pluginhost-x86 debian/kuhbeat/usr/lib/kuhbeat/gnubase-pluginhost-x86; \
+	fi
 	cp -r resources debian/kuhbeat/usr/lib/kuhbeat/
 	install -d debian/kuhbeat/usr/bin
 	ln -s /usr/lib/kuhbeat/gnubase debian/kuhbeat/usr/bin/kuhbeat
