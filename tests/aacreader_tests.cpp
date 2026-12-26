@@ -394,6 +394,12 @@ TEST_CASE("the decoder gets no program config element with which it would lose a
 	const detail::AacLayout unknown = layoutOf(turned);
 	CHECK(unknown.decoderConfig.empty());
 	CHECK(unknown.speakers == std::array<uint32_t, 8>{});
+
+	// Error-resilient AAC-LC, whose blocks have no element ids: the decoder keeps its configuration and refuses it.
+	std::vector<uint8_t> resilient = config;
+	resilient[0] = static_cast<uint8_t>((resilient[0] & 0x07U) | 0x88U); // object type 17 in the upper five bits
+	CHECK(layoutOf(resilient).channels == 4);
+	CHECK(layoutOf(resilient).decoderConfig.empty());
 }
 
 TEST_CASE(

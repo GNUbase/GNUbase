@@ -294,7 +294,7 @@ namespace gnubase::engine::detail
 			if (bits.get(4) == 15)
 				bits.get(24);
 		};
-		const uint32_t objectType = bits.get(5);
+		uint32_t objectType = bits.get(5);
 		sampleRate();
 		const size_t configurationAt = bits.position();
 		if (bits.get(4) != 0)
@@ -302,7 +302,7 @@ namespace gnubase::engine::detail
 		if (objectType == 5 || objectType == 29) // SBR or parametric stereo: the output's rate, then the core's type
 		{
 			sampleRate();
-			bits.get(5);
+			objectType = bits.get(5);
 		}
 		bits.get(1); // frame length
 		if (bits.get(1) != 0)
@@ -318,8 +318,10 @@ namespace gnubase::engine::detail
 		if (losesSingle(*program))
 		{
 			// Without the PCE and with any channel configuration FAAD2 gives the channels in the block's order, however
-			// many there are.
-			if (inBlockOrder(*program))
+			// many there are. The error-resilient types from 17 on have no element ids in their blocks: FAAD2 decodes
+			// what the channel configuration says, and refuses 0, which is better than one wrong channel.
+			constexpr uint32_t firstResilientType = 17;
+			if (objectType < firstResilientType && inBlockOrder(*program))
 				layout.decoderConfig = withoutProgram(data, size, configurationAt, programAt, bits.position());
 			else
 				layout.speakers = {};
