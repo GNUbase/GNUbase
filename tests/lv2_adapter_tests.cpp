@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -144,6 +145,15 @@ namespace
 		event.key = key;
 		event.value = velocity;
 		return event;
+	}
+
+	// FNV-1a, as the adapter hashes a property's URI and a file's path: saved projects depend on it.
+	uint32_t fnv1a(std::string_view text)
+	{
+		uint32_t hash = 2166136261U;
+		for (const char c : text)
+			hash = (hash ^ static_cast<uint8_t>(c)) * 16777619U;
+		return hash;
 	}
 
 	// A function that the test bundle's library exports. The adapter has loaded it, and keeps it.
@@ -599,7 +609,8 @@ TEST_CASE("an LV2 plugin's atom sequence is in the order of its frames, and its 
 	Fixture::stop(*idle);
 
 	// A change that waits for a block is in the state saved before any block runs, a file as its path: the slot
-	// is off, the file is set, and the project is saved without playing.
+	// is off, the file is set, and the project is saved without playing. The plugin loads its file in its worker,
+	// so the waiting patch:Set's work has to run at once for the one run(0) before the state is saved.
 	const auto offline = fixture.create(g_props);
 	const std::string chosen = "/home/user/samples/offline.wav";
 	double chosenHash = 0.0;
@@ -608,9 +619,11 @@ TEST_CASE("an LV2 plugin's atom sequence is in the order of its frames, and its 
 	plugin::EventList none2(2);
 	REQUIRE(in2.push(paramEvent(*offline, "File", chosenHash)));
 	ext<plugin::Params>(*offline).flushParams(in2, none2);
+	const int workBefore = hooks().workRuns.load();
 	const std::vector<uint8_t> saved = stateOf(*offline); // no block ran: capture() gives the waiting value with run(0)
 	const std::string savedText(saved.begin(), saved.end());
 	CHECK(savedText.find(chosen) != std::string::npos);
+	CHECK(hooks().workRuns.load() > workBefore); // the file went through the worker, before the save
 	const auto fresh = fixture.create(g_props);
 	loadState(*fresh, saved);
 	Fixture::start(*fresh);
@@ -642,6 +655,26 @@ TEST_CASE("an LV2 plugin's atom sequence is in the order of its frames, and its 
 	CHECK(pathBlock.process({paramEvent(*props, "File", 12345.0, 60)}) == plugin::ProcessStatus::Continue);
 	for (size_t i = 0; i < hooks().atomLogSize; ++i)
 		CHECK(hooks().atomLog[i].kind != 2); // no path for that value: nothing was sent
+
+	// Paths the plugin itself reports stay known too, however many: it reports six of them, one per block — more
+	// than the four intake slots — and each is taken into the list on the main thread between the blocks.
+	constexpr int reported = 6;
+	CHECK(pathBlock.process({paramEvent(*props, "Plain Int", static_cast<double>(reported), 0)}) ==
+		plugin::ProcessStatus::Continue);
+	for (int i = 0; i < reported; ++i)
+	{
+		CHECK(pathBlock.process() == plugin::ProcessStatus::Continue);
+		std::string sink;
+		CHECK(extension.paramValueToText(file.id, 0.0, sink)); // the main thread takes the reported path in
+	}
+	for (int i = 0; i < reported; ++i)
+	{
+		const std::string path = "/home/user/samples/report" + std::to_string(i) + ".wav";
+		const auto hash = static_cast<double>(fnv1a(path));
+		std::string text;
+		CHECK(extension.paramValueToText(file.id, hash, text));
+		CHECK(text == path);
+	}
 	Fixture::stop(*props);
 }
 

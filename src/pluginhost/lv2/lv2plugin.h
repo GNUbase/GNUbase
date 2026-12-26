@@ -179,10 +179,10 @@ namespace gnubase::pluginhost::lv2
 			std::optional<double> missed;   // keepEvents(): the parameter's last value
 			bool pending = false;           // send a patch:Set at the next block's frame 0
 
-			// A Path property's files, by the hash that is the parameter's value. `paths` only grows, on the main
-			// thread, published through an atomic head, so the audio thread reads it without locking or allocating;
-			// the nodes stay while the plugin lives. What the plugin itself sends on the audio thread goes to
-			// `incoming`, which the main thread moves into `paths`.
+			// A Path property's files, by the hash that is the parameter's value. The list only grows, on the main
+			// thread, which owns its nodes in `pathNodes` and publishes the head atomically, so the audio thread
+			// reads it without locking or allocating. What the plugin itself sends on the audio thread goes to
+			// `incoming`, which the main thread moves into the list and gives the slot back.
 			static constexpr uint32_t g_maxPath = 4096;    // bytes
 			static constexpr uint32_t g_incomingPaths = 4; // slots for the paths the plugin sends
 			struct PathNode
@@ -192,6 +192,7 @@ namespace gnubase::pluginhost::lv2
 				std::string path;
 			};
 			std::atomic<PathNode*> pathHead{nullptr};
+			std::vector<std::unique_ptr<PathNode>> pathNodes; // main thread only: owns the list's nodes
 			struct IncomingPath
 			{
 				std::atomic<uint32_t> seq{0}; // 0 empty, odd while the audio thread writes it, even once full
@@ -200,7 +201,6 @@ namespace gnubase::pluginhost::lv2
 				std::array<char, g_maxPath> text{};
 			};
 			std::array<IncomingPath, g_incomingPaths> incoming{};
-			uint32_t incomingDrained = 0; // main thread only: how many of the slots it moved into `paths`
 		};
 
 		// What the user did with a control in the editor.
@@ -270,10 +270,11 @@ namespace gnubase::pluginhost::lv2
 		// A property's value as text: the path for a file, On/Off for a boolean, a number with its unit otherwise.
 		static bool propertyText(const Property& property, double value, std::string& text);
 		// A Path property's files, by the hash that is the value. rememberPath only runs on the main thread and only
-		// grows the list; pathText runs on both threads and reads it. What the plugin sends on the audio thread goes
-		// to Property::incoming, which the main thread moves into the list with drainIncomingPaths.
+		// grows the list; pathText and pathKnown run on both threads and read it. What the plugin sends on the audio
+		// thread goes to Property::incoming, which the main thread moves into the list with drainIncomingPaths.
 		static void rememberPath(Property& property, uint32_t hash, std::string_view path) noexcept;
 		static bool pathText(const Property& property, uint32_t hash, char* out, uint32_t& size) noexcept;
+		static bool pathKnown(const Property& property, uint32_t hash) noexcept;
 		void drainIncomingPaths() const;
 
 		using Snapshot = std::unique_ptr<LilvState, void (*)(LilvState*)>;

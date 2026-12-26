@@ -1011,21 +1011,23 @@ namespace gnubase::pluginhost::lv2
 		property.shown.store(bitsOf(value), std::memory_order_relaxed);
 	}
 
-	// [main] Adds a path to the property's list, which only grows while the plugin lives. The node is published with
-	// a release store, so the audio thread that walks the list with acquire loads sees it whole.
+	// [main] Adds a path to the property's list, which only grows while the plugin lives. The main thread owns the
+	// nodes, and the head is published with a release store, so the audio thread that walks the list with acquire
+	// loads sees each node whole.
 	void Lv2Plugin::rememberPath(Property& property, uint32_t hash, std::string_view path) noexcept
 	{
 		if (path.empty() || path.size() >= Property::g_maxPath)
 			return;
-		for (const Property::PathNode* node = property.pathHead.load(std::memory_order_acquire); node != nullptr;
-			node = node->next)
-			if (node->hash == hash)
-				return; // already there
+		if (pathKnown(property, hash))
+			return; // already there
 		try
 		{
-			auto* const node =
-				new Property::PathNode{property.pathHead.load(std::memory_order_relaxed), hash, std::string(path)};
-			property.pathHead.store(node, std::memory_order_release);
+			auto node = std::make_unique<Property::PathNode>();
+			node->next = property.pathHead.load(std::memory_order_relaxed);
+			node->hash = hash;
+			node->path.assign(path);
+			property.pathNodes.push_back(std::move(node));
+			property.pathHead.store(property.pathNodes.back().get(), std::memory_order_release);
 		}
 		catch (const std::bad_alloc&)
 		{
@@ -1050,22 +1052,31 @@ namespace gnubase::pluginhost::lv2
 		return false;
 	}
 
-	// [main] Moves what the plugin sent as paths on the audio thread into the properties' lists.
+	// [main and audio] Whether the list already has a path for the hash.
+	bool Lv2Plugin::pathKnown(const Property& property, uint32_t hash) noexcept
+	{
+		for (const Property::PathNode* node = property.pathHead.load(std::memory_order_acquire); node != nullptr;
+			node = node->next)
+			if (node->hash == hash)
+				return true;
+		return false;
+	}
+
+	// [main] Moves what the plugin sent as paths on the audio thread into the properties' lists, and gives each
+	// slot back, so that the next paths find a free one.
 	void Lv2Plugin::drainIncomingPaths() const
 	{
 		auto& self = *const_cast<Lv2Plugin*>(this);
 		for (Property& property : self.m_properties)
-		{
-			for (; property.incomingDrained < Property::g_incomingPaths; ++property.incomingDrained)
+			for (Property::IncomingPath& slot : property.incoming)
 			{
-				Property::IncomingPath& slot = property.incoming[property.incomingDrained];
 				const uint32_t seq = slot.seq.load(std::memory_order_acquire);
-				if ((seq & 1U) != 0 || seq == 0)
-					break; // unwritten, or being written now
+				if (seq != 2U)
+					continue; // unwritten, or the audio thread is writing it now
 				if (slot.size != 0 && slot.size < Property::g_maxPath)
 					rememberPath(property, slot.hash, std::string_view(slot.text.data(), slot.size));
+				slot.seq.store(0U, std::memory_order_release); // the slot is free again
 			}
-		}
 	}
 
 	Lv2Plugin::Port* Lv2Plugin::changedPort(const plugin::Event& event) noexcept
@@ -1138,7 +1149,6 @@ namespace gnubase::pluginhost::lv2
 
 	void Lv2Plugin::flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept
 	{
-		drainIncomingPaths();
 		if (!m_gate.tryEnter())
 		{
 			keepEvents(in);
@@ -1768,20 +1778,22 @@ namespace gnubase::pluginhost::lv2
 				return;
 			const std::string_view path(text, length);
 			number = static_cast<double>(hashOf(path));
-			// The audio thread can't grow the list (it would allocate), so it leaves the path for the main thread.
-			for (Property::IncomingPath& slot : property->incoming)
-			{
-				uint32_t expected = 0;
-				if (slot.seq.compare_exchange_strong(expected, 1U, std::memory_order_acq_rel))
+			// The audio thread can't grow the list (it would allocate), so it leaves a path the list doesn't have
+			// yet for the main thread, in an intake slot.
+			if (!pathKnown(*property, static_cast<uint32_t>(number)))
+				for (Property::IncomingPath& slot : property->incoming)
 				{
-					slot.hash = static_cast<uint32_t>(number);
-					slot.size = length;
-					std::memcpy(slot.text.data(), text, length);
-					slot.seq.store(2U, std::memory_order_release);
-					m_host.requestCallback(); // the main thread moves it into the list
-					break;
+					uint32_t expected = 0;
+					if (slot.seq.compare_exchange_strong(expected, 1U, std::memory_order_acq_rel))
+					{
+						slot.hash = static_cast<uint32_t>(number);
+						slot.size = length;
+						std::memcpy(slot.text.data(), text, length);
+						slot.seq.store(2U, std::memory_order_release);
+						m_host.requestCallback(); // the main thread moves it into the list
+						break;
+					}
 				}
-			}
 		}
 		else if (value->type == m_types.floatType && value->size == sizeof(float))
 		{
@@ -1920,9 +1932,9 @@ namespace gnubase::pluginhost::lv2
 		lilv_state_restore(state, m_instance.get(), setValue, this, 0, features.data());
 		// The state is only complete with the work's answers, and it may be saved before the next run().
 		m_worker.deliver();
-		m_gate.leave();
 		for (Property& property : m_properties)
 			property.pending = false; // the state's values win over what waited; they come back with patch:Get
+		m_gate.leave();
 		m_askProperties.store(true, std::memory_order_release); // read what the state set, in the next block
 	}
 
@@ -1933,6 +1945,7 @@ namespace gnubase::pluginhost::lv2
 	{
 		if (!m_instance || !m_patchIn.has_value())
 			return;
+		m_gate.enter();
 		bool any = false;
 		for (const Property& property : m_properties)
 			if (property.pending && property.writable)
@@ -1940,23 +1953,28 @@ namespace gnubase::pluginhost::lv2
 				any = true;
 				break;
 			}
-		if (!any)
-			return;
-		m_gate.enter();
-		const bool wasActive = m_active;
-		if (!wasActive)
+		if (any)
 		{
-			activateInstance();
-			connect();
+			const bool wasActive = m_active;
+			if (!wasActive)
+			{
+				activateInstance();
+				connect();
+			}
+			// A plugin that passes a patch:Set on with schedule_work, as a sampler its file, only gets it in its
+			// state through the work's answer, so the work runs at once for this one run() and run() delivers it.
+			const bool wasOffline = m_worker.offline();
+			m_worker.setOffline(true);
+			beginAtoms();
+			for (Property& property : m_properties)
+				if (std::exchange(property.pending, false) && property.writable)
+					addPatchSet(0, property, property.value);
+			endAtoms();
+			run(0);
+			m_worker.setOffline(wasOffline);
+			if (!wasActive)
+				deactivateInstance();
 		}
-		beginAtoms();
-		for (Property& property : m_properties)
-			if (std::exchange(property.pending, false) && property.writable)
-				addPatchSet(0, property, property.value);
-		endAtoms();
-		run(0);
-		if (!wasActive)
-			deactivateInstance();
 		m_gate.leave();
 	}
 

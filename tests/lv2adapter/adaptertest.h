@@ -24,6 +24,7 @@ namespace gnubase::lv2test
 		std::atomic<bool> overlapped{false};  // two of these calls came at the same time for one instance
 		std::atomic<bool> holdRestore{false}; // restore() waits until this is false
 		std::atomic<bool> restoring{false};   // it does
+		std::atomic<int> workRuns{0};         // how often the properties plugin's work() ran
 
 		// One event of the atom sequence the properties plugin's input port held in its last run(), in order.
 		struct AtomEvent

@@ -93,8 +93,9 @@
 	lv2:requiredFeature <urn:gnubase:test:no-such-feature> ;
 	lv2:port [ a lv2:OutputPort , lv2:AudioPort ; lv2:index 0 ; lv2:symbol "out" ; lv2:name "Out" ] .
 
-# The properties plugin's patch: properties (#3082): what it is sent with patch:Set it keeps, says at which frame
-# the last one came and how often run() came, and answers patch:Get with patch:Set.
+# The properties plugin's patch: properties (#3082): what it is sent with patch:Set it keeps (its file through the
+# worker, as a sampler loads it), says at which frame the last one came and how often run() came, answers patch:Get
+# with patch:Set, and reports paths of its own, one per run(), when Plain Int is set to how many.
 
 <urn:gnubase:test:rate> a lv2:Parameter ; rdfs:label "Rate" ; rdfs:range atom:Float ;
 	lv2:default 440 ; lv2:minimum 20 ; lv2:maximum 20000 ; units:unit units:hz .
@@ -115,9 +116,9 @@
 	a lv2:Plugin , lv2:UtilityPlugin ;
 	doap:name "Adapter Test Properties" ;
 	lv2:minorVersion 1 ; lv2:microVersion 0 ;
-	lv2:requiredFeature urid:map , state:loadDefaultState ;
+	lv2:requiredFeature urid:map , state:loadDefaultState , work:schedule ;
 	lv2:optionalFeature lv2:hardRTCapable ;
-	lv2:extensionData state:interface ;
+	lv2:extensionData state:interface , work:interface ;
 	state:state [ <urn:gnubase:test:rate> 880 ; <urn:gnubase:test:count> 7 ; <urn:gnubase:test:toggle> false ;
 		<urn:gnubase:test:file> "/usr/share/sounds/gnubase-test.wav"^^atom:Path ] ;
 	lv2:port
