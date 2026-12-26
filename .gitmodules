@@ -74,6 +74,9 @@
 	path = ext/lame
 	url = https://github.com/lameproject/lame.git
 	shallow = true
+[submodule "ext/fst"]
+	path = ext/fst
+	url = https://git.iem.at/zmoelnig/FST.git
 [submodule "ext/link"]
 	path = ext/link
 	url = https://github.com/Ableton/link.git

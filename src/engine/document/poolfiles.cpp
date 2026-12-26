@@ -238,8 +238,9 @@ namespace gnubase::engine
 		// are done. One that made way for a saved name (makeWay) would leave that name to a file of the saved project,
 		// which would be removed instead. By kind, not by folder: a copy of recordings follows a project that is saved
 		// into another folder.
-		for (const char* kind : {"audioCd.import", "audioFile.import", "clip.process", "event.closeGaps", "media.add",
-				 "media.conform", "media.convert", "media.prepareArchive", "project.save", "sampleEditor.process"})
+		for (const char* kind : {"audioCd.import", "audioFile.import", "clip.process", "event.closeGaps",
+				 "event.generateHarmonyVoices", "media.add", "media.conform", "media.convert", "media.prepareArchive",
+				 "project.save", "sampleEditor.process"})
 			if (m_jobs != nullptr && m_jobs->runs(kind))
 				refuse(std::string(kind) + " writes files", "wait for it");
 		// Its open files can't be renamed on Windows. They stay open for a moment after the transport stopped.
