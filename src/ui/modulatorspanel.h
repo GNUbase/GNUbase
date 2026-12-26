@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/engine.h"
+#include "ui/enginebinding.h"
+#include "ui/stringtable.h"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/ObserverPtr.h>
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Rml
+{
+	class Element;
+}
+
+namespace gnubase::ui
+{
+	// The Modulators tab in the lower zone and its window (#187, reference manual pp. 1064-1073,
+	// docs/features/modulators.md): the toolbar with Keep track, Activate Track, Bypass All Modulators of Track and
+	// Remove All Modulators of Track, and the track's 8 modulator slots. An empty slot shows the modulator types as
+	// tiles, which add one; a filled one shows the modulator's bypass, name, Functions menu (Remove, Duplicate, the
+	// presets: Load, Save, Save as Default, Reset to Default, Remove Default), its parameters, its side-chain routing
+	// if its type takes one (pp. 1075-1076), and its modulation connections with their destination, depth, polarity,
+	// bypass and remove, and Add Connection with a destination chosen from the track's parameters. It shows
+	// modulator.list of the shown track, whichever client changes it, and changes the modulators with the
+	// modulator.* commands. Use it on the UI thread; the binding must outlive it.
+	class ModulatorsPanel final : private Rml::EventListener
+	{
+	public:
+		ModulatorsPanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element);
+		~ModulatorsPanel() override;
+		ModulatorsPanel(const ModulatorsPanel&) = delete;
+		ModulatorsPanel& operator=(const ModulatorsPanel&) = delete;
+		ModulatorsPanel(ModulatorsPanel&&) = delete;
+		ModulatorsPanel& operator=(ModulatorsPanel&&) = delete;
+
+		// The track whose modulators the panel shows: the first selected one, unless Keep track pins one.
+		void update(uint64_t track, const engine::Json& project, uint64_t loads, uint64_t read);
+		// The track it shows, 0 for none.
+		uint64_t track() const { return m_track; }
+
+	private:
+		void ProcessEvent(Rml::Event& event) override;
+		void request();
+		void requestTypes();
+		void requestPresets();
+		void show(const engine::Json& modulators);
+		void fillTracks(const engine::Json& project);
+		void fillDestinations();
+		void action(Rml::Element& target, const Rml::Event& event);
+		void change(Rml::Element& target, const Rml::Event& event);
+		void send(const std::string& command, engine::Json parameters);
+		std::string slotRml(size_t slot, const engine::Json& modulator, bool showTypes) const;
+		std::string parameterRml(const engine::Json& modulator, const engine::Json& parameter) const;
+		std::string sideChainRml(const engine::Json& modulator) const;
+		std::string connectionsRml(const engine::Json& modulator) const;
+		std::string targetText(const engine::Json& target) const;
+		const engine::Json* typeOf(const std::string& id) const;
+		uint64_t idOf(const Rml::Element& element) const; // the data-id of the element or an ancestor
+		std::vector<std::pair<uint64_t, std::string>> sideChainSources() const; // other tracks' channels
+
+		EngineBinding& m_binding;
+		const StringTable& m_strings;
+		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_slots;
+		Rml::ObserverPtr<Rml::Element> m_trackSelect;
+		Rml::ObserverPtr<Rml::Element> m_functions; // the Functions menu
+		uint64_t m_track = 0;    // the shown track, pinned or followed
+		uint64_t m_followed = 0; // the last selected track from update
+		bool m_keep = false;
+		engine::Json m_types = engine::Json::array();        // modulator.types
+		engine::Json m_modulators = engine::Json::array();   // modulator.list of m_track
+		engine::Json m_destinations = engine::Json::array(); // parameter.list of m_track's channel
+		std::map<std::string, engine::Json> m_presets;       // modulator.presets, by type
+		std::vector<std::pair<uint64_t, std::string>> m_trackOptions; // the tracks with an audio channel
+		std::map<uint64_t, uint64_t> m_trackChannels;                 // their channels, by track
+		uint64_t m_menuFor = 0;      // the modulator whose Functions menu is open
+		bool m_presetDefault = false; // the menu's Save as Default Preset was chosen
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+		Subscription m_changed;
+		Subscription m_presetsChanged;
+	};
+}
