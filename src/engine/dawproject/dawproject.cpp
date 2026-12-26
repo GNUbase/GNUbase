@@ -4,6 +4,7 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/dawproject/noteexpressions.h"
 #include "engine/document/automationtrim.h"
 #include "engine/document/layered.h"
 #include "engine/document/projectmodel.h"
@@ -1440,6 +1441,7 @@ namespace gnubase::engine
 					noteNode.append_attribute("key") = note.pitch;
 					noteNode.append_attribute("vel") = note.velocity / g_maxVelocity;
 					noteNode.append_attribute("rel") = note.releaseVelocity / g_maxVelocity;
+					writeNoteExpressions(noteNode, note, xmlId("x", part.id) + "-" + std::to_string(id));
 				}
 				// A lane of points per expression, channel and controller or key. Program changes with banks and SysEx
 				// have no DAWproject expression; the extension entry keeps them.
@@ -2275,7 +2277,10 @@ namespace gnubase::engine
 					Note note;
 					note.id = m_project.newId();
 					note.position = partTicks(part, timing, element.attribute("time").as_double());
-					note.length = std::max<time::Ticks>(1, fromBeats(element.attribute("duration").as_double()));
+					const double start =
+						static_cast<double>(part.position.value) + static_cast<double>(note.position); // in ticks
+					note.length = std::max<time::Ticks>(1,
+						ticksAfter(m_project.tempo, start, element.attribute("duration").as_double(), timing.seconds));
 					note.pitch = static_cast<uint8_t>(std::clamp(element.attribute("key").as_int(60), 0, 127));
 					note.channel = static_cast<uint8_t>(std::clamp(element.attribute("channel").as_int(0), 0, 15));
 					const double velocity = std::clamp(element.attribute("vel").as_double(0.8), 0.0, 1.0);
@@ -2283,6 +2288,8 @@ namespace gnubase::engine
 					const double release = std::clamp(
 						element.attribute("rel").as_double(g_defaultReleaseVelocity / g_maxVelocity), 0.0, 1.0);
 					note.releaseVelocity = static_cast<uint16_t>(std::lround(release * g_maxVelocity));
+					note.expressions = readNoteExpressions(
+						element, note, m_project.tempo, start, timing.seconds, m_expressionRampPoints);
 					(startsBefore(note.position) ? part.hiddenNotes : part.notes)[note.id] = note;
 				}
 			}
@@ -2688,6 +2695,7 @@ namespace gnubase::engine
 			std::map<std::string, std::pair<ObjectId, AutomationTarget>> m_sendParameters;
 			std::map<std::string, std::string> m_resolved; // media path in project.xml -> path on disk
 			std::set<files::FileIdentity> m_extracted;     // the files this load extracted, for freeTarget
+			size_t m_expressionRampPoints = 0;             // readNoteExpressions' count
 		};
 	}
 

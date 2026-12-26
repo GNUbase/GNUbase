@@ -42,6 +42,38 @@ can't overflow together (#1906); past the note's end is fine, as a note shortene
 there. A project whose file has points out of range loads with them clamped, as the notes' other values, their positions
 cut at the longest project's end, and without points of expressions it doesn't know.
 
+**In DAWproject files** (#1516). GNUbase's entry (`gnubase.json`) has every note's `expressions` as they are, and
+GNUbase's own files load from it. `project.xml` has them too, inside the `Note` elements, for other applications and
+for a file that another one changed, which loads from `project.xml` alone as for every other data
+([project-files.md](project-files.md)), so nothing outdated comes back from GNUbase's entry. A note's expression is one
+`Points` timeline, or `Lanes` with one for each type, with times in beats from the note's start
+(`engine/dawproject/noteexpressions.cpp`):
+
+| Expression | DAWproject type | Unit written | Units read besides |
+|---|---|---|---|
+| `volume` | `gain` | `linear` | `normalized`, `percent`, `decibel` |
+| `pan` | `pan` | `normalized`, 0.5 the center | `linear` from -1 to 1, `percent` |
+| `tuning` | `transpose` | `semitones` | `linear`, as semitones |
+| `brightness`, `pressure` | `timbre`, `pressure` | `normalized` | `linear`, `percent` |
+| `pitchBend`, `aftertouch`, `polyPressure`, `cc0` to `cc127` | `pitchBend`, `channelPressure`, `polyPressure`, `channelController`, on the note's channel and key | `normalized` | `linear`, `percent` |
+
+DAWproject has no type for `vibrato` and `expression`, nor for the release phase's length: only GNUbase's entry has
+them. Points that never play, after the note's end and its release phase, aren't written; those in the release phase
+are. Every point is written as `hold`, as playback plays it. On reading:
+
+- Points after the note's end are kept, but don't play, as the format doesn't say what they mean and the note gets no
+  release phase from them.
+- A `linear` segment becomes steps of 1/64 of a beat up to the note's end, or 1024 longer ones; the segments of a file
+  add at most 1048576 points in all, and after that only their ends are read. An `interpolation` left out is `hold`, as
+  the format has it.
+- Points are in the time unit of the nearest timeline around them that has one, else in the clip's; seconds follow the
+  tempo from the note's start on, and so does the length of a note in a clip in seconds.
+- What holds or a ramp has reached at the note's start becomes its initial point; earlier points are left out. Of
+  several points at one time the last one counts.
+- Values out of range are clamped. Left out are points without a finite time and value (`-inf` decibels are silence),
+  types and units that the table doesn't have, a controller without a number from 0 to 127, and MIDI messages for
+  another channel or key than the note's. Without a `unit`, values are in the one GNUbase writes.
+
 **Release phase** (#1515, p. 1313). A note's `releaseLength` (`note.add`, `note.set`, in ticks, 0 by default) is how
 long after its end its points still play, while the instrument lets it fade: up to the part's end, and until another
 note starts on its key. The instrument gets them after the note-off, as it gets what an MPE device sends for a released
@@ -321,6 +353,11 @@ MIDI effects' notes with the expression they come with, the pitches that chords 
 generators and arpeggiators, of two MIDI tracks into one instrument and of another instrument track, with one and four
 processing threads.
 
+`tests/dawproject_expression_tests.cpp` checks the notes' expression in `project.xml`: types, units, times and
+interpolation as written, a note without any and what is left out; loading with GNUbase's entry, without it and after a
+change by another application; units, time units with a tempo change, ramps, points before the note's start, odd and
+missing values, and the limit of what ramps add.
+
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
 clamping on load; playback's message bytes, timing, transposed poly pressure and track channel, the expression bypass
@@ -355,7 +392,7 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
   `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
   hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch
-  range other than 48, and per-note expression in DAWproject's own note content (#1516).
+  range other than 48 (#1516).
 - After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
   a MIDI expression of a note against a later event of the same message on another track that plays to its
   instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's
