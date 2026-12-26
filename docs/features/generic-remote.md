@@ -88,8 +88,10 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   setup and exports that. While the engine doesn't have the copy, because a number is wrong or the engine refused it,
   the page keeps it, so that it can be corrected.
 - **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
-  protocols. Output busses and MIDI tracks' volume and pan can't be assigned, and Transmit shows nothing for Transport,
-  Metronome and Control Room functions, as they are commands, which have no value (#3084).
+  protocols (the Mackie Control's devices, channel set, faders, V-pots, channel and transport buttons are in
+  [mackie-control.md](mackie-control.md)). Output busses and MIDI tracks' volume and pan can't be assigned, and
+  Transmit shows nothing for Transport, Metronome and Control Room functions, as they are commands, which have no value
+  (#3084).
 - **Tests:** `tests/genericremote_tests.cpp` covers saving and checking the setup, one saved before the output, every
   status, the flags, banks and commands, learning, RPN and NRPN, the MIDI input through the dummy backend, the feedback
   on a dummy MIDI output (changes, undo, the focused track, automation, a device unplugged and back), the smart switch,
