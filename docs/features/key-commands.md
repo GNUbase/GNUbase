@@ -109,6 +109,7 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Insert | `marker.add` | Insert Marker |
 | Mod+M | `window.markers` (the app's) | Open Markers |
 | Mod+T | `window.tempoTrack` (the app's) | Open Tempo Track Editor ([tempo-track.md](tempo-track.md)) |
+| F7 | `window.offlineProcessing` (the app's) | Open/Close Offline Processing window ([offline-processing.md](offline-processing.md)) |
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 

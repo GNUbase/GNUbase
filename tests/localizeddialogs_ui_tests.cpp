@@ -1613,11 +1613,43 @@ TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", 
 	const test::TempDir dir;
 	addToneEvent(app, display, dir.path());
 	for (const char* command : {"audio.processFadeIn", "audio.processFadeOut", "audio.processGain",
-			 "audio.processNormalize", "audio.processPitchShift"})
+			 "audio.processNormalize", "audio.processPitchShift", "audio.processResample", "audio.processTimeStretch"})
 	{
 		run(app, command);
 		auditAndCancel(app, "audio-process", "#audio-process");
 	}
+}
+
+TEST_CASE("the offline processing window has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "offline-processing"); }));
+	const auto shownWindow = shownDocument(app, "offline-processing");
+	const ui::WindowId window = shownWindow.first;
+	CHECK(test::translated(shownWindow.second));
+	const auto auditPart = [&app, window](const std::string& selector)
+	{
+		INFO(selector);
+		const Json elements = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(elements.size() == 1);
+		INFO(elements.dump());
+		CHECK(test::translatedTree(elements[0]));
+	};
+	auditPart("#toolbar");
+	click(app, window, "#offline-add");
+	waitForElement(app, window, "#offline-add-timeStretch");
+	auditPart("#offline-add-menu");
+	click(app, window, "#offline-add-timeStretch");
+	waitForElement(app, window, "#offline-list listitem.selected");
+	waitForElement(app, window, "#offline-setting-ratio");
+	auditPart("#offline-zones");
+	auditPart("#offline-list-menu");
+	run(app, "window.offlineProcessing");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "offline-processing"); }));
 }
 
 TEST_CASE("the harmony voices dialog has no untranslated text in pseudo mode", "[ui]")

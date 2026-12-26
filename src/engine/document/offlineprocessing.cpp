@@ -7,9 +7,12 @@
 #include "engine/analysis/analysis.h"
 #include "engine/audio/fades.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/resampler.h"
+#include "engine/document/clipframes.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "engine/dsp/timestretch.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -21,8 +24,10 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -35,7 +40,7 @@ namespace gnubase::engine
 		std::vector<std::string> processTypes()
 		{
 			return {"gain", "normalize", "reverse", "silence", "fadeIn", "fadeOut", "invertPhase", "dcOffset",
-				"envelope", "stereoFlip", "pitchShift"};
+				"envelope", "stereoFlip", "pitchShift", "resample", "timeStretch"};
 		}
 
 		std::vector<std::string> flipModes()
@@ -102,7 +107,7 @@ namespace gnubase::engine
 			return settings.at(key).get<bool>();
 		}
 
-		// The settings of a process with everything filled in, or CommandError if they don't fit the type, the clip's
+		// The settings of a process with everything filled in, or CommandError if they don't fit the type, the audio's
 		// channels or its length.
 		Json normalizedSettings(const std::string& type, const Json& given, int channels, time::Samples length)
 		{
@@ -149,10 +154,10 @@ namespace gnubase::engine
 				for (const Json& item : settings.at("points"))
 				{
 					allowOnly(item, {"position", "volume", "curve"}, "an envelope point");
-					require(item.contains("position") && item.at("position").is_number_integer() &&
-							item.at("position") >= 0 && item.at("position") <= length,
-						"a point's position must be a clip frame from 0 to " + std::to_string(length));
-					points.push_back({{"position", item.at("position")},
+					require(item.contains("position") && item.at("position").is_number() && item.at("position") >= 0 &&
+							item.at("position") <= length,
+						"a point's position must be a frame from 0 to " + std::to_string(length));
+					points.push_back({{"position", frameJson(item.at("position").get<double>())},
 						{"volume", numberSetting(item, "volume", 0.0, g_minEventVolume, 20.0)},
 						{"curve", numberSetting(item, "curve", 0.0, -1.0, 1.0)}});
 				}
@@ -165,15 +170,13 @@ namespace gnubase::engine
 				allowOnly(settings,
 					{"semitones", "cents", "timeCorrection", "preset", "formants", "window", "smear", "formantShift"},
 					type);
-				require(boolSetting(settings, "timeCorrection", true),
-					"a pitch shift without time correction changes the clip's length, which offline processing "
-					"doesn't support yet: use time correction");
 				const std::vector<std::string> presets = dsp::stretchPresetNames();
 				const dsp::SpectralSettings spectral;
 				return {
 					{"semitones",
 						numberSetting(settings, "semitones", 0.0, -dsp::g_maxPitchSemitones, dsp::g_maxPitchSemitones)},
-					{"cents", numberSetting(settings, "cents", 0.0, -100.0, 100.0)}, {"timeCorrection", true},
+					{"cents", numberSetting(settings, "cents", 0.0, -100.0, 100.0)},
+					{"timeCorrection", boolSetting(settings, "timeCorrection", true)},
 					{"preset", nameSetting(settings, "preset", "quality", presets)},
 					{"formants", boolSetting(settings, "formants", false)},
 					{"window",
@@ -183,8 +186,45 @@ namespace gnubase::engine
 					{"formantShift",
 						numberSetting(settings, "formantShift", 0.0, -dsp::g_maxFormantShift, dsp::g_maxFormantShift)}};
 			}
+			if (type == "resample")
+			{
+				allowOnly(settings, {"difference"}, type);
+				return {{"difference", numberSetting(settings, "difference", 0.0, -90.0, 900.0)}};
+			}
+			if (type == "timeStretch")
+			{
+				allowOnly(settings, {"ratio", "preset"}, type);
+				return {{"ratio",
+							numberSetting(settings, "ratio", 100.0, dsp::g_minStretchRatio * 100.0,
+								dsp::g_maxStretchRatio * 100.0)},
+					{"preset", nameSetting(settings, "preset", "quality", dsp::stretchPresetNames())}};
+			}
 			allowOnly(settings, {}, type); // reverse, silence and dcOffset have none
 			return Json::object();
+		}
+
+		// How much longer a process that resamples its section makes it, as a change of the playback speed does; none
+		// for one that doesn't resample.
+		std::optional<double> resampleFactor(const std::string& type, const Json& settings)
+		{
+			if (type == "resample")
+				return 1.0 + (settings.at("difference").get<double>() / 100.0);
+			if (type == "pitchShift" && !settings.at("timeCorrection").get<bool>())
+				return 1.0 /
+					dsp::pitchScale(settings.at("semitones").get<double>(), settings.at("cents").get<double>());
+			return std::nullopt;
+		}
+
+		// How long the section of a process, frames long before it, is after it.
+		time::Samples sectionLength(const OfflineProcess& process, time::Samples frames)
+		{
+			const Json settings = Json::parse(process.settings);
+			time::Samples length = frames;
+			if (const std::optional<double> factor = resampleFactor(process.type, settings))
+				length = Resampler::outputLength(frames, 1.0, *factor);
+			else if (process.type == "timeStretch")
+				length = dsp::stretchedLength(frames, settings.at("ratio").get<double>() / 100.0);
+			return std::max<time::Samples>(length, 1);
 		}
 
 		// Rendering
@@ -303,6 +343,39 @@ namespace gnubase::engine
 				return audio;
 			}
 
+			// Frames from to to, factor times as long: length frames. The resampler rounds its length with the rates,
+			// which can make it a frame more or less; the last frame goes on for one less, as silence would click.
+			void resample(time::Samples from, time::Samples to, double factor, time::Samples length)
+			{
+				Resampler resampler(m_input.sampleRate, m_input.sampleRate * factor, m_input.channels, g_block);
+				std::vector<float> converted;
+				std::vector<float> last(channels(), 0.0F);
+				auto left = static_cast<size_t>(length);
+				const auto flush = [&]
+				{
+					const size_t count = std::min(converted.size() / channels(), left);
+					if (count != 0)
+					{
+						m_writer->write(converted.data(), count);
+						const auto end = converted.begin() + static_cast<std::ptrdiff_t>(count * channels());
+						last.assign(end - static_cast<std::ptrdiff_t>(channels()), end);
+					}
+					converted.clear();
+					left -= count;
+					advance(count);
+				};
+				scan(from, to,
+					[&](const float* frames, size_t count, size_t)
+					{
+						resampler.process(frames, count, converted);
+						flush();
+					});
+				resampler.finish(converted);
+				flush();
+				for (; left > 0; --left)
+					m_writer->write(last.data(), 1);
+			}
+
 			void write(const std::vector<std::vector<float>>& audio)
 			{
 				const size_t frames = audio.front().size();
@@ -358,12 +431,14 @@ namespace gnubase::engine
 		};
 
 		// Runs one process over its section of the input. Frames before and after it pass unchanged.
-		void renderStage(Stage& stage, const OfflineProcess& process, const MediaFile& input)
+		void renderStage(
+			Stage& stage, const OfflineProcess& process, const MediaFile& input, const OfflineFrames& before)
 		{
 			const Json settings = Json::parse(process.settings);
 			const std::string& type = process.type;
-			const time::Samples start = process.start;
-			const time::Samples end = process.end;
+			const OfflineFrames::Change section = before.section(process);
+			const time::Samples start = section.start;
+			const time::Samples end = section.end;
 			const size_t channels = stage.channels();
 			const auto frameCount = static_cast<double>(end - start);
 			// Multiplies each frame's channels by gain(frame in the section, count since its start).
@@ -452,7 +527,7 @@ namespace gnubase::engine
 				for (const Json& point : settings.at("points"))
 				{
 					const double volume = point.at("volume").get<double>();
-					points.push_back({point.at("position").get<time::Samples>(),
+					points.push_back({std::llround(before.fromSource(point.at("position").get<double>())),
 						volume <= g_minEventVolume ? 0.0 : dbToGain(volume), point.at("curve").get<double>()});
 				}
 				scale([&points](time::Samples frame) { return curveGain(points, static_cast<double>(frame)); });
@@ -478,25 +553,36 @@ namespace gnubase::engine
 						}
 					});
 			}
-			else if (type == "pitchShift")
+			else if (const std::optional<double> factor = resampleFactor(type, settings))
+			{
+				stage.resample(start, end, *factor, section.length);
+			}
+			else if (type == "pitchShift" || type == "timeStretch")
 			{
 				dsp::StretchSettings stretch;
 				stretch.channels = input.channels;
 				stretch.sampleRate = input.sampleRate;
 				stretch.preset = dsp::stretchPresetFromString(settings.at("preset").get<std::string>())
 									 .value_or(dsp::StretchPreset::Quality);
-				stretch.semitones = settings.at("semitones").get<double>();
-				stretch.cents = settings.at("cents").get<double>();
-				stretch.preserveFormants = settings.at("formants").get<bool>();
-				// Processes from before #1858 have none of these.
-				stretch.spectral.window = settings.value("window", stretch.spectral.window);
-				stretch.spectral.smear = settings.value("smear", stretch.spectral.smear);
-				stretch.formantShift = settings.value("formantShift", 0.0);
-				const std::vector<std::vector<float>> shifted =
+				if (type == "timeStretch")
+				{
+					stretch.ratio = settings.at("ratio").get<double>() / 100.0;
+				}
+				else
+				{
+					stretch.semitones = settings.at("semitones").get<double>();
+					stretch.cents = settings.at("cents").get<double>();
+					stretch.preserveFormants = settings.at("formants").get<bool>();
+					// Processes from before #1858 have none of these.
+					stretch.spectral.window = settings.value("window", stretch.spectral.window);
+					stretch.spectral.smear = settings.value("smear", stretch.spectral.smear);
+					stretch.formantShift = settings.value("formantShift", 0.0);
+				}
+				std::vector<std::vector<float>> stretched =
 					dsp::stretch(stage.channelsOf(start, end), stretch, [&stage] { stage.checkCancelled(); });
-				require(shifted.front().size() == static_cast<size_t>(end - start),
-					"the pitch shift changed the section's length");
-				stage.write(shifted);
+				for (std::vector<float>& channel : stretched)
+					channel.resize(static_cast<size_t>(section.length), 0.0F);
+				stage.write(stretched);
 			}
 			else
 			{
@@ -514,24 +600,34 @@ namespace gnubase::engine
 			std::vector<std::string> written;
 			try
 			{
-				const auto active = std::count_if(
-					stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
-				Progress progress{0, source.length * std::max<std::ptrdiff_t>(1, active)};
-				job.progress(0.0, source.path);
-				MediaFile current = source;
+				std::vector<OfflineProcess> active;
+				Progress progress{0, 0};
 				for (const OfflineProcess& process : stack)
 				{
 					if (process.bypass)
 						continue;
+					active.push_back(process);
+					progress.total += OfflineFrames(active, source.length).length;
+				}
+				progress.total = std::max<time::Samples>(progress.total, 1);
+				job.progress(0.0, source.path);
+				MediaFile current = source;
+				OfflineFrames before({}, source.length);
+				for (const OfflineProcess& process : active)
+				{
 					job.checkCancelled();
 					std::filesystem::create_directories(folder);
 					MediaFile next = source;
 					next.path = createFreeFile(folder, "Processed.wav").u8string();
 					written.push_back(next.path);
+					OfflineFrames after = before;
+					after.add(process);
+					next.length = after.length;
 					{
 						Stage stage(current, next.path, job, progress);
-						renderStage(stage, process, current);
+						renderStage(stage, process, current, before);
 					}
+					before = std::move(after);
 					if (written.size() > 1)
 					{
 						removeFiles({written.front()});
@@ -636,6 +732,8 @@ namespace gnubase::engine
 			const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
 			requireEditable(project, clip, newVersion);
 			const MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
+			require(OfflineFrames(stack, source.length).length <= time::g_maxPosition,
+				"the processed clip exceeds the maximum length");
 			const bool render =
 				std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
 			std::filesystem::path folder;
@@ -656,7 +754,7 @@ namespace gnubase::engine
 					JobContext& job) { return renderStack(job, source, stack, folder, parameters); });
 		}
 
-		Json applyProcessing(Project& project, CommandContext& context)
+		Json applyProcessing(Project& project, ProjectModel& model, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			require(context.internal(), "only a processing job can apply its result");
@@ -665,13 +763,7 @@ namespace gnubase::engine
 			const auto found = project.clips.find(parameters.at("clip").get<ObjectId>());
 			require(found != project.clips.end(), "no clip");
 			const bool newVersion = parameters.contains("event");
-			Clip clip = found->second;
-			if (newVersion)
-			{
-				clip.id = project.newId();
-				for (ClipRegion& region : clip.regions)
-					region.id = project.newId();
-			}
+			const Clip old = found->second;
 			std::vector<OfflineProcess> stack;
 			for (const Json& item : parameters.at("processes"))
 			{
@@ -679,10 +771,11 @@ namespace gnubase::engine
 				if (newVersion || stack.back().id == 0)
 					stack.back().id = project.newId();
 			}
-			const ObjectId original = clip.sourceMedia != 0 ? clip.sourceMedia : clip.media;
-			clip.sourceMedia = stack.empty() ? 0 : original;
-			project.replacedMedia.insert(clip.media); // the last rendering, or the original, which stays the source
-			clip.media = original;
+			const ObjectId original = old.sourceMedia != 0 ? old.sourceMedia : old.media;
+			const MediaFile source = project.media.at(original);
+			const OfflineFrames before(old.processes, source.length);
+			const OfflineFrames after(stack, source.length);
+			ObjectId played = original;
 			if (parameters.contains("rendered"))
 			{
 				const Json& file = parameters.at("rendered");
@@ -691,20 +784,148 @@ namespace gnubase::engine
 					file.at("length").get<time::Samples>()};
 				project.media[media.id] = media;
 				context.emit("media.added", {{"media", toJson(media)}});
-				clip.media = media.id;
+				played = media.id;
 			}
-			clip.processes = std::move(stack);
-			project.clips[clip.id] = clip;
-			const Json changed = toJson(project, clip);
-			context.emit(newVersion ? "clip.added" : "clip.changed", {{"clip", changed}});
-			if (newVersion)
+			const ObjectId event = newVersion ? parameters.at("event").get<ObjectId>() : 0;
+			const auto setStack = [&](Clip& clip)
 			{
-				AudioEvent& event = project.audioEvents.at(parameters.at("event").get<ObjectId>());
-				event.clip = clip.id;
-				context.emit("audioEvent.changed", {{"event", toJson(event)}});
+				clip.sourceMedia = stack.empty() ? 0 : original;
+				clip.processes = stack;
+			};
+			ObjectId id = old.id;
+			// After a conform, the old file can be some frames longer or shorter than its processes make it (fits).
+			const time::Samples oldLength = project.media.at(old.media).length;
+			if (before.sameChanges(after) && oldLength == after.length)
+			{
+				Clip clip = old;
+				if (newVersion)
+				{
+					clip.id = id = project.newId();
+					for (ClipRegion& region : clip.regions)
+						region.id = project.newId();
+				}
+				project.replacedMedia.insert(clip.media); // the last rendering, or the original, which stays the source
+				clip.media = played;
+				setStack(clip);
+				project.clips[id] = clip;
+				context.emit(newVersion ? "clip.added" : "clip.changed", {{"clip", toJson(project, clip)}});
+				if (newVersion)
+				{
+					AudioEvent& changed = project.audioEvents.at(event);
+					changed.clip = id;
+					context.emit("audioEvent.changed", {{"event", toJson(changed)}});
+				}
 			}
-			return {{"clip", clip.id}, {"media", clip.media}, {"processes", changed.at("processes")}};
+			else
+			{
+				// The audio moves inside the file, and what lies on it follows.
+				const auto at = [&](double frame) { return after.fromSource(before.toSource(frame)); };
+				const auto move = [&](time::Samples frame)
+				{
+					return frame >= oldLength
+						? after.length
+						: std::min<time::Samples>(std::llround(at(static_cast<double>(frame))), after.length);
+				};
+				const FrameMove moves{move, move, {}};
+				id = replaceClipMedia(project, model, context, {old.id, event, played, &moves},
+					[&](Clip& clip)
+					{
+						std::vector<double> breaks;
+						for (const OfflineFrames* frames : {&before, &after})
+							for (const double frame : frames->breaks())
+								if (frame < static_cast<double>(source.length))
+									breaks.push_back(before.fromSource(frame));
+						moveWarp(clip.warp, at, breaks, oldLength, after.length, source.sampleRate);
+						setStack(clip);
+					});
+			}
+			return {
+				{"clip", id}, {"media", played}, {"processes", toJson(project, project.clips.at(id)).at("processes")}};
 		}
+	}
+
+	OfflineFrames::OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength)
+		: length(sourceLength)
+	{
+		for (const OfflineProcess& process : processes)
+			if (!process.bypass)
+				add(process);
+	}
+
+	void OfflineFrames::add(const OfflineProcess& process)
+	{
+		const Change change = section(process);
+		if (change.length == change.end - change.start)
+			return;
+		changes.push_back(change);
+		length += change.length - (change.end - change.start);
+	}
+
+	OfflineFrames::Change OfflineFrames::section(const OfflineProcess& process) const
+	{
+		const time::Samples start = std::clamp<time::Samples>(std::llround(fromSource(process.start)), 0, length - 1);
+		const time::Samples end = std::clamp<time::Samples>(std::llround(fromSource(process.end)), start + 1, length);
+		return {start, end, sectionLength(process, end - start)};
+	}
+
+	double OfflineFrames::fromSource(double frame) const
+	{
+		for (const Change& change : changes)
+		{
+			const auto start = static_cast<double>(change.start);
+			const auto end = static_cast<double>(change.end);
+			if (frame >= end)
+				frame += static_cast<double>(change.length) - (end - start);
+			else if (frame > start)
+				frame = start + ((frame - start) * change.ratio());
+		}
+		return frame;
+	}
+
+	double OfflineFrames::toSource(double frame) const
+	{
+		return toSource(frame, changes.size());
+	}
+
+	double OfflineFrames::toSource(double frame, size_t count) const
+	{
+		for (size_t i = count; i > 0; --i)
+		{
+			const Change& change = changes[i - 1];
+			const auto start = static_cast<double>(change.start);
+			const auto now = static_cast<double>(change.length);
+			if (frame >= start + now)
+				frame += static_cast<double>(change.end - change.start) - now;
+			else if (frame > start)
+				frame = start + ((frame - start) / change.ratio());
+		}
+		return frame;
+	}
+
+	std::vector<double> OfflineFrames::breaks() const
+	{
+		std::vector<double> frames;
+		for (size_t i = 0; i < changes.size(); ++i)
+			for (const time::Samples frame : {changes[i].start, changes[i].end})
+				frames.push_back(toSource(static_cast<double>(frame), i));
+		return frames;
+	}
+
+	bool OfflineFrames::sameChanges(const OfflineFrames& other) const
+	{
+		return std::equal(changes.begin(), changes.end(), other.changes.begin(), other.changes.end(),
+			[](const Change& a, const Change& b)
+			{ return std::tie(a.start, a.end, a.length) == std::tie(b.start, b.end, b.length); });
+	}
+
+	bool OfflineFrames::fits(time::Samples renderedLength) const
+	{
+		// Each change adds the rounding of its section's start and end, which it then stretches, and of its new
+		// length. A frame before the conform is up to about four after it, from 44.1 to 192 kHz.
+		double slack = 0.0;
+		for (const Change& change : changes)
+			slack = ((slack + 8.0) * std::max(1.0, change.ratio())) + 4.0;
+		return std::abs(static_cast<double>(length - renderedLength)) <= slack;
 	}
 
 	bool isOfflineProcessType(const std::string& type)
@@ -722,6 +943,7 @@ namespace gnubase::engine
 	void registerOfflineProcessingCommands(ProjectModel& model, Engine& engine)
 	{
 		const Json integer = {{"type", "integer"}};
+		const Json number = {{"type", "number"}};
 		const Json boolean = {{"type", "boolean"}};
 		const Json processJson = {{"type", "object"}};
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
@@ -732,9 +954,11 @@ namespace gnubase::engine
 			"name, linear}; invertPhase {channels: all, left or right}; envelope {points: [{position: clip frame, "
 			"volume: dB, curve: -1 to 1}], the clip's gain along them}; stereoFlip {mode: flipLeftRight, "
 			"leftToStereo, rightToStereo, merge (the mean) or subtract (half of right minus left)}; pitchShift "
-			"{semitones, cents, timeCorrection: true (the only one for now: the clip keeps its length), preset: a "
-			"stretch preset name, formants: keeps the spectral envelope, window, smear and "
-			"formantShift: as in media.stretch}. ";
+			"{semitones, cents, timeCorrection: true keeps the length, false changes it with the pitch as another "
+			"playback speed does, preset: a stretch preset name, formants: keeps the spectral envelope, window, "
+			"smear and formantShift: as in media.stretch; all from preset on count with time correction}; resample {difference: how much higher the new sample rate is, in percent of "
+			"the file's, -90 to 900: a higher one plays longer and lower}; timeStretch {ratio: the new length in "
+			"percent, 10 to 1000, 100; preset}. ";
 		const std::string jobText =
 			"Renders the clip's processes, in order, from its source file into one new 32-bit float WAV file in the "
 			"media folder (the folder of recordings for a project without a file: save it first if there is none) "
@@ -746,10 +970,16 @@ namespace gnubase::engine
 			"have ids of their own; all processes the clip for all its users. In a shared copy of an audio part, the "
 			"event's counterparts in the other copies get the new version too. A locked event or part or a frozen "
 			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
-			"counterparts change also in a locked part or on a frozen track. A change of the project while the job "
-			"runs makes it fail. Emits media.added and "
-			"clip.changed, or for a new version clip.added and audioEvent.changed. Not usable inside "
-			"history.transaction. ";
+			"counterparts change also in a locked part or on a frozen track. When the clip's length changes, by "
+			"resample, timeStretch or a pitch shift without time correction, the events that play the clip, its "
+			"regions, hitpoints, fades, snap points, volume curves and warp follow the audio, and the events lose "
+			"their "
+			"quantize origins. A process in the project has its start, end and envelope points in frames of the source "
+			"file, fractions of one inside stretched audio, so it stays on its audio whatever the others do; clipStart "
+			"and clipEnd are where its section is in the clip as it plays now, inputLength and outputLength how many "
+			"frames long it is in the audio the process gets and after the process. A change of the project while the "
+			"job runs makes it fail. Emits media.added and clip.changed, or for a new version clip.added and "
+			"audioEvent.changed. Not usable inside history.transaction. ";
 		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
 
 		model.addEdit(engine,
@@ -765,7 +995,7 @@ namespace gnubase::engine
 					{"clip", "media", "processes"}),
 				false},
 			"Offline processing",
-			[](Project& project, CommandContext& context) { return applyProcessing(project, context); });
+			[&model](Project& project, CommandContext& context) { return applyProcessing(project, model, context); });
 
 		engine.registerCommand(
 			{"clip.addProcess", 1,
@@ -773,8 +1003,8 @@ namespace gnubase::engine
 				"manual pp. 575-598) at index (default: the end of the stack, whose processes run in order on the "
 				"clip's original audio). type: " +
 					Json(processTypes()).dump() + "; " + settingsText +
-					"start and end, in clip frames, are the section it works on "
-					"(default: the whole clip). " +
+					"start and end, in frames of the clip as it plays now, are the section it works on "
+					"(default: the whole clip); so are an envelope's points. " +
 					jobText,
 				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
 								 {"type", {{"type", "string"}, {"enum", processTypes()}}}, {"settings", processJson},
@@ -789,14 +1019,27 @@ namespace gnubase::engine
 				const MediaFile& media = project.media.at(clip.media);
 				OfflineProcess process;
 				process.type = parameters.at("type").get<std::string>();
-				process.start = parameters.value("start", time::Samples{0});
-				process.end = parameters.value("end", media.length);
-				require(process.start >= 0 && process.start < process.end && process.end <= media.length,
+				const auto start = parameters.value("start", time::Samples{0});
+				const auto end = parameters.value("end", media.length);
+				require(start >= 0 && start < end && end <= media.length,
 					"start and end must be within the clip (0 to " + std::to_string(media.length) +
 						"), start before end");
-				process.settings = normalizedSettings(
-					process.type, parameters.value("settings", Json::object()), media.channels, media.length)
-									   .dump();
+				const time::Samples sourceLength =
+					project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media).length;
+				const OfflineFrames frames(clip.processes, sourceLength);
+				const auto toSource = [&](double frame)
+				{
+					const auto whole = static_cast<double>(sourceLength);
+					return frame >= static_cast<double>(media.length) ? whole : std::min(frames.toSource(frame), whole);
+				};
+				process.start = toSource(static_cast<double>(start));
+				process.end = toSource(static_cast<double>(end));
+				Json settings = normalizedSettings(
+					process.type, parameters.value("settings", Json::object()), media.channels, media.length);
+				if (process.type == "envelope")
+					for (Json& point : settings.at("points"))
+						point["position"] = frameJson(toSource(point.at("position").get<double>()));
+				process.settings = settings.dump();
 				std::vector<OfflineProcess> stack = clip.processes;
 				const auto index = parameters.value("index", static_cast<int64_t>(stack.size()));
 				require(index >= 0 && index <= static_cast<int64_t>(stack.size()),
@@ -809,24 +1052,27 @@ namespace gnubase::engine
 			{"clip.setProcess", 1,
 				"Changes a process of a clip's offline processing (reference manual pp. 586-587): its settings (all "
 				"of them: what isn't given has its default), the section it works on with start and end, or bypass, "
-				"which plays the clip without it. " +
+				"which plays the clip without it. start, end and an envelope's points are in frames of the source "
+				"file, as the process has them in the project. " +
 					settingsText + jobText,
 				objectSchema(
 					{{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies}, {"process", integer},
-						{"settings", processJson}, {"start", integer}, {"end", integer}, {"bypass", boolean}},
+						{"settings", processJson}, {"start", number}, {"end", number}, {"bypass", boolean}},
 					{"process"}),
 				jobResult, false},
 			[&model, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Clip clip = clipOf(model.project(), parameters);
-				const MediaFile& media = model.project().media.at(clip.media);
+				const MediaFile& media =
+					model.project().media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 				OfflineProcess& process = *processOf(clip, parameters);
 				process.bypass = parameters.value("bypass", process.bypass);
 				process.start = parameters.value("start", process.start);
 				process.end = parameters.value("end", process.end);
-				require(process.start >= 0 && process.start < process.end && process.end <= media.length,
-					"start and end must be within the clip (0 to " + std::to_string(media.length) +
+				require(process.start >= 0.0 && process.start < process.end &&
+						process.end <= static_cast<double>(media.length),
+					"start and end must be within the source file (0 to " + std::to_string(media.length) +
 						"), start before end");
 				process.settings = normalizedSettings(process.type,
 					parameters.contains("settings") ? parameters.at("settings") : Json::parse(process.settings),

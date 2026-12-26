@@ -56,6 +56,10 @@ namespace gnubase::app
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(
+			"offlineProcessing", [this] { return m_offlineWindow; },
+			opener([this] { return m_shell.find(m_offlineWindow) != nullptr; },
+				[this] { toggleOfflineProcessing(m_main, nullptr); }));
+		m_docking.addWindow(
 			"transportPanel", [this] { return m_transportPanel.window; },
 			opener([this] { return transportPanel() != nullptr; }, [this] { toggleTransportPanel(); }));
 		m_docking.addWindow(
