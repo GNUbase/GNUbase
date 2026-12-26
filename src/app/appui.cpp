@@ -1237,7 +1237,7 @@ namespace gnubase::app
 		m_docking.add({"chordPads", "Chord Pads", "project", "lower", [this](Rml::Element& element)
 			{
 				return std::make_shared<ui::ChordPadsPanel>(
-					m_binding, element,
+					m_binding, m_strings, element,
 					[this](float x, float y)
 					{
 						return m_eventDisplay ? m_eventDisplay->trackAt(x, y)
