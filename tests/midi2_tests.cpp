@@ -67,7 +67,10 @@ namespace
 		bool waitFor(const std::array<uint32_t, 2>& packet) { return waitFor(m_packets, {packet}); }
 
 		// The same for messages in a row, by their MIDI 1.0 bytes.
-		bool waitForBytes(const std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>>& messages) { return waitFor(m_bytes, messages); }
+		bool waitForBytes(const std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>>& messages)
+		{
+			return waitFor(m_bytes, messages);
+		}
 
 	private:
 		template <typename T> bool waitFor(const std::vector<T>& received, const std::vector<T>& wanted)
