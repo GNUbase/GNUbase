@@ -40,6 +40,13 @@ the meter change its colors gradually.
 
 Configure Meter Settings under the master page's reset and Configure Loudness Settings under Reset Loudness (`.meter-configure`, both `.checked` while it is open) open and close the meter settings pane (`.meter-settings`, the display's state class `.settings`, pp. 538-540) under the page. The pane has the user settings that only the meter display uses: the measurement presets of the thresholds (`meter.presets`, Preset on p. 539), whose list loads one with `settings.set` of its values, and which Save, under the name typed beside it, and Remove change with `meter.savePreset` and `meter.removePreset`, so that presets another client or GNUbase process saved meanwhile stay; the thresholds of Momentary Max., Short-Term, Integrated and True Peak (`.meter-threshold`, p. 539), each a reference and a tolerance (`meter.momentaryMaxReference` and `meter.momentaryMaxTolerance`, and so on for `shortTerm`, `integrated` and `truePeak`); a readout turns red (`.over`, in the themes' danger color) while its value is above the reference plus the tolerance. The defaults are EBU R 128's -23 LUFS with 1 LU for the integrated loudness and -1 dBTP for the true peak, and GNUbase's -15 LUFS for Momentary Max. and -18 LUFS for Short-Term (R 128 s1's limit for short-form content), with no tolerance. Then Unit (`meter.loudnessUnit`) and EBU Scale (`meter.loudnessScale`), drop-down lists, and Reset on Start (`meter.resetOnStart`) and Hold on Stop (`meter.holdOnStop`), check boxes, under Loudness, and AES 17 (`meter.rmsAes17`, a check box) and Resolution (`meter.rmsResolution`, in ms) under RMS; each control has its key as `setting`, sends `settings.set` and follows `settings.changed`, whichever client changed it. The display fills its panel and scrolls when the pane makes it taller.
 
+`ui::MeterPanel` takes its labels, buttons, readout units, alignment level options, threshold fields and settings pane
+from the string table (`meter.*` and `common.save`/`common.remove`), with the values in the readouts as named
+arguments. The Scale list's scale names stay user data, as in the preferences, and saved measurement presets are user
+data marked option by option, so that No Preset stays audited. `tests/meterpanel_tests.cpp` audits the master and
+loudness pages, the settings pane with a saved preset, the readout units and the silence in dB and dBTP in pseudo
+mode.
+
 The Metering > Appearance page of the preferences dialog (`resources/ui/preferences.rml`) edits the handles: a Scale
 list of the scales that the meters draw, Add and Remove, the scale's meter with a marker at each handle, and the
 selected handle's level and the color pickers above and below it. `gnubase.ui.meterScales` gives the page the scales and

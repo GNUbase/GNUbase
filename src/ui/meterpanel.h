@@ -4,6 +4,7 @@
 #include "engine/audio/meters.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -115,7 +116,7 @@ namespace gnubase::ui
 	class MeterPanel final : private Rml::EventListener
 	{
 	public:
-		MeterPanel(MeterReader& meters, EngineBinding& binding, Rml::Element& element);
+		MeterPanel(MeterReader& meters, EngineBinding& binding, const StringTable& strings, Rml::Element& element);
 		~MeterPanel() override;
 		MeterPanel(const MeterPanel&) = delete;
 		MeterPanel& operator=(const MeterPanel&) = delete;
@@ -137,6 +138,7 @@ namespace gnubase::ui
 
 		MeterReader& m_reader;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::shared_ptr<std::vector<uint64_t>> m_shows; // before m_meters, so the reader reads first
 		Subscription m_meters;

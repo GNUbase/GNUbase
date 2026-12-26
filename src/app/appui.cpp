@@ -1355,7 +1355,7 @@ namespace gnubase::app
 			// The meter display (reference manual pp. 533-538, docs/features/metering.md).
 			else if (added.id == "meter")
 				added.create = [this](Rml::Element& element)
-				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, element); };
+				{ return std::make_shared<ui::MeterPanel>(m_meters, m_binding, m_strings, element); };
 			else if (added.id == "automation")
 				added.create = [this](Rml::Element& element) { return createAutomationPanel(element); };
 			m_docking.add(std::move(added));
