@@ -45,6 +45,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -137,6 +138,14 @@ namespace
 		putProgram(bits, front, side, back, lfe, comment);
 		bits.put(0x2b7, 11).put(5, 5).put(0, 1);
 		return bits.bytes;
+	}
+
+	// The layout of a configuration without a channel configuration.
+	detail::AacLayout layoutOf(const std::vector<uint8_t>& config)
+	{
+		const std::optional<detail::AacLayout> layout = detail::aacConfigLayout(config.data(), config.size());
+		REQUIRE(layout.has_value());
+		return layout.value_or(detail::AacLayout{});
 	}
 
 	std::string write(const test::TempDir& dir, const std::string& name, const std::vector<char>& bytes)
@@ -330,29 +339,26 @@ TEST_CASE("the speakers of an AAC stream follow from its program config element 
 		const auto [front, side, back, lfe] = c.groups;
 		INFO(front << '|' << side << '|' << back << '|' << lfe);
 		const std::vector<uint8_t> config = configWith(front, side, back, lfe, "text");
-		const auto layout = detail::aacConfigLayout(config.data(), config.size());
-		REQUIRE(layout);
-		CHECK(layout->channels == c.channels);
-		CHECK(layout->speakers == c.speakers);
+		const detail::AacLayout layout = layoutOf(config);
+		CHECK(layout.channels == c.channels);
+		CHECK(layout.speakers == c.speakers);
 		if (front[0] == 'P' && std::string(front).find('S') != std::string::npos)
-			CHECK(detail::waveOrder(layout->speakers, c.channels) == detail::sameOrder(c.channels));
+			CHECK(detail::waveOrder(layout.speakers, c.channels) == detail::sameOrder(c.channels));
 	}
 
 	// Elements above the listener, which a comment of the element says.
 	std::vector<uint8_t> config = configWith("S0P0P2", "", "P1", "L0", "\xac\x04\x01");
-	const auto high = detail::aacConfigLayout(config.data(), config.size());
-	REQUIRE(high);
-	CHECK(high->channels == 8);
-	CHECK(high->speakers == std::array<uint32_t, 8>{});
+	const detail::AacLayout high = layoutOf(config);
+	CHECK(high.channels == 8);
+	CHECK(high.speakers == std::array<uint32_t, 8>{});
 
 	// Cut off anywhere before the end of the element, or of a channel configuration that says the layout.
 	config = configWith("P0S0", "S1", "P1", "", "text");
 	for (size_t size = 0; size < config.size(); ++size)
 	{
 		CAPTURE(size);
-		const auto layout = detail::aacConfigLayout(config.data(), size);
-		REQUIRE(layout);
-		CHECK(layout->channels == (size < config.size() - 3 ? 0 : 6));
+		const detail::AacLayout layout = layoutOf({config.begin(), config.begin() + static_cast<std::ptrdiff_t>(size)});
+		CHECK(layout.channels == (size < config.size() - 3 ? 0 : 6));
 	}
 	const std::array<uint8_t, 2> stereo{0x11, 0x90};
 	CHECK(!detail::aacConfigLayout(stereo.data(), stereo.size()));
@@ -362,36 +368,32 @@ TEST_CASE("the speakers of an AAC stream follow from its program config element 
 	bits.put(5, 5).put(15, 4).put(24000, 24).put(0, 4).put(15, 4).put(48000, 24).put(2, 5);
 	bits.put(0, 1).put(1, 1).put(100, 14).put(0, 1);
 	putProgram(bits, "S0P0", "", "P1", "L0");
-	const auto moved = detail::aacConfigLayout(bits.bytes.data(), bits.bytes.size());
-	REQUIRE(moved);
-	CHECK(moved->speakers == std::array<uint32_t, 8>{4, 1, 2, 0x10, 0x20, 8});
+	const detail::AacLayout moved = layoutOf(bits.bytes);
+	CHECK(moved.speakers == std::array<uint32_t, 8>{4, 1, 2, 0x10, 0x20, 8});
 }
 
 TEST_CASE("the decoder gets no program config element with which it would lose a channel (#3117)", "[unit]")
 {
 	// C and LFE have the same tag, which FAAD2 mixes up if C isn't first.
 	const std::vector<uint8_t> config = configWith("P0S0", "", "", "L0", "text");
-	const auto layout = detail::aacConfigLayout(config.data(), config.size());
-	REQUIRE(layout);
+	const detail::AacLayout layout = layoutOf(config);
 	BitWriter expected;
 	expected.put(2, 5).put(3, 4).put(1, 4).put(0, 3).put(0x2b7, 11).put(5, 5).put(0, 1);
-	REQUIRE(layout->decoderConfig.size() >= expected.bytes.size());
-	CHECK(std::equal(expected.bytes.begin(), expected.bytes.end(), layout->decoderConfig.begin()));
+	REQUIRE(layout.decoderConfig.size() >= expected.bytes.size());
+	CHECK(std::equal(expected.bytes.begin(), expected.bytes.end(), layout.decoderConfig.begin()));
 
 	for (const auto& [front, back] : {std::pair{"S0P0", "P1"}, {"P0S1", ""}})
 	{
 		const std::vector<uint8_t> other = configWith(front, "", back, "L0");
-		const auto kept = detail::aacConfigLayout(other.data(), other.size());
-		REQUIRE(kept);
-		CHECK(kept->decoderConfig.empty());
+		const detail::AacLayout kept = layoutOf(other);
+		CHECK(kept.decoderConfig.empty());
 	}
 
 	// Without the element nothing says which of the pairs comes first in the blocks.
 	const std::vector<uint8_t> turned = configWith("P1P0", "", "S0", "L0");
-	const auto unknown = detail::aacConfigLayout(turned.data(), turned.size());
-	REQUIRE(unknown);
-	CHECK(unknown->decoderConfig.empty());
-	CHECK(unknown->speakers == std::array<uint32_t, 8>{});
+	const detail::AacLayout unknown = layoutOf(turned);
+	CHECK(unknown.decoderConfig.empty());
+	CHECK(unknown.speakers == std::array<uint32_t, 8>{});
 }
 
 TEST_CASE(
@@ -456,9 +458,8 @@ TEST_CASE(
 	const std::array<uint8_t, 8> frame{0xff, 0xf1, 0x4c, 0x00, 0x01, 0x1f, 0xfc, 0xa0};
 	for (size_t size = 0; size <= frame.size(); ++size)
 	{
-		const auto layout = detail::adtsLayout(frame.data(), size);
-		REQUIRE(layout);
-		CHECK(layout->channels == 0);
+		const detail::AacLayout layout = detail::adtsLayout(frame.data(), size).value_or(detail::AacLayout{1, {}, {}});
+		CHECK(layout.channels == 0);
 	}
 }
 

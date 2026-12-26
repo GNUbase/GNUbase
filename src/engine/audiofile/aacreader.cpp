@@ -911,9 +911,11 @@ namespace gnubase::engine::detail
 			AacReader(File file, const std::string& path, Stream stream)
 				: m_file(std::move(file)), m_stream(std::move(stream))
 			{
-				const std::optional<AacLayout> layout = m_stream.adts
-					? (readUnit(0) ? adtsLayout(m_bytes.data(), m_bytes.size()) : std::nullopt)
-					: aacConfigLayout(m_stream.config.data(), m_stream.config.size());
+				std::optional<AacLayout> layout;
+				if (!m_stream.adts)
+					layout = aacConfigLayout(m_stream.config.data(), m_stream.config.size());
+				else if (readUnit(0))
+					layout = adtsLayout(m_bytes.data(), m_bytes.size());
 				if (layout && !layout->decoderConfig.empty())
 					m_stream.config = layout->decoderConfig;
 				openDecoder(path);
