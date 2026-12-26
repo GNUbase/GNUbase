@@ -4,6 +4,7 @@
 #include "platform/text.h"
 #include "ui/instrumentchoices.h"
 #include "ui/localization.h"
+#include "ui/stringtable.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -1136,7 +1137,8 @@ namespace gnubase::ui
 				m_binding.sendStep(
 					event.GetParameter<int>("gesture", 0),
 					global ? globalQuickControlKey(track, slot) : quickControlKey(track, slot),
-					global ? "Change Global Quick Control" : "Change Instrument Quick Control", std::move(steps),
+					m_strings.text(global ? "undo.changeGlobalQuickControl" : "undo.changeInstrumentQuickControl"),
+					std::move(steps),
 					[this, alive = std::weak_ptr<bool>(m_alive), global](const engine::Result& result)
 					{
 						if (alive.expired())

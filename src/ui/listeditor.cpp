@@ -14,6 +14,7 @@
 #include "ui/canvas.h"
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/wheel.h"
 
@@ -1724,7 +1725,8 @@ namespace gnubase::ui
 		if (events.empty())
 			return;
 		// Controller events alone at one time have no length: a step of the quantize grid.
-		sendCopies(m_binding, m_name, "Duplicate", repeatsOf(m_project, events, to > from ? to - from : grid(), count));
+		sendCopies(m_binding, m_name, m_strings.text("undo.duplicate"),
+			repeatsOf(m_project, events, to > from ? to - from : grid(), count));
 	}
 
 	void ListEditor::setView(Json parameters)
@@ -1760,15 +1762,13 @@ namespace gnubase::ui
 			// Every command of a gesture does the same: add, remove or set.
 			const std::string& command = changes.begin()->first.second;
 			const std::string verb = command.substr(command.find('.') + 1);
-			std::string description = "Change ";
-			if (verb == "add")
-				description = "Add ";
-			else if (verb == "remove")
-				description = "Remove ";
-			if (notes && controllers)
-				description += "events";
-			else
-				description += notes ? "notes" : "controllers";
+			const std::string action = m_strings.text(verb == "add" ? "undo.add"
+					: verb == "remove"                              ? "undo.remove"
+																	: "undo.change");
+			const std::string target = m_strings.text(notes && controllers ? "undo.events"
+					: notes                                                ? "undo.notes"
+																		   : "undo.controllers");
+			const std::string description = m_strings.text("undo.listEdit", {{"action", action}, {"target", target}});
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
 				std::move(done));
 		}

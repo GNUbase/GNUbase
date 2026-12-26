@@ -8,6 +8,7 @@
 #include "engine/time/tempomap.h"
 #include "ui/canvas.h"
 #include "ui/cursors.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
@@ -202,14 +203,15 @@ namespace gnubase::ui
 		}
 	}
 
-	SampleEditor::SampleEditor(EngineBinding& binding, Rml::Element& root, std::function<int64_t()> playbackPosition)
-		: m_binding(binding), m_userFrames(binding,
-								  [this](int rate)
-								  {
-									  m_time.userFramesPerSecond = rate;
-									  if (m_project.contains("audioEvents"))
-										  render();
-								  }),
+	SampleEditor::SampleEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+		std::function<int64_t()> playbackPosition)
+		: m_binding(binding), m_strings(strings), m_userFrames(binding,
+													  [this](int rate)
+													  {
+														  m_time.userFramesPerSecond = rate;
+														  if (m_project.contains("audioEvents"))
+															  render();
+													  }),
 		  m_root(root.GetObserverPtr()), m_playbackPosition(std::move(playbackPosition)),
 		  m_closeEvent(g_dialogCloseEvent)
 	{
@@ -2081,7 +2083,8 @@ namespace gnubase::ui
 			parameters["minimumLength"] = std::llround(value * sampleRate() / 1000.0);
 		else
 			parameters["beatsTolerance"] = value;
-		m_binding.sendStep(event.GetParameter<int>("gesture", 0), "hitpoint filter " + id, "Filter hitpoints",
+		m_binding.sendStep(event.GetParameter<int>("gesture", 0), "hitpoint filter " + id,
+			m_strings.text("undo.filterHitpoints"),
 			Json::array({{{"command", "clip.setHitpointFilter"}, {"parameters", parameters}}}));
 	}
 

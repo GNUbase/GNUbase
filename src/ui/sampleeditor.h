@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "ui/cursors.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -52,7 +53,8 @@ namespace gnubase::ui
 	class SampleEditor final : private Rml::EventListener
 	{
 	public:
-		SampleEditor(EngineBinding& binding, Rml::Element& root, std::function<int64_t()> playbackPosition = {});
+		SampleEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
+			std::function<int64_t()> playbackPosition = {});
 		~SampleEditor() override;
 		SampleEditor(const SampleEditor&) = delete;
 		SampleEditor& operator=(const SampleEditor&) = delete;
@@ -174,6 +176,7 @@ namespace gnubase::ui
 		double sampleRate() const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers after it went

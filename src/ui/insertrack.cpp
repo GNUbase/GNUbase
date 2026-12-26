@@ -975,7 +975,8 @@ namespace gnubase::ui
 		const auto controlName = control.GetAttribute<Rml::String>("control", "");
 		const std::string key = stepKey(channelId, controlName);
 		m_binding.sendStep(
-			event.GetParameter<int>("gesture", 0), key, "Change Effect Parameter", Json::array({step}),
+			event.GetParameter<int>("gesture", 0), key, m_strings.text("undo.changeEffectParameter"),
+			Json::array({step}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && !result.ok())
@@ -1113,7 +1114,8 @@ namespace gnubase::ui
 				{Json{{"command", "plugin.remove"}, {"parameters", {{"slot", slotIds.at(m_effectMenuSlot)}}}},
 					Json{{"command", "plugin.insert"},
 						{"parameters", {{"channel", channelId}, {"plugin", plugin}, {"index", m_effectMenuSlot}}}}});
-			m_binding.send("history.transaction", {{"description", "Replace Insert Effect"}, {"commands", commands}},
+			m_binding.send("history.transaction",
+				{{"description", m_strings.text("undo.replaceInsertEffect")}, {"commands", commands}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
 					if (alive.expired())

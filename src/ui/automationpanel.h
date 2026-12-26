@@ -26,7 +26,7 @@ namespace gnubase::ui
 	// vertical view (the user setting ui.automationPanel). The Operations page has the Read, Write and Suspend buttons
 	// for all tracks, the write mode, Trim, Fill, Suspend and Show controls and the Automation Functions menu; its
 	// settings and the Settings page's options are the ones automation.get and automation.set carry. Use it on the UI
-	// thread; the binding must outlive it. The strings are read while it is made.
+	// thread; the binding and the table must outlive it. The strings are read while it is made and for its steps.
 	class AutomationPanel final : private Rml::EventListener
 	{
 	public:
@@ -65,6 +65,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_menu; // #automation-functions-menu in the panel's document
 		std::function<void(const std::string&)> m_runCommand;

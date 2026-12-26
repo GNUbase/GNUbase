@@ -4,6 +4,7 @@
 #include "app/appui.h"
 #include "ui/audioparteditor.h"
 #include "ui/poolpanel.h"
+#include "ui/stringtable.h"
 
 #include <algorithm>
 #include <array>
@@ -170,7 +171,8 @@ namespace gnubase::app
 							{{"command", "clip.makeProcessingPermanent"}, {"parameters", {{"clip", clip->at("id")}}}});
 				if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Make offline processing permanent"}, {"commands", std::move(commands)}},
+						{{"description", m_strings.text("undo.makeOfflineProcessingPermanent")},
+							{"commands", std::move(commands)}},
 						[this, id = window.id()](const engine::Result& result)
 						{
 							if (!result.ok())

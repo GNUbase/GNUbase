@@ -3,6 +3,7 @@
 // lanes for a track's automation, their curves and static value lines, and the tools on them. Every edit goes to the
 // engine as automationLane.* and automationPoint.* commands, one undo step each.
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 
 #include "engine/audio/automation.h"
 #include "engine/document/automationtrim.h"
@@ -249,7 +250,7 @@ namespace gnubase::ui
 								{"trim", editsTrim(lane)}}}});
 			selectPoints({});
 			m_binding.send("history.transaction",
-				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
+				{{"description", m_strings.text("undo.deleteAutomationPoints")}, {"commands", std::move(commands)}});
 		};
 		// Virgin territory isn't an undo step: the curves show their gaps anew when the settings change. The Last
 		// Touched Parameter setting comes with the same event (reference manual pp. 880, 894, #123).
@@ -943,7 +944,7 @@ namespace gnubase::ui
 			}
 		if (!commands.empty())
 			m_binding.send("history.transaction",
-				{{"description", "Remove Unused Parameters"}, {"commands", std::move(commands)}});
+				{{"description", m_strings.text("undo.removeUnusedParameters")}, {"commands", std::move(commands)}});
 		reload();
 	}
 
@@ -1234,7 +1235,7 @@ namespace gnubase::ui
 	void EventDisplay::sendBend(const AutomationView& lane, const CurvePoint& point, uint64_t id)
 	{
 		const Json change = {{"id", id}, {"shape", shapeName(point.shape)}, {"curve", point.curve}};
-		automationEdit("Bend Automation Curve", lane,
+		automationEdit(m_strings.text("undo.bendAutomationCurve"), lane,
 			Json::array({{{"command", "automationPoint.set"},
 				{"parameters", {{"lane", lane.id}, {"points", Json::array({change})}, {"trim", lane.trims}}}}}));
 	}
@@ -2230,7 +2231,7 @@ namespace gnubase::ui
 				commands.push_back({{"command", "automationPoint.add"},
 					{"parameters", {{"lane", lane->id}, {"points", Json::array({start})}, {"trim", true}}}});
 			}
-			automationEdit("Move Trim Curve", *lane, std::move(commands));
+			automationEdit(m_strings.text("undo.moveTrimCurve"), *lane, std::move(commands));
 			break;
 		}
 		case AutomationGesture::Draw:
@@ -2312,7 +2313,8 @@ namespace gnubase::ui
 					{"value", pointValue(*lane, point.value)}});
 			commands.push_back({{"command", "automationPoint.set"},
 				{"parameters", {{"lane", lane->id}, {"points", changes}, {"trim", lane->trims}}}});
-			automationEdit(gesture == AutomationGesture::Move ? "Move Automation Points" : "Edit Automation Points",
+			automationEdit(m_strings.text(gesture == AutomationGesture::Move ? "undo.moveAutomationPoints"
+																			 : "undo.editAutomationPoints"),
 				*lane, std::move(commands));
 			break;
 		}

@@ -11,6 +11,7 @@
 #include "ui/insertrack.h"
 #include "ui/midipatches.h"
 #include "ui/signaturetrack.h"
+#include "ui/stringtable.h"
 #include "ui/transposetrack.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -1187,7 +1188,7 @@ namespace gnubase::ui
 		if (commands.empty())
 			return;
 		sendControlStep(0, stepKey(m_stepOwner, m_track, name), on,
-			name == "read" ? "Read Automation" : "Write Automation", std::move(commands));
+			m_strings.text(name == "read" ? "undo.readAutomation" : "undo.writeAutomation"), std::move(commands));
 		m_stale = true;
 	}
 
@@ -1286,7 +1287,7 @@ namespace gnubase::ui
 		const Json step = {{"command", "channel.set"},
 			{"parameters", {{"channel", channel}, {"sends", {{{"send", number}, {field, value}}}}}}};
 		sendControlStep(gesture, stepKey(m_stepOwner, channel, "send-" + std::to_string(number) + "-" + field), shown,
-			"Change Send", Json::array({step}));
+			m_strings.text("undo.changeSend"), Json::array({step}));
 	}
 
 	void Inspector::changeSend(Rml::Element& control, const Rml::Event& event)
@@ -1375,13 +1376,13 @@ namespace gnubase::ui
 		const std::string key = stepKey(m_stepOwner, channel, param);
 		if (tag == "valuefield")
 			sendFieldStep(event.GetParameter<int>("gesture", 0), key, event.GetParameter<float>("value", 0.0F),
-				"Change Channel Strip", Json::array({step}));
+				m_strings.text("undo.changeChannelStrip"), Json::array({step}));
 		else if (tag == "select")
-			sendControlStep(0, key, Json(event.GetParameter<Rml::String>("value", "")), "Change Channel Strip",
-				Json::array({step}));
+			sendControlStep(0, key, Json(event.GetParameter<Rml::String>("value", "")),
+				m_strings.text("undo.changeChannelStrip"), Json::array({step}));
 		else
-			sendControlStep(
-				0, key, Json(event.GetParameter<bool>("value", false)), "Change Channel Strip", Json::array({step}));
+			sendControlStep(0, key, Json(event.GetParameter<bool>("value", false)),
+				m_strings.text("undo.changeChannelStrip"), Json::array({step}));
 	}
 
 	Inspector::~Inspector()
@@ -2770,7 +2771,7 @@ namespace gnubase::ui
 		// A drag, wheel turns or a held arrow key on the value: one undo step.
 		const int gesture = event.GetParameter<int>("gesture", 0);
 		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
-			"Change Quick Control", std::move(steps));
+			m_strings.text("undo.changeQuickControl"), std::move(steps));
 	}
 
 	std::vector<Inspector::QuickLane> Inspector::quickLanes() const
@@ -2815,7 +2816,8 @@ namespace gnubase::ui
 					{"parameters", {{"track", each.track}, {"target", each.target}, {"write", true}}}});
 		if (!commands.empty())
 			m_binding.send("history.transaction",
-				{{"description", write ? "Write Automation" : "Read Automation"}, {"commands", std::move(commands)}},
+				{{"description", m_strings.text(write ? "undo.writeAutomation" : "undo.readAutomation")},
+					{"commands", std::move(commands)}},
 				whenRefused());
 	}
 
@@ -3113,7 +3115,7 @@ namespace gnubase::ui
 				const Json step = {{"command", "channel.set"},
 					{"parameters", {{"channel", channel}, {section, {{"slots", std::move(slots)}}}}}};
 				sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), static_cast<float>(value),
-					"Change MIDI Effect", Json::array({step}));
+					m_strings.text("undo.changeMidiEffect"), Json::array({step}));
 				return;
 			}
 			else
@@ -3949,7 +3951,8 @@ namespace gnubase::ui
 			const Json step = {
 				{"command", "channel.set"}, {"parameters", {{"channel", channel}, {name, std::move(value)}}}};
 			sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
-				static_cast<float>(number), name == "volume" || name == "midiVolume" ? "Change Volume" : "Change Pan",
+				static_cast<float>(number),
+				m_strings.text(name == "volume" || name == "midiVolume" ? "undo.changeVolume" : "undo.changePan"),
 				Json::array({step}));
 			return;
 		}
@@ -4125,7 +4128,7 @@ namespace gnubase::ui
 		const Json step = {
 			{"command", "channel.set"}, {"parameters", {{"channel", channel}, {"modifiers", std::move(modifiers)}}}};
 		sendFieldStep(gesture, stepKey(m_stepOwner, channel, control), event.GetParameter<float>("value", 0.0F),
-			"Change MIDI Modifiers", Json::array({step}));
+			m_strings.text("undo.changeMidiModifiers"), Json::array({step}));
 	}
 
 	void Inspector::sendFieldStep(
@@ -4192,8 +4195,8 @@ namespace gnubase::ui
 						m_channel[field] = value;
 				}
 		}
-		sendControlStep(0, key, Json::array({shown}), name == "midiInput" ? "Change MIDI Input" : "Change channel",
-			std::move(commands));
+		sendControlStep(0, key, Json::array({shown}),
+			m_strings.text(name == "midiInput" ? "undo.changeMidiInput" : "undo.changeChannel"), std::move(commands));
 		m_stale = true;
 	}
 

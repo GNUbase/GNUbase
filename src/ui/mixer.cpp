@@ -2426,7 +2426,7 @@ namespace gnubase::ui
 		const int gesture = event.GetParameter<int>("gesture", 0);
 		const std::string what = stepKey(m_stepOwner, channel->id, name);
 		const uint64_t track = channel->track;
-		m_binding.sendStep(gesture, what, "Change Quick Control", std::move(steps),
+		m_binding.sendStep(gesture, what, m_strings.text("undo.changeQuickControl"), std::move(steps),
 			[this, alive = std::weak_ptr<bool>(m_alive), track, what](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -3697,7 +3697,8 @@ namespace gnubase::ui
 		}
 		if (!commands.empty())
 			m_binding.send("history.transaction",
-				{{"description", param == "input" ? "Change Input Routing" : "Change Output Routing"},
+				{{"description",
+					 m_strings.text(param == "input" ? "undo.changeInputRouting" : "undo.changeOutputRouting")},
 					{"commands", std::move(commands)}},
 				answered);
 	}
@@ -3867,8 +3868,8 @@ namespace gnubase::ui
 				{{"command", "track.move"}, {"parameters", {{"track", track}, {"parent", parent}, {"index", index}}}});
 		}
 		if (!commands.empty())
-			m_binding.send(
-				"history.transaction", {{"description", "Move Channels"}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction",
+				{{"description", m_strings.text("undo.moveChannels")}, {"commands", std::move(commands)}});
 	}
 
 	void Mixer::showDropLine(uint64_t onto, bool after)
@@ -4598,7 +4599,7 @@ namespace gnubase::ui
 					}
 				if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", "Change Summing Mode"}, {"commands", std::move(commands)}});
+						{{"description", m_strings.text("undo.changeSummingMode")}, {"commands", std::move(commands)}});
 			}
 			else if (attribute(*target, "function") == "scrollToSelected") // Scroll to Selected Channel (p. 461)
 			{
@@ -4670,7 +4671,7 @@ namespace gnubase::ui
 										  : Json{{"channel", channel->id}, {"volume", volume}};
 					if (!bus)
 						applyLinkModes(parameters);
-					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Volume",
+					m_binding.sendStep(event.GetParameter("gesture", 0), what, m_strings.text("undo.changeVolume"),
 						Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", parameters}}}),
 						whenAnswered(what, channel->id));
 				}
@@ -4730,7 +4731,8 @@ namespace gnubase::ui
 					if (!bus)
 						applyLinkModes(parameters);
 					const std::string what = stepKey(m_stepOwner, channel->id, param);
-					m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change " + attribute(*target, "title"),
+					m_binding.sendStep(event.GetParameter("gesture", 0), what,
+						m_strings.text("undo.changeControl", {{"field", attribute(*target, "title")}}),
 						Json::array({Json{{"command", command}, {"parameters", std::move(parameters)}}}),
 						whenAnswered(what, channel->id));
 				}
@@ -4969,7 +4971,8 @@ namespace gnubase::ui
 									commands.push_back({{"command", "automationLane.set"},
 										{"parameters", {{"lane", lane.at("id")}, {"read", !allRead}}}});
 							m_binding.send("history.transaction",
-								{{"description", "Read Automation"}, {"commands", std::move(commands)}});
+								{{"description", m_strings.text("undo.readAutomation")},
+									{"commands", std::move(commands)}});
 						}
 					}
 					// Write Automation (reference manual pp. 870-872): a click while a pass runs punches it out;

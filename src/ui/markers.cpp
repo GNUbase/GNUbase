@@ -2,6 +2,7 @@
 // The project's markers as the UI reads them, and the marker lines and marker events in the event display
 // (ui/markers.h). The markers window is in markerswindow.cpp.
 #include "ui/markers.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
@@ -823,7 +824,9 @@ namespace gnubase::ui
 			sent = release && !commands.empty();
 			if (sent)
 				m_binding.send("history.transaction",
-					{{"description", drag == Drag::Move ? "Move Markers" : "Resize Marker"}, {"commands", commands}},
+					{{"description",
+						 m_display.strings().text(drag == Drag::Move ? "undo.moveMarkers" : "undo.resizeMarker")},
+						{"commands", commands}},
 					[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result&)
 					{
 						if (!alive.expired())

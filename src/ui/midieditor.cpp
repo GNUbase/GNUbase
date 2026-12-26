@@ -503,7 +503,8 @@ namespace gnubase::ui
 		if (commands.size() == 1)
 			m_binding.send("note.voicing", commands[0].at("parameters"));
 		else if (!commands.empty())
-			m_binding.send("history.transaction", {{"description", "Change chord"}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction",
+				{{"description", m_strings.text("undo.changeChord")}, {"commands", std::move(commands)}});
 	}
 
 	// In the editor window, the global tracks it shows, in the track list's order (p. 1145); in the inspector's

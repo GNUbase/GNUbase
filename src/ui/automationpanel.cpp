@@ -2,6 +2,7 @@
 #include "ui/automationpanel.h"
 
 #include "ui/localization.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ElementDocument.h>
@@ -227,7 +228,7 @@ namespace gnubase::ui
 
 	AutomationPanel::AutomationPanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
 		Rml::Element& element, std::function<void(const std::string& command)> runCommand)
-		: m_binding(binding), m_reads(reads), m_runCommand(std::move(runCommand))
+		: m_binding(binding), m_reads(reads), m_strings(strings), m_runCommand(std::move(runCommand))
 	{
 		element.SetInnerRML(panelRml(strings));
 		localize(element, strings);
@@ -571,7 +572,8 @@ namespace gnubase::ui
 				}
 				if (!commands.empty())
 					m_binding.send("history.transaction",
-						{{"description", what == "read" ? "Read Automation" : "Write Automation"},
+						{{"description",
+							 m_strings.text(what == "read" ? "undo.readAutomation" : "undo.writeAutomation")},
 							{"commands", std::move(commands)}});
 			});
 	}

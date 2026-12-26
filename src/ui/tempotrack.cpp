@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The tempo curve, the tempo track's lane in the event display and the tempo track editor (ui/tempotrack.h).
 #include "ui/tempotrack.h"
+#include "ui/stringtable.h"
 
 #include "platform/log.h"
 #include "ui/canvas.h"
@@ -146,7 +147,8 @@ namespace gnubase::ui
 
 	// The curve.
 
-	TempoCurve::TempoCurve(EngineBinding& binding, Rml::Element& parent) : m_binding(binding)
+	TempoCurve::TempoCurve(EngineBinding& binding, const StringTable& strings, Rml::Element& parent)
+		: m_binding(binding), m_strings(strings)
 	{
 		Rml::Element& element = add(parent, "div", "tempo-curve");
 		m_element = element.GetObserverPtr();
@@ -509,7 +511,8 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (const auto& [position, bpm] : events)
 			commands.push_back({{"command", "tempo.add"}, {"parameters", {{"position", position}, {"bpm", bpm}}}});
-		send("history.transaction", {{"description", "Draw Tempo Curve"}, {"commands", std::move(commands)}});
+		send("history.transaction",
+			{{"description", m_strings.text("undo.drawTempoCurve")}, {"commands", std::move(commands)}});
 	}
 
 	double TempoCurve::snapped(double seconds, std::optional<double> from, bool moving) const
@@ -613,7 +616,7 @@ namespace gnubase::ui
 	// The lane.
 
 	TempoLane::TempoLane(EventDisplay& display, EngineBinding& binding)
-		: m_display(display), m_binding(binding), m_curve(binding, display.eventArea())
+		: m_display(display), m_binding(binding), m_curve(binding, display.strings(), display.eventArea())
 	{
 		m_curve.setSnap([this](double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets)
 			{ return m_display.snapped(seconds, from, magnets); });
@@ -701,12 +704,13 @@ namespace gnubase::ui
 
 	// The editor.
 
-	TempoEditor::TempoEditor(engine::Engine& engine, EngineBinding& binding, Rml::ElementDocument& document)
-		: m_engine(engine), m_binding(binding), m_document(document.GetObserverPtr())
+	TempoEditor::TempoEditor(
+		engine::Engine& engine, EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document)
+		: m_engine(engine), m_binding(binding), m_strings(strings), m_document(document.GetObserverPtr())
 	{
 		if (Rml::Element* area = document.GetElementById("tempo-curve-area"))
 		{
-			m_curve = std::make_unique<TempoCurve>(binding, *area);
+			m_curve = std::make_unique<TempoCurve>(binding, m_strings, *area);
 			m_curve->setSnap(
 				[this](double seconds, std::optional<double> from, const std::vector<time::Samples>& magnets)
 				{ return snapped(seconds, from, magnets); });
