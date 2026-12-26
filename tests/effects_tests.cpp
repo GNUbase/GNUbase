@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/dsp/chains.h"
 #include "engine/dsp/delay.h"
 #include "engine/dsp/dither.h"
 #include "engine/dsp/dynamics.h"
@@ -937,7 +938,8 @@ TEST_CASE("every built-in processor is deterministic, and its defaults are the o
 TEST_CASE("every effect forgets its past on reset", "[unit]")
 {
 	using namespace gnubase::engine::processors;
-	for (const char* id : {"compressor", "delay", "dither", "eq", "gate", "limiter", "reverb"})
+	for (const char* id :
+		{"compressor", "delay", "dither", "drumChain", "eq", "gate", "limiter", "reverb", "voiceChain"})
 	{
 		INFO(id);
 		const std::shared_ptr<Processor> processor = createBuiltin(id);
@@ -1047,6 +1049,14 @@ TEST_CASE("the effect cores decay to exact silence without subnormal numbers", "
 	reverb.setParameter(dsp::Reverb::Decay, 0.2);
 	reverb.setParameter(dsp::Reverb::Predelay, 0.0);
 	check(reverb, "reverb");
+	dsp::DrumChain drumChain;
+	drumChain.setParameter(dsp::DrumChain::LowGain, 6.0);
+	check(drumChain, "drum chain");
+	dsp::VoiceChain voiceChain;
+	voiceChain.setParameter(dsp::VoiceChain::DelayTime, 10.0);
+	voiceChain.setParameter(dsp::VoiceChain::ReverbDecay, 0.2);
+	voiceChain.setParameter(dsp::VoiceChain::ReverbPredelay, 0.0);
+	check(voiceChain, "voice chain");
 }
 
 TEST_CASE("the limiter brings low sines down with its gain, not with its final clamp", "[unit]")
@@ -1285,7 +1295,8 @@ TEST_CASE("the mixing effects sound the same at every block size", "[unit]")
 	// the signal into blocks changes nothing, bit for bit. (A tempo that changes during playback is the exception: it
 	// reaches the delay once per block.)
 	using namespace gnubase::engine::processors;
-	for (const char* id : {"compressor", "delay", "dither", "eq", "gate", "limiter", "reverb"})
+	for (const char* id :
+		{"compressor", "delay", "dither", "drumChain", "eq", "gate", "limiter", "reverb", "voiceChain"})
 	{
 		const auto info = std::find_if(
 			builtins().begin(), builtins().end(), [id](const BuiltinInfo& candidate) { return candidate.id == id; });
