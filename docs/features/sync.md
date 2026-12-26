@@ -25,9 +25,18 @@ settings are the user setting `sync.setup`, so they stay after a restart, extern
 - **MIDI Timecode Destinations** (`mtc.ports`): quarter frames (`F1`), four per frame, while playing, at the project
   setup's frame rate and from its start time on ([project-setup.md](project-setup.md)). MTC counts 24, 25, 30 drop and
   30 frames: 23.976 goes as 24, 24.975 as 25, 29.97 as 30 (drop-frame as 30 drop), 50, 59.94 and 60 as 25 and 30, at
-  the pulled-down speed where the rate has it. After a start or a jump the first quarter frame is the first piece of
-  a full timecode (8 quarter frames, 2 frames), so a receiver never mixes two positions; a time before 00:00:00:00
-  waits for it. MIDI timecode always follows the project time.
+  the pulled-down speed where the rate has it. After a start or a jump the ports first get MTC's full-frame SysEx
+  (`F0 7F 7F 01 01` hours minutes seconds frames `F7`, the frame rate in the hours byte's bits 5-6), which positions a
+  receiver that stands still, and then the quarter frames of the next full timecode (8 quarter frames, 2 frames), so a
+  receiver never mixes two positions; a time before 00:00:00:00 waits for it. Where playback stops, the ports get the
+  full frame of the cursor. MIDI timecode always follows the project time.
+- **Machine Control** (`machineControl`, pp. 1511-1513): with **MMC Master Active** (`active`) on and external sync on,
+  the transport commands go to the machine control output (`output`, a MIDI output port key) as MIDI machine control
+  SysEx (`F0 7F <deviceId> 06 ... F7`) to the machine of `deviceId` (0 to 127, 127 for all): a locate to the cursor's
+  position, play, stop, and record on (`06`, Record Strobe) or off (`07`, Record Exit). `input` is the MIDI input port
+  the machine is connected to, for the 2-way communication MMC needs. While the timecode source is MTC, Play sends
+  locate and play and waits for the incoming timecode to start playback, instead of starting on the internal clock
+  (p. 1513); the status shows Waiting until it locks.
 
 ## Following MIDI timecode
 
@@ -58,7 +67,8 @@ from the audio clock (word clock), as the reference manual has it (p. 1506).
 - **Inhibit Restart ms** (`inhibitRestart`, 0 to 10000): after playback stopped, by a drop out or by the user, incoming
   timecode is ignored that long; then it has to lock again.
 - **Auto-Detect Frame Rate Changes** (`detectFrameRateChanges`): a change of the incoming frame count stops playback,
-  which locks again at the new one. Without it, playback goes on at the new frame count.
+  which locks again at the new one, and announces the change with `sync.frameRateChanged` (`from` and `to` as
+  `project.set` `frameRate` names them). Without it, playback goes on at the new frame count.
 
 The audio thread decodes the quarter frames (`SyncFollower`) before the transport plays the block. They arrived a
 block earlier (the MIDI input queue's latency) and the block sounds the output latency later, so playback starts at the
@@ -98,19 +108,24 @@ The audio thread makes the block's messages after the graph (`SyncGenerator`) an
 kind (`MidiPorts::send`), each at its frame plus the device's output latency, as the MIDI tracks' are. They come from
 the transport's segments and the tempo map alone, so they are the same however playback is cut into blocks and for any
 number of processing threads. While no port is set the generator rests. New settings while playing send Stop to the
-ports that had the clock and start afresh: the clock ports get the song position and Continue, the MTC ports a full
-timecode. A tempo change that moves the next clock away from the playback position (faster or slower tempo, a tempo
-track edit, switching the tempo track) is a jump, so the receiver gets the new song position instead of a burst of
+ports that had the clock and start afresh: the clock ports get the song position and Continue, the MTC ports the
+full-frame SysEx. A tempo change that moves the next clock away from the playback position (faster or slower tempo, a
+tempo track edit, switching the tempo track) is a jump, so the receiver gets the new song position instead of a burst of
 clocks or none for a while; so is a start time or frame rate change for MTC.
+
+## SysEx output
+
+`audio::MidiMessage` carries a whole SysEx (`0xF0 ... 0xF7`, up to 32 bytes) as well as a channel or system message,
+and the MIDI output ports send it as one: WinMM with `midiOutLongMsg`, CoreMIDI with `MIDISendSysex`, ALSA and JACK
+with their SysEx paths, the dummy loopback as it is. Only the engine's own output makes such messages — MTC's full
+frame and MMC above; what comes in stays channel messages.
 
 ## Not yet
 
-- The Sources page's other timecode sources: LTC, the ASIO positioning protocol and system link; MTC's full-frame
-  message (SysEx), which positions a stopped receiver; the notification that Auto-Detect Frame Rate Changes gives.
-- The Machine Control page and the MMC Master Panel: MMC and MTC's full-frame message are SysEx, which the MIDI
-  ports don't send yet. With it, external sync sends the transport commands (locate, play, stop, record) to the machine
-  control destination and Play waits for the incoming timecode (reference manual p. 1513); here Play still starts
-  playback on the internal clock.
+- The Sources page's other timecode sources: LTC and the ASIO positioning protocol (the ASIO part needs hardware to
+  check), and system link beyond what [Ableton Link](link.md) does; receiving MMC, the machine control input.
+- The Machine Control page of the Project Synchronization Setup dialog and the MMC Master Panel (pp. 1511-1512) in the
+  UI; the engine's `machineControl` settings and the MMC master's commands are there.
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 
 ## Tests
@@ -120,7 +135,8 @@ frame rate, after more Lock Frames, and with a timecode before the start time; i
 side answers 50 blocks after the publication, and still at the published target when the answer comes beyond the first
 horizon; it publishes again where a jump back takes the timecode while a target is pending, and moves there within
 about the horizon; Drop Out Frames and Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate
-Changes on and off; arranging to the timecode (the reference's example, p. 412): a start at 00:00:10:00 playing the
+Changes on and off, and the change it announces (`takeRateChange`, and through the engine `sync.frameRateChanged` with
+its from and to); arranging to the timecode (the reference's example, p. 412): a start at 00:00:10:00 playing the
 first step at 10 s, a locate to 00:01:10:00 playing the second A at 10 s, the chain's turn at 00:02:00:00 left alone
 and a locate into the first C; and `sync.set` following quarter frames sent to a dummy loopback port through the dummy
 device, until they drop out, again after the device opens anew, and not from another input unless `mtcInput` is
@@ -131,10 +147,15 @@ a loopback under the RT checker: it locks, follows the cycle's jumps and stops w
 `tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
-Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC from
-one hour, from within a timecode across blocks, stopping and after a start time change; `sync.set` playing both to
+Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC's
+quarter frames from a full timecode on, and its full-frame SysEx on a start, a jump and a stop, with the frame rate
+code in the hours byte; `sync.set` playing both to
 dummy loopback ports through the dummy device, at the frames' times, emitting `sync.changed` and refusing a port listed
-twice; the setup after a restart, and without values that don't fit; and a port change while playing, which stops the old port and starts the new one with the song position.
+twice; the setup after a restart, and without values that don't fit;
+and a port change while playing, which stops the old port and starts the new one with the song position. MMC master:
+`sync.set`'s `machineControl` and what it refuses, and the locate, play, stop and record SysEx that the transport
+commands send to the machine control output, with Play waiting for the timecode the machine then sends and locking to
+it, and nothing sent without MMC master active.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
 shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and

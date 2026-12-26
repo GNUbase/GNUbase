@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <utility>
 
@@ -30,6 +31,50 @@ namespace gnubase::engine
 			buffer.add(message);
 		}
 
+		// Adds a whole SysEx message (its bytes, 0xF0 ... 0xF7 included) at offset.
+		void addSysex(audio::MidiBuffer& buffer, uint32_t offset,
+			const std::array<uint8_t, audio::MidiMessage::g_maxBytes>& bytes, uint8_t size) noexcept
+		{
+			audio::MidiMessage message;
+			message.offset = offset;
+			message.size = size;
+			message.bytes = bytes;
+			buffer.add(message);
+		}
+
+		// The frame rate MTC counts at: 50 and 60 fps send every other frame, so they count as 25 and 30.
+		time::FrameRate countedRate(time::FrameRate rate) noexcept
+		{
+			const int fps = rate.framesPerSecond > 30 ? rate.framesPerSecond / 2 : rate.framesPerSecond;
+			return {fps, rate.pullDown, rate.dropFrame};
+		}
+
+		// The frame rate code MTC's hours byte carries: 0 24, 1 25, 2 30 drop, 3 30.
+		int mtcRateCode(time::FrameRate counted) noexcept
+		{
+			if (counted.framesPerSecond == 24)
+				return 0;
+			if (counted.framesPerSecond == 25)
+				return 1;
+			return counted.dropFrame ? 2 : 3;
+		}
+
+		// MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7) of the timecode at position, at the project's frame
+		// rate and start time: it positions a receiver that stands still.
+		void addMtcFull(audio::MidiBuffer& buffer, uint32_t offset, time::Samples position, double sampleRate,
+			time::FrameRate rate, double startTime) noexcept
+		{
+			const time::FrameRate counted = countedRate(rate);
+			const time::Timecode timecode =
+				time::toTimecode(startTime + static_cast<double>(position) / sampleRate, counted);
+			std::array<uint8_t, audio::MidiMessage::g_maxBytes> bytes{};
+			bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01,
+				static_cast<uint8_t>((timecode.hours % 24) | (mtcRateCode(counted) << 5)),
+				static_cast<uint8_t>(timecode.minutes), static_cast<uint8_t>(timecode.seconds),
+				static_cast<uint8_t>(timecode.frames), 0xF7};
+			addSysex(buffer, offset, bytes, 10);
+		}
+
 		// The sixteenth whose Song Position Pointer a clock that starts at position sends.
 		int64_t sixteenthFrom(int64_t position, const time::TempoMap& tempo, double sampleRate) noexcept
 		{
@@ -47,6 +92,7 @@ namespace gnubase::engine
 		{
 			return {{"midiClock", {{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false}}},
 				{"mtc", {{"ports", Json::array()}}},
+				{"machineControl", {{"active", false}, {"input", ""}, {"output", ""}, {"deviceId", 127}}},
 				{"sources",
 					{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
 						{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
@@ -88,6 +134,12 @@ namespace gnubase::engine
 						{"mtc",
 							{{"type", "object"}, {"additionalProperties", false},
 								{"properties", {{"ports", portsSchema()}}}}},
+						{"machineControl",
+							{{"type", "object"}, {"additionalProperties", false},
+								{"properties",
+									{{"active", {{"type", "boolean"}}}, {"input", {{"type", "string"}}},
+										{"output", {{"type", "string"}}},
+										{"deviceId", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}}},
 						{"sources",
 							{{"type", "object"}, {"additionalProperties", false},
 								{"properties",
@@ -105,12 +157,14 @@ namespace gnubase::engine
 	{
 	}
 
-	void SyncGenerator::stop() noexcept
+	void SyncGenerator::stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept
 	{
 		m_clock.clear();
 		m_mtc.clear();
 		if (m_clockRunning)
 			add(m_clock, 0, 0xFC); // Stop
+		if (m_mtcRunning)
+			addMtcFull(m_mtc, 0, position, sampleRate, rate, startTime);
 		m_clockRunning = false;
 		m_mtcRunning = false;
 		m_stopPhase = 0.0;
@@ -122,7 +176,7 @@ namespace gnubase::engine
 		if (!transport.playing)
 		{
 			const double phase = m_stopPhase;
-			stop();
+			stop(transport.position, sampleRate, rate, startTime);
 			if (!options.clockInStop)
 				return;
 			const double interval = sampleRate * 60.0 / (std::max(transport.tempo, time::g_minBpm) * 24.0);
@@ -188,16 +242,10 @@ namespace gnubase::engine
 		const graph::TransportSegment& segment, double sampleRate, time::FrameRate rate, double startTime) noexcept
 	{
 		// MTC counts 24, 25 or 30 frames: 50 and 60 fps send every other frame.
-		const int fps = rate.framesPerSecond > 30 ? rate.framesPerSecond / 2 : rate.framesPerSecond;
-		const time::FrameRate counted{fps, rate.pullDown, rate.dropFrame};
-		int code = 3; // 30 fps
-		if (fps == 24)
-			code = 0;
-		else if (fps == 25)
-			code = 1;
-		else if (rate.dropFrame)
-			code = 2;
-		const double perSecond = fps * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
+		const time::FrameRate counted = countedRate(rate);
+		const int code = mtcRateCode(counted);
+		const double perSecond =
+			counted.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0); // quarter frames
 		const int64_t begin = segment.position;
 		const int64_t end = begin + segment.frames;
 		const auto sampleOf = [&](int64_t quarter)
@@ -222,6 +270,7 @@ namespace gnubase::engine
 		}
 		if (jump)
 		{
+			addMtcFull(m_mtc, segment.offset, begin, sampleRate, rate, startTime); // positions a stopped receiver
 			m_quarterFrame = firstFull();
 			m_mtcFirst = m_quarterFrame;
 			m_mtcRate = counted;
@@ -257,7 +306,7 @@ namespace gnubase::engine
 			{"properties",
 				{{"locked", {{"type", "boolean"}}}, {"frameRate", {{"type", Json::array({"string", "null"})}}}}},
 			{"required", {"locked", "frameRate"}}};
-		result["required"] = {"midiClock", "mtc", "sources", "status"};
+		result["required"] = {"midiClock", "mtc", "machineControl", "sources", "status"};
 		engine.registerCommand(
 			{"sync.get", 1,
 				"The project synchronization setup's destinations and sources (see sync.set), and the status of "
@@ -275,14 +324,23 @@ namespace gnubase::engine
 				"quarter note that follow the tempo, and Stop where playback stops; sendInStop: the clock goes on at "
 				"the cursor's tempo while the transport stands. mtc: ports, the ports that get MIDI timecode as "
 				"quarter frames while playing, at the project's frame rate (50 and 60 fps as 25 and 30, 23.976 as "
-				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with a "
-				"full timecode. Up to 16 ports each, each once; a change while playing sends Stop to the clock ports "
-				"and starts afresh. sources: with externalSync on and timecode mtc, playback follows the MIDI "
+				"24, 29.97 as 30) from the project setup's start time on; after a start or jump they begin with MTC's "
+				"full-frame SysEx of the position, and on a stop they end with it, so a receiver that stands still is "
+				"positioned. Up to 16 ports each, each once; a change while playing sends Stop to the clock ports "
+				"and starts afresh. machineControl: with active on and externalSync on, the transport commands go to "
+				"the machine control output (output, a MIDI output port key, backend/out/id) as MIDI machine control "
+				"SysEx to the machine of deviceId (0 to 127, 127 for all): a locate to the cursor's position, play, "
+				"stop, and record on or off; while the timecode source is mtc, play sends locate and play and waits "
+				"for "
+				"the incoming timecode to start playback instead of starting on the internal clock. input is the MIDI "
+				"input port the machine is connected to. sources: with externalSync on and timecode mtc, playback "
+				"follows the MIDI "
 				"timecode (quarter frames) that comes in at mtcInput (an input key, backend/in/id, or all for all MIDI "
 				"inputs): after lockFrames frames of it in a row it plays from where the timecode is, at the project "
 				"setup's start time and frame rate, follows its jumps and a drift of more than a frame, and stops "
 				"after dropOutFrames frames without it; after a stop it ignores the timecode for inhibitRestart ms. "
-				"With detectFrameRateChanges a change of the timecode's frame count stops playback too. The speed "
+				"With detectFrameRateChanges a change of the timecode's frame count stops playback too, and announces "
+				"it with sync.frameRateChanged. The speed "
 				"comes from the audio clock. The settings are the user setting sync.setup, so they stay after a "
 				"restart. sync.changed also announces that playback locked to the timecode or lost it (sync.get "
 				"status).",
@@ -306,6 +364,27 @@ namespace gnubase::engine
 				context.emit("sync.changed", status());
 				return Json::object();
 			});
+		engine.registerCommand(
+			{"sync.rateChange", 1,
+				"Announces with sync.frameRateChanged that Auto-Detect Frame Rate Changes found the incoming MIDI "
+				"timecode at another frame count and stopped playback: from and to are the frame counts as MIDI "
+				"timecode "
+				"numbers them (0 24, 1 25, 2 30 drop, 3 30). The engine runs it on its own.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+					"from": {"type": "integer", "minimum": 0, "maximum": 3},
+					"to": {"type": "integer", "minimum": 0, "maximum": 3}}, "required": ["from", "to"]})"),
+				Json{{"type", "object"}}, false},
+			[this](CommandContext& context)
+			{
+				context.leaveOutOfLog();
+				const Json& parameters = context.parameters();
+				const int from = parameters.at("from").get<int>();
+				const int to = parameters.at("to").get<int>();
+				context.emit("sync.frameRateChanged",
+					{{"from", time::frameRateName(SyncFollower::rateOf(from, m_projectRate))},
+						{"to", time::frameRateName(SyncFollower::rateOf(to, m_projectRate))}});
+				return Json::object();
+			});
 	}
 
 	Json SyncOutput::status() const
@@ -323,6 +402,8 @@ namespace gnubase::engine
 		const int code = m_locked.load(std::memory_order_acquire);
 		if (std::exchange(m_polled, code) != code && m_engine != nullptr)
 			m_engine->post("sync.update");
+		if (const int change = m_follower.takeRateChange(); change >= 0 && m_engine != nullptr)
+			m_engine->post("sync.rateChange", {{"from", (change >> 8) & 0xFF}, {"to", change & 0xFF}});
 	}
 
 	void SyncOutput::apply(const Json& setup, CommandContext* context)
@@ -358,6 +439,12 @@ namespace gnubase::engine
 			const auto input = sources.at("mtcInput").get<std::string>();
 			m_midi->followTimecode(input == "all" ? std::string() : input);
 		}
+		const Json& machine = m_settings.at("machineControl");
+		m_mmcActive = machine.at("active").get<bool>();
+		m_mmcOutput = machine.at("output").get<std::string>();
+		m_mmcDeviceId = machine.at("deviceId").get<uint8_t>();
+		if (!m_mmcOutput.empty())
+			m_midi->outputSlot(m_mmcOutput); // keeps the port open, so the commands find it
 		m_config.publish();
 		if (context != nullptr)
 			context->emit("sync.changed", status());
@@ -371,7 +458,7 @@ namespace gnubase::engine
 		if (m_config.update())
 		{
 			// New settings: Stop to the ports that had the clock, and the ports that have it now start afresh.
-			m_generator.stop();
+			m_generator.stop(transport.position, sampleRate, rate, startTime);
 			for (size_t i = 0; i < previous.clockCount; ++i)
 				midi.send(previous.clockSlots.at(i), m_generator.clock(), time, deviceRate);
 		}
@@ -410,5 +497,68 @@ namespace gnubase::engine
 		m_locked.store(m_follower.lockedCode(), std::memory_order_release);
 		if (to != SyncFollower::g_keep)
 			transport.chaseAlong(to, chain);
+	}
+
+	bool SyncOutput::mmcMaster() const
+	{
+		return m_mmcActive && m_settings.at("sources").at("externalSync").get<bool>();
+	}
+
+	bool SyncOutput::mmcPlayWaits() const
+	{
+		return mmcMaster() && m_settings.at("sources").at("timecode") == "mtc";
+	}
+
+	namespace
+	{
+		// An MMC command (SysEx F0 7F <deviceId> 06 <command and data> F7) as a message.
+		audio::MidiMessage mmcMessage(uint8_t deviceId, std::initializer_list<uint8_t> command) noexcept
+		{
+			audio::MidiMessage message;
+			size_t at = 0;
+			message.bytes[at++] = 0xF0;
+			message.bytes[at++] = 0x7F;
+			message.bytes[at++] = deviceId;
+			message.bytes[at++] = 0x06;
+			for (const uint8_t byte : command)
+				message.bytes[at++] = byte;
+			message.bytes[at++] = 0xF7;
+			message.size = static_cast<uint8_t>(at);
+			return message;
+		}
+	}
+
+	// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
+	void SyncOutput::mmcSend(const audio::MidiMessage& message)
+	{
+		if (mmcMaster() && !m_mmcOutput.empty() && m_midi != nullptr)
+			m_midi->playOutput(m_mmcOutput, message);
+	}
+
+	void SyncOutput::mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime)
+	{
+		const time::FrameRate counted = countedRate(rate);
+		const time::Timecode timecode =
+			time::toTimecode(startTime + static_cast<double>(position) / sampleRate, counted);
+		mmcSend(mmcMessage(m_mmcDeviceId,
+			{0x44, 0x06, // Locate
+				static_cast<uint8_t>((timecode.hours % 24) | (mtcRateCode(counted) << 5)),
+				static_cast<uint8_t>(timecode.minutes), static_cast<uint8_t>(timecode.seconds),
+				static_cast<uint8_t>(timecode.frames)}));
+	}
+
+	void SyncOutput::mmcPlay()
+	{
+		mmcSend(mmcMessage(m_mmcDeviceId, {0x02})); // Play
+	}
+
+	void SyncOutput::mmcStop()
+	{
+		mmcSend(mmcMessage(m_mmcDeviceId, {0x01})); // Stop
+	}
+
+	void SyncOutput::mmcRecord(bool on)
+	{
+		mmcSend(mmcMessage(m_mmcDeviceId, {on ? uint8_t{0x06} : uint8_t{0x07}})); // Record Strobe, Record Exit
 	}
 }

@@ -207,6 +207,18 @@ namespace gnubase::midi
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
 				const uint8_t status = message.bytes[0];
+				if (status == 0xf0) // a SysEx goes out as one
+				{
+					const CFDataRef data =
+						CFDataCreate(kCFAllocatorDefault, message.bytes.data(), static_cast<CFIndex>(message.size));
+					if (data != nullptr)
+					{
+						MIDISendSysex(m_port, m_destination, data);
+						CFRelease(data);
+					}
+					m_last = std::max(m_last, time);
+					return;
+				}
 				if (messageSize(status) == 0)
 					return;
 				const UInt32 word = ((status >= 0xf0 ? 1U : 2U) << 28U) | (UInt32{status} << 16U) |

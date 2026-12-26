@@ -12,7 +12,8 @@
 #include <vector>
 
 // MIDI ports and their backends. A backend is a kind of MIDI driver (dummy, Windows MIDI, CoreMIDI, ALSA); it lists
-// its ports and opens them. Messages are MIDI 1.0 channel messages (audio::MidiMessage), with the note-on attribute
+// its ports and opens them. Messages are MIDI 1.0 messages (audio::MidiMessage): channel and system ones that come
+// in, and SysEx ones (0xF0 ... 0xF7) that the engine's synchronization sends out, with the note-on attribute
 // where the input is MIDI 2.0, stamped with host time; backends that speak MIDI 2.0 (Universal MIDI Packets)
 // translate.
 namespace gnubase::midi
@@ -95,7 +96,7 @@ namespace gnubase::midi
 	};
 
 	// The bytes a MIDI 1.0 message with this status byte has, 1 to 3; 0 for SysEx and data bytes, which don't start
-	// a message of their own.
+	// a message of their own (an output port sends a SysEx as one, from a message whose bytes start with 0xF0).
 	constexpr int messageSize(uint8_t status) noexcept
 	{
 		if (status < 0x80 || status == 0xf0 || status == 0xf7)

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <utility>
 
 namespace gnubase::engine
@@ -42,18 +43,19 @@ namespace gnubase::engine
 		// shown at its start (startTime, in seconds) given: clock() and mtc() have them until the next call.
 		// Playback that starts or jumps (a locate, a cycle) sends Stop if the clock ran, the Song Position Pointer of
 		// the next sixteenth and Continue, or Start from the project start or with alwaysSendStart, then a clock
-		// every 24th of a quarter note from that sixteenth on. MTC starts with the next quarter frame that begins a
-		// full timecode (8 quarter frames, 2 frames), so a receiver never mixes two positions. A tempo, frame rate or
-		// start time change that moves the next clock or quarter frame away from the playback position is a jump.
+		// every 24th of a quarter note from that sixteenth on. MTC starts with its full-frame SysEx of the
+		// position and the next quarter frame that begins a full timecode (8 quarter frames, 2 frames), so a receiver
+		// never mixes two positions. A tempo, frame rate or start time change that moves the next clock or quarter
+		// frame away from the playback position is a jump.
 		void process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
 			double sampleRate, time::FrameRate rate, double startTime, const SyncOptions& options) noexcept;
 
 		const audio::MidiBuffer& clock() const { return m_clock; }
 		const audio::MidiBuffer& mtc() const { return m_mtc; }
 
-		// Ends the playback: clock() has Stop if the clock ran, mtc() nothing, and the next block that plays starts
-		// the clock and MTC afresh.
-		void stop() noexcept;
+		// Ends the playback at position: clock() has Stop if the clock ran, mtc() MTC's full-frame SysEx of the
+		// position if it ran, and the next block that plays starts the clock and MTC afresh.
+		void stop(time::Samples position, double sampleRate, time::FrameRate rate, double startTime) noexcept;
 
 	private:
 		void playClock(const graph::TransportSegment& segment, const time::TempoMap& tempo, double sampleRate,
@@ -116,6 +118,19 @@ namespace gnubase::engine
 		// Audio thread: whether playback follows MIDI timecode, as of the last block.
 		bool following() const { return m_following; }
 
+		// Command thread: whether MMC master routes the transport commands to the machine control output
+		// (machineControl.active while external sync is on, reference manual pp. 1511-1513).
+		bool mmcMaster() const;
+		// Command thread: whether a Play waits for the incoming timecode instead of starting playback on the
+		// internal clock: MMC master while following MIDI timecode (p. 1513).
+		bool mmcPlayWaits() const;
+		// Command thread, with MMC master on: the MMC commands to machineControl.output, sent now — a locate to
+		// position (project samples, at the project's frame rate and start time), play, stop, record on or off.
+		void mmcLocate(time::Samples position, double sampleRate, time::FrameRate rate, double startTime);
+		void mmcPlay();
+		void mmcStop();
+		void mmcRecord(bool on);
+
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and
 		// whether and how it follows MIDI timecode.
@@ -131,6 +146,8 @@ namespace gnubase::engine
 		};
 
 		Json status() const; // the settings with the status, as sync.get returns them
+		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
+		void mmcSend(const audio::MidiMessage& message);
 
 		Engine* m_engine = nullptr;
 		MidiPorts* m_midi = nullptr;
@@ -142,5 +159,9 @@ namespace gnubase::engine
 		SyncGenerator m_generator;
 		SyncFollower m_follower;
 		bool m_following = false; // audio thread: the follower's config.follow
+		// Command thread: the machine control (MMC master) settings, and the output port they name, kept open.
+		bool m_mmcActive = false;
+		std::string m_mmcOutput;
+		uint8_t m_mmcDeviceId = 0x7F;
 	};
 }

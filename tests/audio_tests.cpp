@@ -381,7 +381,7 @@ TEST_CASE("the dummy device delivers injected MIDI at its frame and captures MID
 	REQUIRE(captured.size() == 3);
 	CHECK(captured[0].position == 5);
 	CHECK(captured[1].position == 70);
-	CHECK(captured[2].message.bytes == std::array<uint8_t, 3>{0x90, 64, 1});
+	CHECK(captured[2].message.bytes == std::array<uint8_t, MidiMessage::g_maxBytes>{0x90, 64, 1});
 }
 
 TEST_CASE("the dummy device keeps what fits in its capture and counts the rest", "[unit]")

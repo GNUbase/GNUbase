@@ -271,7 +271,7 @@ namespace
 		// Flushed, the output closes only once they are out, though they are due later (#2944).
 		Inbox last;
 		input = backend.openInput(named(true)->id, last.receiver());
-		for (const uint8_t pitch : std::array<uint8_t, 3>{60, 62, 64})
+		for (const uint8_t pitch : std::array<uint8_t, MidiMessage::g_maxBytes>{60, 62, 64})
 			output->send(noteOff(pitch), hostTime() + (50 * g_ms));
 		output->flush(hostTime() + std::chrono::nanoseconds(gnubase::test::g_waitTimeout).count());
 		output.reset();
@@ -509,7 +509,7 @@ namespace
 			other = backend->openOutput("Other");
 		}
 
-		static void send(Output& output, std::array<uint8_t, 3> bytes)
+		static void send(Output& output, std::array<uint8_t, MidiMessage::g_maxBytes> bytes)
 		{
 			MidiMessage message;
 			message.size = 3;
@@ -741,8 +741,8 @@ TEST_CASE("MIDI 2.0 channel voice packets translate to MIDI 1.0 messages", "[uni
 	// 3/4) on channel 5 with value 0x1234.
 	const std::array<std::pair<uint32_t, uint32_t>, 6> packets{{{0x40913c00, 0xffff0000}, {0x40903e11, 0x8000a000},
 		{0x40c00001, 0x2a000507}, {0x40230102, 0x20800000}, {0x40904000, 0x01000000}, {0x40340304, 0x48d00000}}};
-	const auto midi =
-		[](std::array<uint8_t, 3> bytes, uint8_t size = 3, uint8_t attributeType = 0, uint16_t attributeData = 0)
+	const auto midi = [](std::array<uint8_t, MidiMessage::g_maxBytes> bytes, uint8_t size = 3,
+						  uint8_t attributeType = 0, uint16_t attributeData = 0)
 	{
 		MidiMessage message;
 		message.size = size;
@@ -905,8 +905,8 @@ TEST_CASE("the CoreMIDI backend receives MIDI 2.0 sources as MIDI 1.0 messages",
 	MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_2_0), 0, words.size(), words.data());
 	REQUIRE(MIDIReceivedEventList(source, &list) == noErr);
 	REQUIRE(inbox.waitFor(14));
-	const auto midi =
-		[](std::array<uint8_t, 3> bytes, uint8_t size = 3, uint8_t attributeType = 0, uint16_t attributeData = 0)
+	const auto midi = [](std::array<uint8_t, MidiMessage::g_maxBytes> bytes, uint8_t size = 3,
+						  uint8_t attributeType = 0, uint16_t attributeData = 0)
 	{
 		MidiMessage message;
 		message.size = size;
@@ -1041,9 +1041,10 @@ TEST_CASE("the ALSA sequencer backend receives 14-bit controllers and RPN and NR
 	send(SND_SEQ_EVENT_NONREGPARAM, 15, (1 << 7) | 8, 64); // NRPN MSB 1, LSB 8: LSB 64
 	REQUIRE(inbox.waitFor(10));
 
-	const std::vector<std::array<uint8_t, 3>> expected{{0xb2, 7, 0x46}, {0xb2, 39, 0x45}, // CONTROL14
-		{0xb0, 101, 0}, {0xb0, 100, 0}, {0xb0, 6, 12}, {0xb0, 38, 0},                     // RPN
-		{0xbf, 99, 1}, {0xbf, 98, 8}, {0xbf, 6, 0}, {0xbf, 38, 64}};                      // NRPN
+	const std::vector<std::array<uint8_t, MidiMessage::g_maxBytes>> expected{{0xb2, 7, 0x46},
+		{0xb2, 39, 0x45},                                             // CONTROL14
+		{0xb0, 101, 0}, {0xb0, 100, 0}, {0xb0, 6, 12}, {0xb0, 38, 0}, // RPN
+		{0xbf, 99, 1}, {0xbf, 98, 8}, {0xbf, 6, 0}, {0xbf, 38, 64}};  // NRPN
 	const auto received = inbox.messages();
 	REQUIRE(received.size() == expected.size());
 	for (size_t i = 0; i < expected.size(); ++i)
@@ -1384,12 +1385,13 @@ TEST_CASE("a hidden input that becomes visible reaches all MIDI inputs", "[unit]
 TEST_CASE("what is held from a MIDI input ends when the input closes or leaves all MIDI inputs", "[unit]")
 {
 	HeldInputs inputs;
-	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x90, 60, 100}, {0x93, 62, 100}, {0x90, 64, 100},
-			 {0xB0, 64, 127}, {0xB3, 66, 127}, {0xB0, 69, 64}, {0xB0, 1, 127}, {0x90, 65, 100}, {0x80, 65, 0}})
+	for (const std::array<uint8_t, MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, MidiMessage::g_maxBytes>{0x90, 60, 100}, {0x93, 62, 100}, {0x90, 64, 100}, {0xB0, 64, 127},
+			{0xB3, 66, 127}, {0xB0, 69, 64}, {0xB0, 1, 127}, {0x90, 65, 100}, {0x80, 65, 0}})
 		HeldInputs::send(*inputs.keys, bytes);
 	// Another input holds one of the notes and one of the pedals too, and a note of its own.
-	for (const std::array<uint8_t, 3>& bytes :
-		{std::array<uint8_t, 3>{0x90, 64, 100}, {0xB3, 66, 127}, {0x90, 70, 100}})
+	for (const std::array<uint8_t, MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, MidiMessage::g_maxBytes>{0x90, 64, 100}, {0xB3, 66, 127}, {0x90, 70, 100}})
 		HeldInputs::send(*inputs.other, bytes);
 	CHECK(inputs.take().size() == 12);
 	CHECK(inputs.single.size() == 9);
@@ -1462,7 +1464,8 @@ TEST_CASE("what is held from a MIDI input ends when the input closes or leaves a
 	CHECK(inputs.take().empty()); // once
 
 	// What the other input holds ends with its own releases.
-	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x80, 64, 0}, {0xB3, 66, 0}, {0x80, 70, 0}})
+	for (const std::array<uint8_t, MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, MidiMessage::g_maxBytes>{0x80, 64, 0}, {0xB3, 66, 0}, {0x80, 70, 0}})
 		HeldInputs::send(*inputs.other, bytes);
 	CHECK(inputs.take() == HeldInputs::Events{{0x80, 64, 0}, {0xB3, 66, 0}, {0x80, 70, 0}});
 }

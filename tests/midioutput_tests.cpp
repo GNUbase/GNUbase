@@ -1791,21 +1791,23 @@ namespace
 	}
 
 	// Plays segments ({offset, frames, position}) of a block of frames at 120 BPM and 48 kHz, or stands still with
-	// none; the project starts at startTime, at 25 fps.
+	// none at position; the project starts at startTime, at rate (25 fps by default).
 	struct SyncBlocks
 	{
 		gnubase::engine::SyncGenerator generator;
 		gnubase::time::TempoMap tempo{120.0};
 		SyncOptions options;
 		double startTime = 0.0;
+		gnubase::time::FrameRate rate = gnubase::time::g_fps25;
 
-		void play(const std::vector<graph::TransportSegment>& segments, uint32_t frames = 4096)
+		void play(const std::vector<graph::TransportSegment>& segments, uint32_t frames = 4096, int64_t position = 0)
 		{
 			graph::TransportBlock block;
 			block.playing = !segments.empty();
+			block.position = position;
 			block.segments = segments.data();
 			block.segmentCount = segments.size();
-			generator.process(block, frames, tempo, 48000.0, gnubase::time::g_fps25, startTime, options);
+			generator.process(block, frames, tempo, 48000.0, rate, startTime, options);
 		}
 		std::vector<Sent> clock() const { return sentIn(generator.clock()); }
 		std::vector<Sent> mtc() const { return sentIn(generator.mtc()); }
@@ -1819,6 +1821,19 @@ namespace
 			const std::scoped_lock lock(setup.mutex);
 			if (message.bytes[0] >= 0xF0)
 				into.push_back({{message.bytes[0]}, time});
+		};
+	}
+
+	// Keeps the SysEx messages that arrive at a port in into, all their bytes.
+	gnubase::midi::Receiver keepSysex(Setup& setup, std::vector<std::vector<int>>& into)
+	{
+		return [&setup, &into](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			if (message.bytes[0] != 0xF0)
+				return;
+			const std::scoped_lock lock(setup.mutex);
+			into.push_back(
+				std::vector<int>(message.bytes.begin(), message.bytes.begin() + static_cast<ptrdiff_t>(message.size)));
 		};
 	}
 }
@@ -1892,33 +1907,65 @@ TEST_CASE("MIDI timecode sends quarter frames from a full timecode on", "[unit]"
 	{
 		sync.startTime = 3600.0;
 		sync.play({{0, 4096, 0}});
-		// 01:00:00:00 at 25 fps, then piece 0 of frame 2.
+		// The full-frame SysEx of 01:00:00:00, then piece 0 of frame 2.
 		CHECK(sync.mtc() ==
-			std::vector<Sent>{{0, {0xF1, 0x00}}, {480, {0xF1, 0x10}}, {960, {0xF1, 0x20}}, {1440, {0xF1, 0x30}},
-				{1920, {0xF1, 0x40}}, {2400, {0xF1, 0x50}}, {2880, {0xF1, 0x61}}, {3360, {0xF1, 0x72}},
-				{3840, {0xF1, 0x02}}});
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7}}, {0, {0xF1, 0x00}},
+				{480, {0xF1, 0x10}}, {960, {0xF1, 0x20}}, {1440, {0xF1, 0x30}}, {1920, {0xF1, 0x40}},
+				{2400, {0xF1, 0x50}}, {2880, {0xF1, 0x61}}, {3360, {0xF1, 0x72}}, {3840, {0xF1, 0x02}}});
 		CHECK(sync.clock().size() == 7);
 	}
 	SECTION("from within a timecode: the next full one")
 	{
 		sync.play({{0, 4096, 1000}});
-		CHECK(sync.mtc() == std::vector<Sent>{{2840, {0xF1, 0x02}}, {3320, {0xF1, 0x10}}, {3800, {0xF1, 0x20}}});
-		sync.play({{0, 4096, 5096}});
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x00, 0x00, 0xF7}}, {2840, {0xF1, 0x02}},
+				{3320, {0xF1, 0x10}}, {3800, {0xF1, 0x20}}});
+		sync.play({{0, 4096, 5096}}); // goes on from where the last block ended: no jump, no full frame
 		CHECK(sync.mtc().front() == Sent{184, {0xF1, 0x30}});
 	}
-	SECTION("stopping ends it")
+	SECTION("stopping ends it with the full frame of the cursor")
 	{
 		sync.play({{0, 1000, 0}}, 1000);
-		sync.play({});
-		CHECK(sync.mtc().empty());
+		sync.play({}, 1000, 48000); // 1 s on: frame 25 at 25 fps
+		CHECK(sync.mtc() == std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x01, 0x00, 0xF7}}});
 	}
 	SECTION("a start time change while playing goes on with the next full timecode")
 	{
 		sync.play({{0, 4096, 0}});
 		sync.startTime = 10.0;
 		sync.play({{0, 4096, 4096}});
-		// 00:00:10:04, the first full timecode after 10.085 s.
-		CHECK(sync.mtc() == std::vector<Sent>{{3584, {0xF1, 0x04}}, {4064, {0xF1, 0x10}}});
+		// The full frame of 00:00:10:02 (4096 frames at 10 s), then 00:00:10:04, the first full timecode after
+		// 10.085 s.
+		CHECK(sync.mtc() ==
+			std::vector<Sent>{{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x0A, 0x02, 0xF7}}, {3584, {0xF1, 0x04}},
+				{4064, {0xF1, 0x10}}});
+	}
+}
+
+TEST_CASE("MTC's full-frame SysEx carries the frame rate in the hours byte and a jump positions it", "[unit]")
+{
+	SyncBlocks sync;
+	SECTION("24 fps carries code 0, 30 drop code 2")
+	{
+		sync.rate = gnubase::time::g_fps24;
+		sync.play({{0, 4096, 0}});
+		CHECK(sync.mtc().front() == Sent{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0xF7}});
+		sync.rate = gnubase::time::g_fps30Drop;
+		sync.play({{0, 4096, 48000}});
+		CHECK(sync.mtc().front() == Sent{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x40, 0x00, 0x01, 0x00, 0xF7}});
+	}
+	SECTION("a jump while playing positions the receiver at the new place before the quarter frames")
+	{
+		sync.play({{0, 4096, 0}});
+		sync.play({{0, 4096, 96000}}); // 2 s on: frame 50 at 25 fps
+		REQUIRE(sync.mtc().size() >= 2);
+		CHECK(sync.mtc()[0] == Sent{0, {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x02, 0x00, 0xF7}});
+		CHECK(sync.mtc()[1].bytes == std::vector<int>{0xF1, 0x00}); // the next full timecode's piece 0
+	}
+	SECTION("a stopped generator that never ran sends nothing")
+	{
+		sync.play({}, 4096, 48000);
+		CHECK(sync.mtc().empty());
 	}
 }
 
@@ -1948,9 +1995,10 @@ TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integ
 	CHECK(clocks[1].bytes == std::vector<int>{0xFA});
 	CHECK(clocks[6].bytes == std::vector<int>{0xF8});
 	CHECK(clocks[6].time - clocks[2].time == 83333333); // 4000 frames at 48 kHz
-	const std::vector<Arrived> frames = setup.waitFor(mtc, 9);
-	REQUIRE(frames.size() == 9);
-	CHECK(frames[8].time - frames[0].time == 80000000); // 8 quarter frames at 25 fps
+	const std::vector<Arrived> frames = setup.waitFor(mtc, 10);
+	REQUIRE(frames.size() == 10);
+	CHECK(frames[0].bytes == std::vector<int>{0xF0});   // the full-frame SysEx first
+	CHECK(frames[9].time - frames[1].time == 80000000); // 8 quarter frames at 25 fps
 }
 
 TEST_CASE("the synchronization setup stays after a restart, without values that don't fit", "[integration]")
@@ -1962,12 +2010,15 @@ TEST_CASE("the synchronization setup stays after a restart, without values that 
 		Client client(engine);
 		run(client, "sync.set",
 			{{"midiClock", {{"ports", {"dummy/out/Synth"}}, {"sendInStop", true}}},
+				{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}, {"deviceId", 42}}},
 				{"sources", {{"timecode", "mtc"}, {"lockFrames", 7}}}});
 		set = run(client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Drums"}}}}});
 	}
 	Engine engine(gnubase::audio::makeBackends(), dir.path(), {});
 	Client client(engine);
 	CHECK(run(client, "sync.get") == set);
+	CHECK(run(client, "sync.get").at("machineControl") ==
+		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 42}});
 	run(client, "settings.set", {{"key", "sync.setup"}, {"value", {{"sources", {{"lockFrames", "many"}}}}}});
 	CHECK(run(client, "sync.get") == set);
 	run(client, "settings.set",
@@ -2000,4 +2051,81 @@ TEST_CASE("sync.set while playing stops the clock at the ports it leaves and sta
 	CHECK(started[0].bytes == std::vector<int>{0xF2});
 	CHECK(started[1].bytes == std::vector<int>{0xFB});
 	CHECK(started[2].bytes == std::vector<int>{0xF8});
+}
+
+TEST_CASE("MMC master sends the transport commands to the machine control output, and Play waits for the timecode",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	// The engine opens the Synth input too, to follow the timecode the machine sends back.
+	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
+	const Json set = run(setup.client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}, {"deviceId", 127}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	CHECK(set.at("machineControl") ==
+		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 127}});
+	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
+	CHECK_THAT(
+		reject(setup.client, "sync.set", {{"machineControl", {{"deviceId", 128}}}}), ContainsSubstring("deviceId"));
+	CHECK_THAT(
+		reject(setup.client, "sync.set", {{"machineControl", {{"active", "yes"}}}}), ContainsSubstring("active"));
+	CHECK(run(setup.client, "sync.get") == set);
+	run(setup.client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
+
+	// A locate goes to the machine: 48000 samples at 48 kHz are 00:00:01:00 at 25 fps (code 1 in the hours byte).
+	run(setup.client, "transport.locate", {{"position", 48000}});
+	std::vector<std::vector<int>> messages = setup.waitFor(mmc, 1);
+	REQUIRE(messages.size() == 1);
+	CHECK(messages[0] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x20, 0x00, 0x01, 0x00, 0xF7});
+
+	// Play: locate at the cursor (48000, where the locate above went) and play, and playback waits for the incoming
+	// timecode instead of starting.
+	run(setup.client, "transport.play");
+	messages = setup.waitFor(mmc, 3);
+	REQUIRE(messages.size() == 3);
+	CHECK(messages[1] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x44, 0x06, 0x20, 0x00, 0x01, 0x00, 0xF7});
+	CHECK(messages[2] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7});
+	CHECK(run(setup.client, "transport.get").at("playing") == false);
+
+	// The machine starts and sends timecode: 00:00:10:00 at 25 fps, long ago, as at a MIDI input.
+	const std::unique_ptr<gnubase::midi::Output> synth = setup.backend.openOutput("Synth");
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72, 0x02})
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		synth->send(message, past);
+	}
+	run(setup.client, "audio.render", {{"frames", 7 * 4096}});
+	CHECK(run(setup.client, "transport.get").at("playing") == true); // locked: playback started where the timecode is
+	CHECK(run(setup.client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
+
+	// Record and stop go to the machine as well.
+	run(setup.client, "transport.record", {{"record", true}});
+	run(setup.client, "transport.stop");
+	messages = setup.waitFor(mmc, 5);
+	REQUIRE(messages.size() == 5);
+	CHECK(messages[3] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7}); // Record Strobe
+	CHECK(messages[4] == std::vector<int>{0xF0, 0x7F, 0x7F, 0x06, 0x01, 0xF7}); // Stop
+}
+
+TEST_CASE("without MMC master active the transport commands go nowhere, and Play starts on the internal clock",
+	"[integration]")
+{
+	Setup setup;
+	std::vector<std::vector<int>> mmc;
+	const std::unique_ptr<gnubase::midi::Input> synthInput = setup.backend.openInput("Synth", keepSysex(setup, mmc));
+	run(setup.client, "sync.set",
+		{{"machineControl", {{"output", "dummy/out/Synth"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+	run(setup.client, "audio.render", {{"frames", 64}});
+	run(setup.client, "transport.locate", {{"position", 48000}});
+	run(setup.client, "transport.play");
+	CHECK(run(setup.client, "transport.get").at("playing") == true); // no MMC master: the internal clock starts it
+	setup.render();
+	setup.render();
+	CHECK(setup.waitFor(mmc, 0).empty()); // nothing was sent to the machine
 }

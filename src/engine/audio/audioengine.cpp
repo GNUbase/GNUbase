@@ -810,6 +810,7 @@ namespace gnubase::engine
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
+			m_sync.poll(); // as the cue thread does while the device runs: announce a lock or a frame rate change
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
 			cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
@@ -5600,6 +5601,16 @@ namespace gnubase::engine
 	void AudioEngine::startPlayback(time::Samples from, time::Samples stopAt)
 	{
 		const bool starts = !m_transport.playing();
+		if (starts && m_sync.mmcPlayWaits())
+		{
+			// MMC master while following MIDI timecode (reference manual p. 1513): the machine gets locate and
+			// play, and playback starts where the incoming timecode locks, not on the internal clock.
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			m_sync.mmcLocate(
+				m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
+			m_sync.mmcPlay();
+			return;
+		}
 		const HostTime at = play(from, stopAt);
 		if (starts)
 			m_link.started(at);
@@ -5631,6 +5642,8 @@ namespace gnubase::engine
 	void AudioEngine::stop()
 	{
 		const bool played = m_transport.playing();
+		if (m_sync.mmcMaster())
+			m_sync.mmcStop(); // the machine control destination gets the stop (reference manual p. 1513)
 		sent(m_transport.stop());
 		m_link.stopped(played);
 	}
@@ -5720,9 +5733,21 @@ namespace gnubase::engine
 		const bool played = m_transport.playing();
 		if (on && !played)
 		{
+			if (m_sync.mmcPlayWaits())
+			{
+				// As a play that waits for the timecode: the machine gets locate, play and the record command.
+				const RenderSnapshot& snapshot = m_snapshots.latest();
+				m_sync.mmcLocate(
+					m_transport.startPosition(), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
+				m_sync.mmcPlay();
+				m_sync.mmcRecord(true);
+				return;
+			}
+			m_sync.mmcRecord(true);
 			m_link.started(sendRecord(countIn));
 			return;
 		}
+		m_sync.mmcRecord(on);
 		sent(m_transport.record(on));
 		if (played && !m_transport.playing()) // off during a count-in
 			m_link.stopped(true);
@@ -6174,6 +6199,11 @@ namespace gnubase::engine
 		// A start that Link's peers still hold back waits for the new position's place in the bar.
 		const HostTime at = m_transport.playing() && !m_transport.countingIn() ? linkStart(position) : 0;
 		sent(m_transport.locate(position, at));
+		if (m_sync.mmcMaster())
+		{
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			m_sync.mmcLocate(position, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
+		}
 		m_link.startMoved(at);
 		if (m_transport.countingIn()) // again, so that it ends on the bar line where playback now starts
 			restartCountIn();
