@@ -156,6 +156,14 @@ namespace gnubase::engine
 	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
 		time::Samples oldLength, time::Samples length, double sampleRate);
 
+	// Moves a clip's definition grid with its audio after an edit that changes its length: gridStart and edited
+	// beats follow moved from their warped frames before the edit, beats whose old frame skipped is true for go, and
+	// beats around bends (warped frames before the edit where moved changes slope) are edited to where they went, so
+	// the grid stays on the audio. In musical mode the tempo changes with the audio at the clip's end. oldLength and
+	// length are the clip's frames before and after; sampleRate is the clip's media sample rate.
+	void moveGrid(ClipWarp& warp, const std::function<double(double)>& moved, const std::vector<double>& bends,
+		const std::function<bool(double)>& skipped, time::Samples oldLength, time::Samples length, double sampleRate);
+
 	// The beat of a clip's definition grid that a clip frame plays at, following its warp markers: beat 0 at its grid
 	// start, whole beats where its definition puts them. For a clip in musical mode (#753).
 	double definitionBeatAt(const Project& project, const Clip& clip, double frame);
