@@ -10,6 +10,7 @@
 #include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/mpeinput.h"
+#include "engine/midi/mpeoutput.h"
 #include "platform/files.h"
 
 #include <algorithm>
@@ -39,6 +40,16 @@ namespace gnubase::engine::settings
 		Json mpeSettingSchema()
 		{
 			const Json mpe = midi::mpeSchema();
+			Json properties = Json::object();
+			for (const auto& member : mpe.at("properties").items())
+				properties[member.key()] = {{"type", member.value().at("type")}};
+			return {{"type", "object"}, {"properties", std::move(properties)}};
+		}
+
+		// The same of its mpeOutput.
+		Json mpeOutputSettingSchema()
+		{
+			const Json mpe = midi::mpeOutputSchema();
 			Json properties = Json::object();
 			for (const auto& member : mpe.at("properties").items())
 				properties[member.key()] = {{"type", member.value().at("type")}};
@@ -1381,7 +1392,7 @@ namespace gnubase::engine::settings
 					"The MIDI ports' settings (midi.setPort), by backend/in or out/port id, also for ports that aren't "
 					"connected: the name shown (showAs), whether it is visible, and for inputs whether it belongs to "
 					"all MIDI inputs (inAllInputs) and its MPE input (mpe: the whole setup once a member differs from "
-					"the defaults or the detected device's preset). Ports "
+					"the defaults or the detected device's preset), and for outputs their MPE zone (mpeOutput). Ports "
 					"without an entry show their system name, are visible, belong to all MIDI inputs and have no MPE "
 					"input, but for a detected MPE device's input (mpeDevice in midi.ports), which has the device's "
 					"preset. Members of an entry that this GNUbase doesn't know, from a later one, stay.",
@@ -1390,7 +1401,8 @@ namespace gnubase::engine::settings
 							{{"type", "object"},
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
-										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()}}}}}},
+										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()},
+										{"mpeOutput", mpeOutputSettingSchema()}}}}}},
 					Json::object()},
 				{"midi.latencyCompensationDefault",
 					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "

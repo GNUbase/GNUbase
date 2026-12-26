@@ -413,7 +413,8 @@ namespace gnubase::engine
 			// index.
 			std::shared_ptr<const SoundPortEvents> sounds;
 			uint32_t output = 0;
-			bool send = false; // sends and the click end only notes they started on this port
+			bool send = false;                    // sends and the click end only notes they started on this port
+			std::shared_ptr<midi::MpeOutput> mpe; // the slot's MPE zone
 		};
 
 		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
@@ -423,6 +424,9 @@ namespace gnubase::engine
 			int slot = 0;
 			std::shared_ptr<ControlReset> reset;
 			std::vector<std::shared_ptr<MidiSequencer>> sources;
+			std::shared_ptr<midi::MpeOutput> mpe; // the slot's MPE zone
+			// The audio thread's: what its outputs and the resets play into the zone in a block.
+			std::shared_ptr<std::vector<midi::MpeOutput::Source>> mpeSources;
 			std::vector<size_t> outputs;
 		};
 

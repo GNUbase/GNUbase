@@ -26,6 +26,21 @@ namespace gnubase::engine
 		// that schedule by time may swap messages that are due at the same time.
 		constexpr HostTime g_releaseDelay = 10000000;
 
+		// The host time of an event in a block whose first frame is due at time.
+		HostTime dueAt(const graph::ProcessEvent& event, HostTime time, double sampleRate) noexcept
+		{
+			return time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
+		}
+
+		// An event's MIDI 1.0 messages, with its MIDI 2.0 packet for a port that speaks it; how many.
+		size_t messagesOf(const graph::ProcessEvent& event, std::array<audio::MidiMessage, 3>& messages) noexcept
+		{
+			const size_t count = MidiTap::toMidi1(event, messages);
+			if (count > 0)
+				messages.at(count - 1).packet = MidiTap::toPacket(event); // a program change's has the bank too
+			return count;
+		}
+
 		Json portsSchema()
 		{
 			return Json::parse(R"({"type": "object", "properties": {"ports": {"type": "array"},
@@ -141,6 +156,8 @@ namespace gnubase::engine
 		std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
 		const Port* port = presentOutput(key);
 		m_outputDevices.push_back(port != nullptr ? port->info.device : std::string());
+		m_mpeOutputs.push_back(std::make_shared<midi::MpeOutput>());
+		m_mpeOutputs.back()->set(mpeOutputSetup(key));
 		const std::scoped_lock lock(m_outputMutex);
 		const auto slot = static_cast<int>(m_outputs.size());
 		m_outputs.push_back({std::move(output), {}, 0});
@@ -197,6 +214,7 @@ namespace gnubase::engine
 			std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
 			const std::scoped_lock lock(m_outputMutex);
 			open.port = std::move(output);
+			m_mpeOutputs.at(static_cast<size_t>(slot))->configureAgain(); // the device may have lost its MPE zone
 		}
 	}
 
@@ -326,11 +344,9 @@ namespace gnubase::engine
 		{
 			if (onlyOutput >= 0 && event.output != static_cast<uint32_t>(onlyOutput))
 				continue;
-			const HostTime due = time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
+			const HostTime due = dueAt(event, time, sampleRate);
 			std::array<audio::MidiMessage, 3> messages;
-			const size_t count = MidiTap::toMidi1(event, messages);
-			if (count > 0)
-				messages.at(count - 1).packet = MidiTap::toPacket(event); // a program change's has the bank too
+			const size_t count = messagesOf(event, messages);
 			for (size_t i = 0; i < count; ++i)
 			{
 				const audio::MidiMessage& message = messages[i];
@@ -349,6 +365,59 @@ namespace gnubase::engine
 		}
 		if (queued)
 			m_sendWake.release();
+	}
+
+	bool MidiPorts::queue(int slot, const graph::ProcessEvent& event, HostTime due) noexcept
+	{
+		std::array<audio::MidiMessage, 3> messages;
+		const size_t count = messagesOf(event, messages);
+		bool queued = true;
+		for (size_t i = 0; i < count; ++i)
+			queued = m_outgoing.tryPush(Outgoing{slot, messages.at(i), due});
+		return queued;
+	}
+
+	class MidiPorts::MpeSink final : public midi::MpeOutput::Sink
+	{
+	public:
+		MpeSink(MidiPorts& ports, int slot, HostTime time, double sampleRate)
+			: m_ports(ports), m_slot(slot), m_time(time), m_sampleRate(sampleRate)
+		{
+		}
+		bool play(const graph::ProcessEvent& event) noexcept override
+		{
+			const bool queued = m_ports.queue(m_slot, event, dueAt(event, m_time, m_sampleRate));
+			m_queued = m_queued || queued;
+			return queued;
+		}
+		void wakeSender() noexcept
+		{
+			if (m_queued)
+				m_ports.m_sendWake.release();
+		}
+
+	private:
+		MidiPorts& m_ports;
+		int m_slot;
+		HostTime m_time;
+		double m_sampleRate;
+		bool m_queued = false;
+	};
+
+	void MidiPorts::sendMpe(int slot, midi::MpeOutput& mpe, std::vector<midi::MpeOutput::Source>& sources,
+		HostTime time, double sampleRate) noexcept
+	{
+		MpeSink sink(*this, slot, time, sampleRate);
+		mpe.follow(sink);
+		mpe.process(sources, sink);
+		sink.wakeSender();
+	}
+
+	void MidiPorts::releaseMpe(int slot, midi::MpeOutput& mpe, const void* source, HostTime time) noexcept
+	{
+		MpeSink sink(*this, slot, time, 1.0); // every note-off is at offset 0
+		mpe.release(source, sink);
+		sink.wakeSender();
 	}
 
 	void MidiPorts::send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept
@@ -513,6 +582,8 @@ namespace gnubase::engine
 				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
 			return port.present && port.info.input && (visible(port) || remote);
 		};
+		for (const auto& [key, slot] : m_outputSlots)
+			m_mpeOutputs.at(static_cast<size_t>(slot))->set(mpeOutputSetup(key));
 		bool changed = false;
 		for (Port& port : m_ports)
 		{
@@ -1114,6 +1185,12 @@ namespace gnubase::engine
 		return midi::MpeSetup::fromJson(setting(port).value("mpe", Json::object()), preset(port));
 	}
 
+	midi::MpeOutputSetup MidiPorts::mpeOutputSetup(const std::string& key) const
+	{
+		const Json entry = m_settings.value("midi.portSettings").value(key, Json::object());
+		return midi::MpeOutputSetup::fromJson(entry.value("mpeOutput", Json::object()));
+	}
+
 	Json MidiPorts::toJson(const Port& port) const
 	{
 		const std::string showAs = setting(port).value("showAs", std::string());
@@ -1123,6 +1200,8 @@ namespace gnubase::engine
 			{"midi2", port.info.midi2}};
 		if (port.info.input)
 			json["mpe"] = mpe(port).toJson();
+		else
+			json["mpeOutput"] = mpeOutputSetup(key(port)).toJson();
 		if (const midi::MpeDevice* device = port.info.input ? midi::detectMpeDevice(port.info.name) : nullptr)
 			json["mpeDevice"] = device->name;
 		return json;
@@ -1181,6 +1260,8 @@ namespace gnubase::engine
 			throw CommandError("only inputs belong to all MIDI inputs");
 		if (changes.contains("mpe") && !port.info.input)
 			throw CommandError("only inputs have MPE input");
+		if (changes.contains("mpeOutput") && port.info.input)
+			throw CommandError("only outputs have MPE output");
 		for (const char* name : {"backend", "id", "input"})
 			changes.erase(name);
 		if (changes.contains("mpe"))
@@ -1201,13 +1282,22 @@ namespace gnubase::engine
 			mpe.update(midi::MpeSetup::fromJson(mpe, preset(port)).toJson());
 			changes["mpe"] = std::move(mpe);
 		}
+		if (changes.contains("mpeOutput"))
+		{
+			// What the call leaves out stays, and so do a later GNUbase's members.
+			Json mpe = setting(port).value("mpeOutput", midi::MpeOutputSetup().toJson());
+			mpe.update(changes.at("mpeOutput"));
+			mpe.update(midi::MpeOutputSetup::fromJson(mpe).toJson());
+			changes["mpeOutput"] = std::move(mpe);
+		}
 		// The engine applies the changed setting (applySettings), which opens or closes the port and sends
 		// midi.changed.
 		engine.modifySetting(context, "midi.portSettings",
 			[entry = key(port), &changes, defaults = preset(port).toJson()](const Json& value)
 			{
 				return settings::changeEntry(value, entry, changes,
-					{{"showAs", ""}, {"visible", true}, {"inAllInputs", true}, {"mpe", defaults}});
+					{{"showAs", ""}, {"visible", true}, {"inAllInputs", true}, {"mpe", defaults},
+						{"mpeOutput", midi::MpeOutputSetup().toJson()}});
 			});
 		return toJson(m_ports[index]);
 	}
@@ -1278,7 +1368,8 @@ namespace gnubase::engine
 			{"midi.ports", 1,
 				"The MIDI ports of every MIDI backend, inputs and outputs: backend, id, system name, the name they are "
 				"shown as (showAs), whether they are visible, whether an input belongs to all MIDI inputs, an "
-				"input's MPE input (mpe, as midi.setPort takes it), for an input that is a known MPE device the "
+				"input's MPE input (mpe) and an output's MPE zone (mpeOutput), both as midi.setPort takes them, for an "
+				"input that is a known MPE device the "
 				"device's name (mpeDevice), whether the port is present now and open, and whether the system speaks "
 				"MIDI 2.0 with it. Ports that were unplugged stay listed with their "
 				"settings, not present. On Windows, windowsMidiServices tells whether Windows MIDI Services (backend "
@@ -1315,7 +1406,17 @@ namespace gnubase::engine
 				"on (with tuning false it is rejected), keeping X's own. On the notes' channels the dimensions' "
 				"messages are the expression of the notes that sound there, as per-note expression, live and in "
 				"recordings (docs/features/note-expression.md). An input whose name is a known MPE device's "
-				"(mpeDevice in midi.ports) has the device's preset settings until a call changes them. The settings "
+				"(mpeDevice in midi.ports) has the device's preset settings until a call changes them. mpeOutput, for "
+				"outputs: MPE output (#1516), whose members the call leaves out stay: mode off (the default: every "
+				"event plays on its own MIDI channel), lower (MPE's lower zone: manager channel 1, the notes on "
+				"channels 2 and up) or upper (manager channel 16, the notes on 15 and down); channels, the zone's "
+				"member channels (1-15, 15 by default); pitchRange, the semitones of their pitch bend (1-96, 48 by "
+				"default). In a zone each note that plays to the port, whatever its MIDI channel, gets a member "
+				"channel to itself with its tuning, pressure and brightness as pitch bend, channel pressure and CC "
+				"74, notes share channels only once more sound than there are, and all other messages go to the "
+				"manager channel. The port gets the MPE Configuration Message and, for another range than 48, the "
+				"pitch bend range when something plays to it and the zone changed, after a MIDI reset and when it is "
+				"plugged in again. The settings "
 				"are kept in the user setting "
 				"midi.portSettings, so they come back with the port, also after a restart. Returns the port. If that "
 				"changes the setting, sends midi.ports as the event midi.changed, as settings.set and settings.reset "
@@ -1327,6 +1428,7 @@ namespace gnubase::engine
 						"id": {"type": "string"}, "input": {"type": "boolean"}, "showAs": {"type": "string"},
 						"visible": {"type": "boolean"}, "inAllInputs": {"type": "boolean"}}})");
 					schema["properties"]["mpe"] = midi::mpeSchema();
+					schema["properties"]["mpeOutput"] = midi::mpeOutputSchema();
 					return schema;
 				}(),
 				Json::parse(R"({"type": "object"})"), false},

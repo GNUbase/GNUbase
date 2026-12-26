@@ -219,6 +219,51 @@ snapshot marks which of the three each note has a point of at its start, so this
 recording of an MPE controller plays back to an MPE instrument as it was played. MIDI sends before the modifiers get
 the notes' expression too.
 
+**MPE output** (#1516). A MIDI output port can have an MPE zone, `mpeOutput` in `midi.setPort` and `midi.ports`, kept in
+its entry of the user setting `midi.portSettings`: `mode` is off (the default: every event plays on its own MIDI
+channel, the expression as above but after the note-on), `lower` (MPE's lower zone: manager channel 1, the notes on
+channels 2 and up) or `upper` (manager channel 16, the notes on 15 and down); `channels` is how many member channels it
+has, 15 by default, and `pitchRange` the semitones of their pitch bend, 1 to 96, 48 by default. In a zone the MIDI
+channels of the tracks don't matter: everything that plays to the port, from any track, send, drum sound or the MIDI
+click, plays in the zone (`midi::MpeOutput`, `src/engine/midi/mpeoutput.h`), by the MPE specification (M1-100-UM,
+version 1.1):
+
+- **A channel for each note.** Each sounding note gets a member channel to itself. Its tuning (scaled by the pitch range
+  and ending at it), pressure and brightness are pitch bend, channel pressure and CC 74 there. All three always come
+  right before the note-on too, its own at its start or else no bend, no pressure and CC 74 at 64, so it takes nothing
+  from the channel's last note. Its poly pressure is channel pressure, as the specification allows none on member
+  channels. The other expressions have no message.
+- **Which channel** (its appendix A.3): the one with the fewest sounding notes; of the free ones the one that played the
+  key last, so that repeated notes don't stack, else the one whose last note-off is the longest ago.
+- **More notes than channels.** A new note shares a channel then (2.2.4.1), if possible one that doesn't hold its key,
+  else that key's note ends first. What a channel gets moves all its notes, and the specification leaves it to the
+  device how. Here the last note that started has the channel's expression, and when it ends, the one before it gets it
+  back, with its latest values.
+- **Note-off.** A note's expression ends with its note-off: MPE receivers ignore it from then on (2.2.6 to 2.2.8). So a
+  note's release phase (above) isn't sent, and its bend isn't taken back while it fades: the next note on the channel
+  sets its own.
+- **Everything else**, pitch bend, controllers, channel pressure and program changes of the tracks, also a note's MIDI
+  expression points, goes to the manager channel, whatever channel it was on. So a pedal on one track acts on all that
+  play to the port.
+- **Configuration.** While something is routed to the port, it gets the MPE Configuration Message (RPN 6), which sets the
+  range to 48, and for another range RPN 0 on every member channel, when the setup changes, when the port opens again and
+  after a MIDI reset (`midi.reset`, `midi.resetOnStop`). Before that the notes that sound there end and the channels
+  that had notes go back to no bend, no pressure and CC 74 at 64. Off, or the other zone, turns the old zone off with a
+  configuration message of no channels.
+- **Jumps, cycles and stops** end the notes with playback's own note-offs, a track that leaves the port ends its own, and
+  closing the port ends all.
+
+The audio thread allocates the channels after the graph, from all that plays to the port in the order of time, so the
+result doesn't depend on the number of processing threads. It allocates no memory: 256 notes can sound in a zone, and
+one more ends the oldest. A note-off that finds no room in the output queue comes in the next block. A MIDI 2.0 port
+gets the same messages as MIDI 2.0 packets, the RPNs as control changes; off suits it better, as MIDI 2.0 has per-note
+messages. `drumMap.audition` and a MIDI device's panel send straight to the port, past the zone. `midi.capture` shows
+what instruments play and knows no zones.
+
+`tests/mpeoutput_tests.cpp` covers the messages of a zone, its channels, sharing, configuration and a full queue on their
+own, and through an engine two tracks on one port, jumps, cycles and stops, changes while notes sound, `midi.setPort`
+and the setting.
+
 **Jumping into a note** (#1516). Where playback starts, is located or cycles into a note, the note is chased
 (`midi.chaseNotes`, [playback.md](playback.md)) with its expression: right after its note-on, at the same sample, as
 the plugin formats need it, come the last value of each of its expressions since its start, MPE's initial values
@@ -396,8 +441,8 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 - A plugin's own expressions in the engine and the UI: the wrapper lists them with their names and ranges
   (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
   `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
-  hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch
-  range other than 48 (#1516).
+  hosted plugins send, which their slot drops (#1516).
+- MPE output (#1516): its settings in the studio setup (only `midi.setPort` has them), and both zones on one port.
 - After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
   a MIDI expression of a note against a later event of the same message on another track that plays to its
   instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's

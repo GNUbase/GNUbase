@@ -4,6 +4,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/events.h"
 #include "engine/midi/mpeinput.h"
+#include "engine/midi/mpeoutput.h"
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/hosttime.h"
@@ -142,6 +143,19 @@ namespace gnubase::engine
 		// Audio thread: the same for MIDI 1.0 messages, such as MIDI clock and timecode (SyncOutput), each at its
 		// offset.
 		void send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept;
+		// Command thread: the MPE zone of an output slot (midi.setPort mpeOutput), which stays the slot's. The audio
+		// thread plays to it with the next two instead of send while it is on.
+		std::shared_ptr<midi::MpeOutput> mpeOutput(int slot) const
+		{
+			return m_mpeOutputs.at(static_cast<size_t>(slot));
+		}
+		// Audio thread: brings the slot's port to its MPE setup, then plays what its channels played in the block in
+		// its zone. time and sampleRate are send's.
+		void sendMpe(int slot, midi::MpeOutput& mpe, std::vector<midi::MpeOutput::Source>& sources, HostTime time,
+			double sampleRate) noexcept;
+		// Audio thread: ends the notes that the source has in the zone.
+		void releaseMpe(int slot, midi::MpeOutput& mpe, const void* source, HostTime time) noexcept;
+
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;
@@ -287,6 +301,12 @@ namespace gnubase::engine
 			HostTime last = 0;                           // when the last message sent to it is due
 		};
 
+		// Audio thread: queues an event's messages for an output slot, without waking the sender. False if the last
+		// one, or the only one, had no room; an event without messages is queued.
+		bool queue(int slot, const graph::ProcessEvent& event, HostTime due) noexcept;
+		// What an output slot's MPE zone plays, into the queue, for one block.
+		class MpeSink;
+
 		void sendQueued();  // the sender thread
 		void sendPending(); // what is queued, to the outputs
 		// Sends to an output unless its port isn't there, with m_outputMutex held. False if it didn't take the message.
@@ -330,6 +350,8 @@ namespace gnubase::engine
 		bool inAllInputs(const Port& port) const { return port.info.input && setting(port).value("inAllInputs", true); }
 		// An input's MPE setup, and what it is until midi.setPort changes it: a detected device's preset settings.
 		midi::MpeSetup mpe(const Port& port) const;
+		// The MPE zone that the settings give an output port, by its key.
+		midi::MpeOutputSetup mpeOutputSetup(const std::string& key) const;
 		static midi::MpeSetup preset(const Port& port);
 		// Audio thread: a message of the input slot (or the on-screen keyboard's) into allInputs, by the slot's MPE
 		// setup.
@@ -442,7 +464,8 @@ namespace gnubase::engine
 		std::vector<OpenOutput> m_outputs;
 		std::vector<std::string> m_outputDevices; // command thread: PortInfo::device of each when it opened
 		std::map<std::string, int> m_outputSlots;
-		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
+		std::vector<std::shared_ptr<midi::MpeOutput>> m_mpeOutputs; // command thread: by output slot
+		std::atomic<int> m_outputCount{0};                          // published for queueReset; slots never go away
 		rt::Semaphore m_sendWake;
 		std::atomic<bool> m_stopSending{false};
 		std::thread m_sender;
