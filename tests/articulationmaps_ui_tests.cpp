@@ -471,6 +471,8 @@ namespace
 			const Json added = app.call("note.add", {{"part", part}, {"notes", items}});
 			for (const Json& note : added.at("notes"))
 				notes.push_back(note.at("id").get<uint64_t>());
+			for (const char* editor : {"window", "lower"}) // the note display then spans just the parts
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}});
 			app.call("editor.open", {{"editor", "window"}, {"parts", Json::array({part})}, {"content", content}});
 			REQUIRE(app.waitUntil([this] { return app.appUi().editorWindow() != nullptr; }));
 			window = app.appUi().editorWindowId();

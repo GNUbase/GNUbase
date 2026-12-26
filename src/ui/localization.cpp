@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace gnubase::ui
 {
@@ -82,25 +84,54 @@ namespace gnubase::ui
 		rmlui.registerPlugin(std::make_unique<Localization>(strings));
 	}
 
-	std::string localizedRml(const StringTable& strings, std::string_view id, const StringTable::Arguments& arguments)
+	namespace
 	{
 		// Each argument goes in as a marker that neither the message nor encoding contains, and is then replaced with
 		// its span: substitution takes one pass, so an argument's own text is never taken for a marker.
-		const auto marker = [](size_t index) { return "\x1F" + std::to_string(index) + "\x1F"; };
-		StringTable::Arguments markers;
-		size_t index = 0;
-		for (const auto& argument : arguments)
-			markers.emplace(argument.first, marker(index++));
-		std::string rml = Rml::StringUtilities::EncodeRml(strings.text(id, markers));
-		index = 0;
-		for (const auto& argument : arguments)
+		StringTable::Arguments markerArguments(
+			const StringTable::Arguments& arguments, std::vector<std::string>& markers)
 		{
-			const std::string span =
-				"<span data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(argument.second) + "</span>";
-			const std::string found = marker(index++);
-			for (size_t at = rml.find(found); at != std::string::npos; at = rml.find(found, at + span.size()))
-				rml.replace(at, found.size(), span);
+			auto marker = [](size_t index) { return "\x1F" + std::to_string(index) + "\x1F"; };
+			StringTable::Arguments marked;
+			size_t index = 0;
+			for (const auto& argument : arguments)
+			{
+				markers.push_back(marker(index++));
+				marked.emplace(argument.first, markers.back());
+			}
+			return marked;
 		}
-		return rml;
+
+		std::string replaceMarkers(
+			const std::string& rml, const StringTable::Arguments& arguments, const std::vector<std::string>& markers)
+		{
+			std::string encoded = Rml::StringUtilities::EncodeRml(rml);
+			size_t index = 0;
+			for (const auto& argument : arguments)
+			{
+				const std::string span =
+					"<span data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(argument.second) + "</span>";
+				const std::string& found = markers.at(index++);
+				for (size_t at = encoded.find(found); at != std::string::npos;
+					at = encoded.find(found, at + span.size()))
+					encoded.replace(at, found.size(), span);
+			}
+			return encoded;
+		}
+	}
+
+	std::string localizedRml(const StringTable& strings, std::string_view id, const StringTable::Arguments& arguments)
+	{
+		std::vector<std::string> markers;
+		const StringTable::Arguments marked = markerArguments(arguments, markers);
+		return replaceMarkers(strings.text(id, marked), arguments, markers);
+	}
+
+	std::string localizedRml(
+		const StringTable& strings, std::string_view id, uint64_t count, const StringTable::Arguments& arguments)
+	{
+		std::vector<std::string> markers;
+		const StringTable::Arguments marked = markerArguments(arguments, markers);
+		return replaceMarkers(strings.plural(id, count, marked), arguments, markers);
 	}
 }

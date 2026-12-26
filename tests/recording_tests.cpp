@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -194,11 +195,13 @@ namespace
 	}
 
 	// Hands a Recorder prepared for one channel and g_blockFrames frames block number index of the device's input,
-	// recorded at its own position or not recorded.
+	// recorded at its own position, or where plays says, or not recorded. discards counts the recordings that Re-Record
+	// has thrown away so far.
 	constexpr uint32_t g_blockFrames = 64;
 
 	void processBlock(gnubase::engine::Recorder& recorder, gnubase::engine::PlayedPositions& played, uint64_t index,
-		bool recording, const gnubase::engine::MidiTap::Sequencers& sequencers = {})
+		bool recording, const gnubase::engine::MidiTap::Sequencers& sequencers = {},
+		std::optional<int64_t> plays = std::nullopt, uint64_t discards = 0)
 	{
 		namespace engine = gnubase::engine;
 		std::vector<float> input(g_blockFrames, 0.25f);
@@ -206,12 +209,14 @@ namespace
 		const gnubase::audio::MidiBuffer midiIn;
 		gnubase::audio::MidiBuffer midiOut;
 		const uint64_t position = index * g_blockFrames;
-		const engine::graph::TransportSegment segment{0, g_blockFrames, static_cast<int64_t>(position), recording};
+		const engine::graph::TransportSegment segment{
+			0, g_blockFrames, plays.value_or(static_cast<int64_t>(position)), recording};
 		engine::graph::TransportBlock transport;
 		transport.playing = true;
 		transport.segments = &segment;
 		transport.segmentCount = 1;
 		transport.recording = recording;
+		transport.discards = discards;
 		played.add(position, g_blockFrames, transport);
 		recorder.process({inputs, nullptr, g_blockFrames, position, 0, midiIn, midiOut}, played, 0, sequencers,
 			engine::graph::EventBuffer());
@@ -422,6 +427,94 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("an input bus's inserts are recorded with their effect, and their latency is compensated", "[integration]")
+{
+	const bool adjust = GENERATE(true, false);
+	CAPTURE(adjust);
+	Setup setup({{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()},
+		{"adjustRecordLatency", adjust}});
+	Client& client = setup.client;
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	const ObjectId gain =
+		idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:gainPan"}}), "slot");
+	const ObjectId limiter =
+		idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(client, gain);
+	gnubase::test::waitForPlugin(client, limiter);
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}}, {"value", -6.0}});
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", limiter}, {"parameter", 1}}}, {"value", 0.0}});
+	// A second track records another input bus's device input as it is.
+	const ObjectId plain =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"ports", {"Input 1", "Input 2"}}}), "bus");
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(second, "channel")}, {"input", plain}, {"recordEnable", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+
+	const auto take = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 0);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	const std::vector<float> processed = take(setup.track);
+	const std::vector<float> raw = take(idOf(second, "track"));
+	REQUIRE(processed.size() == 4800);
+	REQUIRE(raw.size() == 4800);
+	const auto gainValue = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	const size_t late = adjust ? 0 : 48; // the limiter's 1 ms look-ahead at 48 kHz
+	for (size_t f = late; f < raw.size(); ++f)
+	{
+		const float expected = raw[f - late] * gainValue;
+		if (std::abs(processed[f] - expected) > 1e-6f)
+			FAIL("frame " << f << ": " << processed[f] << " != " << expected);
+	}
+}
+
+TEST_CASE("a mono track records only the channel of a stereo input bus that it takes", "[integration]")
+{
+	const bool processed = GENERATE(false, true); // from the device's port, or after the bus's sections
+	CAPTURE(processed);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	// The left channel has no port, the right one the sine.
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"ports", {"", "Input 2"}}});
+	if (processed)
+		run(client, "bus.set", {{"bus", input}, {"pre", {{"phase", true}}}});
+	run(client, "channel.set", {{"channel", setup.channel}, {"format", "mono"}});
+	const auto addTrack = [&](int channel)
+	{
+		const Json added = run(client, "track.add",
+			{{"type", "audio"}, {"timeBase", "linear"}, {"format", "mono"}, {"inputChannel", channel}});
+		run(client, "channel.set", {{"channel", idOf(added, "channel")}, {"recordEnable", true}});
+		return idOf(added, "track");
+	};
+	const ObjectId left = addTrack(0);
+	const ObjectId right = addTrack(1);
+
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	const auto file = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	std::vector<float> sine = recorded(client, 1, 0, 4800);
+	if (processed)
+		std::transform(sine.begin(), sine.end(), sine.begin(), [](float sample) { return -sample; });
+	const std::vector<float> silence(4800, 0.0f);
+	CHECK((file(right) == sine));
+	CHECK((file(left) == silence));
+	CHECK((file(setup.track) == silence)); // the whole bus: its first channel, as before
+}
+
 TEST_CASE("an input bus's own latency doesn't make its recordings late", "[integration]")
 {
 	const bool adjust = GENERATE(true, false);
@@ -504,10 +597,10 @@ TEST_CASE("arming a track on an input bus with latency doesn't split a running t
 	CHECK(events[0].at("length") == 4800);
 	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
 	REQUIRE(samples.size() == 4800);
-	// The whole input, from what came in with the start of the main mix, which the limited bus makes 48 frames late.
+	// The whole input, lined up with the project, as arming another track on a bus with latency doesn't move it.
 	for (size_t f = 0; f < samples.size(); ++f)
 	{
-		const double cycles = static_cast<double>(f + 48) * 440.0 / 48000.0;
+		const double cycles = static_cast<double>(f) * 440.0 / 48000.0;
 		const double expected = 0.5 * std::sin(2.0 * 3.14159265358979323846 * cycles);
 		if (std::abs(samples[f] - expected) > 1e-4)
 			FAIL("frame " << f << ": " << samples[f] << " != " << expected);
@@ -638,6 +731,125 @@ TEST_CASE("a track that records a group channel or an output bus records what it
 	SECTION("an output bus as input")
 	{
 		record(true);
+	}
+}
+
+TEST_CASE("a recording keeps its sources while tracks are armed and disarmed (#2998)", "[integration]")
+{
+	// Two tracks that each record a group channel of their own, first above second, and two players that play the same
+	// ramp into the groups, the second one 100 frames later, so that every frame tells which group it is from.
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100}, {"outputLatency", 157}});
+	Client& client = setup.client;
+	const Json below = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	const std::array<ObjectId, 2> tracks = {setup.track, idOf(below, "track")};
+	const std::array<ObjectId, 2> channels = {setup.channel, idOf(below, "channel")};
+	const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(setup.dir, 9000)}}), "media");
+	const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+	std::array<ObjectId, 2> groups{};
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		groups.at(i) = idOf(group, "channel");
+		run(client, "channel.set", {{"channel", channels.at(i)}, {"input", groups.at(i)}});
+		const Json player = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", idOf(player, "channel")}, {"output", groups.at(i)}});
+		run(client, "audioEvent.add", {{"track", idOf(player, "track")}, {"clip", clip}, {"position", 100 * i}});
+	}
+	const auto arm = [&](size_t index, bool on)
+	{ run(client, "channel.set", {{"channel", channels.at(index)}, {"recordEnable", on}}); };
+	// The newest event of the track, from position on, has the ramp of the track's own group from there to its end,
+	// or up to silentFrom and silence after it.
+	const auto check = [&](size_t index, int64_t position, int64_t length, int64_t silentFrom = 1 << 20)
+	{
+		const std::vector<Json> events = eventsOn(client, tracks.at(index));
+		REQUIRE(!events.empty());
+		CHECK(events.back().at("position") == position);
+		CHECK(events.back().at("length") == length);
+		const std::string path = pathOf(client, events.back());
+		for (int c = 0; c < 2; ++c)
+		{
+			const std::vector<float> samples = channelOf(path, c);
+			REQUIRE(samples.size() == static_cast<size_t>(length));
+			for (int64_t f = 0; f < length; ++f)
+			{
+				const int64_t frame = position + f - (100 * static_cast<int64_t>(index));
+				const float expected = frame < 0 || position + f >= silentFrom ? 0.0f : ramp(frame, c);
+				if (samples[static_cast<size_t>(f)] != expected)
+					FAIL("track " << index << " channel " << c << " frame " << f << ": "
+								  << samples[static_cast<size_t>(f)] << " != " << expected);
+			}
+		}
+	};
+
+	SECTION("a track above the recording one is armed")
+	{
+		arm(0, false);
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		arm(0, true);
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		CHECK(eventsOn(client, tracks[0]).empty()); // not armed when it started
+		check(1, 0, 4800);
+
+		// The next recording takes both, each its own.
+		run(client, "transport.locate", {{"position", 6000}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 1600}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 6000, 1600);
+		check(1, 6000, 1600);
+	}
+	SECTION("a recording track is disarmed while another one goes on")
+	{
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		arm(0, false);
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 0, 4800);
+		check(1, 0, 4800);
+	}
+	SECTION("a track is armed after the stop, before the input still on its way has come in")
+	{
+		arm(0, false);
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+		arm(0, true);
+		run(client, "audio.render", {{"frames", 640}});
+		REQUIRE(waitForRecording(client).is_object());
+		check(1, 0, 4800);
+	}
+	SECTION("every track is disarmed after the stop, before the input still on its way has come in")
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+		arm(0, false);
+		run(client, "audio.render", {{"frames", 640}});
+		REQUIRE(waitForRecording(client).is_object());
+		check(0, 0, 4800);
+	}
+	SECTION("the group a track records is removed")
+	{
+		arm(1, true); // without a track that has an input the recording would end
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		Json group;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == groups[0])
+				group = channel.at("track");
+		run(client, "track.remove", {{"track", group}});
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 0, 4800, 2400);
 	}
 }
 
@@ -1295,6 +1507,10 @@ TEST_CASE("a locked track records nothing, and its Lock refuses a recording's st
 	run(client, "transport.record");
 	run(client, "audio.render", {{"frames", 640}});
 	run(client, "track.set", {{"track", setup.track}, {"lock", true}});
+	// Re-Record is refused before it throws the running recording away.
+	run(client, "transport.set", {{"recordMode", "reRecord"}});
+	CHECK_THAT(reject(client, "transport.record"), ContainsSubstring("Vox is locked"));
+	CHECK(run(client, "transport.get").at("recording") == true);
 	run(client, "transport.stop");
 	run(client, "audio.render", {{"frames", 640}});
 	std::vector<std::string> failures;
@@ -1655,6 +1871,58 @@ TEST_CASE("a recording the audio thread started keeps its setup when the next on
 	for (const std::filesystem::path& path : paths)
 		CHECK(path.parent_path() == first);
 	CHECK(!std::filesystem::exists(second));
+}
+
+TEST_CASE("a cycle recording thrown away after its MIDI ended leaves the next one no cycle (#2893)", "[unit]")
+{
+	using namespace std::chrono_literals;
+	namespace engine = gnubase::engine;
+	const gnubase::test::TempDir dir;
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<Json> finished;
+	{
+		engine::Recorder recorder(
+			[&](const std::string& name, const Json& data)
+			{
+				if (name != "recording.finished")
+					return;
+				const std::scoped_lock lock(mutex);
+				finished.push_back(data);
+				changed.notify_all();
+			});
+		recorder.prepare(1, g_blockFrames);
+		engine::RecordSetup cycle = recordInto(dir.path());
+		cycle.midiTracks = {{2, 2, false, {}}};
+		cycle.cycleLeft = 0;
+		cycle.cycleRight = int64_t{2} * g_blockFrames;
+		recorder.setup(cycle);
+		engine::PlayedPositions played(size_t{8} * g_blockFrames);
+		const auto keys = std::make_shared<engine::MidiSequencer>();
+		engine::graph::ProcessEvent note;
+		note.key = 60;
+		note.velocity = 30000;
+		keys->input().add(note);
+		processBlock(recorder, played, 0, true, {{2, keys}});
+		processBlock(recorder, played, 1, true);
+		processBlock(recorder, played, 2, true, {}, 0); // the second lap
+		engine::RecordSetup disarmed = cycle;
+		disarmed.midiTracks.clear();
+		recorder.setup(disarmed);
+		processBlock(recorder, played, 3, true, {}, g_blockFrames); // the MIDI recording ends
+		engine::RecordSetup next = recordInto(dir.path());
+		next.midiTracks = cycle.midiTracks;
+		recorder.setup(next);
+		processBlock(recorder, played, 4, true, {{2, keys}}, 1000, 1); // Re-Record
+		processBlock(recorder, played, 5, false, {}, 1000 + g_blockFrames, 1);
+		std::unique_lock lock(mutex);
+		REQUIRE(changed.wait_for(lock, 5s, [&] { return finished.size() == 2; }));
+	}
+	CHECK(finished[0].value("discarded", false));
+	CHECK(finished[0].at("cycle") == true);
+	CHECK(!finished[1].contains("discarded"));
+	CHECK(finished[1].at("tracks").size() == 2);
+	CHECK(finished[1].at("cycle") == false);
 }
 
 TEST_CASE("the retrospective buffer doesn't wait while the disk thread creates a recording's files", "[unit]")
@@ -2383,6 +2651,179 @@ namespace
 		return transport.at("recording").get<bool>() || transport.at("recordWaiting").get<bool>() ||
 			transport.at("countingIn").get<bool>();
 	}
+}
+
+TEST_CASE("Re-Record throws the recording away and starts it again from where it started (#2893)", "[integration]")
+{
+	const std::string lead = GENERATE(as<std::string>(), "none", "pre-roll", "count-in", "punched in", "twice");
+	INFO("lead: " << lead);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 4}, {"inputLatency", 100}, {"outputLatency", 157},
+		{"input", sineInput()}});
+	Client& client = setup.client;
+	const Json keys = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", idOf(keys, "channel")}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	constexpr int64_t start = 96000; // the second bar
+	int64_t before = 0;              // frames before the recording goes on again
+	if (lead == "pre-roll")
+	{
+		before = 500;
+		run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", before}});
+	}
+	if (lead == "count-in")
+	{
+		before = 96000;
+		run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	}
+	run(client, "transport.set", {{"recordMode", "reRecord"}});
+	const auto steps = run(client, "history.get").at("steps").size();
+	const auto toggle = [&] { return run(client, "transport.toggle", {{"setting", "record"}}); };
+	const auto play = [&](int pitch, int64_t frames)
+	{
+		const auto from = run(client, "audio.get").at("position").get<int64_t>() + before;
+		run(client, "midi.inject",
+			{{"channel", idOf(keys, "channel")},
+				{"messages",
+					{{{"position", from + 300}, {"bytes", {0x90, pitch, 100}}},
+						{{"position", from + 700}, {"bytes", {0x80, pitch, 0}}}}}});
+		run(client, "audio.render", {{"frames", before + frames}});
+	};
+	run(client, "transport.locate", {{"position", lead == "punched in" ? start - 640 : start}});
+	if (lead == "punched in")
+	{
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 640}});
+	}
+	toggle();
+	if (lead != "twice")
+		play(60, 3200);
+
+	CHECK(toggle().at("playing") == true);
+	play(62, 1600);
+	CHECK(run(client, "transport.get").at("position") == start + 1600);
+	if (lead != "twice")
+	{
+		const Json discarded = waitFor(client, "recording.discarded");
+		REQUIRE(discarded.is_object());
+		CHECK(discarded.at("media").size() == 1);
+		CHECK(discarded.at("events").empty());
+		CHECK(run(client, "history.get").at("steps").size() == steps);
+	}
+	REQUIRE(setup.stop().is_object());
+
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("position") == start);
+	CHECK(events[0].at("length") == 1600);
+	CHECK(channelOf(pathOf(client, events[0]), 0) == recorded(client, 0, start, 1600));
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("midiParts").size() == 1);
+	REQUIRE(project.at("midiParts").at(0).at("notes").size() == 1);
+	CHECK(project.at("midiParts").at(0).at("notes").at(0).at("pitch") == 62);
+
+	// The file of the first pass stays in the pool, also after an undo, which has one step for the recording.
+	const size_t kept = lead == "twice" ? 0 : 1;
+	CHECK(project.at("media").size() == kept + 1);
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	run(client, "history.undo");
+	CHECK(eventsOn(client, setup.track).empty());
+	CHECK(run(client, "project.get").at("midiParts").empty());
+	CHECK(run(client, "project.get").at("media").size() == kept);
+}
+
+TEST_CASE("Record goes on punching out, and Re-Record asks Lock Record first (#2893)", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.toggle", {{"setting", "record"}});
+	run(client, "audio.render", {{"frames", 1600}});
+	const Json state = run(client, "transport.toggle", {{"setting", "record"}});
+	CHECK(state.at("recordMode") == "punchInOut");
+	CHECK(state.at("recording") == false);
+	CHECK(state.at("playing") == true);
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForRecording(client).is_object());
+
+	run(client, "transport.set", {{"recordMode", "reRecord"}, {"lockRecord", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1600}});
+	CHECK_THAT(reject(client, "transport.record"), ContainsSubstring("locked"));
+	CHECK_THAT(reject(client, "transport.toggle", {{"setting", "record"}}), ContainsSubstring("locked"));
+	run(client, "transport.record", {{"confirmed", true}});
+	run(client, "audio.render", {{"frames", 1600}});
+	CHECK(waitFor(client, "recording.discarded").is_object());
+	// Punching out stays possible with record false.
+	CHECK(run(client, "transport.record", {{"record", false}, {"confirmed", true}}).at("recording") == false);
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(waitForRecording(client).is_object());
+	CHECK(eventsOn(client, setup.track).size() == 2);
+}
+
+TEST_CASE("a recording from stop starts at the cursor, the left locator or the selection (#2893)", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const Json keys = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", idOf(keys, "channel")}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "transport.set", {{"left", 48000}, {"right", 96000}});
+	// Records 1600 frames after the frames before it, a pre-roll or a count-in, and returns where the audio event and
+	// the MIDI part start, in samples. With locate, the cursor goes there a little later.
+	const auto recordedAt = [&](int64_t before = 0, std::optional<int64_t> locate = std::nullopt)
+	{
+		run(client, "transport.locate", {{"position", 2400}});
+		run(client, "transport.record");
+		if (locate)
+		{
+			run(client, "audio.render", {{"frames", 640}});
+			CHECK(run(client, "transport.get").at("countingIn") == true);
+			run(client, "transport.locate", {{"position", *locate}});
+		}
+		run(client, "midi.inject",
+			{{"channel", idOf(keys, "channel")},
+				{"messages",
+					Json::array({{{"position", run(client, "audio.get").at("position").get<int64_t>() + before + 100},
+						{"bytes", {0x90, 60, 100}}}})}});
+		run(client, "audio.render", {{"frames", before + 1600}});
+		REQUIRE(setup.stop().is_object());
+		const Json event = eventsOn(client, setup.track).at(0);
+		const Json project = run(client, "project.get");
+		CHECK(event.at("length") == 1600);
+		// 1720320 ticks are a beat of 24000 samples at 120 BPM.
+		const auto part = project.at("midiParts").at(0).at("position").get<int64_t>() * 24000 / 1720320;
+		run(client, "history.undo");
+		return std::pair{event.at("position").get<int64_t>(), part};
+	};
+	const auto both = [](int64_t position) { return std::pair{position, position}; };
+	CHECK(run(client, "transport.get").at("recordStart") == "cursor");
+	CHECK(recordedAt() == both(2400));
+
+	run(client, "transport.set", {{"recordStart", "leftLocator"}});
+	CHECK(recordedAt() == both(48000));
+	run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", 4800}});
+	CHECK(recordedAt(4800) == both(48000));
+	run(client, "transport.set", {{"preRoll", false}});
+	// A count-in of a bar plays before it; a locate while it counts in moves the start.
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	CHECK(recordedAt(96000) == both(48000));
+	CHECK(recordedAt(96000, 12000) == both(12000));
+	run(client, "metronome.set", {{"countIn", {{"enabled", false}}}});
+	run(client, "transport.set", {{"punchIn", true}, {"lockPunchToLocators", false}});
+	run(client, "transport.set", {{"punchInPosition", 72000}});
+	CHECK(recordedAt() == both(72000));
+	run(client, "transport.set", {{"punchIn", false}});
+
+	run(client, "transport.set", {{"recordStart", "selection"}});
+	CHECK_THAT(reject(client, "transport.record"), ContainsSubstring("selection"));
+	run(client, "transport.setSelection", {{"start", 24000}, {"end", 30000}, {"tracks", Json::array()}});
+	CHECK(recordedAt() == both(24000));
+	// Playback still starts where the start mode says.
+	run(client, "transport.locate", {{"position", 2400}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(run(client, "transport.get").at("position") == 3040);
+	CHECK_THAT(reject(client, "transport.set", {{"recordStart", "end"}}), ContainsSubstring("recordStart"));
+	CHECK_THAT(reject(client, "transport.set", {{"recordMode", "again"}}), ContainsSubstring("recordMode"));
 }
 
 TEST_CASE("losing the audio device ends the recording, with a fallback device and without one (#2952)", "[integration]")

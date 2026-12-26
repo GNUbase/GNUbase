@@ -1,0 +1,864 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The offline processing window (#141, docs/features/offline-processing.md, reference manual pp. 576-588), in a window
+     of its own that window.offlineProcessing opens: the processes of the audio selected in the project window, the pool
+     or the sample editor, and the settings of the one selected in the list. app::AppUi sets the document's attributes
+     events or clips (ids) and, for the sample editor's range, start and end, whenever the selection changes, and sends
+     offlinerefresh then and when gnubase.ui.refreshOfflineProcessing asked for it. The script changes the processes with
+     clip.addProcess and its siblings, one job after the other, since a running job fails when the project changes. -->
+<rml>
+<head>
+	<title>Offline Processing</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		#toolbar
+		{
+			flex-shrink: 0;
+			padding: 4dp;
+			gap: 4dp;
+		}
+
+		#offline-audio
+		{
+			flex: 1;
+			margin-left: 8dp;
+		}
+
+		#offline-zones
+		{
+			flex: 1;
+			min-height: 0;
+			display: flex;
+		}
+
+		#offline-list
+		{
+			width: 260dp;
+			flex-shrink: 0;
+			overflow-y: auto;
+		}
+
+		#offline-list listitem
+		{
+			display: flex;
+			align-items: center;
+			height: 26dp;
+			padding: 0 6dp;
+		}
+
+		#offline-list .name
+		{
+			flex: 1;
+			margin: 0 6dp;
+		}
+
+		#offline-list .range svg
+		{
+			width: 16dp;
+			height: 16dp;
+		}
+
+		#offline-list .count
+		{
+			width: 28dp;
+			text-align: right;
+		}
+
+		#offline-panel
+		{
+			flex: 1;
+			padding: 8dp 12dp;
+			overflow-y: auto;
+		}
+
+		.field
+		{
+			display: flex;
+			align-items: center;
+			height: 28dp;
+		}
+
+		.field .label
+		{
+			width: 210dp;
+		}
+
+		.field select, .field valuefield
+		{
+			width: 150dp;
+		}
+
+		.row
+		{
+			display: flex;
+			gap: 6dp;
+			margin-top: 8dp;
+		}
+
+		#offline-question
+		{
+			display: none;
+		}
+
+		body.asking #offline-question
+		{
+			display: block;
+		}
+
+		body.asking #offline-fields, body.asking #offline-actions
+		{
+			display: none;
+		}
+
+		#offline-message
+		{
+			flex-shrink: 0;
+			height: 20dp;
+			padding: 2dp 8dp;
+		}
+	</style>
+	<script src="analysis-job.lua"/>
+	<script src="audio-process-forms.lua"/>
+	<script>
+		-- Auto Apply and the processes copied stay while GNUbase runs.
+		OfflineProcessing = {autoApply = not OfflineProcessing or OfflineProcessing.autoApply,
+			copied = OfflineProcessing and OfflineProcessing.copied or {}}
+		local window = OfflineProcessing
+		local forms = AudioProcessForms
+		local text, escape, enable = forms.text, forms.escape, forms.enable
+
+		local names = {}
+		for _, process in ipairs(forms.processes) do names[process] = text("audioProcess." .. process) end
+		names.envelope = forms.text("audioProcess.envelope") -- which only the engine's commands add for now
+		local bypassTip = escape(forms.text("offlineProcessing.bypassTip"))
+		local bypassText = escape(forms.text("inserts.bypassShort"))
+		local rangeTip = escape(forms.text("offlineProcessing.rangeTip"))
+
+		local function element(id)
+			return window.document:GetElementById("offline-" .. id)
+		end
+
+		-- Settings as text, to tell whether they are the same.
+		local keyOf
+		function keyOf(settings)
+			local parts = {}
+			for key, value in pairs(settings) do
+				local shown = type(value) == "number" and string.format("%.9g", value) or
+					type(value) == "table" and "{" .. keyOf(value) .. "}" or tostring(value)
+				parts[#parts + 1] = key .. "=" .. shown
+			end
+			table.sort(parts)
+			return table.concat(parts, " ")
+		end
+
+		local function copy(settings)
+			local copied = {}
+			for key, value in pairs(settings) do copied[key] = value end
+			return copied
+		end
+
+		-- Reads the audio selected and its clips. The processes of one clip are its stack; those of several are
+		-- counted by type, in the order of their names (p. 581).
+		local function read()
+			local before, beforeClip = window.rows, window.clips and #window.clips == 1 and window.clips[1].id
+			window.pool = window.audio:GetAttribute("clips") ~= ""
+			window.sources = analysisSources(window.audio)
+			local wanted, clips, lengths = {}, {}, {}
+			for _, source in ipairs(window.sources) do wanted[source.clip] = wanted[source.clip] or source end
+			local project = gnubase.project.get()
+			for _, media in ipairs(project.media) do lengths[media.id] = media.length end
+			for _, clip in ipairs(project.clips) do
+				if wanted[clip.id] then
+					clip.source, clip.sourceLength = wanted[clip.id], lengths[clip.sourceMedia]
+					clips[#clips + 1] = clip
+				end
+			end
+			window.clips = clips
+			local rows, byType = {}, {}
+			for _, clip in ipairs(clips) do
+				for index, process in ipairs(clip.processes) do
+					local row = byType[process.type]
+					if #clips == 1 or row == nil then
+						row = {value = #clips == 1 and tostring(process.id) or process.type, type = process.type,
+							process = process, clip = clip, index = index, bypass = true, places = {}, count = 0}
+						rows[#rows + 1] = row
+						byType[process.type] = row
+					end
+					row.bypass = row.bypass and process.bypass
+					row.count = row.count + 1
+					row.range = row.range or process.clipStart > clip.source.offset or
+						process.clipEnd < clip.source.offset + clip.source.length
+					row.places[clip.id] = row.places[clip.id] or {}
+					table.insert(row.places[clip.id], index)
+				end
+			end
+			if #clips > 1 then
+				table.sort(rows, function(a, b) return (names[a.type] or a.type) < (names[b.type] or b.type) end)
+			end
+			window.rows = rows
+			-- A new version of the clip has the same processes with other ids: the one selected stays so.
+			if #clips == 1 and beforeClip and beforeClip ~= clips[1].id and window.sameAudio then
+				for index, row in ipairs(before) do
+					if rows[index] then window.renamed[row.value] = rows[index].value end
+				end
+				local values = {}
+				for value in tostring(element("list"):GetAttribute("value") or ""):gmatch("[^,]+") do
+					values[#values + 1] = window.renamed[value] or value
+				end
+				element("list"):SetAttribute("value", table.concat(values, ","))
+			end
+			window.sameAudio = true
+		end
+
+		local function selectedRows()
+			local wanted, selected = {}, {}
+			for value in tostring(element("list"):GetAttribute("value") or ""):gmatch("[^,]+") do wanted[value] = true end
+			for _, row in ipairs(window.rows) do
+				if wanted[row.value] then selected[#selected + 1] = row end
+			end
+			return selected
+		end
+
+		local function showList()
+			local rml = {}
+			for _, row in ipairs(window.rows) do
+				rml[#rml + 1] = '<listitem value="' .. row.value .. '"><button class="toggle bypass' ..
+					(row.bypass and " checked" or "") .. '" keepselection="" title="' .. bypassTip ..
+					"\" onclick=\"OfflineProcessing.bypass('" .. row.value .. "')\">" .. bypassText .. "</button><span class=\"name\">" ..
+					escape(names[row.type] or row.type) .. '</span><span class="range">' ..
+					(row.range and '<svg title="' .. rangeTip .. '" src="../icons/tool-range.svg"/>' or "") ..
+					'</span><span class="count">' .. (#window.clips > 1 and row.count or "") .. "</span></listitem>"
+			end
+			rml = table.concat(rml)
+			if rml ~= window.listShown then
+				window.listShown = rml
+				element("list").inner_rml = rml
+			end
+			-- The process just added, whose settings the panel then shows.
+			if window.selectAdded then
+				local last = #window.clips == 1 and window.rows[#window.rows]
+				element("list"):SetAttribute("value", last and last.value or window.selectAdded)
+				window.selectAdded = nil
+			end
+			local shown, seen = {}, {}
+			for _, clip in ipairs(window.clips) do
+				if not seen[clip.name] then
+					seen[clip.name] = true
+					shown[#shown + 1] = clip.name
+				end
+			end
+			element("audio").inner_rml = #shown > 0 and '<span data-i18n-user="">' .. escape(table.concat(shown, ", ")) ..
+				"</span>" or escape(forms.text("offlineProcessing.nothingSelected"))
+			local stereo = #window.sources > 0
+			for _, source in ipairs(window.sources) do stereo = stereo and source.channels == 2 end
+			enable(element("add"), #window.sources > 0)
+			enable(element("add-stereoFlip"), stereo)
+		end
+
+		-- The audio that a process of the list gets, as its section was before it. The grid's tempo is the clip's
+		-- now, which this process and those after it changed where they reach the clip's end (moveWarp in warp.h).
+		local function sourceOf(row)
+			local source, processes = copy(row.clip.source), row.clip.processes
+			source.length, source.tempo = row.process.inputLength, row.clip.warp.tempo
+			for index = row.index, #processes do
+				local process = processes[index]
+				if not process.bypass and process["end"] >= row.clip.sourceLength then
+					source.tempo = source.tempo * process.outputLength / process.inputLength
+				end
+			end
+			return source
+		end
+
+		-- Shows the settings of the process that is being added, or of the one selected in the list. Settings that
+		-- are the ones shown already stay as they are, with the field being edited.
+		local function showPanel()
+			local rows = selectedRows()
+			local row = #rows == 1 and rows[1] or nil
+			local process = window.adding or (row and row.type)
+			local source = not window.adding and row and sourceOf(row) or window.sources[1]
+			local key = window.adding and "add " .. process or (row and row.value .. " " .. keyOf(row.process.settings)) or ""
+			if window.form and row and window.panelRow == row.value and window.panelShown and
+				keyOf(window.form:settings()) == keyOf(row.process.settings) then
+				window.panelShown = key
+			end
+			-- A setting changed and not applied yet stays when the process changes meanwhile, as when what was applied
+			-- before is done only now.
+			if window.dirty and window.panelShown and row and window.form.process == row.type and
+				(window.renamed[window.panelRow] or window.panelRow) == row.value then
+				window.panelShown, window.panelRow = key, row.value
+			end
+			if key ~= window.panelShown then
+				window.panelShown, window.panelRow = key, not window.adding and row and row.value or nil
+				window.dirty = false
+				window.form = nil
+				if process and window.sources[1] then
+					local stereo = false
+					for _, source in ipairs(window.sources) do stereo = stereo or source.channels > 1 end
+					local form = forms.new(window.document, "offline-setting-", process, stereo)
+					form:show(element("fields"), window.adding and (forms.last[process] or {}) or
+						forms.shown(process, row.process.settings), source)
+					window.form = form
+				else
+					element("fields").inner_rml = ""
+				end
+				element("title").inner_rml = escape(process and (names[process] or process) or "")
+			elseif window.form and source and (source.length ~= window.form.source.length or
+				math.abs(source.tempo - window.form.source.tempo) > 0.0001) then
+				window.form:setSource(source)
+			end
+			local waiting = window.adding ~= nil or window.dirty
+			enable(element("apply"), waiting)
+			enable(element("discard"), waiting)
+			enable(element("reset"), window.form ~= nil and #window.form.list > 0)
+			enable(element("delete"), #rows > 0 and not window.adding)
+		end
+
+		function window.refresh()
+			window.waiting = false
+			if window.document == nil then return end
+			local values, target = {}, ""
+			for _, name in ipairs({"events", "clips", "start", "end"}) do
+				values[name] = tostring(window.document:GetAttribute(name) or "")
+				target = target .. "/" .. values[name]
+			end
+			-- Other audio, once the changes of the audio before it are done: what was not applied goes, and so does an
+			-- answer about shared copies.
+			local busy = window.running ~= nil or (#window.queue > 0 and not window.asking)
+			if target ~= window.target and not busy then
+				window.target, window.adding, window.panelShown = target, nil, nil
+				window.audio = {GetAttribute = function(_, name) return values[name] end}
+				window.sameAudio, window.renamed = false, {}
+				window.cancelQuestion()
+				window.answered = nil
+			end
+			read()
+			showList()
+			showPanel()
+		end
+
+		-- Refreshes once the event handler that asks for it is done, as rebuilding the list or the fields from it
+		-- would take the control away that it is for.
+		local function queueRefresh()
+			if not window.waiting and window.document ~= nil then
+				window.waiting = true
+				gnubase.ui.refreshOfflineProcessing()
+			end
+		end
+
+		-- A change of the processes is a step for each section or clip, made when it is its turn: a step returns its
+		-- command and parameters, or nil when there is nothing to do.
+		local function eventClip(section)
+			if section.event == nil then return section.clip end
+			for _, event in ipairs(gnubase.project.get().audioEvents) do
+				if event.id == section.event then return event.clip end
+			end
+		end
+
+		-- Whose processes a step changes: the clip's, or those of the event, which the first step gives a new version
+		-- of the clip. nil when a shared copy of the event's part has brought the event its new version already.
+		local function change(section, parameters)
+			local clip = eventClip(section)
+			if clip == section.clip then
+				if section.event then
+					parameters.event, parameters.sharedCopies = section.event, "newVersion"
+				else
+					parameters.clip = clip
+				end
+			elseif section.changed then
+				parameters.clip = clip
+			else
+				return nil
+			end
+			section.changed = true
+			return parameters
+		end
+
+		-- The section to add a process to: what the processes added to it before have made of it.
+		local function place(section)
+			local project = gnubase.project.get()
+			local wanted, length = eventClip(section), nil
+			for _, clip in ipairs(project.clips) do
+				if clip.id == wanted then
+					for _, media in ipairs(project.media) do
+						if media.id == clip.media then length = media.length end
+					end
+				end
+			end
+			section.length = section.length or length
+			return section.offset, section.finish + (length or 0) - (section.length or 0), length or 0
+		end
+
+		local function processAt(section, index)
+			local wanted = eventClip(section)
+			for _, clip in ipairs(gnubase.project.get().clips) do
+				if clip.id == wanted then return clip.processes[index] end
+			end
+		end
+
+		-- The settings of a process copied, with an envelope's points from the start of its section, for a section from
+		-- start in a clip that is length frames long. Points behind the clip's end go to it.
+		local function placedSettings(process, sampleRate, start, length)
+			if process.settings.points == nil then return process.settings end
+			local settings = copy(process.settings)
+			settings.points = {}
+			for index, point in ipairs(process.settings.points) do
+				local placed = copy(point)
+				local position = start + point.position * sampleRate / process.sampleRate
+				placed.position = math.floor(math.max(0, math.min(length, position)) + 0.5)
+				settings.points[index] = placed
+			end
+			return settings
+		end
+
+		local function addSteps(processes, versions)
+			local steps, moves = {}, false
+			for _, process in ipairs(processes) do moves = moves or forms.movesAudio[process.type] end
+			for _, section in ipairs(forms.sections(window.sources, versions, moves)) do
+				for _, process in ipairs(processes) do
+					steps[#steps + 1] = function()
+						local start, finish, length = place(section)
+						return gnubase.clip.addProcess, change(section, {type = process.type,
+							settings = placedSettings(process, section.sampleRate, start, length),
+							start = start, ["end"] = finish})
+					end
+				end
+			end
+			return steps
+		end
+
+		-- A step for each process of the rows with these values, the last of a clip first, so that removing one leaves
+		-- the places of the others as they are. more has what clip.setProcess changes, or is nil for clip.removeProcess.
+		local function processSteps(values, versions, more)
+			local steps, wanted, rows = {}, {}, {}
+			for _, value in ipairs(values) do wanted[window.renamed[value] or value] = true end
+			for _, row in ipairs(window.rows) do
+				if wanted[row.value] then rows[#rows + 1] = row end
+			end
+			for _, section in ipairs(forms.clips(window.sources, versions)) do
+				local places = {}
+				for _, row in ipairs(rows) do
+					for _, index in ipairs(row.places[section.clip] or {}) do places[#places + 1] = index end
+				end
+				table.sort(places, function(a, b) return a > b end)
+				for _, index in ipairs(places) do
+					steps[#steps + 1] = function()
+						local process = processAt(section, index)
+						if process == nil then return end
+						local parameters = more and copy(more) or {}
+						parameters.process = process.id
+						return more and gnubase.clip.setProcess or gnubase.clip.removeProcess, change(section, parameters)
+					end
+				end
+			end
+			return steps
+		end
+
+		local proceed
+
+		local function finish()
+			window.selectAdded = window.running.adds
+			window.running = nil
+			queueRefresh()
+			proceed()
+		end
+
+		local function fail(message)
+			window.queue = {}
+			window.running = nil
+			window.panelShown = nil -- the settings as they are, not as they were asked for
+			element("message").inner_rml = '<span data-i18n-user="">' .. escape(message) .. "</span>"
+			queueRefresh()
+		end
+
+		local function runStep()
+			local operation = window.running
+			operation.index = operation.index + 1
+			local step = operation.steps[operation.index]
+			if step == nil then
+				finish()
+				return
+			end
+			local command, parameters = step()
+			if parameters == nil then
+				runStep()
+				return
+			end
+			window.job.start(command, parameters, function(ok, failure)
+				if window.document == nil then return end
+				if operation.replaced then
+					finish()
+				elseif ok then
+					runStep()
+				else
+					fail(failure)
+				end
+			end)
+		end
+
+		-- Starts the next change unless one is running, or asks for New Version or Continue first when something
+		-- outside the selection uses one of the clips (pp. 387-388, 575).
+		function proceed()
+			if window.running ~= nil or #window.queue == 0 then return end
+			read()
+			-- Asked once for the audio selected: with New Version, its events have clips of their own afterwards.
+			local versions = forms.sharedClips(window.sources, window.pool)
+			for _, shared in pairs(versions) do
+				if shared and window.answered == nil then
+					window.asking = true
+					window.document:SetClass("asking", true)
+					return
+				end
+			end
+			if window.answered == "continue" then versions = {} end
+			window.running = table.remove(window.queue, 1)
+			window.running.index = 0
+			window.running.steps = window.running.make(versions)
+			runStep()
+		end
+
+		-- Makes a change after those that wait. One with the key of the change before it takes its place, also while
+		-- that one runs, so that dragging a value doesn't render each one it passes.
+		-- adds is the type of the process that it adds, which the list then selects.
+		local function enqueue(make, key, adds)
+			if window.asking then return end
+			element("message").inner_rml = ""
+			local last = window.queue[#window.queue]
+			if key ~= nil and last ~= nil and last.key == key then
+				last.make = make
+				return
+			end
+			window.queue[#window.queue + 1] = {make = make, key = key, adds = adds}
+			if key ~= nil and #window.queue == 1 and window.running ~= nil and window.running.key == key then
+				window.running.replaced = true
+				window.job.stop()
+			end
+			proceed()
+		end
+
+		function window.cancelQuestion()
+			if window.asking then
+				window.asking, window.queue, window.panelShown = false, {}, nil
+				window.document:SetClass("asking", false)
+				queueRefresh()
+			end
+		end
+
+		function window.answer(newVersion)
+			window.asking = false
+			window.document:SetClass("asking", false)
+			window.answered = newVersion and "newVersion" or "continue"
+			proceed()
+		end
+
+		local function applyAdded(process, settings)
+			element("list"):SetAttribute("value", "")
+			enqueue(function(versions) return addSteps({{type = process, settings = settings}}, versions) end, nil, process)
+		end
+
+		-- Add Process: at once for a process without settings or with Auto Apply, else once Apply is clicked.
+		function window.add(process)
+			if #window.sources == 0 then return end
+			window.adding, window.panelShown = process, nil
+			showPanel()
+			if window.autoApply or #window.form.list == 0 then window.apply() end
+		end
+
+		function window.apply()
+			local form = window.form
+			if form == nil or window.asking then return end
+			local settings = form:settings()
+			if #form.list > 0 then form:remember() end
+			window.dirty = false
+			if window.adding then
+				window.adding = nil
+				applyAdded(form.process, settings)
+			else
+				local rows = selectedRows()
+				if #rows ~= 1 then return end
+				enqueue(function(versions) return processSteps({rows[1].value}, versions, {settings = settings}) end,
+					"set " .. rows[1].value)
+			end
+			queueRefresh()
+		end
+
+		function window.discard()
+			window.adding, window.panelShown = nil, nil
+			queueRefresh()
+		end
+
+		-- A setting changed: rendered at once with Auto Apply.
+		function window.changed(event)
+			if window.form == nil or not window.form:change(event.target_element) or window.adding then return end
+			if window.autoApply then
+				window.apply()
+			else
+				window.dirty = true
+				showPanel()
+			end
+		end
+
+		-- Reset to Default Values (p. 576).
+		function window.reset()
+			local form = window.form
+			if form == nil then return end
+			form:show(element("fields"), {}, form.source)
+			if window.adding then return end
+			if window.autoApply then
+				window.apply()
+			else
+				window.dirty = true
+				showPanel()
+			end
+		end
+
+		function window.toggleAutoApply()
+			window.autoApply = not window.autoApply
+			element("auto-apply"):SetClass("checked", window.autoApply)
+			if window.autoApply and (window.dirty or window.adding) then window.apply() end
+		end
+
+		function window.bypass(value)
+			for _, row in ipairs(window.rows) do
+				if row.value == value then
+					local bypass = not row.bypass
+					enqueue(function(versions) return processSteps({value}, versions, {bypass = bypass}) end)
+				end
+			end
+		end
+
+		function window.selected()
+			if window.adding and tostring(element("list"):GetAttribute("value") or "") ~= "" then window.adding = nil end
+			showPanel()
+		end
+
+		function window.remove()
+			local values = {}
+			for _, row in ipairs(selectedRows()) do values[#values + 1] = row.value end
+			if #values > 0 then enqueue(function(versions) return processSteps(values, versions) end) end
+		end
+
+		function window.removeAll()
+			enqueue(function(versions)
+				local steps = {}
+				for _, section in ipairs(forms.clips(window.sources, versions)) do
+					if processAt(section, 1) then
+						steps[#steps + 1] = function()
+							return gnubase.clip.removeProcess, change(section, {all = true})
+						end
+					end
+				end
+				return steps
+			end)
+		end
+
+		-- Copying takes the processes of one clip only (p. 588). An envelope's points, in frames of the clip's source
+		-- file, become frames of the audio it gets, from the start of its section.
+		function window.copy()
+			if #window.clips ~= 1 then return false end
+			local copied = {}
+			for _, row in ipairs(selectedRows()) do
+				local process = row.process
+				local settings = copy(process.settings)
+				if settings.points then
+					local scale = process.inputLength / (process["end"] - process.start)
+					settings.points = {}
+					for index, point in ipairs(process.settings.points) do
+						settings.points[index] = copy(point)
+						settings.points[index].position = (point.position - process.start) * scale
+					end
+				end
+				copied[#copied + 1] = {type = row.type, settings = settings, sampleRate = row.clip.source.sampleRate}
+			end
+			if #copied == 0 then return false end
+			window.copied = copied
+			return true
+		end
+
+		function window.cut()
+			if window.copy() then window.remove() end
+		end
+
+		function window.paste()
+			local copied = window.copied
+			if #copied > 0 and #window.sources > 0 then
+				enqueue(function(versions) return addSteps(copied, versions) end)
+			end
+		end
+
+		function window.makePermanent()
+			local commands = {}
+			for _, clip in ipairs(window.clips) do
+				if #clip.processes > 0 then
+					commands[#commands + 1] = {command = "clip.makeProcessingPermanent", parameters = {clip = clip.id}}
+				end
+			end
+			if #commands == 0 or window.running then return end
+			local ok, failure = pcall(gnubase.history.transaction,
+				{description = "Make offline processing permanent", commands = commands})
+			if not ok then fail(failure) end
+		end
+
+		local function rowOf(event)
+			local target = event.target_element
+			while target ~= nil and target.tag_name ~= "listitem" do target = target.parent_node end
+			return target and tostring(target:GetAttribute("value"))
+		end
+
+		-- Dragging a process onto another one puts it in that one's place (p. 587).
+		function window.press(event)
+			window.pressed = event.parameters.button == 0 and rowOf(event) or nil
+		end
+
+		function window.release(event)
+			local pressed, onto = window.pressed, rowOf(event)
+			window.pressed = nil
+			if pressed == nil or onto == nil or pressed == onto or #window.clips ~= 1 then return end
+			local from, to
+			for index, row in ipairs(window.rows) do
+				if row.value == pressed then from = index end
+				if row.value == onto then to = index end
+			end
+			if from == nil or to == nil then return end
+			enqueue(function(versions)
+				local section = forms.clips(window.sources, versions)[1]
+				return {function()
+					local process = processAt(section, from)
+					return gnubase.clip.moveProcess,
+						process and change(section, {process = process.id, index = to - 1})
+				end}
+			end)
+		end
+
+		-- The process list's keys (p. 598), but for those of window.pendingKey; the arrow keys are the list view's own.
+		function window.key(event)
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			local function held(key)
+				local value = event.parameters[key]
+				return value == true or (type(value) == "number" and value ~= 0)
+			end
+			local control = held("ctrl_key") or held("meta_key")
+			if control and pressed == keys.A then
+				local values = {}
+				for _, row in ipairs(window.rows) do values[#values + 1] = row.value end
+				element("list"):SetAttribute("value", table.concat(values, ","))
+				showPanel()
+			elseif control and pressed == keys.C then window.copy()
+			elseif control and pressed == keys.X then window.cut()
+			elseif control and pressed == keys.V then window.paste()
+			elseif (pressed == keys.DELETE or pressed == keys.BACK) and not (window.adding or window.dirty) then
+				window.remove()
+			else return end
+			event:StopPropagation()
+		end
+
+		-- Enter applies and Delete discards what waits for it, wherever the focus is in the window (pp. 577, 598), but
+		-- for a text being typed and the buttons and menu items that Enter clicks.
+		function window.pendingKey(event)
+			if not (window.adding or window.dirty) or window.asking then return end
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			local target = event.target_element
+			local tag = target.tag_name
+			if tag == "input" and target:GetAttribute("type") ~= "checkbox" then return end
+			if pressed == keys.DELETE or pressed == keys.BACK then
+				window.discard()
+			elseif (pressed == keys.RETURN or pressed == keys.NUMPADENTER) and tag ~= "button" and tag ~= "menuitem" and
+				tag ~= "menu" then
+				window.apply()
+			else
+				return
+			end
+			event:StopPropagation()
+		end
+
+		function window.load(document)
+			window.document = document
+			window.queue = {}
+			local marker = "\1"
+			local progress = gnubase.ui.translate{id = "audioProcess.processing", arguments = {percent = marker}}
+			window.job = createAnalysisJob(function(shown)
+				if window.document ~= nil then element("message").inner_rml = escape(shown) end
+			end, {progress = function(data)
+				return (progress:gsub(marker, tostring(math.floor(data.progress * 100))))
+			end})
+			element("auto-apply"):SetClass("checked", window.autoApply)
+			window.handler = queueRefresh
+			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
+				gnubase.on(name, queueRefresh)
+			end
+			window.refresh()
+		end
+
+		function window.close()
+			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
+				gnubase.off(name, window.handler)
+			end
+			window.document = nil
+			window.job.close()
+		end
+	</script>
+</head>
+<body class="panel-window" data-i18n-help="help.dialog.offlineProcessing" onload="OfflineProcessing.load(document)"
+	onunload="OfflineProcessing.close()" onmouseup="OfflineProcessing.release(event)" onkeydown="OfflineProcessing.pendingKey(event)"
+	onofflinerefresh="OfflineProcessing.refresh()" data-i18n-document-title="offlineProcessing.title">
+	<div id="toolbar" class="toolbar">
+		<button id="offline-add" menu="offline-add-menu" data-i18n="offlineProcessing.add">Add Process</button>
+		<button id="offline-auto-apply" class="toggle text" data-i18n-title="offlineProcessing.autoApplyTip" data-i18n="offlineProcessing.autoApply" onclick="OfflineProcessing.toggleAutoApply()">Auto Apply</button>
+		<div id="offline-audio"/>
+	</div>
+	<div id="offline-zones">
+		<listview id="offline-list" multiple="" contextmenu="offline-list-menu" onmousedown="OfflineProcessing.press(event)"
+			onchange="OfflineProcessing.selected()" onkeydown="OfflineProcessing.key(event)"/>
+		<div id="offline-panel">
+			<div id="offline-title"/>
+			<div id="offline-fields" onchange="OfflineProcessing.changed(event)"/>
+			<div id="offline-actions" class="row">
+				<button id="offline-apply" class="primary" onclick="OfflineProcessing.apply()" data-i18n="offlineProcessing.apply">Apply</button>
+				<button id="offline-discard" onclick="OfflineProcessing.discard()" data-i18n="offlineProcessing.discard">Discard</button>
+				<button id="offline-reset" onclick="OfflineProcessing.reset()" data-i18n-title="offlineProcessing.resetTip" data-i18n="offlineProcessing.reset">Reset</button>
+				<button id="offline-delete" onclick="OfflineProcessing.remove()" data-i18n="common.delete">Delete</button>
+			</div>
+			<div id="offline-question">
+				<div data-i18n="audioProcess.sharedCopiesQuestion">Another event or instrument uses this clip. Create new versions for the selected events, or continue to process all shared copies?</div>
+				<div class="row">
+					<button id="offline-new-version" onclick="OfflineProcessing.answer(true)" data-i18n="sampleEditor.newVersion">New Version</button>
+					<button id="offline-continue" onclick="OfflineProcessing.answer(false)" data-i18n="sampleEditor.continue">Continue</button>
+					<button id="offline-cancel" onclick="OfflineProcessing.cancelQuestion()" data-i18n="common.cancel">Cancel</button>
+				</div>
+			</div>
+		</div>
+	</div>
+	<div id="offline-message"/>
+	<menu id="offline-add-menu">
+		<menuitem onclick="OfflineProcessing.add('fadeIn')" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
+		<menuitem onclick="OfflineProcessing.add('fadeOut')" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
+		<menuitem id="offline-add-gain" onclick="OfflineProcessing.add('gain')" data-i18n="audioProcess.gain">Gain</menuitem>
+		<menuitem onclick="OfflineProcessing.add('invertPhase')" data-i18n="audioProcess.invertPhase">Invert Phase</menuitem>
+		<menuitem onclick="OfflineProcessing.add('normalize')" data-i18n="audioProcess.normalize">Normalize</menuitem>
+		<menuitem onclick="OfflineProcessing.add('pitchShift')" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
+		<menuitem onclick="OfflineProcessing.add('dcOffset')" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+		<menuitem onclick="OfflineProcessing.add('resample')" data-i18n="audioProcess.resample">Resample</menuitem>
+		<menuitem id="offline-add-reverse" onclick="OfflineProcessing.add('reverse')" data-i18n="audioProcess.reverse">Reverse</menuitem>
+		<menuitem onclick="OfflineProcessing.add('silence')" data-i18n="audioProcess.silence">Silence</menuitem>
+		<menuitem id="offline-add-stereoFlip" onclick="OfflineProcessing.add('stereoFlip')" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+		<menuitem id="offline-add-timeStretch" onclick="OfflineProcessing.add('timeStretch')" data-i18n="audioProcess.timeStretch">Time Stretch</menuitem>
+	</menu>
+	<menu id="offline-list-menu">
+		<menuitem id="offline-menu-cut" onclick="OfflineProcessing.cut()" data-i18n="menu.edit.cut">Cut</menuitem>
+		<menuitem id="offline-menu-copy" onclick="OfflineProcessing.copy()" data-i18n="menu.edit.copy">Copy</menuitem>
+		<menuitem id="offline-menu-paste" onclick="OfflineProcessing.paste()" data-i18n="menu.edit.paste">Paste</menuitem>
+		<menuitem id="offline-menu-delete" onclick="OfflineProcessing.remove()" data-i18n="common.delete">Delete</menuitem>
+		<menuitem id="offline-menu-delete-all" onclick="OfflineProcessing.removeAll()" data-i18n="offlineProcessing.deleteAll">Delete All</menuitem>
+		<menuseparator/>
+		<menuitem id="offline-menu-permanent" onclick="OfflineProcessing.makePermanent()" data-i18n="offlineProcessing.makeAllPermanent">Make All Permanent</menuitem>
+	</menu>
+</body>
+</rml>

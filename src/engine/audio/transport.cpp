@@ -76,7 +76,16 @@ namespace gnubase::engine
 
 	time::Samples Transport::playStart(time::Samples from) const
 	{
+		if (from < 0 && m_requestedCountingIn)
+			from = m_requestedFrom;
 		return from >= 0 ? from : startWithoutPreRoll(m_requested, position(), selectionStart());
+	}
+
+	time::Samples Transport::recordedFrom() const
+	{
+		return m_appliedRequests.load(std::memory_order_acquire) >= m_recordRequest
+			? m_recordedFrom.load(std::memory_order_acquire)
+			: m_recordRequestFrom;
 	}
 
 	bool Transport::sync()
@@ -139,9 +148,11 @@ namespace gnubase::engine
 		return true;
 	}
 
-	bool Transport::stop()
+	bool Transport::stop(bool discard)
 	{
-		if (!send({Request::Type::Stop, 0, {}, 0}))
+		Request request{Request::Type::Stop, 0, {}, 0};
+		request.record = discard;
+		if (!send(request))
 			return false;
 		m_requestedPlaying = false;
 		m_requestedRecording = false;
@@ -150,14 +161,19 @@ namespace gnubase::engine
 		return true;
 	}
 
-	bool Transport::record(bool on, const graph::CountIn& countIn, HostTime startAt)
+	bool Transport::record(bool on, const graph::CountIn& countIn, time::Samples from, HostTime startAt)
 	{
-		Request request{Request::Type::Record, 0, {}, 0};
+		Request request{Request::Type::Record, from, {}, 0};
 		request.record = on;
 		request.countIn = countIn;
 		request.startAt = startAt;
 		if (!send(request))
 			return false;
+		if (on && !m_requestedRecording) // a recording that runs goes on
+		{
+			m_recordRequest = m_sentRequests;
+			m_recordRequestFrom = from;
+		}
 		// What the audio thread will do, unless playback reaches a locator meanwhile; sync() corrects it.
 		if (!on && m_requestedCountingIn) // nothing played yet
 		{
@@ -171,10 +187,13 @@ namespace gnubase::engine
 		const bool fromStop = !m_requestedPlaying || m_requestedCountingIn;
 		if (fromStop)
 		{
-			m_playbackStart = startWithoutPreRoll(m_requested, position(), selectionStart());
-			const time::Samples from = startPosition();
-			now =
-				from == recordStart(m_requested, startWithoutPreRoll(m_requested, position(), selectionStart()), from);
+			if (!m_requestedCountingIn)
+				m_requestedFrom = from;
+			else if (m_requestedFrom >= 0)
+				from = m_requestedFrom;
+			m_playbackStart = playStart(from);
+			const time::Samples first = startPosition(from);
+			now = first == recordStart(m_requested, m_playbackStart, first);
 		}
 		m_requestedCountingIn = on && (m_requestedCountingIn || (fromStop && countIn.length > 0));
 		m_requestedRecording = on && now;
@@ -192,6 +211,7 @@ namespace gnubase::engine
 		if (!send(request))
 			return false;
 		++m_locates;
+		m_requestedFrom = -1;
 		m_sent.store(m_locates, position);
 		return true;
 	}
@@ -253,6 +273,8 @@ namespace gnubase::engine
 		}
 		retiming->retime(m_requested);
 		m_playbackStart = (*retiming)(m_playbackStart);
+		if (m_requestedFrom >= 0)
+			m_requestedFrom = (*retiming)(m_requestedFrom);
 		m_retimings.emplace_back(m_sentRequests, std::move(retiming));
 		return true;
 	}
@@ -283,6 +305,7 @@ namespace gnubase::engine
 	{
 		m_position = position;
 		m_start = position;
+		m_countInFrom = -1;
 		m_lapAt = -1;
 		m_lapFrom = -1;
 		m_inPreRoll = false;
@@ -306,14 +329,27 @@ namespace gnubase::engine
 		m_arranger.entering = true;
 	}
 
-	// Recording from stop: playback starts as play does, recording where it would start without the pre-roll.
-	void Transport::startRecording() noexcept
+	// Recording from stop: playback starts as play does, or from from, recording where it would start without the
+	// pre-roll.
+	void Transport::startRecording(time::Samples from) noexcept
 	{
-		start();
+		start(from);
 		m_recordAt = recordStart(m_settings, m_start, m_position);
-		m_recording = m_position == m_recordAt;
-		if (m_recording)
-			m_recordAt = -1;
+		if (m_position == m_recordAt)
+			beginRecording();
+	}
+
+	void Transport::beginRecording() noexcept
+	{
+		if (!m_recording)
+			m_recordedFrom.store(m_position, std::memory_order_release);
+		m_recording = true;
+		m_recordAt = -1; // started by hand during the pre-roll: no second start later
+	}
+
+	time::Samples Transport::countedInStart() const noexcept
+	{
+		return m_countInFrom >= 0 ? m_countInFrom : startWithoutPreRoll(m_settings, m_position, selectionStart());
 	}
 
 	void Transport::autoStop() noexcept
@@ -447,6 +483,8 @@ namespace gnubase::engine
 			m_inPreRoll = false; // playback isn't rolling in anymore
 			if (!m_playing)
 				return;
+			if (request.record && m_recording)
+				++m_block.discards;
 			m_playing = false;
 			m_recording = false;
 			m_recordAt = -1;
@@ -459,8 +497,13 @@ namespace gnubase::engine
 		case Request::Type::Locate:
 			locateTo(request.position);
 			m_locate = request.locate;
-			if (request.startAt != 0 && m_playing && (m_hold > 0 || m_startAt != 0))
-				m_startAt = request.startAt;
+			if (m_playing && (m_hold > 0 || m_startAt != 0)) // a start that is still held
+			{
+				if (request.startAt != 0)
+					m_startAt = request.startAt;
+				if (m_recording) // nothing is recorded yet: it starts here
+					m_recordedFrom.store(m_position, std::memory_order_release);
+			}
 			m_stopAt = -1;
 			m_stopAtPostRoll = false;
 			if (m_recordAt >= 0) // waiting for the record start: it moves along, but not before the punch in
@@ -492,6 +535,8 @@ namespace gnubase::engine
 			}
 			m_locate = request.locate;
 			m_start = retimed(m_start);
+			if (m_countInFrom >= 0)
+				m_countInFrom = retimed(m_countInFrom);
 			if (m_recordAt >= 0)
 				m_recordAt = retimed(m_recordAt);
 			if (m_stopAt >= 0)
@@ -553,12 +598,13 @@ namespace gnubase::engine
 				m_countingIn = true;
 				m_countIn = request.countIn;
 				m_countedIn = 0;
+				m_countInFrom = request.position;
 				m_startAt = request.startAt;
 				return;
 			}
 			if (!m_playing)
 			{
-				startRecording();
+				startRecording(request.position);
 				m_startAt = request.startAt;
 				return;
 			}
@@ -566,8 +612,7 @@ namespace gnubase::engine
 			// so that it moves along with a locate (#588).
 			if (!m_settings.punchIn || m_position >= m_settings.punchInPoint())
 			{
-				m_recording = true;
-				m_recordAt = -1; // started by hand during the pre-roll: no second start later
+				beginRecording();
 			}
 			else
 			{
@@ -586,7 +631,7 @@ namespace gnubase::engine
 		time::Samples countInStart = -1;
 		if (m_countingIn)
 		{
-			const time::Samples start = startWithoutPreRoll(m_settings, m_position, selectionStart());
+			const time::Samples start = countedInStart();
 			countInStart = withPreRoll(m_settings, start);
 			recording = recordStart(m_settings, start, countInStart) == countInStart;
 		}
@@ -709,7 +754,7 @@ namespace gnubase::engine
 			if (m_countedIn >= m_countIn.length)
 			{
 				m_countingIn = false;
-				startRecording();
+				startRecording(countedInStart());
 				m_block.position = m_position;
 			}
 		}
@@ -739,8 +784,7 @@ namespace gnubase::engine
 			// Punching in where recording from stop starts or at the punch in position.
 			if (!m_recording && (m_position == m_recordAt || (punchesIn && m_position == m_settings.punchInPoint())))
 			{
-				m_recording = true;
-				m_recordAt = -1;
+				beginRecording();
 			}
 			uint32_t length = frames - offset;
 			bool jumps = false;
@@ -873,7 +917,14 @@ namespace gnubase::engine
 			m_positions[(start + i) % size] = -1;
 			m_recording[(start + i) % size] = 0;
 		}
-		if (transport.segmentCount > 0 && !m_playing) // a pass starts: the one before stopped at m_played
+		const bool discarded = transport.discards != m_discards;
+		if (discarded)
+		{
+			m_discards = transport.discards;
+			m_discardedAt = static_cast<int64_t>(start);
+		}
+		// A pass starts: the one before stopped at m_played, in the same block after Re-Record.
+		if (transport.segmentCount > 0 && (!m_playing || discarded))
 		{
 			m_stops[m_lap.pass % m_stops.size()] = {m_lap.pass, m_played, m_lap.lap, m_lap.right};
 			m_lap = {m_lap.lap, m_lap.pass + 1, -1, -1, m_played, m_lap.lap, m_lap.right, m_lap.locates, false};

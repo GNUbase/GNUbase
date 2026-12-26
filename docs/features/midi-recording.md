@@ -20,6 +20,16 @@ undo step.
   from its input. When its MIDI thru goes off (record enable and monitor off, or `midiInput` set to `none` or
   `chordPads`), the keys and pedals held through it are released (`MidiSequencer::thru`), so that no note hangs until
   the next stop.
+- **Record enable follows the selection** (#2887, pp. 336, 1600). The project window tells the engine its selected
+  tracks with `recording.followSelection` whenever they change. With the user setting `editing.recordSelectedMidi`
+  (Enable Record on Selected MIDI Track, on by default) the MIDI and instrument tracks newly selected are
+  record-enabled, so a new instrument track plays the keyboard at once, and go off again when they are no longer
+  selected; `editing.recordSelectedAudio` (off by default) does the same for audio tracks. A track enabled with its
+  button stays enabled, and one switched off with it, also through a link group, a VCA fader or Q-Link, stays off until
+  it is selected anew. It is a state of its own in the channel (`Channel::recordFollows`), which isn't compared or
+  saved, so it makes no undo step, comes back with none and doesn't mark the project as modified; frozen tracks are left
+  alone. While the transport records or counts in, the selection waits: the recording keeps the tracks it started with.
+  Tests: `tests/midirecording_tests.cpp`, `tests/tracklist_tests.cpp`.
 - **Inputs that go** (#2938). `MidiPorts` keeps, per input, the notes and pedals (CC 64, 66 and 69) held in all MIDI
   inputs and at the tracks that play the port alone, and the chord pads' remote keys held on it. When the input closes
   (unplugged, hidden, no longer a remote control's input), an entry behind its last message in the input queue makes
@@ -66,6 +76,15 @@ undo step.
   project samples. A recording of MIDI tracks only runs `recording.add` at once; with audio tracks, the MIDI tracks
   join the audio recording's `recording.add`, which ends later by the record offset. A cycle recording mixes every
   lap into one part by default; the MIDI cycle record modes decide otherwise ([cycle-recording.md](cycle-recording.md)).
+- **While recording** (#2884). `recording.get` and `recording.changed` ([recording.md](recording.md)) also list the
+  MIDI and instrument tracks that record: their takes, the notes and controller events so far, and the notes still held,
+  with `held`. The recorder's disk thread announces them at most every 40 ms while input comes, less often the more
+  events there are. It hears of a take only when input comes, so `recording.get` ends a take that goes on
+  (`recording`), and its held notes, where the transport plays, and the event display at the project cursor, where it
+  draws them as growing parts ([event-display.md](event-display.md)). A track that overdubs note expression
+  ([note-expression-setup.md](note-expression-setup.md)) gets no part and isn't listed. A recording that recorded
+  nothing, or that Re-Record threw away, ends with a `recording.changed` without tracks. Tests:
+  `tests/midirecording_tests.cpp`, `tests/eventdisplay_tests.cpp`, `tests/noteexpression_tests.cpp`.
 - **MIDI record modes** (p. 352). `transport.set` with `midiRecordMode`, which `transport.get` reports and the
   Transport menu's MIDI Record Mode sets: `newParts` (the default) puts the recording into a part of its own from the
   first take's start to the last one's end; `merge` adds it to the first unlocked part on the track that this range

@@ -64,7 +64,8 @@ With start/stop sync, `transport.play`, `transport.stop` and a recording from st
 it too, at the time playback starts here (after a count-in), and theirs start and stop the transport here as those
 commands do. Exports, previews and other renders play the transport too, but tell nobody. Joining a
 session that plays doesn't start playback, and a stop that nobody asked for (a post-roll, an arranger pause, a lost
-device) stays here. A locked recording ([recording.md](recording.md)) goes on when a peer stops.
+device) stays here. When Re-Record starts a recording again, the peers play on and it starts in their phase. A locked
+recording ([recording.md](recording.md)) goes on when a peer stops.
 
 ## Threads
 

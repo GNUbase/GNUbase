@@ -83,6 +83,10 @@ namespace gnubase::engine
 		// meanwhile waits for the midi.refresh its backend posted, which reports it. Nothing while unlisted.
 		void applySettings(CommandContext& context);
 
+		// After a command changed midi.windowsMidiServices: lists the ports of the backends used now, and the command
+		// emits them as midi.changed. Nothing while unlisted.
+		void backendsChanged(CommandContext& context);
+
 		// Audio thread, once per block: the messages that arrived for this block go into allInputs if their port
 		// belongs to all MIDI inputs, those of a port with MPE input as per-note expression (midi::MpeInput), and to
 		// the monitor (midi.monitor) at their frame position. While the chord pads'
@@ -116,6 +120,10 @@ namespace gnubase::engine
 		// Command thread: midiDevice.sendControl, a control of a MIDI device's panel to the device's output now.
 		// False if the device has no output.
 		bool sendControl(const Json& parameters);
+
+		// Command thread: midiDevice.panelValues, the values of a MIDI device's controls by panel and control: what
+		// sendControl got last, else their defaults.
+		Json panelValues(const std::string& device) const;
 
 		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
 		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
@@ -294,7 +302,7 @@ namespace gnubase::engine
 		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
 		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
 		// In the input queue behind an input's last message, once it closed, and for every input after clear(): a
-		// message without bytes, which ends what is held from the input.
+		// message without bytes or a MIDI 2.0 packet, which ends what is held from the input.
 		static constexpr audio::MidiMessage g_inputClosed{};
 		// What the audio thread received, for the monitor.
 		struct Received
@@ -339,9 +347,13 @@ namespace gnubase::engine
 		Json list() const;
 
 		const settings::Store& m_settings;
+		Json m_panelValues = Json::object(); // the values sent since the start, by device, panel and control
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> m_backends;
 		std::vector<Port> m_ports;
 		bool m_listed = false;
+		// Whether the backend that replaces another one (Backend::replaces) is off, used or unavailable, or "" where
+		// this build has none: windowsMidiServices in midi.ports.
+		std::string m_midiServices;
 		int m_nextSlot = 0;
 		gnubase::midi::InputQueue m_queue;
 		std::array<std::atomic<bool>, g_maxInputs> m_allInputs{};

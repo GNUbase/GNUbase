@@ -9,7 +9,8 @@ How plugins are grouped into host processes is a user setting, `plugins.hostingM
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
 instances, and `perInstance` gives every instance its own. The default hosting mode is `perVendor`. A plugin can have a
 mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to isolate an unstable plugin.
-Both settings are restored when GNUbase starts, before any plugin loads.
+Both settings are restored when GNUbase starts, before any plugin loads. Plugins of another architecture, such as 32-bit
+ones, run in processes of a plugin host for that architecture: [plugin-bridges.md](plugin-bridges.md).
 
 `pluginhost.get` returns `mode`, `defaultMode`, `overrides`, `hosts` and `deactivated`. `pluginhost.setMode` changes
 the mode, and `pluginhost.setOverride` sets or removes (with `null`) one plugin's override; both save the user setting
@@ -126,10 +127,19 @@ The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin 
 [clap-adapter.md](clap-adapter.md) has the full mapping, including that of `clap.gui` to the `Gui` and `HostGui`
 extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows the editors open in.
 
+## LV2 adapter
+
+The LV2 adapter (`src/pluginhost/lv2`, #149) runs LV2 plugins on Linux; [lv2-adapter.md](lv2-adapter.md) has the mapping.
+
 ## FST adapter
 
 The FST adapter (`src/pluginhost/fst`, #150) runs VST2-compatible plugins; [fst-adapter.md](fst-adapter.md) has the
 mapping.
+
+## Audio Unit adapter
+
+The Audio Unit adapter (`src/pluginhost/au`, #148) runs version 2 Audio Units on macOS; [au-adapter.md](au-adapter.md)
+has the mapping.
 
 ## Default hosting mode
 
@@ -212,8 +222,10 @@ unaffected.
 
 The controller's view (`IPlugView`) is the adapter's `Gui` extension (`src/pluginhost/vst3/editor.h`). VST3 editors are
 embedded, so `guiIsApiSupported` refuses floating ones, and `guiShow` succeeds only once `guiSetParent` has attached the
-view to a window of the host process. The host process has no such windows yet (#69), so until then `plugin.openEditor`
-reports for a VST3 plugin that its editor can't be shown.
+view to a window of the host process. That window is the plug-in's frame on Windows
+([plugin-editor-windows.md](plugin-editor-windows.md)), so an embedded VST3 editor opens there, and the frame follows
+its size, resizing, hiding, showing and closing. The host has no frames on macOS and Linux yet (#69), so
+`plugin.openEditor` cannot show an embedded VST3 editor there.
 
 - **Window kinds:** `HWND`, `NSView` and `X11EmbedWindowID`, as far as the view supports them. Wayland is refused: its
   editors need a connection to the host's own compositor (`IWaylandHost`).
@@ -231,13 +243,15 @@ reports for a VST3 plugin that its editor can't be shown.
 - **Closing** takes the view out of its window before it loses its frame, and destroying the plugin closes an open editor
   before the controller terminates.
 
-The keys an editor didn't handle (`IPlugView::onKeyDown`) and `IComponentHandler2::requestOpenEditor` wait for the
-windows of #69.
+Forwarding the keys an editor didn't handle (`IPlugView::onKeyDown`) and `IComponentHandler2::requestOpenEditor` are not
+done yet.
 
 The tests in `tests/vst3_editor_tests.cpp` drive the adapter test plugin's view, which opens no window and logs its
 calls: creating, attaching, sizing, scaling and closing in process and through a host process, accepted and refused size
 requests, also from a view that has resized itself already, from another thread and from within `onSize`, a view that
-takes longer to create and attach than the deadline of quick calls, and the run loop's timers and watches.
+takes longer to create and attach than the deadline of quick calls, and the run loop's timers and watches. On Windows, a
+test opens the view in its host process's frame: its size, the view's resize request that resizes the frame, hiding and
+showing, and closing that destroys the frame.
 
 ## VST3 context menu
 

@@ -3,6 +3,7 @@
 #include "engine/audio/meters.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/diskstream.h"
+#include "engine/document/surroundpan.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
@@ -426,8 +427,8 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 	std::vector<float> signal(4096);
 	for (size_t i = 0; i < signal.size(); ++i)
 		signal[i] = (i % 7 == 0) ? 0.9f : -0.3f;
-	const std::array<const float*, g_maxMeterChannels> audio{signal.data(), signal.data(), signal.data(), signal.data(),
-		signal.data(), signal.data(), signal.data(), signal.data()};
+	std::array<const float*, g_maxMeterChannels> audio{};
+	audio.fill(signal.data());
 	const RecordViolations record;
 	for (const double rate : {44100.0, 96000.0})
 	{
@@ -451,6 +452,29 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 			}
 		}
 	}
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("the surround panner and the Ambisonics rotation work out their gains without allocating", "[unit]")
+{
+	using namespace gnubase::engine;
+	for (const std::string& name : formatNames()) // the table of formats is made off the audio thread
+		channelCount(formatFromName(name).value_or(ChannelFormat::None));
+	const RecordViolations record;
+	float sum = 0.0f;
+	{
+		const ScopedRealtimeContext realtime;
+		SurroundPan settings;
+		settings.centerDistribution = settings.frontDivergence = settings.lfe = settings.sourceSize = 50.0;
+		for (const ChannelFormat format : {ChannelFormat::Surround714, ChannelFormat::Ambisonics3})
+		{
+			SurroundGains gains{};
+			surroundGains(format, 2, 0.3, settings, gains);
+			sum += gains[0][0];
+		}
+		sum += ambisonicsRotation(10.0, 20.0, 30.0)[1][1];
+	}
+	CHECK(sum > 0.0f);
 	CHECK(g_violations == 0);
 }
 
@@ -1765,14 +1789,72 @@ TEST_CASE(
 	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
 	run("transport.play", Json::object());
 
+	Json sourceChannel;
+	const Json tracks = run("project.get", Json::object()).at("tracks");
+	for (const Json& track : tracks)
+		if (track.at("id") == source)
+			sourceChannel = track.at("channel");
+	const auto inject = [&](int key, int velocity)
+	{
+		run("midi.inject",
+			{{"channel", sourceChannel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, key, velocity}}},
+						{{"position", 0}, {"bytes", {0xB0, 64, velocity}}}}}});
+	};
+
 	const RecordViolations record;
+	inject(50, 100);
+	inject(60, 100);
 	run("audio.render", {{"frames", 4800}});
 	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 52}, {"transpose", 7}});
+	inject(50, 0);
 	run("audio.render", {{"frames", 4800}});
 	const auto added = run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"index", 0}});
 	run("audio.render", {{"frames", 4800}});
 	run("layered.moveLayer", {{"folder", folder}, {"track", layers[1]}, {"index", 0}});
 	run("layered.removeLayer", {{"folder", folder}, {"track", added.at("track").at("id")}});
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("audio.render", {{"frames", 960}});
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("modulators added, connected, changed and removed while they play pass the RT checker", "[integration]")
+{
+	using gnubase::engine::Json;
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json track = run("track.add", {{"type", "audio"}}).at("track");
+	const Json slot =
+		run("plugin.insert", {{"channel", track.at("channel")}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	run("audio.setDevice", {{"blockSize", 512}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("transport.play", Json::object());
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 4800}});
+	Json modulator;
+	const Json types = run("modulator.types", Json::object()).at("types");
+	for (size_t i = 0; i < 8; ++i)
+	{
+		modulator =
+			run("modulator.add", {{"track", track.at("id")}, {"type", types.at(i).at("id")}}).at("modulator").at("id");
+		run("modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.1}});
+		run("modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+				{"depth", 0.1}, {"bipolar", true}});
+		run("audio.render", {{"frames", 2048}});
+	}
+	run("plugin.remove", {{"slot", slot}});
+	run("audio.render", {{"frames", 4800}});
+	run("modulator.remove", {{"track", track.at("id")}});
 	run("audio.render", {{"frames", 4800}});
 	run("history.undo", Json::object());
 	run("audio.render", {{"frames", 960}});

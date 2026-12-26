@@ -2,6 +2,7 @@
 #include "ui/drummachinepanel.h"
 
 #include "platform/log.h"
+#include "ui/localization.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -45,18 +46,18 @@ namespace gnubase::ui
 		struct Page
 		{
 			const char* id;
-			const char* title;
+			const char* titleId;
 			std::vector<const char*> parameters; // the Instrument page shows the pad's
 		};
 
 		const std::vector<Page>& pages()
 		{
 			static const std::vector<Page> list = {
-				{"instrument", "Instrument", {}},
-				{"delay", "Delay",
+				{"instrument", "drumMachine.instrument", {}},
+				{"delay", "drumMachine.delay",
 					{"Delay", "Delay time", "Delay sync", "Delay note", "Delay feedback", "Delay ping-pong",
 						"Delay to reverb", "Delay level"}},
-				{"reverb", "Reverb",
+				{"reverb", "drumMachine.reverb",
 					{"Reverb", "Reverb predelay", "Reverb room size", "Reverb time", "Reverb damping", "Reverb level"}},
 			};
 			return list;
@@ -119,12 +120,18 @@ namespace gnubase::ui
 		}
 	}
 
-	DrumMachinePanel::DrumMachinePanel(EngineBinding& binding, Rml::Element& element,
+	DrumMachinePanel::DrumMachinePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
 		std::function<void(uint64_t track, int pad)> loadSample, std::function<void()> addTrack,
 		std::function<void(uint64_t track, const std::string& mode)> preset)
-		: m_binding(binding), m_loadSample(std::move(loadSample)), m_addTrack(std::move(addTrack)),
+		: m_binding(binding), m_strings(strings), m_loadSample(std::move(loadSample)), m_addTrack(std::move(addTrack)),
 		  m_preset(std::move(preset)), m_stepOwner(binding.stepOwner("drumMachine")), m_root(element.GetObserverPtr())
 	{
+		const auto title = [this](const char* id) { return encode(m_strings.text(id)); };
+		const auto button = [this](const char* id, const char* titleId, const char* textId)
+		{
+			return std::string(R"(<button id=")") + id + R"(" title=")" + encode(m_strings.text(titleId)) + R"(">)" +
+				encode(m_strings.text(textId)) + "</button>";
+		};
 		std::string groups;
 		for (int group = 0; group < g_pads / g_padsPerGroup; ++group)
 			groups += R"(<button class="drum-group" group=")" + std::to_string(group) + R"(">)" +
@@ -132,26 +139,27 @@ namespace gnubase::ui
 		std::string tabs;
 		for (const Page& page : pages())
 			tabs += std::string(R"(<button class="drum-page-tab" page=")") + page.id + R"(" id="drum-page-)" + page.id +
-				R"(">)" + page.title + "</button>";
+				R"(">)" + encode(m_strings.text(page.titleId)) + "</button>";
 		std::string grid;
 		for (int i = 0; i < g_padsPerGroup; ++i)
-			grid += R"(<div class="drum-pad"><span class="drum-pad-name"/><span class="drum-pad-note"/>)"
-					R"(<span class="drum-pad-color"/></div>)";
+			grid +=
+				R"(<div class="drum-pad"><span class="drum-pad-name" data-i18n-user=""/><span class="drum-pad-note"/>)"
+				R"(<span class="drum-pad-color"/></div>)";
 		element.SetInnerRML(R"(<div class="drum-machine empty" id="drum-machine">)"
-							R"(<div class="drum-hint"><div>Select a drum track</div>)"
-							R"(<button id="drum-add-track">Add Drum Track</button></div>)"
-							R"(<div class="drum-toolbar">)" +
-			tabs +
-			R"(<button id="drum-bypass" type="toggle" title="Bypass All Effects">Bypass FX</button>)"
-			R"(<button id="drum-load-preset" title="Load Track Preset">Load Preset</button>)"
-			R"(<button id="drum-save-preset" title="Save Track Preset">Save Preset</button>)"
-			R"(<input type="text" id="drum-pad-name" class="drum-pad-field" title="Rename Pad"/>)"
-			R"(<select id="drum-pad-color" title="Set Color"/>)"
-			R"(<button id="drum-load" title="Load Sample">Load</button>)"
-			R"(<button id="drum-copy" title="Copy Pad">Copy</button>)"
-			R"(<button id="drum-cut" title="Cut Pad">Cut</button>)"
-			R"(<button id="drum-paste" title="Paste Pad">Paste</button>)"
-			R"(<button id="drum-reset" title="Reset Pad">Reset</button>)"
+							R"(<div class="drum-hint"><div>)" +
+			encode(m_strings.text("drumMachine.emptyHint")) + R"(</div><button id="drum-add-track">)" +
+			encode(m_strings.text("drumMachine.addTrack")) + R"(</button></div>)" + R"(<div class="drum-toolbar">)" +
+			tabs + R"(<button id="drum-bypass" type="toggle" title=")" + title("drumMachine.bypassTip") + R"(">)" +
+			encode(m_strings.text("drumMachine.bypass")) + "</button>" +
+			button("drum-load-preset", "drumMachine.loadPresetTip", "drumMachine.loadPreset") +
+			button("drum-save-preset", "drumMachine.savePresetTip", "drumMachine.savePreset") +
+			R"(<input type="text" id="drum-pad-name" class="drum-pad-field" title=")" + title("drumMachine.renamePad") +
+			R"("/>)" + R"(<select id="drum-pad-color" title=")" + title("drumMachine.setColor") + R"("/>)" +
+			button("drum-load", "drumMachine.loadTip", "drumMachine.load") +
+			button("drum-copy", "drumMachine.copyTip", "drumMachine.copy") +
+			button("drum-cut", "drumMachine.cutTip", "drumMachine.cut") +
+			button("drum-paste", "drumMachine.pasteTip", "drumMachine.paste") +
+			button("drum-reset", "drumMachine.resetTip", "drumMachine.reset") +
 			R"(<span id="drum-message" class="drum-message"/></div>)"
 			R"(<div class="drum-body"><div class="drum-pads"><div class="drum-groups">)" +
 			groups + R"(</div><div class="drum-grid" id="drum-grid">)" + grid +
@@ -286,10 +294,11 @@ namespace gnubase::ui
 		for (const Parameter* found : shown)
 		{
 			const std::string id = std::to_string(idOf(*found));
-			std::string attributes = R"( id="drum-parameter-)";
+			std::string attributes = R"( data-i18n-user="" id="drum-parameter-)";
 			attributes.append(id).append(R"(" parameter=")").append(id);
 			attributes.append(R"(" title=")").append(encode(label(found->name))).append("\"");
-			const std::string text = R"(<span class="drum-label">)" + encode(label(found->name)) + "</span>";
+			const std::string text =
+				R"(<span class="drum-label" data-i18n-user="">)" + encode(label(found->name)) + "</span>";
 			rml += R"(<div class="drum-control">)";
 			if (found->options == std::vector<std::string>{"Off", "On"})
 			{
@@ -401,7 +410,7 @@ namespace gnubase::ui
 		m_sounds = std::move(sounds);
 		m_colors = std::move(colors);
 		// Set Color offers the project's color set (pp. 942-943), as the project window's color menu does.
-		m_colorSet = {{"", "No Color"}};
+		m_colorSet = {{"", m_strings.text("drumMachine.noColor")}};
 		for (const Json& color : project.value("colors", Json::array()))
 			m_colorSet.emplace_back(color.value("color", std::string()), color.value("name", std::string()));
 		show();
@@ -476,6 +485,7 @@ namespace gnubase::ui
 					options.begin(), options.end(), [&shown](const auto& option) { return option.first == shown; }))
 				options.emplace_back(shown, shown);
 			widgets::fill(*select, options, shown);
+			widgets::markUserOptions(*select);
 		}
 		setChecked(find("drum-bypass"), value(g_globals + 1) >= 0.5);
 		if (Rml::Element* paste = find("drum-paste");
@@ -539,7 +549,22 @@ namespace gnubase::ui
 		setText(message, text);
 		setClass(message, "error", !text.empty());
 		if (message != nullptr)
+		{
+			if (text.empty())
+				message->RemoveAttribute("data-i18n-user");
 			message->SetAttribute("title", text);
+		}
+	}
+
+	void DrumMachinePanel::showError(const char* id, const std::string& error)
+	{
+		Rml::Element* message = find("drum-message");
+		if (message == nullptr)
+			return;
+		message->SetInnerRML(localizedRml(m_strings, id, {{"error", error}}));
+		setClass(message, "error", true);
+		message->SetAttribute("title", m_strings.text(id, {{"error", error}}));
+		message->SetAttribute("data-i18n-user", "");
 	}
 
 	void DrumMachinePanel::load(uint64_t track, int pad, const std::string& path)
@@ -548,7 +573,12 @@ namespace gnubase::ui
 			[this, alive = std::weak_ptr<bool>(m_alive), track](const engine::Result& result)
 			{
 				if (!alive.expired() && track == m_track)
-					showMessage(result.ok() ? "" : "Loading the sample failed: " + result.error);
+				{
+					if (result.ok())
+						showMessage("");
+					else
+						showError("drumMachine.loadFailed", result.error);
+				}
 			});
 	}
 

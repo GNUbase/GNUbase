@@ -57,8 +57,9 @@ made without the original SDK. It adapts them to the GNUbase plugin API ([plugin
 The other programs of a plugin without chunks (its state has only the current one's values, and loading puts them into
 the program that is selected), speaker arrangements (surround plugins get stereo ports), keys that the editor doesn't
 handle, banks of parameter values (`FxBk` files), 64-bit processing, and the switch that turns the format off (Enable
-VST 2 Plug-ins, reference manual p. 1002) with the window's list of the folders (p. 1003). 32-bit plugins need the
-bridge (#151).
+VST 2 Plug-ins, reference manual p. 1002) with the window's list of the folders (p. 1003). 32-bit plugins run in a
+bridge ([plugin-bridges.md](plugin-bridges.md)), but the scan doesn't look into the 32-bit programs' folders by itself:
+they have to be in `plugins.fstFolders`.
 
 ## Tests
 

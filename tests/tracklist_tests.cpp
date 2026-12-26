@@ -10,6 +10,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
@@ -2272,17 +2273,21 @@ TEST_CASE("the track list's Volume and Pan sliders edit the channels in one undo
 		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action");
 	};
 
-	// Volume: a drag to the left end is -60 dB and one undo step.
+	// Volume: a drag to the left end is silence and one undo step.
 	int64_t before = position();
 	drag(audio, "volume", -400);
-	REQUIRE(tracks.app.waitUntil(
-		[&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 60.0) < 0.001; }));
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.channel(audio).at("volume") == -144.0; }));
 	REQUIRE(tracks.app.waitUntil([&] { return position() == before + 1; }));
 	CHECK(lastAction() == "Change Volume");
 	tracks.app.call("history.undo");
 	REQUIRE(
 		tracks.app.waitUntil([&] { return std::abs(tracks.channel(audio).at("volume").get<double>() + 6.0) < 0.001; }));
 	REQUIRE(tracks.app.waitUntil([&] { return std::abs(sliderValue(audio, "volume") + 6.0) < 0.001; }));
+	// The slider has the mixer faders' scale: -6 dB is at 0.55.
+	const std::string slider = row(audio) + " slider[control=volume]";
+	CHECK(std::abs((tracks.box(slider + " .slider-fill").at("width").get<double>() /
+					   tracks.box(slider + " .slider-track").at("width").get<double>()) -
+			  0.55) < 0.03);
 
 	// Pan: a drag to the right end is 1, one undo step.
 	before = position();
@@ -3235,6 +3240,7 @@ TEST_CASE(
 	// from the .track-color strip that code gives the track's color; a track without a color keeps the theme's
 	// selection. The other themes keep the 4 dp strip and their own selection.
 	test::UiApp app({1000, 680});
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}}); // the colors, not Record
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
 	const auto add = [&app](const Json& parameters)
@@ -3301,7 +3307,7 @@ TEST_CASE(
 		const auto begin = window.pixels.begin() + (((static_cast<std::ptrdiff_t>(line) * window.width) + x) * 4);
 		rows.pixels.insert(rows.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(w) * 4));
 	}
-	test::UiApp::checkGolden("track-list-rows", rows);
+	test::UiApp::checkGolden("track-list-rows", rows, 300); // 140 pixels beside the meters on lavapipe
 
 	// The colored rows' skins, a selected folder row where the selected skin wins, and the hover skins.
 	const auto findElement = [&app](const std::string& selector) -> Rml::Element*
@@ -3594,6 +3600,8 @@ TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt r
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
 	controls["midi"] = {"output", "program"};
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	// The channels are compared whole: the selection isn't to record-enable them.
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const std::string output = row(first) + " select[control=output]";
 	const auto shows = [&](const std::string& value)
 	{
@@ -4017,6 +4025,157 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	tracks.click(row(a) + " button.solo");
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
+}
+
+TEST_CASE(
+	"a new instrument track plays its MIDI input at once, and record enable moves with the selection (#2887)", "[ui]")
+{
+	auto dummy = std::make_unique<midi::DummyBackend>();
+	dummy->addLoopback("Keys");
+	midi::DummyBackend& ports = *dummy;
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(dummy));
+	Tracks tracks(std::move(backends));
+	auto& app = tracks.app;
+	app.call("audio.setDevice", {{"backend", "dummy"}, {"blockSize", 64}, {"captureSeconds", 1}, {"start", false}});
+	app.call("midi.ports"); // opens the inputs
+	const auto addInstrument = [&]
+	{
+		const size_t before = tracks.order().size();
+		tracks.click("#add-track");
+		REQUIRE(app.waitUntil([&] { return !elements(app, "#add-track-dialog").empty(); }));
+		tracks.click("#type-instrument");
+		tracks.click("#add-track-confirm");
+		REQUIRE(app.waitUntil([&] { return tracks.order().size() == before + 1; }));
+		uint64_t added = 0;
+		const Json project = app.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			added = std::max(added, track.at("id").get<uint64_t>());
+		return added;
+	};
+	const auto armed = [&](uint64_t track) { return tracks.channel(track).at("recordEnable").get<bool>(); };
+	const uint64_t first = addInstrument();
+	REQUIRE(app.waitUntil([&] { return armed(first); }));
+
+	// Without any other click the key played on a MIDI port sounds.
+	app.call("channel.set", {{"channel", tracks.track(first).at("channel")}, {"instrument", "noteProbe"}});
+	app.call("audio.render", {{"frames", 64}});
+	app.call("midi.capture", {{"start", true}});
+	audio::MidiMessage on;
+	on.size = 3;
+	on.bytes = {0x90, 60, 100};
+	ports.openOutput("Keys")->send(on, hostTime() - 1000000000);
+	app.call("audio.render", {{"frames", 128}});
+	const Json captured = app.call("midi.capture").at("captured");
+	CHECK(std::any_of(captured.begin(), captured.end(),
+		[](const Json& each) { return each.at("bytes").at(0) == 0x90 && each.at("bytes").at(1) == 60; }));
+
+	// Another one takes it over, also in its button, and so does a click or an arrow key.
+	const uint64_t second = addInstrument();
+	REQUIRE(app.waitUntil([&] { return armed(second) && !armed(first); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return hasClass(elements(app, row(second) + " button.record").at(0), "checked") &&
+				!hasClass(elements(app, row(first) + " button.record").at(0), "checked");
+		}));
+	tracks.click(row(first) + " .track-name");
+	REQUIRE(app.waitUntil([&] { return armed(first) && !armed(second); }));
+	app.ui().key(std::nullopt, "Down");
+	REQUIRE(app.waitUntil([&] { return armed(second) && !armed(first); }));
+
+	// Its button switches it off, and off it stays.
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, row(second) + " button.record").at(0), "checked"); }));
+	tracks.click(row(second) + " button.record");
+	REQUIRE(app.waitUntil([&] { return !armed(second); }));
+	REQUIRE(app.waitUntil([&] { return !hasClass(elements(app, row(second) + " button.record").at(0), "checked"); }));
+
+	// Without the preference a selection changes nothing.
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
+	tracks.click(row(first) + " .track-name");
+	REQUIRE(app.waitUntil([&] { return tracks.list.selection() == std::vector<uint64_t>{first}; }));
+	app.shell().step(std::chrono::milliseconds(0)); // sends the selection, before the calls below
+	CHECK(!armed(first));
+	CHECK(!armed(second));
+}
+
+TEST_CASE("M, S, R and W switch the selected tracks (#2889)", "[ui]")
+{
+	Tracks tracks;
+	auto& app = tracks.app;
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
+	const uint64_t audio = tracks.add({{"type", "audio"}});
+	const uint64_t instrument = tracks.add({{"type", "instrument"}});
+	const uint64_t group = tracks.add({{"type", "group"}});
+	const uint64_t folder = tracks.add({{"type", "folder"}});
+	const uint64_t marker = tracks.add({{"type", "marker"}});
+	tracks.rows(5);
+	const auto channelHas = [&](uint64_t track, const char* key) { return tracks.channel(track).at(key).get<bool>(); };
+	const auto writes = [&](uint64_t track) { return tracks.track(track).at("writeAutomation").get<bool>(); };
+	// The command goes out with the key, before what the test asks the engine next.
+	const auto press = [&](const char* key) { app.ui().key(std::nullopt, key); };
+	tracks.click(row(audio) + " .track-name");
+
+	// One track: as its buttons.
+	press("M");
+	CHECK(channelHas(audio, "mute"));
+	CHECK(!channelHas(instrument, "mute"));
+	REQUIRE(app.waitUntil([&] { return hasClass(elements(app, row(audio) + " button.mute").at(0), "checked"); }));
+	press("S");
+	CHECK(channelHas(audio, "solo"));
+	press("R");
+	CHECK(channelHas(audio, "recordEnable"));
+	press("W");
+	CHECK(writes(audio));
+	press("M");
+	press("S");
+	press("R");
+	press("W");
+	CHECK(!channelHas(audio, "mute"));
+	CHECK(!channelHas(audio, "solo"));
+	CHECK(!channelHas(audio, "recordEnable"));
+	CHECK(!writes(audio));
+
+	// Several, of which one is on: all on in one undo step, then all off. Tracks without the switch are left out.
+	app.call("channel.set", {{"channel", tracks.track(group).at("channel")}, {"mute", true}});
+	tracks.list.select({audio, instrument, group, folder, marker});
+	const auto steps = app.call("history.get").at("position").get<int>();
+	press("M");
+	for (const uint64_t track : {audio, instrument, group})
+		CHECK(channelHas(track, "mute"));
+	CHECK(tracks.track(folder).at("mute") == true);
+	CHECK(app.call("history.get").at("position") == steps + 1);
+	press("M");
+	for (const uint64_t track : {audio, instrument, group})
+		CHECK(!channelHas(track, "mute"));
+	CHECK(tracks.track(folder).at("mute") == false);
+	press("R");
+	CHECK(channelHas(audio, "recordEnable"));
+	CHECK(channelHas(instrument, "recordEnable"));
+	CHECK(!channelHas(group, "recordEnable"));
+	press("S");
+	CHECK(channelHas(group, "solo"));
+	CHECK(tracks.track(folder).at("solo") == true);
+	press("W");
+	CHECK(writes(instrument));
+	CHECK(writes(group));
+
+	// Monitor has no key; it runs by name, as scripts and macros run it.
+	REQUIRE(!app.lua().run("gnubase.ui.command{command = 'track.monitorSelected'}", "monitor").has_value());
+	REQUIRE(app.waitUntil([&] { return channelHas(audio, "monitor") && channelHas(instrument, "monitor"); }));
+
+	// Typing a name doesn't switch anything.
+	tracks.list.select({audio});
+	app.ui().key(std::nullopt, "Alt+F2");
+	app.ui().text(std::nullopt, "m");
+	press("M");
+	CHECK(!channelHas(audio, "mute"));
+	press("Escape");
+
+	// Without a selection they do nothing.
+	tracks.list.select({});
+	press("M");
+	CHECK(!channelHas(audio, "mute"));
 }
 
 // #2726, reference manual p. 221: a folder without a group channel has Mute and Solo of its own.

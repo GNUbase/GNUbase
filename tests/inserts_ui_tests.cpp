@@ -85,6 +85,69 @@ namespace
 		return ".mixer-channel[channel=" + std::to_string(channel) + "]";
 	}
 
+	// Adds an audio track and opens the effect selector of its first insert slot in its channel settings window.
+	Window openEffectSelector(test::UiApp& app)
+	{
+		app.setDpRatio(1.0F);
+		app.appUi().showProject();
+		const Added track = addTrack(app, "audio", "Vox");
+		REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+		const Window window = app.appUi().channelSettingsWindow();
+		const std::string name = strip(track.channel) + " [section=inserts] .insert[slot=0] .insert-name";
+		REQUIRE(app.waitUntil([&] { return elements(app, window, name).size() == 1; }));
+		click(app, window, name);
+		REQUIRE(
+			app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu.open menuitem[effect]").empty(); }));
+		return window;
+	}
+
+	// Entries of an effect collection.
+	Json pluginEntry(const std::string& id)
+	{
+		return {{"type", "plugin"}, {"id", id}};
+	}
+
+	Json folderEntry(const std::string& name, const Json& plugins)
+	{
+		return {{"type", "folder"}, {"name", name}, {"plugins", plugins}};
+	}
+
+	void setEntries(test::UiApp& app, const std::string& name, const Json& entries)
+	{
+		app.call("plugins.collectionSetEntries", {{"kind", "effect"}, {"name", name}, {"entries", entries}});
+	}
+
+	using Rows = std::vector<std::string>;
+
+	// What the effect selector shows, from top to bottom: effects by id, headers by their text and separators as "-".
+	Rows shownEffects(test::UiApp& app, Window window)
+	{
+		Rows rows;
+		for (const Json& row : elements(app, window, "#mixer-effect-menu > *"))
+		{
+			if (row.at("tag") == "input" || has(row, "hidden"))
+				continue;
+			const Json attributes = row.value("attributes", Json::object());
+			if (row.at("tag") == "menuseparator")
+				rows.emplace_back("-");
+			else if (attributes.contains("effect"))
+				rows.push_back(attributes.at("effect").get<std::string>());
+			else
+				rows.push_back(row.at("text").get<std::string>());
+		}
+		return rows;
+	}
+
+	// Types a search into the effect selector instead of the one before; an empty one clears it.
+	void searchEffects(test::UiApp& app, Window window, const std::string& text)
+	{
+		click(app, window, "#mixer-effect-menu input.insert-search");
+		app.ui().key(window, "Mod+A");
+		app.ui().key(window, "Backspace");
+		app.ui().text(window, text);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	void type(test::UiApp& app, Window window, const std::string& selector, const std::string& text)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
@@ -426,6 +489,133 @@ TEST_CASE("the insert effect selector offers the external effects that are set u
 	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Spring Tank"; }));
 }
 
+TEST_CASE("a click on a star in the insert effect selector gives the focus back to its search field", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Window window = openEffectSelector(app);
+	const std::string search = "#mixer-effect-menu input.insert-search";
+	const std::string eq = "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]";
+	click(app, window, search);
+	app.ui().text(window, "para");
+	click(app, window, eq + " .effect-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, eq + ".favorite").size() == 1; }));
+	app.ui().text(window, "m");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(element(app, window, search).at("value") == "param");
+}
+
+TEST_CASE("the insert effect selector shows the active collection's order, folders and separators", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Json separator = {{"type", "separator"}};
+	// An order that is neither processor.list's nor by name, a plugin the engine doesn't know, and a folder without
+	// an effect to offer.
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	setEntries(app, "Mine",
+		Json::array({pluginEntry("builtin:limiter"),
+			folderEntry("Space & <time>", Json::array({"builtin:reverb", "clap:gone", "builtin:delay"})), separator,
+			folderEntry("Gone", Json::array({"clap:gone"})), folderEntry("Tone", Json::array({"builtin:eq"})),
+			separator, pluginEntry("builtin:compressor")}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	const Window window = openEffectSelector(app);
+	const std::string menu = "#mixer-effect-menu";
+
+	const auto shown = [&] { return shownEffects(app, window); };
+	const Rows all = {"builtin:limiter", "Space & <time>", "builtin:reverb", "builtin:delay", "-", "Tone", "builtin:eq",
+		"-", "builtin:compressor"};
+	CHECK(app.waitUntil([&] { return shown() == all; }));
+	for (const Json& header : elements(app, window, menu + " .effect-group"))
+		CHECK(header.at("attributes").contains("disabled"));
+
+	// The search keeps the headers with a found effect under them, and no separators of the collection.
+	searchEffects(app, window, "DELAY");
+	CHECK(shown() == Rows{"Space & <time>", "builtin:delay"});
+	searchEffects(app, window, "");
+	CHECK(shown() == all);
+
+	// The open selector follows the collection. A favorite moves up to Favorites, out of its folder, and the external
+	// effects follow the collection.
+	setEntries(app, "Mine",
+		Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), separator,
+			folderEntry("Space", Json::array({"builtin:delay", "builtin:reverb"}))}));
+	const Rows changed = {"Tone", "builtin:eq", "-", "Space", "builtin:delay", "builtin:reverb"};
+	CHECK(app.waitUntil([&] { return shown() == changed; }));
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array({"builtin:delay"})}});
+	const Rows starred = {"Favorites", "builtin:delay", "-", "Tone", "builtin:eq", "-", "Space", "builtin:reverb", "-",
+		"External Plug-ins", "external:Spring Tank"};
+	CHECK(app.waitUntil([&] { return shown() == starred; }));
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array()}});
+
+	// The Default collection's folders, as sorting it by category leaves them, show too, and the effects that its
+	// entries don't name follow them after a separator, so that they don't look like a part of the last folder.
+	setEntries(
+		app, "Default", Json::array({folderEntry("Dynamics", Json::array({"builtin:limiter", "builtin:compressor"}))}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, menu + " menuitem[effect=\"builtin:gainPan\"]").size() == 1; }));
+	const Rows sorted = shown();
+	REQUIRE(sorted.size() > 4);
+	CHECK(Rows(sorted.begin(), sorted.begin() + 4) == Rows{"Dynamics", "builtin:limiter", "builtin:compressor", "-"});
+	CHECK(std::count(sorted.begin(), sorted.end(), "builtin:limiter") == 1);
+	searchEffects(app, window, "gain and pan");
+	CHECK(shown() == Rows{"builtin:gainPan", "-", "External Plug-ins"});
+	searchEffects(app, window, "limiter");
+	CHECK(shown() == Rows{"Dynamics", "builtin:limiter", "-", "External Plug-ins"});
+	searchEffects(app, window, "");
+	CHECK(shown() == sorted);
+
+	// An effect in a folder is chosen like any other.
+	click(app, window, menu + " menuitem[effect=\"builtin:compressor\"]");
+	const auto channel = app.call("project.get").at("tracks").at(0).at("channel").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, channel).size() == 1; }));
+	CHECK(slotsOf(app, channel)[0].at("plugin") == "builtin:compressor");
+}
+
+TEST_CASE("the insert effect selector separates a folder from the effect after it, and has no stray separators", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Json separator = {{"type", "separator"}};
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	setEntries(
+		app, "Mine", Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), pluginEntry("builtin:limiter")}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	const Window window = openEffectSelector(app);
+	const auto shows = [&](const Rows& rows)
+	{
+		app.waitUntil([&] { return shownEffects(app, window) == rows; });
+		CHECK(shownEffects(app, window) == rows);
+	};
+	shows({"Tone", "builtin:eq", "-", "builtin:limiter"});
+	searchEffects(app, window, "limiter");
+	shows({"builtin:limiter"});
+	searchEffects(app, window, "");
+
+	// Entries without anything to offer between the two change nothing, and neither does a separator there.
+	const Json gone = folderEntry("Gone", Json::array({"clap:gone"}));
+	setEntries(app, "Mine",
+		Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), pluginEntry("clap:gone"), gone, separator,
+			pluginEntry("builtin:limiter"), folderEntry("Space", Json::array({"builtin:delay"})),
+			folderEntry("Rooms", Json::array({"builtin:reverb"}))}));
+	shows({"Tone", "builtin:eq", "-", "builtin:limiter", "Space", "builtin:delay", "Rooms", "builtin:reverb"});
+
+	// One separator where a group between two has nothing to show, and none before the first or after the last effect.
+	setEntries(app, "Mine",
+		Json::array({separator, gone, separator, pluginEntry("builtin:limiter"), separator, gone, separator,
+			pluginEntry("builtin:eq"), separator, gone, separator}));
+	shows({"builtin:limiter", "-", "builtin:eq"});
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	shows({"builtin:limiter", "-", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	const auto star = [&app](const Json& effects)
+	{ app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", effects}}); };
+	star(Json::array({"builtin:limiter"}));
+	shows({"Favorites", "builtin:limiter", "-", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	star(Json::array({"builtin:limiter", "builtin:eq"}));
+	shows({"Favorites", "builtin:limiter", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	app.call("externalEffect.remove", {{"name", "Spring Tank"}});
+	shows({"Favorites", "builtin:limiter", "builtin:eq"});
+}
+
 TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")
 {
 	test::UiApp app({1280, 800});
@@ -603,6 +793,8 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
 
 	// The search matches the third-party effect's name.
+	engine::Client client(app.engine());
+	bool editorOpened = false;
 	click(app, window, "#mixer-effect-menu input.insert-search");
 	app.ui().text(window, "GNUbase");
 	app.shell().step(std::chrono::milliseconds(0));
@@ -637,13 +829,24 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu .effect-header").empty(); }));
 	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "favorite"));
 
-	// Choosing it inserts the plugin into the slot and opens its control panel.
+	// Choosing it inserts the plugin into the slot and opens the plug-in's own editor.
 	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]");
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
 	CHECK(slotsOf(app, guitar.channel)[0].at("plugin") == "test:gain");
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
 	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
-	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				if (const auto* event = std::get_if<engine::Event>(&*message);
+					event != nullptr && event->name == "plugin.editorOpened")
+					editorOpened = true;
+			return editorOpened;
+		},
+		std::chrono::seconds(30)));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(has(element(app, window, first), "open"));
 
 	// Hidden through the plugin manager, it leaves the open selector; the loaded slot keeps its name.
 	const std::string second = rack + " .insert[slot=1]";
@@ -677,15 +880,20 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 namespace
 {
 	// plugins.scan returns at once: the plugin is known only once its scan is done.
-	void waitForGainPlugin(test::UiApp& app)
+	void waitForTestPlugin(test::UiApp& app, const std::string& id)
 	{
 		REQUIRE(app.waitUntil(
 			[&]
 			{
 				const Json plugins = app.call("plugins.get").at("plugins");
 				return std::any_of(
-					plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "test:gain"; });
+					plugins.begin(), plugins.end(), [&id](const Json& plugin) { return plugin.at("id") == id; });
 			}));
+	}
+
+	void waitForGainPlugin(test::UiApp& app)
+	{
+		waitForTestPlugin(app, "test:gain");
 	}
 }
 #endif
@@ -768,6 +976,137 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, window, edit);
 	CHECK(app.waitUntil([&] { return has(element(app, window, first), "open"); }, std::chrono::seconds(30)));
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Window > Hide, Show and Close All Plug-in Windows covers hosted plugin editors", "[ui]")
+{
+	// Reference manual pp. 566, 983-984: Hide Plug-in Windows, Show Plug-in Windows and Close All Plug-in Windows.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "editor.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:editor");
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:editor"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	engine::Client client(app.engine());
+	const auto heard = [&](const std::string& name)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				{
+					const auto* event = std::get_if<engine::Event>(&*message);
+					if (event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == slotId)
+						return true;
+				}
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// With only a plugin editor open, both commands are enabled.
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	const std::string close = "#window-menu menuitem[command=window.closePluginWindows]";
+	const auto has = [&](const std::string& selector, const char* attribute)
+	{ return elements(app, std::nullopt, selector).at(0).at("attributes").contains(attribute); };
+	REQUIRE(app.waitUntil([&] { return !has(hide, "disabled") && !has(close, "disabled"); }));
+
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorShown"));
+	REQUIRE(app.waitUntil([&] { return !has(hide, "checked"); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+
+	app.keys().run("window.closePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorClosed"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled") && !has(hide, "checked"); }));
+}
+
+TEST_CASE("key commands run for the keys a plugin editor didn't handle", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "editor.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:editor");
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:editor"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	engine::Client client(app.engine());
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
+					event->name == "plugin.editorOpened" && event->data.value("slot", uint64_t{0}) == slotId)
+					return true;
+			return false;
+		},
+		std::chrono::seconds(30)));
+
+	// test:editor's parameters (pluginhost/testformat.cpp): Request 5 sends a key through HostGui; Scancode is the USB
+	// HID usage, Character its Unicode value, Modifiers Shift 1, Control 2, Alt 4, Command 8, and Key flags 1 a
+	// release and 2 a repeat.
+	const auto set = [&](uint32_t parameter, double value)
+	{
+		app.call("parameter.set",
+			{{"channel", guitar.channel}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", parameter}}},
+				{"value", value}});
+	};
+	const auto render = [&] { app.call("audio.render", {{"frames", 64}}); };
+	const auto sendKey = [&](double scancode, double character, double modifiers, double flags)
+	{
+		set(1, 0.0);
+		render();
+		set(5, scancode);
+		set(6, character);
+		set(7, modifiers);
+		set(8, flags);
+		render();
+		set(1, 5.0);
+		render();
+		set(1, 0.0);
+		render();
+	};
+	// Scancode 44 is Space (character 32): Start/Stop.
+	sendKey(44.0, 32.0, 0.0, 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("transport.get").at("playing").get<bool>(); }, std::chrono::seconds(30)));
+	sendKey(44.0, 32.0, 0.0, 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return !app.call("transport.get").at("playing").get<bool>(); }, std::chrono::seconds(30)));
 }
 #endif
 
@@ -1393,7 +1732,7 @@ TEST_CASE("an output bus's mixer strip has the insert rack for master effects", 
 	const Window window = openMixer(app);
 	const std::string rack = strip(main) + " [section=inserts]";
 	CHECK(elements(app, window, rack + " .insert").size() == 16);
-	CHECK(elements(app, window, strip(busId(app, "input")) + " .insert").empty());
+	CHECK(elements(app, window, strip(busId(app, "input")) + " .insert").size() == 16);
 	CHECK(elements(app, window, strip(child) + " .insert").empty());
 
 	// The empty first row selects an effect, whose control panel opens and changes its parameter.

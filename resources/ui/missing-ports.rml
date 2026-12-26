@@ -1,0 +1,139 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Missing Ports dialog (#2918, docs/features/routing.md, reference manual pp. 41, 132): app::AppUi opens it when
+     a project opens or the audio device changes and busses or cue mixes use ports that the device doesn't have
+     (audio.ports' missing). Each has a row with what uses it and the device's ports to re-route it to. OK sends
+     bus.remapPorts for each direction with a chosen port; Cancel leaves the project as it is. -->
+<rml>
+<head>
+	<title>Missing Ports</title>
+	<style>
+		dialog
+		{
+			width: 640dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#missing-ports-list
+		{
+			display: block;
+			max-height: 280dp;
+			overflow-y: auto;
+		}
+
+		.port-direction
+		{
+			width: 56dp;
+			flex-shrink: 0;
+		}
+
+		.port-name, .port-users
+		{
+			flex: 1 1 0;
+			min-width: 0;
+			margin-right: 8dp;
+			overflow: hidden;
+			white-space: nowrap;
+		}
+
+		.port-target
+		{
+			width: 200dp;
+			flex-shrink: 0;
+		}
+
+		#missing-ports-message
+		{
+			flex: 1;
+			min-height: 20dp;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		MissingPorts = {}
+		local dialog = MissingPorts
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		-- The device's ports of a direction, after the choice that keeps the missing name.
+		local function options(ports)
+			local list = {'<option value="" selected>' ..
+				escape(gnubase.ui.translate{id="missingPorts.keep"}) .. "</option>"}
+			for _, port in ipairs(ports) do
+				if port.visible then
+					list[#list + 1] = '<option value="' .. escape(port.name) .. '" data-i18n-user="">' ..
+						escape(port.showAs) .. "</option>"
+				end
+			end
+			return table.concat(list)
+		end
+
+		function dialog.load(document)
+			local ports, project = gnubase.audio.ports(), gnubase.project.get()
+			local busses, cues = {}, {}
+			for _, bus in ipairs(project.busses) do busses[bus.id] = bus.name end
+			for _, cue in ipairs(project.cueMixes) do cues[cue.id] = cue.name end
+			dialog.missing = ports.missing
+			local rows = {}
+			for index, port in ipairs(ports.missing) do
+				local users = {}
+				for _, id in ipairs(port.busses) do users[#users + 1] = busses[id] end
+				for _, id in ipairs(port.cueMixes) do users[#users + 1] = cues[id] end
+				local input = port.direction == "input"
+				rows[index] = '<div class="row missing-port"><span class="port-direction">' ..
+					escape(input and gnubase.ui.translate{id="missingPorts.input"}
+						or gnubase.ui.translate{id="missingPorts.output"}) ..
+					'</span><span class="port-name" data-i18n-user="">' .. escape(port.name) ..
+					'</span><span class="port-users" data-i18n-user="">' .. escape(table.concat(users, ", ")) ..
+					'</span><select class="port-target" id="port-target-' .. index .. '">' ..
+					options(input and ports.inputs or ports.outputs) .. "</select></div>"
+			end
+			document:GetElementById("missing-ports-list").inner_rml = table.concat(rows)
+		end
+
+		function dialog.apply(document)
+			local maps = {}
+			for index, port in ipairs(dialog.missing) do
+				local target = tostring(document:GetElementById("port-target-" .. index):GetAttribute("value") or "")
+				if target ~= "" then
+					maps[port.direction] = maps[port.direction] or {}
+					maps[port.direction][port.name] = target
+				end
+			end
+			for _, direction in ipairs{"input", "output"} do
+				if maps[direction] then
+					local ok, refused = pcall(gnubase.bus.remapPorts, {direction = direction, ports = maps[direction]})
+					if not ok then
+						document:GetElementById("missing-ports-message").inner_rml = escape(refused)
+						return
+					end
+				end
+			end
+			document:Close()
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.missingPorts" data-i18n-document-title="missingPorts.title" onshow="MissingPorts.load(document)">
+	<dialog id="missing-ports-dialog">
+		<div class="dialog-titlebar" data-i18n="missingPorts.title"/>
+		<div class="row" data-i18n="missingPorts.explanation"/>
+		<div id="missing-ports-list"/>
+		<div class="row buttons">
+			<div id="missing-ports-message"/>
+			<button id="missing-ports-cancel" result="cancel" data-i18n="common.cancel"/>
+			<button id="missing-ports-ok" class="primary" onclick="MissingPorts.apply(document)" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

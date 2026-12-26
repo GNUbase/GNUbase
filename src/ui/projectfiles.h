@@ -98,6 +98,14 @@ namespace gnubase::ui
 		// Opens the Project Setup dialog after creating a new project when the user setting
 		// project.runSetupOnCreateNewProject is on (AppUi's openProjectSetup).
 		void setProjectSetupOpener(std::function<void(Window&)> open) { m_openProjectSetup = std::move(open); }
+		// Calls the listener when the start screen may have been left with the open project kept: closed without
+		// choosing anything, or its choice cancelled in the file dialog or the unsaved changes question, or failed. The
+		// same dialogs of the File menu call it too, so the listener checks whether it waits for that.
+		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
+		// Whether the start screen is about to open without showing yet: File > Close Project closes the project first,
+		// it waits for another dialog, or one that it opened in its place, such as Rename's, leads back to it. Also
+		// while a discarded project closes to delete its new files, before what replaces it opens (discardProject).
+		[[nodiscard]] bool startScreenComing() const;
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -293,6 +301,10 @@ namespace gnubase::ui
 		void askDelete(Window& window, const std::string& title, const std::string& message, const char* command,
 			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
+		void projectKept(); // calls onStartScreenLeft's listener
+		// For the shown of a dialog that reopenStartScreen follows: no start screen comes once it goes with its window,
+		// or if it can't open (null).
+		void leadsToStartScreen(const Rml::ElementDocument* dialog);
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;
@@ -332,7 +344,10 @@ namespace gnubase::ui
 		Closed m_closed;
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
-		bool m_quitting = false;  // a quit request waits for the engine to say whether to ask
+		std::function<void()> m_startScreenLeft;
+		bool m_startScreenComing = false;              // startScreenComing, unless it waits in m_waitingDialogs
+		bool m_leadsToStartScreen = false;             // the open dialog does (leadsToStartScreen)
+		bool m_quitting = false;                       // a quit request waits for the engine to say whether to ask
 		bool m_signalQuitting = false;                 // a signal's auto save is on its way, and GNUbase quits after it
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in

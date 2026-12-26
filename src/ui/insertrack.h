@@ -24,7 +24,7 @@ namespace Rml
 }
 
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
-// docs/features/plugin-slots.md), for channels with audio and top-level output busses (#2913): one row per plugin slot
+// docs/features/plugin-slots.md), for channels with audio and top-level busses (#2913): one row per plugin slot
 // with its bypass and activate switches, its name, which opens the effect selector for an empty slot or the control
 // panel for a loaded one, its edit button, which opens and closes a hosted plugin's own editor window (#69), the split
 // row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset Management
@@ -55,7 +55,7 @@ namespace gnubase::ui
 		std::string rowsRml() const;
 		// An inspector-style section: the Inserts header and the rows.
 		std::string sectionRml() const;
-		// Shows the slots of channel, a channel or a top-level output bus, in the rack inside container, with read the
+		// Shows the slots of channel, a channel or a top-level bus, in the rack inside container, with read the
 		// project read count of the host's view.
 		void show(const engine::Json& project, const engine::Json& channel, Rml::Element& container, uint64_t read);
 		// Closes the open control panels.
@@ -125,7 +125,7 @@ namespace gnubase::ui
 		void dragInsert(const Rml::Element& target, const Rml::Event& event);
 		void showAgain();
 		std::function<void(const engine::Result&)> whenRefused();
-		const engine::Json* projectChannel(uint64_t id) const; // or an output bus
+		const engine::Json* projectChannel(uint64_t id) const; // or a bus
 		const engine::Json* slotAt(const engine::Json& channel, int index) const;
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;

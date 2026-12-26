@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/controlroom.h"
+
+#include "engine/document/channelformat.h"
+#include "engine/document/rendersnapshot.h"
+#include "engine/engine.h"
+#include "engine/settings/store.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		constexpr const char* g_setting = "audio.controlRoom";
+
+		// The channel types a user adds (reference manual pp. 521-522): the state's list of them, how many there can
+		// be, the name of the first, and the only format they have, if they have only one.
+		struct ChannelType
+		{
+			const char* type;
+			const char* list;
+			size_t most;
+			const char* name;
+			const char* format;
+			bool input;
+		};
+		constexpr std::array<ChannelType, 4> g_types = {
+			{{"monitor", "monitors", ControlRoomRouting::g_monitors, "Monitor", nullptr, false},
+				{"phones", "phones", 1, "Phones", "stereo", false},
+				{"external", "externals", ControlRoomRouting::g_externals, "External", nullptr, true},
+				{"talkback", "talkbacks", 1, "Talkback", "mono", true}}};
+
+		ChannelType typeOf(const std::string& name)
+		{
+			const auto* const found = std::find_if(g_types.data(), g_types.data() + g_types.size(),
+				[&name](const ChannelType& type) { return name == type.type; });
+			if (found == g_types.data() + g_types.size())
+				throw CommandError("there is no control room channel type " + name); // the schema refuses it before
+			return *found;
+		}
+
+		// What an output that listens to a source has: the control room channel, the phones and each cue channel.
+		Json playDefaults(const std::string& source)
+		{
+			return {{"on", true}, {"source", source}, {"level", 0.0}};
+		}
+
+		Json cueDefaults(const std::string& slot)
+		{
+			Json cue = playDefaults("cue" + slot);
+			cue.update({{"talkback", true}, {"talkbackLevel", 0.0}});
+			return cue;
+		}
+
+		Json defaults()
+		{
+			Json state = playDefaults("mix");
+			state.update({{"enabled", false}, {"dim", false}, {"dimLevel", -30.0}, {"referenceLevel", 0.0},
+				{"listen", true}, {"monitor", 1}, {"talkDim", -20.0}, {"dimCues", false},
+				{"autoDisableTalkback", "off"}, {"cues", Json::object()}});
+			for (const ChannelType& type : g_types)
+				state[type.list] = Json::array();
+			for (size_t slot = 1; slot <= g_maxCueMixes; ++slot)
+				state["cues"][std::to_string(slot)] = cueDefaults(std::to_string(slot));
+			return state;
+		}
+
+		Json channelDefaults(const ChannelType& type)
+		{
+			Json channel = {{"ports", Json::array()}, {"gain", 0.0}, {"phase", false}};
+			if (std::string(type.type) == "phones")
+			{
+				channel.update(playDefaults("mix"));
+				channel["listen"] = false;
+			}
+			return channel;
+		}
+
+		// The setting with every member, since one written by hand or by an older GNUbase may lack some.
+		Json complete(const Json& saved)
+		{
+			Json state = defaults();
+			const Json cues = saved.value("cues", Json::object());
+			for (const auto& [key, value] : saved.items())
+				if (key != "cues")
+					state[key] = value;
+			for (const auto& [slot, cue] : cues.items())
+				if (state["cues"].contains(slot))
+					state["cues"][slot].update(cue);
+			for (const ChannelType& type : g_types)
+				for (Json& channel : state[type.list])
+				{
+					Json whole = channelDefaults(type);
+					whole.update(channel);
+					channel = std::move(whole);
+				}
+			return state;
+		}
+
+		// A source's name (mix, cue1 to cue8, external1 to external6) as an index into ControlRoomRouting::sources.
+		size_t sourceIndex(const std::string& name)
+		{
+			const size_t digits = name.find_first_of("0123456789");
+			if (digits == std::string::npos)
+				return 0;
+			const size_t number = std::stoul(name.substr(digits));
+			return name[0] == 'c' ? number : g_maxCueMixes + number;
+		}
+
+		Json sourceSchema()
+		{
+			Json names = {"mix"};
+			for (size_t cue = 1; cue <= g_maxCueMixes; ++cue)
+				names.push_back("cue" + std::to_string(cue));
+			for (size_t external = 1; external <= ControlRoomRouting::g_externals; ++external)
+				names.push_back("external" + std::to_string(external));
+			return {{"type", "string"}, {"enum", std::move(names)}};
+		}
+
+		Json range(double from, double to)
+		{
+			return {{"type", "number"}, {"minimum", from}, {"maximum", to}};
+		}
+
+		Json boolean()
+		{
+			return {{"type", "boolean"}};
+		}
+
+		Json playSchema()
+		{
+			return {{"on", boolean()}, {"source", sourceSchema()}, {"level", range(-144, 6)}};
+		}
+
+		// The members controlRoom.set changes.
+		Json roomSchema()
+		{
+			Json properties = playSchema();
+			properties.update({{"enabled", boolean()}, {"dim", boolean()}, {"dimLevel", range(-144, 0)},
+				{"referenceLevel", range(-144, 6)}, {"listen", boolean()},
+				{"monitor",
+					{{"type", "integer"}, {"minimum", 1},
+						{"maximum", static_cast<int>(ControlRoomRouting::g_monitors)}}},
+				{"talkDim", range(-144, 0)}, {"dimCues", boolean()},
+				{"autoDisableTalkback", {{"type", "string"}, {"enum", {"off", "recording", "playback"}}}}});
+			return properties;
+		}
+
+		Json cueSchema()
+		{
+			Json properties = playSchema();
+			properties.update({{"talkback", boolean()}, {"talkbackLevel", range(-144, 6)}});
+			return properties;
+		}
+
+		Json channelSchema()
+		{
+			Json properties = playSchema();
+			properties.update({{"name", {{"type", "string"}, {"minLength", 1}}},
+				{"format", {{"type", "string"}, {"enum", formatNames()}}},
+				{"ports", {{"type", "array"}, {"items", {{"type", "string"}}}}}, {"gain", range(-24, 24)},
+				{"phase", boolean()}, {"listen", boolean()}});
+			return properties;
+		}
+
+		// Copies the members of properties that a command gives.
+		void take(Json& to, const Json& parameters, const Json& properties)
+		{
+			for (const auto& property : properties.items())
+				if (const auto given = parameters.find(property.key()); given != parameters.end())
+					to[property.key()] = *given;
+		}
+
+		float gainOf(const Json& decibels)
+		{
+			return static_cast<float>(volumeGain(decibels.get<double>()));
+		}
+
+		float inputGain(const Json& channel)
+		{
+			return gainOf(channel.at("gain")) * (channel.at("phase").get<bool>() ? -1.0f : 1.0f);
+		}
+
+		ChannelFormat formatOf(const Json& channel)
+		{
+			return formatFromName(channel.at("format").get<std::string>()).value_or(ChannelFormat::Stereo);
+		}
+
+		// out += in, at a gain that glides over the block.
+		void add(float* out, const float* in, uint32_t frames, float from, float to) noexcept
+		{
+			const float step = (to - from) / static_cast<float>(frames);
+			for (uint32_t i = 0; i < frames; ++i)
+				out[i] += in[i] * (from + (step * static_cast<float>(i + 1)));
+		}
+	}
+
+	Json controlRoomSchema()
+	{
+		Json properties = roomSchema();
+		Json channel = {{"type", "object"}, {"properties", channelSchema()}, {"required", {"name", "format"}}};
+		for (const ChannelType& type : g_types)
+			properties[type.list] = {{"type", "array"}, {"maxItems", type.most}, {"items", channel}};
+		properties["cues"] = {
+			{"type", "object"}, {"additionalProperties", {{"type", "object"}, {"properties", cueSchema()}}}};
+		return {{"type", "object"}, {"properties", std::move(properties)}};
+	}
+
+	ControlRoom::ControlRoom(const settings::Store& settings) : m_settings(settings), m_saved(settings.value(g_setting))
+	{
+		apply(complete(m_saved));
+	}
+
+	Json ControlRoom::state() const
+	{
+		Json state = m_state;
+		state["talk"] = m_talking;
+		for (const ChannelType& type : g_types)
+			for (Json& channel : state[type.list])
+				channel["channels"] = channelCount(formatOf(channel));
+		return state;
+	}
+
+	void ControlRoom::apply(Json next)
+	{
+		m_state = std::move(next);
+		m_talking = m_talking && !m_state.at("talkbacks").empty();
+		Json routed = {{"enabled", m_state.at("enabled")}};
+		for (const ChannelType& type : g_types)
+			for (const Json& channel : m_state.at(type.list))
+				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
+		if (routed != m_routed)
+		{
+			m_routed = std::move(routed);
+			++m_number;
+		}
+		const auto play = [](const Json& from)
+		{
+			Play result;
+			result.source = sourceIndex(from.at("source").get<std::string>());
+			result.gain = from.at("on").get<bool>() ? gainOf(from.at("level")) : 0.0f;
+			result.listen = from.value("listen", false);
+			return result;
+		};
+		Levels levels;
+		levels.number = m_number;
+		levels.channel = play(m_state);
+		if (m_state.at("dim").get<bool>())
+			levels.channel.gain *= gainOf(m_state.at("dimLevel"));
+		if (const Json& phones = m_state.at("phones"); !phones.empty())
+		{
+			levels.phones = play(phones[0]);
+			levels.phones.gain *= inputGain(phones[0]);
+		}
+		for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
+		{
+			const Json& cue = m_state.at("cues").at(std::to_string(slot + 1));
+			levels.cues[slot] = play(cue);
+			if (cue.at("on").get<bool>() && cue.at("talkback").get<bool>())
+				levels.cues[slot].talkback = gainOf(cue.at("talkbackLevel"));
+		}
+		const Json& externals = m_state.at("externals");
+		for (size_t external = 0; external < std::min(externals.size(), levels.externals.size()); ++external)
+			levels.externals[external] = inputGain(externals[external]);
+		const Json& monitors = m_state.at("monitors");
+		if (const auto selected = m_state.at("monitor").get<size_t>(); selected >= 1 && selected <= monitors.size())
+			levels.monitors.at(selected - 1) = inputGain(monitors[selected - 1]);
+		if (const Json& talkbacks = m_state.at("talkbacks"); m_talking && !talkbacks.empty())
+			levels.talkback = inputGain(talkbacks[0]);
+		levels.talkDim = gainOf(m_state.at("talkDim"));
+		levels.dimCues = m_state.at("dimCues").get<bool>();
+		const Json& disable = m_state.at("autoDisableTalkback");
+		if (disable != "off")
+			levels.autoDisable = disable == "recording" ? AutoDisable::Recording : AutoDisable::Playback;
+		m_levels.writeBuffer() = levels;
+		m_levels.publish();
+	}
+
+	bool ControlRoom::sync(Engine* engine)
+	{
+		if (const Json& saved = m_settings.value(g_setting); saved != m_saved)
+		{
+			m_saved = saved;
+			apply(complete(saved));
+			if (engine != nullptr)
+				engine->broadcast("controlRoom.changed", state());
+		}
+		return std::exchange(m_synced, m_number) != m_number;
+	}
+
+	Json ControlRoom::users(const std::string& port, bool input) const
+	{
+		Json users = Json::array();
+		if (m_state.at("enabled").get<bool>())
+			for (const ChannelType& type : g_types)
+				for (const Json& channel : m_state.at(type.list))
+					if (const Json& ports = channel.at("ports");
+						type.input == input && std::find(ports.begin(), ports.end(), port) != ports.end())
+						users.push_back(channel.at("name"));
+		return users;
+	}
+
+	std::unique_ptr<const ControlRoomRouting> ControlRoom::routing(const RenderSnapshot& snapshot, double centerGain,
+		const std::vector<std::string>& inputs, const std::vector<std::string>& outputs, uint32_t blockSize)
+	{
+		if (!m_state.at("enabled").get<bool>())
+			return nullptr;
+		auto routing = std::make_unique<ControlRoomRouting>();
+		routing->number = m_number;
+		// Device channels by port name, -1 for none; a channel without ports is silent.
+		const auto ports = [](const Json& channel, const std::vector<std::string>& names)
+		{
+			std::vector<int> found(static_cast<size_t>(channelCount(formatOf(channel))), -1);
+			const Json& wanted = channel.at("ports");
+			for (size_t c = 0; c < std::min(found.size(), wanted.size()); ++c)
+				if (const auto at = std::find(names.begin(), names.end(), wanted[c]); at != names.end())
+					found[c] = static_cast<int>(at - names.begin());
+			return found;
+		};
+		std::array<ChannelFormat, ControlRoomRouting::g_sources> formats;
+		formats.fill(ChannelFormat::None);
+		formats[0] = ChannelFormat::Stereo;
+		for (size_t b = 0; b < snapshot.busses.size(); ++b) // a bus's node has its index (graph::describe)
+		{
+			const RenderBus& bus = snapshot.busses[b];
+			if (!bus.mainMix && !bus.cue)
+				continue;
+			const auto source = static_cast<size_t>(bus.cueSlot);
+			formats.at(source) = bus.format;
+			routing->sources.at(source).node = static_cast<int>(b);
+		}
+		const Json& externals = m_state.at("externals");
+		for (size_t external = 0; external < std::min(externals.size(), ControlRoomRouting::g_externals); ++external)
+		{
+			const size_t source = 1 + g_maxCueMixes + external;
+			formats.at(source) = formatOf(externals[external]);
+			routing->sources.at(source).ports = ports(externals[external], inputs);
+		}
+		if (const Json& talkbacks = m_state.at("talkbacks"); !talkbacks.empty())
+			routing->talkback = ports(talkbacks[0], inputs);
+		const auto output = [&formats, centerGain](std::vector<int> to, ChannelFormat format)
+		{
+			ControlRoomRouting::Output result;
+			result.ports = std::move(to);
+			for (size_t source = 0; source < formats.size(); ++source)
+				result.sources.at(source) = conversionGains(formats.at(source), format, centerGain);
+			result.listen = conversionGains(formats[0], format, centerGain);
+			result.talkback = conversionGains(ChannelFormat::Mono, format, centerGain);
+			return result;
+		};
+		routing->taken.assign(outputs.size(), false);
+		const auto taking = [&routing](const std::vector<int>& used)
+		{
+			for (const int port : used)
+				if (port >= 0)
+					routing->taken[static_cast<size_t>(port)] = true;
+		};
+		const auto room = static_cast<size_t>(channelCount(formats[0]));
+		std::vector<int> channels(room);
+		for (size_t c = 0; c < room; ++c)
+			channels[c] = static_cast<int>(c);
+		routing->channel = output(std::move(channels), formats[0]);
+		routing->room.resize(room * blockSize);
+		for (size_t c = 0; c < room; ++c)
+			routing->roomAudio.push_back(routing->room.data() + (c * blockSize));
+		for (const Json& monitor : m_state.at("monitors"))
+		{
+			routing->monitors.push_back(
+				{ports(monitor, outputs), conversionGains(formats[0], formatOf(monitor), centerGain)});
+			taking(routing->monitors.back().ports);
+			routing->monitoring = true;
+		}
+		if (const Json& phones = m_state.at("phones"); !phones.empty())
+		{
+			routing->phones = output(ports(phones[0], outputs), formatOf(phones[0]));
+			taking(routing->phones.ports);
+		}
+		for (const RenderBus& bus : snapshot.busses)
+			if (bus.cue)
+			{
+				std::vector<int> to = ports({{"format", formatName(bus.format)}, {"ports", bus.ports}}, outputs);
+				for (int& port : to)
+					if (port >= 0 && routing->taken[static_cast<size_t>(port)])
+						port = -1;
+				routing->cues.at(static_cast<size_t>(bus.cueSlot) - 1) = output(std::move(to), bus.format);
+			}
+		return routing;
+	}
+
+	void ControlRoom::mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
+		const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
+		float talking, Playing& playing) noexcept
+	{
+		// Adds an input's channels, converted to the output's, while its gain or the one it glides from is audible.
+		const auto play1 =
+			[&](const std::vector<float>& gains, size_t inputs, const auto& input, float& now, float next)
+		{
+			const float from = now;
+			now = next;
+			if ((from == 0.0f && next == 0.0f) || inputs == 0)
+				return;
+			for (size_t c = 0; c < output.ports.size(); ++c)
+			{
+				const int port = output.ports[c];
+				if (port < 0 || port >= channels)
+					continue;
+				for (size_t i = 0; i < inputs; ++i)
+					if (const float gain = gains[(c * inputs) + i]; gain != 0.0f)
+						if (const float* audio = input(i))
+							add(to[port], audio, device.frames, from * gain, next * gain);
+			}
+		};
+		for (size_t s = 0; s < ControlRoomRouting::g_sources; ++s)
+		{
+			const ControlRoomRouting::Source& source = routing.sources[s];
+			float next = s == play.source ? play.gain * dim : 0.0f;
+			if (s == 0 && play.listen)
+				next *= block.listenDim;
+			if (s > g_maxCueMixes)
+				next *= m_current.externals[s - g_maxCueMixes - 1];
+			const auto audio = [&](size_t i) -> const float*
+			{
+				if (source.node >= 0)
+					return block.graph.audio(source.node)[i];
+				return source.ports[i] >= 0 ? device.inputs[source.ports[i]] : nullptr;
+			};
+			play1(output.sources[s],
+				source.node >= 0 ? static_cast<size_t>(block.graph.outputChannels(source.node)) : source.ports.size(),
+				audio, playing.sources[s], next);
+		}
+		play1(
+			output.listen, static_cast<size_t>(block.listenChannels), [&](size_t i) { return block.listen[i]; },
+			playing.listen, play.listen ? play.gain * dim : 0.0f);
+		play1(
+			output.talkback, routing.talkback.size(),
+			[&](size_t i) { return routing.talkback[i] >= 0 ? device.inputs[routing.talkback[i]] : nullptr; },
+			playing.talkback, talking * play.talkback);
+	}
+
+	void ControlRoom::process(
+		const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept
+	{
+		m_levels.update();
+		if (m_levels.readBuffer().number <= routing.number)
+			m_current = m_levels.readBuffer();
+		const Levels& levels = m_current;
+		const bool disabled = (levels.autoDisable != AutoDisable::Off && block.recording) ||
+			(levels.autoDisable == AutoDisable::Playback && block.playing);
+		const float talking = disabled ? 0.0f : levels.talkback;
+		const float dim = talking != 0.0f ? levels.talkDim : 1.0f;
+		const int outputs = static_cast<int>(routing.taken.size());
+		for (float* channel : routing.roomAudio)
+			std::fill_n(channel, device.frames, 0.0f);
+		mix(device, routing, block, routing.channel, routing.roomAudio.data(),
+			static_cast<int>(routing.roomAudio.size()), levels.channel, dim, 0.0f, m_channel);
+		mix(device, routing, block, routing.phones, device.outputs, outputs, levels.phones, dim, 0.0f, m_phones);
+		for (size_t cue = 0; cue < g_maxCueMixes; ++cue)
+			mix(device, routing, block, routing.cues[cue], device.outputs, outputs, levels.cues[cue],
+				levels.dimCues ? dim : 1.0f, talking, m_cues[cue]);
+		// The monitor selected plays the control room channel; another one glides out as it glides in (p. 521).
+		for (size_t m = 0; m < routing.monitors.size() && m < m_monitors.size(); ++m)
+		{
+			const ControlRoomRouting::Monitor& monitor = routing.monitors[m];
+			const float from = m_monitors[m];
+			const float to = levels.monitors[m];
+			m_monitors[m] = to;
+			if (from == 0.0f && to == 0.0f)
+				continue;
+			for (size_t c = 0; c < monitor.ports.size(); ++c)
+				for (size_t i = 0; i < routing.roomAudio.size(); ++i)
+					if (const float gain = monitor.gains[(c * routing.roomAudio.size()) + i];
+						gain != 0.0f && monitor.ports[c] >= 0)
+						add(device.outputs[monitor.ports[c]], routing.roomAudio[i], device.frames, from * gain,
+							to * gain);
+		}
+	}
+
+	Json ControlRoom::change(Engine& engine, CommandContext& context, const Json& next)
+	{
+		if (context.parameters().value("save", true))
+			engine.modifySetting(context, g_setting, [&next](const Json&) { return next; });
+		m_saved = m_settings.value(g_setting);
+		apply(next);
+		context.emit("controlRoom.changed", state());
+		return state();
+	}
+
+	void ControlRoom::registerCommands(Engine& engine)
+	{
+		const Json result = {{"type", "object"}, {"properties", controlRoomSchema().at("properties")}};
+		const auto schema = [](Json properties, Json required)
+		{
+			properties["save"] = boolean();
+			return Json{{"type", "object"}, {"additionalProperties", false}, {"properties", std::move(properties)},
+				{"required", std::move(required)}};
+		};
+		Json types = Json::array();
+		for (const ChannelType& type : g_types)
+			types.push_back(type.type);
+		engine.registerCommand(
+			{"controlRoom.get", 1,
+				"The control room (reference manual pp. 520-532, docs/features/control-room.md): what controlRoom.set, "
+				"controlRoom.addChannel and controlRoom.setChannel set, with its channels by type (monitors, phones, "
+				"externals, talkbacks), the cue channels' settings by the cue mix's slot (cues), and talk, whether the "
+				"talkback is on.",
+				CommandInfo{}.parameters, result, true},
+			[this](CommandContext&) { return state(); });
+		Json room = roomSchema();
+		room["talk"] = boolean();
+		engine.registerCommand(
+			{"controlRoom.set", 1,
+				"Changes the control room, which belongs to the user (the setting audio.controlRoom), not to the "
+				"project: enabled, whether it takes over the monitoring; and the control room channel's on, source "
+				"(the main mix, mix, a cue mix, cue1 to cue8, or an external input, external1 to external6), level in "
+				"dB, dim, which turns it down by dimLevel, listen (whether it plays the listening channels and turns "
+				"the mix down for them, by audio.listenLevel and audio.listenDim) and the monitor channel it plays on, "
+				"by number. referenceLevel is the level that its Reference Level button sets. talk switches the "
+				"talkback on, for this session only: the talkback channel plays on the cue channels that have it, and "
+				"the control room channel and the phones are turned down by talkDim, with dimCues the cue channels "
+				"too. autoDisableTalkback silences it during recording, or during playback and recording (playback). "
+				"With save false the change is not written to the user settings yet, for the steps of a drag, whose "
+				"last one saves. Returns the control room and announces it as controlRoom.changed.",
+				schema(std::move(room), Json::array()), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				if (parameters.value("talk", false) && m_state.at("talkbacks").empty())
+					throw CommandError("the control room has no talkback channel");
+				if (parameters.contains("monitor") &&
+					parameters.at("monitor").get<size_t>() > m_state.at("monitors").size())
+					throw CommandError("the control room has no monitor channel " + parameters.at("monitor").dump());
+				Json next = m_state;
+				take(next, parameters, roomSchema());
+				m_talking = parameters.value("talk", m_talking);
+				return change(engine, context, next);
+			});
+		const Json channel = channelSchema();
+		engine.registerCommand(
+			{"controlRoom.addChannel", 1,
+				"Adds a channel to the control room (reference manual pp. 520-522): a monitor, a set of speakers (up "
+				"to 4), the phones (one, stereo), an external input (up to 6) or the talkback (one, mono). ports are "
+				"the device ports of its channels, by name; without them it is silent. A port that another of the "
+				"control room's channels uses is taken from it, but monitors can share ports. Cue channels are the "
+				"project's cue mixes (cue.add). Returns the control room, with the channel last of its type.",
+				schema({{"type", {{"type", "string"}, {"enum", types}}}, {"name", channel.at("name")},
+						   {"format", channel.at("format")}, {"ports", channel.at("ports")}},
+					{"type"}),
+				result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ChannelType type = typeOf(parameters.at("type").get<std::string>());
+				Json next = m_state;
+				Json& list = next[type.list];
+				if (list.size() >= type.most)
+					throw CommandError(
+						std::string("the control room can't have more channels of the type ") + type.type);
+				Json added = channelDefaults(type);
+				added["name"] = type.most == 1 ? type.name : type.name + (" " + std::to_string(list.size() + 1));
+				added["format"] = type.format != nullptr ? type.format : "stereo";
+				list.push_back(std::move(added));
+				setChannel(next, type.type, list.size(), parameters);
+				return change(engine, context, next);
+			});
+		Json changes = channel;
+		changes.update(cueSchema());
+		changes["type"] = {{"type", "string"}, {"enum", types}};
+		changes["type"]["enum"].push_back("cue");
+		changes["number"] = {{"type", "integer"}, {"minimum", 1}, {"maximum", static_cast<int>(g_maxCueMixes)}};
+		engine.registerCommand(
+			{"controlRoom.setChannel", 1,
+				"Changes a channel of the control room, by its type and its number in it (1 if left out): name, "
+				"format, ports (see controlRoom.addChannel), gain, its input gain in dB, and phase, which inverts it "
+				"(reference manual pp. 529-530). The phones also have on, source, level (as in controlRoom.set) and "
+				"listen, whether they play the listening channels. type cue changes how the cue mix in the slot "
+				"number is heard: on, source (its cue mix by default), level, talkback, whether the talkback plays "
+				"there, and talkbackLevel. A format with another number of channels clears the ports. save is as in "
+				"controlRoom.set.",
+				schema(std::move(changes), {"type"}), result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				Json next = m_state;
+				setChannel(
+					next, parameters.at("type").get<std::string>(), parameters.value("number", size_t{1}), parameters);
+				return change(engine, context, next);
+			});
+		engine.registerCommand(
+			{"controlRoom.removeChannel", 1,
+				"Removes a channel from the control room, by its type and its number in it (1 if left out). The later "
+				"ones of its type move up, and what played a removed external input plays the main mix.",
+				schema({{"type", {{"type", "string"}, {"enum", types}}},
+						   {"number", {{"type", "integer"}, {"minimum", 1}}}},
+					{"type"}),
+				result, false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ChannelType type = typeOf(parameters.at("type").get<std::string>());
+				const auto number = parameters.value("number", size_t{1});
+				Json next = m_state;
+				Json& list = next[type.list];
+				if (number > list.size())
+					throw CommandError(
+						std::string("the control room has no ") + type.type + " " + std::to_string(number));
+				list.erase(number - 1);
+				const std::string kind = type.type;
+				if (kind == "monitor")
+				{
+					const auto selected = next.at("monitor").get<size_t>();
+					next["monitor"] =
+						std::max(size_t{1}, std::min(selected > number ? selected - 1 : selected, list.size()));
+				}
+				if (kind == "talkback")
+					m_talking = false;
+				if (kind == "external")
+				{
+					const auto moved = [number](Json& play)
+					{
+						const size_t source = sourceIndex(play.at("source").get<std::string>());
+						if (source <= g_maxCueMixes || source < g_maxCueMixes + number)
+							return;
+						const size_t external = source - g_maxCueMixes;
+						play["source"] = external == number ? "mix" : "external" + std::to_string(external - 1);
+					};
+					moved(next);
+					for (Json& phones : next["phones"])
+						moved(phones);
+					for (Json& cue : next["cues"])
+						moved(cue);
+				}
+				return change(engine, context, next);
+			});
+	}
+
+	void ControlRoom::setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters)
+	{
+		if (kind == "cue")
+		{
+			const Json cue = cueSchema();
+			const Json channel = channelSchema();
+			for (const auto& given : channel.items())
+				if (const std::string& key = given.key(); parameters.contains(key) && !cue.contains(key))
+					throw CommandError(key == "name" || key == "format" || key == "ports"
+							? "a cue channel's " + key + " is its cue mix's (cue.set)"
+							: "a cue channel has no " + key);
+			take(next["cues"][std::to_string(number)], parameters, cue);
+			return;
+		}
+		const ChannelType type = typeOf(kind);
+		if (number > next.at(type.list).size())
+			throw CommandError("the control room has no " + kind + " " + std::to_string(number));
+		Json& channel = next[type.list][number - 1];
+		const Json cue = cueSchema();
+		for (const auto& given : cue.items())
+			if (parameters.contains(given.key()) && !channel.contains(given.key()))
+				throw CommandError("a " + kind + " channel has no " + given.key());
+		if (parameters.contains("listen") && !channel.contains("listen"))
+			throw CommandError("a " + kind + " channel has no listen");
+		if (type.format != nullptr && parameters.value("format", std::string(type.format)) != type.format)
+			throw CommandError(std::string("the ").append(kind).append(" channel is ").append(type.format));
+		take(channel, parameters, channelSchema());
+		const auto channels = static_cast<size_t>(channelCount(formatOf(channel)));
+		if (!parameters.contains("ports"))
+		{
+			if (channel.at("ports").size() != channels)
+				channel["ports"] = Json::array(); // of another format
+			return;
+		}
+		if (const Json& ports = channel.at("ports"); !ports.empty() && ports.size() != channels)
+			throw CommandError("the channel needs a port for each of its " + std::to_string(channels) + " channels");
+		// A port is one channel's: it leaves the others, but monitors can share theirs (p. 521).
+		const Json ports = channel.at("ports");
+		for (const ChannelType& other : g_types)
+			for (size_t c = 0; c < next.at(other.list).size() && other.input == type.input; ++c)
+				if (other.type != kind || (kind != "monitor" && c != number - 1))
+					for (Json& port : next[other.list][c]["ports"])
+						if (std::find(ports.begin(), ports.end(), port) != ports.end())
+							port = "";
+	}
+}

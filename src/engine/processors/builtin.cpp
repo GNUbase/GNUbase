@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/processors/ambisonics.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/effects.h"
 #include "engine/processors/gainpan.h"
@@ -342,6 +343,16 @@ namespace gnubase::engine::processors
 		const std::vector<Builtin>& registry()
 		{
 			static const std::vector<Builtin> builtins = {
+				{{"ambisonicsRotator", "Ambisonics Rotator",
+					 "Turns the sound field of an Ambisonics channel as it is heard with the head turned by yaw (to "
+					 "the right), pitch (up) and roll (to the right shoulder). It takes every channel with 4, 9 or 16 "
+					 "audio channels for Ambisonics, so it also turns quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and "
+					 "7.0.2; those with other numbers pass unchanged.",
+					 false,
+					 {number(AmbisonicsRotator::Yaw, "Yaw", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
+					make<AmbisonicsRotator>()},
 				{{"compressor", "Compressor",
 					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked.",
 					 false,
@@ -731,18 +742,23 @@ namespace gnubase::engine::processors
 			{"midiEffect.list", 1,
 				"Every built-in MIDI effect for the MIDI insert and send slots of MIDI and instrument tracks "
 				"(channel.set midiInserts and midiSends): its id, name, description and parameters, as processor.list "
-				"has them, each with the key it goes by in a slot's parameters.",
+				"has them, each with the key it goes by in a slot's parameters, and active, whether the selectors "
+				"offer "
+				"it (system.setComponentActive).",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"effects": {"type": "array"}},
 					"required": ["effects"]})"),
 				true},
-			[](CommandContext&)
+			[](CommandContext& context)
 			{
+				const Json inactive =
+					context.call("settings.get", {{"key", "plugins.inactiveMidiEffects"}}).at("value");
 				Json list = Json::array();
 				for (const BuiltinInfo& info : midiEffects())
 				{
 					Json effect = toJson(info);
 					effect.erase("instrument");
+					effect["active"] = std::find(inactive.begin(), inactive.end(), info.id) == inactive.end();
 					for (size_t i = 0; i < info.parameters.size(); ++i)
 						effect["parameters"][i]["key"] = parameterKey(info.parameters[i]);
 					list.push_back(std::move(effect));

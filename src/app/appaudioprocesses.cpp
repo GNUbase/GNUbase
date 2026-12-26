@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Audio > Processes, Remove Processing and Make Processing Permanent (#2867, docs/features/offline-processing.md,
-// reference manual pp. 575-595) on the selected audio events, the pool's selected clips or the sample editor's range,
-// and Audio > Generate Harmony Voices.
+// Audio > Processes, Remove Processing, Make Processing Permanent (#2867) and the offline processing window (#141,
+// docs/features/offline-processing.md, reference manual pp. 575-598) on the selected audio events, the pool's selected
+// clips or the sample editor's range, and Audio > Generate Harmony Voices.
 #include "app/appui.h"
 #include "ui/audioparteditor.h"
 #include "ui/poolpanel.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,7 +33,7 @@ namespace gnubase::app
 			const char* description;
 		};
 
-		constexpr std::array<AudioProcess, 11> g_audioProcesses{{
+		constexpr std::array<AudioProcess, 13> g_audioProcesses{{
 			{"audio.processFadeIn", "fadeIn",
 				"Fades the selected audio in, with a curve shape that a dialog asks for."},
 			{"audio.processFadeOut", "fadeOut",
@@ -38,12 +44,19 @@ namespace gnubase::app
 			{"audio.processNormalize", "normalize",
 				"Normalizes the selected audio to a peak level or loudness that a dialog asks for."},
 			{"audio.processPitchShift", "pitchShift",
-				"Shifts the pitch of the selected audio, keeping its length, by settings that a dialog asks for."},
+				"Shifts the pitch of the selected audio, with or without its length, by settings that a dialog asks "
+				"for."},
 			{"audio.processRemoveDcOffset", "dcOffset", "Removes the DC offset of the selected audio."},
+			{"audio.processResample", "resample",
+				"Makes the selected audio longer and lower, or shorter and higher, by a sample rate that a dialog asks "
+				"for."},
 			{"audio.processReverse", "reverse", "Reverses the selected audio."},
 			{"audio.processSilence", "silence", "Replaces the selected audio with silence."},
 			{"audio.processStereoFlip", "stereoFlip",
 				"Swaps, copies or mixes the channels of the selected stereo audio, as a dialog asks."},
+			{"audio.processTimeStretch", "timeStretch",
+				"Changes the length and tempo of the selected audio, keeping its pitch, by settings that a dialog asks "
+				"for."},
 			{"audio.removeProcessing", "remove",
 				"Removes the offline processing of the selected audio events' clips, which then play their original "
 				"audio."},
@@ -135,8 +148,120 @@ namespace gnubase::app
 				});
 	}
 
+	std::vector<std::pair<std::string, std::string>> AppUi::processAttributes(const ProcessTarget& target)
+	{
+		std::vector<std::pair<std::string, std::string>> attributes = {
+			{"events", listOf(target.events)}, {"clips", listOf(target.clips)}};
+		if (target.range.second > target.range.first)
+		{
+			attributes.emplace_back("start", std::to_string(target.range.first));
+			attributes.emplace_back("end", std::to_string(target.range.second));
+		}
+		return attributes;
+	}
+
+	std::map<ui::WindowId, AppUi::ProcessTarget> AppUi::selectedAudio()
+	{
+		std::map<ui::WindowId, ProcessTarget> selected;
+		for (ui::Window* window : m_shell.windows())
+		{
+			if (window->id() == m_offlineWindow)
+				continue;
+			Rml::Element* zone = window->context().GetFocusElement();
+			while (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "").empty())
+				zone = zone->GetParentNode();
+			selected[window->id()] = processTarget(*window, zone);
+		}
+		return selected;
+	}
+
+	void AppUi::toggleOfflineProcessing(ui::Window& window, Rml::Element* zone)
+	{
+		if (m_shell.find(m_offlineWindow) != nullptr)
+		{
+			m_shell.close(m_offlineWindow);
+			m_docking.saveWindows();
+			return;
+		}
+		const ProcessTarget target = processTarget(window, zone);
+		ui::WindowSpec spec;
+		spec.title = "Offline Processing";
+		spec.size = {680, 420};
+		spec.bounds = m_docking.bounds("offlineProcessing");
+		spec.hidden = m_hidden;
+		const ui::Window& opened = m_shell.open(spec);
+		m_offlineWindow = opened.id();
+		const std::filesystem::path file = m_resources / "ui" / "offline-processing.rml";
+		Rml::ElementDocument* document = opened.context().LoadDocument(file.generic_u8string());
+		if (document == nullptr)
+		{
+			m_shell.close(m_offlineWindow);
+			throw std::runtime_error("cannot load the offline processing window from " + file.u8string());
+		}
+		m_offlineDocument = document->GetObserverPtr();
+		m_selectedAudio = selectedAudio();
+		showInOfflineWindow(target);
+		document->Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::showInOfflineWindow(const ProcessTarget& target)
+	{
+		for (const char* name : {"events", "clips", "start", "end"})
+			m_offlineDocument->RemoveAttribute(name);
+		for (const auto& [name, value] : processAttributes(target))
+			m_offlineDocument->SetAttribute(name, value);
+		m_offlineDocument->DispatchEvent("offlinerefresh", Rml::Dictionary());
+	}
+
+	void AppUi::followSelectedAudio()
+	{
+		if (m_shell.find(m_offlineWindow) == nullptr || !m_offlineDocument)
+			return;
+		std::map<ui::WindowId, ProcessTarget> selected = selectedAudio();
+		const ProcessTarget* changed = nullptr;
+		for (const auto& [window, target] : selected)
+			if (const auto before = m_selectedAudio.find(window);
+				before == m_selectedAudio.end() || !(before->second == target))
+				changed = &target;
+		if (changed != nullptr)
+			showInOfflineWindow(*changed);
+		m_selectedAudio = std::move(selected);
+	}
+
 	void AppUi::addAudioProcesses()
 	{
+		m_keys.add({"window.offlineProcessing",
+			"Opens or closes the offline processing window, which lists the processes of the selected audio.",
+			[this](ui::Window& window, Rml::Element* zone)
+			{
+				m_shell.post(
+					[this, id = window.id(), focused = zone != nullptr ? zone->GetObserverPtr() : nullptr]
+					{
+						ui::Window* from = m_shell.find(id);
+						toggleOfflineProcessing(
+							from != nullptr ? *from : m_main, from != nullptr ? focused.get() : nullptr);
+					});
+			}});
+		m_keys.bind({"F7", "window.offlineProcessing"});
+		m_shell.eachStep(
+			[this]
+			{
+				followSelectedAudio();
+				return false;
+			});
+		// The window's Lua rebuilds its list and settings after the event handler that asks for it.
+		m_lua.addFunction("ui.refreshOfflineProcessing",
+			[this](const engine::Json&)
+			{
+				m_shell.post(
+					[open = m_offlineDocument]
+					{
+						if (open && open->GetParentNode() != nullptr)
+							open->DispatchEvent("offlinerefresh", Rml::Dictionary());
+					});
+				return engine::Json::object();
+			});
 		for (const AudioProcess& each : g_audioProcesses)
 		{
 			m_keys.add({each.id, each.description,
@@ -146,13 +271,8 @@ namespace gnubase::app
 					if (!canProcess(process, target))
 						return;
 					// Its Lua asks for the settings, if the process has any, and processes one clip after the other.
-					std::vector<std::pair<std::string, std::string>> attributes = {
-						{"process", process}, {"events", listOf(target.events)}, {"clips", listOf(target.clips)}};
-					if (target.range.second > target.range.first)
-					{
-						attributes.emplace_back("start", std::to_string(target.range.first));
-						attributes.emplace_back("end", std::to_string(target.range.second));
-					}
+					std::vector<std::pair<std::string, std::string>> attributes = processAttributes(target);
+					attributes.emplace_back("process", process);
 					openOnce(window, "audio-process.rml", m_audioProcess, attributes);
 				}});
 			m_keys.enableWhen(each.id,

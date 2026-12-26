@@ -4,6 +4,7 @@
 #include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstmidimapping2.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
 #include <algorithm>
@@ -244,7 +245,8 @@ namespace gnubase::pluginhost::vst3
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::INoteExpressionController::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugView::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugViewContentScaleSupport::iid) ||
-			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid);
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IParameterFunctionName::iid);
 		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}
 }

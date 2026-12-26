@@ -120,6 +120,13 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
+		// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far
+		// (pluginhost/editorframes.h, #69).
+		bool hasFrame(plugin::WindowApi api) noexcept
+		{
+			return api == plugin::WindowApi::Win32 || api == plugin::WindowApi::Cocoa;
+		}
+
 		const char* clapWindowApi(plugin::WindowApi api) noexcept
 		{
 			switch (api)
@@ -751,6 +758,7 @@ namespace gnubase::pluginhost::clap
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
 #endif
 		readParamCookies();
+		m_descriptor.doublePrecision = supportsDoublePrecision();
 		m_initialized = true;
 		return true;
 	}
@@ -1260,6 +1268,22 @@ namespace gnubase::pluginhost::clap
 	uint32_t ClapPlugin::audioPortCount(bool input) const
 	{
 		return m_audioPorts != nullptr ? m_audioPorts->count(m_plugin, input) : 0;
+	}
+
+	bool ClapPlugin::supportsDoublePrecision() const
+	{
+		if (m_audioPorts == nullptr)
+			return false;
+		uint32_t ports = 0;
+		for (const bool input : {true, false})
+			for (uint32_t index = 0; index < m_audioPorts->count(m_plugin, input); ++index, ++ports)
+			{
+				clap_audio_port_info_t port{};
+				if (!m_audioPorts->get(m_plugin, index, input, &port) ||
+					(port.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) == 0)
+					return false;
+			}
+		return ports != 0;
 	}
 
 	bool ClapPlugin::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const
@@ -2220,13 +2244,11 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Editors ----
 
-	// Embedded editors need a frame window of the host process, which it has on Windows only so far
-	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
 		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
@@ -2236,7 +2258,7 @@ namespace gnubase::pluginhost::clap
 	{
 		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)

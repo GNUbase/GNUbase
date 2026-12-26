@@ -14,14 +14,16 @@ function analysisSources(document)
 		clips[clip.id] = clip
 		if pool ~= "" and wanted[clip.id] then
 			sources[#sources + 1] = {clip = clip.id, media = clip.media, name = clip.name,
-				offset = 0, length = media[clip.media].length, channels = media[clip.media].channels}
+				offset = 0, length = media[clip.media].length, channels = media[clip.media].channels,
+				sampleRate = media[clip.media].sampleRate, tempo = clip.warp.tempo}
 		end
 	end
 	if pool == "" then
 		for _, event in ipairs(project.audioEvents) do
 			if wanted[event.id] then
 				event.name, event.media = clips[event.clip].name, clips[event.clip].media
-				event.channels = media[event.media].channels
+				event.channels, event.sampleRate = media[event.media].channels, media[event.media].sampleRate
+				event.tempo = clips[event.clip].warp.tempo
 				local start, finish = tonumber(document:GetAttribute("start")), tonumber(document:GetAttribute("end"))
 				if start and finish then event.offset, event.length = start, finish - start end
 				sources[#sources + 1] = event

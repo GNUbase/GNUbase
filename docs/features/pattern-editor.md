@@ -187,15 +187,16 @@ content that other applications read, which have the parts' own notes.
   new and with the track's first pattern and its undo, the refusals on other track types, `sampler.create` and
   `drum.create` with it, and the project file.
 - `tests/eventediting_tests.cpp` double-clicks a pattern event onto a track whose Event Type is Pattern Event.
-- `tests/patterneditor_ui_tests.cpp` drives the app with `ui::Automation`: the lanes of a drum pattern, the draw tool's
-  click and drag with undo, a drag that the project changes under, on its lane and another, and one that is refused, a
-  project read before the last `pattern.set` shown with and without a gesture going on, mono mode over a tie, Double
-  Resolution and Double Length with lanes of their own length and resolution, a gesture right after Double Length, a
-  mode switch and a shorter Number of Steps with a project read before them, a click on a step right after a mode switch
-  and a shorter Number of Steps, a mute, a double click, Delete and a project read before it while a mode switch is out,
-  a selection whose steps a script or a mode switch took, one that doesn't go along to another pattern or another part
-  of the same pattern, one that Double Resolution moves and its undo clears, one that the toolbar's Step Resolution
-  keeps, selecting, deleting and double-clicking steps, Tie and Split, mute, the parameter lane's velocity and
-  probability, the toolbar's menus and Double Length, 12 Steps dropping a step at 14 from a 16-step lane and undo
+  - `tests/patterneditor_ui_tests.cpp` drives the app with `ui::Automation`: the lanes of a drum pattern, the draw
+  tool's click and drag with undo, a drag that the project changes under, on its lane and another, and one that is
+  refused, a project read before the last `pattern.set` shown with and without a gesture going on, mono mode over a tie,
+  Double Resolution and Double Length with lanes of their own length and resolution, a gesture right after Double
+  Length, a mode switch and a shorter Number of Steps with a project read before them, a click on a step right after a
+  mode switch and a shorter Number of Steps, a mute, a double click, Delete and a project read before it while a mode
+  switch is out, a selection whose steps a script or a mode switch took, one that doesn't go along to another pattern or
+  another part of the same pattern, one that Double Resolution moves and its undo clears, one that the toolbar's Step
+  Resolution keeps, selecting, deleting and double-clicking steps, Tie and Split, mute, the parameter lane's velocity
+  and probability, the toolbar's menus and Double Length, 12 Steps dropping a step at 14 from a 16-step lane and undo
   restoring it, Add Lane and melodic mode; New Melodic Pattern for a plain part, the pattern menu choosing, duplicating
-  and converting; Open Pattern Editor and the Edit menu's entries.
+  and converting; Open Pattern Editor and the Edit menu's entries. It also audits the editor, its parameter lane and all
+  four menus in pseudo mode.

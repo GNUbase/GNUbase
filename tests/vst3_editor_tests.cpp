@@ -7,6 +7,11 @@
 #include "pluginhost/vst3/vst3format.h"
 #include "vst3adapter/adaptertest.h"
 
+#ifdef _WIN32
+#include "platform/winutf8.h"
+#include <windows.h>
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -443,6 +448,87 @@ TEST_CASE("a VST3 plugin's editor passes through its plugin host process", "[int
 	gui->guiDestroy();
 	CHECK(contains(viewLog(*remote), "removed;no frame;gone;"));
 }
+
+#ifdef _WIN32
+namespace
+{
+	// The frame window of a plugin's editor in its host process, or null.
+	HWND frameOf(const plugin::remote::RemotePlugin& remote)
+	{
+		struct Search
+		{
+			const plugin::remote::RemotePlugin& remote;
+			HWND found = nullptr;
+
+			static BOOL CALLBACK visit(HWND window, LPARAM data)
+			{
+				auto& search = *reinterpret_cast<Search*>(data);
+				wchar_t name[64] = {};
+				GetClassNameW(window, name, 64);
+				if (std::wstring_view(name) != L"GNUbasePluginEditor")
+					return TRUE;
+				DWORD process = 0;
+				GetWindowThreadProcessId(window, &process);
+				if (process != search.remote.host()->processId())
+					return TRUE;
+				wchar_t title[128] = {};
+				GetWindowTextW(window, title, 128);
+				if (utf8(title) != search.remote.descriptor().name)
+					return TRUE;
+				search.found = window;
+				return FALSE;
+			}
+		};
+		Search search{remote};
+		EnumWindows(&Search::visit, reinterpret_cast<LPARAM>(&search));
+		return search.found;
+	}
+
+	std::pair<uint32_t, uint32_t> contentOf(HWND window)
+	{
+		RECT content = {};
+		GetClientRect(window, &content);
+		return {static_cast<uint32_t>(content.right), static_cast<uint32_t>(content.bottom)};
+	}
+}
+
+TEST_CASE("a VST3 editor opens in a frame window of its host process", "[integration]")
+{
+	EditorHost host;
+	engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	engine::plugins::HostManager manager(options);
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({std::string("vst3:") + g_classId, GNUBASE_VST3_ADAPTERTEST, "GNUbase"}, &host);
+	REQUIRE(remote->init());
+	auto* gui = plugin::extension<plugin::Gui>(*remote);
+	REQUIRE(gui != nullptr);
+	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+	CHECK(frameOf(*remote) == nullptr);
+	REQUIRE(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(gui->guiShow());
+	HWND frame = frameOf(*remote);
+	REQUIRE(frame != nullptr);
+	CHECK(IsWindowVisible(frame) != FALSE);
+	CHECK(contentOf(frame) == Size{400, 300});
+	CHECK(contains(viewLog(*remote), "attach=HWND:"));
+
+	// The view's size request resizes the frame.
+	askForSize(*remote);
+	CHECK(eventually([&] { return host.resizes == 1; }));
+	CHECK(eventually([&] { return contentOf(frame) == Size{500, 350}; }));
+
+	// The editor hides and shows with its frame.
+	REQUIRE(gui->guiHide());
+	CHECK(IsWindowVisible(frame) == FALSE);
+	REQUIRE(gui->guiShow());
+	CHECK(IsWindowVisible(frame) != FALSE);
+
+	gui->guiDestroy();
+	CHECK(!IsWindow(frame));
+}
+#endif
 
 TEST_CASE("a VST3 editor may take longer to create and attach than a quick call to its host process", "[integration]")
 {

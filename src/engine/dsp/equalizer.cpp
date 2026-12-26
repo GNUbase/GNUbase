@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <tuple>
 
 namespace gnubase::engine::dsp
@@ -212,6 +213,27 @@ namespace gnubase::engine::dsp
 		if (!band.logQ.settled())
 			settings.q = std::exp2(band.logQ.value());
 		return settings;
+	}
+
+	std::vector<double> Equalizer::response(const std::vector<double>& frequencies) const
+	{
+		std::vector<double> gains(frequencies.size(), m_outputDb);
+		for (const BandSettings& settings : m_bands)
+		{
+			Sections sections;
+			const int count = design(settings, sections, false);
+			for (size_t i = 0; i < gains.size(); ++i)
+			{
+				// |H|^2 where z^-1 is e^-jw: |b0 + b1 z^-1 + b2 z^-2|^2 / |1 + a1 z^-1 + a2 z^-2|^2
+				const std::complex<double> z = std::polar(1.0, -2.0 * g_pi * frequencies[i] / m_sampleRate);
+				double power = 1.0;
+				for (size_t k = 0; k < static_cast<size_t>(count); ++k)
+					power *= std::norm(sections[k].b0 + (z * (sections[k].b1 + (z * sections[k].b2)))) /
+						std::norm(1.0 + (z * (sections[k].a1 + (z * sections[k].a2))));
+				gains[i] += 10.0 * std::log10(std::max(power, 1e-30));
+			}
+		}
+		return gains;
 	}
 
 	void Equalizer::update(int b, bool discrete) noexcept

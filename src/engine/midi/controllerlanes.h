@@ -21,9 +21,10 @@ namespace gnubase::engine::midi
 	// What a controller lane shows: a property of the notes, or the controller events of a type. The controller
 	// types have controller.add's names. articulations is the Articulations lane (#1112, reference manual p. 1287):
 	// the directions and the notes' attributes of the track's articulation map, which controller.line doesn't draw.
-	inline constexpr std::array<const char*, 12> g_laneTypes = {"velocity", "offVelocity", "probability",
+	// Nor does it draw the events of the sysEx and dynamics lanes (#737, p. 1158), which have no value.
+	inline constexpr std::array<const char*, 14> g_laneTypes = {"velocity", "offVelocity", "probability",
 		"velocityVariance", "controller", "pitchBend", "channelPressure", "polyPressure", "program", "articulations",
-		"registered", "assignable"};
+		"registered", "assignable", "sysEx", "dynamics"};
 
 	bool isLaneType(const std::string& type);
 	// Whether the lane shows a property of the notes rather than controller events.

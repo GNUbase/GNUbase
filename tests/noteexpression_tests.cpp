@@ -2186,6 +2186,37 @@ TEST_CASE("the latch buffer gives the notes that overdubbing passes the controls
 	}
 }
 
+TEST_CASE("a recording that Re-Record throws away overdubs no note expression", "[integration]")
+{
+	OverdubSetup f(false);
+	const std::map<int, Points> before = f.points();
+	run(f.client, "transport.set", {{"recordMode", "reRecord"}});
+	const auto from = run(f.client, "audio.get").at("position").get<int64_t>();
+	run(f.client, "transport.record");
+	run(f.client, "midi.inject", {{"channel", f.channel}, {"messages", {message(from + 2200, {0xB0, 1, 127})}}});
+	run(f.client, "audio.render", {{"frames", 3000}});
+	// It makes no part, so none shows while it records.
+	const Json changed = waitFor(f.client, "recording.changed");
+	REQUIRE(changed.is_object());
+	CHECK(changed.at("tracks").empty());
+	run(f.client, "transport.record");
+	run(f.client, "midi.inject", {{"channel", f.channel}, {"messages", {message(from + 8000, {0xB0, 1, 127})}}});
+	run(f.client, "audio.render", {{"frames", 8000}});
+	run(f.client, "transport.stop");
+	run(f.client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitFor(f.client, "recording.added").is_object());
+	CHECK(f.points().at(60) == before.at(60));
+	CHECK(f.points().at(64) == Points{{"brightness", ticksOf(1000), 1000}});
+
+	run(f.client, "history.undo");
+	run(f.client, "recording.add",
+		{{"discarded", true},
+			{"tracks",
+				{{{"track", f.track}, {"takes", {{{"position", 0}, {"length", 8000}}}},
+					{"overdub", {{{"position", 2200}, {"type", "brightness"}, {"value", 1.0}}}}}}}});
+	CHECK(f.points() == before);
+}
+
 TEST_CASE("Overdub Note Expression and the latch buffer switch on while the device runs", "[integration]")
 {
 	// The audio thread reads what a track overdubs in every block: the thread sanitizer sees whether the switches

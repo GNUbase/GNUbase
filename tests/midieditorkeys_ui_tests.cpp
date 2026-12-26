@@ -87,6 +87,7 @@ namespace
 				editor = where;
 				app.call("editor.open", {{"editor", editor}, {"parts", {part}}});
 				app.call("editor.set", {{"editor", editor}, {"content", place.content}, {"keepContents", true}});
+				app.call("editor.set", {{"editor", editor}, {"showPartBorders", false}}); // the bar fills the width
 				if (where == "window")
 					REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
 				window = where == "window" ? app.appUi().editorWindowId() : app.main().id();

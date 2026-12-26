@@ -6,6 +6,9 @@
      context menu is the setup pane #transport-setup (docs/features/docking.md). Tap Tempo's own context menu is the
      Tap Tempo Mode menu #tap-tempo-mode-menu (docs/features/tempo-track.md). The Left and Right Divider (pp. 307, 310)
      keep the sections outside them shown in a transport bar too narrow for all; the transport panel has none. -->
+<div class="transport-section" section="constrainLatency" data-i18n-help="help.constrainLatency" help-link="latency-and-monitoring.md" data-i18n-label="transport.section.constrainLatency" data-i18n-title="transport.section.constrainLatency" default="hidden">
+	<button id="transport-constrain-latency" class="icon-only" field="constrainLatency" data-i18n-title="transport.section.constrainLatency"><svg class="icon" src="../icons/transport-constrain-latency.svg"/></button>
+</div>
 <div class="transport-section" section="midiAutoQuantize" data-i18n-help="help.transportAutoQuantize" help-link="quantize.md" data-i18n-label="transport.section.midiAutoQuantize" data-i18n-title="transport.section.midiAutoQuantize" default="hidden">
 	<button id="auto-quantize" class="icon-only" field="autoQuantize" data-i18n-title="transport.autoQuantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>
 </div>

@@ -95,9 +95,14 @@ namespace gnubase::app
 			if (appUi->shell().windowSystem().hasSystemMenuBar())
 				appUi->useSystemMenuBar();
 			if (options.project.empty())
+			{
 				appUi->openStartup();
+			}
 			else
+			{
 				appUi->showMissingFiles(); // loaded before the UI was there to hear it open
+				appUi->showMissingPorts();
+			}
 		}
 		catch (const std::runtime_error& error)
 		{

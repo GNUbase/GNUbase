@@ -14,6 +14,7 @@ are by attributes, which `TransportControls` follows:
 
 | Section | Controls | What they run or show |
 |---|---|---|
+| Constrain Delay Compensation | Constrain Delay Compensation (pp. 306, 994), hidden by default | the user setting `audio.constrainLatency`, checked while it is on ([latency-and-monitoring.md](latency-and-monitoring.md)) |
 | MIDI Auto Quantize | Automatic MIDI Record Quantize (p. 353), hidden by default | `quantize.set` `autoQuantize`, checked while `quantize.get` says it is on; it follows `quantize.changed` and a new project ([quantize.md](quantize.md)) |
 | Locators | Go to Left/Right Locator Position, the left and right locator | `transport.locate` to `leftLocator` and `rightLocator`; `transport.set` `left`, `right` |
 | Locator Range Duration | Locators to Selection, the range's length | `edit.locatorsToSelection` (the event display's selection); `transport.set` `right` |

@@ -68,14 +68,15 @@ the start of the file, which is slow in a long one.
 
 Files that are cut off or not what they say fail to open with an `AudioFileError` that says why: no movie box (an M4A
 file whose end is missing, as an interrupted download), tables that reach beyond the file or beyond their box, a track
-that is not AAC (such as ALAC), an ADTS stream cut in the middle of a frame or with a damaged frame header, and a first
-block that does not decode. Damage inside a block's data is not found when the file is opened, as that would take a
-decode of the whole file: the block decodes to silence, the rest of the file as it is, and the length stays. ponytail:
-fail the read instead when the readers learn to report errors in the middle of a file.
+that is neither AAC nor the PCM or MP3 of video files (such as ALAC), an ADTS stream cut in the middle of a frame or
+with a damaged frame header, and a first block that does not decode. Damage inside a block's data is not found when the
+file is opened, as that would take a decode of the whole file: the block decodes to silence, the rest of the file as it
+is, and the length stays. ponytail: fail the read instead when the readers learn to report errors in the middle of a
+file.
 
 Not read: fragments that continue another track's data instead of saying where theirs is, ADIF and LATM streams, ADTS
-frames with several raw data blocks, ALAC and other codecs in M4A files, and the sample description version 2 of old
-QuickTime files.
+frames with several raw data blocks, ALAC and other codecs in M4A files, and AAC with the sample description version 2
+of QuickTime files, which is read for PCM only ([file-import.md](file-import.md)).
 
 ## Tests
 
