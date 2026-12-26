@@ -1411,7 +1411,7 @@ TEST_CASE("the UI's undo step names have no untranslated text in pseudo mode", "
 				.empty();
 		}));
 	const Json history = app.call("history.get");
-	const Json steps = history.at("steps");
+	const Json& steps = history.at("steps");
 	REQUIRE(!steps.empty());
 	const std::string action = steps.at(history.at("position").get<size_t>() - 1).at("action").get<std::string>();
 	INFO(action);
