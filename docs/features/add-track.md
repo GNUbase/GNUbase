@@ -18,7 +18,7 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 
 | Page | Settings | `track.add` parameters |
 |---|---|---|
-| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `format`, `output`, `name` |
+| Audio | Audio Inputs, Configuration, Output Routing, Name, Count | `input`, `inputChannel`, `format`, `output`, `name` |
 | Instrument | Instrument (the offered built-in and third-party instruments from `processor.list` and `plugins.get`), Output Routing, Event Type, Name, Count (p. 142) | `instrument`, `output`, `eventType`, `name` |
 | Sampler | Input Routing (All MIDI Inputs, Chord Pads, Not Connected, then the visible MIDI input ports from `midi.ports` by the names they show as, p. 348), Output Routing, Event Type, Name, Count (p. 144): sampler tracks, added with `sampler.create` instead of `track.add` | `midiInput`, `output`, `eventType`, `name` |
 | Drum | Output Routing, Event Type, Name, Count (p. 146): drum tracks, added with `drum.create` instead of `track.add` ([drum-track.md](drum-track.md)) | `output`, `eventType`, `name` |
@@ -36,6 +36,8 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   Type (`#track-event-type`, MIDI Part or Pattern Event, #1122) is whether the parts drawn on the track are MIDI parts
   or pattern events ([pattern-editor.md](pattern-editor.md)). An empty name takes the engine's default name ("Audio
   01", "Audio 02" and so on).
+- **Audio Inputs** lists each channel of the stereo and surround input busses too while Configuration is Mono ("Stereo
+  In - Left", `inputChannel`, #2912, [routing.md](routing.md)); another configuration takes the bus of the channel chosen.
 - **Add Track** adds Count tracks (1 to 100, as in the reference) with the page's settings, all with the same
   parameters, in one `history.transaction` named "Add Track", so one undo removes them. New tracks go below the selected
   track (p. 198), the lowest one if several are, in its folder and in the order they were added, as `track.add`'s

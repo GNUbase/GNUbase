@@ -252,10 +252,20 @@ namespace gnubase::app
 		void openStartScreen() { m_files.openStartScreen(m_main); }
 		// Opens the last project (user setting project.openLastProjectOnStartup) or the start screen in the main
 		// window, as the app does when it starts without a project on the command line.
-		void openStartup() { m_files.openStartup(m_main); }
+		void openStartup()
+		{
+			m_askPortsLater = true;
+			m_files.openStartup(m_main);
+		}
 		// Opens the Resolve Missing Files dialog if the open project has missing media files (reference manual p. 750):
 		// after every project.reset, and for a project loaded before the UI was there.
 		void showMissingFiles();
+		// Opens the Missing Ports dialog (resources/ui/missing-ports.rml, #2918, reference manual pp. 41, 132) if
+		// busses or cue mixes use ports that the audio device doesn't have, and has others for: after every
+		// project.reset and change of the device, and for a project loaded before the UI was there. Not while a
+		// fallback stands in for a device that was lost or can't open, whose ports may come back, and under the start
+		// screen, also one that is about to open, only once that is left with the project it opened over.
+		void showMissingPorts();
 
 		// The transport controls (#90, docs/features/transport-bar.md): the project window's transport bar, once it
 		// shows, and the transport panel and the time display window, windows of their own that the UI commands
@@ -347,6 +357,8 @@ namespace gnubase::app
 		void chooseMidiImport(ui::Window& window, bool newProject);
 		// The Resolve Missing Files dialog (resources/ui/missing-files.rml, #2823), in the window.
 		void openMissingFiles(ui::Window& window);
+		// audio.get's result or audio.changed: another device may miss other ports.
+		void followAudioDevice(const engine::Json& status);
 		// Its Browse for File (the media file, with its name) or Browse Folder (0): the OS's dialog, whose answer the
 		// dialog hears as the event pathchosen (ui.chooseMissingPath).
 		void chooseMissingPath(uint64_t media, const std::string& name);
@@ -752,6 +764,10 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorClosed;        // plugin.editorClosed
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
+		ui::Subscription m_audioChangedEvent;         // audio.changed
+		std::optional<std::string> m_audioDevice;     // audio.get's device, as far as its ports depend on it
+		bool m_audioStandsIn = false;                 // that device is a fallback for one lost or failed
+		bool m_askPortsLater = false;                 // showMissingPorts waits for the start screen to be left
 		ui::ProjectFiles m_files;                     // the File menu's project commands
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
@@ -784,6 +800,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
+		Rml::ObserverPtr<Rml::Element> m_missingPorts;        // the open Missing Ports dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
 		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
 		Rml::ObserverPtr<Rml::Element> m_harmonyVoices;       // the open Generate Harmony Voices dialog's document

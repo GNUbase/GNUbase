@@ -93,9 +93,14 @@ namespace gnubase::app
 				engine, *resources, main, out, ui::g_defaultMsaaSamples, options.pseudoLocalized);
 			appUi->showProject();
 			if (options.project.empty())
+			{
 				appUi->openStartup();
+			}
 			else
+			{
 				appUi->showMissingFiles(); // loaded before the UI was there to hear it open
+				appUi->showMissingPorts();
+			}
 		}
 		catch (const std::runtime_error& error)
 		{

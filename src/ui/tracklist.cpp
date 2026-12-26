@@ -7,6 +7,7 @@
 #include "ui/mixer.h"
 #include "ui/tempotrack.h"
 #include "ui/timeformat.h"
+#include "ui/trackmeters.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -607,7 +608,8 @@ namespace gnubase::ui
 		}
 	}
 
-	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root)
+	TrackList::TrackList(EventDisplay& display, EngineBinding& binding, MeterReader& meters, const StringTable& strings,
+		Rml::Element& root)
 		: m_display(display), m_binding(binding), m_strings(strings), m_userFrames(binding,
 																		  [this](int)
 																		  {
@@ -616,7 +618,7 @@ namespace gnubase::ui
 																		  }),
 		  m_instruments(binding, [this] { showState(); }), m_stepOwner(binding.stepOwner("track list")),
 		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument())
+		  m_document(root.GetOwnerDocument()), m_meters(std::make_unique<TrackMeters>(meters, binding, root))
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1759,7 +1761,7 @@ namespace gnubase::ui
 							R"( title="Track Versions">)"
 							R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						  : "") +
-				R"(<div class="track-controls"/>)" +
+				R"(<div class="track-controls"/>)" + (row.channel != 0 ? R"(<div class="track-meter"/>)" : "") +
 				// The in-place editor's toolbar triangle in the upper right corner, while its editor is open
 				// (reference manual p. 1259, in-place-editor.md).
 				(row.type == "midi" || row.type == "instrument"
@@ -2465,6 +2467,9 @@ namespace gnubase::ui
 			return;
 		const std::vector<uint64_t>& lanes = m_display.laneTracks();
 		const std::vector<double>& tops = m_display.laneTops();
+		const double top = m_display.view().top;
+		const double bottom = top + (m_rows->GetClientHeight() / dpRatio());
+		std::vector<TrackMeters::Row> metered; // those in view
 		for (size_t lane = 0; lane < lanes.size() && lane + 1 < tops.size(); ++lane)
 		{
 			Rml::Element* element = ownLane(lane) ? rowElement(lanes[lane]) : nullptr;
@@ -2474,8 +2479,18 @@ namespace gnubase::ui
 			const size_t end = rowEnd(lane);
 			element->SetProperty(Rml::PropertyId::Height, dp(tops[end] - tops[lane]));
 			showAutomationRows(*element, lane, end);
+			if (Rml::Element* meter = element->QuerySelector(".track-meter"))
+			{
+				meter->SetProperty(Rml::PropertyId::Height, dp(tops[lane + 1] - tops[lane])); // the track's own lane's
+				const Json* channel = tops[lane + 1] > top && tops[lane] < bottom
+					? channelOf(m_tracks[m_index.at(lanes[lane])])
+					: nullptr;
+				if (channel != nullptr)
+					metered.push_back({meter, channel});
+			}
 		}
-		m_view->SetProperty(Rml::PropertyId::Top, dp(-m_display.view().top));
+		m_meters->show(metered);
+		m_view->SetProperty(Rml::PropertyId::Top, dp(-top));
 		m_rows->SetScrollTop(0.0F); // the list view's keys scroll it into view; the display scrolls it
 	}
 
@@ -3005,6 +3020,8 @@ namespace gnubase::ui
 			mouseUp(event);
 			break;
 		case Rml::EventId::Click:
+			if (target->IsClassSet("track-clip"))
+				m_meters->resetClips();
 			for (Rml::Element* element = target; element != nullptr && element != m_view;
 				element = element->GetParentNode())
 				if (element->HasAttribute("control"))
@@ -4251,7 +4268,8 @@ namespace gnubase::ui
 		// play a pitch, zoom or open a lane's menu, not the row's to select, move or size.
 		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
 			part = part->GetParentNode())
-			if (part->IsClassSet("track-keyboard") || part->IsClassSet("track-lane-headers"))
+			if (part->IsClassSet("track-keyboard") || part->IsClassSet("track-lane-headers") ||
+				part->IsClassSet("track-clip")) // resets the meters
 				return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.

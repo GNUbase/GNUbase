@@ -947,10 +947,13 @@ namespace gnubase::engine
 
 	Json toJson(const Bus& bus)
 	{
+		Json speakerNames = Json::array(); // "L", "R" and so on, by channel
+		for (const Speaker speaker : speakers(bus.format))
+			speakerNames.push_back(speakerName(speaker));
 		Json json = {{"id", bus.id}, {"name", bus.name}, {"direction", directionName(bus.direction)},
-			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"ports", bus.ports},
-			{"parent", bus.parent}, {"parentChannels", bus.parentChannels}, {"mainMix", bus.mainMix},
-			{"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
+			{"format", formatName(bus.format)}, {"channels", channelCount(bus.format)}, {"speakers", speakerNames},
+			{"ports", bus.ports}, {"parent", bus.parent}, {"parentChannels", bus.parentChannels},
+			{"mainMix", bus.mainMix}, {"volume", bus.volume}, {"writeAutomation", bus.writeAutomation}};
 		json.update(toJson(bus.sections));
 		if (bus.parent == 0)
 		{
@@ -1053,10 +1056,11 @@ namespace gnubase::engine
 		};
 		Json parameters = list(channel.instrumentParameters);
 		Json json = {{"id", channel.id}, {"track", channel.track}, {"format", formatName(channel.format)},
-			{"channels", channelCount(channel.format)}, {"input", channel.input}, {"output", channel.output},
-			{"instrument", channel.instrument}, {"instrumentActive", channel.instrumentActive},
-			{"instrumentParameters", std::move(parameters)}, {"sample", channel.sample},
-			{"settingsB", channel.settingsB},
+			{"channels", channelCount(channel.format)}, {"input", channel.input},
+			{"inputChannel", channel.inputChannel ? Json(*channel.inputChannel) : Json(nullptr)},
+			{"output", channel.output}, {"instrument", channel.instrument},
+			{"instrumentActive", channel.instrumentActive}, {"instrumentParameters", std::move(parameters)},
+			{"sample", channel.sample}, {"settingsB", channel.settingsB},
 			{"otherParameters", channel.otherParameters ? list(*channel.otherParameters) : Json(nullptr)},
 			{"volume", channel.volume}, {"pan", channel.pan},
 			{"panner", channel.panner == StereoPanner::Combined ? "combined" : "balance"}, {"panLeft", channel.panLeft},
@@ -3879,6 +3883,10 @@ namespace gnubase::engine
 				item.value("instrument", std::string()),
 				levelFromJson(item.value("volume", Json(0.0)), project.maxVolume, name + " volume", warnings),
 				checkedNumber(item.value("pan", Json(0.0)), -1.0, 1.0, name + " pan")};
+			// Files from before single input channels have none.
+			if (const Json single = item.value("inputChannel", Json()); single.is_number_integer())
+				channel.inputChannel = single.get<int>();
+			channel.inputChannel = singleInputChannel(project, channel);
 			// Files from before the combined panner and pan bypass have the defaults.
 			channel.panner =
 				item.value("panner", "balance") == "combined" ? StereoPanner::Combined : StereoPanner::Balance;

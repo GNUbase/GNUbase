@@ -1913,9 +1913,14 @@ namespace gnubase::engine
 				// An input bus brings its audio from the device; an output bus's reaches the track's input in the
 				// graph.
 				if (snapshot->busses[static_cast<size_t>(input->second)].direction == BusDirection::Input)
+				{
 					render.input = input->second;
+					render.busChannel = singleInputChannel(project, channel).value_or(-1);
+				}
 				else
+				{
 					render.inputMix = {RenderTarget::Kind::Bus, input->second};
+				}
 			}
 			else if (const auto source = channelIndex.find(channel.input); source != channelIndex.end())
 			{

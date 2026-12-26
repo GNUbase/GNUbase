@@ -1388,8 +1388,31 @@ TEST_CASE("the inspector shows the selected track, and its controls change the t
 	window.app.ui().key(std::nullopt, "Up");
 	window.click(".inspector select[control=output]");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("output") != groupChannel; }));
-	CHECK(attribute(window.app, ".inspector select[control=input]", "value") ==
-		std::to_string(window.channel(audio).at("input").get<uint64_t>()));
+	const std::string inputs = ".inspector select[control=input]";
+	const std::string input = std::to_string(window.channel(audio).at("input").get<uint64_t>());
+	CHECK(attribute(window.app, inputs, "value") == input);
+
+	// A mono track also takes one channel of the stereo input bus (reference manual p. 472), a stereo one doesn't.
+	const auto offered = [&]
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(window.app, inputs))
+			if (option.at("value").get<std::string>().rfind(input, 0) == 0)
+				texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	CHECK(offered() == std::vector<std::string>{"Stereo In"});
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"format", "mono"}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return offered() == std::vector<std::string>{"Stereo In", "Stereo In - Left", "Stereo In - Right"}; }));
+	window.click(inputs);
+	window.app.ui().key(std::nullopt, "Down");
+	window.app.ui().key(std::nullopt, "Down");
+	window.click(inputs);
+	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("inputChannel") == 1; }));
+	CHECK(window.channel(audio).at("input") == std::stoull(input));
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"inputChannel", 0}});
+	REQUIRE(window.shows(inputs, input + ":0"));
 
 	// Inserts: the slots, the loaded one marked when bypassed.
 	const uint64_t slot =

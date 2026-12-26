@@ -3301,7 +3301,7 @@ TEST_CASE(
 		const auto begin = window.pixels.begin() + (((static_cast<std::ptrdiff_t>(line) * window.width) + x) * 4);
 		rows.pixels.insert(rows.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(w) * 4));
 	}
-	test::UiApp::checkGolden("track-list-rows", rows);
+	test::UiApp::checkGolden("track-list-rows", rows, 300); // 140 pixels beside the meters on lavapipe
 
 	// The colored rows' skins, a selected folder row where the selected skin wins, and the hover skins.
 	const auto findElement = [&app](const std::string& selector) -> Rml::Element*

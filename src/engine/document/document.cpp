@@ -636,6 +636,18 @@ namespace gnubase::engine
 		return isSendDestination(project, source);
 	}
 
+	std::optional<int> singleInputChannel(const Project& project, const Channel& channel)
+	{
+		if (!channel.inputChannel || channel.format != ChannelFormat::Mono)
+			return std::nullopt;
+		const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+			[&channel](const Bus& each) { return each.id == channel.input && each.direction == BusDirection::Input; });
+		if (bus == project.busses.end() || *channel.inputChannel < 0 ||
+			*channel.inputChannel >= channelCount(bus->format))
+			return std::nullopt;
+		return channel.inputChannel;
+	}
+
 	bool isOutputDestination(const Project& project, ObjectId output)
 	{
 		if (output == 0)

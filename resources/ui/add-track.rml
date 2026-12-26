@@ -162,10 +162,10 @@
 
 		-- Where a new track's channel can play: output busses, group and effect channels, or for MIDI tracks the instrument
 		-- channels. The engine's defaults are selected: the main output, or for MIDI none.
-		local function childOptions(options, project, parent, name)
+		local function childOptions(options, project, parent, name, selected)
 			for _, bus in ipairs(project.busses) do
 				if bus.parent == parent then
-					options[#options + 1] = option(bus.id, name .. " / " .. bus.name, false, true)
+					options[#options + 1] = option(bus.id, name .. " / " .. bus.name, selected == tostring(bus.id), true)
 				end
 			end
 		end
@@ -198,19 +198,45 @@
 			return options
 		end
 
+		-- A speaker of a bus (its speakers in project.get) as the input lists name it.
+		local function speakerLabel(name)
+			local labels = {
+				L = gnubase.ui.translate{id="speaker.left"},
+				R = gnubase.ui.translate{id="speaker.right"},
+				C = gnubase.ui.translate{id="speaker.center"},
+				Ls = gnubase.ui.translate{id="speaker.leftSurround"},
+				Rs = gnubase.ui.translate{id="speaker.rightSurround"},
+				Cs = gnubase.ui.translate{id="speaker.centerSurround"},
+				Sl = gnubase.ui.translate{id="speaker.sideLeft"},
+				Sr = gnubase.ui.translate{id="speaker.sideRight"},
+			}
+			return labels[name] or name
+		end
+
+		-- The input busses that an audio track of the format can record, for a mono one also each channel of a wider bus
+		-- as "bus:channel" (reference manual p. 472). Without a selected one the engine's default, the first bus, is.
+		local function inputs(project, format, selected)
+			local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"}, selected == "0")}
+			for _, bus in ipairs(project.busses) do
+				if bus.direction == "input" and bus.parent == 0 then
+					selected = selected or tostring(bus.id)
+					options[#options + 1] = option(bus.id, bus.name, selected == tostring(bus.id), true)
+					for channel, speaker in ipairs(format == "mono" and #bus.speakers > 1 and bus.speakers or {}) do
+						local value = bus.id .. ":" .. channel - 1
+						options[#options + 1] = option(value, bus.name .. " - " .. speakerLabel(speaker),
+							selected == value, true)
+					end
+					childOptions(options, project, bus.id, bus.name, selected)
+				end
+			end
+			return options
+		end
+
 		-- The controls of the settings, by name.
 		local builders = {
 			input = function(project)
-				local options = {option(0, gnubase.ui.translate{id="addTrack.noBus"})}
-				local first = true
-				for _, bus in ipairs(project.busses) do
-					if bus.direction == "input" and bus.parent == 0 then
-						options[#options + 1] = option(bus.id, bus.name, first, true) -- the engine's default
-						childOptions(options, project, bus.id, bus.name)
-						first = false
-					end
-				end
-				return field(gnubase.ui.translate{id="addTrack.audioInputs"}, dropdown("track-input", options))
+				return field(gnubase.ui.translate{id="addTrack.audioInputs"},
+					dropdown("track-input", inputs(project, "stereo")))
 			end,
 			-- The track's MIDI input, as channel.set's midiInput: then the visible input ports, by the names they show as
 			-- (reference manual p. 348), as the inspector lists them.
@@ -242,7 +268,8 @@
 				for _, name in ipairs(dialog.formats) do
 					options[#options + 1] = option(name, formatLabel(name), name == "stereo")
 				end
-				return field(gnubase.ui.translate{id="addTrack.configuration"}, dropdown("track-format", options))
+				return field(gnubase.ui.translate{id="addTrack.configuration"}, '<select id="track-format" ' ..
+					'onchange="AddTrack.format(document)">' .. table.concat(options) .. "</select>")
 			end,
 			output = function(project, type)
 				return field(gnubase.ui.translate{id="addTrack.outputRouting"},
@@ -343,6 +370,22 @@
 			dialog.groupChannel(document)
 		end
 
+		-- Another configuration: an audio track's inputs are the ones for it, with the choice kept if it still is one;
+		-- a channel of a bus, which only a mono track takes, becomes the bus.
+		function dialog.format(document)
+			local list = document:GetElementById("track-input")
+			if list == nil then
+				return
+			end
+			local format, selected = valueOf(document, "track-format"), valueOf(document, "track-input")
+			if format ~= "mono" and selected ~= nil then
+				selected = selected:match("^%d+")
+			end
+			local options = table.concat(inputs(gnubase.project.get(), format, selected))
+			Element.As.ElementFormControlSelect(list):RemoveAll()
+			list.inner_rml = options
+		end
+
 		-- A folder's configuration and output apply to its group channel only.
 		function dialog.groupChannel(document)
 			local checkbox = document:GetElementById("track-group-channel")
@@ -373,7 +416,9 @@
 				result.groupChannel = channel
 			end
 			if channel then
-				result.input = idOf(document, "track-input")
+				local input, single = (valueOf(document, "track-input") or ""):match("^(%d+):?(%d*)$")
+				result.input = math.tointeger(tonumber(input))
+				result.inputChannel = math.tointeger(tonumber(single))
 				result.output = idOf(document, "track-output")
 				result.format = valueOf(document, "track-format")
 			end

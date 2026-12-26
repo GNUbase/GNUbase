@@ -2521,7 +2521,7 @@ namespace
 		return result;
 	}
 
-	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
+	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, const std::string& destination,
 		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
 	{
 		const std::string select = strip(channel) + " select[param=" + param + "]";
@@ -2535,7 +2535,7 @@ namespace
 		REQUIRE(list != nullptr);
 		Rml::Element* option = nullptr;
 		for (int i = 0; i < list->GetNumOptions(); ++i)
-			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == std::to_string(destination))
+			if (list->GetOption(i)->GetAttribute<Rml::String>("value", "") == destination)
 				option = list->GetOption(i);
 		REQUIRE(option != nullptr);
 		const Rml::Vector2f at =
@@ -2545,6 +2545,61 @@ namespace
 			ui::MouseButton::Left, 1, modifiers);
 		REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
 	}
+}
+
+namespace
+{
+	void pickRoute(test::UiApp& app, Window window, uint64_t channel, const char* param, uint64_t destination,
+		const std::vector<std::string>& modifiers, bool openWithModifiers = false)
+	{
+		pickRoute(app, window, channel, param, std::to_string(destination), modifiers, openWithModifiers);
+	}
+}
+
+TEST_CASE("the mixer's Input Routing gives mono tracks single channels of a stereo input bus", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added a = addTrack(app, "audio", "A");
+	const Added b = addTrack(app, "audio", "B");
+	for (const uint64_t id : {a.channel, b.channel})
+		app.call("channel.set", {{"channel", id}, {"format", "mono"}});
+	const uint64_t input = bus(app, "input");
+	const auto second = app.call("bus.add", {{"direction", "input"}}).at("bus").at("id").get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 5; }));
+	showRouting(app, window, a.channel);
+	const auto shows = [&](uint64_t channel, const std::string& value)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				return element(app, window, strip(channel) + " select[param=input]").at("attributes").at("value") ==
+					value;
+			});
+	};
+	const auto route = [&](uint64_t channel)
+	{
+		const Json json = channelJson(app, channel);
+		return Json{json.at("input"), json.at("inputChannel")};
+	};
+
+	pickRoute(app, window, a.channel, "input", std::to_string(input) + ":1", {});
+	CHECK(route(a.channel) == Json{input, 1});
+	CHECK(route(b.channel) == Json{input, nullptr});
+	REQUIRE(shows(a.channel, std::to_string(input) + ":1"));
+
+	// Shift gives the selected channels one after the other: single channels, or whole busses.
+	click(app, window, strip(a.channel) + " .mixer-channel-name");
+	app.ui().click(
+		window, {strip(b.channel) + " .mixer-channel-name", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	pickRoute(app, window, a.channel, "input", std::to_string(input) + ":0", {"shift"});
+	CHECK(route(a.channel) == Json{input, 0});
+	CHECK(route(b.channel) == Json{input, 1});
+	REQUIRE(shows(b.channel, std::to_string(input) + ":1"));
+	pickRoute(app, window, a.channel, "input", std::to_string(input), {"shift"});
+	CHECK(route(a.channel) == Json{input, nullptr});
+	CHECK(route(b.channel) == Json{second, nullptr});
 }
 
 TEST_CASE("Shift-Alt routing sends selected audio channels to one bus as one undo step", "[ui]")

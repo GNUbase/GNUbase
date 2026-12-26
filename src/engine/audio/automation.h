@@ -580,6 +580,9 @@ namespace gnubase::engine
 		TapeMachine,        // while it stands or records, not while it only plays
 	};
 
+	// The mode that a value of the user setting audio.autoMonitoring names.
+	AutoMonitoring autoMonitoringFromName(const std::string& name);
+
 	// The user setting meter.position: where the channel meters measure (reference manual p. 467).
 	enum class MeterPosition : uint8_t
 	{

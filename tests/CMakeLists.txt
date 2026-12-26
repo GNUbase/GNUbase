@@ -189,6 +189,7 @@ add_executable(gnubase-tests
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
 	missingfiles_ui_tests.cpp
+	missingports_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
@@ -299,6 +300,7 @@ add_executable(gnubase-tests
 	tracklist_tests.cpp
 	tracklock_tests.cpp
 	trackloop_tests.cpp
+	trackmeters_ui_tests.cpp
 	trackpresets_tests.cpp
 	trackselection_ui_tests.cpp
 	trackversions_tests.cpp

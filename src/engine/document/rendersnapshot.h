@@ -366,7 +366,8 @@ namespace gnubase::engine
 		ObjectId track = 0;
 		TrackType type = TrackType::Audio;
 		ChannelFormat format = ChannelFormat::Stereo;
-		int input = -1; // the index of an input bus into RenderSnapshot::busses, or -1
+		int input = -1;      // the index of an input bus into RenderSnapshot::busses, or -1
+		int busChannel = -1; // the one channel of that bus that a mono track takes, or -1 for the whole bus
 		// An audio track that records another channel's audio or an output bus's, to record a downmix: what it plays
 		// reaches the track's input from the graph, after the channel's fader (reference manual pp. 472-473).
 		// Kind::None for none, and for an input bus, which input holds: only an output bus reaches the input from the

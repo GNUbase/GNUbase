@@ -261,7 +261,18 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int node = outputNode[i];
 			if (channel.input >= 0)
+			{
 				graph.audio.push_back({channel.input, entry[i], -1, true});
+				if (channel.busChannel >= 0)
+				{
+					// A mono track that takes one channel of the bus (reference manual p. 472) hears that one only.
+					std::vector<int> single(
+						static_cast<size_t>(channelCount(snapshot.busses[static_cast<size_t>(channel.input)].format)),
+						-1);
+					single.at(static_cast<size_t>(channel.busChannel)) = 0;
+					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
+				}
+			}
 			// An audio track records what the channel or the output bus it plays from plays, after that one's fader
 			// (reference manual pp. 472-473): its node reaches the track's first node, and is processed before it.
 			switch (channel.inputMix.kind)

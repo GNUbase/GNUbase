@@ -1035,7 +1035,7 @@ namespace gnubase::engine
 		// Each channel of a track's file records the channel of what its input plays with the same number: the input
 		// bus or the channel it records, after its processing (reference manual
 		// pp. 472-473). A source with fewer channels gives the others its last one, so a mono input fills a stereo
-		// track.
+		// track. A mono track that takes one channel of its input bus records that one.
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		for (const RenderChannel& channel : snapshot.channels)
 			if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
@@ -1052,6 +1052,7 @@ namespace gnubase::engine
 			if (channel == snapshot.channels.end())
 				continue;
 			const int channels = channelCount(channel->format);
+			const int first = std::max(channel->busChannel, 0);
 			const auto source = std::find_if(sources.begin(), sources.end(),
 				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
 			const bool missing = source == sources.end() || source->channels == 0;
@@ -1060,7 +1061,7 @@ namespace gnubase::engine
 				// An input bus that cannot fit still records its device ports, without bus processing.
 				crowded = crowded || processedInput(snapshot, channel->input);
 				const std::vector<int>& bus = ports.at(static_cast<size_t>(channel->input));
-				for (int c = 0; c < channels; ++c)
+				for (int c = first; c < first + channels; ++c)
 					track.ports.push_back(bus.empty() ? -1 : bus[std::min(static_cast<size_t>(c), bus.size() - 1)]);
 				tracks.push_back(std::move(track));
 				continue;
@@ -1070,7 +1071,7 @@ namespace gnubase::engine
 				crowded = crowded || channel->input >= 0 || channel->inputMix.kind != RenderTarget::Kind::None;
 				continue;
 			}
-			for (int c = 0; c < channels; ++c)
+			for (int c = first; c < first + channels; ++c)
 				track.ports.push_back(deviceChannels + source->base + std::min(c, source->channels - 1));
 			tracks.push_back(std::move(track));
 		}
@@ -1150,14 +1151,7 @@ namespace gnubase::engine
 
 	AutoMonitoring AudioEngine::autoMonitoring() const
 	{
-		const std::string mode = m_settings.get(settings::g_audioAutoMonitoring);
-		if (mode == "manual")
-			return AutoMonitoring::Manual;
-		if (mode == "whileRecordEnabled")
-			return AutoMonitoring::WhileRecordEnabled;
-		if (mode == "whileRecording")
-			return AutoMonitoring::WhileRecording;
-		return AutoMonitoring::TapeMachine;
+		return autoMonitoringFromName(m_settings.get(settings::g_audioAutoMonitoring));
 	}
 
 	bool AudioEngine::constrainLatency() const
@@ -3307,7 +3301,9 @@ namespace gnubase::engine
 			if (!monitoredDirectly(channel, snapshot) || channel.silent ||
 				!monitoring.active(m_transport.playing(), m_transport.recording()))
 				continue;
-			const std::vector<int>& inputs = ports[static_cast<size_t>(channel.input)];
+			std::vector<int> inputs = ports[static_cast<size_t>(channel.input)];
+			if (channel.busChannel >= 0) // a mono track that takes one channel of the bus
+				inputs = {inputs.at(static_cast<size_t>(channel.busChannel))};
 			const std::vector<int>& outputs = ports[static_cast<size_t>(channel.output.index)];
 			const bool panned = inputs.size() == 1 && outputs.size() > 1;
 			for (size_t c = 0; c < inputs.size() && !outputs.empty(); ++c)

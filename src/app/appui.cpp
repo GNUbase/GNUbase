@@ -4,6 +4,7 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
+#include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
 #include "ui/displays.h"
@@ -941,6 +942,7 @@ namespace gnubase::app
 				  m_editInstrumentJobs.clear();
 				  m_pluginWindowsHidden = false;
 				  showMissingFiles();
+				  showMissingPorts();
 			  })),
 		  m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
@@ -958,12 +960,25 @@ namespace gnubase::app
 			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
 		  m_editInstrumentJobFinished(m_binding.on(
 			  "job.finished", [this](const engine::Event& event) { editInstrumentJobEnded(event.data.at("job")); })),
+		  m_audioChangedEvent(
+			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		chooseLanguage(resources / "strings");
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openSettingsDialog(window, "projectSetup"); });
+		m_files.onStartScreenLeft(
+			[this]
+			{
+				// Once the start screen is gone.
+				m_shell.post(
+					[this]
+					{
+						if (m_askPortsLater)
+							showMissingPorts();
+					});
+			});
 		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
@@ -987,7 +1002,10 @@ namespace gnubase::app
 		m_binding.send("audio.get", engine::Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (result.ok() && result.value.at("failed").is_object())
+				if (!result.ok())
+					return;
+				followAudioDevice(result.value);
+				if (result.value.at("failed").is_object())
 					showAudioFallback(result.value.at("failed"), result.value.at("device"));
 			});
 	}
@@ -3465,7 +3483,7 @@ namespace gnubase::app
 			m_docking.arrangeSections(*info); // its fields are the sections of its setup pane, there only now
 		}
 		if (Rml::Element* tracks = document.GetElementById("track-list"))
-			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_strings, *tracks);
+			m_trackList = std::make_unique<ui::TrackList>(*m_eventDisplay, m_binding, m_meters, m_strings, *tracks);
 		if (m_trackList)
 			m_colorMenu = std::make_unique<ui::ColorMenu>(
 				[this] { return m_eventDisplay.get(); }, [this] { return m_trackList.get(); }, m_binding, document);
@@ -5226,6 +5244,49 @@ namespace gnubase::app
 							m_files.showNotice(id, notice, written.error);
 					});
 			});
+	}
+
+	void AppUi::showMissingPorts()
+	{
+		Rml::Context& context = m_main.context();
+		m_askPortsLater = m_files.startScreenComing();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			m_askPortsLater =
+				m_askPortsLater || text::endsWith(context.GetDocument(i)->GetSourceURL(), "start-screen.rml");
+		if (m_askPortsLater || m_audioStandsIn)
+			return;
+		m_binding.send("audio.ports", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				// As the app starts, audio.get says only now that a fallback stands in.
+				if (!result.ok() || m_audioStandsIn)
+					return;
+				const engine::Json& missing = result.value.at("missing");
+				if (std::none_of(missing.begin(), missing.end(), [&result](const engine::Json& port)
+						{ return !result.value.at(port.at("direction") == "input" ? "inputs" : "outputs").empty(); }))
+					return;
+				// It lists the open project's busses: it closes with it.
+				m_projectDialogs.push_back(openOnce(m_main, "missing-ports.rml", m_missingPorts).GetObserverPtr());
+			});
+	}
+
+	void AppUi::followAudioDevice(const engine::Json& status)
+	{
+		const bool stoodIn = m_audioStandsIn;
+		m_audioStandsIn = status.at("lost").is_object() || status.at("failed").is_object();
+		std::string device;
+		if (const engine::Json& now = status.at("device"); now.is_object())
+			device =
+				engine::Json{now.at("backend"), now.at("id"), now.at("inputChannels"), now.at("outputChannels")}.dump();
+		// The user can also keep the fallback as the device, which held the dialog back until then.
+		const bool changed = (m_audioDevice.has_value() && *m_audioDevice != device) || (stoodIn && !m_audioStandsIn);
+		m_audioDevice = device;
+		if (!changed)
+			return;
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_missingPorts.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it lists the ports of the device before
+		showMissingPorts();
 	}
 
 	void AppUi::chooseMissingPath(uint64_t media, const std::string& name)

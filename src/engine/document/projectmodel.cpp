@@ -1710,6 +1710,14 @@ namespace gnubase::engine
 				// channel plays, such as a downmix of the tracks routed to a group (reference manual pp. 472-473).
 				require(changed.input == 0 || isInputSource(project, changed.input),
 					"input must be an input bus, an output bus, a group or an effect channel");
+				changed.inputChannel.reset(); // the whole input, unless the command says a channel of it
+			}
+			if (const auto single = parameters.find("inputChannel"); single != parameters.end())
+			{
+				// A mono track can take one channel of a stereo or surround input bus (reference manual p. 472).
+				changed.inputChannel = single->is_null() ? std::nullopt : std::optional(single->get<int>());
+				require(!changed.inputChannel || singleInputChannel(project, changed),
+					"inputChannel must be null or, on a mono audio track, a channel of its input bus, counted from 0");
 			}
 			if (parameters.contains("output"))
 			{
@@ -1948,8 +1956,8 @@ namespace gnubase::engine
 			require(hasAudio || (!parameters.contains("channels") && !parameters.contains("format")),
 				"this track has no audio channels");
 			require(hasChannel ||
-					(!parameters.contains("input") && !parameters.contains("output") &&
-						!parameters.contains("instrument")),
+					(!parameters.contains("input") && !parameters.contains("inputChannel") &&
+						!parameters.contains("output") && !parameters.contains("instrument")),
 				"this track has no channel");
 			requireRuler(type, parameters);
 			const ChannelFormat format =
@@ -2126,7 +2134,10 @@ namespace gnubase::engine
 					channel.instrumentSideChain.end());
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
+				{
 					channel.input = 0;
+					channel.inputChannel.reset();
+				}
 				const bool instrument =
 					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
 				if (instrument)
@@ -3183,7 +3194,7 @@ namespace gnubase::engine
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
 			{
-				if (!parameters.contains(key))
+				if (!parameters.contains(key) && (key != std::string("input") || !parameters.contains("inputChannel")))
 					continue;
 				for (const ObjectId other : targets("routing"))
 				{
@@ -3197,7 +3208,16 @@ namespace gnubase::engine
 						{
 							if (typeOf(to) != TrackType::Audio)
 								continue; // only audio tracks have an input
-							trial.input = parameters.at("input").get<ObjectId>();
+							if (parameters.contains("input"))
+							{
+								trial.input = parameters.at("input").get<ObjectId>();
+								trial.inputChannel.reset();
+							}
+							if (const auto single = parameters.find("inputChannel"); single != parameters.end())
+								trial.inputChannel =
+									single->is_null() ? std::nullopt : std::optional(single->get<int>());
+							// A channel that can't take one of the bus's channels takes the bus.
+							trial.inputChannel = singleInputChannel(project, trial);
 							// As channel.set: an audio track records what an input bus brings in, and what an
 							// output bus, a group or an effect channel plays (reference manual pp. 472-473).
 							require(trial.input == 0 || isInputSource(project, trial.input),
@@ -3339,6 +3359,7 @@ namespace gnubase::engine
 					// A slot's split output is routed to a mono channel (#638), which this one must stay.
 					require(!isSplitDestination(project, channel.id) || changed.format == ChannelFormat::Mono,
 						"format would invalidate the split output routed to channel " + idText(channel.id));
+					changed.inputChannel = singleInputChannel(project, changed); // only a mono track's
 				}
 			}
 			require(type != TrackType::Vca ||
@@ -4176,6 +4197,7 @@ namespace gnubase::engine
 					const auto index = static_cast<size_t>(place - old.begin());
 					const ObjectId fallback = end == &channel.output ? mainMix(project) : 0;
 					*end = index < created.size() ? created[index].id : fallback;
+					channel.inputChannel = singleInputChannel(project, channel);
 					if (changed.empty() || changed.back() != id)
 						changed.push_back(id);
 				}
@@ -8216,6 +8238,7 @@ namespace gnubase::engine
 
 		const Json directions = enumSchema({"input", "output"});
 		const Json portNames = arraySchema(stringSchema);
+		const Json inputChannelSchema = {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", 7}};
 		const Json presetName =
 			objectSchema({{"direction", directions}, {"name", stringSchema}}, {"direction", "name"});
 		add(engine,
@@ -8229,6 +8252,7 @@ namespace gnubase::engine
 				"routes to some channels of its parent: a top-level bus of the same direction, or a group/effect "
 				"channel (output direction), with more channels. direction may be left out. parentChannels are the "
 				"parent's channel indices, one per child channel, by default the speakers both formats have. "
+				"The bus returned names its channels' speakers in speakers. "
 				"A child has no ports of its own; a group/effect child enters before its parent's processing. "
 				"Group/effect children are destinations for outputs and sends. A top-level bus has insert slots "
 				"(plugin.insert).",
@@ -8464,7 +8488,8 @@ namespace gnubase::engine
 				"editing.defaultTimeBase decides. "
 				"Folders get a channel only with groupChannel. New channels play through the main output, "
 				"or through the group channel of the nearest folder around them that has one, and audio tracks record "
-				"from the first input bus; input, output and instrument set them as channel.set does, and an "
+				"from the first input bus; input, inputChannel, output and instrument set them as channel.set does, "
+				"and an "
 				"instrument starts with its default preset's sound (instrument.setDefaultPreset). A new track that "
 				"plays "
 				"a built-in instrument, with instrument or as a MIDI track with such a channel as its output, gets "
@@ -8500,13 +8525,14 @@ namespace gnubase::engine
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
 				"(see track.set).",
-				objectSchema({{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
-								 {"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
-								 {"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
-								 {"output", idSchema}, {"instrument", stringSchema}, {"timeFormat", timeFormats},
-								 {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
-								 {"tracks", arraySchema(idSchema)}, {"send", integerSchema},
-								 {"projectFolder", booleanSchema}, {"eventType", eventTypes}},
+				objectSchema(
+					{{"type", trackTypes}, {"name", stringSchema}, {"color", color}, {"parent", idSchema},
+						{"index", integerSchema}, {"format", formats}, {"channels", integerSchema},
+						{"timeBase", timeBases}, {"groupChannel", booleanSchema}, {"input", idSchema},
+						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
+						{"timeFormat", timeFormats}, {"timeOffset", positionSchema}, {"timeOffsetOn", booleanSchema},
+						{"tracks", arraySchema(idSchema)}, {"send", integerSchema}, {"projectFolder", booleanSchema},
+						{"eventType", eventTypes}},
 					{"type"}),
 				{{"type", "object"},
 					{"properties", {{"track", {{"type", "object"}}}, {"channel", {{"type", {"object", "null"}}}}}},
@@ -8698,7 +8724,12 @@ namespace gnubase::engine
 				"Changes a channel's format (or channels, as in bus.add; refused if it invalidates a child bus), "
 				"input (an input bus, an output bus or a "
 				"group or effect channel, which the audio track then records from: it plays what they play, such as a "
-				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it) or output "
+				"downmix of the tracks routed to a group, as long as its own audio doesn't come back to it), "
+				"inputChannel "
+				"(the one channel of its input bus that a mono audio track records and monitors, counted from 0 in the "
+				"bus's speakers, or null for the whole bus: the track then monitors the bus's downmix and records its "
+				"first "
+				"channel; an input without an inputChannel takes the whole bus) or output "
 				"(an output bus or a group channel; for MIDI tracks an instrument channel). 0 disconnects. Audio "
 				"converts "
 				"between formats where a channel feeds a destination of another one: speakers both formats have "
@@ -8874,7 +8905,7 @@ namespace gnubase::engine
 				"preset's sound (instrument.setDefaultPreset), in the same undo step.",
 				objectSchema(
 					{{"channel", idSchema}, {"format", formats}, {"channels", integerSchema}, {"input", idSchema},
-						{"output", idSchema}, {"instrument", stringSchema},
+						{"inputChannel", inputChannelSchema}, {"output", idSchema}, {"instrument", stringSchema},
 						{"panner", enumSchema({"balance", "combined"})}, {"panLeft", numberSchema},
 						{"panRight", numberSchema}, {"panBypass", booleanSchema},
 						{"midiVolume", {{"type", {"integer", "null"}}}}, {"midiPan", {{"type", {"integer", "null"}}}},
