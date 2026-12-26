@@ -2385,6 +2385,34 @@ namespace gnubase::engine
 		std::string configuration; // the active configuration's name, or empty
 	};
 
+	// One item of the ADM object structure (#189, docs/features/object-audio.md, reference manual pp. 837-838, 848):
+	// the bed or an object, with its source track, object group and object ID.
+	struct AdmObject
+	{
+		ObjectId id = 0;  // the item's id in the project
+		bool bed = false; // the bed, or an object
+		std::string name;
+		ObjectId track = 0; // the source track, or 0 for none
+		std::string group;  // the object group, or empty for none
+		int objectId = 0;   // the ID the renderer uses, from 1 to 128
+	};
+
+	// The object structure of an ADM project (#189): the bed and objects in the order they were added, and the
+	// object groups available to them.
+	struct AdmStructure
+	{
+		std::vector<AdmObject> objects;
+		std::vector<std::string> groups = {"Dialog", "Music", "Effects", "Narration"};
+
+		bool operator==(const AdmStructure& other) const { return objects == other.objects && groups == other.groups; }
+	};
+
+	inline bool operator==(const AdmObject& a, const AdmObject& b)
+	{
+		return std::tie(a.id, a.bed, a.name, a.track, a.group, a.objectId) ==
+			std::tie(b.id, b.bed, b.name, b.track, b.group, b.objectId);
+	}
+
 	// The track list's track heights and folded folders (#491, docs/features/track-list.md, reference manual pp. 217,
 	// 225), saved with the project.
 	struct TrackLayout
@@ -2770,6 +2798,8 @@ namespace gnubase::engine
 		TrackLayout trackLayout;
 		// The project workspaces and the active workspace (#163). Settings, not part of undo.
 		ProjectWorkspaces workspaces;
+		// The ADM object structure (#189). An edit, saved with the project.
+		AdmStructure adm;
 		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
 		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
 		std::vector<std::string> exportQueue;

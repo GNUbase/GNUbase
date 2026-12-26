@@ -1,0 +1,380 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The ADM authoring window (docs/features/object-audio.md, reference manual pp. 848-853), in a window of its own: the
+     UI command window.admAuthoring opens it. Its script follows the object structure through the engine API (adm.get,
+     adm.changed) and edits it with the adm commands. -->
+<rml>
+<head>
+	<title>ADM Authoring</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		#toolbar
+		{
+			flex-shrink: 0;
+			height: auto;
+			padding: 4dp;
+			flex-wrap: wrap;
+			gap: 4dp;
+		}
+
+		#adm-format, #adm-count
+		{
+			width: 48dp;
+		}
+
+		#adm-count
+		{
+			text-align: right;
+		}
+
+		.adm-row
+		{
+			display: flex;
+			align-items: center;
+			height: 26dp;
+			padding: 2dp 8dp;
+			box-sizing: border-box;
+		}
+
+		.adm-row > *
+		{
+			margin-right: 4dp;
+		}
+
+		.adm-header
+		{
+			flex-shrink: 0;
+			padding-top: 4dp;
+		}
+
+		.adm-list
+		{
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+		}
+
+		.adm-kind
+		{
+			width: 56dp;
+			flex-shrink: 0;
+		}
+
+		.adm-name
+		{
+			flex: 2;
+			min-width: 100dp;
+		}
+
+		.adm-track
+		{
+			flex: 1.5;
+			min-width: 110dp;
+		}
+
+		.adm-group
+		{
+			flex: 1;
+			min-width: 90dp;
+		}
+
+		.adm-object-id
+		{
+			width: 48dp;
+			flex-shrink: 0;
+			text-align: right;
+		}
+	</style>
+	<script>
+		AdmAuthoring = AdmAuthoring or {}
+		local editor = AdmAuthoring
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id)
+			return gnubase.ui.translate{id = id}
+		end
+
+		local function options(values, names, selected)
+			local rml = {}
+			for _, value in ipairs(values) do
+				rml[#rml + 1] = '<option value="' .. escape(value) .. '"' .. (value == selected and " selected" or "") ..
+					">" .. escape(names[value]) .. "</option>"
+			end
+			return table.concat(rml)
+		end
+
+		-- Calls an adm command; a refused one leaves the list as it is, which the next refresh shows.
+		local function apply(name, parameters)
+			local ok = pcall(function() gnubase.adm[name](parameters) end)
+			if not ok then editor.refresh() end
+		end
+
+		-- Fills a drop-down list in a row without making a new one, so that a changed or focused list stays.
+		local function fillSelect(row, class, values, names, selected)
+			local element = row:QuerySelector("." .. class)
+			if element == nil then return end
+			local select = Element.As.ElementFormControlSelect(element)
+			editor.filling = true
+			select:RemoveAll()
+			for index, value in ipairs(values) do
+				select:Add(escape(names[value]), value)
+				if value == selected then select.selection = index end
+			end
+			editor.filling = false
+		end
+
+		function editor.refresh()
+			local document = editor.document
+			if document == nil then return end
+			local structure = gnubase.adm.get()
+			local project = gnubase.project.get()
+			editor.structure = structure
+			local trackValues, trackNames = {"0"}, {["0"] = translate("adm.none")}
+			for _, track in ipairs(project.tracks) do
+				local kind = track.type
+				if (kind == "audio" or kind == "instrument" or kind == "rackInstrument" or kind == "group") and
+					track.channel ~= nil and track.channel ~= 0 then
+					local id = tostring(track.id)
+					trackValues[#trackValues + 1] = id
+					trackNames[id] = track.name
+				end
+			end
+			local groupValues, groupNames = {""}, {[""] = translate("adm.none")}
+			for _, group in ipairs(structure.groups) do
+				groupValues[#groupValues + 1] = group
+				groupNames[group] = group
+			end
+			local present = {}
+			for _, object in ipairs(structure.objects) do present[object.id] = true end
+			editor.selected = editor.selected or {}
+			for id in pairs(editor.selected) do
+				if not present[id] then editor.selected[id] = nil end
+			end
+			-- The rows are made again only when the items change, not while one field has the focus.
+			local key = ""
+			for _, object in ipairs(structure.objects) do
+				key = key .. object.id .. (object.bed and "b" or "o") .. ","
+			end
+			if key ~= editor.listKey then
+				editor.listKey = key
+				local rows = {}
+				for _, object in ipairs(structure.objects) do
+					local selected = editor.selected[object.id] and " selected" or ""
+					local track = object.track ~= 0 and tostring(object.track) or "0"
+					local group = object.group or ""
+					rows[#rows + 1] = '<div class="list-item adm-row' .. (object.bed and " adm-bed" or "") ..
+						selected .. '" id="adm-obj-' .. object.id .. '">' ..
+						'<span class="adm-kind">' .. escape(translate(object.bed and "adm.bed" or "adm.object")) ..
+						'</span>' ..
+						'<input class="adm-name" type="text" value="' .. escape(object.name) ..
+						'" onchange="AdmAuthoring.setName(' .. object.id .. ', event.parameters.value)"/>' ..
+						'<select class="adm-track" onchange="AdmAuthoring.setTrack(' .. object.id ..
+						", element:GetAttribute('value'))\">" .. options(trackValues, trackNames, track) .. '</select>' ..
+						'<select class="adm-group" onchange="AdmAuthoring.setGroup(' .. object.id ..
+						", element:GetAttribute('value'))\">" .. options(groupValues, groupNames, group) .. '</select>' ..
+						'<input class="adm-object-id" type="text" value="' .. escape(tostring(object.objectId)) ..
+						'" onchange="AdmAuthoring.setObjectId(' .. object.id .. ', event.parameters.value)"/>' ..
+						'</div>'
+				end
+				document:GetElementById("adm-rows").inner_rml = table.concat(rows)
+			end
+			local hasBed = false
+			for _, object in ipairs(structure.objects) do
+				if object.bed then hasBed = true end
+				local row = document:GetElementById("adm-obj-" .. object.id)
+				if row ~= nil then
+					row:SetClass("selected", editor.selected[object.id] == true)
+					local name = row:QuerySelector(".adm-name")
+					if name ~= nil and name:GetAttribute("value") ~= object.name then
+						name:SetAttribute("value", object.name)
+					end
+					local track = object.track ~= 0 and tostring(object.track) or "0"
+					fillSelect(row, "adm-track", trackValues, trackNames, track)
+					fillSelect(row, "adm-group", groupValues, groupNames, object.group or "")
+					local objectId = row:QuerySelector(".adm-object-id")
+					if objectId ~= nil and objectId:GetAttribute("value") ~= tostring(object.objectId) then
+						objectId:SetAttribute("value", tostring(object.objectId))
+					end
+				end
+			end
+			local addBed = document:GetElementById("adm-add-bed")
+			if hasBed then addBed:SetAttribute("disabled", "") else addBed:RemoveAttribute("disabled") end
+			editor.showSelected()
+		end
+
+		function editor.showSelected()
+			local document = editor.document
+			if document == nil then return end
+			local each = document:GetElementById("adm-rows").first_child
+			while each ~= nil do
+				local id = each.id and math.tointeger(tonumber(each.id:sub(9)))
+				if id ~= nil then each:SetClass("selected", editor.selected[id] == true) end
+				each = each.next_sibling
+			end
+			local remove = document:GetElementById("adm-remove")
+			if next(editor.selected or {}) ~= nil then
+				remove:RemoveAttribute("disabled")
+			else
+				remove:SetAttribute("disabled", "")
+			end
+		end
+
+		local function held(parameters, key)
+			local value = parameters[key]
+			return value == true or (type(value) == "number" and value ~= 0)
+		end
+
+		function editor.select(event)
+			if event.parameters.button ~= 0 then return end
+			local element = event.target_element
+			local row
+			while element ~= nil and row == nil do
+				if element.tag_name == "input" or element.tag_name == "select" then return end
+				if element:IsClassSet("adm-row") and not element:IsClassSet("adm-header") then row = element end
+				element = element.parent_node
+			end
+			if row == nil then return end
+			local id = math.tointeger(tonumber(row.id:sub(9)))
+			if id == nil then return end
+			local parameters = event.parameters
+			if held(parameters, "shift_key") and editor.anchor ~= nil then
+				local from, to
+				for index, object in ipairs(editor.structure.objects) do
+					if object.id == editor.anchor then from = index end
+					if object.id == id then to = index end
+				end
+				editor.selected = {}
+				if from ~= nil and to ~= nil then
+					for index = math.min(from, to), math.max(from, to) do
+						editor.selected[editor.structure.objects[index].id] = true
+					end
+				else
+					editor.selected[id] = true
+				end
+			elseif held(parameters, "ctrl_key") or held(parameters, "meta_key") then
+				editor.selected[id] = not editor.selected[id] or nil
+				editor.anchor = id
+			else
+				editor.selected = {[id] = true}
+				editor.anchor = id
+			end
+			editor.showSelected()
+		end
+
+		function editor.setName(id, name)
+			if name == nil or name == "" then editor.refresh(); return end
+			apply("set", {object = id, name = name})
+		end
+
+		function editor.setTrack(id, value)
+			if editor.filling then return end
+			local track = tonumber(value)
+			if track == nil then editor.refresh(); return end
+			apply("set", {object = id, track = track})
+		end
+
+		function editor.setGroup(id, value)
+			if editor.filling then return end
+			apply("set", {object = id, group = tostring(value or "")})
+		end
+
+		function editor.setObjectId(id, value)
+			local objectId = math.tointeger(tonumber(value))
+			if objectId == nil then editor.refresh(); return end
+			apply("set", {object = id, objectId = objectId})
+		end
+
+		function editor.addObjects()
+			local document = editor.document
+			if document == nil then return end
+			local count = math.tointeger(tonumber(document:GetElementById("adm-count"):GetAttribute("value")))
+			if count == nil then editor.refresh(); return end
+			apply("addObjects", {count = count})
+		end
+
+		function editor.addBed()
+			apply("addBed", {})
+		end
+
+		function editor.selectedIds()
+			local ids = {}
+			for id in pairs(editor.selected or {}) do ids[#ids + 1] = id end
+			return ids
+		end
+
+		function editor.removeSelected()
+			local ids = editor.selectedIds()
+			if #ids == 0 then return end
+			editor.selected = {}
+			apply("remove", {objects = ids})
+		end
+
+		function editor.createFromTracks()
+			local tracks = gnubase.ui.projectSelection().tracks or {}
+			if #tracks == 0 then return end
+			apply("createFromTracks", {tracks = tracks})
+		end
+
+		function editor.applySourceTrackName()
+			local ids = editor.selectedIds()
+			if #ids == 0 then return end
+			apply("applySourceTrackName", {objects = ids})
+		end
+
+		function editor.load(document)
+			editor.document = document
+			editor.selected = {}
+			editor.anchor = nil
+			editor.listKey = nil
+			editor.typing = false
+			if not editor.subscribed then
+				editor.subscribed = true
+				local refresh = function() editor.refresh() end
+				gnubase.on("adm.changed", refresh)
+				gnubase.on("project.reset", refresh)
+				gnubase.on("track.added", refresh)
+				gnubase.on("track.removed", refresh)
+				gnubase.on("track.changed", refresh)
+			end
+			editor.refresh()
+		end
+	</script>
+</head>
+<body class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)" onunload="AdmAuthoring.document = nil"
+	data-i18n-document-title="adm.title">
+	<div id="toolbar" class="toolbar">
+		<span data-i18n="adm.format">Format</span>
+		<span id="adm-format" data-i18n="adm.formatDolbyAtmos">Dolby Atmos</span>
+		<span data-i18n="adm.count">Count</span>
+		<input id="adm-count" type="text" value="1" data-i18n-title="adm.countTip"/>
+		<button id="adm-add-objects" data-i18n="adm.addObjects" onclick="AdmAuthoring.addObjects()">Add Objects</button>
+		<button id="adm-add-bed" data-i18n="adm.addBed" onclick="AdmAuthoring.addBed()">Add Bed</button>
+		<button id="adm-remove" data-i18n="common.remove" onclick="AdmAuthoring.removeSelected()">Remove</button>
+		<button id="adm-functions" menu="adm-functions-menu" data-i18n="adm.functions">Functions</button>
+	</div>
+	<div class="adm-row adm-header">
+		<span class="adm-kind" data-i18n="adm.type">Type</span>
+		<span class="adm-name" data-i18n="adm.name">Name</span>
+		<span class="adm-track" data-i18n="adm.sourceTrack">Source Track</span>
+		<span class="adm-group" data-i18n="adm.objectGroup">Object Group</span>
+		<span class="adm-object-id" data-i18n="adm.objectId">Object ID</span>
+	</div>
+	<div id="adm-rows" class="adm-list" onmousedown="AdmAuthoring.select(event)"/>
+	<menu id="adm-functions-menu">
+		<menuitem id="adm-create-from-tracks" data-i18n="adm.createFromTracks" onclick="AdmAuthoring.createFromTracks()">Create Objects from Selected Tracks</menuitem>
+		<menuitem id="adm-apply-source-name" data-i18n="adm.applySourceTrackName" onclick="AdmAuthoring.applySourceTrackName()">Apply Source Track Name</menuitem>
+	</menu>
+</body>
+</rml>

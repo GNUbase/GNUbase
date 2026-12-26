@@ -5,6 +5,7 @@
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/admstructure.h"
 #include "engine/document/audiofunctions.h"
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
@@ -2952,7 +2953,9 @@ namespace gnubase::engine
 			list.erase(std::find(list.begin(), list.end(), id));
 
 			std::vector<ObjectId> channels;
-			for (const ObjectId removed : subtree(project, id))
+			const std::vector<ObjectId> removedTracks = subtree(project, id);
+			admTracksRemoved(project, removedTracks);
+			for (const ObjectId removed : removedTracks)
 			{
 				const Track& gone = project.trackById.at(removed);
 				if (gone.channel != 0)
@@ -5676,6 +5679,8 @@ namespace gnubase::engine
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (current.modulators != previous.modulators)
 					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
+				if (!(current.adm == previous.adm))
+					context.emit("adm.changed", admStructureJson(project));
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -9657,6 +9662,7 @@ namespace gnubase::engine
 		registerRecordingCommands(engine, jobs);
 		registerSelectionCommands(engine);
 		registerRenderCommands(engine);
+		registerAdmCommands(*this, engine);
 		registerExportQueueCommands(*this, engine);
 		registerMixdownResultCommand(*this, engine);
 		registerPoolCommands(engine, jobs);

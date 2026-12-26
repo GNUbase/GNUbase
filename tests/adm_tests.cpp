@@ -2,6 +2,7 @@
 // ADM Broadcast Wave export (#189, docs/features/object-audio.md).
 #include "engine/audio/admdocument.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
@@ -19,6 +20,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -337,4 +339,257 @@ TEST_CASE("adm.export creates its file's folder before it renders", "[integratio
 	const Json failed = finished(session.dir.path() / "Voice.wav" / "mix.wav"); // in a file
 	CHECK(failed.at("state") == "failed");
 	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("can't create the folder"));
+}
+
+namespace
+{
+	struct Structure
+	{
+		Json call(const std::string& command, Json parameters = Json::object())
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		std::string fails(const std::string& command, Json parameters)
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " succeeded: " << result.value.dump());
+			REQUIRE(!result.ok());
+			return result.error;
+		}
+
+		ObjectId track(const char* type, const std::string& name)
+		{
+			return call("track.add", {{"type", type}, {"name", name}}).at("track").at("id").get<ObjectId>();
+		}
+
+		static Json find(const Json& structure, ObjectId object)
+		{
+			for (const Json& each : structure.at("objects"))
+				if (each.at("id") == object)
+					return each;
+			FAIL("no ADM object " << object);
+		}
+
+		static ObjectId idOf(const Json& structure, int objectId)
+		{
+			for (const Json& each : structure.at("objects"))
+				if (each.at("objectId") == objectId)
+					return each.at("id").get<ObjectId>();
+			FAIL("no ADM object with ID " << objectId);
+		}
+
+		Engine engine;
+		Client client{engine};
+	};
+}
+
+TEST_CASE("the ADM object structure holds beds and objects with their source tracks, groups and IDs", "[integration]")
+{
+	Structure f;
+	Client& client = f.client;
+	CHECK(f.call("adm.get") ==
+		Json{{"objects", Json::array()}, {"groups", Json{"Dialog", "Music", "Effects", "Narration"}}});
+	const ObjectId bedTrack = f.track("group", "Bed");
+	const ObjectId voiceTrack = f.track("audio", "Voice");
+	const ObjectId musicTrack = f.track("instrument", "Music");
+	const ObjectId midiTrack = f.track("midi", "Notes");
+
+	std::mutex mutex;
+	std::vector<Json> changes;
+	const Listener listener(f.engine,
+		[&](const Event& event)
+		{
+			if (event.name == "adm.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				changes.push_back(event.data);
+			}
+		});
+
+	Json structure = f.call("adm.addObjects", {{"count", 2}});
+	REQUIRE(structure.at("objects").size() == 2);
+	CHECK(structure.at("objects").at(0) ==
+		Json{{"id", structure.at("objects").at(0).at("id")}, {"bed", false}, {"name", "Object 1"}, {"track", 0},
+			{"group", ""}, {"objectId", 1}});
+	CHECK(structure.at("objects").at(1).at("name") == "Object 2");
+	CHECK(structure.at("objects").at(1).at("objectId") == 2);
+	const ObjectId first = structure.at("objects").at(0).at("id").get<ObjectId>();
+	const ObjectId second = structure.at("objects").at(1).at("id").get<ObjectId>();
+
+	// A project has one bed. It is added to the list like the objects, with its own ID.
+	structure = f.call("adm.addBed", {{"name", "Main Bed"}, {"track", bedTrack}, {"group", "Music"}, {"objectId", 20}});
+	REQUIRE(structure.at("objects").size() == 3);
+	Json bed = structure.at("objects").at(2);
+	CHECK(bed.value("bed", false));
+	CHECK(bed.at("name") == "Main Bed");
+	CHECK(bed.at("track") == bedTrack);
+	CHECK(bed.at("group") == "Music");
+	CHECK(bed.at("objectId") == 20);
+	CHECK_THAT(f.fails("adm.addBed", Json::object()), ContainsSubstring("already has a bed"));
+
+	structure = f.call(
+		"adm.set", {{"object", first}, {"name", "Voice"}, {"track", voiceTrack}, {"group", "Dialog"}, {"objectId", 7}});
+	CHECK(Structure::find(structure, first) ==
+		Json{{"id", first}, {"bed", false}, {"name", "Voice"}, {"track", voiceTrack}, {"group", "Dialog"},
+			{"objectId", 7}});
+	CHECK(Structure::find(f.call("adm.set", {{"object", second}, {"track", musicTrack}}), second).at("track") ==
+		musicTrack);
+
+	// Refusals leave the structure as it was.
+	const Json before = f.call("adm.get");
+	CHECK_THAT(
+		f.fails("adm.set", {{"object", second}, {"track", voiceTrack}}), ContainsSubstring("already the source"));
+	CHECK_THAT(f.fails("adm.set", {{"object", second}, {"objectId", 7}}), ContainsSubstring("object ID 7"));
+	CHECK(!f.fails("adm.set", {{"object", second}, {"objectId", 129}}).empty());
+	CHECK_THAT(f.fails("adm.set", {{"object", second}, {"group", "Nope"}}), ContainsSubstring("group Nope"));
+	CHECK_THAT(f.fails("adm.set", {{"object", second}, {"track", midiTrack}}),
+		ContainsSubstring("no audio, group or instrument track"));
+	CHECK_THAT(f.fails("adm.set", {{"object", second}, {"name", ""}}), ContainsSubstring("name"));
+	CHECK_THAT(f.fails("adm.set", {{"object", 9999}, {"name", "x"}}), ContainsSubstring("no ADM object"));
+	CHECK_THAT(f.fails("adm.remove", {{"objects", {second, 9999}}}), ContainsSubstring("no ADM object"));
+	CHECK_THAT(f.fails("adm.remove", {{"objects", {second, second}}}), ContainsSubstring("twice"));
+	CHECK(f.call("adm.get") == before);
+	CHECK(f.call("project.get").at("adm") == before);
+
+	// The commands announce the structure, and undo puts it back.
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(!changes.empty());
+		CHECK(changes.back() == before);
+	}
+	run(client, "history.undo");
+	CHECK(Structure::find(f.call("adm.get"), second).at("track") == 0);
+	run(client, "history.redo");
+	CHECK(Structure::find(f.call("adm.get"), second).at("track") == musicTrack);
+}
+
+TEST_CASE("ADM objects come from selected tracks, groups and names, and the structure is saved with the project",
+	"[integration]")
+{
+	Structure f;
+	Client& client = f.client;
+	const ObjectId bedTrack = f.track("group", "Standard Bed");
+	const ObjectId drums = f.track("audio", "Drums");
+	const ObjectId bass = f.track("audio", "Bass");
+	const ObjectId midi = f.track("midi", "MIDI");
+	f.call("adm.addBed", {{"name", "Bed"}, {"track", bedTrack}});
+
+	Json structure = f.call("adm.createFromTracks", {{"tracks", {drums, bass}}});
+	REQUIRE(structure.at("objects").size() == 3);
+	CHECK(structure.at("objects").at(1) ==
+		Json{{"id", structure.at("objects").at(1).at("id")}, {"bed", false}, {"name", "Drums"}, {"track", drums},
+			{"group", ""}, {"objectId", 2}});
+	CHECK(structure.at("objects").at(2).at("name") == "Bass");
+	CHECK(structure.at("objects").at(2).at("track") == bass);
+	const ObjectId drumsObject = structure.at("objects").at(1).at("id").get<ObjectId>();
+	const ObjectId bassObject = structure.at("objects").at(2).at("id").get<ObjectId>();
+	CHECK_THAT(f.fails("adm.createFromTracks", {{"tracks", {drums}}}), ContainsSubstring("already the source"));
+	CHECK_THAT(f.fails("adm.createFromTracks", {{"tracks", {midi}}}),
+		ContainsSubstring("no audio, group or instrument track"));
+	CHECK_THAT(f.fails("adm.createFromTracks", {{"tracks", {drums, drums}}}), ContainsSubstring("twice"));
+	CHECK_THAT(f.fails("adm.createFromTracks", {{"tracks", {9999}}}), ContainsSubstring("no track 9999"));
+
+	// Apply Source Track Name takes the current name of the source track.
+	run(client, "track.set", {{"track", bass}, {"name", "Bass Guitar"}});
+	structure = f.call("adm.applySourceTrackName", {{"objects", {drumsObject, bassObject}}});
+	CHECK(Structure::find(structure, bassObject).at("name") == "Bass Guitar");
+	CHECK(Structure::find(structure, drumsObject).at("name") == "Drums");
+	// An object without a source track keeps its name.
+	structure = f.call("adm.addObjects");
+	const ObjectId loose = structure.at("objects").at(3).at("id").get<ObjectId>();
+	CHECK(f.call("adm.applySourceTrackName", {{"objects", {loose}}}).at("objects").at(3).at("name") == "Object 3");
+
+	// Object groups: assigning needs a group of the list; removing one clears it from its objects.
+	f.call("adm.set", {{"object", drumsObject}, {"group", "Effects"}});
+	structure = f.call("adm.setGroups", {{"groups", {"Dialog", "Music"}}});
+	CHECK(structure.at("groups") == Json{"Dialog", "Music"});
+	CHECK(Structure::find(structure, drumsObject).at("group") == "");
+	CHECK_THAT(f.fails("adm.setGroups", {{"groups", {"Dialog", "Dialog"}}}), ContainsSubstring("twice"));
+	CHECK_THAT(f.fails("adm.setGroups", {{"groups", {"Dialog", ""}}}), ContainsSubstring("empty"));
+	CHECK_THAT(f.fails("adm.set", {{"object", bassObject}, {"group", "Effects"}}), ContainsSubstring("group Effects"));
+
+	// Removing objects frees their IDs, which the next objects take.
+	f.call("adm.set", {{"object", bassObject}, {"objectId", 5}});
+	structure = f.call("adm.remove", {{"objects", {bassObject, loose}}});
+	CHECK(structure.at("objects").size() == 2);
+	structure = f.call("adm.addObjects");
+	CHECK(structure.at("objects").at(2).at("objectId") == 3); // the lowest free ID
+
+	// Undo takes back the addition and the removal, redo makes them again.
+	run(client, "history.undo");
+	CHECK(f.call("adm.get").at("objects").size() == 2);
+	run(client, "history.undo");
+	CHECK(f.call("adm.get").at("objects").size() == 4);
+	run(client, "history.redo");
+	CHECK(f.call("adm.get").at("objects").size() == 2);
+	run(client, "history.redo");
+	CHECK(f.call("adm.get").at("objects").size() == 3);
+
+	// The structure is saved with the project and loaded again.
+	f.call("adm.set", {{"object", drumsObject}, {"group", "Music"}});
+	const Json saved = f.call("adm.get");
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "adm.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	run(client, "project.new");
+	CHECK(f.call("adm.get").at("objects").empty());
+	CHECK(f.call("adm.get").at("groups") == Json{"Dialog", "Music", "Effects", "Narration"});
+	run(client, "project.load", {{"path", file}});
+	CHECK(f.call("adm.get") == saved);
+
+	// Removing a source track leaves the object without one, and undo gives it back.
+	run(client, "track.remove", {{"track", drums}});
+	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("track") == 0);
+	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("name") == "Drums");
+	run(client, "history.undo");
+	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("track") == drums);
+
+	// Objects are limited to 128, and IDs to 1 to 128.
+	CHECK(!f.fails("adm.addObjects", {{"count", 0}}).empty());
+	CHECK(!f.fails("adm.addObjects", {{"count", 129}}).empty());
+	Structure full;
+	full.track("audio", "Only");
+	full.call("adm.addObjects", {{"count", 128}});
+	CHECK_THAT(full.fails("adm.addObjects", Json::object()), ContainsSubstring("128"));
+	CHECK_THAT(full.fails("adm.addBed", Json::object()), ContainsSubstring("object ID"));
+}
+
+TEST_CASE("a loaded ADM structure drops what can't be used", "[unit]")
+{
+	Engine engine;
+	Client client{engine};
+	const ObjectId first =
+		run(client, "track.add", {{"type", "audio"}, {"name", "One"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId second =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Two"}}).at("track").at("id").get<ObjectId>();
+	run(client, "adm.addObjects", {{"count", 2}});
+	run(client, "adm.set", {{"object", Structure::idOf(run(client, "adm.get"), 1)}, {"track", first}});
+	run(client, "adm.set", {{"object", Structure::idOf(run(client, "adm.get"), 2)}, {"track", second}});
+	Json project = run(client, "project.get");
+	Json& objects = project.at("adm").at("objects");
+	objects.at(0)["track"] = 9999;   // no such track
+	objects.at(1)["track"] = first;  // but a usable one
+	objects.at(1)["group"] = "Nope"; // no such group
+	objects.at(0)["objectId"] = 50;
+	objects.at(1)["objectId"] = 50; // IDs twice
+	objects.push_back(
+		Json{{"id", 9999}, {"bed", true}, {"name", "Bad Bed"}, {"track", first}, {"group", ""}, {"objectId", 9999}});
+	std::vector<std::string> warnings;
+	const Project loaded = projectFromJson(project, &warnings);
+	REQUIRE(loaded.adm.objects.size() == 3);
+	CHECK(loaded.adm.objects.at(0).track == 0);
+	CHECK(loaded.adm.objects.at(1).track == first);
+	CHECK(loaded.adm.objects.at(1).group.empty());
+	CHECK(loaded.adm.objects.at(2).track == 0); // first is the source of the object before it
+	CHECK(loaded.adm.objects.at(0).objectId == 50);
+	CHECK(loaded.adm.objects.at(1).objectId != 50);
+	CHECK((loaded.adm.objects.at(1).objectId >= 1 && loaded.adm.objects.at(1).objectId <= 128));
+	CHECK(loaded.adm.objects.at(2).objectId != 9999);
+	CHECK((loaded.adm.objects.at(2).objectId >= 1 && loaded.adm.objects.at(2).objectId <= 128));
+	CHECK(loaded.adm.objects.at(2).objectId != loaded.adm.objects.at(0).objectId);
+	CHECK(!warnings.empty());
 }

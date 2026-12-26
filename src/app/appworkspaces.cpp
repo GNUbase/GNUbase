@@ -53,6 +53,9 @@ namespace gnubase::app
 			"arranger", [this] { return m_arrangerWindow; },
 			opener([this] { return m_shell.find(m_arrangerWindow) != nullptr; }, [this] { toggleArranger(); }));
 		m_docking.addWindow(
+			"admAuthoring", [this] { return m_admWindow; },
+			opener([this] { return m_shell.find(m_admWindow) != nullptr; }, [this] { toggleAdmAuthoring(); }));
+		m_docking.addWindow(
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(

@@ -37,6 +37,7 @@ add_executable(gnubase-tests
 	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
 	adm_tests.cpp
+	adm_ui_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
 	appwindows_ui_tests.cpp

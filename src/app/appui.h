@@ -170,6 +170,11 @@ namespace gnubase::app
 		// and on the inspector's Arranger Track section (reference manual pp. 164, 405).
 		void openArranger();
 		ui::WindowId arrangerWindow() const { return m_arrangerWindow; }
+		// Opens the ADM authoring window (#189, resources/ui/adm-authoring.rml, docs/features/object-audio.md), or
+		// closes it if it is open: the UI command window.admAuthoring. Its script follows the object structure through
+		// the engine API.
+		void toggleAdmAuthoring();
+		ui::WindowId admAuthoringWindow() const { return m_admWindow; }
 		// Opens the Control Room window (#191, resources/ui/control-room.rml, docs/features/control-room.md), or closes
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
@@ -707,6 +712,7 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
+		ui::WindowId m_admWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
