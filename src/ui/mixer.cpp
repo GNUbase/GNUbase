@@ -534,16 +534,31 @@ namespace gnubase::ui
 			return rml + "</div>";
 		}
 
-		// Where a channel plays: its output, its direct routing destinations and its sends' destinations.
-		std::vector<Json> routing(const Json& channel)
+		// The array of a JSON object with that key, without copying it as value() would; an empty one if it has none.
+		const Json& listOf(const Json& object, const char* key)
 		{
-			std::vector<Json> to{channel.value("output", Json())};
+			static const Json none = Json::array();
+			const auto found = object.find(key);
+			return found != object.end() && found->is_array() ? *found : none;
+		}
+
+		// Where a channel plays: its output, its direct routing destinations and its sends' destinations, 0 for none.
+		// It is asked for every channel for each strip's lists, so it copies no JSON (#1880).
+		std::vector<uint64_t> routing(const Json& channel)
+		{
+			std::vector<uint64_t> to;
+			const auto add = [&to](const Json& from, const char* key)
+			{
+				const auto id = from.find(key);
+				to.push_back(id != from.end() && id->is_number_integer() ? id->get<uint64_t>() : 0);
+			};
+			add(channel, "output");
 			const auto direct = channel.find("directRouting");
 			if (direct != channel.end() && direct->is_object())
-				for (const Json& route : direct->value("routes", Json::array()))
-					to.push_back(route.value("destination", Json()));
-			for (const Json& send : channel.value("sends", Json::array()))
-				to.push_back(send.value("destination", Json()));
+				for (const Json& route : listOf(*direct, "routes"))
+					add(route, "destination");
+			for (const Json& send : listOf(channel, "sends"))
+				add(send, "destination");
 			return to;
 		}
 
@@ -627,9 +642,9 @@ namespace gnubase::ui
 
 	bool anyChannelHas(const Json& project, const std::string& state)
 	{
-		const Json channels = project.value("channels", Json::array());
+		const Json& channels = listOf(project, "channels");
 		// A folder without a group channel has a mute and solo of its own (#2745).
-		const Json tracks = project.value("tracks", Json::array());
+		const Json& tracks = listOf(project, "tracks");
 		return std::any_of(channels.begin(), channels.end(),
 				   [&state](const Json& channel)
 				   {
@@ -704,9 +719,8 @@ namespace gnubase::ui
 		std::set<uint64_t> routed; // what an audio channel plays or sends into
 		for (const Json& each : *channels)
 			if (each.at("format") != engine::formatName(engine::ChannelFormat::None))
-				for (const Json& id : routing(each))
-					if (id.is_number_integer())
-						routed.insert(id.get<uint64_t>());
+				for (const uint64_t id : routing(each))
+					routed.insert(id);
 		// Few plugins have side-chaining on, so only those look up their track.
 		const auto offer = [&](const Json& plugin, const char* sources, uint64_t host, const std::string& name)
 		{
@@ -729,10 +743,8 @@ namespace gnubase::ui
 	{
 		// A direct routing slot's destination choices: the channel's output choices without the destinations another
 		// slot of the channel already uses (#108).
-		widgets::Options directRoutingChoices(
-			const Json& project, const std::string& type, uint64_t channel, const Json& channelJson, size_t slot)
+		widgets::Options directRoutingChoices(widgets::Options options, const Json& channelJson, size_t slot)
 		{
-			widgets::Options options = outputChoices(project, type, channel);
 			const auto direct = channelJson.find("directRouting");
 			const Json routes = direct != channelJson.end() && direct->is_object()
 				? direct->value("routes", Json::array())
@@ -859,9 +871,8 @@ namespace gnubase::ui
 			const auto channel = std::find_if(
 				channels->begin(), channels->end(), [next](const Json& each) { return each.at("id") == next; });
 			if (channel != channels->end())
-				for (const Json& id : routing(*channel))
-					if (id.is_number_integer())
-						pending.push_back(id.get<uint64_t>());
+				for (const uint64_t id : routing(*channel))
+					pending.push_back(id);
 		}
 		return false;
 	}
@@ -1815,7 +1826,7 @@ namespace gnubase::ui
 			return;
 		}
 		m_loading = true;
-		m_binding.send("project.get", Json::object(),
+		m_binding.projectReads().read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -1825,6 +1836,14 @@ namespace gnubase::ui
 				{
 					m_project = result.value;
 					m_channels = mixerChannels(m_project);
+					// A channel that went leaves the locks. Only here, not in show(): the view's answer, with its
+					// locks, can come before the project's, with no channels or those of the project before.
+					for (std::set<uint64_t>* locks : {&m_lockedLeft, &m_lockedRight})
+						for (auto i = locks->begin(); i != locks->end();)
+							i = std::any_of(m_channels.begin(), m_channels.end(),
+									[id = *i](const MixerChannel& c) { return c.id == id; })
+								? std::next(i)
+								: locks->erase(i);
 					m_projectRead = m_binding.handed();
 					show();
 				}
@@ -2045,28 +2064,12 @@ namespace gnubase::ui
 		settleClicks();
 		for (const MixerChannel* channel : shown)
 			updateStrip(*m_stripOf.at(channel->id), *channel);
-		// A channel that went leaves the selection and the locks; the strips show which are selected.
+		// A channel that went leaves the selection; the strips show which are selected.
 		for (auto i = m_selected.begin(); i != m_selected.end();)
 		{
 			if (std::none_of(
 					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
 				i = m_selected.erase(i);
-			else
-				++i;
-		}
-		for (auto i = m_lockedLeft.begin(); i != m_lockedLeft.end();)
-		{
-			if (std::none_of(
-					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
-				i = m_lockedLeft.erase(i);
-			else
-				++i;
-		}
-		for (auto i = m_lockedRight.begin(); i != m_lockedRight.end();)
-		{
-			if (std::none_of(
-					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
-				i = m_lockedRight.erase(i);
 			else
 				++i;
 		}
@@ -3115,6 +3118,7 @@ namespace gnubase::ui
 		const std::string highest = widgets::format(m_project.value("maxVolume", 6.0F));
 		const widgets::Options destinations =
 			sendDestinations(m_project, m_channels, channel.id, channel.track != 0 && m_actions.addEffectTrack);
+		const widgets::Options outputs = outputChoices(m_project, channel.type, channel.id); // also the direct routes'
 		for (Rml::Element* control : controls)
 		{
 			const std::string param = attribute(*control, "param");
@@ -3164,9 +3168,7 @@ namespace gnubase::ui
 			if (param == "input" || param == "output")
 			{
 				if (value.is_number())
-					widgets::fill(*control,
-						param == "input" ? inputChoices(m_project, channel.id)
-										 : outputChoices(m_project, channel.type, channel.id),
+					widgets::fill(*control, param == "input" ? inputChoices(m_project, channel.id) : outputs,
 						std::to_string(value.get<uint64_t>()));
 			}
 			else if (param.rfind("directRouting.routes.", 0) == 0 && gnubase::text::endsWith(param, ".destination"))
@@ -3175,8 +3177,8 @@ namespace gnubase::ui
 				{
 					const std::vector<std::string> keys = paramPath(param);
 					const size_t slot = std::stoul(keys[2]) - 1;
-					widgets::fill(*control, directRoutingChoices(m_project, channel.type, channel.id, json, slot),
-						std::to_string(value.get<uint64_t>()));
+					widgets::fill(
+						*control, directRoutingChoices(outputs, json, slot), std::to_string(value.get<uint64_t>()));
 				}
 			}
 			else if (control->GetTagName() == "select" && param.rfind("sends.", 0) == 0 &&
@@ -3198,7 +3200,7 @@ namespace gnubase::ui
 	{
 		if (channel.track == 0 && channel.bus == nullptr)
 			return;
-		const Json automation = m_project.value("automation", Json::array());
+		const Json& automation = listOf(m_project, "automation");
 		bool any = false;
 		bool allRead = true;
 		bool writing = false;
