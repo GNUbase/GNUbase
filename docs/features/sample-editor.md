@@ -58,15 +58,18 @@ event; `all` edits the existing clip and adjusts its other events, including ina
 locked audio parts refuse edits. Each edit is one undo step, restoring the original clip, media and events. Clip
 regions, hitpoints, event offsets, lengths, fades, volume points and snap points follow the changed range; empty regions
 and events disappear. Warped clips and edited definition grids are supported by version 3. Musical mode, tempo and
-surviving beat numbers stay. Grid points inside replaced audio are removed; later points move by the inserted length
-minus the removed length. Warp anchors follow the same rule in both source and target coordinates; an anchor is removed
-if either coordinate is inside replaced audio. Insert Silence moves anchors at its start with the audio to the right.
-Surviving segments outside the splice keep their stretch. A removed grid start collapses to the splice, bounded by the
-new clip end; beat edits that collide with it and warp anchors at clip endpoints disappear. Event fades map their
-played-time boundaries back to source frames, through the edit, and into the new warp, within the new fade room. Clip
-fades remain in source frames. Copy keeps the definition and warp intact and copies the source samples. Draw preserves
-timing. The internal completion commands `sampleEditor.applyProcess` and `sampleEditor.finishProcess` accept only
-engine-posted work; clients use `sampleEditor.process`.
+surviving beat numbers stay. Warp markers' positions follow the audio frames, while their targets, the grid start and
+the edited beats move by where the edit is heard through the clip's warp before it (`clipWarpMap`, `heardMap` in
+`warp.h`, shared with `moveWarp`): what plays in front of the edit stays exactly where it was, and each stretch outside
+the splice keeps its stretch. The removed audio is heard from where its start plays to where its end plays. Warp anchors
+and beats inside the replaced audio are removed, and an anchor is dropped if its target is inside the replaced audio's
+heard span. Insert Silence inserts its frames with the heard length of the audio at its start (its frames times the
+warp's local slope), moving the anchors at its start and what follows it right. A grid start inside the replaced heard
+span collapses to the splice, bounded by the new clip end; beat edits that collide with it and warp anchors at clip
+endpoints disappear. Event fades map their played-time boundaries back to source frames, through the edit, and into
+the new warp, within the new fade room. Clip fades remain in source frames. Copy keeps the definition and warp intact
+and copies the source samples. Draw preserves timing. The internal completion commands `sampleEditor.applyProcess` and
+`sampleEditor.finishProcess` accept only engine-posted work; clients use `sampleEditor.process`.
 
 A clip with offline processing ([offline-processing.md](offline-processing.md)) refuses these edits, except Copy, until
 `clip.makeProcessingPermanent` has made its processing permanent.
@@ -289,7 +292,8 @@ within its visible range instead of repeating cached block peaks.
 
 - `tests/sampleeditor_tests.cpp`: Process Cut, Copy, Paste, Delete and Insert Silence with definition edits and warp
   markers, musical mode on and off, surviving beat numbers, moved source and target anchors, insertion boundaries,
-  removed grid starts and empty clips; musical timing and event fades through an edited grid, source-frame clip fades,
+  anchors and definition grids in front of an edit staying where they play, targets and grids moving by where the edit
+  is heard, and empty clips; musical timing and event fades through an edited grid, source-frame clip fades,
   warped crossfades bounded by played fade room, zero fades across project/clip sample rates (musical and unwarped
   events), Draw preserving warped clips and edited grids, exact replacement samples and undo/redo.
 - `tests/sampleeditor_tests.cpp`: Draw replacing one stereo channel with exact samples, unchanged clip regions and event

@@ -132,6 +132,22 @@ namespace gnubase::engine
 	// when the edit that raised it is taken back, even after some of them.
 	constexpr double g_maxMovedTempo = 1e6;
 
+	// A clip's free warp markers and ends as a map from clip frames to the frames they play at.
+	std::vector<dsp::WarpPoint> clipWarpMap(const ClipWarp& warp, time::Samples length);
+
+	// Where an edit took a clip's audio: the map from where it was heard before the edit to where it is heard now,
+	// for the clip's warp map old before the edit. at takes an audio frame before the edit to its frame after,
+	// linear between the old audio frames in breaks, which must lie within the clip. Audio in front of the first
+	// break plays as before, and each stretch between breaks keeps its played shape, scaled by how many frames the
+	// edit gave it. breaks here are where the given audio frames are heard before the edit.
+	struct HeardMap
+	{
+		std::vector<dsp::WarpPoint> map;
+		std::vector<double> breaks;
+	};
+	HeardMap heardMap(
+		const std::vector<dsp::WarpPoint>& old, const std::function<double(double)>& at, std::vector<double> breaks);
+
 	// Moves a clip's warp with its audio, whose frames an edit took to at(frame), linear between breaks, frames of the
 	// clip before the edit, when it was oldLength frames long and at length frames now: its markers, and its grid. The
 	// markers' targets and the grid aren't frames of the audio but of where it is heard, so they go by where the breaks

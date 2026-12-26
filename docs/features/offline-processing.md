@@ -32,12 +32,12 @@ the sample editor's Cut, Paste and Delete use too): the offsets and lengths of a
 fades, volume curves and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event
 keeps its position and at least one frame; events after it on the track stay where they are. Quantize origins go.
 
-The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`): a warp marker's position is a frame of the
-audio, but its target is where that audio plays, so targets move with the section as the markers play it. Audio in front
-of a section plays as before. The definition grid goes with the audio too: its tempo changes with the audio at the
-clip's end, and the beats around the ends of a section become edited beats where the audio went. That tempo can leave
-the 1 to 999 BPM that `clip.setWarp` takes (120 BPM with a Time Stretch of 10 % is 1200), and is kept as it is, so that
-it comes back.
+The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`, on the heard map `heardMap` that the sample
+editor's edits use too): a warp marker's position is a frame of the audio, but its target is where that audio plays, so
+targets move with the section as the markers play it. Audio in front of a section plays as before. The definition grid
+goes with the audio too: its tempo changes with the audio at the clip's end, and the beats around the ends of a section
+become edited beats where the audio went. That tempo can leave the 1 to 999 BPM that `clip.setWarp` takes (120 BPM with
+a Time Stretch of 10 % is 1200), and is kept as it is, so that it comes back.
 
 When the process goes, or is bypassed, what lies on the clip goes back, with some limits: quantize origins stay gone,
 and after a process that shortens the audio, positions return only to within its rounding, and hitpoints, regions and
