@@ -483,7 +483,7 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	studio.engine.renderAcrossNextGraph(static_cast<uint64_t>(g_block));
 	run(studio.client, "track.add", {{"type", "audio"}});
 	studio.end += g_block;
-	studio.render(4 * beatFrames - g_block);
+	studio.render((4 * beatFrames) - g_block);
 
 	// The bar's first beat clicks with accent 1 again every four beats, so skipping three beats compares the next
 	// capture with the first one like with like. Skips without capturing them.
@@ -530,7 +530,7 @@ TEST_CASE("the metronome click plays on the control room channel, the phones and
 	{
 		const double step = static_cast<double>(i + 1) / static_cast<double>(g_block);
 		CHECK(std::abs(glideL[i] - (first.at(3)[i] * step)) < 1e-5); // left: 0 up to center
-		CHECK(std::abs(glideR[i] - (first.at(4)[i] * (1.0 + (centerLeft - 1.0) * step) / centerLeft)) < 1e-5);
+		CHECK(std::abs(glideR[i] - (first.at(4)[i] * (1.0 + ((centerLeft - 1.0) * step)) / centerLeft)) < 1e-5);
 	}
 	studio.render(beatFrames - g_block); // the rest of the beat
 
@@ -577,7 +577,7 @@ TEST_CASE("the control room's click is as late as the mix when the project has l
 	render(g_block);
 	render(g_block); // the control room glides in
 	run(client, "transport.play");
-	render(2 * 24000); // two beats
+	render(2 * static_cast<int64_t>(24000)); // two beats
 
 	const auto mix = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", end}})
 						 .at("samples")
@@ -604,7 +604,7 @@ TEST_CASE("the control room's click is as late as the mix when the project has l
 	REQUIRE(own >= 0);
 	REQUIRE(onMix >= 0);
 	CHECK(own == onMix);
-	CHECK(onMix >= 2 * g_block + latency); // the beat's click plus the insert's latency, not just the beat's
+	CHECK(onMix >= (2 * g_block) + latency); // the beat's click plus the insert's latency, not just the beat's
 	run(client, "transport.stop");
 }
 
