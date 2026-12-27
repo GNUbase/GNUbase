@@ -160,12 +160,12 @@ every Reset All, also of a set that had its defaults, so the app can fit the win
   An element out of the flow that isn't a section, such as an open setup pane inside the container, takes no room.
   So the room, not a fixed width, decides: at another UI scale, with wider labels such as the snap type Events + Grid
   + Cursor, and after the setup pane hid sections. Parts of sections with `fit="spare"`, such as the quantize
-  section's Warp Quantize On/Off ([audio-quantize.md](audio-quantize.md)), go before any section does, the last one
-  first: they get `.no-room` while the shown sections fit only without them, and the style keeps their width the same
-  way. The room a part gives up counts only for its own section: when that section goes too, the sections before it
-  don't get it. If the room changed the classes, the shell lays the window out again before drawing it, so it draws
-  no frame with sections over each other, and fitting costs no layout of its own: it reads the widths of the layout
-  the draw makes anyway, and windows that don't draw aren't fitted.
+  section's Warp Quantize On/Off ([audio-quantize.md](audio-quantize.md)) and the state buttons' R and W, go before
+  any section does, the last one first: they get `.no-room` while the shown sections fit only without them, and the
+  style keeps their width the same way. The room a part gives up counts only for its own section: when that section
+  goes too, the sections before it don't get it. If the room changed the classes, the shell lays the window out again
+  before drawing it, so it draws no frame with sections over each other, and fitting costs no layout of its own: it
+  reads the widths of the layout the draw makes anyway, and windows that don't draw aren't fitted.
 - **Defaults.** The set's first container in the document says which sections there are, their default order and which
   are hidden by default. Not every container has every section: only audio channels have the mixer's EQ section
   (p. 479), so on a project whose first track is a MIDI track the first channel has none. A section that a later

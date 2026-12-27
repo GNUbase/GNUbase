@@ -924,6 +924,15 @@ namespace gnubase::engine::settings
 					"added to the project by importing (audioFile.import) or recording (recording.add), its clip's "
 					"hitpoints are detected automatically, as clip.detectHitpoints does, in a job of its own.",
 					Json{{"type", "boolean"}}, true, true},
+				{"editing.automationFollowsEvents",
+					"Automation Follows Events (reference manual p. 874): the automation of moved events and parts "
+					"moves "
+					"along. automation.set's followsEvents, which sets it.",
+					Json{{"type", "boolean"}}, false},
+				{"editing.automationWriteMode",
+					"The global automation write mode (reference manual pp. 885-887): touch, latch or crossover. "
+					"automation.set's writeMode, which sets it.",
+					Json{{"type", "string"}, {"enum", {"touch", "latch", "crossover"}}}, "latch"},
 				{"editing.autoTrackColor",
 					"The color new tracks get when none is given (reference manual p. 1621): default (the default "
 					"color), previous (the color of the track above), previousPlusOne (the color after that one in "

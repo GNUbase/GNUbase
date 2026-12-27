@@ -6,8 +6,8 @@ modal; the window shows the same content. Its documents are `resources/ui/settin
 categories, and the dialogs' own documents beside it; the code is `src/app/appsettings.cpp` (`app::AppUi`).
 
 - **Opening it.** The menu items and the commands of before open the window on their category:
-  `window.preferences`, `window.keyCommands`, `window.projectSetup`, `window.audioConnections` (F4) and
-  `window.studioSetup`. `window.settings`, without a default key, opens it on the category it showed last. There is one
+  `window.preferences`, `window.keyCommands`, `window.projectSetup` (Shift+S), `window.audioConnections` (F4)
+  and `window.studioSetup`. `window.settings`, without a default key, opens it on the category it showed last. There is one
   window: opening it again brings it to the front.
 - **Categories.** Each is the dialog's document ([preferences.md](preferences.md), [key-commands.md](key-commands.md),
   [project-setup.md](project-setup.md), [routing.md](routing.md), [studio-setup.md](studio-setup.md)), loaded when it
