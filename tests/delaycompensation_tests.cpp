@@ -881,8 +881,10 @@ TEST_CASE("clips on a track with a late internal input line up in playback and e
 	checkSame(project.exported(range, "late"), expected);
 }
 
-TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[integration]")
+TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integration]")
 {
+	const int route = GENERATE(0, 1, 2); // its own part, a routed MIDI track, or a MIDI send
+	CAPTURE(route);
 	RenderSession project;
 	Client& client = project.client;
 	const auto source = project.addTrack("Side-chain source");
@@ -906,13 +908,28 @@ TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[
 			.at("lane")
 			.at("id");
 	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	ObjectId midiTrack = track;
+	if (route != 0)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+		midiTrack = added.at("track").at("id").get<ObjectId>();
+		const Json midiChannel = added.at("channel").at("id");
+		if (route == 1)
+			run(client, "channel.set", {{"channel", midiChannel}, {"output", channel}});
+		else
+			run(client, "channel.set",
+				{{"channel", midiChannel},
+					{"midiSends", {{"pre", true}, {"slots", {{{"effect", "transformer"}, {"output", channel}}}}}}});
+	}
 	const Json part =
-		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 12000}}).at("part").at("id");
+		run(client, "midiPart.add", {{"track", midiTrack}, {"position", 0}, {"length", 12000}}).at("part").at("id");
 	run(client, "note.add",
 		{{"part", part},
 			{"notes",
 				{{{"position", gnubase::test::ticks(1400)}, {"length", gnubase::test::ticks(900)}, {"pitch", 60},
 					{"velocity", 0.5}}}}});
+	run(client, "controller.add",
+		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
 	run(client, "instrument.setSideChain",
 		{{"channel", channel}, {"sideChain", {{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}}}});
 	const Json range = {{"start", g_eventStart}, {"end", 3000}};
@@ -922,6 +939,25 @@ TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[
 	REQUIRE(silent(expected, 2600, expected.size()));
 	project.addLatency(source.channel);
 	checkSame(project.exported(range, "sideChainLatency"), expected);
+
+	const auto pedals = [&]
+	{
+		std::vector<int> values;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == channel && bytes.at(0) == 0xB0 && bytes.at(1) == 64)
+				values.push_back(bytes.at(2));
+		return values;
+	};
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.locate", {{"position", 1000}}); // chase the pedal already held there
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(pedals().empty());
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(pedals() == std::vector<int>{127});
 }
 
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
