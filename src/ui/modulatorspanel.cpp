@@ -357,7 +357,11 @@ namespace gnubase::ui
 		const bool on = !sideChain.empty();
 		std::string sources;
 		for (const auto& [channel, name] : sideChainSources())
-			sources += R"(<option value=")" + std::to_string(channel) + R"(">)" + encode(name) + R"(</option>)";
+			sources += R"(<option value=")";
+		sources += std::to_string(channel);
+		sources += R"(">)";
+		sources += encode(name);
+		sources += R"(</option>)";
 		// Every source shows as its own row (a modulator can have eight, pp. 1075-1076), with its source, level and
 		// pre-fader and one to remove it; one more adds a source.
 		std::string rows;
@@ -369,7 +373,9 @@ namespace gnubase::ui
 			rows += std::to_string(i);
 			rows += R"(">)<select action="sidechainSource" title=")";
 			rows += encode(m_strings.text("modulators.sidechainSourceTip"));
-			rows += R"(">)" + sources + R"(</select>)";
+			rows += R"(">)";
+			rows += sources;
+			rows += R"(</select>)";
 			rows += R"(<valuefield action="sidechainLevel" min="-144" max=")";
 			rows += levelMax;
 			rows += R"(" step="0.5" decimals="1" value=")";
@@ -390,8 +396,11 @@ namespace gnubase::ui
 			rows += R"(</button></div>)";
 		}
 		if (sideChain.size() < 8)
-			rows += R"(<button action="sidechainAdd" title=")" + encode(m_strings.text("modulators.sidechainAddTip")) +
-				R"(">)" + encode(m_strings.text("modulators.sidechainAdd")) + R"(</button>)";
+			rows += R"(<button action="sidechainAdd" title=")";
+		rows += encode(m_strings.text("modulators.sidechainAddTip"));
+		rows += R"(">)";
+		rows += encode(m_strings.text("modulators.sidechainAdd"));
+		rows += R"(</button>)";
 		return std::string(
 				   R"(<div class="modulator-sidechain"><button type="toggle" action="sidechain" class="sidechain-toggle")") +
 			(on ? R"( checked="")" : "") + R"( title=")" + encode(m_strings.text("modulators.sidechainTip")) + R"(">)" +
