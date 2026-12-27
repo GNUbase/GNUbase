@@ -464,6 +464,7 @@ namespace gnubase::ui
 			added->SetClass("audio-part-editor", true);
 			m_audio =
 				std::make_unique<AudioPartEditor>(m_binding, m_strings, *added, m_name, m_commandRunner, m_openSample);
+			m_audio->setPlaybackPosition(m_playbackPosition);
 		}
 		else
 		{
@@ -480,6 +481,8 @@ namespace gnubase::ui
 		m_playbackPosition = std::move(read);
 		if (m_keys)
 			m_keys->setPlaybackPosition(m_playbackPosition);
+		if (m_audio)
+			m_audio->setPlaybackPosition(m_playbackPosition);
 	}
 
 	void MidiEditor::setDrumMapSetup(std::function<void()> open)

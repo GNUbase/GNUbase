@@ -265,7 +265,8 @@ namespace gnubase::app
 				"editor.",
 				nullptr},
 			{"view.autoScroll",
-				"Switches the auto-scroll of the project window, or of the focused key or drum editor, on or off.",
+				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
+				"or off.",
 				"F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
@@ -1746,6 +1747,14 @@ namespace gnubase::app
 					ui::parseTime(ui::TimeFormat::Timecode, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
 			});
+		// For panels that measure how long a button was held, like the control room's Talk: seconds since the UI
+		// started, with fractions, where os.time counts whole seconds only.
+		m_lua.addFunction("ui.elapsedTime",
+			[](const engine::Json&)
+			{
+				auto* system = Rml::GetSystemInterface();
+				return engine::Json(system != nullptr ? system->GetElapsedTime() : 0.0);
+			});
 		m_keys.add({"window.preferences",
 			"Opens the settings window on the user's preferences, page by page, with their presets.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("preferences"); }});
@@ -2212,9 +2221,9 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
-				// F switches the focused key or drum editor's own auto-scroll (pp. 316, 1192).
+				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -5730,11 +5739,18 @@ namespace gnubase::app
 				return;
 			}
 		if (id == "view.autoScroll")
+		{
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
 				return;
 			}
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->toggleAutoScroll();
+				return;
+			}
+		}
 		// The nudge commands act on the focused audio part editor's selected events.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
