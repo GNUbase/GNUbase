@@ -213,6 +213,12 @@ TEST_CASE("the C++-built panels have help texts", "[ui]")
 	test::UiApp app({1200, 800});
 	app.appUi().showProject();
 	app.call("track.add", {{"type", "audio"}});
+	// The list builds the row once the display has taken the project read the add asks for; the engine
+	// answers that on its own thread, so the step right after the call may not have handed it on yet (it
+	// lost that race on CI's loaded Linux runners). Wait for the row, as the tests that read the track
+	// list do.
+	REQUIRE(app.waitUntil(
+		[&app] { return app.ui().dom(std::nullopt, ".track-list listitem", 0).at("elements").size() == 1; }));
 	app.shell().step(std::chrono::milliseconds(0));
 	Rml::ElementDocument* project = app.main().context().GetDocument(0);
 	REQUIRE(project != nullptr);
