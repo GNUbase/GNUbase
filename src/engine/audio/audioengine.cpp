@@ -1321,7 +1321,17 @@ namespace gnubase::engine
 			if (source >= 0)
 				desc.nodes[static_cast<size_t>(source)].processor =
 					std::make_shared<TrackPlayer>(playlist, channel.id, m_playback);
+			// Auditioning and scrubbing play the events where they are, without the track's delay (#2930).
 			m_auditionTracks[channel.track] = {channel.id, playlist};
+			if (channel.delay != 0)
+			{
+				RenderChannel placed;
+				placed.autoFades = channel.autoFades;
+				placed.audioEvents = channel.audioEvents;
+				moveAudio(placed.audioEvents, -channel.delay);
+				m_auditionTracks[channel.track].playlist =
+					std::make_shared<const Playlist>(makePlaylist(snapshot, placed, m_treatMutedAudioLikeDeleted));
+			}
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
@@ -1868,7 +1878,8 @@ namespace gnubase::engine
 		return m_slots->load(slot, std::move(action));
 	}
 
-	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(ObjectId slot, plugin::StateContext context)
+	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(
+		ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		if (!m_slots)
 		{
@@ -1877,7 +1888,7 @@ namespace gnubase::engine
 			promise.set_value({});
 			return {0, std::move(result)};
 		}
-		return m_slots->saveState(slot, context);
+		return m_slots->saveState(slot, context, own);
 	}
 
 	plugins::SlotInstances::PendingStates AudioEngine::saveSlotStates(
@@ -3371,7 +3382,7 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
 			return list;
 		}
 	}
