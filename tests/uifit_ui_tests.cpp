@@ -129,7 +129,7 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 {
 	const std::string language = GENERATE("en", "de");
 	INFO(language);
-	test::UiApp app({1400, 900});
+	test::UiApp app({1024, 768});
 	setLanguage(app, language);
 	app.appUi().showProject();
 	step(app);
@@ -172,12 +172,12 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 		std::nullopt, {"#menu-bar button[menu=transport-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.ui().move(std::nullopt, {"#locators-submenu", 0, std::nullopt});
 	step(app);
-	app.screenshot("uifit-locators-" + language, {1400, 900});
+	app.screenshot("uifit-locators-" + language, {1024, 768});
 }
 
 TEST_CASE("the transport bar shows by default, set apart from the event display in every theme (#3161, #3163)", "[ui]")
 {
-	test::UiApp app({1400, 700});
+	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	step(app);
 	ui::Docking& docking = app.appUi().docking();
@@ -201,7 +201,7 @@ TEST_CASE("the transport bar shows by default, set apart from the event display 
 			CHECK(line.alpha == 255);
 			CHECK(line != computed.background_color());
 			CHECK(line != one(app, "#event-display").GetComputedValues().background_color());
-			app.screenshot("uifit-transport-" + place + "-" + theme, {1400, 700});
+			app.screenshot("uifit-transport-" + place + "-" + theme, {1024, 700});
 		}
 	}
 }
@@ -257,7 +257,7 @@ TEST_CASE("the labels and lists of the inspector show on one line, cut off ones 
 	size_t labels = 0;
 	for (const Json& each : {audio, track})
 	{
-		const std::string selector = ".track-list listitem[track=\"" + each.dump() + "\"] .track-name";
+		const std::string selector = ".track-list listitem[value=\"" + each.dump() + "\"] .track-name";
 		REQUIRE(app.waitUntil([&] { return all(app, selector).size() == 1; }));
 		step(app);
 		app.ui().click(std::nullopt, {selector, 0, ui::Point{2, 2}}, ui::MouseButton::Left, 1, {});
@@ -309,7 +309,7 @@ TEST_CASE("the track list's name field shows the whole name, centred (#3166)", "
 		for (const std::string& id : rows)
 		{
 			INFO(theme << ", " << id);
-			const std::string row = ".track-list listitem[track=\"" + id + "\"]";
+			const std::string row = ".track-list listitem[value=\"" + id + "\"]";
 			REQUIRE(app.waitUntil([&] { return all(app, row).size() == 1; }));
 			step(app);
 			app.ui().click(std::nullopt, {row + " .track-name", 0, ui::Point{4, 8}}, ui::MouseButton::Left, 2, {});
@@ -337,7 +337,7 @@ TEST_CASE("the lower edges of tracks and automation tracks show the resize curso
 	app.setDpRatio(1.0F);
 	const auto track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 	app.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}});
-	const std::string row = ".track-list listitem[track=\"" + std::to_string(track) + "\"]";
+	const std::string row = ".track-list listitem[value=\"" + std::to_string(track) + "\"]";
 	const auto cursorAt = [&app](ui::Point at)
 	{
 		app.ui().move(std::nullopt, {"", 0, at});
@@ -387,7 +387,7 @@ TEST_CASE("the lower edges of tracks and automation tracks show the resize curso
 
 TEST_CASE("the plugin selectors show each plugin's format (#3165)", "[ui]")
 {
-	test::UiApp app({1100, 684});
+	test::UiApp app({1024, 684});
 	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	const test::TempDir dir;
 	Json paths = Json::array();
@@ -403,7 +403,7 @@ TEST_CASE("the plugin selectors show each plugin's format (#3165)", "[ui]")
 	app.appUi().showProject();
 	app.appUi().docking().open("inspector");
 	const auto track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").dump();
-	const std::string name = ".track-list listitem[track=\"" + track + "\"] .track-name";
+	const std::string name = ".track-list listitem[value=\"" + track + "\"] .track-name";
 	REQUIRE(app.waitUntil([&] { return all(app, name).size() == 1; }));
 	step(app);
 	app.ui().click(std::nullopt, {name, 0, ui::Point{2, 2}}, ui::MouseButton::Left, 1, {});
@@ -429,5 +429,5 @@ TEST_CASE("the plugin selectors show each plugin's format (#3165)", "[ui]")
 	step(app);
 	app.ui().click(std::nullopt, {"#track-instrument", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	step(app);
-	app.screenshot("uifit-add-track", {1100, 684});
+	app.screenshot("uifit-add-track", {1024, 684});
 }
