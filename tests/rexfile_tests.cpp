@@ -220,6 +220,35 @@ TEST_CASE("audioFile.import leaves a REX loop as it is with convert and splitCha
 	CHECK(result.at("events").size() == (clipsOnly ? 0 : 1));
 }
 
+TEST_CASE("audioFile.import starts the slices of a REX loop tagged as drums or effects Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	fs::create_directories(loops);
+	fs::copy_file(loopFile("120Stereo.rx2"), loops / "Drums.rx2");
+	fs::copy_file(loopFile("120Mono.rx2"), loops / "Bass.rx2");
+	Engine engine;
+	Client client{engine};
+	run(client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}, {"embedMedia", false}});
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	run(client, "mediaLibrary.setAttributes",
+		{{"files", {(loops / "Drums.rx2").u8string()}}, {"attributes", {{"category", "Drum&Percussion"}}}});
+	const Json result =
+		importLoop(client, {{"files", {(loops / "Drums.rx2").u8string(), (loops / "Bass.rx2").u8string()}}});
+	REQUIRE(result.at("events").size() == 2);
+	const Json project = run(client, "project.get");
+	const std::vector<Json> tagged = eventsIn(project, result.at("events").at(0));
+	const std::vector<Json> untagged = eventsIn(project, result.at("events").at(1));
+	REQUIRE(tagged.size() > 1);
+	REQUIRE(untagged.size() > 1);
+	for (const Json& event : tagged)
+		CHECK(event.at("globalTranspose") == "independent");
+	for (const Json& event : untagged)
+		CHECK(event.at("globalTranspose") == "follow");
+}
+
 TEST_CASE("audioEvent.add puts an event into an audio part of its track only", "[integration]")
 {
 	Engine engine;

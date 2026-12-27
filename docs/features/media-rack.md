@@ -44,13 +44,14 @@ project window. What it shows of files comes from the [media library](media-libr
   of slices (.rx2, .rex, .rcy) plays its slices at the loop's own tempo, where the import places them; the tempo options
   don't apply to it. Space does as Preview in the list, while the user setting `transport.playbackToggleLocalPreview` is
   on. All of them are the user setting `ui.mediaPreview`.
-- **Into the project** (pp. 769-770, 801-802). A double click, Enter or Insert into Project puts files onto new tracks at
-  the project cursor, adds a track with the instrument, an effect track with the effect, or the preset's tracks. Files
-  dragged out are dropped as files from the system's file manager are ([file-import.md](file-import.md)), so tracks, the
-  sampler panel and drum pads take them. An instrument dropped on the track list or the event display makes a track; an
-  effect makes an effect track on the track list or below the tracks, and an insert on a track's lane; a track preset
-  dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect track with its effect is one
-  undo step. Why the engine refused something shows in the dialog of failed imports.
+- **Into the project** (pp. 769-770, 801-802). A double click, Enter or Insert into Project puts files onto new tracks
+  at the project cursor, adds a track with the instrument, an effect track with the effect, or the preset's tracks.
+  Files dragged out are dropped as files from the system's file manager are ([file-import.md](file-import.md)), so
+  tracks, the sampler panel and drum pads take them. Files the media library tags as drums or effects start with Global
+  Transpose Independent (p. 421, [transpose.md](transpose.md)). An instrument dropped on the track list or the event
+  display makes a track; an effect makes an effect track on the track list or below the tracks, and an insert on a
+  track's lane; a track preset dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect
+  track with its effect is one undo step. Why the engine refused something shows in the dialog of failed imports.
 
 ## Not yet
 

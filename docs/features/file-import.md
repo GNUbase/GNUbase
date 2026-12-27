@@ -12,8 +12,10 @@ file, a clip named after it and an audio event at `position` (sample frames from
 track's time base), each on an audio track of its own: the first on `track` if given, the others on new audio tracks
 named after them with their channel format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go
 one after another on one track: `track`, or a new one. Files that are split (below) aren't placed by either: `track`
-takes the first file that isn't. Before #480, `track` alone put every file on that track; `oneTrack` with `track` does
-that now. The command's result is the job (version 3, since #611), whose result has the tracks, media files and events.
+takes the first file that isn't. A file the media library tags as drums or effects makes an event that starts with
+Global Transpose Independent (p. 421, [transpose.md](transpose.md)). Before #480, `track` alone put every file on that
+track; `oneTrack` with `track` does that now. The command's result is the job (version 3, since #611), whose result has
+the tracks, media files and events.
 
 MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
 as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
@@ -234,16 +236,16 @@ the next import.
   (`midi.exportInspectorVolumePan`), Export Automation (`midi.exportAutomation`), Export Inserts (`midi.exportInserts`),
   Export Sends (`midi.exportSends`), Export Markers (`midi.exportMarkers`), Export as Type 0 (`midi.exportType0`, off
   by default), Export Resolution (`midi.exportResolution`, 24 to 960 ppq, 480 by default) and Export Locator Range
-  (`midi.exportLocatorRange`, off by default). The first six are on by default. Export includes Delay waits for tracks
-  to have a MIDI delay setting.
+  (`midi.exportLocatorRange`, off by default). The first six are on by default. Export includes Delay is still
+  missing.
 
 ## Not yet
 
 Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs RPN and NRPN events of their own (the
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
-instruments. Export includes Delay waits for tracks' MIDI delay settings. Audio CDs on macOS
-([audio-cd-import.md](audio-cd-import.md)).
+instruments. Export includes Delay, which would write the tracks' delays (`channel.set` `delay`) into the file. Audio CDs
+on macOS ([audio-cd-import.md](audio-cd-import.md)).
 
 ## Checks
 

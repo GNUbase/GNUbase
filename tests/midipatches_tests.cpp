@@ -180,12 +180,15 @@ TEST_CASE("Export Setup writes the MIDI devices into a file, which Import Setup 
 								{{{"name", "Piano & <Strings>"}, {"program", 0}, {"bank", 300}, {"folder", "Keys"}},
 									{{"name", "Lead"}, {"program", 127}}}}},
 		{{"name", "Drums"}, {"patches", {{{"name", "Kit"}, {"program", 8}}}}, {"folders", {"Kits", "Kits/Rock"}}}};
-	// Device panels, reference manual p. 1115.
-	const Json panels = {{{"name", "Filter <A>"}, {"channel", 3},
-							 {"controls",
-								 {{{"name", "Cutoff"}, {"controller", 74}},
-									 {{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}, {"min", 0},
-										 {"max", 127}, {"default", 127}}}}},
+	// Device panels, reference manual p. 1115: their size and their controls' places in dp, and a background.
+	const Json panels = {
+		{{"name", "Filter <A>"}, {"channel", 3}, {"width", 352}, {"height", 200},
+			{"controls",
+				{{{"name", "Back"}, {"kind", "background"}, {"x", 0}, {"y", 0}, {"width", 352}, {"height", 200},
+					 {"color", "#204060"}},
+					{{"name", "Cutoff"}, {"controller", 74}, {"x", 8}, {"y", 12}, {"width", 48}, {"height", 64}},
+					{{"name", "Hold"}, {"kind", "switch"}, {"controller", 64}, {"min", 0}, {"max", 127},
+						{"default", 127}}}}},
 		{{"name", "Empty"}, {"controls", Json::array()}}};
 	Json devices;
 	{
@@ -255,6 +258,15 @@ TEST_CASE("Export Setup writes the MIDI devices into a file, which Import Setup 
 		refused(R"(<MidiDevices><Device name="A"><Panel name="P"><Control name="C" controller="7" min="9" max="5"/>)"
 				"</Panel></Device></MidiDevices>"),
 		ContainsSubstring("min <= default <= max"));
+	CHECK_THAT(refused(R"(<MidiDevices><Device name="A"><Panel name="P" width="0"/></Device></MidiDevices>)"),
+		ContainsSubstring("width"));
+	CHECK_THAT(refused(R"(<MidiDevices><Device name="A"><Panel name="P"><Control name="C" controller="7" x="-1"/>)"
+					   "</Panel></Device></MidiDevices>"),
+		ContainsSubstring("x"));
+	CHECK_THAT(
+		refused(R"(<MidiDevices><Device name="A"><Panel name="P"><Control name="B" kind="background" color="blue"/>)"
+				"</Panel></Device></MidiDevices>"),
+		ContainsSubstring("must match"));
 	CHECK(installed() == devices);
 }
 

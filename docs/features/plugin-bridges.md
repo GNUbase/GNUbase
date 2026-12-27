@@ -4,7 +4,8 @@ A plugin is a library for one processor architecture, and a process can only loa
 plugins run in plugin host processes anyway ([plugin-hosting.md](plugin-hosting.md)), so GNUbase runs plugins of another
 architecture in a **bridge**: `gnubase-pluginhost` built for that architecture. The IPC protocol has the same layout in
 every process ([architecture.md](../architecture.md), "Plugin hosting and IPC"), so a bridge is the same program as the
-native host, from the same source, with the same format adapters.
+native host, from the same source, with the same format adapters. ARA is available in native hosts only. CLAP and VST3
+plug-ins with ARA can still run as ordinary plug-ins in a bridge, which omits the ARA host and its audio-file library.
 
 | GNUbase | Bridges | For |
 |---|---|---|
@@ -50,7 +51,11 @@ external project that builds this source folder once more, in `build/<preset>/br
 Linux without any library that would have to be there as 32-bit. The programs go next to the native ones, so whoever
 packages the `bin` folder has them. On Windows the bridge brings `gnubase-crashdump-<architecture>.exe`, since the crash
 handler passes it pointers of its own size ([crash-reports.md](crash-reports.md)). The Linux distribution packages in
-`packaging/obs` don't build the bridge yet.
+`packaging/obs` build the x86 bridge on x86_64 and install `gnubase-pluginhost-x86` next to `gnubase-pluginhost`
+(#3079): their recipes take the distributions' 32-bit C and C++ libraries as build dependencies (GCC's own 32-bit
+files among them) and the 32-bit runtime libraries as an optional package (`Recommends` or `optdepends`), keeping
+the x86 host out of the automatic dependency analysis (`__requires_exclude_from` in the spec, `dh_shlibdeps -X` in
+the Debian rules), and other architectures stay without it.
 
 The 32-bit hosts compute with SSE2, not with the x87 unit, so that a plugin compiled into both gives the same samples
 up to the C library's math functions. On Linux the 32-bit host sets the 32-bit personality, with which `uname` says
@@ -63,6 +68,7 @@ files, and from macOS ones, universal ones too; the message for a missing bridge
 that architecture's build of the test plugins as CLAP, VST3 and FST, on macOS as Audio Units too: a scan that finds the
 native build's plugin id, audio through the bridge compared with the native build, a process of its own for the same
 vendor, a state that the native build loads and saves again unchanged, a move to another hosting mode, and the plugin
-manager preferring the native file. CI runs them on Windows x64 and Linux; `.github/workflows/windows-arm64.yml` runs
-them on Windows ARM64 once a week and for pull requests that change the bridges, and
+manager preferring the native file. For bridged CLAP and VST3 plug-ins with ARA, the scan and the loaded instance both
+omit that capability. CI runs the tests on Windows x64 and Linux. `.github/workflows/windows-arm64.yml` runs them on
+Windows ARM64 once a week and for pull requests that change the bridges, and
 `.github/workflows/macos-plugins.yml` does on Apple Silicon, together with the Audio Unit adapter's tests.

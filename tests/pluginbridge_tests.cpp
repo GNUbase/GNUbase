@@ -411,6 +411,32 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 	}
 }
 
+TEST_CASE("bridges load ARA-capable plugins without offering ARA", "[integration][bridge]")
+{
+	if (bridges().empty())
+		SKIP("this build has no bridges");
+	for (const std::string& bridge : bridges())
+	{
+		for (const std::string format : {"clap", "vst3"})
+		{
+			CAPTURE(bridge, format);
+			const std::string path = testPlugin(format, "ara", bridge);
+			REQUIRE(plugins::bridgeFor(std::filesystem::u8path(path)) == bridge);
+			const auto scan = plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(path, test::g_waitTimeout);
+			INFO(scan.error);
+			REQUIRE(scan.ok());
+			const plugin::remote::ScanResult found = scan.found.value_or(plugin::remote::ScanResult());
+			REQUIRE(found.plugins.size() == 1);
+			const plugin::Descriptor& descriptor = found.plugins.front();
+			CHECK(std::find(descriptor.features.begin(), descriptor.features.end(), plugin::g_randomAccessFeature) ==
+				descriptor.features.end());
+			plugins::HostManager manager(shippedHost());
+			const auto instance = load(manager, {descriptor.id, path, descriptor.vendor});
+			CHECK(plugin::extension<plugin::RandomAccess>(*instance) == nullptr);
+		}
+	}
+}
+
 TEST_CASE(
 	"a plugin's native file replaces what the plugin manager knows of its file for a bridge", "[integration][bridge]")
 {
@@ -447,7 +473,7 @@ TEST_CASE(
 		CHECK(engine.pluginManager().noteLoaded({descriptor.id, oldFile.u8string(), ""}, descriptor));
 		check(engine);
 	}
-	// The same when the scan cache knows the bridge's file.
+	// The same when the scan cache knows the bridge's file. Use the current scan version so startup reuses it.
 	const std::filesystem::path settingsFolder = folder.path() / "settings";
 	{
 		settings::Store store(settings::userFormat(), settingsFolder);
@@ -457,14 +483,15 @@ TEST_CASE(
 				{"modified",
 					static_cast<int64_t>(std::filesystem::last_write_time(oldFile).time_since_epoch().count())},
 				{"size", static_cast<uint64_t>(std::filesystem::file_size(oldFile))}, {"format", "clap"},
-				{"bridged", true},
+				{"bridged", true}, {"version", 1},
 				{"plugins",
 					Json::array({{{"id", descriptor.id}, {"format", "clap"}, {"formatId", "acme"},
-						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"},
-						{"doublePrecision", false}}})}}}))); // else the scan at the start scans the file again
+						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"}, {"doublePrecision", false},
+						{"features", Json::array({plugin::g_randomAccessFeature})}}})}}})));
 	}
 	Engine engine(audio::makeBackends(), settingsFolder);
 	REQUIRE(engine.pluginManager().ref(descriptor.id).has_value());
+	CHECK(engine.pluginManager().entry(descriptor.id).at("features").empty());
 	check(engine);
 }
 

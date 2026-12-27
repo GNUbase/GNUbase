@@ -3,6 +3,7 @@
 
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -216,7 +217,7 @@ namespace gnubase::engine
 		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
-		registerMediaLibraryCommands(*this, *m_jobs);
+		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);
@@ -259,7 +260,8 @@ namespace gnubase::engine
 			},
 			[this](ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
 			{ return m_audio->loadSlot(slot, std::move(action)); },
-			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
+			[this](ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
+			{ return m_audio->saveSlotState(slot, context, own); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); },
@@ -470,6 +472,7 @@ namespace gnubase::engine
 		m_audio->setPeakCache(m_peaks.get());
 		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
+		applyAutomationSettings(true, true);
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
@@ -533,6 +536,7 @@ namespace gnubase::engine
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
 		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
+		m_audio->syncSettingsChanged();
 		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
@@ -545,11 +549,25 @@ namespace gnubase::engine
 			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
+	void Engine::applyAutomationSettings(bool followsEvents, bool writeMode, CommandContext* context)
+	{
+		std::optional<bool> follows;
+		if (followsEvents)
+			follows = m_settings->get(settings::g_editingAutomationFollowsEvents);
+		std::optional<AutomationWriteMode> mode;
+		if (writeMode)
+			mode = automationWriteModeFromName(m_settings->get(settings::g_editingAutomationWriteMode));
+		m_project->setAutomationUserSettings(follows, mode, context);
+	}
+
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+		// Each only when it changed: what automation.set couldn't save stays until GNUbase ends.
+		applyAutomationSettings(changed(settings::g_editingAutomationFollowsEvents.name),
+			changed(settings::g_editingAutomationWriteMode.name), &context);
 		m_audio->portSettingsChanged(
 			context, changed("audio.portSettings"), changed("midi.portSettings"), changed("midi.windowsMidiServices"));
 	}
@@ -872,6 +890,7 @@ namespace gnubase::engine
 					break;
 				}
 			}
+			m_project->extensionEditors().announceClosed(context);
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			// What a control shows changes with an event, so a command without one has no feedback to send.

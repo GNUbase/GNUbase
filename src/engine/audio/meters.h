@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/analysis/analysis.h"
+#include "engine/document/channelformat.h"
 
 #include <array>
 #include <atomic>
@@ -16,7 +17,7 @@
 // reads once a frame (the UI) reads them. Any thread reads.
 namespace gnubase::engine
 {
-	inline constexpr int g_maxMeterChannels = 16;
+	inline constexpr int g_maxMeterChannels = static_cast<int>(g_maxFormatSpeakers);
 
 	// A meter's reading per channel, in linear sample values: 0 for silence.
 	struct LevelReading

@@ -72,8 +72,9 @@ namespace gnubase::plugin::remote
 
 		// [main] Handles a request for this instance: Activate, Deactivate, SaveState, LoadState, Presets, LoadPreset,
 		// ParamToText, TextToParam, FlushParams, Describe, SetProcessMode, SetLowLatency, KeySwitches, NoteNames,
-		// NoteExpressions, ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo,
-		// RemoteControls and the Gui calls. Writes what it returns into `reply`, or returns false with the reason.
+		// NoteExpressions, OpenAudioSource, ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction,
+		// TrackInfo, RemoteControls and the Gui calls. Writes what it returns into `reply`, or returns false with the
+		// reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
 		{
 			const bool done = handleRequest(type, request, reply, error);

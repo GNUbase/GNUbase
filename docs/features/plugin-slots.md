@@ -143,13 +143,14 @@ the `output`; it has inserts, sends, fader, routing and automation like any othe
 MIDI. Deactivating the output removes the track. Each is one undo step.
 
 The returns keep their outputs when another instrument is loaded; one whose output that instrument doesn't have, or
-plays as its main one, is silent. Removing the instrument's track leaves its returns as unloaded ones, and a return
-duplicated without its instrument or one from a track preset is unloaded too; duplicating a folder with both connects
-the copied returns to the copied instrument. A return whose audio comes back to the instrument, e.g. through a side-chain, is refused as a
-loop. An instrument with active outputs can't be frozen, nor an output activated while its instrument is being frozen:
-the freeze file has only the main output. A soloed return is heard without the instrument's own channel
-([solo-mute-listen.md](solo-mute-listen.md)). The returns are saved
-in GNUbase's entry of the project file; on loading, one without its instrument or that would close a loop is unloaded.
+plays as its main one, is silent. Removing the instrument's track leaves its returns unloaded. A return duplicated
+without its instrument or one from a track preset is unloaded too. Duplicating a folder with both connects the copied
+returns to the copied instrument. A return whose audio comes back to the instrument, e.g. through a side-chain, is
+refused as a loop. Freeze captures all active outputs together, with a freeze file for the main channel and each return
+([render-in-place.md](render-in-place.md)). An instrument's output activation cannot change during a freeze or while its
+files are playing. A soloed return is heard without the instrument's own channel, including while frozen
+([solo-mute-listen.md](solo-mute-listen.md)). The returns are saved in GNUbase's entry of the project file. On loading,
+one without its instrument or that would close a loop is unloaded.
 
 In the render snapshot a return has the instrument's channel index and port (`RenderChannel::outputOf`), and the
 instrument's slot the set of active ports (`RenderSlot::outputs`). `PluginSlot` switches the ports with
@@ -251,10 +252,24 @@ plugin's list is discovered once and cached by plugin id and the plugin file's m
 already, and `plugin.presetsChanged` with `plugin` announces when the cached list is ready. Creating a plugin instance
 or loading a state into it never starts a discovery.
 
+`plugin.setPresetFavorite` marks a slot plugin's preset as a favorite or removes the mark. The slot is an insert slot or
+a hosted instrument's slot, and the preset is named as in `plugin.loadPreset`: a user preset by `name`, which must
+exist, or a plugin preset by `source` `plugin` with its `name`, `location` and `key`, or by its name alone when the
+plugin lists it. A plugin preset that the plugin does not list is refused. `favorite` true marks it and false unmarks
+it, also one the plugin itself reports as a favorite, and `plugin.presets` returns the mark in each preset's
+`favorite` flag. Favorites belong to the plugin and are kept in the user setting `plugins.presetFavorites`, not in the
+project: an object from plugin id to a list of presets, each with its source, name, location, key and favorite flag.
+`plugin.renamePreset` follows a user preset's favorite to its new name and `plugin.removePreset` drops it. Favorites
+do not change the order `plugin.presets` lists presets in, so `plugin.stepPreset` steps in the same order; the preset
+browser lists favorites first.
+
 `plugin.savePreset` saves the live plugin's state with the preset state context as a background job; optional
 `attributes` describe the preset (the Attribute Inspector): category, subCategory, style, subStyle, character, author
 and comment, as text. Empty values are left out, saving replaces the ones the name had, and they are kept by preset
 name in `Preset Attributes.json` in the plugin's preset folder, which `plugin.presets` returns with each user preset.
+A parameter that automation or modulation moves is saved with its own value, as are those of copied settings and FX
+chain presets: while the plugin saves, a block sends it its own values at its start (or a flush does when no block
+runs) and it gets the signal's last value back afterwards ([modulators.md](modulators.md)).
 Its completion command, `plugin.finishSavePreset`, stores the attributes, announces `plugin.presetsChanged` with the
 slot and name, and the job's result has `name` and `file`. `plugin.removePreset` deletes a user preset, drops its
 attributes and emits `plugin.presetsChanged` with the slot and name. `plugin.renamePreset` (`slot`, `name`, `newName`)
@@ -326,6 +341,10 @@ active bank's parameters as before. `plugin.compare` keeps a bank's parameters s
 live state, so switching plays the settings of the bank it shows: a set value that the plugin changed itself since
 counts as the plugin's (#2973).
 
+For a hosted instrument, both A/B commands take the instrument channel's id as `slot` (reference manual pp. 982, 988).
+The jobs emit `channel.changed` and return the `channel`. The inactive bank's state is saved as `otherInstrumentState`
+alongside `otherParameters` in the native project data. Replacing the instrument starts its replacement in bank A.
+
 The jobs that save or load a slot's settings (`plugin.compare`, `plugin.applyCompare`, `plugin.loadPreset`,
 `plugin.stepPreset`, `plugin.savePreset`, `plugin.copySettings`, `plugin.pasteSettings` and
 `channel.saveFxChainPreset`) run one after the other, so that each works on what the one before it left: the second
@@ -363,7 +382,11 @@ refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop
 removed; `plugin.compare` switches a slot's parameter bank and its preset-loaded state bank between A and B in one undo
 step each, restores both values and the active bank from a DAWproject file's GNUbase entry, and switches them again
 after loading; a plugin that changes its own settings keeps the other bank's settings in the running plugin when
-switching, with each bank's state loaded into the plugin.
+switching, with each bank's state loaded into the plugin; presets, copied settings and FX chain presets of hosted
+and built-in effects and hosted instruments keep the own value of a parameter that modulation or automation moves,
+also with the audio device running in simulated real time, and a lane step held while a preset saves reaches the
+plugin afterwards; and a state load that changes an unsorted parameter list keeps a waiting value with its own
+parameter.
 
 ## FX chain presets (#72)
 
@@ -565,9 +588,12 @@ it.
 
 The field above the pop-up (`.insert-preset-field`) shows the preset that the slot loaded last (`plugin.presets`'
 `current`), or No Preset, and opens the preset browser (pp. 564, 567): the dialog of the instruments' presets
-(`instrument-presets.rml`, [instrument-rack.md](instrument-rack.md)) for the slot, which its attribute `slot` names. It
-loads, renames and removes presets, saves them with attributes and sets or clears the default one, and closes when the
-slot goes.
+(`instrument-presets.rml`, [instrument-rack.md](instrument-rack.md)) for the slot, which its attribute `slot` names. Its
+Results list favorites first and filters by a search text and by the category and style attributes; its Favorite button
+marks or unmarks the chosen hosted plugin preset with `plugin.setPresetFavorite`. It loads, renames and removes presets,
+saves them with attributes and sets or clears the default one, and closes when the slot goes. Loading a preset keeps the
+browser open and selects the loaded preset in the Results list; Revert to Last Setting (p. 568) loads again the preset
+that was current when the browser opened, selects it too, and follows a renamed or removed preset.
 
 Alt/Opt-click on a slot's Bypass sends `plugin.set` `active` instead (p. 547).
 
@@ -664,8 +690,11 @@ no line, and the drop does nothing.
 - `tests/inserts_ui_tests.cpp` also covers dragging an effect to another slot of its channel, below the last one and
   to another channel, copying it with Alt, an empty slot with nothing to drag and Alt-click on Bypass; and the preset
   browser field: saving, loading and renaming a preset in the browser, the field's name, Save as Default Preset, and
-  the browser closing with its slot. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and
-  `tests/pluginpresets_tests.cpp` the `current` preset and `plugin.savePreset` with `default`.
+  the browser closing with its slot. Its browser test for the scanned test gain marks a factory preset a favorite and
+  checks it is listed first, filters the Results by search text, category and style, keeps the browser open after a
+  load, reverts to the preset selected when it opened and selects the reverted preset, and follows that preset renamed
+  and removed. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and `tests/pluginpresets_tests.cpp` the `current`
+  preset, `plugin.savePreset` with `default` and preset favorites.
 - `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
   presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
   the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
@@ -727,9 +756,11 @@ no line, and the drop does nothing.
   return after it, and refuses an effect, an unknown plugin and a hidden one. An instrument with three outputs plays
   the active ones on returns of their own, in process and through a host process: each return's level and first frame
   behind the instrument's latency, 1 and 8 threads, saving and loading, exporting a return alone, undo and redo,
-  deactivating, the refused outputs, routings and freeze, and removing the instrument. Also covered: soloing a return
-  of an instrument track and of a rack instrument played by a MIDI track, returns inside a folder and duplicating it,
-  plugins that flag all outputs, none or another than the first as main, and activating an output during a freeze.
+  deactivating, refused output and routing changes, and removing the instrument. The tests solo a return of an
+  instrument track and of a rack instrument played by a MIDI track, check returns inside a folder and duplicate it,
+  exercise plugins that flag all outputs, none or another than the first as main, and refuse activating an output
+  during a freeze. They also check multichannel freeze playback and saved files, and A/B compare and apply through the
+  plugin host with parameter edits, undo, redo and a project round trip.
 - `tests/plugincommands_tests.cpp` (`plugin.insert accepts a scanned effect plugin and follows its kind and
   selectors`): a scanned test effect is inserted with its name and undone; a scanned instrument, a hidden effect and
   every third-party effect in the safe mode are refused.
@@ -782,6 +813,9 @@ no line, and the drop does nothing.
   `plugin.removePreset` deletes the preset and announces `plugin.presetsChanged`; invalid names and missing presets are
   refused. User presets keep the attributes they were saved with across sessions, leave empty values out, refuse an
   unknown attribute or a value that isn't text, replace the attributes when saved again and drop them when removed.
+  `plugin.setPresetFavorite` marks user and plugin presets in `plugins.presetFavorites`, by identity or by a plugin
+  preset's name alone, reports them in `plugin.presets`' `favorite` flag, unmarks them, and follows renamed and removed
+  user presets, refusing a missing user preset, an unlisted plugin preset and an unknown source.
   `plugin.compare` switches A/B settings banks through a job in one undo step each, restores them from a DAWproject
   file, and loads the other bank into a plugin whose settings changed in its own editor. `plugin.presets`,
   `plugin.loadPreset`, `plugin.stepPreset`, `plugin.savePreset`, `plugin.removePreset`, `plugin.copySettings` and
@@ -846,9 +880,8 @@ no line, and the drop does nothing.
   either.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Favorites of plugin presets, and filters and Revert to Last Setting in the preset browser (p. 568), are not in the
-  UI, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
-  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
+  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
 
 ## Files
 

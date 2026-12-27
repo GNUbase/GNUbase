@@ -505,6 +505,37 @@ TEST_CASE("media files go into the project with a double click and by drag and d
 	CHECK(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 4; }));
 }
 
+TEST_CASE("media files tagged as drums or effects go into the project Independent", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("settings.set", {{"key", "editing.onImportAudio"}, {"value", "useSettings"}});
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Drums.wav"), (f.loops / "deep" / "Snare.wav").u8string()}},
+			{"attributes", {{"category", "Drum&Percussion"}}}});
+	f.openFavorite();
+
+	f.click(f.row("Drums.wav"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 1; }));
+	CHECK(f.project().at("audioEvents")[0].at("globalTranspose") == "independent");
+
+	REQUIRE(f.app.waitUntil([&f] { return f.display.laneTracks().size() == 1; }));
+	f.drag("Snare.wav", f.lanes(80, 10));
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 2; }));
+	const Json withDrop = f.project();
+	for (const Json& event : withDrop.at("audioEvents"))
+		CHECK(event.at("globalTranspose") == "independent");
+
+	// A file the library doesn't tag as drums or effects follows Global Transpose.
+	f.click(f.row("Bass.wav"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 3; }));
+	const Json all = f.project();
+	bool follows = false;
+	for (const Json& event : all.at("audioEvents"))
+		follows = follows || event.at("globalTranspose") == "follow";
+	CHECK(follows);
+}
+
 TEST_CASE("instruments and effects go into the project from the media rack", "[ui]")
 {
 	Fixture f;
