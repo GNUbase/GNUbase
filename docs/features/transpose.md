@@ -78,9 +78,10 @@ semitones from the event's start and from each transpose event within it, in the
 it through the warp map of a warped event or an identity map of a plain one, with the clip's warp preset, clamped to the
 real-time range of 24 semitones. The stretcher's latency depends on the pitch, so the reader starts over at each point
 with the pitch from there on, as [warp.md](warp.md) says, and crossfades the run it ends into the new one over 5 ms, so
-that sustained audio doesn't click there (#1564). After a seek an event plays the same whatever played before (#3145). An event that nothing can shift,
-without a Transpose of its own and Independent or without a root key step and transpose events, gets no warp or pitch map at all (#1555), so a project
-without global transposition pays nothing for it; it plays its file as before.
+that sustained audio doesn't click there (#1564). After a seek an event plays the same whatever played before (#3145).
+An event that nothing can shift, without a Transpose of its own and Independent or without a root key step and transpose
+events, gets no warp or pitch map at all (#1555), so a project without global transposition pays nothing for it; it
+plays its file as before.
 
 What following the root key costs, `gnubase-bench --case transposedEvents` ([performance.md](performance.md)): 16 and 64
 mono audio events in C on tracks of their own, played as they are and in a project in D, each render in a process of its

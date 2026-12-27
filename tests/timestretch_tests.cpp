@@ -502,7 +502,7 @@ TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
 		TimeStretcher fresh(settings);
 		const Channels expected = play(fresh);
 		TimeStretcher used(settings);
-		playRealtime(used, {other, tone}, 14000, 512,
+		playRealtime(used, {other, other}, 14000, 512,
 			[](TimeStretcher& stretcher, size_t block)
 			{
 				stretcher.setRatio(block % 16 < 8 ? 1.0 : 0.8);
@@ -517,7 +517,7 @@ TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
 		TimeStretcher fresh(settings);
 		const Channels expected = playRealtime(fresh, {tone, other}, 14000, 512);
 		TimeStretcher used(settings);
-		playRealtime(used, {other, tone}, 14000, 512);
+		playRealtime(used, {other, other}, 14000, 512);
 		used.reset();
 		CHECK(playRealtime(used, {tone, other}, 14000, 512) == expected);
 	}
@@ -559,7 +559,7 @@ TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
 		TimeStretcher fresh(settings);
 		const Channels expected = play(fresh, tone, other);
 		TimeStretcher used(settings);
-		play(used, other, tone);
+		play(used, other, other); // with other onsets, which the engines find in the mean of the channels
 		used.reset();
 		CHECK(play(used, tone, other) == expected);
 	}
