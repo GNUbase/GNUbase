@@ -2265,7 +2265,7 @@ TEST_CASE("side-chain commands switch inactive-by-default ports and undo restore
 		const auto audioPath = dir.path() / "source.wav";
 		test::Audio audio;
 		audio.channels = 2;
-		audio.samples.assign(2 * 4800, 0.5f);
+		audio.samples.assign(size_t{2} * 4800, 0.5f);
 		test::writeWav(audioPath, audio);
 		const Json media = run("media.add", {{"path", audioPath.u8string()}}).at("media").at("id");
 		const Json clip = run("clip.add", {{"media", media}}).at("clip").at("id");
