@@ -49,8 +49,9 @@ namespace gnubase::engine
 		return colon != std::string::npos && colon != 0 && colon + 1 < id.size();
 	}
 
-	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
-	inline constexpr int g_maxAudioChannels = 16;
+	// The most audio channels a media file can have: fourth-order Ambisonics'. Busses and channels have a
+	// ChannelFormat.
+	inline constexpr int g_maxAudioChannels = static_cast<int>(g_maxFormatSpeakers);
 
 	// A channel has at most this many plugin slots (reference manual p. 544).
 	inline constexpr size_t g_maxSlots = 16;
@@ -533,6 +534,9 @@ namespace gnubase::engine
 		// which starts B as a copy of A.
 		bool settingsB = false;
 		std::optional<std::map<uint32_t, double>> otherParameters = std::nullopt;
+		// The inactive bank's plugin state. Built-in instruments only keep their parameter values.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
+		std::shared_ptr<const std::vector<uint8_t>> otherInstrumentState = {};
 		// Drum tracks, instrument tracks that play the built-in drum machine (#182): the pads with a name or a
 		// sample, by pad, which is the MIDI note that plays it (docs/features/drum-track.md).
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -552,6 +556,10 @@ namespace gnubase::engine
 		// MIDI and instrument tracks: move recorded notes and controllers later by the live playback latency
 		// (docs/features/midi-recording.md).
 		bool latencyCompensation = false;
+		// Audio, MIDI and instrument tracks: Delay (reference manual p. 171), in ms from -g_maxTrackDelay to
+		// g_maxTrackDelay: the track's events play that much later, or earlier if negative, without moving
+		// (docs/features/playback.md).
+		double delay = 0.0;
 		// The mute and solo buttons (docs/features/solo-mute-listen.md): a muted channel is silent, unless mute
 		// automation plays (docs/features/automation.md); while any channel is soloed, only soloed ones, where they
 		// play through and what plays into them are heard, and channels with solo defeat, with where they play through.
@@ -664,6 +672,7 @@ namespace gnubase::engine
 		bool automatable = true;
 		bool hidden = false;
 		bool readOnly = false;
+		bool file = false;  // a file: the value is the hash of its path, the text is the path (ParamInfo::File)
 		double value = 0.0; // the plugin's value, as it reported it, at the last change or when it was made
 		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
 		// to the plugin it came from (#70).
@@ -675,9 +684,9 @@ namespace gnubase::engine
 	inline bool operator==(const PluginParameter& a, const PluginParameter& b)
 	{
 		return std::tie(a.id, a.name, a.module, a.minimum, a.maximum, a.defaultValue, a.stepCount, a.stepped,
-				   a.automatable, a.hidden, a.readOnly, a.value, a.fromPlugin) ==
+				   a.automatable, a.hidden, a.readOnly, a.file, a.value, a.fromPlugin) ==
 			std::tie(b.id, b.name, b.module, b.minimum, b.maximum, b.defaultValue, b.stepCount, b.stepped,
-				b.automatable, b.hidden, b.readOnly, b.value, b.fromPlugin);
+				b.automatable, b.hidden, b.readOnly, b.file, b.value, b.fromPlugin);
 	}
 
 	inline bool operator!=(const PluginParameter& a, const PluginParameter& b)
@@ -688,6 +697,7 @@ namespace gnubase::engine
 	// The fader's range: its bottom is silence, its top the project's maximum volume, at most this.
 	inline constexpr double g_minChannelVolume = -144.0;
 	inline constexpr double g_maxChannelVolume = 12.0;
+	inline constexpr double g_maxTrackDelay = 2000.0; // ms, either way (Channel::delay)
 
 	// An audio file on disk.
 	struct MediaFile
@@ -2411,6 +2421,34 @@ namespace gnubase::engine
 		std::string configuration; // the active configuration's name, or empty
 	};
 
+	// One item of the ADM object structure (#189, docs/features/object-audio.md, reference manual pp. 837-838, 848):
+	// the bed or an object, with its source track, object group and object ID.
+	struct AdmObject
+	{
+		ObjectId id = 0;  // the item's id in the project
+		bool bed = false; // the bed, or an object
+		std::string name;
+		ObjectId track = 0; // the source track, or 0 for none
+		std::string group;  // the object group, or empty for none
+		int objectId = 0;   // the ID the renderer uses, from 1 to 128
+	};
+
+	// The object structure of an ADM project (#189): the bed and objects in the order they were added, and the
+	// object groups available to them.
+	struct AdmStructure
+	{
+		std::vector<AdmObject> objects;
+		std::vector<std::string> groups = {"Dialog", "Music", "Effects", "Narration"};
+
+		bool operator==(const AdmStructure& other) const { return objects == other.objects && groups == other.groups; }
+	};
+
+	inline bool operator==(const AdmObject& a, const AdmObject& b)
+	{
+		return std::tie(a.id, a.bed, a.name, a.track, a.group, a.objectId) ==
+			std::tie(b.id, b.bed, b.name, b.track, b.group, b.objectId);
+	}
+
 	// The track list's track heights and folded folders (#491, docs/features/track-list.md, reference manual pp. 217,
 	// 225), saved with the project.
 	struct TrackLayout
@@ -2797,6 +2835,8 @@ namespace gnubase::engine
 		TrackLayout trackLayout;
 		// The project workspaces and the active workspace (#163). Settings, not part of undo.
 		ProjectWorkspaces workspaces;
+		// The ADM object structure (#189). An edit, saved with the project.
+		AdmStructure adm;
 		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
 		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
 		std::vector<std::string> exportQueue;
@@ -2845,6 +2885,9 @@ namespace gnubase::engine
 	// the lowest sample rate that is about 10^18 ticks, which still fits a time::Ticks. Edits that compute positions,
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
+
+	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
+	time::Samples delaySamples(const Project& project, const Channel& channel);
 
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
@@ -3109,21 +3152,23 @@ namespace gnubase::engine
 	{
 		const bool sameInstrumentState = a.instrumentState == b.instrumentState ||
 			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
-		return sameInstrumentState &&
+		const bool sameOtherState = a.otherInstrumentState == b.otherInstrumentState ||
+			(a.otherInstrumentState && b.otherInstrumentState && *a.otherInstrumentState == *b.otherInstrumentState);
+		return sameInstrumentState && sameOtherState &&
 			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
 				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
 				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
-				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
-				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
-				a.instrumentOutput) ==
+				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
+				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive,
+				a.instrumentSideChain, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
-				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
-				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
-				b.instrumentOutput);
+				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
+				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive,
+				b.instrumentSideChain, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

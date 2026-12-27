@@ -184,6 +184,9 @@
 			<button class="toggle mute" deactivate="mute" data-i18n-title="toolbar.deactivateMute" data-i18n="toolbar.muteShort"/>
 			<button class="toggle solo" deactivate="solo" data-i18n-title="toolbar.deactivateSolo" data-i18n="toolbar.soloShort"/>
 			<button class="toggle listen" deactivate="listen" data-i18n-title="toolbar.deactivateListen" data-i18n="toolbar.listenShort"/>
+			<!-- Activate/Deactivate Read and Write for All Tracks (reference manual pp. 58, 871) -->
+			<button class="toggle read" fit="spare" automation-all="read" command="automation.readAll" data-i18n-title="toolbar.readAll" data-i18n="toolbar.readShort" onclick="gnubase.ui.command{command = 'automation.readAll'}"/>
+			<button class="toggle write" fit="spare" automation-all="write" command="automation.writeAll" data-i18n-title="toolbar.writeAll" data-i18n="toolbar.writeShort" onclick="gnubase.ui.command{command = 'automation.writeAll'}"/>
 		</div>
 		<div data-i18n-help="help.toolbarRootKey" help-link="transpose.md" class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
@@ -437,6 +440,9 @@
 		<menuitem command="pattern.loadPreset" data-i18n="menu.edit.loadPatternPreset">Load Pattern Preset...</menuitem>
 		<menuitem command="pattern.savePreset" data-i18n="menu.edit.savePatternPreset">Save Pattern Preset...</menuitem>
 		<menuseparator/>
+		<!-- Automation Follows Events (reference manual p. 874, docs/features/automation-panel.md) -->
+		<menuitem command="automation.followsEvents" data-i18n="toolbar.automationFollowsEvents">Automation Follows Events</menuitem>
+		<menuseparator/>
 		<!-- docs/features/key-commands.md: the macros, which app::AppUi fills in -->
 		<menuitem data-i18n-help="help.macros" help-link="key-commands.md" id="macros-submenu"><span data-i18n="menu.edit.macros">Macros</span>
 			<menu id="macros-menu">
@@ -465,6 +471,8 @@
 		<menuitem command="project.addDrumTrack" data-i18n="menu.project.addDrumTrack">Add Drum Track...</menuitem>
 		<menuseparator/>
 		<menuitem command="project.colorsSetup" data-i18n="menu.project.projectColorsSetup">Project Colors Setup...</menuitem>
+		<!-- The ADM authoring window (reference manual p. 848, docs/features/object-audio.md) -->
+		<menuitem command="window.admAuthoring" data-i18n="menu.project.admAuthoring">ADM Authoring</menuitem>
 		<!-- docs/features/midi-rules.md -->
 		<menuitem command="project.inputTransformer" data-i18n="menu.project.projectInputTransformer">Project Input Transformer...</menuitem>
 		<!-- docs/features/project-rules.md -->
@@ -588,6 +596,16 @@
 		</menuitem>
 		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
 		<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">Make Processing Permanent</menuitem>
+		<!-- Extensions (reference manual pp. 703-709, docs/features/extensions.md); ui::ExtensionsMenu adds the installed
+		     ones -->
+		<menuitem data-i18n-help="help.extensions" help-link="extensions.md" id="extensions-submenu"><span data-i18n="menu.audio.extensions">Extensions</span>
+			<menu id="extensions-menu">
+				<menuitem command="audio.openExtension" data-i18n="menu.audio.openExtension">Open Extension Editor</menuitem>
+				<menuitem command="audio.makeExtensionPermanent" data-i18n="menu.audio.makeExtensionPermanent">Make Extension Permanent</menuitem>
+				<menuitem command="audio.removeExtension" data-i18n="menu.audio.removeExtension">Remove Extension from Selected Events</menuitem>
+				<menuseparator/>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>

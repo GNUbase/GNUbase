@@ -54,6 +54,9 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-audition             Audition; .checked while its audition goes on
     button.ape-audition-loop        Audition Loop; .checked while on
     slider.ape-audition-volume      Audition Volume
+    button.ape-auto-scroll          Auto-Scroll; .checked while on, .suspended while editing suspends it
+    button.ape-auto-scroll-settings the arrow beside it, opening #ape-auto-scroll-menu-window or -lower with
+                                    menuitem[auto-scroll=page|stationary|suspend]
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
                                     without, .multiple with several selected
@@ -68,6 +71,7 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
       .ape-events                   an .ape-event[part][event][color] per event (.selected, .muted, .inactive outside
                                     the part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
+      .project-cursor               the project cursor; .off outside the stretch shown
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
 #ape-toolbox                      menu.toolbox with a menuitem[ape-tool] per tool, as icons with their titles
@@ -162,8 +166,8 @@ it, which may be older than it, leaves that selection as it is.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): a right click on the toolbar or the info line opens its setup
   pane (`#ape-toolbar-setup-window` and `#ape-info-setup-window`, or `-lower` in the lower zone), which shows, hides and
   orders the sections, with presets, Show All and Reset All. The toolbar's (the set `audioPartEditorToolbar`) are Solo
-  Editor, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize and Audition; Show/Hide Info stays at its right
-  end. The info line's (`audioPartEditorInfoLine`) are its fields.
+  Editor, Auto-Scroll, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize and Audition; Show/Hide Info stays
+  at its right end. The info line's (`audioPartEditorInfoLine`) are its fields.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
   Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
@@ -188,6 +192,13 @@ it, which may be older than it, leaves that selection as it is.
   through the zoom history, which is each editor's own like the zoom. Every zoom, and a drag in the ruler as a whole,
   is a step; scrolling isn't, and a new zoom drops the steps that could be redone. The project window's zoom is left
   alone.
+- **Project cursor and Auto-Scroll** (pp. 316-317, 693-694): a line over the part display at the project cursor, or
+  while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view during playback, as far
+  as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown stretch, Stationary Cursor
+  keeps it in the middle. With Suspend Auto-Scroll when Editing, a press in the part display while playing suspends it
+  until playback stops or a click on the button. `F` (`view.autoScroll`) switches it in the focused editor. The key,
+  drum and audio part editors share their state, apart from the project window's, in the user setting
+  `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
 - **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
@@ -292,14 +303,13 @@ it, which may be older than it, leaves that selection as it is.
 ## Not yet
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
-change a playing audition's level). Solo Editor following the editor's
-focus (p. 1222; it soloes while it is on), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
-Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; the quantize panel's audio sections (Slice,
-Create Warp Markers, Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the
-toolbar's context menu and the part display's context menu (the manual describes neither); the zoom tool's rectangle
-zooming vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets;
-shared copies of audio parts (audio parts have none yet). The waveforms follow a change of the window's size, not yet
-one of the lower zone's.
+change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on), Link
+Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
+tools; the quantize panel's audio sections (Slice, Create Warp Markers, Crossfade and the hitpoint tracks) on the
+editor's selection, and the independent track loop; the toolbar's context menu and the part display's context menu (the
+manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode off;
+the editor has no vertical zoom) and zoom presets; shared copies of audio parts (audio parts have none yet). The
+waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -400,6 +410,12 @@ one of the lower zone's.
 
 - `tests/audioparteditor_ui_tests.cpp`: the setup panes of the toolbar and the info line hiding a section each, also
   with an event selected, and Reset All.
+
+- `tests/audioparteditor_ui_tests.cpp`: the project cursor over the part display following the transport and staying at
+  its time through zoom and scroll, hidden outside the stretch shown; Auto-Scroll off, Page Scroll turned by F with the
+  focus in the editor (not the project window's), Stationary Cursor, Suspend Auto-Scroll when Editing with a press in
+  the display, a click on the button resuming it and stopping playback clearing it, the menu checked states, and the
+  editor following and saving `ui.editorAutoScroll`.
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.

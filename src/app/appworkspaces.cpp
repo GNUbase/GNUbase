@@ -53,6 +53,9 @@ namespace gnubase::app
 			"arranger", [this] { return m_arrangerWindow; },
 			opener([this] { return m_shell.find(m_arrangerWindow) != nullptr; }, [this] { toggleArranger(); }));
 		m_docking.addWindow(
+			"admAuthoring", [this] { return m_admWindow; },
+			opener([this] { return m_shell.find(m_admWindow) != nullptr; }, [this] { toggleAdmAuthoring(); }));
+		m_docking.addWindow(
 			"controlRoom", [this] { return m_controlRoomWindow; },
 			opener([this] { return m_shell.find(m_controlRoomWindow) != nullptr; }, [this] { toggleControlRoom(); }));
 		m_docking.addWindow(
@@ -95,6 +98,7 @@ namespace gnubase::app
 				m_docking.saveWindows(); // the windows as they are now, for the workspace
 				openDialog(window, "add-workspace.rml");
 			}});
+		m_keys.bind({"Mod+Num0", "window.addWorkspace"});
 		m_keys.add({"window.updateWorkspace",
 			"Gives the active workspace the window layout as it is now (workspace.update), with the windows where "
 			"they are at this moment.",
@@ -103,6 +107,7 @@ namespace gnubase::app
 				m_docking.saveWindows();
 				m_binding.send("workspace.update", engine::Json::object());
 			}});
+		m_keys.bind({"Alt+U", "window.updateWorkspace"});
 		m_keys.add({"window.workspaces",
 			"Opens the workspaces organizer, which renames, deletes and reorders the workspaces.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "workspaces.rml", m_workspaces); }});

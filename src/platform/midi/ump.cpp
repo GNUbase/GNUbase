@@ -3,6 +3,8 @@
 
 #include "platform/midi/port.h"
 
+#include <algorithm>
+
 namespace gnubase::midi
 {
 	size_t decodeMidi2Voice(uint32_t word0, uint32_t word1, std::array<audio::MidiMessage, 4>& out) noexcept
@@ -139,6 +141,46 @@ namespace gnubase::midi
 		return {((status >= 0xF0U ? 0x1U : 0x2U) << 28U) | (status << 16U) | (uint32_t{message.bytes[1]} << 8U) |
 				message.bytes[2],
 			0};
+	}
+
+	size_t sysex7Packets(const audio::MidiMessage& message, uint8_t group, uint32_t* out, size_t maxPackets) noexcept
+	{
+		// The packets of type 3 carry only the 7-bit bytes between the F0 and the F7; the system adds those two.
+		if (message.bytes[0] != 0xf0 || message.size < 2 || message.bytes[message.size - 1] != 0xf7)
+			return 0;
+		const size_t dataBytes = message.size - 2;
+		const size_t chunks = (dataBytes + 5) / 6; // up to 6 data bytes per packet
+		if (chunks > maxPackets)
+			return 0;
+		for (size_t chunk = 0; chunk < chunks; ++chunk)
+		{
+			const size_t first = chunk * 6;
+			const size_t count = std::min<size_t>(6, dataBytes - first);
+			// 0 complete, 1 start, 2 continue, 3 end.
+			uint32_t status = 0;
+			if (chunks > 1)
+			{
+				if (chunk == 0)
+					status = 1;
+				else if (chunk + 1 == chunks)
+					status = 3;
+				else
+					status = 2;
+			}
+			uint32_t* words = out + (chunk * 2);
+			words[0] =
+				(0x3U << 28U) | (uint32_t{group} << 24U) | (status << 20U) | (static_cast<uint32_t>(count) << 16U);
+			words[1] = 0;
+			for (size_t i = 0; i < count; ++i)
+			{
+				const uint32_t byte = message.bytes[first + i + 1]; // after the F0
+				if (i < 2)
+					words[0] |= byte << (8U * static_cast<uint32_t>(1 - i));
+				else
+					words[1] |= byte << (8U * static_cast<uint32_t>(5 - i));
+			}
+		}
+		return chunks;
 	}
 
 	bool decodeMidi1(uint32_t word, audio::MidiMessage& message) noexcept

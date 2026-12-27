@@ -17,8 +17,10 @@ Lua reaches the engine only through the engine API, like every other client.
   into RmlUi's log, is replaced by GNUbase's again. Styling stays in RCSS: Lua sets classes and attributes, not style
   properties.
 - **The engine.** `gnubase.<area>.<name>` sends a command and waits for its result, so a long command, such as a
-  render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell; a
-  handler that fails is logged.
+  render, holds the UI until it is done. `gnubase.on` handlers get the engine's events in each step of the shell, and
+  those that arrived meanwhile before a command returns; a handler that fails is logged. So a command that a control
+  sends from its `onchange` may rebuild the document with that control in it: the fork of RmlUi keeps elements whose
+  parent's `inner_rml` is replaced during an event until the next update.
 - **UI automation.** `gnubase.ui` has the MCP UI tools as functions (`app::addUiFunctions`, `src/app/uitools.h`):
   `ui_click` is `gnubase.ui.click`, with the tool's arguments as a table and its result as a table, a screenshot as the
   PNG file's bytes. Both come from one list of tools, and the arguments are checked against the same schemas, so Lua and

@@ -3392,7 +3392,8 @@ splitter.column .splitter-grip-horizontal
 }
 
 /* A MIDI device's panel (docs/features/midi-devices.md) in the Device Panel sections and in its own window: the list
-   of the device's panels with the button that opens the window, and the controls, which wrap. */
+   of the device's panels with the button that opens the window, and the controls, which wrap. A panel wider than
+   the section scrolls, as the panel window's does. */
 .device-panel-head
 {
 	display: flex;
@@ -3417,6 +3418,19 @@ splitter.column .splitter-grip-horizontal
 {
 	display: flex;
 	flex-wrap: wrap;
+	overflow: auto;
+}
+
+/* The area a device panel's objects are placed on (docs/features/midi-devices.md): the panel's size when it has
+   one, with its placed objects absolutely on it; without a size, the controls that have no place flow in it
+   and wrap, as they did before panels had a size. It doesn't shrink to the section's width, so a panel wider
+   than the section scrolls the list of controls. */
+.device-panel-area
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex-shrink: 0;
+	position: relative;
 }
 
 .device-control
@@ -3427,6 +3441,53 @@ splitter.column .splitter-grip-horizontal
 	box-sizing: border-box;
 	width: 64dp;
 	padding: 2dp;
+}
+
+/* A control the device panel places (its x in the panel's data): absolutely at its place, in dp, in the controls'
+   order, the first at the back. */
+.device-control.placed
+{
+	position: absolute;
+	margin: 0;
+}
+
+.device-control.placed knob, .device-control.placed valuefield
+{
+	width: 100%;
+}
+
+.device-control.placed knob
+{
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader
+{
+	width: 100%;
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader .fader
+{
+	left: 50%;
+	margin-left: -6dp;
+}
+
+.device-control.placed input.checkbox
+{
+	align-self: center;
+	flex: 1 1 0;
+}
+
+/* A background object of a device panel: a rectangle, its color user data when it has one. */
+.device-control.device-background
+{
+	border-width: 1dp;
+	padding: 0;
 }
 
 .device-control.device-label
