@@ -192,7 +192,7 @@ namespace gnubase::engine::plugins
 			uint64_t generation = 0;
 			std::future<StateResult> result;
 		};
-		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+		PendingSave saveState(uint64_t slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 
 		// What a slot's plugin holds now, for what stores or copies the slot (#2937). It is newer than the slot's own
 		// state once the plugin changed something by itself, such as a patch chosen in its editor.

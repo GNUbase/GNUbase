@@ -3701,6 +3701,17 @@ namespace gnubase::engine
 					"only MIDI and instrument tracks have latencyCompensation");
 				changed.latencyCompensation = parameters.at("latencyCompensation").get<bool>();
 			}
+			if (parameters.contains("delay"))
+			{
+				require(type == TrackType::Audio || type == TrackType::Midi || type == TrackType::Instrument,
+					"only audio, MIDI and instrument tracks have a delay");
+				changed.delay = parameters.at("delay").get<double>();
+				require(std::abs(changed.delay) <= g_maxTrackDelay, "delay must be from -2000 to 2000 ms");
+				require(changed.delay == channel.delay || !lockedByFreeze(project, channel),
+					project.trackById.at(channel.track).name +
+						" is frozen or plays a frozen track, whose freeze file has the delay: unfreeze it to change "
+						"it");
+			}
 			changed.mute = parameters.value("mute", changed.mute);
 			changed.solo = parameters.value("solo", changed.solo);
 			changed.soloDefeat = parameters.value("soloDefeat", changed.soloDefeat);
@@ -9171,7 +9182,13 @@ namespace gnubase::engine
 				"change what the track's MIDI input plays, before it plays and records it. monitor and "
 				"recordEnable stay off on a frozen track and on a MIDI track that plays a frozen instrument track "
 				"(track.freeze): they can't be turned on, nor such a track routed to one with them on, and linked "
-				"channels and VCA faders don't pass them on to it. mute silences a channel; with the user setting "
+				"channels and VCA faders don't pass them on to it. delay (audio, MIDI and instrument tracks; reference "
+				"manual p. 171) plays the track's events and parts later by that many ms, or earlier if it is "
+				"negative, -2000 to 2000 (default 0), without moving them in the project. MIDI that would play before "
+				"the project start plays at it; audio is cut there. "
+				"Automation and what is played or monitored live aren't delayed. A frozen track's delay is in its "
+				"freeze file and can't be changed, nor that of a MIDI track that plays a frozen instrument track. "
+				"mute silences a channel; with the user setting "
 				"audio.groupMuteSources on, muting a group channel (a group track or a folder's group channel) also "
 				"mutes the channels directly routed to it, and unmuting it unmutes them, including those muted before, "
 				"in the same undo step and with channel.changed for each; mute automation is unaffected. "
@@ -9304,11 +9321,11 @@ namespace gnubase::engine
 						{"midiChannel", {{"type", {"integer", "null"}}}}, {"device", stringSchema},
 						{"midiPort", stringSchema}, {"volume", numberSchema}, {"pan", numberSchema},
 						{"monitor", booleanSchema}, {"recordEnable", booleanSchema}, {"midiInput", stringSchema},
-						{"latencyCompensation", booleanSchema}, {"mute", booleanSchema}, {"solo", booleanSchema},
-						{"exclusive", booleanSchema}, {"soloDefeat", booleanSchema}, {"listen", booleanSchema},
-						{"notes", stringSchema}, {"linked", booleanSchema}, {"absolute", booleanSchema},
-						{"quickLink", arraySchema(idSchema)}, {"released", booleanSchema}, {"pre", sections[0]},
-						{"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
+						{"latencyCompensation", booleanSchema}, {"delay", numberSchema}, {"mute", booleanSchema},
+						{"solo", booleanSchema}, {"exclusive", booleanSchema}, {"soloDefeat", booleanSchema},
+						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
+						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
+						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
 						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
@@ -10399,7 +10416,8 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
-				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
+				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}},
+				{"changed", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
@@ -10419,7 +10437,9 @@ namespace gnubase::engine
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
 				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator moves, "
 				"which "
-				"keep theirs. A parameter's interpolated says whether the "
+				"keep theirs, unless the rescan marks them changed: their read value differs from the one the plugin "
+				"was last given, so they are the plugin's own change, such as a preset it loaded and told only by "
+				"asking for a rescan. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
 				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
 				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
@@ -10472,9 +10492,11 @@ namespace gnubase::engine
 						instrumentSlot ? hosted->instrumentParameters : project.slots.at(id).parameters;
 					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
+					std::vector<bool> changedValues;
 					for (const Json& each : slot.at("parameters"))
 					{
 						PluginParameter parameter;
+						changedValues.push_back(each.value("changed", false));
 						parameter.id = each.at("id").get<uint32_t>();
 						parameter.name = each.at("name").get<std::string>();
 						parameter.module = each.at("module").get<std::string>();
@@ -10502,11 +10524,13 @@ namespace gnubase::engine
 					}
 					const auto old = project.pluginParameters.find(id);
 					std::vector<PluginParameter>& stored = project.pluginParameters[id];
-					for (PluginParameter& parameter : parameters)
+					for (size_t i = 0; i < parameters.size(); ++i)
 					{
+						PluginParameter& parameter = parameters[i];
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
-						// back to it. But a modulated one is where the signal moved it.
-						const bool fresh = rescan && modulated.count({id, parameter.id}) == 0;
+						// back to it. But a modulated one is where the signal moved it, unless the plugin changed it
+						// itself, which the rescan's changed says.
+						const bool fresh = rescan && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
 						parameter.fromPlugin = parameter.fromPlugin || fresh;
 						if (fresh || old == project.pluginParameters.end())
 							continue;

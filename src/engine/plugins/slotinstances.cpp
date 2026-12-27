@@ -1037,7 +1037,8 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future), LoadHold(std::move(token))};
 	}
 
-	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
+	SlotInstances::PendingSave SlotInstances::saveState(
+		uint64_t slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		auto promise = std::make_shared<std::promise<StateResult>>();
 		std::future<StateResult> future = promise->get_future();
@@ -1053,7 +1054,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, context, inactive = instance->inactive]
+				[shared, instance, promise, context, own, inactive = instance->inactive]
 				{
 					try
 					{
@@ -1063,7 +1064,7 @@ namespace gnubase::engine::plugins
 						if (processor)
 						{
 							processor->giveParameters(inactive);
-							result.ok = processor->saveState(result.data, context);
+							result.ok = processor->saveState(result.data, context, own);
 						}
 						promise->set_value(std::move(result));
 					}

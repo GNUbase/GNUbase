@@ -608,7 +608,9 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingLoad(
 				ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)>
 				load;
-			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
+			std::function<plugins::SlotInstances::PendingSave(
+				ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)>
+				saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 			// Gives the slot's plugin the state back that it had before the last load.
