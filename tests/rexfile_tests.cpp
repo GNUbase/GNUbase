@@ -316,7 +316,7 @@ TEST_CASE("audition.start plays a REX loop's slices at the loop's own tempo", "[
 	for (int64_t at = 0; at < length; ++at)
 		if (std::abs(output[static_cast<size_t>(at)] - expected[static_cast<size_t>(at)]) >= 1e-4F && wrong++ < 5)
 			UNSCOPED_INFO("at " << at << ": " << output[static_cast<size_t>(at)] << " instead of "
-									  << expected[static_cast<size_t>(at)]);
+								<< expected[static_cast<size_t>(at)]);
 	CHECK(wrong == 0);
 	// Past the loop's own length, nothing plays.
 	for (int64_t at = length; at < length + 2000; ++at)
@@ -327,12 +327,13 @@ TEST_CASE("audition.start plays a REX loop's slices at the loop's own tempo", "[
 		ContainsSubstring("own tempo"));
 	CHECK_THAT(reject(client, "audition.start", {{"file", file}, {"position", 0}, {"transpose", 3.0}}),
 		ContainsSubstring("own tempo"));
-	CHECK_THAT(reject(client, "audition.start", {{"file", file}, {"position", 0}, {"linkTempo", true}, {"fileTempo", 90}}),
+	CHECK_THAT(
+		reject(client, "audition.start", {{"file", file}, {"position", 0}, {"linkTempo", true}, {"fileTempo", 90}}),
 		ContainsSubstring("own tempo"));
 }
 
-TEST_CASE("audition.start plays a file at another speed, transposed, and stretched to the project's tempo",
-	"[integration]")
+TEST_CASE(
+	"audition.start plays a file at another speed, transposed, and stretched to the project's tempo", "[integration]")
 {
 	const test::TempDir dir;
 	const fs::path file = dir.path() / "tone.wav";
@@ -401,8 +402,8 @@ TEST_CASE("audition.start plays a file at another speed, transposed, and stretch
 
 	// Link to Project Tempo stretches the file from its own tempo to the project's: a file at 60 BPM in a project
 	// at 120 BPM plays twice as fast, so half as long.
-	const Json linked = {{"file", file.u8string()}, {"position", 0}, {"end", frames * 10},
-		{"linkTempo", true}, {"fileTempo", 60.0}};
+	const Json linked = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}, {"fileTempo", 60.0}};
 	CHECK(std::abs(lastSounding(linked) - (frames / 2)) < 2000);
 
 	// Out of range and missing values are refused.

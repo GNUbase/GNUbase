@@ -82,8 +82,8 @@ namespace gnubase::ui
 		// controls by.
 		std::string pageName(size_t page)
 		{
-			constexpr std::array<const char*, 9> names = {"home",         "instruments", "effects", "library",
-				"presets", "trackPresets", "userPresets", "favorites", "browser"};
+			constexpr std::array<const char*, 9> names = {"home", "instruments", "effects", "library", "presets",
+				"trackPresets", "userPresets", "favorites", "browser"};
 			return names.at(page);
 		}
 
@@ -178,8 +178,7 @@ namespace gnubase::ui
 		// tempo options and selection ranges don't apply to it.
 		bool isLoopFile(const std::string& path)
 		{
-			const std::string extension = text::asciiLower(
-				std::filesystem::u8path(path).extension().u8string());
+			const std::string extension = text::asciiLower(std::filesystem::u8path(path).extension().u8string());
 			return extension == ".rx2" || extension == ".rex" || extension == ".rcy";
 		}
 
@@ -327,6 +326,8 @@ namespace gnubase::ui
 			m_autoPlay = value.value("autoPlay", false);
 			m_waitForPlay = value.value("waitForPlay", false);
 			m_linkTempo = value.value("linkTempo", false);
+			if (m_linkTempo)
+				m_selection.reset(); // selection ranges don't apply to Link to Project Tempo (p. 785)
 			m_speed = value.value("speed", 1.0);
 			m_transpose = value.value("transpose", 0.0);
 			m_level = value.value("level", 1.0);
@@ -425,7 +426,8 @@ namespace gnubase::ui
 				const int64_t frame = waveFrameAt(x);
 				if (m_waveEdge == 0)
 				{
-					const int64_t from = waveFrameAt(static_cast<float>(m_waveX) * waveDpRatio() + wave->GetAbsoluteLeft());
+					const int64_t from =
+						waveFrameAt(static_cast<float>(m_waveX) * waveDpRatio() + wave->GetAbsoluteLeft());
 					m_selection = {std::min(from, frame), std::max(from, frame)};
 				}
 				else if (m_waveEdge < 0)
@@ -730,7 +732,7 @@ namespace gnubase::ui
 		}
 		else if (id == "media-transpose")
 		{
-			m_transpose = std::clamp(event.GetParameter<double>("value", 0.0), -24.0, 24.0);
+			m_transpose = std::clamp(static_cast<double>(event.GetParameter<float>("value", 0.0F)), -24.0, 24.0);
 			savePreview();
 			if (!m_previewing.empty())
 				play(m_previewing);
@@ -1039,8 +1041,8 @@ namespace gnubase::ui
 		if (m_place.page == Page::Home)
 			for (size_t i = 0; i < g_tiles.size(); ++i)
 				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(g_tiles.at(i).id) + R"(" page=")" +
-					std::string(g_tiles.at(i).id) + R"(" help=")" + encode(m_strings.text(g_tiles.at(i).help)) + R"(">)" +
-					encode(m_strings.text(g_tiles.at(i).text)) + "</button>";
+					std::string(g_tiles.at(i).id) + R"(" help=")" + encode(m_strings.text(g_tiles.at(i).help)) +
+					R"(">)" + encode(m_strings.text(g_tiles.at(i).text)) + "</button>";
 		else if (m_place.page == Page::Presets)
 			for (const PresetTile& each : g_presetTiles)
 				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(each.id) + R"(" page=")" +
@@ -1208,42 +1210,57 @@ namespace gnubase::ui
 		// The transpose field's value as it is now, whether its change event came yet or not.
 		if (Rml::Element* transpose = m_root ? m_root->GetElementById("media-transpose") : nullptr)
 			m_transpose = std::clamp(transpose->GetAttribute<double>("value", 0.0), -24.0, 24.0);
-		Json parameters = {{"file", file},
-			{"position", m_selection ? m_selection->first : int64_t{0}},
-			{"end", m_selection ? m_selection->second : g_wholeFile},
-			{"loop", m_loop},
-			{"level", m_level}};
-		if (m_speed != 1.0)
-			parameters["speed"] = m_speed;
-		if (m_transpose != 0.0)
-			parameters["transpose"] = m_transpose;
-		if (m_linkTempo)
+		// A loop of slices plays at its own tempo: the tempo options and selection ranges don't apply to it.
+		const bool loop = isLoopFile(file);
+		const bool selection = m_selection && !m_linkTempo && !loop;
+		Json parameters = {{"file", file}, {"position", selection ? m_selection->first : int64_t{0}},
+			{"end", selection ? m_selection->second : g_wholeFile}, {"loop", m_loop}, {"level", m_level}};
+		if (!loop)
 		{
-			// Link to Project Tempo (p. 785): the file plays stretched from its own tempo to the project's. Its own
-			// tempo is the one the library attributes to it; without one, the project's, which stretches nothing.
-			double fileTempo = 0.0;
-			if (const std::vector<MediaItem> items = selected(); !items.empty())
-				if (const auto tempo = items.front().attributes.find("tempo");
-					tempo != items.front().attributes.end() && tempo->is_number())
-					fileTempo = tempo->get<double>();
-			if (fileTempo > 0.0)
+			if (m_speed != 1.0)
+				parameters["speed"] = m_speed;
+			if (m_transpose != 0.0)
+				parameters["transpose"] = m_transpose;
+			if (m_linkTempo)
 			{
-				parameters["linkTempo"] = true;
-				parameters["fileTempo"] = fileTempo;
-			}
-			else
-			{
-				m_binding.send("project.get", Json::object(),
-					[this, file, parameters = std::move(parameters)](const engine::Result& result) mutable
-					{
-						if (result.ok())
+				// Link to Project Tempo (p. 785): the file plays stretched from its own tempo to the project's.
+				// Its own tempo is the one the library attributes to it; without one, the project's, which
+				// stretches nothing.
+				double fileTempo = 0.0;
+				if (const std::vector<MediaItem> items = selected(); !items.empty())
+				{
+					const auto playing = std::find_if(
+						items.begin(), items.end(), [&file](const MediaItem& item) { return item.id == file; });
+					if (playing != items.end())
+						if (const auto tempo = playing->attributes.find("tempo");
+							tempo != playing->attributes.end() && tempo->is_number())
+							fileTempo = tempo->get<double>();
+				}
+				if (fileTempo > 0.0)
+				{
+					parameters["linkTempo"] = true;
+					parameters["fileTempo"] = fileTempo;
+				}
+				else
+				{
+					m_binding.send("project.get", Json::object(),
+						[this, alive = std::weak_ptr<bool>(m_alive), parameters = std::move(parameters)](
+							const engine::Result& result) mutable
 						{
-							parameters["linkTempo"] = true;
-							parameters["fileTempo"] = result.value.at("tempo");
-						}
-						send("audition.start", std::move(parameters));
-					});
-				return;
+							if (alive.expired())
+								return;
+							if (result.ok())
+								if (const auto tempo = result.value.find("tempo"); tempo != result.value.end() &&
+									tempo->is_array() && !tempo->empty() && tempo->at(0).contains("bpm") &&
+									tempo->at(0).at("bpm").is_number())
+								{
+									parameters["linkTempo"] = true;
+									parameters["fileTempo"] = tempo->at(0).at("bpm").get<double>();
+								}
+							send("audition.start", std::move(parameters));
+						});
+					return;
+				}
 			}
 		}
 		send("audition.start", std::move(parameters));
@@ -1259,13 +1276,10 @@ namespace gnubase::ui
 		++m_savesSent;
 		m_binding.send("settings.set",
 			{{"key", g_previewSetting},
-				{"value", {{"loop", m_loop},
-					{"autoPlay", m_autoPlay},
-					{"waitForPlay", m_waitForPlay},
-					{"linkTempo", m_linkTempo},
-					{"speed", m_speed},
-					{"transpose", m_transpose},
-					{"level", m_level}}}},
+				{"value",
+					{{"loop", m_loop}, {"autoPlay", m_autoPlay}, {"waitForPlay", m_waitForPlay},
+						{"linkTempo", m_linkTempo}, {"speed", m_speed}, {"transpose", m_transpose},
+						{"level", m_level}}}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& /*result*/)
 			{
 				if (!alive.expired())
@@ -1294,8 +1308,8 @@ namespace gnubase::ui
 	void MediaRack::showWave()
 	{
 		const std::vector<MediaItem> items = selected();
-		const bool show = !items.empty() && items.front().kind == MediaItem::Kind::File &&
-			items.front().type == "audio";
+		const bool show =
+			!items.empty() && items.front().kind == MediaItem::Kind::File && items.front().type == "audio";
 		const std::string file = show ? items.front().id : std::string();
 		if (file != m_waveFile)
 		{
@@ -1319,8 +1333,7 @@ namespace gnubase::ui
 		if (pixels < 8)
 			return; // not laid out yet: the next selection change draws it
 		m_waveAsked = true;
-		m_binding.send("audioFile.peaks",
-			{{"file", m_waveFile}, {"pixels", pixels}, {"channels", Json::array({0})}},
+		m_binding.send("audioFile.peaks", {{"file", m_waveFile}, {"pixels", pixels}, {"channels", Json::array({0})}},
 			[this, file = m_waveFile, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())

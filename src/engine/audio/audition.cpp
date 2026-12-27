@@ -638,7 +638,8 @@ namespace gnubase::engine
 						outside.sampleRate = loop->sampleRate;
 						outside.channels = loop->channels;
 						// The timeline's frames, at the loop's sample rate: position and end count them.
-						outside.length = std::llround(static_cast<double>(loop->length) * secondsPerTick * loop->sampleRate);
+						outside.length =
+							std::llround(static_cast<double>(loop->length) * secondsPerTick * loop->sampleRate);
 					}
 					else
 					{
@@ -693,7 +694,8 @@ namespace gnubase::engine
 				if (given.contains("speed") || given.contains("transpose") || given.contains("linkTempo"))
 				{
 					require(given.contains("file"), "speed, transpose and linkTempo need a file");
-					require(loop == nullptr, "a loop plays at its own tempo: speed, transpose and linkTempo don't apply");
+					require(
+						loop == nullptr, "a loop plays at its own tempo: speed, transpose and linkTempo don't apply");
 					const double speed = given.value("speed", 1.0);
 					require(speed >= 0.25 && speed <= 4.0, "speed must be from 0.25 to 4");
 					const double transpose = given.value("transpose", 0.0);
@@ -720,12 +722,10 @@ namespace gnubase::engine
 					}
 				}
 				if (!result.warps.empty())
-					slope = result.warps.begin()->second.map.back().target / result.warps.begin()->second.map.back().source;
+					slope =
+						result.warps.begin()->second.map.back().target / result.warps.begin()->second.map.back().source;
 				const auto samples = [ratio, slope](time::Samples frames)
-				{
-					return static_cast<time::Samples>(
-						std::llround(static_cast<double>(frames) * ratio * slope));
-				};
+				{ return static_cast<time::Samples>(std::llround(static_cast<double>(frames) * ratio * slope)); };
 				if (given.contains("sections"))
 				{
 					result.sections.emplace();
@@ -753,16 +753,20 @@ namespace gnubase::engine
 						if (slice.muted)
 							continue;
 						PlaylistEntry entry;
-						entry.start = std::llround(static_cast<double>(slice.position) * secondsPerTick * snapshot.sampleRate);
-						entry.end = entry.start + std::llround(static_cast<double>(slice.frames) * snapshot.sampleRate / loop->sampleRate);
-						entry.frame = std::llround(static_cast<double>(slice.offset) * snapshot.sampleRate / loop->sampleRate);
+						entry.start =
+							std::llround(static_cast<double>(slice.position) * secondsPerTick * snapshot.sampleRate);
+						entry.end = entry.start +
+							std::llround(static_cast<double>(slice.frames) * snapshot.sampleRate / loop->sampleRate);
+						entry.frame =
+							std::llround(static_cast<double>(slice.offset) * snapshot.sampleRate / loop->sampleRate);
 						// Slices can overlap; as the imported events play, the later one is in front and the earlier
 						// one stops where it starts, as a layer's entries never overlap.
 						for (size_t j = i + 1; j < loop->slices.size(); ++j)
 							if (!loop->slices[j].muted)
 							{
-								entry.end = std::min(entry.end, std::llround(static_cast<double>(loop->slices[j].position) *
-									secondsPerTick * snapshot.sampleRate));
+								entry.end = std::min(entry.end,
+									std::llround(static_cast<double>(loop->slices[j].position) * secondsPerTick *
+										snapshot.sampleRate));
 								break;
 							}
 						if (entry.end <= entry.start)
@@ -785,7 +789,8 @@ namespace gnubase::engine
 					if (clip != nullptr && clip->fadeIn.length > 0)
 						entry.ramps.emplace_back(0, samples(clip->fadeIn.length), clip->fadeIn, false);
 					if (clip != nullptr && clip->fadeOut.length > 0)
-						entry.ramps.emplace_back(entry.end - samples(clip->fadeOut.length), entry.end, clip->fadeOut, true);
+						entry.ramps.emplace_back(
+							entry.end - samples(clip->fadeOut.length), entry.end, clip->fadeOut, true);
 					Playlist playlist;
 					playlist.layers.push_back({entry});
 					result.playback = {found->id, std::make_shared<const Playlist>(std::move(playlist))};
@@ -931,7 +936,7 @@ namespace gnubase::engine
 				"where it is, at the new level, as the media rack's Preview Level fader does while a preview plays "
 				"(reference manual p. 784). Does nothing if nothing plays. Announces audition.changed.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["level"],)"
-					R"("properties": {"level": {"type": "number", "minimum": 0, "maximum": 1}}})"),
+							R"("properties": {"level": {"type": "number", "minimum": 0, "maximum": 1}}})"),
 				status, false},
 			[this, report](CommandContext& context)
 			{

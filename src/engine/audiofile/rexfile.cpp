@@ -37,7 +37,8 @@ namespace gnubase::engine
 			{
 				m_info.sampleRate = m_loop->sampleRate;
 				m_info.channels = m_loop->channels;
-				m_info.frames = static_cast<time::Samples>(m_loop->samples.size() / static_cast<size_t>(m_loop->channels));
+				m_info.frames =
+					static_cast<time::Samples>(m_loop->samples.size() / static_cast<size_t>(m_loop->channels));
 				m_info.format = AudioFormat::Wav;
 				m_info.sampleFormat = SampleFormat::Float32;
 			}
@@ -50,7 +51,7 @@ namespace gnubase::engine
 				const size_t count = std::min(frames, total - at);
 				if (count > 0)
 					std::memcpy(buffer, m_loop->samples.data() + (at * channels), count * channels * sizeof(float));
-				m_position += static_cast<time::Samples>(frames);
+				m_position += static_cast<time::Samples>(count);
 				return count;
 			}
 

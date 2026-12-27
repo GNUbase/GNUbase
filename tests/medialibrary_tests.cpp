@@ -426,7 +426,8 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	CHECK_FALSE(start.at("folders").empty());
 }
 
-TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, presets, video and project files", "[integration]")
+TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, presets, video and project files",
+	"[integration]")
 {
 	Library library;
 	// The media types of the Show Media Types selector (reference manual p. 781) beside the audio and MIDI files.
@@ -436,7 +437,7 @@ TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, pre
 	writeText(library.loops / "Verb.vstpreset");
 	writeText(library.loops / "Glue.strippreset");
 	writeText(library.loops / "Master.fxchainpreset");
-	writeText(library.loops / "Clip.mov");       // a video file, listed even unreadable
+	writeText(library.loops / "Clip.mov");        // a video file, listed even unreadable
 	writeText(library.loops / "Song.dawproject"); // a project file
 	writeText(library.loops / "notes.txt");       // not a media file
 	CHECK(library.scan(library.loops) == Json{{"added", 12}, {"changed", 0}, {"removed", 0}, {"unreadable", 1}});

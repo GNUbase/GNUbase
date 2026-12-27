@@ -16,6 +16,12 @@ the cache drops it once the recording lands in the project or fails. Queries rea
 never touch audio threads. `Recorder` makes the recorders for each track's files and feeds them what it writes,
 including files a 4 GB split starts (`tests/recording_tests.cpp`).
 
+`audioFile.peaks {file, start, frames, pixels, channels}` draws the previewer's waveform of a file on the disk that
+needn't be the project's ([media-rack.md](media-rack.md), reference manual pp. 783-784): the same sample columns over
+the span as `media.peaks` at fine zoom, read on the command thread in 4096-frame blocks, without writing a peak file. A
+loop of slices (.rx2, .rex, .rcy) is decoded, its slices one after another as the import writes them. `available` says
+how many frames the columns cover, and `frames`, `sampleRate` and `channels` describe the file.
+
 ## Drawing
 
 Below 256 frames per column, `media.peaks` reads a ready audio file over the requested span and returns exact sample
@@ -29,7 +35,8 @@ file that was just written or copied), which would stall the command thread at e
 showed such stalls every second or two for many seconds after writing 345 MB.
 
 `tests/peaks_tests.cpp` compares fine columns with direct sample scans, including subsample zoom, partial cached blocks,
-channel selection and the file end. It also checks that a recording's peaks grow with every append, announce
+channel selection and the file end, and checks `audioFile.peaks` on a WAV file and a loop of slices, over spans and
+past their ends. It also checks that a recording's peaks grow with every append, announce
 `media.peaksProgress`, and answer under the recording's temporary media id until the recording lands or fails.
 `tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform variation below the finest cached
 level in the real views.

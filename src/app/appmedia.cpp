@@ -60,7 +60,7 @@ namespace gnubase::app
 				};
 				actions.editAttributes = [this](const std::vector<ui::MediaItem>& items)
 				{ editMediaAttributes(items); };
-			actions.later = [this](std::function<void()> task) { m_shell.post(std::move(task)); };
+				actions.later = [this](std::function<void()> task) { m_shell.post(std::move(task)); };
 				auto rack = std::make_shared<ui::MediaRack>(m_binding, m_strings, element, std::move(actions));
 				m_mediaRack = rack;
 				return rack;
@@ -139,8 +139,7 @@ namespace gnubase::app
 			else if (item.kind == Kind::FxChainPreset)
 			{
 				// Load FX Chain Preset (reference manual p. 803) onto the selected track, if there is one.
-				const std::vector<uint64_t> tracks =
-					m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
+				const std::vector<uint64_t> tracks = m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 				uint64_t channel = 0;
 				for (const Json& each : m_eventDisplay->project().value("tracks", Json::array()))
 					if (!tracks.empty() && each.at("id") == tracks.front() && each.at("type") != "midi")

@@ -54,8 +54,8 @@ namespace gnubase::engine
 		constexpr std::array<const char*, 3> g_pluginPresetExtensions = {".vstpreset", ".fxp", ".aupreset"};
 		constexpr std::array<const char*, 1> g_stripPresetExtensions = {".strippreset"};
 		constexpr std::array<const char*, 1> g_fxChainPresetExtensions = {".fxchainpreset"};
-		constexpr std::array<const char*, 9> g_videoExtensions = {".mov", ".avi", ".m4v", ".webm", ".mkv", ".mpg",
-			".mpeg", ".wmv", ".dv"};
+		constexpr std::array<const char*, 9> g_videoExtensions = {
+			".mov", ".avi", ".m4v", ".webm", ".mkv", ".mpg", ".mpeg", ".wmv", ".dv"};
 		constexpr std::array<const char*, 1> g_projectExtensions = {".dawproject"};
 
 		// The media types of the Show Media Types selector (reference manual p. 781), in their order there.
@@ -493,10 +493,10 @@ namespace gnubase::engine
 		{
 			const Json number = {{"type", "number"}};
 			const Json integer = {{"type", "integer"}};
-			return object({{"path", {{"type", "string"}}}, {"name", {{"type", "string"}}},
-							  {"type", mediaTypesSchema()}, {"inLibrary", {{"type", "boolean"}}}, {"size", integer},
-							  {"length", number}, {"sampleRate", number}, {"channels", integer},
-							  {"movie", {{"type", "boolean"}}}, {"attributes", attributesSchema(false)}},
+			return object(
+				{{"path", {{"type", "string"}}}, {"name", {{"type", "string"}}}, {"type", mediaTypesSchema()},
+					{"inLibrary", {{"type", "boolean"}}}, {"size", integer}, {"length", number}, {"sampleRate", number},
+					{"channels", integer}, {"movie", {{"type", "boolean"}}}, {"attributes", attributesSchema(false)}},
 				{"path", "name", "type", "inLibrary", "attributes"});
 		}
 
@@ -519,14 +519,12 @@ namespace gnubase::engine
 									  {"additionalProperties",
 										  {{"type", "object"},
 											  {"properties",
-												  {{"type", mediaTypesSchema()},
-													  {"size", {{"type", "integer"}}},
+												  {{"type", mediaTypesSchema()}, {"size", {{"type", "integer"}}},
 													  {"modified", {{"type", "integer"}}},
 													  {"length", {{"type", "number"}}},
 													  {"sampleRate", {{"type", "number"}}},
 													  {"channels", {{"type", "integer"}}},
-													  {"movie", {{"type", "boolean"}}},
-													  {"tempo", {{"type", "number"}}},
+													  {"movie", {{"type", "boolean"}}}, {"tempo", {{"type", "number"}}},
 													  {"attributes", attributesSchema(false)}}},
 											  {"required", {"type", "size", "modified"}}}}},
 								  Json::object()}},

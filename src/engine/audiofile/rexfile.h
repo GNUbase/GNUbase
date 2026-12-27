@@ -38,6 +38,6 @@ namespace gnubase::engine
 	RexLoop readRexFile(const std::string& path);
 
 	// An AudioFileReader over a loop's decoded slices in memory, as the previewer plays them: the file the import
-	// writes for the loop, without writing it. The loop must outlive the reader.
+	// writes for the loop, without writing it. The reader keeps the loop alive.
 	std::unique_ptr<AudioFileReader> rexLoopReader(std::shared_ptr<const RexLoop> loop);
 }
