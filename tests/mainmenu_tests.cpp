@@ -817,7 +817,7 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 	for (const Json& menu : menus)
 		titles.push_back(menu.at("text").get<std::string>());
 	CHECK(titles ==
-		std::vector<std::string>{"GNUbase", "File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
+		std::vector<std::string>{"Kuhbeat", "File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
 			"Workspaces", "Window"});
 	const auto item = [&app](size_t menu, const std::string& text)
 	{
@@ -889,7 +889,7 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 		}));
 
 	// Quit asks about the changed project, and no item runs until the question is answered.
-	app.ui().menuBar({"GNUbase", "Quit"});
+	app.ui().menuBar({"Kuhbeat", "Quit"});
 	REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
 	CHECK(item(1, "Save").at("enabled") == false);
 	CHECK(item(0, "Quit").at("enabled") == false);
