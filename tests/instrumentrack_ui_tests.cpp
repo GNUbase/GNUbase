@@ -2052,7 +2052,9 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
 	REQUIRE(displayedVolume(-24.0));
 	app.call("automation.pluginChanges",
-		{{"slot", channel}, {"parameter", 1}, {"changes", {{{"kind", "value"}, {"value", -30.0}, {"record", false}}}}});
+		{{"slot", channel}, {"parameter", 1},
+			{"changes",
+				{{{"kind", "value"}, {"value", -30.0}, {"position", 0}, {"playing", false}, {"record", false}}}}});
 	REQUIRE(displayedVolume(-30.0));
 	bool levelChanged = false;
 	const ui::Subscription changed = app.appUi().binding().on("channel.changed",
