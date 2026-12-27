@@ -759,8 +759,8 @@ valuefield.editing .valuefield-text
 
 .docking .strip.transport > .transport-section
 {
-	margin-left: 4dp;
-	margin-right: 4dp;
+	margin-left: 3dp;
+	margin-right: 3dp;
 }
 
 .transport-section
@@ -801,6 +801,12 @@ valuefield.editing .valuefield-text
 	padding-left: 4dp;
 	padding-right: 4dp;
 	min-width: 72dp;
+}
+
+/* As wide as 99/16. */
+.transport textdisplay[field=signature]
+{
+	min-width: 48dp;
 }
 
 /* The external sync's status keeps the width of the longest, Lock 29.97dfps, while it changes (docs/features/sync.md). */
@@ -2263,7 +2269,7 @@ meter .meter-peak
 }
 
 /* At the lower edge of a track's own lane or of an automation track, which a press there drags (#3167). */
-.track-list .height-edge
+.track-list [pointer=resizeVertical]
 {
 	cursor: ns-resize;
 }
@@ -3431,7 +3437,7 @@ splitter.column .splitter-grip-horizontal
 .inspector-row.quick-control > select
 {
 	flex: 0 1 auto;
-	width: 128dp;
+	width: 118dp;
 	margin-right: 2dp;
 }
 

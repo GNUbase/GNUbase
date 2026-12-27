@@ -295,7 +295,7 @@ namespace gnubase::ui
 		// What a press on the target at y, in the window's pixels, sizes: the row of the automation track or the
 		// listitem of the track whose lower edge is there, null where a press does something else.
 		Rml::Element* heightEdge(Rml::Element* target, float y) const;
-		// Gives the element whose lower edge is under the mouse the state class that shows the resize cursor.
+		// Gives the element whose lower edge is under the mouse the resize cursor (setPointer).
 		void showHeightEdge(Rml::Element* edge);
 		void mouseMove(Rml::Event& event);
 		void mouseUp(Rml::Event& event);

@@ -382,7 +382,7 @@ TEST_CASE("the lower edges of tracks and automation tracks show the resize curso
 	drag(own);
 	CHECK(display.trackHeight(track) == height + 60);
 	cursorAt({edge.x, 5}); // off the list
-	CHECK(all(app, ".height-edge").empty());
+	CHECK(all(app, "#track-list [pointer]").empty());
 }
 
 TEST_CASE("the plugin selectors show each plugin's format (#3165)", "[ui]")

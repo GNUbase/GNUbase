@@ -3,6 +3,7 @@
 #include "ui/stringtable.h"
 
 #include "ui/canvas.h"
+#include "ui/cursors.h"
 #include "ui/localization.h"
 #include "ui/markers.h"
 #include "ui/midipatches.h"
@@ -4512,11 +4513,11 @@ namespace gnubase::ui
 		if (m_edge.get() == edge)
 			return;
 		if (m_edge)
-			m_edge->SetClass("height-edge", false);
+			setPointer(*m_edge.get(), "");
 		m_edge.reset();
 		if (edge == nullptr)
 			return;
-		edge->SetClass("height-edge", true);
+		setPointer(*edge, "resizeVertical");
 		m_edge = edge->GetObserverPtr();
 	}
 

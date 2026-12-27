@@ -815,14 +815,13 @@ TEST_CASE("a new transport panel takes the width of its sections", "[ui]")
 
 TEST_CASE("a new transport panel takes the width of the project it shows", "[ui]")
 {
-	// The locator and range displays grow with their text: in timecode, with the locators an hour out, the sections are
-	// wider than in bars and beats from the project start, the defaults the controls show before the engine answers.
+	// The locator and range displays grow with their text: with the locators at bars of five digits the sections are
+	// wider than from the project start, the defaults the controls show before the engine answers.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
-	checkPanelFits(
-		app, 0.5F, [&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "01:00:00:00"; });
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
+	checkPanelFits(app, 0.5F,
+		[&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "10001.01.01.000"; });
 }
 
 TEST_CASE("a transport panel closed right after its fit comes back as wide", "[ui]")
@@ -831,14 +830,13 @@ TEST_CASE("a transport panel closed right after its fit comes back as wide", "[u
 	// the width of the project it shows, wider than the controls' defaults.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	checkPanelFits(
 		app, 0.5F,
 		[&app]
 		{
 			const ui::Window* panel = app.appUi().transportPanel();
-			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 		},
 		true);
 }
@@ -855,17 +853,16 @@ namespace
 
 TEST_CASE("an open transport panel follows the width of its sections until the user sizes it", "[ui]")
 {
-	// In bars and beats from the project start the sections are narrower than in timecode with the locators an hour
-	// out; at a dp ratio of 0.5 both fit CI's 1024-pixel monitor.
+	// From the project start the sections are narrower than with the locators at bars of five digits; at a dp ratio of
+	// 0.5 both fit CI's 1024-pixel monitor.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	checkPanelFits(app, 0.5F);
 	const int narrow = panelWidth(app);
 	const int left = app.shell().bounds(app.appUi().transportPanel()->id()).x;
 
-	// A time format picked later and the locators moved far out: the panel grows where it is.
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	// The locators moved far out: the panel grows where it is.
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) > narrow; }));
 	const int wide = panelWidth(app);
 	CHECK(app.shell().bounds(app.appUi().transportPanel()->id()).x == left);
@@ -887,7 +884,7 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 	hidden(Json::array());
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }));
 
-	// Sized by the user, it keeps its width: back in bars and beats it doesn't get narrower, also when it opens again.
+	// Sized by the user, it keeps its width: back at the start it doesn't get narrower, also when it opens again.
 	ui::Rect sized = app.shell().bounds(app.appUi().transportPanel()->id());
 	sized.width = wide + 40;
 	app.shell().setBounds(app.appUi().transportPanel()->id(), sized);
@@ -926,17 +923,17 @@ namespace
 		std::promise<void> m_release;
 	};
 
-	// A project whose transport controls are wider than their defaults: timecode, with the locators an hour out.
+	// A project whose transport controls are wider than their defaults: the locators at bars of five digits, and as far
+	// from each other, at 120 BPM.
 	void wideProject(test::UiApp& app)
 	{
-		app.call("project.set", {{"timeFormat", "timecode"}});
-		app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+		app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	}
 
 	bool showsWideProject(test::UiApp& app)
 	{
 		const ui::Window* panel = app.appUi().transportPanel();
-		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 	}
 
 	// Steps the shell for a while, adding the transport panel's width after every step.
@@ -3076,7 +3073,7 @@ TEST_CASE(
 	"the pre-roll and post-roll section and the Transport menu switch the rolls and set their amounts (#583)", "[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F);
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}, {"preRollAmount", 48000}, {"postRollAmount", 24000}});
 
 	// Hidden until the setup pane shows it (reference manual p. 318).
@@ -3134,7 +3131,7 @@ TEST_CASE("a wheel turn that the engine refuses leaves the display at the engine
 	"[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F); // room for the rolls too
 	app.appUi().docking().setSectionHidden("project", "transport", "prePostRoll", false);
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(visible(app, "#transport-bar [section=prePostRoll]"));
