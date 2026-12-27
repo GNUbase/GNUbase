@@ -184,20 +184,31 @@ that would close a loop, is dropped on load.
 ## Side-chain sources (#74)
 
 Many effects and instruments have side-chain inputs beside their main input: `AudioPorts` gives the other inputs
-(reference manual pp. 558-561, 996-997). `plugin.set` `sideChain` gives the sources of a slot's side-chain inputs as
-a list of `{input, channel, level, preFader}`: a send from `channel` into the plugin's side-chain input `input` (0
-for the first), at `level` in dB, after the source channel's fader, or before it with `preFader`. Sources into one
-input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. `instrument.setSideChain`
-gives the same list for the hosted instrument of an instrument track or rack return, saved as the channel's
-`instrumentSideChain`; loading another instrument clears it. The routing is refused if the source channel would come
-back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends, and
-the MIDI that a channel sends to other instruments, which leaves it before its inserts), if
-the source is a MIDI channel, or if the level is outside the fader's range. The sources are saved with the project in
-GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range, or one that would close a
-loop is dropped on load, as a send's destination is. A removed source channel removes the source, and a copy of a slot
-(track duplication, pasted channel settings, a track preset) loses its side-chain connections, as the reference's do
-when an effect is copied to another channel (p. 558); duplicating a track or saving it as a track preset loses the
-instrument's sources too.
+(reference manual pp. 558-561, 996-997). `plugin.set` `sideChain` gives the sources of a slot's side-chain inputs as a
+list of `{input, channel, level, preFader, enabled}`. Each source sends audio from `channel` into the plugin's side-chain
+input `input` (0 for the first), at `level` in dB, after the source channel's fader, or before it with `preFader`.
+`enabled` defaults to true. Sources into one input add up in their list order. `sideChain: null` or an empty array
+removes the sources. `instrument.setSideChain` gives the same list for the hosted instrument of an instrument track or
+rack return, saved as the channel's `instrumentSideChain`. The engine refuses a source channel whose audio would come
+back to the slot's or instrument's channel, a MIDI source channel, or a level outside the fader's range. `routingLoops`
+follows side-chain edges as it follows sends, and the MIDI that a channel sends to other instruments, which leaves it
+before its inserts. The project saves the sources in GNUbase's entry. Loading a project drops sources from missing or
+MIDI channels, sources at levels out of range, and sources that would close a loop, as it does for send destinations.
+Removing a channel also removes it from the source lists.
+
+Both commands accept `sideChainEnabled` to switch the plugin's side-chain inputs independently of its sources and
+incoming routes. Switching off silences all incoming side-chain audio and preserves every connection. Loop prevention
+continues to follow configured connections while the plugin or a source is off. The switch is undoable and saved in
+GNUbase's project data (`instrumentSideChainEnabled` on an instrument channel). Moving an effect within its channel
+keeps its switch and sources. Copying an effect or moving it to another channel clears both (p. 558). Loading another
+instrument or copying its track without its connections clears the instrument's switch and sources too. With no saved
+switch, the engine enables the ports whenever the plugin has a configured connection, even if the plugin defaults its
+side-chain ports to off. `plugin.sideChainRouting` gives the names and count of the loaded plugin's auxiliary inputs,
+the switch state, and every configured connection as a separate row, including disabled connections.
+
+Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. Plugins that support switching while
+processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
+instrument outputs, so their main signal can briefly pass through an insert unchanged or be silent on an instrument.
 
 In the render snapshot a source is its channel's index and level (`RenderSlot::sideChain`, for a channel's slots and
 its `instrumentSlot`). `graph::describe` adds a `Send` node per source, after the source channel's other sends,
@@ -222,8 +233,9 @@ A source copies a channel's audio into the side-chain. To play a channel only th
 routing goes there instead (reference manual pp. 559, 996-997): `channel.set` `output`, a `directRouting` slot or a
 send's `destination` takes the plugin's slot id, or the channel id of a hosted plugin instrument, whose slot has that
 id (`isSideChainDestination`; a built-in instrument has no side-chain input). The audio goes to the plugin's first
-side-chain input and adds to its sources. `channel.set` doesn't check that the plugin has one, as `plugin.set`
-`sideChain` doesn't: audio for an input it doesn't have goes nowhere. A route counts in the loop check as one to the
+side-chain input and adds to its sources. If a channel sends to an input as a side-chain source and also routes its
+output to that input, both connections play. With both at 0 dB and carrying the same signal, the sum is twice the
+signal's amplitude. Audio for an input the plugin lacks goes nowhere. A route counts in the loop check as one to the
 plugin's channel, on or off, solo keeps the two heard together, and a direct routing slot can't repeat it.
 
 As the side-chain sources do (p. 558), routes stay while the plugin moves within its channel and are cleared, in the
@@ -792,10 +804,14 @@ no line, and the drop does nothing.
   turns it off and another instrument clears it; a hand-edited source that is missing or loops is dropped; a mixdown
   with an instrument whose only audio input is a side-chain port plays the source channel's signal and falls silent
   with the side-chain off.
-- `tests/sidechainroutes_tests.cpp`: outputs, direct routes and sends to an insert's and a hosted instrument's
-  side-chain input: their graph edges, refused loops and repeats, save and load, and what clears them; the test
-  side-chain plugins play the routed audio at its level, bit-identically with one and four threads, not dry, and in a
-  mixdown. `tests/mixerwindow_tests.cpp` picks them in the mixer's lists.
+- `tests/sidechainroutes_tests.cpp` checks graph edges, refused loops and repeats, save and load, and what clears routes
+  to inserts and instruments. It checks the input names, the separate rows for connections to the same input, summing
+  an output and a source at unity, source and plugin switches, and how the switches survive undo, save, load and
+  moves within a channel. It verifies audio at the routed level with one and four threads and in a mixdown.
+  `tests/mixerwindow_tests.cpp` picks side-chain destinations in the mixer's lists.
+- `tests/pluginhost_tests.cpp` verifies automatic activation of ports that default to off, switching with a restart and
+  while processing, undo, and the constant mask a disabled side-chain receives. It checks that a refused request is
+  retried and that a switch missed by a failed host is applied after reload.
 - `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
@@ -873,11 +889,10 @@ no line, and the drop does nothing.
   [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
-- The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
-  987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
-  `instrument.setSideChain`), and routes from the routing lists. A route goes to a plugin's first side-chain input;
-  the others take side-chain sources only. Side-chains of built-in instruments and effects are not in this slice
-  either.
+- The Side-Chain Routing panel and the effect and instrument control panels' side-chain controls (reference manual pp.
+  560-561, 987-988) are still to come. The engine API provides their routing data, source edits and switches. A route
+  goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in instruments
+  and effects are also still to come.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

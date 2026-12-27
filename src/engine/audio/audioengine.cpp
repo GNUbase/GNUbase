@@ -2021,6 +2021,11 @@ namespace gnubase::engine
 		return m_slots ? m_slots->outputPorts(slot) : std::vector<plugin::AudioPortInfo>{};
 	}
 
+	std::vector<plugin::AudioPortInfo> AudioEngine::slotSideChainInputs(ObjectId slot) const
+	{
+		return m_slots ? m_slots->sideChainInputs(slot) : std::vector<plugin::AudioPortInfo>{};
+	}
+
 	std::vector<plugin::RemoteControlsPage> AudioEngine::slotRemoteControls(ObjectId slot) const
 	{
 		return m_slots ? m_slots->remoteControls(slot) : std::vector<plugin::RemoteControlsPage>{};

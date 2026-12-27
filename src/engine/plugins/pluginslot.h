@@ -152,6 +152,10 @@ namespace gnubase::engine::plugins
 		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
 		// one that plays as the node's audio is flagged Main, whatever the plugin flags.
 		std::vector<plugin::AudioPortInfo> outputPorts() const;
+		// [command thread] The auxiliary input ports in side-chain index order, including disabled ports.
+		std::vector<plugin::AudioPortInfo> sideChainInputs() const;
+		// [command thread] Publishes the switch. Returns whether the plugin must restart to switch its ports.
+		bool setSideChainEnabled(std::optional<bool> enabled);
 		// [command thread] The further output ports to activate beside the main one (AudioPortsActivation), from the
 		// next activate on. Returns whether they changed.
 		bool setOutputs(const std::set<uint32_t>& outputs);
@@ -293,9 +297,17 @@ namespace gnubase::engine::plugins
 			std::vector<int64_t> ownAt; // the steady time of the last value that the plugin reported as its own, or -1
 		};
 
-		std::vector<plugin::AudioPortInfo> readOutputs() const;
-		void captureOutputs();
+		enum class SideChainActivation : uint8_t
+		{
+			Default,
+			Off,
+			On
+		};
+		std::vector<plugin::AudioPortInfo> readPorts(bool input) const;
+		void capturePorts();
 		void activateOutputs();
+		void activateSideChain();
+		void activateSideChainWhileProcessing(SideChainActivation wanted) noexcept;
 		// [main] Whether activateOutputs switched on the outputs that setOutputs wants now.
 		bool outputsActivated() const;
 		void addParameterChanges() noexcept;
@@ -401,8 +413,15 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<plugin::AudioPortInfo> m_outputInfos; // guarded by m_parameterMutex
-		std::set<uint32_t> m_wantedOutputs;               // the same; see setOutputs
-		std::set<uint32_t> m_activeOutputs;               // [main] the ones activateOutputs switched on
+		std::vector<plugin::AudioPortInfo> m_sideChainInfos;
+		plugin::AudioPortsActivation* m_portActivation = nullptr;
+		bool m_sideChainOnAudioThread = false;
+		std::atomic<SideChainActivation> m_wantedSideChain{SideChainActivation::Default};
+		// Changed only on the plugin main thread while inactive or on the audio thread while processing.
+		// Empty when at least one port refused the last request.
+		std::optional<SideChainActivation> m_appliedSideChain = SideChainActivation::Default;
+		std::set<uint32_t> m_wantedOutputs; // the same; see setOutputs
+		std::set<uint32_t> m_activeOutputs; // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
 		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
 		mutable std::mutex m_pluginMutex;

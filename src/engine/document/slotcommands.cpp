@@ -270,7 +270,7 @@ namespace gnubase::engine
 			}
 			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
 			// another one (reference manual p. 558). So is a split output that can't go on from there.
-			slot.sideChain.clear();
+			slot.clearSideChain();
 			disconnectSideChain(project, context, slot.id);
 			if (slot.splitLeft != 0 &&
 				(isBus(project, to) || routingLoops(project, to, slot.splitLeft) ||
@@ -310,7 +310,7 @@ namespace gnubase::engine
 			copy.channel = to;
 			copy.splitLeft = 0;
 			copy.splitRight = 0;
-			copy.sideChain.clear();
+			copy.clearSideChain();
 			const ObjectId id = copy.id;
 			slots.insert(slots.begin() + index, id);
 			project.slots[id] = std::move(copy);
@@ -426,6 +426,7 @@ namespace gnubase::engine
 				source.channel = item.at("channel").get<ObjectId>();
 				source.level = item.value("level", 0.0);
 				source.preFader = item.value("preFader", false);
+				source.enabled = item.value("enabled", true);
 				require(source.input < g_maxSideChainInputs,
 					"a side-chain input index must be below " + std::to_string(g_maxSideChainInputs));
 				const auto channel = project.channels.find(source.channel);
@@ -440,6 +441,41 @@ namespace gnubase::engine
 				sources.push_back(source);
 			}
 			return sources;
+		}
+
+		// Keep each configured connection as a separate row, including inactive sends and direct routes.
+		Json sideChainRoutes(const Project& project, ObjectId slot, const std::vector<SideChainSource>& sources)
+		{
+			Json routes = Json::array();
+			for (size_t index = 0; index < sources.size(); ++index)
+			{
+				const SideChainSource& source = sources[index];
+				routes.push_back(
+					{{"type", "source"}, {"input", source.input}, {"channel", source.channel}, {"index", index},
+						{"enabled", source.enabled}, {"level", source.level}, {"preFader", source.preFader}});
+			}
+			for (const auto& [id, channel] : project.channels)
+			{
+				if (channel.format == ChannelFormat::None)
+					continue;
+				const auto add = [&routes, sourceId = id](const char* type, size_t index, bool enabled)
+				{
+					routes.push_back(
+						{{"type", type}, {"input", 0}, {"channel", sourceId}, {"index", index}, {"enabled", enabled}});
+				};
+				if (channel.output == slot)
+					add("output", 0, (channel.directRouting.actives & 1u) != 0);
+				for (size_t i = 0; i < channel.directRouting.destinations.size(); ++i)
+					if (channel.directRouting.destinations[i] == slot)
+						add("directRoute", i + 1, (channel.directRouting.actives & (1u << (i + 1))) != 0);
+				for (size_t i = 0; i < channel.sends.size(); ++i)
+					if (const Send& send = channel.sends[i]; send.destination == slot)
+					{
+						add("send", i, send.on);
+						routes.back().update({{"level", send.level}, {"preFader", send.preFader}});
+					}
+			}
+			return routes;
 		}
 
 		// A channel a slot's split output may be routed to (#638): a mono one with audio, not the slot's own.
@@ -459,6 +495,8 @@ namespace gnubase::engine
 			Slot& slot = findSlot(project, parameters);
 			slot.bypass = parameters.value("bypass", slot.bypass);
 			slot.active = parameters.value("active", slot.active);
+			if (parameters.contains("sideChainEnabled"))
+				slot.sideChainEnabled = parameters.at("sideChainEnabled").get<bool>();
 			if (parameters.contains("split"))
 			{
 				const Json& split = parameters.at("split");
@@ -943,7 +981,7 @@ namespace gnubase::engine
 			copy.channel = 0;
 			copy.splitLeft = 0;
 			copy.splitRight = 0;
-			copy.sideChain.clear();
+			copy.clearSideChain();
 			copy.settingsB = false;
 			copy.otherParameters.reset();
 			copy.otherState.reset();
@@ -1000,7 +1038,7 @@ namespace gnubase::engine
 				loaded.channel = 0;
 				loaded.splitLeft = 0;
 				loaded.splitRight = 0;
-				loaded.sideChain.clear();
+				loaded.clearSideChain();
 				loaded.settingsB = false;
 				loaded.otherParameters.reset();
 				loaded.otherState.reset();
@@ -1114,6 +1152,13 @@ namespace gnubase::engine
 	void ProjectModel::registerSlotCommands(Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
+		const Json booleanSchema = {{"type", "boolean"}};
+		const Json countSchema = {{"type", "integer"}, {"minimum", 0}};
+		const Json sideChainSchema = {{"type", {"array", "null"}},
+			{"items",
+				objectSchema({{"input", countSchema}, {"channel", idSchema}, {"level", {{"type", "number"}}},
+								 {"preFader", booleanSchema}, {"enabled", booleanSchema}},
+					{"channel"})}};
 		const Json indexSchema = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxSlots}};
 		const Json slotResult = {
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
@@ -1138,7 +1183,9 @@ namespace gnubase::engine
 			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
 			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
 			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
-			"channel, level and preFader, absent when off), its A/B settings (settingsB, which bank is active, and "
+			"channel, level, preFader and optional enabled, absent when there are no sources), its sideChainEnabled "
+			"(the explicit side-chain switch, absent in automatic mode), its A/B settings (settingsB, which bank is "
+			"active, and "
 			"the inactive bank's otherParameters once the first switch or plugin.applyCompare made it) and the status "
 			"of its plugin in "
 			"the audio engine: "
@@ -1307,7 +1354,9 @@ namespace gnubase::engine
 				"for the first), at a level in dB, before or after that channel's fader. A channel that would come "
 				"back "
 				"to the slot's channel through other routing is refused as a loop, and so is a MIDI channel or a level "
-				"outside the fader's range. sideChain null or an empty array turns side-chaining off. Emits "
+				"outside the fader's range. A source may be disabled with enabled false; null or an empty array "
+				"removes the sources. sideChainEnabled independently switches all side-chain audio on or off, "
+				"including outputs, direct routes and sends, and keeps the configured routes. Emits "
 				"plugin.changed with the slot, and for every slot it passed the change on to. Returns the slot.",
 				objectSchema(
 					{{"slot", idSchema}, {"bypass", {{"type", "boolean"}}}, {"active", {{"type", "boolean"}}},
@@ -1315,14 +1364,7 @@ namespace gnubase::engine
 						{"split",
 							{{"type", {"object", "null"}}, {"properties", {{"left", idSchema}, {"right", idSchema}}},
 								{"required", {"left", "right"}}, {"additionalProperties", false}}},
-						{"sideChain",
-							{{"type", {"array", "null"}},
-								{"items",
-									{{"type", "object"},
-										{"properties",
-											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
-												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
-										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
+						{"sideChain", sideChainSchema}, {"sideChainEnabled", booleanSchema}},
 					{"slot"}),
 				slotResult, false},
 			with(setPlugin));
@@ -1343,35 +1385,71 @@ namespace gnubase::engine
 				"instrument's side-chain input named by input (0 for the first), at a level in dB, before or after "
 				"that channel's fader, and sources into one input add up in their list order. A channel that would "
 				"come back to the instrument's channel through other routing is refused as a loop, and so is a MIDI "
-				"channel or a level outside the fader's range. sideChain null or an empty array turns side-chaining "
-				"off; the channel's instrumentSideChain is absent then. Loading another instrument clears it. One undo "
-				"step; emits channel.changed and returns the channel. It is saved in native project data.",
+				"channel or a level outside the fader's range. A source may be disabled with enabled false; null or "
+				"an empty array removes the sources. sideChainEnabled independently switches all side-chain audio "
+				"on or off and keeps the configured routes. Give either or both fields. The channel exposes the "
+				"sources as instrumentSideChain and the switch as instrumentSideChainEnabled. Loading another "
+				"instrument clears both. One undo step; emits channel.changed and returns the channel.",
 				objectSchema(
-					{{"channel", idSchema},
-						{"sideChain",
-							{{"type", {"array", "null"}},
-								{"items",
-									{{"type", "object"},
-										{"properties",
-											{{"input", {{"type", "integer"}, {"minimum", 0}}}, {"channel", idSchema},
-												{"level", {{"type", "number"}}}, {"preFader", {{"type", "boolean"}}}}},
-										{"required", {"channel"}}, {"additionalProperties", false}}}}}},
-					{"channel", "sideChain"}),
+					{{"channel", idSchema}, {"sideChain", sideChainSchema}, {"sideChainEnabled", booleanSchema}},
+					{"channel"}),
 				{{"type", "object"}, {"properties", {{"channel", {{"type", "object"}}}}}, {"required", {"channel"}}},
 				false},
 			[](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Channel& channel = hostedInstrumentChannel(project, parameters);
-				channel.instrumentSideChain =
-					sideChainSources(project, channel.id, parameters.at("sideChain"), "hosted instrument");
+				require(parameters.contains("sideChain") || parameters.contains("sideChainEnabled"),
+					"give sideChain or sideChainEnabled");
+				if (parameters.contains("sideChain"))
+					channel.instrumentSideChain =
+						sideChainSources(project, channel.id, parameters.at("sideChain"), "hosted instrument");
+				if (parameters.contains("sideChainEnabled"))
+					channel.instrumentSideChainEnabled = parameters.at("sideChainEnabled").get<bool>();
 				Json described = toJson(channel);
 				context.emit("channel.changed", {{"channel", described}});
 				return Json{{"channel", std::move(described)}};
 			});
 
-		const Json booleanSchema = {{"type", "boolean"}};
-		const Json countSchema = {{"type", "integer"}, {"minimum", 0}};
+		const Json stringSchema = {{"type", "string"}};
+		const Json routeTypeSchema = {{"type", "string"}, {"enum", {"source", "output", "directRoute", "send"}}};
+		const Json routeSchema = objectSchema(
+			{{"type", routeTypeSchema}, {"input", countSchema}, {"channel", idSchema}, {"index", countSchema},
+				{"enabled", booleanSchema}, {"level", {{"type", "number"}}}, {"preFader", booleanSchema}},
+			{"type", "input", "channel", "index", "enabled"});
+		const Json inputSchema = objectSchema(
+			{{"input", countSchema}, {"name", stringSchema}, {"channels", countSchema}}, {"input", "name", "channels"});
+		add(engine,
+			{"plugin.sideChainRouting", 1,
+				"Describes the side-chain routing of an insert or hosted instrument (use its channel id as slot). "
+				"Inputs are in side-chain order and empty while the plugin isn't loaded. Routes include every "
+				"configured source, output, direct route and send, with zero-based input and source or routing index. "
+				"Output, direct route and send connections go to input 0; output is direct routing slot 0. "
+				"The enabled field gives the plugin's side-chain switch, or whether any route is configured when "
+				"no explicit switch was saved. Each route also has its own enabled state, independent of the switch.",
+				objectSchema({{"slot", idSchema}}, {"slot"}),
+				objectSchema({{"enabled", booleanSchema}, {"status", stringSchema},
+								 {"inputs", arraySchema(inputSchema)}, {"routes", arraySchema(routeSchema)}},
+					{"enabled", "status", "inputs", "routes"}),
+				true},
+			[this](Project& project, CommandContext& context)
+			{
+				const PresetSlot target = presetSlot(project, context.parameters());
+				const Slot* slot = target.instrument ? nullptr : &project.slots.at(target.id);
+				const Channel* channel = target.instrument ? &project.channels.at(target.id) : nullptr;
+				Json routes = sideChainRoutes(
+					project, target.id, slot != nullptr ? slot->sideChain : channel->instrumentSideChain);
+				const auto enabled = slot != nullptr ? slot->sideChainEnabled : channel->instrumentSideChainEnabled;
+				Json inputs = Json::array();
+				if (m_slotSideChainInputs)
+					for (const plugin::AudioPortInfo& input : m_slotSideChainInputs(target.id))
+						inputs.push_back(
+							{{"input", inputs.size()}, {"name", input.name}, {"channels", input.channelCount}});
+				return Json{{"enabled", enabled.value_or(!routes.empty())},
+					{"status", m_slotStatus ? m_slotStatus(target.id) : "noDevice"}, {"inputs", std::move(inputs)},
+					{"routes", std::move(routes)}};
+			});
+
 		const auto outputsOf = [this](ObjectId channel)
 		{ return m_slotOutputs ? m_slotOutputs(channel) : std::vector<plugin::AudioPortInfo>{}; };
 		add(engine,

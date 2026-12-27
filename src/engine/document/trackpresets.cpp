@@ -379,7 +379,7 @@ namespace gnubase::engine
 				channel.solo = false;
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
@@ -391,7 +391,7 @@ namespace gnubase::engine
 						// side-chain connections to its channels (#74).
 						slot.splitLeft = 0;
 						slot.splitRight = 0;
-						slot.sideChain.clear();
+						slot.clearSideChain();
 						m_slots[id] = slot.id;
 						channel.slots.push_back(slot.id);
 						m_to.slots[slot.id] = std::move(slot);
@@ -1229,7 +1229,7 @@ namespace gnubase::engine
 			{
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;

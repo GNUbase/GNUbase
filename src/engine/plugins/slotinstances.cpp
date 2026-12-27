@@ -170,6 +170,7 @@ namespace gnubase::engine::plugins
 			processor->setParameters(startParameters(wanted));
 			processor->setBypass(wanted.bypass);
 			processor->setOutputs(wanted.outputs);
+			processor->setSideChainEnabled(wanted.sideChainEnabled);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
 			if (!wanted.active)
 			{
@@ -780,7 +781,8 @@ namespace gnubase::engine::plugins
 			processor->setBypass(slot.bypass);
 			// Other output ports: the plugin switches them only while inactive.
 			const bool outputs = processor->setOutputs(slot.outputs);
-			const bool restart = instance->restart->exchange(false) || outputs;
+			const bool sideChain = processor->setSideChainEnabled(slot.sideChainEnabled);
+			const bool restart = instance->restart->exchange(false) || outputs || sideChain;
 			const bool ready = status == "active" && processor->activeFor(sampleRate, maxFrames) && !restart;
 			if (slot.active && ready)
 			{
@@ -887,6 +889,14 @@ namespace gnubase::engine::plugins
 		const std::shared_ptr<PluginSlot> processor =
 			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
 		return processor ? processor->outputPorts() : std::vector<plugin::AudioPortInfo>{};
+	}
+
+	std::vector<plugin::AudioPortInfo> SlotInstances::sideChainInputs(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<PluginSlot> processor =
+			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
+		return processor ? processor->sideChainInputs() : std::vector<plugin::AudioPortInfo>{};
 	}
 
 	std::vector<plugin::RemoteControlsPage> SlotInstances::remoteControls(uint64_t slot) const

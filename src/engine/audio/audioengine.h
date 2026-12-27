@@ -261,6 +261,7 @@ namespace gnubase::engine
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
 		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
 		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
+		std::vector<plugin::AudioPortInfo> slotSideChainInputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
