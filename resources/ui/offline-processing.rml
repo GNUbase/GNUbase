@@ -130,8 +130,13 @@
 	<script src="audio-process-forms.lua"/>
 	<script>
 		-- Auto Apply and the processes copied stay while GNUbase runs.
+		local resetHooked = OfflineProcessing and OfflineProcessing.resetHooked
 		OfflineProcessing = {autoApply = not OfflineProcessing or OfflineProcessing.autoApply,
-			copied = OfflineProcessing and OfflineProcessing.copied or {}}
+			copied = OfflineProcessing and OfflineProcessing.copied or {}, resetHooked = resetHooked}
+		if not OfflineProcessing.resetHooked then
+			OfflineProcessing.resetHooked = true
+			gnubase.on("project.reset", function() OfflineProcessing.copied = {} end)
+		end
 		local window = OfflineProcessing
 		local forms = AudioProcessForms
 		local text, escape, enable = forms.text, forms.escape, forms.enable
@@ -804,8 +809,6 @@
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.on(name, queueRefresh)
 			end
-			window.resetCopied = function() window.copied = {} end
-			gnubase.on("project.reset", window.resetCopied)
 			window.refresh()
 		end
 
@@ -813,7 +816,6 @@
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.off(name, window.handler)
 			end
-			gnubase.off("project.reset", window.resetCopied)
 			window.document = nil
 			window.job.close()
 		end
