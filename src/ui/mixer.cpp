@@ -5408,9 +5408,13 @@ namespace gnubase::ui
 			}
 			// A double click on a strip's panner miniature opens the panner's window (p. 815).
 			else if (closest(target, "mixer-panner-view", m_root.get()) != nullptr)
+			{
 				if (const MixerChannel* channel = channelOf(target); channel != nullptr && channel->channel != nullptr)
+				{
 					if (m_actions.openPanner)
 						m_actions.openPanner(channel->id);
+				}
+			}
 			break;
 		case Rml::EventId::Mousedown:
 		{

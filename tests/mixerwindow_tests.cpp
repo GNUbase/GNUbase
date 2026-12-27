@@ -2059,7 +2059,8 @@ TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panne
 	const int y = box.at("y").get<int>();
 	const int w = box.at("width").get<int>();
 	const int h = box.at("height").get<int>();
-	app.ui().drag(window, {"", 0, ui::Point{x + w / 4, y + h / 4}}, {"", 0, ui::Point{x + (3 * w) / 4, y + h / 4}});
+	app.ui().drag(
+		window, {"", 0, ui::Point{x + (w / 4), y + (h / 4)}}, {"", 0, ui::Point{x + ((3 * w) / 4), y + (h / 4)}});
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("pan").get<double>() > 0.4; }));
 	CHECK(channelJson(app, guitar.channel).at("surround").at("front").get<double>() == Approx(0.5).margin(0.05));
 	app.call("history.undo");
@@ -2067,7 +2068,7 @@ TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panne
 
 	// A double click on the miniature opens the panner's window (p. 815).
 	const size_t windowsBefore = app.shell().windows().size();
-	app.ui().click(window, {view, 0, ui::Point{x + w / 2, y + h / 2}}, ui::MouseButton::Left, 2, {});
+	app.ui().click(window, {view, 0, ui::Point{x + (w / 2), y + (h / 2)}}, ui::MouseButton::Left, 2, {});
 	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
 	const Window pannerWindow = app.shell().windows().back()->id();
 	// The window shows the room from the top and from the rear, with the speakers and the controls.
