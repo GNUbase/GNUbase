@@ -26,7 +26,6 @@
 #include <vector>
 
 using namespace gnubase;
-using Catch::Matchers::ContainsSubstring;
 
 TEST_CASE("every window gets the program icon", "[ui]")
 {
@@ -51,6 +50,8 @@ TEST_CASE("every window gets the program icon", "[ui]")
 }
 
 #if defined(_WIN32) && defined(GNUBASE_APP)
+using Catch::Matchers::ContainsSubstring;
+
 namespace
 {
 	// This process's environment with the log files in `logs` and a video driver that doesn't exist, so that a start

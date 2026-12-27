@@ -12,7 +12,7 @@
 #include <vector>
 
 struct SDL_Cursor;
-struct SDL_Surface;
+struct SDL_Surface; // NOLINT(readability-identifier-naming): SDL's name
 struct SDL_Window;
 union SDL_Event;
 
