@@ -5460,7 +5460,8 @@ TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing 
 	pass.render(16);
 	REQUIRE(pass.cursor() == target + 16);
 
-	pass.write(-9.0);
+	if (!continues || retouch)
+		pass.write(-9.0);
 	CHECK(!writing(pass.client, pass.lane));
 	const auto punched = writtenPoints(pass.client, pass.track, pass.lane);
 	REQUIRE(punched.size() == 4);
@@ -5482,8 +5483,9 @@ TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing 
 	}
 	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
 	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
+	const double expected = continues ? (retouch ? -9.0 : -3.0) : -15.0;
 	CHECK(std::any_of(resumed.begin(), resumed.end(),
-		[&](const Written& point) { return point.position == target && point.value == (continues ? -9.0 : -15.0); }));
+		[&](const Written& point) { return point.position == target && point.value == expected; }));
 }
 
 TEST_CASE("automation write passes record parameter gestures per write mode", "[integration]")

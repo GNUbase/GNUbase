@@ -2833,7 +2833,7 @@ namespace gnubase::engine
 		if (!m_programs)
 			return {};
 		const Program* playing = m_programs->used();
-		const Program& program = playing ? *playing : m_programs->latest();
+		const Program& program = playing != nullptr ? *playing : m_programs->latest();
 		const auto found = program.faderDelays.find(channel);
 		if (found == program.faderDelays.end())
 			return {};

@@ -6192,6 +6192,15 @@ namespace gnubase::engine
 		AutomationLane* lane = laneOf(project, trackId, target);
 		if (lane == nullptr)
 			return;
+		Json transport;
+		FaderWritePosition at;
+		if (write == nullptr && target.type == AutomationTargetType::Volume)
+		{
+			transport = context.call("transport.get");
+			at = faderWritePosition(project, trackId, transport);
+			if (at.delay != 0)
+				endLappedPasses(project, context, transport, lane->id);
+		}
 		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 		if (const auto pending = m_pendingFaderWrites.find(lane->id); pending != m_pendingFaderWrites.end())
 		{
@@ -6211,17 +6220,16 @@ namespace gnubase::engine
 			// held (p. 894).
 			if (mode == AutomationWriteMode::Touch)
 			{
-				Json transport = context.call("transport.get");
-				if (write == nullptr && target.type == AutomationTargetType::Volume)
-				{
-					const FaderWritePosition at = faderWritePosition(project, trackId, transport);
-					if (at.position >= 0)
-						transport["position"] = at.position;
-				}
+				if (transport.is_null())
+					transport = context.call("transport.get");
+				if (at.position >= 0)
+					transport["position"] = at.position;
 				punchOutLane(project, context, *lane, pass->second, transport, false, write);
 			}
 			else
+			{
 				pass->second.held = false;
+			}
 		}
 		else if (pass->second.blocked)
 		{
@@ -6243,8 +6251,8 @@ namespace gnubase::engine
 		return m_faderWritePosition(track != project.trackById.end() ? track->second.channel : owner, transport);
 	}
 
-	void ProjectModel::deferFaderWrite(ObjectId lane, double value, const Json& transport, const AutomationWrite& write,
-		bool resume, bool overridesRead)
+	void ProjectModel::deferFaderWrite(
+		ObjectId lane, double value, const Json& transport, const AutomationWrite& write, bool resume)
 	{
 		PendingFaderWrite& pending = m_pendingFaderWrites[lane];
 		pending.stamp = {true, -1, transport.at("laps").get<uint64_t>(), transport.at("arrangerJumps").get<uint64_t>(),
@@ -6252,7 +6260,6 @@ namespace gnubase::engine
 		pending.write = write;
 		pending.value = value;
 		pending.resume = resume;
-		pending.overridesRead = overridesRead;
 		m_waitsForFaderWrites = true;
 	}
 
@@ -6299,7 +6306,7 @@ namespace gnubase::engine
 		const double last = pass.lastValue;
 		punchOutLane(project, context, lane, pass, where, true);
 		if (held && resumes)
-			deferFaderWrite(lane.id, last, destination, {}, true, false);
+			deferFaderWrite(lane.id, last, destination, {}, true);
 	}
 
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -6342,12 +6349,12 @@ namespace gnubase::engine
 			fader = faderWritePosition(project, trackId, transport);
 			if (fader.delay != 0)
 			{
-				endLappedPasses(project, context, transport);
+				endLappedPasses(project, context, transport, lane->id);
 				if (fader.position < 0)
 				{
 					const auto pass = m_automationPasses.find(lane->id);
 					const bool blocked = pass != m_automationPasses.end() && pass->second.blocked;
-					deferFaderWrite(lane->id, value, transport, write, !blocked, true);
+					deferFaderWrite(lane->id, value, transport, write, !blocked);
 					return false;
 				}
 				if (!m_pendingFaderWrites.empty())
@@ -6794,7 +6801,7 @@ namespace gnubase::engine
 			const bool passHeld = m_automationPasses.at(id).held;
 			AutomationLane& lane = project.automation.at(id);
 			const ObjectId owner = lane.bus != 0 ? lane.bus : lane.track;
-			if (destination && lane.target.type == AutomationTargetType::Volume &&
+			if (destination != nullptr && lane.target.type == AutomationTargetType::Volume &&
 				faderWritePosition(project, owner, *destination).delay != 0)
 				punchOutJumpedFader(project, context, lane, transport, *destination, held);
 			else
@@ -7278,7 +7285,7 @@ namespace gnubase::engine
 		if (m_automationPasses.empty())
 		{
 			if (hadPending)
-				compileAndPublish();
+				publishAsSaved();
 			return;
 		}
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
@@ -7317,7 +7324,9 @@ namespace gnubase::engine
 			publish();
 		}
 		else if (hadPending)
-			compileAndPublish();
+		{
+			publishAsSaved();
+		}
 		announceWriting(context);
 	}
 
@@ -7352,13 +7361,13 @@ namespace gnubase::engine
 		return deltas;
 	}
 
-	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport)
+	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport, ObjectId only)
 	{
 		// A pass whose lane saw the cycle lap or the arranger turn since its last write punches out where playback was,
 		// and a held control blocks the lane until it is released, as the lane's next write would (p. 894).
 		std::vector<ObjectId> lapped;
 		for (const auto& [id, pass] : m_automationPasses)
-			if (pass.active &&
+			if ((only == 0 || id == only) && pass.active &&
 				(pass.lap != transport.at("laps").get<uint64_t>() ||
 					pass.arrangerJumps != transport.at("arrangerJumps").get<uint64_t>()))
 				lapped.push_back(id);
@@ -8024,13 +8033,14 @@ namespace gnubase::engine
 		m_project.cycle = m_cycle;
 		auto compiled = compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision);
 		// A fader moved while the old audio drains still controls that audio. Its recorded curve stays intact.
-		const auto useLiveFader = [&](ObjectId track)
+		const auto useLiveFader = [&](ObjectId track, double decibels)
 		{
 			auto& channels = compiled->channels;
 			const auto channel = std::find_if(channels.begin(), channels.end(),
 				[track](const RenderChannel& rendered) { return rendered.track == track; });
 			if (channel != channels.end())
 			{
+				channel->volume = volumeGain(decibels);
 				auto& lanes = channel->automation;
 				lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [](const RenderAutomationLane& rendered)
 								{ return rendered.target.type == AutomationTargetType::Volume; }),
@@ -8040,9 +8050,9 @@ namespace gnubase::engine
 		for (const auto& [id, pending] : m_pendingFaderWrites)
 		{
 			const auto lane = m_project.automation.find(id);
-			if (!pending.overridesRead || lane == m_project.automation.end())
+			if (lane == m_project.automation.end())
 				continue;
-			useLiveFader(lane->second.track);
+			useLiveFader(lane->second.track, pending.value);
 		}
 		m_snapshots.publish(std::move(compiled));
 		const RenderSnapshot& snapshot = m_snapshots.latest();
@@ -10789,7 +10799,7 @@ namespace gnubase::engine
 				if (!wrote)
 				{
 					if (pending != m_pendingFaderWrites.size())
-						compileAndPublish(); // restore a fader's reading after a blocked or cancelled write
+						publishAsSaved();    // restore a fader's reading after a blocked or cancelled write
 					context.markUnchanged(); // nothing ended: no modified project without an undo step
 					context.leaveOutOfLog(); // the engine's own run that changed nothing
 				}

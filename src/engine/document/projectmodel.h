@@ -1032,14 +1032,13 @@ namespace gnubase::engine
 			AutomationWrite write;
 			double value = 0.0;
 			bool resume = false;
-			bool overridesRead = false;
 		};
 		std::map<ObjectId, PendingFaderWrite> m_pendingFaderWrites;
 		std::atomic<bool> m_waitsForFaderWrites{false};
 		std::function<FaderWritePosition(ObjectId, const Json&)> m_faderWritePosition;
 		FaderWritePosition faderWritePosition(const Project& project, ObjectId owner, const Json& transport) const;
-		void deferFaderWrite(ObjectId lane, double value, const Json& transport, const AutomationWrite& write,
-			bool resume, bool overridesRead);
+		void deferFaderWrite(
+			ObjectId lane, double value, const Json& transport, const AutomationWrite& write, bool resume);
 		bool resumeFaderWrites(Project& project, CommandContext& context, const Json& transport);
 		void punchOutJumpedFader(Project& project, CommandContext& context, AutomationLane& lane, const Json& where,
 			const Json& destination, bool resumes);
@@ -1059,7 +1058,7 @@ namespace gnubase::engine
 		Json m_announcedDeltas = Json::array();
 		// Punches out the passes that a cycle lap or an arranger turn ended since their last write, as their next
 		// write would (automation.syncLaps); returns whether a lane changed.
-		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport);
+		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport, ObjectId only = 0);
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;
