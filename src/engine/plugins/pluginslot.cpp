@@ -505,6 +505,7 @@ namespace gnubase::engine::plugins
 				// the state it was just made with.
 				if (table.changed[i].load(std::memory_order_acquire))
 					parameters[i].value = table.targets[i].load(std::memory_order_relaxed);
+				parameters[i].set = m_set[i];
 				const double old = i < m_parameters.size() ? m_parameters[i].value : parameters[i].value;
 				bool stable = false;
 				bool have = false;

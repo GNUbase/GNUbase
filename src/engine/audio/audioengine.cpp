@@ -3387,7 +3387,8 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed},
+					{"set", parameter.set ? Json(*parameter.set) : Json(nullptr)}});
 			return list;
 		}
 	}
