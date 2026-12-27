@@ -7,6 +7,7 @@
 #include "engine/omf/omf.h"
 #include "engine/omf/omfwriter.h"
 #include "engine/time/tempomap.h"
+#include "platform/audio/device.h"
 #include "platform/cd/drive.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
@@ -867,6 +868,73 @@ TEST_CASE("audioFile.import converts as a job and adds the import as one undo st
 	CHECK(AudioFileReader::open(wav)->info().format == AudioFormat::Wav);
 	CHECK(run(song.client, "history.get").at("steps").size() == 1);
 	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Import audio files");
+}
+
+TEST_CASE("audioFile.import starts events from media files tagged as drums or effects Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	const fs::path settings = dir.path() / "settings";
+	writeFile(loops / "Drums.wav", 4800, 1);
+	writeFile(loops / "FX.wav", 4800, 1);
+	writeFile(loops / "Hats.wav", 4800, 1);
+	writeFile(loops / "Bass.wav", 4800, 1);
+	writeFile(loops / "Plain.wav", 4800, 1);
+	Engine engine(gnubase::audio::makeBackends(), settings);
+	Client client(engine);
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	const auto tag = [&](const char* file, Json attributes)
+	{
+		run(client, "mediaLibrary.setAttributes",
+			{{"files", {utf8(loops / file)}}, {"attributes", std::move(attributes)}});
+	};
+	tag("Drums.wav", {{"category", "Drum&Percussion"}});
+	tag("FX.wav", {{"category", "FX"}});
+	tag("Hats.wav", {{"category", "Loops"}, {"subCategory", "Drums"}});
+	tag("Bass.wav", {{"category", "Bass"}});
+
+	const std::vector<std::string> files = {utf8(loops / "Drums.wav"), utf8(loops / "FX.wav"), utf8(loops / "Hats.wav"),
+		utf8(loops / "Bass.wav"), utf8(loops / "Plain.wav")};
+	const Json result = importAudio(client, {{"files", files}});
+	REQUIRE(result.at("events").size() == files.size());
+	const Json project = run(client, "project.get");
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		INFO(files[i]);
+		const Json event = byId(project.at("audioEvents"), result.at("events")[i]);
+		CHECK(event.at("globalTranspose") == (i < 3 ? "independent" : "follow"));
+	}
+	// Taking the tags away gives Follow again.
+	tag("Drums.wav", {{"category", nullptr}});
+	tag("FX.wav", {{"category", "Effects"}});
+	tag("Hats.wav", {{"subCategory", ""}});
+	const Json again = importAudio(client, {{"files", {files[0], files[1], files[2]}}});
+	REQUIRE(again.at("events").size() == 3);
+	const Json updated = run(client, "project.get");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[0]).at("globalTranspose") == "follow");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[1]).at("globalTranspose") == "independent");
+	CHECK(byId(updated.at("audioEvents"), again.at("events")[2]).at("globalTranspose") == "follow");
+}
+
+TEST_CASE("audioFile.import starts events from files tagged in an in-memory media library Independent", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path loops = dir.path() / "loops";
+	writeFile(loops / "Drums.wav", 4800, 1);
+	// No settings folder: the media library is kept in memory, and its tags still count.
+	Engine engine;
+	Client client(engine);
+	const Json scan = run(client, "mediaLibrary.scan", {{"folder", loops.u8string()}});
+	const Json scanned = test::waitForJob(client, scan.at("job").at("id").get<uint64_t>());
+	REQUIRE(scanned.at("state") == "done");
+	run(client, "mediaLibrary.setAttributes",
+		{{"files", {utf8(loops / "Drums.wav")}}, {"attributes", {{"category", "FX Loops"}}}});
+	const Json result = importAudio(client, {{"files", {utf8(loops / "Drums.wav")}}});
+	REQUIRE(result.at("events").size() == 1);
+	const Json event = byId(run(client, "project.get").at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("globalTranspose") == "independent");
 }
 
 TEST_CASE("a cancelled conversion removes its partial file and adds no undo step", "[integration]")

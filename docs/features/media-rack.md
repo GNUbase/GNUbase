@@ -31,13 +31,14 @@ project window. What it shows of files comes from the [media library](media-libr
   parameter ([audition.md](audition.md)), without adding it to the project; Loop repeats it, Auto Play plays each file
   once it is selected, and the slider sets the level of the next preview. Space does as Preview in the list, while the
   user setting `transport.playbackToggleLocalPreview` is on. The three are the user setting `ui.mediaPreview`.
-- **Into the project** (pp. 769-770, 801-802). A double click, Enter or Insert into Project puts files onto new tracks at
-  the project cursor, adds a track with the instrument, an effect track with the effect, or the preset's tracks. Files
-  dragged out are dropped as files from the system's file manager are ([file-import.md](file-import.md)), so tracks, the
-  sampler panel and drum pads take them. An instrument dropped on the track list or the event display makes a track; an
-  effect makes an effect track on the track list or below the tracks, and an insert on a track's lane; a track preset
-  dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect track with its effect is one
-  undo step. Why the engine refused something shows in the dialog of failed imports.
+- **Into the project** (pp. 769-770, 801-802). A double click, Enter or Insert into Project puts files onto new tracks
+  at the project cursor, adds a track with the instrument, an effect track with the effect, or the preset's tracks.
+  Files dragged out are dropped as files from the system's file manager are ([file-import.md](file-import.md)), so
+  tracks, the sampler panel and drum pads take them. Files the media library tags as drums or effects start with Global
+  Transpose Independent (p. 421, [transpose.md](transpose.md)). An instrument dropped on the track list or the event
+  display makes a track; an effect makes an effect track on the track list or below the tracks, and an insert on a
+  track's lane; a track preset dropped on a track gives that track its sound, elsewhere it adds its tracks. An effect
+  track with its effect is one undo step. Why the engine refused something shows in the dialog of failed imports.
 
 ## Not yet
 

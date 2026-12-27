@@ -379,7 +379,7 @@ namespace gnubase::engine
 				channel.solo = false;
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
@@ -391,7 +391,7 @@ namespace gnubase::engine
 						// side-chain connections to its channels (#74).
 						slot.splitLeft = 0;
 						slot.splitRight = 0;
-						slot.sideChain.clear();
+						slot.clearSideChain();
 						m_slots[id] = slot.id;
 						channel.slots.push_back(slot.id);
 						m_to.slots[slot.id] = std::move(slot);
@@ -1229,7 +1229,7 @@ namespace gnubase::engine
 			{
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;
@@ -1237,6 +1237,7 @@ namespace gnubase::engine
 			channel.instrumentState = sound.instrumentState; // a hosted instrument's (#73)
 			channel.settingsB = false;                       // the preset's settings are A
 			channel.otherParameters.reset();
+			channel.otherInstrumentState.reset();
 			if (sound.instrument == "sampler") // its sample, as copies take it (#1503)
 				channel.sample = copier.clip(sound.sample, samplerPoolFolder);
 			if (sound.instrument == "drumMachine") // the pads with their names and samples, as copies take them (#1361)
@@ -1728,6 +1729,7 @@ namespace gnubase::engine
 				{
 					channel.settingsB = false; // the settings it plays are the preset's A, for every preset command
 					channel.otherParameters.reset();
+					channel.otherInstrumentState.reset();
 					const auto track = preset.trackById.find(channel.track);
 					if (track == preset.trackById.end() || track->second.type != TrackType::Midi)
 						continue;

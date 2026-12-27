@@ -338,7 +338,7 @@ namespace gnubase::midi
 
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
-				if (messageSize(message.bytes[0]) != 0)
+				if (message.bytes[0] == 0xf0 || messageSize(message.bytes[0]) != 0)
 					m_session->send(m_slot, {message, time});
 			}
 

@@ -2,6 +2,7 @@
 #include "engine/document/serialize.h"
 
 #include "engine/audio/fades.h"
+#include "engine/document/admstructure.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/exportqueue.h"
@@ -1100,12 +1101,19 @@ namespace gnubase::engine
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
 				{"color", drum.color}});
 		json["pads"] = std::move(pads);
+		if (channel.instrumentSideChainEnabled.has_value())
+			json["instrumentSideChainEnabled"] = *channel.instrumentSideChainEnabled;
 		if (!channel.instrumentSideChain.empty())
 		{
 			Json sideChain = Json::array();
 			for (const SideChainSource& source : channel.instrumentSideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
+			{
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (!source.enabled)
+					item["enabled"] = false;
+				sideChain.push_back(std::move(item));
+			}
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
 		if (channel.instrumentOutput.channel != 0)
@@ -1113,6 +1121,8 @@ namespace gnubase::engine
 				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
 		if (channel.instrumentState)
 			json["instrumentState"] = toBase64(*channel.instrumentState);
+		if (channel.otherInstrumentState)
+			json["otherInstrumentState"] = toBase64(*channel.otherInstrumentState);
 		return json;
 	}
 
@@ -1125,12 +1135,19 @@ namespace gnubase::engine
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
 		if (slot.splitLeft != 0 || slot.splitRight != 0)
 			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
+		if (slot.sideChainEnabled.has_value())
+			json["sideChainEnabled"] = *slot.sideChainEnabled;
 		if (!slot.sideChain.empty())
 		{
 			Json sideChain = Json::array();
 			for (const SideChainSource& source : slot.sideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
+			{
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (!source.enabled)
+					item["enabled"] = false;
+				sideChain.push_back(std::move(item));
+			}
 			json["sideChain"] = std::move(sideChain);
 		}
 		if (slot.state)
@@ -2116,11 +2133,11 @@ namespace gnubase::engine
 			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
 			{"patterns", toJsonArray(project.patterns)}, {"layered", layeredJson(project)},
 			{"modulators", modulatorsJson(project)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
-			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
-			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
-			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
-			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
-			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"virginTerritory", project.virginTerritory}, {"adm", toJson(project.adm)},
+			{"automationSettings", toJson(project.automationSettings)}, {"ccAutomation", toJson(project.ccAutomation)},
+			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
+			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
+			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -2294,18 +2311,18 @@ namespace gnubase::engine
 
 		// A hosted plugin instrument's state from a file (#73), base64 like a slot's; a built-in instrument has none.
 		std::shared_ptr<const std::vector<uint8_t>> instrumentStateFromJson(
-			const Json& json, const std::string& instrument, const std::string& name)
+			const Json& json, const std::string& instrument, const std::string& name, const char* field)
 		{
 			if (!isPluginId(instrument) || processors::findBuiltin(instrument) != nullptr)
 				return nullptr;
-			const auto stored = json.find("instrumentState");
+			const auto stored = json.find(field);
 			if (stored == json.end() || stored->is_null())
 				return nullptr;
 			if (!stored->is_string())
-				throw std::invalid_argument(name + " instrumentState must be base64 text");
+				throw std::invalid_argument(name + " " + field + " must be base64 text");
 			std::optional<std::vector<uint8_t>> state = fromBase64(stored->get<std::string>());
 			if (!state.has_value())
-				throw std::invalid_argument(name + " instrumentState isn't base64");
+				throw std::invalid_argument(name + " " + field + " isn't base64");
 			return std::make_shared<const std::vector<uint8_t>>(std::move(*state));
 		}
 
@@ -2355,6 +2372,7 @@ namespace gnubase::engine
 				read.channel = source.at("channel").get<ObjectId>();
 				read.level = source.value("level", 0.0);
 				read.preFader = source.value("preFader", false);
+				read.enabled = source.value("enabled", true);
 				sources.push_back(read);
 			}
 			return sources;
@@ -2383,6 +2401,8 @@ namespace gnubase::engine
 				slot.splitLeft = split.value("left", ObjectId{0});
 				slot.splitRight = split.value("right", ObjectId{0});
 			}
+			if (item.contains("sideChainEnabled"))
+				slot.sideChainEnabled = item.at("sideChainEnabled").get<bool>();
 			if (item.contains("sideChain"))
 				slot.sideChain = sideChainFromJson(item.at("sideChain"), name, "sideChain");
 			if (item.contains("state"))
@@ -2934,8 +2954,11 @@ namespace gnubase::engine
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
 		if (!bus)
-			for (const auto& [key, member] : g_surroundFields)
-				json["surround"][key] = sections.surround.*member;
+			for (const SurroundField& field : g_surroundFields)
+			{
+				const double value = sections.surround.*field.member;
+				json["surround"][field.key] = field.flag ? Json(value >= 0.5) : Json(value);
+			}
 		return json;
 	}
 
@@ -3151,8 +3174,26 @@ namespace gnubase::engine
 		for (size_t i = 0; i < g_surroundFields.size(); ++i)
 			if (const processors::ParameterInfo* info =
 					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
-				read(surround, g_surroundFields[i].key, sections.surround.*g_surroundFields[i].member, info->minimum,
-					info->maximum, "surround");
+			{
+				const SurroundField& field = g_surroundFields[i];
+				if (!field.flag)
+				{
+					read(
+						surround, field.key, sections.surround.*field.member, info->minimum, info->maximum, "surround");
+					continue;
+				}
+				if (!surround.contains(field.key))
+					continue;
+				const Json& value = surround.at(field.key);
+				if (!value.is_boolean() && !value.is_number())
+					throw std::invalid_argument(std::string("surround.") + field.key + " must be true or false");
+				bool on = false;
+				if (value.is_boolean())
+					on = value.get<bool>();
+				else
+					on = value.get<double>() >= 0.5;
+				sections.surround.*field.member = on ? 1.0 : 0.0;
+			}
 		return sections;
 	}
 
@@ -3822,6 +3863,8 @@ namespace gnubase::engine
 				for (const auto& [pointId, point] : lane.trim)
 					see(pointId);
 			}
+			for (const AdmObject& object : project.adm.objects)
+				see(object.id);
 			for (const ArrangerEvent& event : project.arranger.events)
 				see(event.id);
 			for (const ArrangerChain& chain : project.arranger.chains)
@@ -3933,12 +3976,14 @@ namespace gnubase::engine
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(
 				item.value("instrumentParameters", Json::array()), channel.instrument, name);
+			if (item.contains("instrumentSideChainEnabled"))
+				channel.instrumentSideChainEnabled = item.at("instrumentSideChainEnabled").get<bool>();
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
 			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
 				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
-			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
+			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name, "instrumentState");
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
 			channel.sample = channel.instrument == "sampler" ? item.value("sample", ObjectId{0}) : 0;
@@ -3949,6 +3994,20 @@ namespace gnubase::engine
 			if (const Json other = item.value("otherParameters", Json());
 				!channel.instrument.empty() && !other.is_null())
 				channel.otherParameters = instrumentParametersFromJson(other, channel.instrument, name);
+			channel.otherInstrumentState =
+				instrumentStateFromJson(item, channel.instrument, name, "otherInstrumentState");
+			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
+			{
+				if (channel.otherInstrumentState && !channel.otherParameters)
+				{
+					channel.otherParameters.emplace();
+				}
+				else if (!channel.otherInstrumentState)
+				{
+					channel.settingsB = false;
+					channel.otherParameters.reset();
+				}
+			}
 			// Only the drum machine has pads (#182); their clips too are checked once the clips are read.
 			channel.pads.clear();
 			if (channel.instrument == "drumMachine")
@@ -4183,7 +4242,7 @@ namespace gnubase::engine
 			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
 				!isPluginId(channel.instrument))
 			{
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				continue;
 			}
 			const ObjectId channelId = id;
@@ -4579,6 +4638,8 @@ namespace gnubase::engine
 			if (project.patterns.count(part.pattern) == 0)
 				part.pattern = 0;
 		project.virginTerritory = json.value("virginTerritory", false); // files from before #124 have none
+		// Files from before #189 have none.
+		project.adm = admStructureFromJson(json.value("adm", Json::object()), project, warnings);
 		// Files from before #123 have none: the defaults.
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.

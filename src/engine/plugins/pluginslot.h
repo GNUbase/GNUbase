@@ -32,6 +32,9 @@ namespace gnubase::engine::plugins
 		// Whether the plugin interpolates between consecutive parameter changes (Params::paramChangesInterpolated):
 		// automation ramps then reach it as breakpoints instead of sampled values.
 		bool interpolates = false;
+		// On a values rescan: whether the plugin's value differs from the last one the slot gave it or heard from it,
+		// so its own change, e.g. a preset it loaded and told only by asking for a rescan.
+		bool changed = false;
 	};
 
 	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the
@@ -149,6 +152,10 @@ namespace gnubase::engine::plugins
 		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
 		// one that plays as the node's audio is flagged Main, whatever the plugin flags.
 		std::vector<plugin::AudioPortInfo> outputPorts() const;
+		// [command thread] The auxiliary input ports in side-chain index order, including disabled ports.
+		std::vector<plugin::AudioPortInfo> sideChainInputs() const;
+		// [command thread] Publishes the switch. Returns whether the plugin must restart to switch its ports.
+		bool setSideChainEnabled(std::optional<bool> enabled);
 		// [command thread] The further output ports to activate beside the main one (AudioPortsActivation), from the
 		// next activate on. Returns whether they changed.
 		bool setOutputs(const std::set<uint32_t>& outputs);
@@ -177,8 +184,11 @@ namespace gnubase::engine::plugins
 		// [main] Takes back the last loadState or loadPreset: loads the state the plugin had before it, which holds the
 		// values set that the plugin had then, so setParameters doesn't send these again.
 		bool restoreState(const std::vector<uint8_t>& before);
-		// [main] Saves the plugin's state with the context, e.g. for a preset file.
-		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
+		// [main] Saves the plugin's state with the context, e.g. for a preset file. For a preset or a duplicate, `own`
+		// holds the own values of parameters that automation or modulation moves: the plugin gets them and keeps them
+		// while it saves, so its state has them, and gets the values it had before back afterwards.
+		bool saveState(
+			std::vector<uint8_t>& data, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 		// [main] Whether the plugin has a state to save.
 		bool hasState() const;
 		// [main] Loads one of the plugin's presets; the plugin reports changed parameters through its host.
@@ -258,21 +268,46 @@ namespace gnubase::engine::plugins
 			// Values from setParameters that the plugin doesn't have yet.
 			std::unique_ptr<std::atomic<double>[]> targets;
 			std::unique_ptr<std::atomic<bool>[]> changed;
+			// While a preset or a duplicate of the plugin saves: the parameter's own value, which the audio thread
+			// gives the plugin instead of automation's or modulation's, so the state it saves has it. NaN otherwise.
+			std::unique_ptr<std::atomic<double>[]> held;
+			// Audio thread: the last signal value it withheld from the plugin while the parameter was held. NaN if
+			// none.
+			std::unique_ptr<std::atomic<double>[]> withheld;
+			// Held values still to send at the start of a block, and those that are. Main thread sets one and counts
+			// it; the audio thread sends it and counts it down.
+			std::unique_ptr<std::atomic<uint8_t>[]> heldPending;
+			std::atomic<uint32_t> heldPendingCount{0};
+			// Counts the times held values were set for delivery and the serial a block has processed: the main thread
+			// waits until heldDelivered reaches the serial it set.
+			std::atomic<uint64_t> heldSerial{0};
+			std::atomic<uint64_t> heldDelivered{0};
 			std::atomic<uint64_t> changes{0}; // counts the calls that marked a value as changed
 			// The index of a parameter, or none.
 			std::optional<uint32_t> indexOf(uint32_t id) const noexcept;
-			// Audio thread: the calls whose values went out, and the gesture each parameter has open, or 0.
+			// Audio thread: the calls whose values went out, the held serial it sent at a block's start, and the
+			// gesture each parameter has open, or 0.
 			uint64_t seenChanges = 0;
+			uint64_t seenHeld = 0;
 			std::vector<uint64_t> openGestures;
 			// The value each parameter has as far as the slot knows: the last one that it got or that the plugin
-			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise.
-			std::vector<double> given;
+			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise. Atomic:
+			// the main thread compares a rescan's read value with the last one given.
+			std::unique_ptr<std::atomic<double>[]> given;
 			std::vector<int64_t> ownAt; // the steady time of the last value that the plugin reported as its own, or -1
 		};
 
-		std::vector<plugin::AudioPortInfo> readOutputs() const;
-		void captureOutputs();
+		enum class SideChainActivation : uint8_t
+		{
+			Default,
+			Off,
+			On
+		};
+		std::vector<plugin::AudioPortInfo> readPorts(bool input) const;
+		void capturePorts();
 		void activateOutputs();
+		void activateSideChain();
+		void activateSideChainWhileProcessing(SideChainActivation wanted) noexcept;
 		// [main] Whether activateOutputs switched on the outputs that setOutputs wants now.
 		bool outputsActivated() const;
 		void addParameterChanges() noexcept;
@@ -342,6 +377,12 @@ namespace gnubase::engine::plugins
 		std::atomic<uint64_t> m_settings{0}; // see settingsSerial
 		std::atomic<bool> m_reread{false};   // the plugin's values were read again: ParameterTable::given is outdated
 		std::atomic<bool> m_loading{false};  // see load
+		// Main thread: set while it flushes parameters to an active plugin or changes its held values, so a block that
+		// finds it taken plays without the plugin instead of sharing its connection.
+		std::atomic<bool> m_pluginBusy{false};
+		// Audio thread: counted at the start and end of each block, so the main thread knows that blocks run.
+		std::atomic<uint64_t> m_blocksStarted{0};
+		std::atomic<uint64_t> m_blocksEnded{0};
 
 		// Allocated in prepare, used by the audio thread.
 		std::vector<Port> m_inputPorts;
@@ -356,8 +397,9 @@ namespace gnubase::engine::plugins
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;
 		bool m_started = false;
-		bool m_played = false;   // the last block filled m_outputs
-		bool m_dropping = false; // the last block dropped events
+		bool m_played = false;         // the last block filled m_outputs
+		bool m_dropping = false;       // the last block dropped events
+		uint64_t m_sentHeldSerial = 0; // audio thread: the held serial this block sent at its start, or 0
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
 		std::vector<float> m_dry;
@@ -371,8 +413,15 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<plugin::AudioPortInfo> m_outputInfos; // guarded by m_parameterMutex
-		std::set<uint32_t> m_wantedOutputs;               // the same; see setOutputs
-		std::set<uint32_t> m_activeOutputs;               // [main] the ones activateOutputs switched on
+		std::vector<plugin::AudioPortInfo> m_sideChainInfos;
+		plugin::AudioPortsActivation* m_portActivation = nullptr;
+		bool m_sideChainOnAudioThread = false;
+		std::atomic<SideChainActivation> m_wantedSideChain{SideChainActivation::Default};
+		// Changed only on the plugin main thread while inactive or on the audio thread while processing.
+		// Empty when at least one port refused the last request.
+		std::optional<SideChainActivation> m_appliedSideChain = SideChainActivation::Default;
+		std::set<uint32_t> m_wantedOutputs; // the same; see setOutputs
+		std::set<uint32_t> m_activeOutputs; // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
 		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
 		mutable std::mutex m_pluginMutex;

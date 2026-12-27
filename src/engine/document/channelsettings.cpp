@@ -137,7 +137,7 @@ namespace gnubase::engine
 			// its side-chain connections are lost (#74).
 			slot.splitLeft = 0;
 			slot.splitRight = 0;
-			slot.sideChain.clear();
+			slot.clearSideChain();
 			chain.slots->push_back(slot.id);
 			project.slots[slot.id] = std::move(slot);
 		}

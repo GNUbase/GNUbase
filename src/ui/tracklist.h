@@ -148,6 +148,8 @@ namespace gnubase::ui
 		// plugin and the track's parameters; Read (.automation-read), Write (.automation-write: .checked while the lane
 		// writes, .writing while a write pass runs on it) and Append Automation Track (.automation-append).
 		const std::map<std::string, std::function<void()>>& actions() const { return m_actions; }
+		// Whether track.removeSelected's question about tracks that aren't empty is open.
+		bool asksToRemove() const { return m_removeDialog.get() != nullptr; }
 		// A marker track's controls (reference manual pp. 422-423): Add Position Marker (addPositionMarker) at the
 		// cursor, Add Cycle Marker (addCycleMarker) at the locators, Activate Track (activateMarkerTrack, .checked on
 		// the active one), and the drop-down lists of its markers Locate (markerLocate), which locates to the marker

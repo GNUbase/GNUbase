@@ -6,11 +6,14 @@
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/rmlui.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -257,4 +260,129 @@ TEST_CASE("the Control Room window keeps a source that isn't there and changes n
 	settle();
 	CHECK(test::selectOptions(app, source, window).size() == 1);
 	CHECK(room(app).at("phones")[0].at("source") == "cue1");
+}
+
+TEST_CASE("the Control Room window sets the click, the listen mode and the momentary talkback", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice",
+		{{"blockSize", 128}, {"inputChannels", 2}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+	// Panned hard right, so the signal meter has to show the loudest channel, not the left one.
+	app.call("channel.set", {{"channel", track}, {"monitor", true}, {"pan", 1.0}});
+	app.call("controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	app.call("controlRoom.addChannel", {{"type", "talkback"}, {"ports", {"Input 1"}}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 7", "Output 8"}}});
+	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 5", "Output 6"}}});
+
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#control-room-enable").empty(); }));
+	click(app, window, "#control-room-enable");
+	REQUIRE(app.waitUntil([&] { return room(app).at("enabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field("room", 0, "on"))[0].at("visible") == true; }));
+
+	// The click's switch, level and pan of the control room channel, the phones and a cue channel.
+	click(app, window, field("room", 0, "click"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("click") == true; }));
+	CHECK(app.waitUntil([&] { return checked(app, window, field("room", 0, "click")); }));
+	enter(app, window, field("room", 0, "clickLevel"), "-6");
+	REQUIRE(app.waitUntil([&] { return room(app).at("clickLevel") == -6.0; }));
+	enter(app, window, field("room", 0, "clickPan"), "0.5");
+	REQUIRE(app.waitUntil([&] { return room(app).at("clickPan") == 0.5; }));
+	click(app, window, field("phones", 1, "click"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("phones")[0].at("click") == true; }));
+	enter(app, window, field("cue", 1, "clickLevel"), "-3");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickLevel") == -3.0; }));
+
+	// The listen mode: PFL instead of AFL.
+	CHECK(room(app).at("listenMode") == "afl");
+	choose(app, window, field("room", 0, "listenMode"), 1);
+	REQUIRE(app.waitUntil([&] { return room(app).at("listenMode") == "pfl"; }));
+
+	// The Talk button: held (ui.talkHold 0, so any press counts as a hold), the talkback is momentary.
+	app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 0.0}});
+	app.ui().press(window, {field("room", 0, "talk"), 0, std::nullopt}, ui::MouseButton::Left);
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	app.ui().release(window, {field("room", 0, "talk"), 0, std::nullopt}, ui::MouseButton::Left);
+	CHECK(app.waitUntil([&] { return room(app).at("talk") == false; }));
+
+	// A click latches it on, another click off.
+	app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 60.0}});
+	click(app, window, field("room", 0, "talk"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	click(app, window, field("room", 0, "talk"));
+	CHECK(app.waitUntil([&] { return room(app).at("talk") == false; }));
+
+	// Letting go beside the button still ends the press: the body takes the mouse up.
+	app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 0.0}});
+	app.ui().press(window, {field("room", 0, "talk"), 0, std::nullopt}, ui::MouseButton::Left);
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	app.ui().release(window, {field("room", 0, "dimCues"), 0, std::nullopt}, ui::MouseButton::Left);
+	CHECK(app.waitUntil([&] { return room(app).at("talk") == false; }));
+
+	// Enter or Space on the focused Talk button switches the talkback as a click does. The click below also
+	// focuses the button; the keys then switch it on their own.
+	app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 60.0}});
+	click(app, window, field("room", 0, "talk"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, field("room", 0, "talk"));
+			return found.size() == 1 && found[0].at("pseudoClasses").dump().find("focus") != std::string::npos;
+		}));
+	app.ui().key(window, "Return");
+	CHECK(app.waitUntil([&] { return room(app).at("talk") == false; }));
+	app.ui().key(window, "Space");
+	CHECK(app.waitUntil([&] { return room(app).at("talk") == true; }));
+
+	// A click whose hold crosses a full second still latches: the hold is measured in fractions of a second, where
+	// counting whole seconds would make it a hold of a whole one. The key test left the talkback on, so switch it off
+	// first: the press below has to latch it on.
+	click(app, window, field("room", 0, "talk"));
+	REQUIRE(app.waitUntil([&] { return room(app).at("talk") == false; }));
+	app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 1.0}});
+	{
+		auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+		REQUIRE(clock != nullptr);
+		clock->freeze(true);
+		const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
+		const double elapsed = Rml::GetSystemInterface()->GetElapsedTime();
+		const double fraction = elapsed - std::floor(elapsed);
+		double toQuarter = 0.75 - fraction; // the clock's fraction to 0.75, so the hold crosses a full second
+		if (toQuarter < 0.0)
+			toQuarter += 1.0;
+		clock->advance(toQuarter);
+		app.ui().press(window, {field("room", 0, "talk"), 0, std::nullopt}, ui::MouseButton::Left);
+		REQUIRE(app.waitUntil([&] { return room(app).at("talk") == true; }));
+		clock->advance(0.5); // past the full second, but held for half a one
+		app.ui().release(window, {field("room", 0, "talk"), 0, std::nullopt}, ui::MouseButton::Left);
+		CHECK(app.waitUntil([&] { return room(app).at("talk") == true; })); // latched, not momentary
+		app.call("settings.set", {{"key", "ui.talkHold"}, {"value", 60.0}});
+		click(app, window, field("room", 0, "talk"));
+		CHECK(app.waitUntil([&] { return room(app).at("talk") == false; }));
+	}
+
+	// The signal meter and the source indicators come with controlRoom.meters while the device runs. The track is
+	// panned hard right, so the meter shows the loudest channel, not the left one.
+	app.call("audio.start");
+	app.call("transport.play");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "[room-meter]");
+			return found.size() == 1 && found[0].at("attributes").value("value", "-60") != "-60";
+		}));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "[room-indicator]");
+			return found.size() >= 3 && found[0].at("classes").dump().find("lit") != std::string::npos;
+		}));
+	app.call("transport.stop");
+	app.call("audio.stop");
 }

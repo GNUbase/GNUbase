@@ -4,6 +4,7 @@
 #include "engine/document/nudge.h"
 #include "engine/document/warp.h"
 #include "engine/engine.h"
+#include "ui/autoscroll.h"
 #include "ui/enginebinding.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
@@ -89,6 +90,11 @@ namespace gnubase::ui
 		static std::optional<std::string> zoomAction(const std::string& command);
 		bool canZoom(const std::string& action) const;
 		void zoom(const std::string& action);
+		// How the project cursor follows playback while it goes on (AudioPartEditor::followTransport).
+		void setPlaybackPosition(std::function<int64_t()> read);
+		// Auto-Scroll (view.autoScroll in the editor's zone, and its toolbar's button, pp. 316-317, 693-694): switches
+		// it for the audio part editor, or on again while editing suspends it.
+		void toggleAutoScroll();
 
 	private:
 		struct Event
@@ -219,6 +225,13 @@ namespace gnubase::ui
 		void nudgeSetting(Rml::Element& item);
 		void snapSetting(Rml::Element& item);
 		void followTransport(const engine::Json& status);
+		void moveCursor(int64_t sample);
+		void placeCursor();
+		void followCursor();
+		void suspendAutoScroll(); // a press in the part display while playing (p. 317)
+		void chooseAutoScroll(const std::string& choice);
+		void showAutoScroll();
+		void makeAutoScrollMenu();
 		void audition();
 		void startAudition(const std::vector<uint64_t>& tracks, int64_t position, int64_t end);
 		void renderAudition();
@@ -344,6 +357,12 @@ namespace gnubase::ui
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
 		std::function<void(uint64_t)> m_openSample;
+		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
+		bool m_autoScrollSuspended = false;
+		std::function<int64_t()> m_playbackPosition;
+		std::optional<Subscription> m_position; // m_playbackPosition while the project plays
+		bool m_playing = false;
+		Rml::ObserverPtr<Rml::Element> m_autoScrollMenu;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

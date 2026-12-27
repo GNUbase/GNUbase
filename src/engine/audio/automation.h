@@ -307,6 +307,9 @@ namespace gnubase::engine
 		bool bypass = false;
 		PanLaw law = PanLaw::Minus3;
 		ChannelFormat output = ChannelFormat::None; // the panner's output if it is wider (RenderChannel::panned)
+		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
+		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
+		std::shared_ptr<const std::vector<float>> decodeGains;
 	};
 
 	class PreFaderTap;
@@ -344,6 +347,9 @@ namespace gnubase::engine
 		// stereo output after them. muted's tap, if any, is scaled by the mute alone, frame by frame as the channel
 		// is, as far as muted says; unpanned, if any, by the gain and the mute, without the panner; panned, if any,
 		// with the panner's output channels, gets the audio through the panner alone, without the gain and the mute.
+		// Off the audio thread: prepares the low-pass filter that generates the decoder's LFE signal.
+		void prepare(double sampleRate) noexcept;
+
 		void process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted = {},
 			PreFaderTap* unpanned = nullptr, PreFaderTap* panned = nullptr, PreFaderTap* positions = nullptr) noexcept;
 
@@ -358,7 +364,29 @@ namespace gnubase::engine
 		Ramp m_panLeft;
 		Ramp m_panRight;
 		Ramp m_audible;                                       // 1 - mute
-		std::array<Ramp, g_surroundFields.size()> m_surround; // the surround panner's settings (g_stripEvents)
+		std::array<Ramp, g_surroundFields.size()> m_surround; // the panner's and decoder's settings (g_stripEvents)
+		double m_sampleRate = 0.0;
+		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
+		float m_lfeB0 = 0.0f;
+		float m_lfeB1 = 0.0f;
+		float m_lfeB2 = 0.0f;
+		float m_lfeA1 = 0.0f;
+		float m_lfeA2 = 0.0f;
+		float m_lfeZ1 = 0.0f;
+		float m_lfeZ2 = 0.0f;
+		// The decoder's Front Focus matrix and the settings it was last worked out for, gliding from m_focusFrom to
+		// m_focusTo. Worked out only when a focus setting changes, off the frame loop.
+		RotationGains m_focusFrom{};
+		RotationGains m_focusTo{};
+		uint32_t m_focusDone = 0;
+		uint32_t m_focusLength = 0;
+		uint32_t m_focusRamp = 0;
+		bool m_focusDirty = false;
+		double m_focusAzimuth = 0.0;
+		double m_focusElevation = 0.0;
+		double m_focusSize = 90.0;
+		double m_focusOffFocus = -6.0;
+		double m_focusFollowHead = 0.0;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.
@@ -811,7 +839,7 @@ namespace gnubase::engine
 		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
 		{
 			m_settings = settings;
-			m_panning = panning;
+			m_panning = std::move(panning);
 			m_positions = settings.linkPan ? std::move(positions) : nullptr;
 		}
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -978,11 +1006,13 @@ namespace gnubase::engine
 	};
 
 	// The processor of a channel's listen node (graph::NodeKind::Listen): it glides the channel's output over a block
-	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped.
+	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped. With a tap (listenMode
+	// pfl), it reads the channel's pre-fader tap instead of the channel's output, which the graph connects by events.
 	class ListenStrip : public graph::Processor
 	{
 	public:
-		ListenStrip(std::shared_ptr<ChannelState> state, bool listens) : m_state(std::move(state)), m_listens(listens)
+		ListenStrip(std::shared_ptr<ChannelState> state, bool listens, std::shared_ptr<PreFaderTap> tap = nullptr)
+			: m_state(std::move(state)), m_listens(listens), m_tap(std::move(tap))
 		{
 		}
 
@@ -991,6 +1021,7 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		bool m_listens = false;
+		std::shared_ptr<PreFaderTap> m_tap;
 	};
 
 	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): the slot's plugin, with the

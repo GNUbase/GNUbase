@@ -60,6 +60,8 @@ namespace gnubase::pluginhost::lv2
 		void attach(LilvInstance* instance);
 		// [main, not processing] Finishes what is queued first.
 		void setOffline(bool offline);
+		// [main] Whether schedule() runs the work at once.
+		bool offline() const noexcept { return m_offline; }
 
 		// [audio] After run(), or [main] while run() can't come: hands the plugin the answers that are in.
 		void deliver() noexcept;

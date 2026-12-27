@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/processors/builtinplugin.h"
 #include "ipc/connection.h"
@@ -81,6 +83,8 @@ namespace
 	constexpr uint32_t g_trackChannels = 9;   // test:stall, set by its TrackInfoListener to the track's channels
 	constexpr uint32_t g_sidechain = 10;      // test:stall, 1 while its side-chain is active
 	constexpr uint32_t g_lowLatency = 11;     // test:stall, 1 while its low-latency mode is on
+	constexpr uint32_t g_portMask = 12;       // side-chain probe, 1 if the last block marked the stereo port constant
+	constexpr uint32_t g_refusePort = 13;     // side-chain probe, 1 to refuse the next port switch
 	constexpr uint32_t g_editorRequest = 1;   // test:editor: 1 resize, 2 show, 3 hide, 4 closed, 5 key
 	constexpr uint32_t g_editorWidth = 2;     // test:editor, the width a resize asks for
 	constexpr uint32_t g_editorHeight = 3;    // test:editor, the height a resize asks for
@@ -417,17 +421,22 @@ namespace
 		return value;
 	}
 
-	// A parameter's value in the plugin's state, as its host saved it.
-	double savedValue(plugin::Plugin& plugin, const std::string& id, uint32_t param)
+	std::unique_ptr<plugin::Plugin> pluginFromState(
+		const std::string& id, LocalHost& host, const std::vector<uint8_t>& state)
 	{
-		const std::vector<uint8_t> state = stateOf(plugin);
-		LocalHost host;
 		std::unique_ptr<plugin::Plugin> local = testformat::createTestPlugin(id, host);
 		REQUIRE(local);
 		REQUIRE(local->init());
 		REQUIRE(plugin::extension<plugin::State>(*local)->loadState(
 			state.data(), state.size(), plugin::StateContext::Project));
-		return valueOf(*local, param);
+		return local;
+	}
+
+	// A parameter's value in the plugin's state, as its host saved it.
+	double savedValue(plugin::Plugin& plugin, const std::string& id, uint32_t param)
+	{
+		LocalHost host;
+		return valueOf(*pluginFromState(id, host, stateOf(plugin)), param);
 	}
 
 	// Waits until the condition holds, for up to `timeout`.
@@ -987,7 +996,8 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
 	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
-	// missing until the host's menus cross host processes (#2741).
+	// missing until the host's menus cross host processes (#2741), and RandomAccess, as only plugins with ARA have it
+	// (randomaccess_tests.cpp).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
@@ -2219,6 +2229,131 @@ TEST_CASE("audio port requests and activation pass through a host process", "[in
 	CHECK(localActivation->audioPortsActivatableWhileProcessing());
 	REQUIRE(localActivation->setAudioPortActive(true, 0, true));
 	CHECK(valueOf(*local, g_sidechain) == 1.0);
+}
+
+TEST_CASE("side-chain commands switch inactive-by-default ports and undo restores them", "[integration]")
+{
+	for (const bool whileProcessing : {false, true})
+	{
+		CAPTURE(whileProcessing);
+		const std::string name = whileProcessing ? "sidechainprobelive" : "sidechainprobe";
+		const std::string id = "test:" + name;
+		Engine engine;
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		engine.pluginHosts().setDeadlines(patientOptions().deadlines);
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "test";
+		descriptor.name = name;
+		descriptor.features = {"audio-effect"};
+		engine.pluginManager().noteLoaded({id, "", "GNUbase"}, descriptor);
+		Client client(engine);
+		const auto run = [&](const char* command, Json args = Json::object())
+		{
+			const Result result = client.call(command, std::move(args));
+			INFO(command << ": " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		};
+		run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		const Json sourceTrack = run("track.add", {{"type", "audio"}});
+		const Json source = sourceTrack.at("channel").at("id");
+		const Json track = sourceTrack.at("track").at("id");
+		const Json channel = run("track.add", {{"type", "audio"}}).at("channel").at("id");
+		const Json slot = run("plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id");
+		const test::TempDir dir;
+		const auto audioPath = dir.path() / "source.wav";
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples.assign(size_t{2} * 4800, 0.5f);
+		test::writeWav(audioPath, audio);
+		const Json media = run("media.add", {{"path", audioPath.u8string()}}).at("media").at("id");
+		const Json clip = run("clip.add", {{"media", media}}).at("clip").at("id");
+		run("track.set", {{"track", track}, {"timeBase", "linear"}});
+		run("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+		run("channel.set", {{"channel", source}, {"output", 0}});
+		run("transport.play");
+		const std::string path = (dir.path() / "ports.dawproject").u8string();
+		constexpr int frames = 256;
+		int captured = 0;
+		const auto render = [&]()
+		{
+			run("audio.render", {{"frames", frames}});
+			const Json data = run("audio.capture", {{"channel", 0}, {"start", captured}, {"frames", frames}});
+			captured += frames;
+			return data.at("samples").back().get<double>();
+		};
+		const auto check = [&](bool enabled)
+		{
+			test::waitForPlugin(client, slot);
+			CHECK(render() == (enabled ? 0.5 : 0.0));
+			run("project.save", {{"path", path}});
+			const Json project = Json::parse(test::readZip(path).at("gnubase.json")).at("project");
+			const auto state = fromBase64(project.at("slots").at(0).at("state").get<std::string>());
+			REQUIRE(state.has_value());
+			LocalHost host;
+			const auto probe = pluginFromState(id, host, *state);
+			CHECK(valueOf(*probe, g_sidechain) == (enabled ? 1.0 : 0.0));
+			if (whileProcessing)
+				CHECK(valueOf(*probe, g_portMask) == (enabled ? 0.0 : 1.0));
+		};
+		// Start processing before changing the port, so the live-capable plugin must switch it on the audio path.
+		test::waitForPlugin(client, slot);
+		CHECK(render() == 0.0);
+		if (whileProcessing)
+			run("channel.set", {{"channel", source}, {"output", slot}});
+		else
+			run("plugin.set", {{"slot", slot}, {"sideChain", Json::array({{{"channel", source}}})}});
+		CHECK(run("plugin.sideChainRouting", {{"slot", slot}}).at("enabled") == true);
+		check(true);
+		run("plugin.set", {{"slot", slot}, {"sideChainEnabled", false}});
+		check(false);
+		run("plugin.set", {{"slot", slot}, {"sideChainEnabled", true}});
+		check(true);
+		run("history.undo");
+		check(false);
+		run("history.undo");
+		check(true);
+	}
+}
+
+TEST_CASE("a side-chain port switch refused during processing is retried", "[unit]")
+{
+	LocalHost host;
+	std::unique_ptr<plugin::Plugin> local = localPlugin("test:sidechainprobelive", host);
+	plugin::Plugin& probe = *local;
+	SlotGraph graph(std::move(local));
+	const std::vector<float> input(64, 0.5f);
+	graph.render(input, {parameter(0, g_refusePort, 1.0)});
+	CHECK(!graph.slot().setSideChainEnabled(true));
+	graph.render(input);
+	CHECK(valueOf(probe, g_sidechain) == 0.0);
+	graph.render(input);
+	CHECK(valueOf(probe, g_sidechain) == 1.0);
+}
+
+TEST_CASE("a side-chain switch missed by a failed host is applied after reload", "[integration]")
+{
+	Engine engine;
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	const std::string id = "test:sidechainprobe";
+	auto remote = createRemote(manager, {id, "", "GNUbase"});
+	const uint64_t instance = manager.instanceOf(*remote);
+	plugin::remote::RemotePlugin& proxy = *remote;
+	plugins::PluginSlot slot(std::move(remote));
+	REQUIRE(slot.setSideChainEnabled(false));
+	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
+	REQUIRE(savedValue(proxy, id, g_sidechain) == 0.0);
+	REQUIRE(manager.kill(proxy.host()->processId()));
+	REQUIRE(eventually([&] { return proxy.failure() != plugin::remote::Failure::None; }, 10s));
+	slot.deactivate();
+	REQUIRE(slot.setSideChainEnabled(true));
+	REQUIRE(!slot.activate(g_sampleRate, g_maxFrames));
+	REQUIRE(manager.reloadInstance(instance).empty());
+	REQUIRE(eventually([&] { return proxy.failure() == plugin::remote::Failure::None; }, 10s));
+	REQUIRE(slot.activate(g_sampleRate, g_maxFrames));
+	CHECK(savedValue(proxy, id, g_sidechain) == 1.0);
 }
 
 TEST_CASE("a remote plugin keeps its port layout, switched ports and track info when it moves or is reloaded",
@@ -3671,6 +3806,56 @@ TEST_CASE("a parameter flush after a late stop reaches the plugin once its host 
 	flush(plugin, {paramEvent(g_value, 0.75)});
 	CHECK(valueOf(plugin, g_value) == 0.75);
 	CHECK(eventually([&] { return savedValue(plugin, "test:stall", g_value) == 0.75; }));
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE(
+	"a parameter flush waits for the blocks its host still has to answer before a state is saved", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	// Two real-time blocks are sent while the host sleeps for 200 ms on the first: both miss their deadline and are
+	// still unanswered when the flush comes.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 200.0)})));
+	CHECK(silent(stalling.render(input)));
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE("a parameter flush starts a plugin whose Start didn't get through and waits for the state to have it",
+	"[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	LocalHost host;
+	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+	REQUIRE(inTime(stalling, reference, input));
+
+	// A block stalls the host for 300 ms, so the Stop and the new Start are late or don't fit: the Start doesn't get
+	// through, and the flush has to send it along for the plugin to take Value.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
+	plugin.stopProcessing();
+	REQUIRE(plugin.startProcessing());
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 }
 

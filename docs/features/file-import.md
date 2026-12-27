@@ -12,8 +12,10 @@ file, a clip named after it and an audio event at `position` (sample frames from
 track's time base), each on an audio track of its own: the first on `track` if given, the others on new audio tracks
 named after them with their channel format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go
 one after another on one track: `track`, or a new one. Files that are split (below) aren't placed by either: `track`
-takes the first file that isn't. Before #480, `track` alone put every file on that track; `oneTrack` with `track` does
-that now. The command's result is the job (version 3, since #611), whose result has the tracks, media files and events.
+takes the first file that isn't. A file the media library tags as drums or effects makes an event that starts with
+Global Transpose Independent (p. 421, [transpose.md](transpose.md)). Before #480, `track` alone put every file on that
+track; `oneTrack` with `track` does that now. The command's result is the job (version 3, since #611), whose result has
+the tracks, media files and events.
 
 MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
 as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV

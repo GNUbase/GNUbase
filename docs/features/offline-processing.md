@@ -32,12 +32,12 @@ the sample editor's Cut, Paste and Delete use too): the offsets and lengths of a
 fades, volume curves and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event
 keeps its position and at least one frame; events after it on the track stay where they are. Quantize origins go.
 
-The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`): a warp marker's position is a frame of the
-audio, but its target is where that audio plays, so targets move with the section as the markers play it. Audio in front
-of a section plays as before. The definition grid goes with the audio too: its tempo changes with the audio at the
-clip's end, and the beats around the ends of a section become edited beats where the audio went. That tempo can leave
-the 1 to 999 BPM that `clip.setWarp` takes (120 BPM with a Time Stretch of 10 % is 1200), and is kept as it is, so that
-it comes back.
+The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`, on the heard map `heardMap`): a warp marker's
+position is a frame of the audio, but its target is where that audio plays, so targets move with the section as the
+markers play it. Audio in front of a section plays as before. The definition grid goes with the audio too: its tempo
+changes with the audio at the clip's end, and the beats around the ends of a section become edited beats where the audio
+went. That tempo can leave the 1 to 999 BPM that `clip.setWarp` takes (120 BPM with a Time Stretch of 10 % is 1200), and
+is kept as it is, so that it comes back.
 
 When the process goes, or is bypassed, what lies on the clip goes back, with some limits: quantize origins stay gone,
 and after a process that shortens the audio, positions return only to within its rounding, and hitpoints, regions and
@@ -55,6 +55,9 @@ stretched audio such a position can lie between two source frames (`250.5`), so 
   `inputLength` and `outputLength`, how long the section is in the audio the process gets and after the process.
 
 Without a process that changes the length, the two are the same.
+
+A clip's last process can be an extension, a plug-in that edits the clip in its own editor
+([extensions.md](extensions.md)); then the commands below but the last refuse the clip.
 
 | Command | What it does | Reference |
 |---|---|---|
