@@ -714,7 +714,7 @@ namespace gnubase::engine
 					if (slope != 1.0 || semitones != 0.0)
 					{
 						Playback::Warp warp;
-						const double frames = static_cast<double>(found->length);
+						const auto frames = static_cast<double>(found->length);
 						warp.map = {{0.0, 0.0}, {frames, frames * slope}};
 						if (semitones != 0.0)
 							warp.pitch.push_back({0.0, semitones});

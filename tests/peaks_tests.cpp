@@ -1445,7 +1445,7 @@ TEST_CASE("audioFile.peaks returns the columns of a file on the disk, of a loop 
 		CHECK(loopPeaks.at("channels").at(0).at("max").at(i) == loopExpected.max[i]);
 	}
 	// A span of a loop of slices.
-	const int64_t loopFrames = static_cast<int64_t>(loop.samples.size() / 2);
+	const auto loopFrames = static_cast<int64_t>(loop.samples.size() / 2);
 	const Json loopPart = run(client, "audioFile.peaks",
 		{{"file", loopFile}, {"start", 5000}, {"frames", 10000}, {"pixels", 10}, {"channels", Json::array({0})}});
 	CHECK(loopPart.at("available") == 10000);

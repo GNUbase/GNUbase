@@ -940,7 +940,7 @@ namespace gnubase::engine::peaks
 		// The waveform of a file on the disk that needn't be the project's, as the media rack's previewer draws it
 		// (reference manual pp. 783-784). Read here on the command thread, in blocks, bounded as media.peaks bounds
 		// its reads; no peak file is written.
-		constexpr int64_t g_maxReadFrames = 16777216;
+		constexpr int64_t maxReadFrames = 16777216;
 		engine.registerCommand(
 			{"audioFile.peaks", 1,
 				"The waveform overview of a file on the disk: frames sample frames of it from start (default 0; the "
@@ -1026,8 +1026,8 @@ namespace gnubase::engine::peaks
 					require(count > 0, "frames must be positive");
 					wanted = std::min<uint64_t>(static_cast<uint64_t>(count), remaining);
 				}
-				// At most g_maxReadFrames of the file are read, from start.
-				const uint64_t budget = g_maxReadFrames - std::min<uint64_t>(from, g_maxReadFrames);
+				// At most maxReadFrames of the file are read, from start.
+				const uint64_t budget = maxReadFrames - std::min<uint64_t>(from, maxReadFrames);
 				const uint64_t count = std::min<uint64_t>(wanted, budget);
 				// The file's samples, read over the span in fixed blocks, as media.peaks does.
 				const Columns columns = sampleColumns(*reader, from, count, static_cast<size_t>(pixels), picked);

@@ -673,13 +673,13 @@ TEST_CASE("the media rack's previewer draws the waveform, selects a range and pr
 	const int h = box.at("height").get<int>();
 	// A drag over the middle of the waveform selects a range (p. 785).
 	f.app.ui().drag(
-		std::nullopt, {"", 0, ui::Point{x + w / 4, y + h / 2}}, {"", 0, ui::Point{x + (3 * w) / 4, y + h / 2}});
+		std::nullopt, {"", 0, ui::Point{x + (w / 4), y + (h / 2)}}, {"", 0, ui::Point{x + ((3 * w) / 4), y + (h / 2)}});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK_FALSE(f.elements("#media-selection.shown").empty());
 	f.click("#media-play");
 	REQUIRE(f.wait("#media-play.checked"));
 	REQUIRE(f.app.waitUntil([&f] { return !f.previews().empty(); }));
-	const int64_t tolerance = 96000 / w + 2;
+	const int64_t tolerance = (96000 / w) + 2;
 	const Json preview = f.previews().back();
 	CHECK(preview.at("file") == f.path("Drums.wav"));
 	CHECK(std::abs(preview.at("position").get<int64_t>() - 24000) <= tolerance);
@@ -762,10 +762,8 @@ TEST_CASE("the media rack's previewer draws the waveform, selects a range and pr
 		[&f]
 		{
 			const Json log = f.app.call("engine.commandLog");
-			for (const Json& entry : log.at("commands"))
-				if (entry.at("command") == "audition.setLevel")
-					return true;
-			return false;
+			return std::any_of(log.at("commands").begin(), log.at("commands").end(),
+				[](const Json& entry) { return entry.at("command") == "audition.setLevel"; });
 		}));
 	CHECK(f.previews().size() == started); // no new audition.start: the level changed the playing one
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("level").get<double>() < 1.0);
@@ -882,9 +880,7 @@ TEST_CASE("the media rack's Presets and User Presets pages list the preset files
 		[&f]
 		{
 			const Json log = f.app.call("engine.commandLog");
-			for (const Json& entry : log.at("commands"))
-				if (entry.at("command") == "channel.loadFxChainPreset")
-					return true;
-			return false;
+			return std::any_of(log.at("commands").begin(), log.at("commands").end(),
+				[](const Json& entry) { return entry.at("command") == "channel.loadFxChainPreset"; });
 		}));
 }

@@ -189,6 +189,15 @@ namespace gnubase::ui
 				element = element->GetParentNode();
 			return element;
 		}
+
+		// Whether the event's target is the previewer's waveform.
+		bool onWave(const Rml::Element* target, const Rml::Element* wave)
+		{
+			for (const Rml::Element* at = target; at != nullptr; at = at->GetParentNode())
+				if (at == wave)
+					return true;
+			return false;
+		}
 	}
 
 	MediaRack::MediaRack(EngineBinding& binding, const StringTable& strings, Rml::Element& element, Actions actions)
@@ -296,7 +305,9 @@ namespace gnubase::ui
 						preview();
 				}
 				else if (!m_previewing.empty())
+				{
 					stopPreview();
+				}
 			}));
 		m_subscriptions.push_back(binding.on("job.finished",
 			[this](const engine::Event& event)
@@ -375,15 +386,6 @@ namespace gnubase::ui
 			m_root->RemoveEventListener(id, this);
 	}
 
-	// Whether the event's target is the previewer's waveform.
-	static bool onWave(const Rml::Element* target, const Rml::Element* wave)
-	{
-		for (const Rml::Element* at = target; at != nullptr; at = at->GetParentNode())
-			if (at == wave)
-				return true;
-		return false;
-	}
-
 	void MediaRack::ProcessEvent(Rml::Event& event)
 	{
 		const Rml::Element* target = event.GetTargetElement();
@@ -394,7 +396,7 @@ namespace gnubase::ui
 		if (Rml::Element* wave = m_wave.get(); wave != nullptr && onWave(target, wave) &&
 			(event == Rml::EventId::Mousedown || event == Rml::EventId::Mousemove || event == Rml::EventId::Mouseup))
 		{
-			const float x = event.GetParameter<float>("mouse_x", 0.0F);
+			const auto x = event.GetParameter<float>("mouse_x", 0.0F);
 			const bool playable = [&]
 			{
 				const std::vector<MediaItem> items = selected();
@@ -411,8 +413,10 @@ namespace gnubase::ui
 				if (m_selection && m_waveFrames > 0)
 				{
 					const int width = static_cast<int>(wave->GetClientWidth()) / static_cast<int>(waveDpRatio());
-					const int left = static_cast<int>(static_cast<double>(m_selection->first) * width / m_waveFrames);
-					const int right = static_cast<int>(static_cast<double>(m_selection->second) * width / m_waveFrames);
+					const int left = static_cast<int>(static_cast<double>(m_selection->first) *
+						static_cast<double>(width) / static_cast<double>(m_waveFrames));
+					const int right = static_cast<int>(static_cast<double>(m_selection->second) *
+						static_cast<double>(width) / static_cast<double>(m_waveFrames));
 					if (std::abs(m_waveX - left) <= 6 && std::abs(m_waveX - right) > 6)
 						m_waveEdge = -1;
 					else if (std::abs(m_waveX - right) <= 6 && std::abs(m_waveX - left) > 6)
@@ -427,13 +431,17 @@ namespace gnubase::ui
 				if (m_waveEdge == 0)
 				{
 					const int64_t from =
-						waveFrameAt(static_cast<float>(m_waveX) * waveDpRatio() + wave->GetAbsoluteLeft());
+						waveFrameAt((static_cast<float>(m_waveX) * waveDpRatio()) + wave->GetAbsoluteLeft());
 					m_selection = {std::min(from, frame), std::max(from, frame)};
 				}
 				else if (m_waveEdge < 0)
+				{
 					m_selection->first = std::min(frame, m_selection->second - 1);
+				}
 				else
+				{
 					m_selection->second = std::max(frame, m_selection->first + 1);
+				}
 				showSelection();
 			}
 			else if (event == Rml::EventId::Mouseup && m_waveDown)
@@ -543,8 +551,8 @@ namespace gnubase::ui
 	{
 		if (target.HasAttribute("page"))
 		{
-			const std::string page = target.GetAttribute<Rml::String>("page", "home");
-			const std::string type = target.GetAttribute<Rml::String>("type", "");
+			const auto page = target.GetAttribute<Rml::String>("page", "home");
+			const auto type = target.GetAttribute<Rml::String>("type", "");
 			const Tile* tile = nullptr;
 			for (const Tile& each : g_tiles)
 				if (page == each.id)
@@ -724,7 +732,10 @@ namespace gnubase::ui
 		else if (id == "media-half" || id == "media-double")
 		{
 			const bool on = event.GetParameter("value", false);
-			m_speed = id == "media-half" ? (on ? 0.5 : 1.0) : (on ? 2.0 : 1.0);
+			if (id == "media-half")
+				m_speed = on ? 0.5 : 1.0;
+			else
+				m_speed = on ? 2.0 : 1.0;
 			savePreview();
 			showPreview();
 			if (!m_previewing.empty())
@@ -1039,10 +1050,10 @@ namespace gnubase::ui
 			return;
 		std::string rml;
 		if (m_place.page == Page::Home)
-			for (size_t i = 0; i < g_tiles.size(); ++i)
-				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(g_tiles.at(i).id) + R"(" page=")" +
-					std::string(g_tiles.at(i).id) + R"(" help=")" + encode(m_strings.text(g_tiles.at(i).help)) +
-					R"(">)" + encode(m_strings.text(g_tiles.at(i).text)) + "</button>";
+			for (const Tile& tile : g_tiles)
+				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(tile.id) + R"(" page=")" +
+					std::string(tile.id) + R"(" help=")" + encode(m_strings.text(tile.help)) + R"(">)" +
+					encode(m_strings.text(tile.text)) + "</button>";
 		else if (m_place.page == Page::Presets)
 			for (const PresetTile& each : g_presetTiles)
 				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(each.id) + R"(" page=")" +
@@ -1208,7 +1219,7 @@ namespace gnubase::ui
 	void MediaRack::play(const std::string& file)
 	{
 		// The transpose field's value as it is now, whether its change event came yet or not.
-		if (Rml::Element* transpose = m_root ? m_root->GetElementById("media-transpose") : nullptr)
+		if (const Rml::Element* transpose = m_root ? m_root->GetElementById("media-transpose") : nullptr)
 			m_transpose = std::clamp(transpose->GetAttribute<double>("value", 0.0), -24.0, 24.0);
 		// A loop of slices plays at its own tempo: the tempo options and selection ranges don't apply to it.
 		const bool loop = isLoopFile(file);
@@ -1257,13 +1268,13 @@ namespace gnubase::ui
 									parameters["linkTempo"] = true;
 									parameters["fileTempo"] = tempo->at(0).at("bpm").get<double>();
 								}
-							send("audition.start", std::move(parameters));
+							send("audition.start", parameters);
 						});
 					return;
 				}
 			}
 		}
-		send("audition.start", std::move(parameters));
+		send("audition.start", parameters);
 	}
 
 	void MediaRack::stopPreview()

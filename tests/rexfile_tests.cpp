@@ -342,7 +342,7 @@ TEST_CASE(
 	std::vector<float> samples(static_cast<size_t>(frames));
 	for (int64_t i = 0; i < frames; ++i)
 		samples[static_cast<size_t>(i)] =
-			static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * i / 48000.0));
+			static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * static_cast<double>(i) / 48000.0));
 	test::writeWav(file, {samples, 1, 48000});
 
 	Engine engine;

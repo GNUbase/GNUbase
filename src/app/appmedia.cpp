@@ -134,8 +134,11 @@ namespace gnubase::app
 			m_eventDisplay->insertFiles(paths);
 		}
 		for (const ui::MediaItem& item : items)
+		{
 			if (item.kind == Kind::TrackPreset)
+			{
 				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			}
 			else if (item.kind == Kind::FxChainPreset)
 			{
 				// Load FX Chain Preset (reference manual p. 803) onto the selected track, if there is one.
@@ -150,7 +153,10 @@ namespace gnubase::app
 					m_files.showError(m_main.id(), m_strings.text("mediaRack.loadFxChainNeedsTrack"));
 			}
 			else if (item.kind == Kind::Instrument || item.kind == Kind::Effect)
+			{
 				addMediaPlugin(item);
+			}
+		}
 	}
 
 	void AppUi::dropMedia(const std::vector<ui::MediaItem>& items, float x, float y)
@@ -201,18 +207,30 @@ namespace gnubase::app
 			if (each.at("id") == track && each.at("type") != "midi")
 				channel = each.at("channel").get<uint64_t>();
 		for (const ui::MediaItem& item : items)
+		{
 			if (item.kind == Kind::TrackPreset && track != 0)
+			{
 				m_binding.send("track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
+			}
 			else if (item.kind == Kind::TrackPreset)
+			{
 				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			}
 			// An FX chain preset dropped on a track loads onto its inserts (p. 803).
 			else if (item.kind == Kind::FxChainPreset && channel != 0)
+			{
 				m_binding.send("channel.loadFxChainPreset", {{"channel", channel}, {"name", item.id}}, mediaDone());
+			}
 			// On the track list an effect makes a track of its own (p. 770), on a track's lane it is an insert.
 			else if (item.kind == Kind::Effect && display && channel != 0)
+			{
 				m_binding.send("plugin.insert", {{"channel", channel}, {"plugin", item.id}}, mediaDone());
+			}
 			else if (item.kind == Kind::Instrument || item.kind == Kind::Effect)
+			{
 				addMediaPlugin(item);
+			}
+		}
 	}
 
 	void AppUi::editMediaAttributes(const std::vector<ui::MediaItem>& items)
