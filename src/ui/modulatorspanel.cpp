@@ -528,7 +528,7 @@ namespace gnubase::ui
 				if (m_functions)
 				{
 					m_functions->SetInnerRML(rml);
-					Rml::Element* anchor = const_cast<Rml::Element*>(actor);
+					auto* anchor = const_cast<Rml::Element*>(actor);
 					openMenu(*m_functions.get(),
 						{anchor->GetAbsoluteLeft(), anchor->GetAbsoluteTop() + anchor->GetOffsetHeight()});
 				}
@@ -668,8 +668,10 @@ namespace gnubase::ui
 		{
 			const Rml::Element* box = withAttribute(&target, "data-id");
 			if (box == nullptr)
+			{
 				return;
-			const uint64_t id = box->GetAttribute<uint64_t>("data-id", 0);
+			}
+			const auto id = box->GetAttribute<uint64_t>("data-id", 0);
 			const Rml::Element* select = m_slots->QuerySelector(
 				R"(div.modulator[data-id=")" + std::to_string(id) + R"("] select[action="destination"])");
 			const auto destination = select == nullptr
@@ -695,7 +697,7 @@ namespace gnubase::ui
 		const uint64_t modulator = idOf(target);
 		if (name == "parameter")
 		{
-			const std::string key = target.GetAttribute<Rml::String>("data-key", "");
+			const auto key = target.GetAttribute<Rml::String>("data-key", "");
 			if (modulator != 0 && !key.empty())
 			{
 				double value = 0.0;
@@ -781,11 +783,17 @@ namespace gnubase::ui
 				}
 			}
 			else if (name == "sidechainSource")
+			{
 				source["channel"] = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
+			}
 			else if (name == "sidechainLevel")
+			{
 				source["level"] = event.GetParameter<double>("value", 0.0);
+			}
 			else if (name == "sidechainPre")
+			{
 				source["preFader"] = event.GetParameter<bool>("value", false);
+			}
 			Json sideChain = Json::array();
 			if (!source.empty())
 			{

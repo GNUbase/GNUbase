@@ -350,36 +350,39 @@ namespace gnubase::engine
 			}
 	}
 
-	// The peak level of a bus over the frames of a step, as the audio input of an Envelope Follower or a
-	// side-chained Sample & Hold.
-	static double peakLevel(const float* const* audio, int channels, uint32_t at, uint32_t frames) noexcept
+	namespace
 	{
-		double peak = 0.0;
-		for (int c = 0; c < channels; ++c)
+		// The peak level of a bus over the frames of a step, as the audio input of an Envelope Follower or a
+		// side-chained Sample & Hold.
+		double peakLevel(const float* const* audio, int channels, uint32_t at, uint32_t frames) noexcept
 		{
-			const float* channel = audio[c];
-			for (uint32_t f = at; f < (at + frames); ++f)
+			double peak = 0.0;
+			for (int c = 0; c < channels; ++c)
 			{
-				peak = std::max(peak, std::abs(static_cast<double>(channel[f])));
+				const float* channel = audio[c];
+				for (uint32_t f = at; f < (at + frames); ++f)
+				{
+					peak = std::max(peak, std::abs(static_cast<double>(channel[f])));
+				}
 			}
+			return peak;
 		}
-		return peak;
-	}
 
-	// The audio input of a modulator for a step: its side-chain bus at its port, or the channel's own audio.
-	static double inputLevel(const PlayedModulator& modulator, const float* const* audio, int audioChannels,
-		const graph::AudioBus* sideChain, int sideChainCount, uint32_t at, uint32_t frames) noexcept
-	{
-		if (modulator.sideChainPort >= 0)
+		// The audio input of a modulator for a step: its side-chain bus at its port, or the channel's own audio.
+		double inputLevel(const PlayedModulator& modulator, const float* const* audio, int audioChannels,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t at, uint32_t frames) noexcept
 		{
-			if (modulator.sideChainPort < sideChainCount && sideChain != nullptr)
+			if (modulator.sideChainPort >= 0)
 			{
-				const graph::AudioBus& bus = sideChain[modulator.sideChainPort];
-				return peakLevel(bus.audio, bus.channels, at, frames);
+				if (modulator.sideChainPort < sideChainCount && sideChain != nullptr)
+				{
+					const graph::AudioBus& bus = sideChain[modulator.sideChainPort];
+					return peakLevel(bus.audio, bus.channels, at, frames);
+				}
+				return 0.0;
 			}
-			return 0.0;
+			return peakLevel(audio, audioChannels, at, frames);
 		}
-		return peakLevel(audio, audioChannels, at, frames);
 	}
 
 	double ModulationPlayer::play(const PlayedModulator& modulator,
