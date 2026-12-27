@@ -1039,7 +1039,8 @@ TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of
 	const ui::WindowId mixer = app.appUi().mixerWindow(1);
 	const std::string strip = ".mixer-channel[type=midi] [section=devicePanel]";
 	REQUIRE(app.waitUntil([&] { return elements(app, strip + " .device-control", mixer).size() == 3; }));
-	CHECK(attribute(app, strip + " knob", "value", mixer) == "65");
+	// The values come after the controls, which show their defaults until then.
+	CHECK(app.waitUntil([&] { return attribute(app, strip + " knob", "value", mixer) == "65"; }));
 	app.call("midiDevice.sendControl", {{"device", "Rack"}, {"panel", "Filter"}, {"control", "Cutoff"}, {"value", 9}});
 	CHECK(app.waitUntil([&] { return attribute(app, strip + " knob", "value", mixer) == "9"; }));
 	CHECK(app.waitUntil([&] { return attribute(app, section + " knob", "value") == "9"; }));
@@ -1052,7 +1053,7 @@ TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId window = app.appUi().devicePanelWindow();
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", window).size() == 3; }));
-	CHECK(attribute(app, "#device-controls knob", "value", window) == "9");
+	CHECK(app.waitUntil([&] { return attribute(app, "#device-controls knob", "value", window) == "9"; }));
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {filter}}});
 	CHECK(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
 	CHECK(elements(app, section + " .device-control").empty());
