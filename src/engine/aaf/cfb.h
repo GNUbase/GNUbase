@@ -55,7 +55,7 @@ namespace gnubase::engine::aaf::cfb
 
 	private:
 		// The units of a chain in a table (the FAT's sectors or the mini FAT's mini sectors), from its first, up to
-		// the limit. Throws Error.
+		// the limit. A chain longer than the table loops. Throws Error.
 		static std::vector<uint32_t> chain(uint32_t start, const std::vector<uint32_t>& table, uint64_t limit);
 		void readSector(uint32_t id, uint8_t* out) const; // throws Error
 		void readFat();                                   // throws Error
@@ -71,6 +71,7 @@ namespace gnubase::engine::aaf::cfb
 		uint64_t m_miniCount = 0;   // the mini sectors the mini stream has
 		std::vector<uint32_t> m_fat;
 		std::vector<uint32_t> m_miniFat;
+		std::vector<uint32_t> m_miniChain; // the root's chain of whole sectors, which holds the mini stream
 		std::vector<Node> m_nodes;
 	};
 }

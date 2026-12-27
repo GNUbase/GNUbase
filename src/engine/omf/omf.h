@@ -30,10 +30,11 @@ namespace gnubase::engine::omf
 
 	struct Media
 	{
-		std::string name;               // the source's name, empty without one
-		std::vector<Piece> embedded;    // the WAV or AIFF file's bytes in the exchange file, when it contains them
-		std::string embeddedStream;     // the container's stream with the embedded file's bytes (AAF essence data)
-		std::string extension;          // of the embedded file: ".wav" or ".aif"
+		std::string name;            // the source's name, empty without one
+		std::vector<Piece> embedded; // the WAV or AIFF file's bytes in the exchange file, when it contains them
+		std::string embeddedObject; // the container's storage with the embedded file's stream (AAF essence data object)
+		std::string embeddedStream; // the container's stream with the embedded file's bytes (AAF essence data)
+		std::string extension;      // of the embedded file: ".wav" or ".aif"
 		std::vector<std::string> paths; // where the file was when the file was written, for media not embedded
 
 		bool hasEmbedded() const { return !embedded.empty() || !embeddedStream.empty(); }

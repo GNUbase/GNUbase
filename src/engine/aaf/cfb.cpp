@@ -75,6 +75,9 @@ namespace gnubase::engine::aaf::cfb
 		m_miniCount = m_nodes.front().size / m_miniSize;
 		if (m_nodes.empty() || m_nodes.front().type != 5)
 			throw Error(path.u8string() + " has no root storage");
+		// The mini stream's chain of whole sectors, kept once: every small stream reads through it.
+		if (m_miniCount > 0)
+			m_miniChain = chain(m_nodes.front().start, m_fat, m_sectorCount);
 	}
 
 	void File::readSector(uint32_t id, uint8_t* out) const
@@ -95,10 +98,11 @@ namespace gnubase::engine::aaf::cfb
 		{
 			if (id >= limit || id >= table.size())
 				throw Error("a chain leads beyond the file's end");
-			if (std::find(sectors.begin(), sectors.end(), id) != sectors.end())
+			// A chain can't be longer than the table it runs in: one step more and it loops.
+			if (sectors.size() >= table.size())
 				throw Error("a chain loops");
 			sectors.push_back(id);
-			id = id < table.size() ? table[id] : g_endOfChain;
+			id = table[id];
 		}
 		return sectors;
 	}
@@ -200,14 +204,17 @@ namespace gnubase::engine::aaf::cfb
 	const Node* File::child(const Node& storage, const std::u16string& name) const
 	{
 		// The children of a storage hang off its child entry as a tree; walk it whole, the entries are few, and a
-		// damaged tree can't lead out of the directory because every link was checked against its size.
+		// damaged tree can't lead out of the directory because every link was checked against its size. The entries
+		// the walk has seen are remembered, so links that form a ring end it.
 		std::vector<int32_t> todo{storage.child};
+		std::vector<char> seen(m_nodes.size(), 0);
 		while (!todo.empty())
 		{
 			const int32_t index = todo.back();
 			todo.pop_back();
-			if (index < 0)
+			if (index < 0 || seen[static_cast<size_t>(index)] != 0)
 				continue;
+			seen[static_cast<size_t>(index)] = 1;
 			const Node& node = m_nodes[static_cast<size_t>(index)];
 			if (node.name == name && (node.type == 1 || node.type == 2))
 				return &node;
@@ -234,8 +241,8 @@ namespace gnubase::engine::aaf::cfb
 		const uint32_t unitSize = mini ? m_miniSize : m_sectorSize;
 		const std::vector<uint32_t> units =
 			mini ? chain(node.start, m_miniFat, m_miniCount) : chain(node.start, m_fat, m_sectorCount);
-		// The mini stream's units are mini sectors inside the root's chain of whole sectors.
-		const std::vector<uint32_t> container = mini ? chain(root().start, m_fat, m_sectorCount) : units;
+		// The mini stream's units are mini sectors inside the root's chain of whole sectors, which the open kept.
+		const std::vector<uint32_t>& container = mini ? m_miniChain : units;
 		const uint32_t perSector = m_sectorSize / unitSize;
 
 		std::vector<uint8_t> sector(m_sectorSize);

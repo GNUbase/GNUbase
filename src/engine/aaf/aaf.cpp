@@ -5,13 +5,15 @@
 // contained object is a child storage named in the property's value, a collection an index stream that names its
 // elements "<name>{<key>}". The ids of classes, properties, data and operation definitions are fixed by the
 // format's meta-dictionary, so they are constants here; the file's own meta-dictionary only carries extensions.
-// Written from the format's public specifications and checked against files the tests write.
+// Written from the format's public specifications and checked against files the tests write and against files
+// written by another implementation (tests/data, made with pyaaf2).
 #include "engine/aaf/aaf.h"
 
 #include "engine/aaf/cfb.h"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -41,12 +43,6 @@ namespace gnubase::engine::aaf
 		}
 		constexpr std::array<uint8_t, 8> g_smpte = {0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01};
 
-		// The file signatures, the CLSID of the root storage, one per sector size.
-		constexpr auto g_fileSignature =
-			guid(0x42464141, 0x000d, 0x4d4f, {0x06, 0x0e, 0x2b, 0x34, 0x01, 0x01, 0x01, 0xff});
-		constexpr auto g_fileSignature4k =
-			guid(0x0d010201, 0x0200, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x03, 0x02, 0x01, 0x01});
-
 		// Class ids.
 		constexpr auto g_clsHeader = guid(0x0d010101, 0x0101, 0x2f00, g_smpte);
 		constexpr auto g_clsContentStorage = guid(0x0d010101, 0x0101, 0x1800, g_smpte);
@@ -69,6 +65,13 @@ namespace gnubase::engine::aaf
 			guid(0x01030202, 0x0100, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x01});
 		constexpr auto g_dataTimecode =
 			guid(0x01030201, 0x0100, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x01});
+		// The older ids that many files name sound, picture and timecode with.
+		constexpr auto g_dataSoundOld =
+			guid(0x78e1ebe1, 0x6cef, 0x11d2, {0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
+		constexpr auto g_dataPictureOld =
+			guid(0x6f3c8ce1, 0x6cef, 0x11d2, {0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
+		constexpr auto g_dataTimecodeOld =
+			guid(0x7f275e81, 0x77e5, 0x11d2, {0x80, 0x7f, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
 
 		// Operation definitions, the AUIDs an operation group's Operation refers to.
 		constexpr auto g_opMonoAudioGain =
@@ -81,8 +84,9 @@ namespace gnubase::engine::aaf
 			guid(0x2311bd90, 0xb5da, 0x4285, {0xaa, 0x3a, 0x85, 0x52, 0x84, 0x87, 0x79, 0xb3});
 		constexpr auto g_opStereoAudioDissolve =
 			guid(0x0c3bea42, 0xfc05, 0x11d2, {0x8a, 0x29, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
-		constexpr auto g_paramLevel =
-			guid(0xe4962320, 0x2267, 0x11d3, {0x8a, 0x4c, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
+		// An audio gain's parameter. ParameterDef_Level belongs to dissolves.
+		constexpr auto g_paramAmplitude =
+			guid(0xe4962321, 0x2267, 0x11d3, {0x8a, 0x4c, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
 
 		// Property ids.
 		constexpr uint16_t g_pidRootHeader = 0x0002;
@@ -142,6 +146,56 @@ namespace gnubase::engine::aaf
 		bool same(const std::vector<uint8_t>& bytes, const std::array<uint8_t, 16>& id)
 		{
 			return bytes.size() == id.size() && std::equal(bytes.begin(), bytes.end(), id.begin());
+		}
+
+		// Whether a data definition is sound, picture or timecode, by either its id.
+		bool isSound(const std::vector<uint8_t>& data)
+		{
+			return same(data, g_dataSound) || same(data, g_dataSoundOld);
+		}
+		bool isPicture(const std::vector<uint8_t>& data)
+		{
+			return same(data, g_dataPicture) || same(data, g_dataPictureOld);
+		}
+		bool isTimecode(const std::vector<uint8_t>& data)
+		{
+			return same(data, g_dataTimecode) || same(data, g_dataTimecodeOld);
+		}
+
+		// A locator's URL as a file path: the scheme and a host such as "localhost" taken off, percent escapes like
+		// %20 decoded, and the slash before a Windows drive letter removed.
+		std::string urlPath(std::string url)
+		{
+			const size_t scheme = url.find("://");
+			if (scheme != std::string::npos)
+			{
+				url.erase(0, scheme + 3);
+				const size_t slash = url.find('/');
+				if (slash != std::string::npos && slash > 0)
+					url.erase(0, slash); // the host before the path
+			}
+			const auto hex = [](char c)
+			{
+				const auto digit = static_cast<unsigned char>(c);
+				return static_cast<uint8_t>(std::isdigit(digit) ? digit - '0' : std::tolower(digit) - 'a' + 10);
+			};
+			std::string path;
+			for (size_t i = 0; i < url.size(); ++i)
+			{
+				if (url[i] == '%' && i + 2 < url.size() && std::isxdigit(static_cast<unsigned char>(url[i + 1])) != 0 &&
+					std::isxdigit(static_cast<unsigned char>(url[i + 2])) != 0)
+				{
+					path.push_back(static_cast<char>((hex(url[i + 1]) << 4) | hex(url[i + 2])));
+					i += 2;
+				}
+				else
+				{
+					path.push_back(url[i]);
+				}
+			}
+			if (path.size() > 2 && path[0] == '/' && path[2] == ':')
+				path.erase(0, 1);
+			return path;
 		}
 
 		struct Prop
@@ -209,6 +263,31 @@ namespace gnubase::engine::aaf
 				if (unit == 0)
 					break;
 				out.push_back(unit);
+			}
+			return out;
+		}
+
+		// A UTF-16 string, a child storage's name, as UTF-8.
+		std::string utf8(const std::u16string& text)
+		{
+			std::string out;
+			for (const char16_t unit : text)
+			{
+				if (unit < 0x80)
+				{
+					out.push_back(static_cast<char>(unit));
+				}
+				else if (unit < 0x800)
+				{
+					out.push_back(static_cast<char>(0xc0 | (unit >> 6)));
+					out.push_back(static_cast<char>(0x80 | (unit & 0x3f)));
+				}
+				else
+				{
+					out.push_back(static_cast<char>(0xe0 | (unit >> 12)));
+					out.push_back(static_cast<char>(0x80 | ((unit >> 6) & 0x3f)));
+					out.push_back(static_cast<char>(0x80 | (unit & 0x3f)));
+				}
 			}
 			return out;
 		}
@@ -305,6 +384,29 @@ namespace gnubase::engine::aaf
 					m_props.push_back(prop);
 				}
 			}
+
+			// A copy keeps the properties' values pointing into its own stream, not the other's.
+			Object(const Object& other)
+				: m_file(other.m_file), m_node(other.m_node), m_stream(other.m_stream), m_props(other.m_props),
+				  m_bigEndian(other.m_bigEndian)
+			{
+				rebaseValues(other);
+			}
+			Object& operator=(const Object& other)
+			{
+				if (this != &other)
+				{
+					m_file = other.m_file;
+					m_node = other.m_node;
+					m_stream = other.m_stream;
+					m_props = other.m_props;
+					m_bigEndian = other.m_bigEndian;
+					rebaseValues(other);
+				}
+				return *this;
+			}
+			Object(Object&&) = default;
+			Object& operator=(Object&&) = default;
 
 			bool is(const std::array<uint8_t, 16>& clsid) const { return m_node->clsid == clsid; }
 			const cfb::Node& node() const { return *m_node; }
@@ -474,6 +576,13 @@ namespace gnubase::engine::aaf
 			}
 
 		private:
+			// Moves the properties' values from the other object's stream into this one's.
+			void rebaseValues(const Object& other)
+			{
+				for (size_t i = 0; i < m_props.size(); ++i)
+					m_props[i].value = m_stream.data() + (other.m_props[i].value - other.m_stream.data());
+			}
+
 			uint16_t u16(const uint8_t* at) const
 			{
 				return m_bigEndian ? static_cast<uint16_t>((at[0] << 8) | at[1])
@@ -500,8 +609,10 @@ namespace gnubase::engine::aaf
 			explicit Reader(const std::filesystem::path& path) : file(openContainer(path))
 			{
 				const cfb::Node& root = file.root();
-				if (root.clsid != g_fileSignature && root.clsid != g_fileSignature4k)
-					throw Error(path.u8string() + " is not an AAF file: no signature on its root storage");
+				// The file is taken by its Header object: neither the root storage's class nor the header's CLSID is
+				// the file kind in every file, so neither is checked.
+				if (file.child(root, u"properties") == nullptr)
+					throw Error(path.u8string() + " is not an AAF file: its root storage has no properties");
 				const Object rootObject(file, root);
 				const auto header = rootObject.object(g_pidRootHeader);
 				if (!header || !header->is(g_clsHeader))
@@ -516,13 +627,14 @@ namespace gnubase::engine::aaf
 					if (id != nullptr && id->length == 32)
 						mobById[{id->value, id->value + 32}] = &mob;
 				}
-				// The essence data streams, by the id of the mob whose media they hold.
+				// The essence data streams, by the id of the mob whose media they hold: the essence data object's
+				// storage name and the stream's name in it, as the stream hangs off the object, not the content.
 				for (const Object& data : content->objects(g_pidContentStorageEssenceData))
 				{
 					const Prop* mob = data.find(g_pidEssenceDataMobId);
 					const auto stream = data.streamName(g_pidEssenceDataData);
 					if (mob != nullptr && mob->length == 32 && stream)
-						essence[{mob->value, mob->value + 32}] = *stream;
+						essence[{mob->value, mob->value + 32}] = {utf8(data.node().name), *stream};
 				}
 			}
 
@@ -560,8 +672,7 @@ namespace gnubase::engine::aaf
 				bool sound = false;
 				for (const Object& slot : mob.objects(g_pidMobSlots))
 					if (const auto segment = slot.object(g_pidSlotSegment))
-						if (const auto data = segment->weakKey(g_pidComponentDataDefinition);
-							data && same(*data, g_dataSound))
+						if (const auto data = segment->weakKey(g_pidComponentDataDefinition); data && isSound(*data))
 							sound = true;
 				if (!sound)
 					return std::nullopt;
@@ -570,7 +681,8 @@ namespace gnubase::engine::aaf
 					media.name = *name;
 				if (const auto stream = essence.find(mobId); stream != essence.end())
 				{
-					media.embeddedStream = stream->second;
+					media.embeddedObject = stream->second.first;
+					media.embeddedStream = stream->second.second;
 					media.extension = description->is(g_clsAifcDescriptor) ? ".aif" : ".wav";
 				}
 				for (const Object& locator : description->objects(g_pidEssenceDescriptorLocator))
@@ -583,13 +695,9 @@ namespace gnubase::engine::aaf
 					if (!path || path->empty())
 						continue;
 					std::string& url = *path;
-					// A file URL: strip the scheme, and the slash before a Windows drive letter.
-					if (url.compare(0, 7, "file://") == 0)
-					{
-						url.erase(0, 7);
-						if (url.size() > 2 && url[0] == '/' && url[2] == ':')
-							url.erase(0, 1);
-					}
+					// The locator's URL as a path: the scheme, a host and percent escapes come off, so the media
+					// is looked for under the name it has on disk, also next to the AAF file.
+					url = urlPath(std::move(url));
 					media.paths.push_back(url);
 					if (media.name.empty())
 					{
@@ -608,7 +716,7 @@ namespace gnubase::engine::aaf
 				std::optional<omf::StartTimecode> start;
 				for (const Object& slot : slots)
 					if (const auto segment = slot.object(g_pidSlotSegment))
-						if (const auto timecode = timecodeOf(*segment))
+						if (const auto timecode = timecodeOf(*segment, slot))
 						{
 							start = timecode;
 							break;
@@ -619,15 +727,15 @@ namespace gnubase::engine::aaf
 					if (!segment)
 						continue;
 					const auto data = segment->weakKey(g_pidComponentDataDefinition);
-					if (data && same(*data, g_dataTimecode))
+					if (data && isTimecode(*data))
 						continue; // the timecode track gives the composition's start, not a track
 					omf::Track track;
 					if (const auto name = slot.string(g_pidSlotName); name && !name->empty())
 						track.name = *name;
 					track.kind = "other";
-					if (data && same(*data, g_dataSound))
+					if (data && isSound(*data))
 						track.kind = "audio";
-					else if (data && same(*data, g_dataPicture))
+					else if (data && isPicture(*data))
 						track.kind = "video";
 					track.start = start;
 					const double editRate = slot.rate(g_pidTimelineSlotEditRate, 1.0);
@@ -640,8 +748,10 @@ namespace gnubase::engine::aaf
 				}
 			}
 
-			// The composition's start from a Timecode segment, or from a sequence's first one.
-			static std::optional<omf::StartTimecode> timecodeOf(const Object& segment)
+			// The composition's start from a Timecode segment, or from a sequence's first one. The frames per
+			// second are the Timecode's own UInt16; whether the frames run slow (pull-down) follows from the edit
+			// rate of the timecode's slot, 30000/1001 and the like.
+			static std::optional<omf::StartTimecode> timecodeOf(const Object& segment, const Object& slot)
 			{
 				const Object* timecode = &segment;
 				if (segment.is(g_clsSequence))
@@ -655,12 +765,13 @@ namespace gnubase::engine::aaf
 					return std::nullopt;
 				omf::StartTimecode out;
 				out.frame = timecode->integer(g_pidTimecodeStart).value_or(0);
-				const auto fps = timecode->rational(g_pidTimecodeFps);
-				const double rate =
-					fps && fps->second != 0 ? static_cast<double>(fps->first) / static_cast<double>(fps->second) : 25.0;
-				out.fps = std::max(1, static_cast<int>(std::lround(rate)));
+				out.fps = std::max(1, static_cast<int>(timecode->integer(g_pidTimecodeFps).value_or(25)));
 				out.drop = timecode->boolean(g_pidTimecodeDrop).value_or(false);
-				out.pullDown = std::abs(rate - ((out.fps * 1000.0) / 1001.0)) < 0.01;
+				const auto editRate = slot.rational(g_pidTimelineSlotEditRate);
+				// Pull-down rates are whole frames per 1000/1001 of a second: 30000/1001 and the like.
+				out.pullDown = editRate && editRate->first > 0 && editRate->second > 0 &&
+					((static_cast<int64_t>(editRate->first) * 1001) %
+						(static_cast<int64_t>(editRate->second) * 1000)) == 0;
 				return out;
 			}
 
@@ -752,19 +863,20 @@ namespace gnubase::engine::aaf
 					for (const Object& input : segment.objects(g_pidOperationGroupInputSegments))
 						walk(input, editRate, start, clips, video, depth + 1, out);
 					if (isGain(segment))
-						if (const auto gain = gainOf(segment, position, duration, editRate))
+						if (const auto gain = gainOf(segment, position, duration))
 							for (size_t i = before; i < clips.size(); ++i)
 								clips[i].gain = *gain;
 					position += duration;
 					return;
 				}
-				// A nested scope plays its last slot's segment, a selector its selected alternate.
+				// A nested scope plays its last slot, a selector its selected alternate.
 				std::optional<Object> inner;
 				if (segment.is(g_clsNestedScope))
 				{
+					// A nested scope's slots are segments themselves, so the last element is the segment to play.
 					const std::vector<Object> slots = segment.objects(g_pidNestedScopeSlots);
 					if (!slots.empty())
-						inner = slots.back().object(g_pidSlotSegment);
+						inner = slots.back();
 				}
 				else if (segment.is(g_clsSelector))
 				{
@@ -810,15 +922,15 @@ namespace gnubase::engine::aaf
 				return operation && (same(*operation, g_opMonoAudioGain) || same(*operation, g_opStereoAudioGain));
 			}
 
-			// The amplitudes a gain operation group plays its input with, from its Level parameter: a constant, or
-			// control points at times from the group's start, in the edit rate.
+			// The amplitudes a gain operation group plays its input with, from its Amplitude parameter: a constant,
+			// or control points at shares of the group's duration, from 0 to 1.
 			static std::optional<std::vector<omf::GainPoint>> gainOf(
-				const Object& group, double position, double duration, double editRate)
+				const Object& group, double position, double duration)
 			{
 				for (const Object& parameter : group.objects(g_pidOperationGroupParameters))
 				{
 					const auto definition = parameter.uid(g_pidParameterDefinition);
-					if (!definition || *definition != g_paramLevel)
+					if (!definition || *definition != g_paramAmplitude)
 						continue;
 					std::vector<omf::GainPoint> points;
 					if (const Prop* constant = parameter.find(g_pidConstantValue); constant != nullptr)
@@ -833,8 +945,8 @@ namespace gnubase::engine::aaf
 						const auto gain = indirectRational(*value);
 						if (!gain)
 							continue;
-						const double seconds = static_cast<double>(time->first) / time->second / editRate;
-						points.push_back({position + std::clamp(seconds, 0.0, duration), *gain});
+						const double share = static_cast<double>(time->first) / time->second;
+						points.push_back({position + std::clamp(share * duration, 0.0, duration), *gain});
 					}
 					if (!points.empty())
 						return points;
@@ -875,10 +987,11 @@ namespace gnubase::engine::aaf
 			{
 				if (depth > g_maxDepth)
 					throw Error("the AAF file is damaged: its clips refer to each other in a loop");
-				const auto id = clip.weakKey(g_pidSourceId);
-				if (!id)
+				// The source reference's SourceID is a MobID, stored as plain data of 32 bytes.
+				const Prop* id = clip.find(g_pidSourceId);
+				if (id == nullptr || id->length != 32)
 					return std::nullopt;
-				const auto mob = mobById.find(*id);
+				const auto mob = mobById.find(std::vector<uint8_t>(id->value, id->value + 32));
 				if (mob == mobById.end())
 					return std::nullopt; // a source that isn't in the file
 				const Object& target = *mob->second;
@@ -959,7 +1072,8 @@ namespace gnubase::engine::aaf
 			cfb::File file;
 			std::vector<Object> mobs;
 			std::map<std::vector<uint8_t>, const Object*> mobById;
-			std::map<std::vector<uint8_t>, std::string> essence;
+			// The essence data by mob id: the essence data object's storage name and the stream's name in it.
+			std::map<std::vector<uint8_t>, std::pair<std::string, std::string>> essence;
 			std::map<std::vector<uint8_t>, size_t> mediaIndex;
 		};
 	}
@@ -980,7 +1094,11 @@ namespace gnubase::engine::aaf
 		const auto content = header ? header->object(g_pidHeaderContent) : std::nullopt;
 		if (!content)
 			throw Error("no content storage in " + path.u8string());
-		const cfb::Node* stream = file.child(content->node(), utf8to16(media.embeddedStream));
+		// The essence stream hangs off its essence data object, a child storage of the content storage.
+		const cfb::Node* dataObject = file.child(content->node(), utf8to16(media.embeddedObject));
+		if (dataObject == nullptr)
+			throw Error("no essence data object " + media.embeddedObject + " in " + path.u8string());
+		const cfb::Node* stream = file.child(*dataObject, utf8to16(media.embeddedStream));
 		if (stream == nullptr)
 			throw Error("no essence stream " + media.embeddedStream + " in " + path.u8string());
 		std::ofstream out(target, std::ios::binary | std::ios::trunc);

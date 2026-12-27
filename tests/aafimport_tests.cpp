@@ -4,6 +4,7 @@
 // AAF files with AafWriter below: a Compound File Binary container of storages, one per object, each with a
 // "properties" stream, as the format's stored-form specification has it.
 #include "engine/aaf/aaf.h"
+#include "engine/aaf/cfb.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
 
@@ -101,6 +102,9 @@ namespace
 
 	constexpr Guid g_sig512 = guidOf(0x42464141, 0x000d, 0x4d4f, {0x06, 0x0e, 0x2b, 0x34, 0x01, 0x01, 0x01, 0xff});
 	constexpr Guid g_sig4k = guidOf(0x0d010201, 0x0200, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x03, 0x02, 0x01, 0x01});
+	// The root storage's class, as files written by the AAF SDK and by pyaaf2 have it: the file kind is in the
+	// container header's CLSID field, not here.
+	constexpr Guid g_clsRoot = guidOf(0xb3b398a5, 0x1c90, 0x11d4, {0x80, 0x53, 0x08, 0x00, 0x36, 0x21, 0x08, 0x04});
 	constexpr Guid g_clsHeader = guidOf(0x0d010101, 0x0101, 0x2f00, g_smpte);
 	constexpr Guid g_clsContentStorage = guidOf(0x0d010101, 0x0101, 0x1800, g_smpte);
 	constexpr Guid g_clsCompositionMob = guidOf(0x0d010101, 0x0101, 0x3500, g_smpte);
@@ -111,6 +115,7 @@ namespace
 	constexpr Guid g_clsFiller = guidOf(0x0d010101, 0x0101, 0x0900, g_smpte);
 	constexpr Guid g_clsTransition = guidOf(0x0d010101, 0x0101, 0x1700, g_smpte);
 	constexpr Guid g_clsOperationGroup = guidOf(0x0d010101, 0x0101, 0x0a00, g_smpte);
+	constexpr Guid g_clsNestedScope = guidOf(0x0d010101, 0x0101, 0x0b00, g_smpte);
 	constexpr Guid g_clsTimecode = guidOf(0x0d010101, 0x0101, 0x1400, g_smpte);
 	constexpr Guid g_clsEssenceData = guidOf(0x0d010101, 0x0101, 0x2300, g_smpte);
 	constexpr Guid g_clsWavDescriptor = guidOf(0x0d010101, 0x0101, 0x2c00, g_smpte);
@@ -123,11 +128,20 @@ namespace
 	constexpr Guid g_dataPicture = guidOf(0x01030202, 0x0100, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x01});
 	constexpr Guid g_dataTimecode =
 		guidOf(0x01030201, 0x0100, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, 0x01});
+	// The older ids that many files name sound, picture and timecode with.
+	constexpr Guid g_dataSoundOld =
+		guidOf(0x78e1ebe1, 0x6cef, 0x11d2, {0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
+	constexpr Guid g_dataPictureOld =
+		guidOf(0x6f3c8ce1, 0x6cef, 0x11d2, {0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
+	constexpr Guid g_dataTimecodeOld =
+		guidOf(0x7f275e81, 0x77e5, 0x11d2, {0x80, 0x7f, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f});
 	constexpr Guid g_opMonoAudioGain =
 		guidOf(0x9d2ea894, 0x0968, 0x11d3, {0x8a, 0x38, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
 	constexpr Guid g_opMonoAudioDissolve =
 		guidOf(0x0c3bea41, 0xfc05, 0x11d2, {0x8a, 0x29, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
-	constexpr Guid g_paramLevel = guidOf(0xe4962320, 0x2267, 0x11d3, {0x8a, 0x4c, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
+	// An audio gain's parameter, ParameterDef_Amplitude; ParameterDef_Level belongs to dissolves.
+	constexpr Guid g_paramAmplitude =
+		guidOf(0xe4962321, 0x2267, 0x11d3, {0x8a, 0x4c, 0x00, 0x50, 0x04, 0x0e, 0xf7, 0xd2});
 	constexpr Guid g_typeRational =
 		guidOf(0x03010100, 0x0000, 0x0000, {0x06, 0x0e, 0x2b, 0x34, 0x01, 0x04, 0x01, 0x01});
 
@@ -146,6 +160,7 @@ namespace
 	constexpr uint16_t g_pidGroupOperation = 0x0b01;
 	constexpr uint16_t g_pidGroupInputs = 0x0b02;
 	constexpr uint16_t g_pidGroupParameters = 0x0b03;
+	constexpr uint16_t g_pidNestedScopeSlots = 0x0c01;
 	constexpr uint16_t g_pidTimecodeStart = 0x1501;
 	constexpr uint16_t g_pidTimecodeFps = 0x1502;
 	constexpr uint16_t g_pidTimecodeDrop = 0x1503;
@@ -195,7 +210,7 @@ namespace
 			Node node;
 			node.name = "Root Entry";
 			node.type = 5;
-			node.clsid = m_sectorSize == 4096 ? g_sig4k : g_sig512;
+			node.clsid = g_clsRoot;
 			m_nodes.push_back(std::move(node));
 			return 0;
 		}
@@ -608,6 +623,9 @@ namespace
 			std::vector<uint8_t> header(m_sectorSize, 0);
 			const uint8_t signature[8] = {0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1};
 			std::copy(std::begin(signature), std::end(signature), header.begin());
+			// The file kind's CLSID, in the header's CLSID field after the signature.
+			const Guid& fileKind = m_sectorSize == 4096 ? g_sig4k : g_sig512;
+			std::copy(fileKind.begin(), fileKind.end(), header.begin() + 8);
 			auto put16h = [&header](size_t offset, uint16_t v)
 			{
 				header[offset] = static_cast<uint8_t>(v);
@@ -712,10 +730,11 @@ namespace
 			w.strongRef(mob, g_pidEssenceDescription, descriptor);
 			if (embedded != nullptr)
 			{
-				w.stream(content, "Essence", *embedded);
+				// The essence stream hangs off its essence data object, as in real files.
 				const uint32_t data =
 					w.element(content, "EssenceData", static_cast<uint32_t>(essence.size() + 1), g_clsEssenceData);
 				w.set(data, g_pidEssenceMobId, g_sfData, key);
+				w.stream(data, "Essence", *embedded);
 				w.dataStreamRef(data, g_pidEssenceData, "Essence");
 				essence.push_back(data);
 			}
@@ -734,14 +753,14 @@ namespace
 		// The id a clip's source reference uses to refer to a mob.
 		const std::vector<uint8_t>& keyOf(uint32_t mob) const { return keys.at(mob); }
 
-		uint32_t addSlot(uint32_t mob, const std::string& name, int32_t rate)
+		uint32_t addSlot(uint32_t mob, const std::string& name, int32_t rateNum, int32_t rateDen = 1)
 		{
 			const auto& list = slots[mob];
 			const uint32_t slot = w.element(mob, "Slots", static_cast<uint32_t>(list.size() + 1), g_clsTimelineMobSlot);
 			w.integer(slot, g_pidSlotId, static_cast<int64_t>(list.size() + 1));
 			if (!name.empty())
 				w.string(slot, g_pidSlotName, name);
-			w.rational(slot, g_pidEditRate, rate, 1);
+			w.rational(slot, g_pidEditRate, rateNum, rateDen);
 			slots[mob].push_back(slot);
 			return slot;
 		}
@@ -760,14 +779,16 @@ namespace
 			return mob;
 		}
 
-		// The timecode a composition's timecode slot carries: frames at fps, drop-frame or not.
-		void timecodeSlot(uint32_t mob, int64_t start, int32_t fps, bool drop)
+		// The timecode a composition's timecode slot carries: frames at fps (a UInt16), drop-frame or not, in a slot
+		// whose edit rate says whether the frames run slow (30000/1001 and the like).
+		void timecodeSlot(uint32_t mob, int64_t start, int32_t fps, bool drop, int32_t rateNum = 0, int32_t rateDen = 1,
+			const Guid& kind = g_dataTimecode)
 		{
-			const uint32_t slot = addSlot(mob, "", fps);
+			const uint32_t slot = addSlot(mob, "", rateNum > 0 ? rateNum : fps, rateNum > 0 ? rateDen : 1);
 			const uint32_t segment = w.storage(slot, "tc", g_clsTimecode);
-			w.weakRef(segment, g_pidDataDefinition, 0x1b01, {g_dataTimecode.begin(), g_dataTimecode.end()});
+			w.weakRef(segment, g_pidDataDefinition, 0x1b01, {kind.begin(), kind.end()});
 			w.integer(segment, g_pidTimecodeStart, start);
-			w.rational(segment, g_pidTimecodeFps, fps, 1);
+			w.integer(segment, g_pidTimecodeFps, fps, 2);
 			w.boolean(segment, g_pidTimecodeDrop, drop);
 			w.strongRef(slot, g_pidSlotSegment, segment);
 		}
@@ -797,6 +818,21 @@ namespace
 			w.collection(sequence, g_pidComponents, "Components", list, false);
 		}
 
+		// A nested scope: its slots are the segments themselves, and it plays the last one. The slots are made
+		// under the scope with sequence(), filler() and clip(), then listed with scopeSlots().
+		uint32_t nestedScope(uint32_t parent, int64_t length)
+		{
+			const uint32_t object = w.storage(parent, "scope", g_clsNestedScope);
+			w.weakRef(object, g_pidDataDefinition, 0x1b01, {g_dataSound.begin(), g_dataSound.end()});
+			w.integer(object, g_pidLength, length);
+			return object;
+		}
+
+		void scopeSlots(uint32_t scope, const std::vector<uint32_t>& segments)
+		{
+			w.collection(scope, g_pidNestedScopeSlots, "Slots", segments, false);
+		}
+
 		uint32_t filler(uint32_t parent, int64_t length, const Guid& dataKind = g_dataSound)
 		{
 			const uint32_t object = w.storage(parent, "fill", g_clsFiller);
@@ -806,7 +842,7 @@ namespace
 		}
 
 		// A source clip: the mob it refers to, its start into the media and its length and fades, in the source slot's
-		// edit rate.
+		// edit rate. The source reference's SourceID is a MobID, plain data of 32 bytes.
 		uint32_t clip(uint32_t parent, const std::vector<uint8_t>& mobKey, int64_t start, int64_t length,
 			int64_t fadeIn = 0, int64_t fadeInType = 0, int64_t fadeOut = 0, int64_t fadeOutType = 0,
 			const Guid& kind = g_dataSound)
@@ -814,7 +850,7 @@ namespace
 			const uint32_t object = w.storage(parent, "clip", g_clsSourceClip);
 			w.weakRef(object, g_pidDataDefinition, 0x1b01, {kind.begin(), kind.end()});
 			w.integer(object, g_pidLength, length);
-			w.weakRef(object, g_pidSourceId, 0x4401, mobKey);
+			w.set(object, g_pidSourceId, g_sfData, mobKey);
 			w.integer(object, g_pidSourceSlotId, 1);
 			w.integer(object, g_pidStartTime, start);
 			w.integer(object, g_pidFadeInLength, fadeIn);
@@ -852,8 +888,9 @@ namespace
 			w.collection(group, g_pidGroupInputs, "InputSegments", {input}, false);
 		}
 
-		// A constant level as a fraction of one, or points at times in the edit rate with their levels as fractions.
-		void gainParameter(uint32_t group, const std::vector<std::array<int32_t, 3>>& points)
+		// The gain's Amplitude parameter: a constant level as a fraction of one, or control points at shares of the
+		// group's duration, from 0 to 1, with their levels as fractions: {time num, time den, value num, value den}.
+		void gainParameter(uint32_t group, const std::vector<std::array<int32_t, 4>>& points)
 		{
 			const auto indirect = [this](int32_t numerator, int32_t denominator)
 			{
@@ -871,10 +908,10 @@ namespace
 			};
 			const uint32_t parameter = points.size() == 1 ? w.storage(group, "param", g_clsConstantValue)
 														  : w.storage(group, "param", g_clsVaryingValue);
-			w.uid(parameter, g_pidParameterDefinition, g_paramLevel);
+			w.uid(parameter, g_pidParameterDefinition, g_paramAmplitude);
 			if (points.size() == 1)
 			{
-				w.set(parameter, g_pidConstantValue, g_sfData, indirect(points[0][1], points[0][2]));
+				w.set(parameter, g_pidConstantValue, g_sfData, indirect(points[0][2], points[0][3]));
 			}
 			else
 			{
@@ -883,8 +920,8 @@ namespace
 				for (const auto& entry : points)
 				{
 					const uint32_t point = w.element(parameter, "PointList", ++key, g_clsControlPoint);
-					w.rational(point, g_pidPointTime, entry[0], 1);
-					w.set(point, g_pidPointValue, g_sfData, indirect(entry[1], entry[2]));
+					w.rational(point, g_pidPointTime, entry[0], entry[1]);
+					w.set(point, g_pidPointValue, g_sfData, indirect(entry[2], entry[3]));
 					list.push_back(point);
 				}
 				w.collection(parameter, g_pidPointList, "PointList", list, false);
@@ -917,7 +954,7 @@ TEST_CASE("aafFile.import puts the clips of an AAF file's audio tracks on new tr
 	const uint32_t group = aaf.gainGroup(dialogSegment, 48000);
 	const uint32_t snareClip = aaf.clip(group, aaf.keyOf(snareMob), 0, 48000);
 	aaf.gainInput(group, snareClip);
-	aaf.gainParameter(group, {{0, 1, 2}});
+	aaf.gainParameter(group, {{0, 1, 1, 2}});
 	aaf.components(
 		dialogSegment, {aaf.filler(dialogSegment, 24000), kickClip, aaf.transition(dialogSegment, 9600), group});
 	aaf.setSegment(dialog, dialogSegment);
@@ -1041,7 +1078,8 @@ TEST_CASE("aafFile.import reads a varying gain as the event's volume curve", "[i
 	const uint32_t tourSegment = aaf.sequence(track, "seq", g_dataSound, 48000);
 	const uint32_t group = aaf.gainGroup(tourSegment, 48000);
 	aaf.gainInput(group, aaf.clip(group, aaf.keyOf(takeMob), 4800, 43200));
-	aaf.gainParameter(group, {{0, 1, 1}, {24000, 1, 2}, {48000, 1, 1}});
+	// The gain falls to a half over the composition's first half second: points at shares 0, 1/2 and 1 of the group.
+	aaf.gainParameter(group, {{0, 1, 1, 1}, {1, 2, 1, 2}, {1, 1, 1, 1}});
 	aaf.components(tourSegment, {group});
 	aaf.setSegment(track, tourSegment);
 	const fs::path file = dir.path() / "mix.aaf";
@@ -1100,4 +1138,203 @@ TEST_CASE("aafFile.import refuses what it can't import", "[integration]")
 	CHECK(run(client, "project.get") == empty);
 	REQUIRE(fs::exists(dir.path() / "settings" / "Recordings"));
 	CHECK(fs::is_empty(dir.path() / "settings" / "Recordings"));
+}
+
+TEST_CASE("aafFile.import reads a file another implementation wrote (pyaaf2)", "[integration]")
+{
+	const test::TempDir dir;
+	// tests/data/pyaaf2-mix.aaf was written by pyaaf2, which writes the same structures as the AAF SDK: a composition
+	// with two sound tracks, an embedded and a referenced media file (a file URL with a host and %20), a gain with a
+	// volume curve, a dissolve and a 30 fps drop-frame timecode whose slot runs at 30000/1001.
+	const fs::path file = dir.path() / "mix" / "pyaaf2-mix.aaf";
+	fs::create_directories(file.parent_path());
+	fs::copy_file(fs::path(GNUBASE_TEST_DATA_DIR) / "pyaaf2-mix.aaf", file);
+	// The media file the snare's locator refers to, next to the AAF file under the name its URL decodes to.
+	writeFile(dir.path() / "mix" / "snare take.wav", 48000, 1);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	CHECK(run(client, "aafFile.tracks", {{"file", utf8(file)}}).at("tracks") ==
+		Json::parse(
+			R"([{"name": "Dialog", "type": "audio", "clips": 2}, {"name": "Music", "type": "audio", "clips": 1}])"));
+
+	const Json result = run(client, "aafFile.import", {{"file", utf8(file)}});
+	REQUIRE(result.at("tracks").size() == 2);
+	REQUIRE(result.at("media").size() == 2);
+	REQUIRE(result.at("events").size() == 3);
+	const Json project = run(client, "project.get");
+	// The embedded kick is written where an unsaved project's recordings go; the snare is found next to the AAF
+	// file, under the name its URL decodes to.
+	const fs::path written = dir.path() / "settings" / "Recordings" / "kick.wav";
+	CHECK(byId(project.at("media"), result.at("media")[0]).at("path") == utf8(written));
+	CHECK(byId(project.at("media"), result.at("media")[1]).at("path") == utf8(dir.path() / "mix" / "snare take.wav"));
+
+	const Json dialogTrack = byId(project.at("tracks"), result.at("tracks")[0]);
+	CHECK(dialogTrack.at("name") == "Dialog");
+	const Json musicTrack = byId(project.at("tracks"), result.at("tracks")[1]);
+	CHECK(musicTrack.at("name") == "Music");
+
+	// Dialog: after half a second of filler, 0.4 s of the kick from 0.3 s into the file; the dissolve moves the
+	// snare back by 0.2 s and overlaps the kick.
+	const Json first = byId(project.at("audioEvents"), result.at("events")[0]);
+	CHECK(first.at("position") == 24000);
+	CHECK(first.at("offset") == 14400);
+	CHECK(first.at("length") == 19200);
+	CHECK(first.at("fadeIn") == Json({{"length", 4800}, {"shape", "linear"}}));
+	CHECK(first.at("crossfade").is_null());
+	const Json second = byId(project.at("audioEvents"), result.at("events")[1]);
+	CHECK(second.at("position") == 33600);
+	CHECK(second.at("offset") == 0);
+	CHECK(second.at("length") == 48000);
+	CHECK(second.at("crossfade").at("from") == result.at("events")[0]);
+	CHECK(second.at("crossfade").at("mode") == "equalGain");
+	// Music: the gain's curve, points at shares 0, 1/2 and 1 of the group, with levels 1, 1/2 and 1.
+	const Json third = byId(project.at("audioEvents"), result.at("events")[2]);
+	CHECK(third.at("position") == 0);
+	CHECK(third.at("offset") == 0);
+	CHECK(third.at("length") == 48000);
+	const Json& curve = third.at("volumeCurve");
+	REQUIRE(curve.size() == 3);
+	CHECK(curve[0].at("position") == 0);
+	CHECK(curve[0].at("volume").get<double>() == Approx(0.0).margin(0.001));
+	CHECK(curve[1].at("position") == 24000);
+	CHECK(curve[1].at("volume").get<double>() == Approx(-6.0206).margin(0.001));
+	CHECK(curve[2].at("position") == 48000);
+	CHECK(curve[2].at("volume").get<double>() == Approx(0.0).margin(0.001));
+
+	// The 30 fps timecode, drop-frame with frames at 30000/1001, reads 01:00:03:18: in a project at 29.97 drop-frame
+	// starting at 01:00:00:00, the composition starts 3.6 s in and the clips keep their distances in time.
+	run(client, "history.undo");
+	run(client, "project.set", {{"frameRate", "29.97dfps"}, {"startTime", 3600.0}});
+	const Json absolute = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "absolute"}});
+	const Json placed = run(client, "project.get");
+	CHECK(byId(placed.at("audioEvents"), absolute.at("events")[2]).at("position") == 172800); // 3.6 s at 48 kHz
+	CHECK(byId(placed.at("audioEvents"), absolute.at("events")[0]).at("position") == 196800); // 3.6 s + 0.5 s
+	run(client, "history.undo");
+	const Json timecoded = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
+	const Json timed = run(client, "project.get");
+	CHECK(byId(timed.at("audioEvents"), timecoded.at("events")[0]).at("position") == 196800);
+}
+
+TEST_CASE("aafFile.tracks takes the older data definitions for sound, picture and timecode", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	aaf.timecodeSlot(mix, 25 * 3600LL, 25, false, 0, 1, g_dataTimecodeOld);
+	const uint32_t sound = aaf.addSlot(mix, "Sound", 48000);
+	const uint32_t soundSegment = aaf.sequence(sound, "seq", g_dataSoundOld, 48000);
+	aaf.components(soundSegment, {aaf.clip(soundSegment, aaf.keyOf(takeMob), 0, 48000, 0, 0, 0, 0, g_dataSoundOld)});
+	aaf.setSegment(sound, soundSegment);
+	const uint32_t video = aaf.addSlot(mix, "V1", 25);
+	const uint32_t videoSegment = aaf.sequence(video, "seq", g_dataPictureOld, 2500);
+	aaf.components(videoSegment, {aaf.clip(videoSegment, aaf.keyOf(takeMob), 0, 2500, 0, 0, 0, 0, g_dataPictureOld)});
+	aaf.setSegment(video, videoSegment);
+	const fs::path file = dir.path() / "mix.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	// The tracks are of their types, not "other", and the timecode track is left out.
+	CHECK(run(client, "aafFile.tracks", {{"file", utf8(file)}}).at("tracks") ==
+		Json::parse(
+			R"([{"name": "Sound", "type": "audio", "clips": 1}, {"name": "V1", "type": "video", "clips": 1}])"));
+}
+
+TEST_CASE("aafFile.import plays a nested scope's last slot, a segment itself", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	AafFile aaf;
+	const uint32_t takeMob = aaf.sourceMob(1, "take", 48000.0, 48000, nullptr, "file:///D:/take.wav");
+	const uint32_t mix = aaf.composition(2, "Mix");
+	const uint32_t track = aaf.addSlot(mix, "Tour", 48000);
+	// The scope's slots are segments; the last one, a sequence, is what plays.
+	const uint32_t scope = aaf.nestedScope(track, 48000);
+	const uint32_t fillerSegment = aaf.filler(scope, 24000);
+	const uint32_t inner = aaf.sequence(scope, "inner", g_dataSound, 48000);
+	aaf.components(inner, {aaf.clip(inner, aaf.keyOf(takeMob), 0, 24000)});
+	aaf.scopeSlots(scope, {fillerSegment, inner});
+	aaf.setSegment(track, scope);
+	const fs::path file = dir.path() / "mix.aaf";
+	aaf.finish(file);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	CHECK(run(client, "aafFile.tracks", {{"file", utf8(file)}}).at("tracks") ==
+		Json::parse(R"([{"name": "Tour", "type": "audio", "clips": 1}])"));
+	const Json result = run(client, "aafFile.import", {{"file", utf8(file)}});
+	REQUIRE(result.at("events").size() == 1);
+	const Json event = byId(run(client, "project.get").at("audioEvents"), result.at("events")[0]);
+	CHECK(event.at("position") == 0);
+	CHECK(event.at("offset") == 0);
+	CHECK(event.at("length") == 24000);
+}
+
+TEST_CASE("the AAF container reads a stream of many sectors and ends a directory walk at a ring", "[integration]")
+{
+	const test::TempDir dir;
+	// A stream of many sectors: 64 MB in 4096-byte sectors, 16384 of them, read back whole.
+	std::vector<uint8_t> big(64u << 20);
+	for (size_t i = 0; i < big.size(); ++i)
+		big[i] = static_cast<uint8_t>((i * 31) + 7);
+	{
+		AafWriter w(false, true);
+		const uint32_t rootId = w.root();
+		const uint32_t object = w.storage(rootId, "obj", g_clsHeader);
+		w.stream(object, "big", big);
+		w.save(dir.path() / "big.aaf");
+	}
+	{
+		const aaf::cfb::File file(dir.path() / "big.aaf");
+		const aaf::cfb::Node* object = file.child(file.root(), u"obj");
+		REQUIRE(object != nullptr);
+		const aaf::cfb::Node* stream = file.child(*object, u"big");
+		REQUIRE(stream != nullptr);
+		CHECK(stream->size == big.size());
+		std::vector<uint8_t> read;
+		file.readStream(*stream, read);
+		CHECK(read == big);
+	}
+
+	// A directory whose sibling links form a ring: the walk remembers the entries it has seen, so it ends.
+	{
+		AafWriter w;
+		const uint32_t rootId = w.root();
+		w.storage(rootId, "A", g_clsHeader);
+		w.storage(rootId, "B", g_clsHeader);
+		const fs::path ring = dir.path() / "ring.aaf";
+		w.save(ring);
+		// Link B's right sibling back to A, so the walk from the root's child runs around the ring.
+		auto bytes = fileBytes(ring);
+		const auto u16at = [&bytes](size_t at) { return static_cast<uint16_t>(bytes[at] | (bytes[at + 1] << 8)); };
+		size_t entryA = 0;
+		size_t entryB = 0;
+		// The directory starts at sector 0, right after the header.
+		for (size_t entry = 0; 512 + ((entry + 1) * 128) <= bytes.size(); ++entry)
+		{
+			const size_t at = 512 + (entry * 128);
+			if (u16at(at + 0x40) == 4 && bytes[at] != 0)
+			{
+				if (bytes[at] == 'A')
+					entryA = entry;
+				else if (bytes[at] == 'B')
+					entryB = entry;
+			}
+		}
+		REQUIRE(entryA != entryB);
+		const size_t atB = 512 + (entryB * 128);
+		for (int b = 0; b < 4; ++b)
+			bytes[atB + 0x48 + static_cast<size_t>(b)] = static_cast<uint8_t>(entryA >> (8 * b));
+		std::ofstream out(ring, std::ios::binary | std::ios::trunc);
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		REQUIRE(static_cast<bool>(out));
+
+		const aaf::cfb::File file(ring);
+		CHECK(file.child(file.root(), u"A") != nullptr);
+		CHECK(file.child(file.root(), u"nope") == nullptr);
+	}
 }
