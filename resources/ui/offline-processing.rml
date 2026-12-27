@@ -139,6 +139,12 @@
 		local names = {}
 		for _, process in ipairs(forms.processes) do names[process] = text("audioProcess." .. process) end
 		names.envelope = forms.text("audioProcess.envelope") -- which only the engine's commands add for now
+		names.cut = text("menu.edit.cut")
+		names.delete = text("menu.edit.delete")
+		names.insertSilence = text("menu.edit.insertSilence")
+		names.paste = text("menu.edit.paste")
+		names.draw = text("toolbar.draw")
+		for _, process in ipairs({"cut", "delete", "insertSilence", "paste"}) do forms.movesAudio[process] = true end
 		local bypassTip = escape(forms.text("offlineProcessing.bypassTip"))
 		local bypassText = escape(forms.text("inserts.bypassShort"))
 		local rangeTip = escape(forms.text("offlineProcessing.rangeTip"))

@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -36,16 +37,32 @@ namespace gnubase::engine
 	// [job thread] Renders the stack's active processes, in order, from the source file into one new file each in
 	// folder and returns the last one, or source without any. The others are deleted as the next is made; written has
 	// those that are left, also when it throws. An extension without edits gets those that its plugin starts with.
+	// media has the files of the stack's paste processes; progressBase and progressSpan place the job's progress.
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
-		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written);
+		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written,
+		const std::map<ObjectId, MediaFile>& media = {}, double progressBase = 0.0, double progressSpan = 0.95);
 
 	// [job thread] The same, and makes the result the clip's file and processes with clip.applyProcessing, whose other
 	// parameters are given. Returns that command's result.
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
-		const std::filesystem::path& folder, Json parameters);
+		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media = {});
+
+	// The media files that paste processes use, by media file id; on job threads, where the project isn't reachable.
+	using OfflineMediaMap = std::map<ObjectId, MediaFile>;
+
+	// The media files that the paste processes of a stack use.
+	std::vector<ObjectId> offlineMediaIds(const std::vector<OfflineProcess>& processes);
+	// The media files of the paste processes that project has.
+	OfflineMediaMap offlineMedia(const Project& project, const std::vector<OfflineProcess>& processes);
+	void addOfflineMedia(OfflineMediaMap& media, const Project& project, const std::vector<OfflineProcess>& processes);
+
+	// Sample data of Draw processes in settings: 32-bit little-endian floats as base64.
+	std::string encodeSampleData(const std::vector<float>& samples);
+	std::vector<float> decodeSampleData(const std::string& text, size_t samples);
 
 	// Where the frames of a clip's source file are in the file its processes render: apart from where they were only
-	// with active processes that change the length (Resample, Time Stretch, Pitch Shift without time correction).
+	// with active processes that change the length (Cut, Delete, Insert Silence, Paste, Resample, Time Stretch and
+	// Pitch Shift without time correction).
 	struct OfflineFrames
 	{
 		// The section of a process, in frames of the audio it gets, and how long it is after the process.
@@ -55,15 +72,18 @@ namespace gnubase::engine
 			time::Samples end = 0;
 			time::Samples length = 0; // the section's afterwards
 
+			bool insertion() const { return end == start; }
 			double ratio() const { return static_cast<double>(length) / static_cast<double>(end - start); }
 		};
 
-		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength);
+		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double sourceSampleRate,
+			const OfflineMediaMap* media = nullptr);
 
 		// Puts another process after the others.
 		void add(const OfflineProcess& process);
 
-		// The section that another process after the others would work on: at least one frame.
+		// The section that another process after the others would work on. Insert Silence's section is empty at its
+		// position; the others' have at least one frame.
 		Change section(const OfflineProcess& process) const;
 
 		double fromSource(double frame) const;
@@ -81,14 +101,16 @@ namespace gnubase::engine
 
 		std::vector<Change> changes; // of the processes that change the length, in their order
 		time::Samples length = 0;    // the rendered file's
+		double sourceSampleRate = 0.0;
+		const OfflineMediaMap* media = nullptr;
 	};
 
 	// Whether type is a process this version renders; a project file from a later version can have others.
 	bool isOfflineProcessType(const std::string& type);
 
 	// A process's settings JSON text with defaults filled in and checked against source audio with channels, length
-	// samples long;
+	// samples long, and project's media files for Paste;
 	// throws CommandError when they don't fit. Project loading leaves out a process whose settings it refuses.
-	std::string normalizedOfflineSettings(
-		const std::string& type, const std::string& settings, int channels, time::Samples length);
+	std::string normalizedOfflineSettings(const std::string& type, const std::string& settings, int channels,
+		time::Samples length, const Project* project = nullptr);
 }

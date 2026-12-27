@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/document.h"
 
+#include "engine/document/offlineprocessing.h"
 #include "engine/midi/drummaps.h"
 #include "engine/processors/builtin.h"
 
@@ -89,6 +90,8 @@ namespace gnubase::engine
 		{
 			superseded.erase(clip.media);
 			superseded.erase(clip.sourceMedia);
+			for (const ObjectId paste : offlineMediaIds(clip.processes))
+				superseded.erase(paste);
 		}
 		return superseded;
 	}

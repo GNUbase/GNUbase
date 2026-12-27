@@ -1227,8 +1227,9 @@ namespace gnubase::engine
 		Json processes = Json::array();
 		if (const auto source = project.media.find(clip.sourceMedia); source != project.media.end())
 		{
-			const OfflineFrames frames(clip.processes, source->second.length);
-			OfflineFrames before({}, source->second.length);
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			const OfflineFrames frames(clip.processes, source->second.length, source->second.sampleRate, &media);
+			OfflineFrames before({}, source->second.length, source->second.sampleRate, &media);
 			for (const OfflineProcess& process : clip.processes)
 			{
 				Json json = toJson(process);
@@ -3770,15 +3771,17 @@ namespace gnubase::engine
 					warn("offline process " + read.type + " was dropped: unknown type");
 					continue;
 				}
-				if (read.start < 0.0 || read.start >= read.end || read.end > static_cast<double>(sourceLength))
+				const bool insertion = read.type == "insertSilence";
+				if (read.start < 0.0 || (insertion ? read.start > read.end : read.start >= read.end) ||
+					read.end > static_cast<double>(sourceLength))
 				{
 					warn("offline process " + read.type + " was dropped: its section is not within the clip");
 					continue;
 				}
 				try
 				{
-					read.settings =
-						normalizedOfflineSettings(read.type, read.settings, source->second.channels, sourceLength);
+					read.settings = normalizedOfflineSettings(
+						read.type, read.settings, source->second.channels, sourceLength, &project);
 				}
 				catch (const std::exception& error)
 				{
@@ -3789,7 +3792,8 @@ namespace gnubase::engine
 			}
 			if (clip.processes.empty())
 				return;
-			if (!OfflineFrames(clip.processes, sourceLength).fits(length))
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			if (!OfflineFrames(clip.processes, sourceLength, source->second.sampleRate, &media).fits(length))
 			{
 				clip.processes.clear();
 				warn("offline processing was dropped: with its source media file " + std::to_string(source->first) +

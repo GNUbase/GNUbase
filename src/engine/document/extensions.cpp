@@ -252,6 +252,7 @@ namespace gnubase::engine
 			Json settings;
 			MediaFile source;
 			std::vector<OfflineProcess> before; // the clip's processes before the extension
+			OfflineMediaMap media;              // the files of the paste processes among them
 			std::vector<std::string> temporary; // what they render, while the instance lives
 		};
 
@@ -272,7 +273,7 @@ namespace gnubase::engine
 			{
 				NoJob job;
 				file = renderProcesses(engine, job, input->source, input->before,
-					std::filesystem::temp_directory_path() / "gnubase" / "extensions", input->temporary);
+					std::filesystem::temp_directory_path() / "gnubase" / "extensions", input->temporary, input->media);
 			}
 			std::unique_ptr<plugin::remote::RemotePlugin> plugin =
 				engine.pluginHosts().loadHere(pluginOf(engine, input->settings), &host);
@@ -329,6 +330,7 @@ namespace gnubase::engine
 			for (const OfflineProcess& process : clip.processes)
 				if (!process.bypass && process.type != g_extensionProcess)
 					input->before.push_back(process);
+			input->media = offlineMedia(m_model.project(), input->before);
 			session = std::make_shared<Session>();
 			session->plugin = settings.at("plugin").get<std::string>();
 			session->stored = settings.at("state").get<std::string>();
@@ -386,6 +388,7 @@ namespace gnubase::engine
 		m_engine.startJob("extension.edit",
 			[&engine = m_engine, edits, saved = session.saved, stored = session.stored, id = session.slot.id,
 				instance = pending.generation, media = clip->second.media,
+				referenced = offlineMedia(m_model.project(), clip->second.processes),
 				source = m_model.project().media.at(clip->second.sourceMedia), stack = clip->second.processes,
 				folder = m_model.writeFolder()](JobContext& job) mutable
 			{
@@ -407,8 +410,8 @@ namespace gnubase::engine
 						Json settings = Json::parse(stack.back().settings);
 						settings["state"] = text;
 						stack.back().settings = settings.dump();
-						result = renderClip(
-							engine, job, source, std::move(stack), folder, {{"clip", id}, {"expectedMedia", media}});
+						result = renderClip(engine, job, source, std::move(stack), folder,
+							{{"clip", id}, {"expectedMedia", media}}, referenced);
 					}
 				}
 				catch (...)

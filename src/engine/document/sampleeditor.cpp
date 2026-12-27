@@ -7,9 +7,10 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
-#include "engine/document/channelformat.h"
 #include "engine/document/clipframes.h"
 #include "engine/document/document.h"
+#include "engine/document/extensions.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
@@ -424,103 +425,14 @@ namespace gnubase::engine
 		{
 			time::Samples done = 0;
 			time::Samples total = 0;
+			double base = 0.0;
+			double span = 0.95;
 		};
 
-		// Bounded interleaved blocks, including short-read checks; the silent section needs no input file.
-		void writeSection(AudioFileWriter& writer, const MediaFile& media, time::Samples start, time::Samples end,
-			JobContext& job, ProcessProgress& progress, bool silence = false, const Json& draw = Json::object())
-		{
-			std::unique_ptr<AudioFileReader> reader;
-			if (!silence)
-			{
-				reader = AudioFileReader::open(media.path);
-				require(reader->info().channels == media.channels && reader->info().sampleRate == media.sampleRate,
-					"the audio file's format changed");
-				reader->seek(start);
-			}
-			constexpr size_t block = 65536;
-			std::vector<float> buffer(block * static_cast<size_t>(media.channels), 0.0F);
-			for (time::Samples at = start; at < end;)
-			{
-				job.checkCancelled();
-				const auto count = static_cast<size_t>(std::min<time::Samples>(block, end - at));
-				const size_t read = reader ? reader->read(buffer.data(), count) : count;
-				require(read != 0, "file ends before the requested range");
-				if (!draw.empty())
-					for (size_t frame = 0; frame < read; ++frame)
-						buffer[(frame * static_cast<size_t>(media.channels)) + draw.at("channel").get<size_t>()] =
-							draw.at("samples").at(static_cast<size_t>(at - start) + frame).get<float>();
-				writer.write(buffer.data(), read);
-				at += static_cast<time::Samples>(read);
-				progress.done += static_cast<time::Samples>(read);
-				job.progress(
-					0.95 * static_cast<double>(progress.done) / static_cast<double>(progress.total), media.path);
-			}
-		}
-
-		// Clipboard conversion is streamed on the job thread. Use the engine's default speaker arrangements;
-		// uncommon channel counts preserve matching channel indices and leave additional channels silent.
-		void writeClipboard(AudioFileWriter& writer, const MediaFile& media, const MediaFile& target, JobContext& job,
+		// Writes frames start to end of source into a new float WAV file in folder, for the audio clipboard.
+		MediaFile writeCopyFile(const MediaFile& source, time::Samples start, time::Samples end,
+			const std::filesystem::path& folder, JobContext& job, std::vector<std::string>& written,
 			ProcessProgress& progress)
-		{
-			if (media.sampleRate == target.sampleRate && media.channels == target.channels)
-			{
-				writeSection(writer, media, 0, media.length, job, progress);
-				return;
-			}
-			const auto reader = AudioFileReader::open(media.path);
-			require(reader->info().channels == media.channels && reader->info().sampleRate == media.sampleRate,
-				"the audio file's format changed");
-			constexpr size_t block = 65536;
-			const auto from = static_cast<size_t>(media.channels);
-			const auto to = static_cast<size_t>(target.channels);
-			std::vector<float> gains =
-				conversionGains(defaultFormat(media.channels), defaultFormat(target.channels), 1.0);
-			if (gains.empty())
-			{
-				gains.resize(from * to, 0.0F);
-				for (size_t channel = 0; channel < std::min(from, to); ++channel)
-					gains[(channel * from) + channel] = 1.0F;
-			}
-			Resampler resampler(media.sampleRate, target.sampleRate, media.channels, block);
-			std::vector<float> input(block * from);
-			std::vector<float> converted;
-			std::vector<float> mixed;
-			const auto write = [&]
-			{
-				job.checkCancelled();
-				const size_t frames = converted.size() / from;
-				mixed.assign(frames * to, 0.0F);
-				for (size_t out = 0; out < to; ++out)
-					for (size_t in = 0; in < from; ++in)
-						if (const float gain = gains[(out * from) + in]; gain != 0.0F)
-							for (size_t frame = 0; frame < frames; ++frame)
-								mixed[(frame * to) + out] += converted[(frame * from) + in] * gain;
-				if (frames != 0)
-					writer.write(mixed.data(), frames);
-				progress.done += static_cast<time::Samples>(frames);
-				job.progress(0.95 * static_cast<double>(progress.done) /
-						static_cast<double>(std::max<int64_t>(1, progress.total)),
-					media.path);
-				converted.clear();
-			};
-			for (time::Samples at = 0; at < media.length;)
-			{
-				job.checkCancelled();
-				const auto count = static_cast<size_t>(std::min<time::Samples>(block, media.length - at));
-				const size_t read = reader->read(input.data(), count);
-				require(read != 0, "file ends before the requested range");
-				resampler.process(input.data(), read, converted);
-				write();
-				at += static_cast<time::Samples>(read);
-			}
-			resampler.finish(converted);
-			write();
-		}
-
-		MediaFile writeProcessFile(const MediaFile& source, ProcessRange range, const MediaFile* paste,
-			const std::string& operation, const std::filesystem::path& folder, JobContext& job,
-			std::vector<std::string>& written, ProcessProgress& progress, const Json& draw = Json::object())
 		{
 			std::filesystem::create_directories(folder);
 			MediaFile output = source;
@@ -531,23 +443,26 @@ namespace gnubase::engine
 			options.sampleRate = source.sampleRate;
 			options.channels = source.channels;
 			const auto writer = AudioFileWriter::create(output.path, options);
-			if (operation == "copy")
+			const auto reader = AudioFileReader::open(source.path);
+			require(reader->info().channels == source.channels && reader->info().sampleRate == source.sampleRate,
+				"the audio file's format changed");
+			reader->seek(start);
+			constexpr size_t block = 65536;
+			std::vector<float> buffer(block * static_cast<size_t>(source.channels), 0.0F);
+			for (time::Samples at = start; at < end;)
 			{
-				writeSection(*writer, source, range.start, range.end, job, progress);
-				output.length = range.end - range.start;
+				job.checkCancelled();
+				const auto count = static_cast<size_t>(std::min<time::Samples>(block, end - at));
+				const size_t read = reader->read(buffer.data(), count);
+				require(read != 0, "file ends before the requested range");
+				writer->write(buffer.data(), read);
+				at += static_cast<time::Samples>(read);
+				progress.done += static_cast<time::Samples>(read);
+				const double fraction =
+					static_cast<double>(progress.done) / static_cast<double>(std::max<int64_t>(1, progress.total));
+				job.progress(progress.base + (progress.span * fraction), source.path);
 			}
-			else
-			{
-				writeSection(*writer, source, 0, range.start, job, progress);
-				if (operation == "draw")
-					writeSection(*writer, source, range.start, range.end, job, progress, false, draw);
-				else if (paste != nullptr)
-					writeClipboard(*writer, *paste, source, job, progress);
-				else if (range.inserted > 0)
-					writeSection(*writer, source, 0, range.inserted, job, progress, true);
-				writeSection(*writer, source, range.end, source.length, job, progress);
-				output.length = source.length - (range.end - range.start) + range.inserted;
-			}
+			output.length = end - start;
 			writer->close();
 			return output;
 		}
@@ -587,18 +502,78 @@ namespace gnubase::engine
 			const ObjectId original = selected.clip;
 			const bool all = parameters.value("sharedCopies", std::string("all")) == "all";
 			checkProcess(project, selected, all);
-			const ProcessRange range{parameters.at("start").get<time::Samples>(),
-				parameters.at("end").get<time::Samples>(), parameters.at("inserted").get<time::Samples>()};
+			const Clip old = project.clips.at(original);
+			const ObjectId sourceId = old.sourceMedia != 0 ? old.sourceMedia : old.media;
+			const MediaFile source = project.media.at(sourceId);
+			const time::Samples oldLength = project.media.at(old.media).length;
 			const Json& file = parameters.at("media");
 			MediaFile media{project.newId(), file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
 				file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
+			ObjectId pasteMedia = 0;
+			if (parameters.contains("pasteMedia"))
+			{
+				const Json& pasted = parameters.at("pasteMedia");
+				const MediaFile added{project.newId(), pasted.at("path").get<std::string>(),
+					pasted.at("sampleRate").get<double>(), pasted.at("channels").get<int>(),
+					pasted.at("length").get<time::Samples>()};
+				project.media[added.id] = added;
+				pasteMedia = added.id;
+				context.emit("media.added", {{"media", toJson(added)}});
+			}
+			std::vector<OfflineProcess> stack;
+			for (const Json& item : parameters.at("processes"))
+			{
+				OfflineProcess process = offlineProcessFromJson(item, 0);
+				if (pasteMedia != 0 && process.type == "paste")
+				{
+					Json settings = Json::parse(process.settings);
+					if (settings.value("media", ObjectId{0}) == 0)
+					{
+						settings["media"] = pasteMedia;
+						process.settings = settings.dump();
+					}
+				}
+				if (!all || process.id == 0)
+					process.id = project.newId();
+				stack.push_back(std::move(process));
+			}
+			require(!stack.empty(), "a sample editor edit needs its process");
+			const std::vector<ObjectId> oldMedia = offlineMediaIds(old.processes);
+			const std::vector<ObjectId> newMedia = offlineMediaIds(stack);
+			for (const ObjectId id : newMedia)
+				project.replacedMedia.erase(id);
+			for (const ObjectId id : oldMedia)
+				if (std::find(newMedia.begin(), newMedia.end(), id) == newMedia.end())
+					project.replacedMedia.insert(id);
+			const OfflineProcess& edit = stack.back();
+			const bool draw = edit.type == "draw";
+			OfflineMediaMap refs;
+			addOfflineMedia(refs, project, old.processes);
+			addOfflineMedia(refs, project, stack);
+			const OfflineFrames before(old.processes, source.length, source.sampleRate, &refs);
+			ProcessRange range;
+			range.start = std::clamp<time::Samples>(std::llround(before.fromSource(edit.start)), 0, oldLength);
+			if (edit.type == "insertSilence")
+			{
+				range.end = range.start;
+				range.inserted = media.length - oldLength;
+			}
+			else
+			{
+				range.end =
+					std::clamp<time::Samples>(std::llround(before.fromSource(edit.end)), range.start, oldLength);
+				if (edit.type == "paste")
+					range.inserted = media.length - oldLength + (range.end - range.start);
+				else if (draw)
+					range.inserted = range.end - range.start;
+				else
+					range.inserted = 0;
+			}
 			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
 				[range](time::Samples frame) { return range.moveAnchor(frame); },
 				[range](time::Samples frame) { return range.contains(frame); }};
-			const bool draw = parameters.at("operation") == "draw"; // replacing samples keeps every frame's place
-			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
 			const ObjectId clip = replaceClipMedia(project, model, context,
 				{original, all ? 0 : selected.id, media.id, draw ? nullptr : &move},
 				[&](Clip& changed)
@@ -606,10 +581,12 @@ namespace gnubase::engine
 					if (!draw)
 						processWarp(changed.warp, range, oldLength, media.length);
 					// A new start or end of the file doesn't have the bounced one's fade.
-					if (parameters.at("start") == 0)
+					if (range.start == 0)
 						changed.fadedIn = false;
-					if (parameters.at("end") == oldLength)
+					if (range.end == oldLength)
 						changed.fadedOut = false;
+					changed.sourceMedia = sourceId;
+					changed.processes = stack;
 				});
 			return {{"clip", clip}, {"media", media.id}, {"length", media.length}};
 		}
@@ -630,8 +607,8 @@ namespace gnubase::engine
 								 {"channels", integer}, {"length", integer}},
 					{"path", "sampleRate", "channels", "length"});
 			Json completion = properties;
-			completion.update(
-				{{"revision", integer}, {"inserted", integer}, {"media", mediaSchema}, {"clipboard", mediaSchema}});
+			completion.update({{"revision", integer}, {"inserted", integer}, {"media", mediaSchema},
+				{"clipboard", mediaSchema}, {"pasteMedia", mediaSchema}, {"processes", {{"type", "array"}}}});
 			const Json completionSchema =
 				objectSchema(completion, {"event", "operation", "start", "end", "revision", "inserted"});
 			const Json resultSchema =
@@ -707,14 +684,14 @@ namespace gnubase::engine
 					"target's "
 					"sample rate and default speaker arrangement, using engine downmix gains and unity mono "
 					"duplication. "
-					"Unknown channel counts map by index with silent extra channels. Writes new "
-					"float WAV files in the media "
-					"folder (for a project without a file, the folder its recordings go to, refused without that "
-					"folder) as a cancellable job; returns job (its result: clip, media, length or "
-					"copied frames). One undo step "
-					"per edit; original files stay intact. Fails if the project changes during an "
-					"edit. Clipboard survives undo "
-					"and project changes. Not usable inside history.transaction.",
+					"Unknown channel counts map by index with silent extra channels. Each edit other than Copy adds a "
+					"process to the clip's offline processing stack (offline-processing.md) and renders the stack from "
+					"its source into new float WAV files in the media folder (for a project without a file, the folder "
+					"its recordings go to, refused without that folder) as a cancellable job; returns job (its result: "
+					"clip, media, length or copied frames). One undo step per edit; original files stay intact, and "
+					"removing the process brings the original audio back. A clip with an extension refuses the edits. "
+					"Fails if the project changes during an edit. Clipboard survives undo and project changes. Not "
+					"usable inside history.transaction.",
 					objectSchema(properties, {"event", "operation", "start", "end"}),
 					objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 				[&model, &engine, clipboard](CommandContext& context)
@@ -724,84 +701,166 @@ namespace gnubase::engine
 					const AudioEvent* event = eventOf(project, parameters.at("event").get<ObjectId>());
 					require(event != nullptr, "no audio event");
 					const Clip& clip = project.clips.at(event->clip);
-					const MediaFile source = project.media.at(clip.media);
+					const MediaFile played = project.media.at(clip.media);
 					const std::string operation = parameters.at("operation").get<std::string>();
 					const bool copy = operation == "copy";
 					ProcessRange range{
 						parameters.at("start").get<time::Samples>(), parameters.at("end").get<time::Samples>(), 0};
-					require(range.start < range.end && range.end <= source.length,
+					require(range.start < range.end && range.end <= played.length,
 						"range must lie within the clip, start before end");
 					if (operation == "draw")
 					{
 						require(
-							parameters.contains("channel") && parameters.at("channel").get<int64_t>() < source.channels,
+							parameters.contains("channel") && parameters.at("channel").get<int64_t>() < played.channels,
 							"draw requires a channel in the clip");
 						require(parameters.contains("samples") &&
 								parameters.at("samples").size() == static_cast<size_t>(range.end - range.start),
 							"draw sample count must match the range");
-						range.inserted = range.end - range.start;
 					}
 					else
 					{
 						require(!parameters.contains("samples") && !parameters.contains("channel"),
 							"samples and channel require draw");
 					}
-					if (!copy)
+					parameters["revision"] = context.call("project.revision").at("revision");
+					if (copy)
 					{
-						require(clip.processes.empty(),
-							"the clip has offline processing: make it permanent first (clip.makeProcessingPermanent)");
-						require(clipUsers(project, clip.id) <= 1 || parameters.contains("sharedCopies"),
-							"choose sharedCopies: newVersion or all");
-						checkProcess(project, *event, parameters.value("sharedCopies", std::string("all")) == "all");
+						parameters["inserted"] = 0;
+						const std::filesystem::path folder = model.writeFolder();
+						require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+						return engine.startJob("sampleEditor.process",
+							[source = played, range, folder = folder, parameters = std::move(parameters)](
+								JobContext& job) mutable
+							{
+								std::vector<std::string> written;
+								ProcessProgress progress{0, range.end - range.start};
+								try
+								{
+									job.progress(0.0, source.path);
+									job.checkCancelled();
+									parameters["clipboard"] = toJson(
+										writeCopyFile(source, range.start, range.end, folder, job, written, progress));
+									job.checkCancelled();
+									return job.command("sampleEditor.finishProcess", parameters);
+								}
+								catch (...)
+								{
+									removeFiles(written);
+									throw;
+								}
+							});
 					}
+					require(extensionOf(clip) == nullptr,
+						"the clip has an extension: remove it first (extension.remove) or make it permanent");
+					require(clipUsers(project, clip.id) <= 1 || parameters.contains("sharedCopies"),
+						"choose sharedCopies: newVersion or all");
+					checkProcess(project, *event, parameters.value("sharedCopies", std::string("all")) == "all");
 					const std::shared_ptr<ProcessClipboard> paste = operation == "paste" ? *clipboard : nullptr;
-					if (operation == "paste")
-					{
-						require(paste != nullptr, "the audio clipboard is empty");
-						range.inserted =
-							Resampler::outputLength(paste->media.length, paste->media.sampleRate, source.sampleRate);
-					}
+					require(operation != "paste" || paste != nullptr, "the audio clipboard is empty");
+					const MediaFile& source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
+					const OfflineMediaMap refs = offlineMedia(project, clip.processes);
+					const OfflineFrames frames(clip.processes, source.length, source.sampleRate, &refs);
+					OfflineProcess process;
+					process.type = operation;
 					if (operation == "insertSilence")
 					{
+						process.start = frames.toSource(static_cast<double>(range.start));
+						process.end = process.start;
+						process.settings =
+							Json{{"length", range.end - range.start}, {"sampleRate", source.sampleRate}}.dump();
 						range.inserted = range.end - range.start;
 						range.end = range.start;
 					}
-					require(range.inserted <= time::g_maxPosition - (source.length - (range.end - range.start)),
+					else
+					{
+						process.start = frames.toSource(static_cast<double>(range.start));
+						process.end = frames.toSource(static_cast<double>(range.end));
+						if (operation == "draw")
+						{
+							std::vector<float> samples;
+							samples.reserve(static_cast<size_t>(range.end - range.start));
+							for (const Json& sample : parameters.at("samples"))
+								samples.push_back(sample.get<float>());
+							process.settings = Json{{"channel", parameters.at("channel").get<int64_t>()},
+								{"sampleRate", source.sampleRate}, {"length", static_cast<int64_t>(samples.size())},
+								{"samples",
+									encodeSampleData(
+										samples)}}.dump();
+						}
+						else if (operation == "paste")
+						{
+							process.settings = Json{{"media", 0}}.dump();
+							range.inserted = Resampler::outputLength(
+								paste->media.length, paste->media.sampleRate, source.sampleRate);
+						}
+						else
+						{
+							process.settings = "{}";
+						}
+					}
+					std::vector<OfflineProcess> stack = clip.processes;
+					stack.push_back(process);
+					OfflineMediaMap renderMedia = refs;
+					if (operation == "paste")
+						renderMedia[0] = paste->media;
+					require(OfflineFrames(stack, source.length, source.sampleRate, &renderMedia).length <=
+							time::g_maxPosition,
 						"the edited clip exceeds the maximum length");
 					parameters["start"] = range.start;
 					parameters["end"] = range.end;
 					parameters["inserted"] = range.inserted;
-					parameters["revision"] = context.call("project.revision").at("revision");
 					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 					return engine.startJob("sampleEditor.process",
-						[source = source, range, paste, operation = operation, folder = folder,
-							parameters = std::move(parameters)](JobContext& job) mutable
+						[&engine, source, played, stack = std::move(stack), folder = folder,
+							parameters = std::move(parameters), operation, range, paste,
+							renderMedia = std::move(renderMedia)](JobContext& job) mutable
 						{
-							std::vector<std::string> written;
-							time::Samples total = source.length - (range.end - range.start) + range.inserted;
-							if (operation == "copy")
-								total = range.end - range.start;
-							else if (operation == "cut")
-								total = source.length;
-							ProcessProgress progress{0, total};
+							std::vector<std::string> owned;
+							std::vector<std::string> rendered;
 							try
 							{
 								job.progress(0.0, source.path);
 								job.checkCancelled();
-								if (operation == "cut" || operation == "copy")
-									parameters["clipboard"] = toJson(writeProcessFile(
-										source, range, nullptr, "copy", folder, job, written, progress));
-								if (operation != "copy")
-									parameters["media"] = toJson(writeProcessFile(source, range,
-										paste ? &paste->media : nullptr, operation, folder, job, written, progress,
-										operation == "draw" ? parameters : Json::object()));
-								job.checkCancelled();
+								if (operation == "cut")
+								{
+									ProcessProgress progress{0, range.end - range.start};
+									progress.base = 0.0;
+									progress.span = 0.4;
+									parameters["clipboard"] = toJson(
+										writeCopyFile(played, range.start, range.end, folder, job, owned, progress));
+								}
+								if (operation == "paste")
+								{
+									std::filesystem::create_directories(folder);
+									const std::filesystem::path target = createFreeFile(folder, "Pasted Audio.wav");
+									std::error_code error;
+									std::filesystem::copy_file(paste->media.path, target,
+										std::filesystem::copy_options::overwrite_existing, error);
+									require(!error, "can't write the pasted audio: " + error.message());
+									owned.push_back(target.u8string());
+									MediaFile pasted = paste->media;
+									pasted.path = target.u8string();
+									renderMedia[0] = pasted;
+									parameters["pasteMedia"] =
+										Json{{"path", pasted.path}, {"sampleRate", pasted.sampleRate},
+											{"channels", pasted.channels}, {"length", pasted.length}};
+								}
+								const double base = operation == "cut" ? 0.4 : 0.0;
+								const double span = operation == "cut" ? 0.55 : 0.95;
+								const MediaFile output = renderProcesses(
+									engine, job, source, stack, folder, rendered, renderMedia, base, span);
+								parameters["media"] = toJson(output);
+								Json processes = Json::array();
+								for (const OfflineProcess& each : stack)
+									processes.push_back(toJson(each));
+								parameters["processes"] = std::move(processes);
 								return job.command("sampleEditor.finishProcess", parameters);
 							}
 							catch (...)
 							{
-								removeFiles(written);
+								removeFiles(owned);
+								removeFiles(rendered);
 								throw;
 							}
 						});
