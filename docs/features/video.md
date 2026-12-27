@@ -1,26 +1,25 @@
-# Video tracks, video events and the video player
+# Video tracks, video events and video settings
 
 Video (#198, reference manual pp. 166, 1526–1542): video tracks with their video events, the playback mapping of the
-project position to the video's frames, the video output and player settings, and the video player window. Decoding
-the pictures themselves needs a codec library GNUbase doesn't have yet, so this describes the model, the commands and
-the window shell; see "Not yet" below.
+project position to the video's frames, the video output settings and Video Follows Editing. Decoding the pictures
+themselves needs a codec library GNUbase doesn't have yet, so this describes the model and the commands; the video
+player window and the rest of the UI are not there yet (see "Not yet" below).
 
 ## Video tracks and video events in the engine
 
 - **Video tracks** (`type` `video`, p. 166) have no channel, may go into folders, and a project has at most two
   (`g_maxVideoTracks`, p. 1530). `track.add` takes `type` `video` like the other channel-less types and refuses a third
-  one. Duplicating a video track copies its video events and respects the limit. The track list shows Mute, Lock, Show
-  Thumbnails and Show Frame Numbers for them (p. 166), the default `ui.trackControls` for `video` (`mute`, `lock`,
-  `showThumbnails`, `showFrameNumbers`), all sent with `track.set`; the event display draws the track's video events as
-  blocks named after the media file ([event-display.md](event-display.md)).
+  one. Duplicating a video track copies its video events and respects the limit. Video tracks have Mute, Lock, Show
+  Thumbnails and Show Frame Numbers (`showThumbnails`, `showFrameNumbers`), all sent with `track.set` (p. 166); a
+  project keeps them. The event display's video blocks wait for the UI part.
 - **Video events** live in `project.videoEvents`: each has an `id`, a `track`, a `position` and `end` (in the track's
   time base, `positionSamples` and `endSamples` in project samples), a `media` file, an `offset` in frames into the
   video and a `lock` (p. 1534: video events can be copied, trimmed and locked; no draw, glue, mute or fades).
   `media.add` reads a movie file's video stream header into the pool entry's `video`: `width`, `height`, `frames` and
   `framesPerSecond`, parsed from AVI (`strh`/`strf`) and MOV/MP4 (`tkhd`/`mdhd`/`stts`) headers by
   `detail::readVideoStream` (`src/engine/audiofile/videoinfo.cpp`); a file without a readable video stream gets no
-  `video`. `media.relink` reads the video stream of the new file too. Video events are saved in the project file
-  (`serialize.cpp`) and rebased with their track.
+  `video`. `media.relink` reads the video stream of the new file too, and refuses a new file without one while a video
+  event plays it. Video events are saved in the project file (`serialize.cpp`) and rebased with their track.
 - **Commands** (all with descriptions and schemas, so MCP and Lua reach them too):
   - `videoEvent.add` (media, track optional: the lowest video track, or a new one when the project has none),
     `position` (default: the cursor), `end` (default: the whole video from the position) and `offset`. Emits
@@ -48,12 +47,11 @@ the window shell; see "Not yet" below.
 ## Transport: Video Follows Editing
 
 `TransportSettings::videoFollowsEditing` (p. 1534): while it is on, the video follows editing operations. It is a user
-setting (`transport.videoFollowsEditing`), switched by `transport.set`, `transport.toggle` with
-`{"setting": "videoFollowsEditing"}` and the Transport menu's Video Follows Editing item
-([main-menu.md](main-menu.md)), and applied and remembered like the other transport modes
+setting (`transport.videoFollowsEditing`), switched by `transport.set` and `transport.toggle` with
+`{"setting": "videoFollowsEditing"}`, and applied and remembered like the other transport modes
 ([transport-bar.md](transport-bar.md)).
 
-## The video output and player settings
+## The video output settings
 
 `video.get` and `video.set` (reference manual pp. 1531–1533) read and change the video settings, one user setting
 `video.settings` (`VideoSettings` in `src/engine/media/video.h`): the active `outputDevice` (`onscreen`), the video
@@ -64,33 +62,21 @@ settings, p. 1532), the `colorSpace` of the output device and `filesColorSpace` 
 `double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533). What isn't given stays.
 `video.set` saves the settings file and emits `video.changed` and `settings.changed` with the new values.
 
-## The video player window
-
-Studio > Video Player (the UI command `window.videoPlayer`, p. 1533) opens the window (`resources/ui/video-player.rml`,
-the workspace name `videoPlayer`, [workspaces.md](workspaces.md)); running the command again closes it.
-`ui::VideoPlayer` shows the frame of the video that plays at the project cursor — the frame area where the decoded
-picture will go, and the timecode of the frame from `video.frameAt`, shown or hidden and in the corner the video
-settings say — following the cursor and, while it plays, the playback position. Its context menu (right click on the
-frame area) sets the window's size and aspect ratio mode by running `video.set` with `playerSize` and `playerAspect`;
-`AppUi::applyVideoPlayerSize` resizes the window to the playing video's own size at the size mode's scale, and maximizes
-it for `fullscreen`. The Add Track dialog has a Video page (`Name`, `Count`, [add-track.md](add-track.md)).
-
 ## Not yet
 
 Decoding the pictures, video export with the audio mixdown, extracting audio from video, File > Import > Video File...
-and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. Studio
-Setup's Video Player page, Project Setup's Get Frame Rate from Video button, dragging, copying and trimming video
-events in the project window, and track versions for video tracks come later. Multiple simultaneous video outputs
-(#1874) are a proposal beyond the reference manual's single output and need a maintainer's decision.
+and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. The video
+player window (`window.videoPlayer`), its context menu, the video player settings page, the Project Setup Get Frame
+Rate from Video button, the Add Track dialog's Video page, the track list's video controls, the Transport menu's Video
+Follows Editing item and dragging, copying and trimming video events in the project window come in the UI part. Track
+versions for video tracks come later. Multiple simultaneous video outputs (#1874) are a proposal beyond the reference
+manual's single output and need a maintainer's decision.
 
 ## Tests
 
 - `tests/videotrack_tests.cpp`: the frame rate mapping (`frameRateFor`), the video stream headers read from AVI and
-  MOV/MP4 files (and none from a wave file or a damaged one), the two-video-track limit and the track controls, video
-  events added, listed, moved, trimmed, locked, copied with their track and removed, the
-  playing track and `video.frameAt`'s mapping including pull-down rates and timecode labels, `video.adoptFrameRate`,
-  removing tracks with their events, `video.get`/`video.set` with their events, the Video Follows Editing transport
-  setting, and a save/load round trip of video tracks and events.
-- `tests/videotrack_ui_tests.cpp`: on the fake window system, the Studio and Transport menu items, the video player
-  window opened and closed with `window.videoPlayer`, the timecode it shows for the frame at the cursor, and its
-  context menu setting the video settings.
+  MOV/MP4 files (and none from a wave file), the two-video-track limit and the track controls, video events added,
+  listed, moved, trimmed, locked, copied with their track, moved between tracks and removed, undo and redo of video
+  edits, the playing track and `video.frameAt`'s mapping including pull-down rates and timecode labels,
+  `video.adoptFrameRate`, removing tracks with their events, `video.get`/`video.set` with their events, the Video
+  Follows Editing transport setting, and a save/load round trip of video tracks and events.

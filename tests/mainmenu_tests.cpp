@@ -407,7 +407,7 @@ TEST_CASE("main menu items are disabled while their command can't run", "[ui]")
 	// Nothing to undo or redo in a new project.
 	CHECK(disabled(app, "menuitem[command=\"history.undo\"]"));
 	CHECK(disabled(app, "menuitem[command=\"history.redo\"]"));
-	CHECK(!disabled(app, "#transport-menu > menuitem[command=\"transport.toggle\"]:not([parameters])"));
+	CHECK(!disabled(app, "#transport-menu > menuitem[command=\"transport.toggle\"]"));
 
 	app.call("track.add", {{"type", "audio"}});
 	REQUIRE(app.waitUntil([&app] { return !disabled(app, "menuitem[command=\"history.undo\"]"); }));

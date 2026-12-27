@@ -27,7 +27,6 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
 | Folder | Group Channel, Configuration and Output Routing (for the group channel only), Name, Count | `groupChannel`, `format`, `output`, `name` |
 | Marker | Name, Count | `name` |
 | Ruler | Time Format, Time Offset, Count | `timeFormat`, `timeOffset` and `timeOffsetOn` ([ruler-tracks.md](ruler-tracks.md)) |
-| Video | Name, Count (p. 166); a project has at most two video tracks | `name` |
 
 - **Choices** come from the engine whenever a page shows: the input busses (and No Bus), the output busses, the group
   channels of group tracks and folders and the effect channels (and No Bus), the instrument channels for MIDI tracks
@@ -97,15 +96,11 @@ them).
   [signature-track.md](signature-track.md)).
 - **VCA tracks** (`type` `vca`, p. 154) have Add to Project 'VCA' Folder (`projectFolder`), the name and the count
   ([link-groups.md](link-groups.md)).
-- **Video tracks** (`type` `video`, p. 166) have no channel and may go into folders, and a project has at most two of
-  them; duplicating one copies its events and respects that limit. Their track list controls are Mute, Lock, Show
-  Thumbnails and Show Frame Numbers, all `track.set`. Their video events and the video player window are in
-  [video.md](video.md).
 
 ## Not yet
 
 The track color (the default color until the color picker joins the dialog), the reference's other track types (the
-arranger, transpose and chord tracks are there, once per project,
+video track with its ticket; the arranger, transpose and chord tracks are there, once per project,
 [arranger.md](arranger.md), [transpose.md](transpose.md), [chord-track.md](chord-track.md)), an effect plugin chosen
 on the page (M05), MIDI inputs on the other pages and MIDI 2.0 output groups, and track presets.
 
