@@ -151,9 +151,14 @@ TEST_CASE("the Modulators tab shows the selected track's slots and adds, changes
 	// A choice parameter shows as a select.
 	const std::string waveform = "#modulators-slots .modulator select[data-key=waveform]";
 	REQUIRE(window.wait([&] { return window.elements(waveform).size() == 1; }));
-	window.click(waveform);
-	window.key("Down");
-	CHECK(window.wait([&] { return window.modulators(track).at(0).at("parameters").at("waveform") == 1.0; }));
+	// Clicking the list may race with the panel's re-fill of it, so the press repeats while the selection hasn't
+	// moved yet.
+	REQUIRE(window.wait([&] {
+		window.click(waveform);
+		if (window.elements(waveform)[0].value("value", std::string()) == "0")
+			window.key("Down");
+		return window.modulators(track).at(0).at("parameters").at("waveform") == 1.0;
+	}));
 
 	// Bypass Effect and the name.
 	window.click("#modulators-slots .modulator-bypass");

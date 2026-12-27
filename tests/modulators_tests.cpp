@@ -1001,15 +1001,17 @@ TEST_CASE("a bypassed modulator's side-chain source still counts in the routing 
 	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
 	CHECK_THAT(reject(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}}),
 		ContainsSubstring("loop"));
-	// Setting a source that would loop while the modulator is bypassed is refused too.
-	const Json looping = {{{"channel", effectChannel}, {"level", 0.0}}};
+	// Setting a source that would loop is refused while the modulator is bypassed too: with the source off, the
+	// track can route to the effect channel, and a side-chain from it then loops.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", Json::array()}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}});
 	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", true}});
+	const Json looping = {{{"channel", effectChannel}, {"level", 0.0}}};
 	CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", looping}}),
 		ContainsSubstring("loop"));
 	// With the track routed away again, the source fits and switching the bypass off is accepted.
 	run(track.client, "channel.set", {{"channel", track.channel}, {"output", 0}});
-	run(track.client, "modulator.set",
-		{{"modulator", track.modulator}, {"sideChain", {{{"channel", effectChannel}, {"level", 0.0}}}}});
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", looping}});
 	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
 	CHECK(run(track.client, "modulator.list").at("modulators").at(0).at("bypass") == false);
 }
@@ -1440,20 +1442,19 @@ TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
 		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part").at("id");
 	run(client, "note.add",
 		{{"part", part}, {"notes", {{{"position", 0}, {"length", beat / 4}, {"pitch", 36}, {"velocity", 1.0}}}}});
-	const auto peak = [&client]
+	const auto render = [&client]
 	{
 		run(client, "transport.locate", {{"position", 0}});
 		run(client, "transport.play");
 		run(client, "audio.render", {{"frames", 9600}});
 		run(client, "transport.stop");
 		const int64_t end = run(client, "audio.get").at("capturedFrames").get<int64_t>();
-		const std::vector<float> samples =
-			run(client, "audio.capture", {{"channel", 0}, {"start", end - 9600}, {"frames", 9600}})
-				.at("samples")
-				.get<std::vector<float>>();
-		return loudest(samples, 0, samples.size());
+		return run(client, "audio.capture", {{"channel", 0}, {"start", end - 9600}, {"frames", 9600}})
+			.at("samples")
+			.get<std::vector<float>>();
 	};
-	const float full = peak();
+	const std::vector<float> unmodulated = render();
+	const float full = loudest(unmodulated, 0, unmodulated.size());
 	REQUIRE(full > 0.05F);
 	const Json macro =
 		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
@@ -1464,7 +1465,10 @@ TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
 			{"target",
 				{{"type", "instrument"},
 					{"parameter", processors::DrumMachine::padParameter(36, processors::DrumMachine::Level)}}}});
-	CHECK(peak() < 0.1F * full);
+	// The instrument's own parameters are needed before the source renders, so the modulators move them one block
+	// late, a fixed delay of the device's block size: the first block still plays at the old level.
+	const std::vector<float> after = render();
+	CHECK(loudest(after, 128, after.size()) < 0.1F * full);
 }
 
 namespace

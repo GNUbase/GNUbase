@@ -365,15 +365,13 @@ namespace gnubase::ui
 		for (size_t i = 0; i < sideChain.size() && i < 8; ++i)
 		{
 			const Json& source = sideChain.at(i);
-			rows += R"(<div class="sidechain-source" data-index=")" + std::to_string(i) +
-				R"(">)"
+			rows += R"(<div class="sidechain-source" data-index=")" + std::to_string(i) + R"(")>"
 				R"(<select action="sidechainSource" title=")" +
 				encode(m_strings.text("modulators.sidechainSourceTip")) + R"(">)" + sources +
 				R"(</select>)"
 				R"(<valuefield action="sidechainLevel" min="-144" max=")" +
 				levelMax + R"(" step="0.5" decimals="1" value=")" + std::to_string(numberOf(source, "level", 0.0)) +
-				R"(" unit="dB" title=")" + encode(m_strings.text("modulators.sidechainLevelTip")) +
-				R"("/>")"
+				R"(" unit="dB" title=")" + encode(m_strings.text("modulators.sidechainLevelTip")) + R"("/>")" +
 				R"(<button type="toggle" action="sidechainPre" title=")" +
 				encode(m_strings.text("modulators.sidechainPreTip")) + R"(")" +
 				(source.value("preFader", false) ? R"( checked="")" : "") + R"(>)" +
@@ -607,7 +605,7 @@ namespace gnubase::ui
 			const Rml::Element* box = withAttribute(control, "data-id");
 			if (box == nullptr)
 				continue;
-			const uint64_t id = box->GetAttribute<uint64_t>("data-id", 0);
+			const auto id = box->GetAttribute<uint64_t>("data-id", 0);
 			const Json* modulator = nullptr;
 			for (const Json& each : modulators)
 				if (each.at("id").get<uint64_t>() == id)
@@ -616,9 +614,13 @@ namespace gnubase::ui
 				continue;
 			const auto action = control->GetAttribute<Rml::String>("action", "");
 			if (action == "rename")
+			{
 				control->SetAttribute("value", modulator->at("name").get<std::string>());
+			}
 			else if (action == "bypass")
+			{
 				setChecked(*control, modulator->at("bypass").get<bool>());
+			}
 			else if (action == "parameter")
 			{
 				const auto key = control->GetAttribute<Rml::String>("data-key", "");
@@ -635,7 +637,7 @@ namespace gnubase::ui
 			}
 			else if (const Rml::Element* row = withAttribute(control, "data-connection"))
 			{
-				const uint64_t connection = row->GetAttribute<uint64_t>("data-connection", 0);
+				const auto connection = row->GetAttribute<uint64_t>("data-connection", 0);
 				for (const Json& each : modulator->at("connections"))
 					if (each.at("id").get<uint64_t>() == connection)
 					{
@@ -648,7 +650,9 @@ namespace gnubase::ui
 					}
 			}
 			else if (action == "sidechain")
+			{
 				setChecked(*control, !modulator->at("sideChain").empty());
+			}
 			else if (action == "sidechainSource" || action == "sidechainLevel" || action == "sidechainPre")
 			{
 				const Rml::Element* sideRow = withAttribute(control, "data-index");
@@ -870,6 +874,11 @@ namespace gnubase::ui
 					}
 				}
 		}
+		else if (name == "sidechainAdd" || name == "sidechainRemove")
+		{
+			// A button's click: the pane's change builds the whole list of sources from it.
+			change(target, event);
+		}
 		else if (name == "removeConnection")
 		{
 			const Rml::Element* row = withAttribute(&target, "data-connection");
@@ -936,7 +945,7 @@ namespace gnubase::ui
 						return; // the fill of the list echoing the shown value, not a change
 				// A drag, wheel turns or held arrow keys are one undo step (the change's gesture), as in the insert
 				// rack.
-				sendStepped(gesture, m_steps + "modulator " + std::to_string(modulator) + " parameter " + key.c_str(),
+				sendStepped(gesture, m_steps + "modulator " + std::to_string(modulator) + " parameter " + key,
 					"Change Modulator Parameter", "modulator.set",
 					{{"modulator", modulator}, {"parameters", {{key, value}}}});
 			}
@@ -946,8 +955,8 @@ namespace gnubase::ui
 			const Rml::Element* row = withAttribute(&target, "data-connection");
 			if (row != nullptr)
 			{
-				const uint64_t connection = row->GetAttribute<uint64_t>("data-connection", 0);
-				const double value = event.GetParameter<double>("value", 0.0);
+				const auto connection = row->GetAttribute<uint64_t>("data-connection", 0);
+				const auto value = event.GetParameter<double>("value", 0.0);
 				for (const Json& each : m_modulators)
 					for (const Json& one : each.at("connections"))
 						if (one.at("id").get<uint64_t>() == connection && one.at("depth") == value)
@@ -999,7 +1008,9 @@ namespace gnubase::ui
 				{
 					const auto remembered = m_sideChain.find(id);
 					if (remembered != m_sideChain.end() && !remembered->second.empty())
+					{
 						sideChain = remembered->second;
+					}
 					else
 					{
 						const auto sources = sideChainSources();
@@ -1050,7 +1061,7 @@ namespace gnubase::ui
 			{
 				return; // the fill of the list echoing the shown routing, not a change
 			}
-			const std::string what = m_steps + "modulator " + std::to_string(id) + " sideChain " + name.c_str();
+			const std::string what = m_steps + "modulator " + std::to_string(id) + " sideChain " + name;
 			sendStepped(gesture, what, "Change Side-Chain Input", "modulator.set",
 				{{"modulator", id}, {"sideChain", std::move(sideChain)}});
 		}

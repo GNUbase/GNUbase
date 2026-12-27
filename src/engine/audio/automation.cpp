@@ -1823,9 +1823,6 @@ namespace gnubase::engine
 		m_state->modulatedSource.clear();
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
-		// The source runs before every send node and direct routing switch, including when inserts separate it from
-		// the fader. A new tap chases the send controls (tapSendLevels).
-		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
 
 		if (m_monitoring && context.frames > 0)
 		{
@@ -1848,6 +1845,10 @@ namespace gnubase::engine
 		m_state->automation.modulate(context.transport, context.audio, context.channels, context.sideChain,
 			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_state->modulatedSource,
 			m_faderEvents, m_state->pluginEvents);
+		// The send controls play after the modulators too, which move the send levels with the fader's events. The
+		// source runs before every send node and direct routing switch, including when inserts separate it from the
+		// fader; a new tap chases the send controls (tapSendLevels).
+		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
 		if (m_instrument)
 			noteMidiActivity(m_instrument->played(), context.frames);
 		else
