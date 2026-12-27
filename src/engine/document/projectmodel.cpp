@@ -6001,7 +6001,23 @@ namespace gnubase::engine
 	std::optional<bool> ProjectModel::applyPluginChanges(
 		Project& project, CommandContext& context, const Json& parameters, const Json& transport)
 	{
-		const ObjectId slotId = parameters.at("slot").get<ObjectId>();
+		const ObjectId slot = parameters.at("slot").get<ObjectId>();
+		const auto apply = [&](const Json& each)
+		{
+			return applyParameterChanges(
+				project, context, slot, each.at("parameter").get<uint32_t>(), each.at("changes"), transport);
+		};
+		std::optional<bool> wrote = apply(parameters);
+		if (const auto more = parameters.find("more"); more != parameters.end())
+			for (const Json& each : *more)
+				if (const std::optional<bool> outcome = apply(each))
+					wrote = *outcome || wrote.value_or(false);
+		return wrote;
+	}
+
+	std::optional<bool> ProjectModel::applyParameterChanges(Project& project, CommandContext& context, ObjectId slotId,
+		uint32_t parameter, const Json& changes, const Json& transport)
+	{
 		const auto slot = project.slots.find(slotId);
 		const Channel* const hosted = slot == project.slots.end() ? hostedInstrumentChannel(project, slotId) : nullptr;
 		if (slot == project.slots.end() && hosted == nullptr)
@@ -6014,8 +6030,8 @@ namespace gnubase::engine
 		const ObjectId laneOwner = onChannel ? channel->second.track : owner;
 		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
-			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin,
-			parameters.at("parameter").get<uint32_t>(), 0, 0, hosted != nullptr ? 0 : slotId};
+			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin, parameter, 0, 0,
+			hosted != nullptr ? 0 : slotId};
 		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
 		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
 		const auto listed = [&project, &slot, &target, slotId, hosted]()
@@ -6045,26 +6061,28 @@ namespace gnubase::engine
 					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
 				}
 		std::optional<double> changedValue;
-		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
-			for (const Json& change : parameters.at("changes"))
-				if (change.at("kind") == "value")
+		const auto last = std::find_if(
+			changes.rbegin(), changes.rend(), [](const Json& change) { return change.at("kind") == "value"; });
+		if (auto reported = project.pluginParameters.find(slotId);
+			last != changes.rend() && reported != project.pluginParameters.end())
+		{
+			const double value = last->at("value").get<double>();
+			for (PluginParameter& each : reported->second)
+				if (each.id == target.parameter)
 				{
-					const double value = change.at("value").get<double>();
-					for (PluginParameter& each : reported->second)
-						if (each.id == target.parameter)
-						{
-							if (each.value != value || !each.fromPlugin)
-								changedValue = value;
-							each.value = value;
-							each.fromPlugin = true; // the plugin's own change: don't send it back
-						}
+					if (each.value != value || !each.fromPlugin)
+						changedValue = value;
+					each.value = value;
+					each.fromPlugin = true; // the plugin's own change: don't send it back
 				}
+		}
 		if (hosted != nullptr && changedValue)
 			context.emit("instrument.parametersChanged",
 				{{"channel", owner}, {"metadata", false},
 					{"values", {{{"parameter", target.parameter}, {"value", *changedValue}}}}});
 		bool wrote = false;
-		for (const Json& change : parameters.at("changes"))
+		bool wrotePoint = false;
+		for (const Json& change : changes)
 		{
 			// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported,
 			// updates the document's value above but the host mustn't record it as automation.
@@ -6103,11 +6121,14 @@ namespace gnubase::engine
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
 			write.before = before;
-			wrote = writeAutomationPoint(
-						project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
-				wrote;
+			write.announce = false;
+			wrotePoint = writeAutomationPoint(
+							 project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
+				wrotePoint;
 		}
-		return wrote;
+		if (const AutomationLane* lane = wrotePoint ? laneOf(project, laneOwner, target) : nullptr)
+			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+		return wrote || wrotePoint;
 	}
 
 	bool ProjectModel::flushPluginChanges(Project& project, CommandContext& context, const Json& transport)
@@ -6399,7 +6420,8 @@ namespace gnubase::engine
 		pass.lastValue = written;
 		pass.lap = laps;
 		pass.arrangerJumps = arrangerJumps;
-		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+		if (write.announce)
+			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 		{
 			punchOutLane(project, context, *lane, pass, transport);
@@ -10612,9 +10634,16 @@ namespace gnubase::engine
 				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
 				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
 				"the plugin's. A hosted instrument's slot has its channel's id (#73); its changes are written on the "
-				"lanes of its track's instrument parameters.",
-				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
-								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
+				"lanes of its track's instrument parameters. more has the changes of further parameters of the slot: "
+				"while the engine is busy, the plugin's changes wait and go in one command (#3172), which is skipped "
+				"only if none of its parameters can be automated.",
+				objectSchema(
+					{{"slot", idSchema}, {"parameter", {{"type", "integer"}}}, {"changes", arraySchema(pluginChange)},
+						{"more",
+							arraySchema(objectSchema(
+								{{"parameter", {{"type", "integer"}}}, {"changes", arraySchema(pluginChange)}},
+								{"parameter", "changes"}))},
+						{"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),
 				{{"type", "object"}}, false},
 			"Write automation",
