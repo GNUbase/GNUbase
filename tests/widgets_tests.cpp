@@ -3096,6 +3096,28 @@ TEST_CASE("splitters move the boundary between the elements of a row or a column
 	app.ui().drag(std::nullopt, point(x + 40, y), point(x - 400, y));
 	CHECK(element(app, "#tracks").at("box").at("width") == 0);
 
+	// While it is dragged the mouse stays over the splitter, wherever it is: hovering over the elements beside it
+	// would style them and all they contain anew for every step (#3174).
+	const Json moved = element(app, "#split").at("box");
+	const int from = moved.at("x").get<int>() + (moved.at("width").get<int>() / 2);
+	const auto hovered = [&app, &page]
+	{
+		const Rml::Element* hover = app.main().context().GetHoverElement();
+		const Rml::Element* splitter = page.document->GetElementById("split");
+		while (hover != nullptr && hover != splitter)
+			hover = hover->GetParentNode();
+		return hover != nullptr;
+	};
+	app.ui().press(std::nullopt, point(from, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(1, y + 60)); // past the end of its way, and further down
+	CHECK(hovered());
+	app.ui().move(std::nullopt, point(from + 150, y));
+	CHECK(hovered());
+	app.ui().release(std::nullopt, point(from + 150, y), ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(from + 250, y));
+	CHECK(!hovered());
+	CHECK(element(app, "#tracks").at("box").at("width") == 150);
+
 	const Json rows = element(app, "#split-rows").at("box");
 	const int rowsX = rows.at("x").get<int>() + (rows.at("width").get<int>() / 2);
 	const int rowsY = rows.at("y").get<int>() + (rows.at("height").get<int>() / 2);

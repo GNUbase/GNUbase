@@ -2988,6 +2988,23 @@ splitter.column
 	cursor: ns-resize;
 }
 
+/* Keeps the mouse over the splitter while it is dragged. */
+splitter .splitter-cover
+{
+	display: none;
+	position: fixed;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1000;
+}
+
+splitter:active .splitter-cover
+{
+	display: block;
+}
+
 splitter .splitter-grip-horizontal, splitter.column .splitter-grip-vertical
 {
 	display: none;
