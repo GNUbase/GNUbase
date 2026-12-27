@@ -159,6 +159,9 @@ namespace gnubase::engine
 		void setQuickControlGlobalRemoteInput(const std::string& key) { m_midi.setGlobalRemoteControlInput(key); }
 		// Command thread: the MIDI input port whose channel messages go to the generic remote (#194), or "" for none.
 		void setGenericRemoteInput(const std::string& key) { m_midi.setGenericRemoteInput(key); }
+		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
+		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
+		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -261,6 +264,7 @@ namespace gnubase::engine
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
 		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
 		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
+		std::vector<plugin::AudioPortInfo> slotSideChainInputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
@@ -277,7 +281,8 @@ namespace gnubase::engine
 		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
-		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		plugins::SlotInstances::PendingSave saveSlotState(
+			ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
 		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
 		// Called on the command thread when a slot's plugin marked its state as changed.
@@ -734,11 +739,13 @@ namespace gnubase::engine
 		Json padEvents();
 		// What the remote control inputs received since the last call: the control changes of the quick controls'
 		// inputs, as quickControl.remoteInput takes them, and the channel messages of the generic remote's input
-		// (#194), as genericRemote.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
+		// (#194), as genericRemote.remoteInput takes them, and of the Mackie Control devices' inputs, as
+		// mackieControl.remoteInput takes them; null for none. Only one thread at a time, like padEvents.
 		struct RemoteEvents
 		{
 			Json controlChanges;
 			Json messages;
+			Json mackie;
 		};
 		RemoteEvents remoteControlEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it

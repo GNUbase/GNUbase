@@ -73,6 +73,17 @@ namespace gnubase::engine
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
 		}
 
+		// Where the MIDI parts that play end, by id. A part whose notes a negative track delay (#2930) holds at the
+		// project's start plays to the end of those, which can lie after its own end once moved (RenderPart::end).
+		std::map<ObjectId, time::Samples> partEnds(const RenderSnapshot& snapshot)
+		{
+			std::map<ObjectId, time::Samples> ends;
+			for (const RenderChannel& channel : snapshot.channels)
+				for (const RenderPart& part : channel.midiParts)
+					ends[part.id] = std::max(ends[part.id], part.end);
+			return ends;
+		}
+
 		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
 		// send, or through other channels: a render of some of the channel's events still needs what they play.
 		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
@@ -118,8 +129,10 @@ namespace gnubase::engine
 				for (const auto& event : parameters.at("events"))
 					selected.insert(event.get<ObjectId>());
 			std::vector<EventRender> events;
+			// Everything plays with its track's delay (#2930), and from the project's start on.
 			const auto add = [&](ObjectId id, time::Samples start, time::Samples end)
 			{
+				start = std::max<time::Samples>(start, 0);
 				if (!selected.empty() && selected.count(id) == 0)
 					return;
 				if (parameters.contains("start"))
@@ -130,11 +143,17 @@ namespace gnubase::engine
 				if (end > start)
 					events.push_back({start, end, {id}});
 			};
-			std::set<ObjectId> inputs{track.id};
+			std::map<ObjectId, time::Samples> inputs; // the tracks whose parts play here, with their delays
+			// Where the parts end on their own tracks (partEnds): layers play them with delays of their own.
+			std::map<ObjectId, time::Samples> ends;
 			for (const auto& channel : snapshot.channels)
 			{
-				if (feedsInstrument(snapshot, channel, track.channel))
-					inputs.insert(channel.track);
+				if (channel.track == track.id || feedsInstrument(snapshot, channel, track.channel))
+					inputs[channel.track] = channel.delay;
+				for (const RenderPart& part : channel.midiParts)
+					if (const auto own = project.midiParts.find(part.id);
+						own != project.midiParts.end() && own->second.track == channel.track)
+						ends[part.id] = part.end;
 				if (channel.track != track.id)
 					continue;
 				for (const auto& event : channel.audioEvents)
@@ -150,12 +169,16 @@ namespace gnubase::engine
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
-					if (inputs.count(part.track) != 0)
+					if (const auto input = inputs.find(part.track); input != inputs.end())
 					{
 						auto end = part.position;
 						end.value += part.length;
-						add(id, time::toSamples(part.position, project.tempo, project.sampleRate),
-							time::toSamples(end, project.tempo, project.sampleRate));
+						const time::Samples from =
+							time::toSamples(part.position, project.tempo, project.sampleRate) + input->second;
+						time::Samples to = time::toSamples(end, project.tempo, project.sampleRate) + input->second;
+						if (const auto played = ends.find(id); from < 0 && played != ends.end())
+							to = std::max(to, played->second);
+						add(id, from, to);
 					}
 			};
 			parts(project.audioParts);
@@ -221,6 +244,9 @@ namespace gnubase::engine
 			Span span;
 			const auto add = [&span](time::Samples start, time::Samples end)
 			{
+				if (end <= 0)
+					return; // a track delay moved it before the project's start, where it doesn't play
+				start = std::max<time::Samples>(start, 0);
 				span.start = std::min(span.start.value_or(start), start);
 				span.end = std::max(span.end, end);
 			};
@@ -429,7 +455,7 @@ namespace gnubase::engine
 			for (auto& [id, slot] : project.slots)
 				if (slot.channel != channel && path.count(slot.channel) == 0 && !isBus(project, slot.channel) &&
 					!leads(slot.channel))
-					slot.sideChain.clear();
+					slot.clearSideChain();
 			for (auto& [id, other] : project.channels)
 			{
 				other.solo = id == channel;
@@ -438,7 +464,7 @@ namespace gnubase::engine
 					continue;
 				if (!leads(id))
 				{
-					other.instrumentSideChain.clear();
+					other.clearInstrumentSideChain();
 					if (!other.monitor && !other.recordEnable)
 						other.input = 0;
 				}
@@ -477,6 +503,28 @@ namespace gnubase::engine
 			std::sort(sorted.begin(), sorted.end());
 			require(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), "tracks names a track twice");
 			return ids;
+		}
+
+		// Freeze and unfreeze the instrument and its output returns together, whichever of them was selected.
+		std::vector<std::vector<ObjectId>> freezeGroups(const Project& project, const Json& parameters)
+		{
+			std::vector<std::vector<ObjectId>> groups;
+			std::set<ObjectId> owners;
+			for (const ObjectId id : trackList(parameters))
+			{
+				const Track& track = renderable(project, id, true);
+				const Channel& channel = project.channels.at(track.channel);
+				const ObjectId owner =
+					channel.instrumentOutput.channel == 0 ? channel.id : channel.instrumentOutput.channel;
+				if (!owners.insert(owner).second)
+					continue;
+				std::vector<ObjectId> group{project.channels.at(owner).track};
+				for (const auto& [returnId, output] : project.channels)
+					if (output.instrumentOutput.channel == owner)
+						group.push_back(output.track);
+				groups.push_back(std::move(group));
+			}
+			return groups;
 		}
 
 		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
@@ -623,6 +671,9 @@ namespace gnubase::engine
 		// Range Tool Splits Partly Selected Events when the render started: Mute Source Events of a range cuts the
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
+		// The rendered tracks by their delay when the render started, which says where the events lie that play in the
+		// range, for Mute Source Events of it.
+		std::map<time::Samples, std::vector<ObjectId>> delays;
 		uint64_t job = 0;
 		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
 		// renders replaces what the instances saved last.
@@ -708,7 +759,7 @@ namespace gnubase::engine
 				channel.erase("strip");
 			}
 			input["channels"].push_back(channel);
-			// A frozen instrument has no further outputs active (track.freeze).
+			// Detect changes to the set of returns even when the new return wasn't locked at the start.
 			if (render.freeze)
 				for (const auto& [returnId, played] : project.channels)
 					if (played.instrumentOutput.channel == track.channel)
@@ -770,14 +821,23 @@ namespace gnubase::engine
 			input["clips"].push_back(toJson(project, clip));
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
+		std::map<ObjectId, time::Samples> delays; // by track
+		for (const auto& channel : snapshot->channels)
+			delays[channel.track] = channel.delay;
+		const std::map<ObjectId, time::Samples> ends = partEnds(*snapshot);
 		for (const auto& [id, part] : project.midiParts)
 			if (ranges.count(part.track) != 0)
 			{
+				const time::Samples delay = delays[part.track];
 				const auto start =
-					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value +
+					delay;
 				auto finish = part.position;
 				finish.value += part.length;
-				const auto end = time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+				auto end =
+					time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value + delay;
+				if (const auto played = ends.find(id); start < 0 && played != ends.end())
+					end = std::max(end, played->second);
 				for (const size_t i : ranges.at(part.track))
 					if (start < render.ends[i] && end > render.starts[i])
 					{
@@ -914,9 +974,12 @@ namespace gnubase::engine
 						{
 							job.checkCancelled();
 							StepProgress progress(job, i, work.size());
-							Json file = work[i](progress).at("files").at(0);
-							written.push_back(file.at("path").get<std::string>());
-							render->files.push_back(std::move(file));
+							Json result = work[i](progress);
+							for (Json& file : result.at("files"))
+							{
+								written.push_back(file.at("path").get<std::string>());
+								render->files.push_back(std::move(file));
+							}
 						}
 						job.checkCancelled();
 						if (!render->mixdown.empty())
@@ -1096,8 +1159,9 @@ namespace gnubase::engine
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
 				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
-				"a frozen or disabled track, for one with nothing to play and for an instrument with further outputs "
-				"active (instrument.setOutputActive). One undo step. "
+				"a frozen or disabled track or for one with nothing to play. For a hosted instrument with further "
+				"active outputs, the outputs are captured in one pass into one file per return as well as the "
+				"instrument's file. Selecting any of these tracks freezes the whole instrument. One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
 				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
@@ -1113,38 +1177,37 @@ namespace gnubase::engine
 			{
 				const Project& project = m_project;
 				const Json& parameters = context.parameters();
-				const std::vector<ObjectId> tracks = trackList(parameters);
+				const auto groups = freezeGroups(project, parameters);
 				const double seconds = parameters.value("tail", 30.0);
 				const bool inserts = parameters.value("includeInserts", true);
 				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
 				const RenderSnapshot& snapshot = *unsoloed.snapshot;
-				std::vector<Span> spans;
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(!track.frozen, track.name + " is frozen already");
-					require(track.enabled, track.name + " is disabled");
-					// The freeze file holds the main output only, and the instrument is unloaded.
-					require(std::none_of(project.channels.begin(), project.channels.end(), [&track](const auto& entry)
-								{ return entry.second.instrumentOutput.channel == track.channel; }),
-						track.name + " has active instrument outputs: deactivate them to freeze it");
-					spans.push_back(spanOf(snapshot, track.channel));
-					require(spans.back().start.has_value(), track.name + " has nothing to freeze");
-				}
 				const fs::path folder = freezeFolder();
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
 				render->freeze = true;
-				render->tracks = tracks;
-				for (size_t i = 0; i < tracks.size(); ++i)
+				for (const std::vector<ObjectId>& group : groups)
 				{
-					const Track& track = project.trackById.at(tracks[i]);
-					render->starts.push_back(0);
-					render->ends.push_back(spans[i].end);
+					const Track& source = project.trackById.at(group.front());
+					const Span span = spanOf(snapshot, source.channel);
+					Json exports = Json::array();
+					std::vector<ObjectId> channels;
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(!track.frozen, track.name + " is frozen already");
+						require(track.enabled, track.name + " is disabled");
+						render->tracks.push_back(id);
+						render->starts.push_back(0);
+						render->ends.push_back(span.end);
+						channels.push_back(track.channel);
+						exports.push_back({{"channel", track.channel}, {"stem", fileNameOf(track)}});
+					}
+					require(span.start.has_value(), source.name + " has nothing to freeze");
 					render->work.push_back(engine.prepareMixdown(
-						{{"folder", folder.u8string()}, {"name", fileNameOf(track)}, {"channels", {track.channel}},
-							{"start", 0}, {"end", spans[i].end},
-							{"point", inserts || !hostsInstrument(track.type) ? "inserts" : "source"},
+						{{"folder", folder.u8string()}, {"channels", channels}, {"exports", std::move(exports)},
+							{"start", 0}, {"end", span.end},
+							{"point", inserts || !hostsInstrument(source.type) ? "inserts" : "source"},
 							{"tail", seconds}, {"sampleFormat", "float32"}},
 						unsoloed.project));
 				}
@@ -1152,7 +1215,8 @@ namespace gnubase::engine
 			});
 		addEdit(engine,
 			{"track.unfreeze", 1,
-				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Their freeze "
+				"Unfreezes frozen tracks: they play their events, instrument and plugin slots again. Selecting any "
+				"output of a frozen instrument unfreezes all of its outputs as one step. Their freeze "
 				"files stay, so the step can be undone. deleteFiles true (Delete Freeze Files, reference manual "
 				"p. 993; default false) deletes them once the step can't be undone anymore: when it is dropped from "
 				"the history or the project is closed with it done, unless a track plays them then. One undo step. "
@@ -1165,22 +1229,25 @@ namespace gnubase::engine
 			"Unfreeze",
 			[this](Project& project, CommandContext& context)
 			{
-				const std::vector<ObjectId> tracks = trackList(context.parameters());
-				for (const ObjectId id : tracks)
-				{
-					const Track& track = renderable(project, id, true);
-					require(track.frozen.has_value(), track.name + " isn't frozen");
-				}
+				const auto groups = freezeGroups(project, context.parameters());
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						const Track& track = project.trackById.at(id);
+						require(track.frozen.has_value(), track.name + " isn't frozen");
+					}
 				Json result = Json::array();
-				for (const ObjectId id : tracks)
-				{
-					Track& track = project.trackById.at(id);
-					if (context.parameters().value("deleteFiles", false))
-						m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the step that record makes
-					track.frozen.reset();
-					result.push_back(toJson(track));
-					context.emit("track.changed", {{"track", result.back()}});
-				}
+				const bool deleteFiles = context.parameters().value("deleteFiles", false);
+				for (const auto& group : groups)
+					for (const ObjectId id : group)
+					{
+						Track& track = project.trackById.at(id);
+						if (deleteFiles)
+							m_unfrozenFiles.push_back({track.frozen->path, 0, true}); // tied to the history step
+						track.frozen.reset();
+						result.push_back(toJson(track));
+						context.emit("track.changed", {{"track", result.back()}});
+					}
 				return Json{{"tracks", std::move(result)}};
 			});
 		const Json relinkEntry = {{"type", "object"}, {"additionalProperties", false},
@@ -1391,6 +1458,7 @@ namespace gnubase::engine
 				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
 				const RenderSnapshot& snapshot = *unsoloed.snapshot;
 				std::vector<std::vector<EventRender>> groups;
+				std::map<time::Samples, std::vector<ObjectId>> delays;
 				for (const ObjectId id : tracks)
 				{
 					const Track& track = renderable(project, id);
@@ -1420,6 +1488,8 @@ namespace gnubase::engine
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
+					// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
+					delays[delaySamples(project, channel)].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
@@ -1443,6 +1513,7 @@ namespace gnubase::engine
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
+				render->delays = std::move(delays);
 				render->splitSourceEvents = !parameters.contains("events") &&
 					parameters.value("sourceEvents", std::string("keep")) == "mute" &&
 					context.call("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}})
@@ -1572,6 +1643,7 @@ namespace gnubase::engine
 				require(!engine.jobCancelled(render->job), "render cancelled");
 				if (render->freeze)
 				{
+					require(files.size() == tracks.size(), "freeze did not render a file for every track");
 					Json result = Json::array();
 					for (size_t i = 0; i < tracks.size(); ++i)
 					{
@@ -1697,7 +1769,7 @@ namespace gnubase::engine
 							// its side-chain connections are lost (#74).
 							slot.splitLeft = 0;
 							slot.splitRight = 0;
-							slot.sideChain.clear();
+							slot.clearSideChain();
 							channel.slots.push_back(slot.id);
 							slots.push_back(slot.id);
 							project.slots[slot.id] = std::move(slot);
@@ -1715,9 +1787,18 @@ namespace gnubase::engine
 				if (parameters.value("sourceEvents", std::string("keep")) == "mute" && parameters.contains("events"))
 					run("event.set", {{"events", parameters.at("events")}, {"mute", true}});
 				else if (parameters.value("sourceEvents", std::string("keep")) == "mute")
-					run("range.set",
-						{{"start", parameters.at("start")}, {"end", parameters.at("end")}, {"tracks", tracks},
-							{"mute", true}, {"whole", !render->splitSourceEvents}});
+					for (const auto& [delay, delayed] : render->delays)
+					{
+						// Where the events lie that play in the range: one from the project's start on has those too
+						// that a negative delay holds there.
+						const auto from = parameters.at("start").get<time::Samples>();
+						const time::Samples start = from == 0 ? 0 : std::max<time::Samples>(from - delay, 0);
+						const time::Samples end = parameters.at("end").get<time::Samples>() - delay;
+						if (end > start)
+							run("range.set",
+								{{"start", start}, {"end", end}, {"tracks", delayed}, {"mute", true},
+									{"whole", !render->splitSourceEvents}});
+					}
 				const std::string sources = parameters.value("sourceTracks", std::string("keep"));
 				if (parameters.value("hideSourceTracks", false) && sources != "remove")
 				{

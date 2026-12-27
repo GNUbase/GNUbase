@@ -845,6 +845,7 @@ TEST_CASE("the Ambisonics Converter converts a group channel between FuMa and Am
 				.at("slot")
 				.at("id")
 				.get<ObjectId>();
+		gnubase::test::waitForPlugin(room.client, slot); // until then the slot passes the audio on unchanged
 		if (ambixToFuma)
 			run(room.client, "parameter.set",
 				{{"channel", id}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}, {"value", 1.0}});
