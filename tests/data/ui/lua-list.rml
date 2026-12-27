@@ -1,0 +1,37 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- For tests/uiscripts_tests.cpp: a list whose choice sends a command and whose event handler builds the list anew. -->
+<rml>
+<head>
+	<title>Lua list</title>
+	<style>
+		body { display: block; position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; font-family: Inter; font-size: 14dp; }
+		div, p, select { display: block; width: 120dp; height: 30dp; }
+	</style>
+	<script>
+		LuaList = {built = 0}
+
+		function LuaList.build(document)
+			LuaList.built = LuaList.built + 1
+			document:GetElementById("place").inner_rml = '<select id="list" onchange="LuaList.choose(event)">' ..
+				'<option value="a" selected="">A</option><option value="b">B</option></select>'
+			document:GetElementById("built").inner_rml = tostring(LuaList.built)
+		end
+
+		function LuaList.choose(event)
+			if event.parameters.value ~= "b" then
+				return -- a new list tells its value too
+			end
+			gnubase.meter.reset()
+		end
+
+		function LuaList.load(document)
+			LuaList.build(document)
+			gnubase.on("meter.reset", function() LuaList.build(document) end)
+		end
+	</script>
+</head>
+<body onload="LuaList.load(document)">
+	<div id="place"/>
+	<p id="built"/>
+</body>
+</rml>

@@ -350,6 +350,50 @@ TEST_CASE("a warp reader plays clicks after a pitch point where its map puts the
 	checkClicks(placed, {18000.0, 30000.0, 42000.0});
 }
 
+TEST_CASE("a warp reader plays the same after a seek, whatever it played before", "[unit]")
+{
+	// A disk thread may or may not have read ahead before a seek: a render must not depend on it.
+	const auto preset = GENERATE(engine::dsp::StretchPreset::Quality, engine::dsp::StretchPreset::Efficient,
+		engine::dsp::StretchPreset::Drums, engine::dsp::StretchPreset::Plucked, engine::dsp::StretchPreset::Pads,
+		engine::dsp::StretchPreset::Vocals, engine::dsp::StretchPreset::Mix, engine::dsp::StretchPreset::Solo,
+		engine::dsp::StretchPreset::Spectral, engine::dsp::StretchPreset::Smear);
+	const double semitones = GENERATE(0.0, 3.0, -5.0);
+	const double length = GENERATE(24000.0, 30000.0);
+	CAPTURE(toString(preset), semitones, length);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "sine.wav").u8string();
+	test::writeWav(file, sine(24000));
+	engine::dsp::StretchAlgorithm algorithm;
+	algorithm.preset = preset;
+	const auto open = [&]
+	{
+		return std::make_unique<engine::dsp::WarpReader>(engine::AudioFileReader::open(file),
+			std::vector<engine::dsp::WarpPoint>{{0.0, 0.0}, {24000.0, length}}, algorithm,
+			std::vector<engine::dsp::PitchPoint>{{0.0, semitones}});
+	};
+	const auto read = [](engine::dsp::WarpReader& reader, size_t frames)
+	{
+		std::vector<float> output(frames);
+		REQUIRE(reader.read(output.data(), frames) == frames);
+		return output;
+	};
+	const size_t at = GENERATE(size_t{0}, size_t{5000});
+	CAPTURE(at);
+	const auto fresh = open();
+	fresh->seek(static_cast<int64_t>(at));
+	const std::vector<float> expected = read(*fresh, 12000);
+	for (const size_t before : {size_t{1}, size_t{4096}, size_t{20000}})
+	{
+		CAPTURE(before);
+		const auto reader = open();
+		read(*reader, before);
+		reader->seek(static_cast<int64_t>(at));
+		CHECK(read(*reader, 12000) == expected);
+		reader->seek(static_cast<int64_t>(at));
+		CHECK(read(*reader, 12000) == expected);
+	}
+}
+
 TEST_CASE("a warp reader crossfades where it starts over, without a step", "[unit]")
 {
 	// It starts over at a pitch point and at the end of a segment beyond the real-time range: the two runs are
