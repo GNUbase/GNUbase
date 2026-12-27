@@ -94,4 +94,42 @@ TEST_CASE("a SysEx the input receives as raw bytes assembles into a whole messag
 	take(sysex, {0xF0, 0x7E, 0xF7});
 	REQUIRE(g_received.size() == 1);
 	CHECK(g_received[0] == std::vector<uint8_t>{0xF0, 0x7E, 0xF7});
+
+	// An F0 always starts a new message: after one without its F7 — short, or too long for a message — the next whole
+	// one comes through instead of being added to the old one or skipped with its rest.
+	g_received.clear();
+	take(sysex, {0xF0, 0x7F, 0x7F, 0x06}); // unfinished: no F7
+	CHECK(sysex.open());
+	take(sysex, {0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}); // a whole one: begins anew at its F0
+	REQUIRE(g_received.size() == 1);
+	CHECK(g_received[0] == std::vector<uint8_t>{0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7});
+	CHECK_FALSE(sysex.open());
+
+	// The same after one that didn't fit a message: the next message's F0 begins a new one instead of being skipped
+	// with the rest of the dropped one.
+	g_received.clear();
+	std::vector<uint8_t> overlong{0xF0};
+	for (int i = 0; i < 40; ++i)
+		overlong.push_back(0x7E);                                               // a data byte, no F7
+	take(sysex, std::vector<uint8_t>(overlong.begin(), overlong.begin() + 20)); // F0 and 19 data bytes
+	take(sysex, std::vector<uint8_t>(overlong.begin() + 20, overlong.end()));   // fills past a message: dropped
+	CHECK(sysex.open());                                                        // the rest is being skipped
+	take(sysex, {0xF0, 0x7E, 0xF7});                                            // its F0 begins a new message
+	REQUIRE(g_received.size() == 1);
+	CHECK(g_received[0] == std::vector<uint8_t>{0xF0, 0x7E, 0xF7});
+
+	// abort() ends the skipping of a dropped message too: what follows is handled as usual.
+	g_received.clear();
+	take(sysex, std::vector<uint8_t>(overlong.begin(), overlong.begin() + 20));
+	take(sysex, std::vector<uint8_t>(overlong.begin() + 20, overlong.end()));
+	REQUIRE(sysex.open());
+	sysex.abort();
+	CHECK_FALSE(sysex.open());
+	take(sysex, {0x7F, 0x06, 0x01}); // no F0: the middle of a message, dropped up to its F7
+	CHECK(g_received.empty());
+	CHECK(sysex.open());
+	sysex.abort();
+	take(sysex, {0xF0, 0x7E, 0xF7});
+	REQUIRE(g_received.size() == 1);
+	CHECK(g_received[0] == std::vector<uint8_t>{0xF0, 0x7E, 0xF7});
 }

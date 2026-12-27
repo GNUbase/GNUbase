@@ -204,7 +204,8 @@ becomes, carrying only the bytes between the `F0` and the `F7`, and `midi::Sysex
 data packets an input receives back into whole messages, complete or in start-continue-end chunks. `tests/sysex_tests.cpp`
 checks `midi::SysexStream`, the raw-byte assembly WinMM's and JACK's inputs use: whole in one chunk, split over
 chunks with only the `F7` ending a message, one that doesn't fit a message dropped with the rest of it up to its `F7`,
-a chunk that begins in the middle of one dropped the same way, and an abort when another status byte ends it.
+a chunk that begins in the middle of one dropped the same way, an `F0` always starting a new message after an unfinished
+one — short or too long — and an abort when another status byte ends it.
 
 `tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControl` `input`),
 sent to a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the
