@@ -3639,6 +3639,12 @@ TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated
 	Engine engine;
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	// A block that a busy host misses would leave its parameter change to the next block, and none may follow here.
+	gnubase::plugin::remote::Deadlines deadlines;
+	deadlines.realtimeMinimum = deadlines.offline;
+	deadlines.realtimeMaximum = deadlines.offline;
+	deadlines.query = std::chrono::seconds(10);
+	engine.pluginHosts().setDeadlines(deadlines);
 	Client client(engine);
 	REQUIRE(engine.pluginHosts().load({"test:rescan", "", "GNUbase"}).get() != nullptr);
 	run(client, "audio.setDevice",
@@ -3658,20 +3664,6 @@ TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated
 		run(client, "parameter.set", {{"channel", channel}, {"target", command}, {"value", value}});
 		run(client, "audio.render", {{"frames", 128}});
 	};
-	// Renders blocks until the plugin got the command and its rescan arrived. While the host is behind, it doesn't get
-	// a block, whose changes then go with the next one it gets, and in a running engine there always is a next one.
-	const auto arrives = [&](const auto& expected)
-	{
-		return until(
-			[&]
-			{
-				const Json after = parameterOf(client, channel, "After");
-				if (!after.is_null() && expected(after.at("value").get<double>()))
-					return true;
-				run(client, "audio.render", {{"frames", 128}});
-				return false;
-			});
-	};
 	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.2}});
 	const ObjectId modulator =
 		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
@@ -3685,12 +3677,18 @@ TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated
 
 	// A rescan that only reads the moved value leaves the document's own value alone.
 	choose(1.0);
-	REQUIRE(arrives([](double) { return true; }));
+	REQUIRE(until([&] { return !parameterOf(client, channel, "After").is_null(); }));
 	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.2) < 1e-9);
 
 	// The plugin changes the parameter itself and asks for a values rescan: its value becomes the own one.
 	choose(2.0);
-	REQUIRE(arrives([](double value) { return std::abs(value - 0.75) < 1e-9; }));
+	REQUIRE(until(
+		[&]
+		{
+			const Json reported = parameterOf(client, channel, "After");
+			return !reported.is_null() && std::abs(reported.at("value").get<double>() - 0.75) < 1e-9;
+		}));
+	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.75) < 1e-9);
 }
 
 namespace
