@@ -3055,7 +3055,7 @@ namespace gnubase::engine
 							++sendNode;
 						if (sendNode >= desc.nodes.size())
 							break; // no send node for it: the graph didn't make one
-						const size_t index = ((g_maxSlots + 1) + m) * g_maxSideChainSources + sourceIndex;
+						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
 						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
 						const bool fromSilence =
 							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);

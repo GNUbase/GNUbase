@@ -80,7 +80,7 @@ namespace
 				for (auto& channel : bus)
 					if (channel.size() < total)
 						channel.resize(total, 0.0f);
-			m_offset = 0;
+			mOffset = 0;
 			while (left > 0)
 			{
 				const uint32_t frames = std::min(block, left);
@@ -121,11 +121,11 @@ namespace
 			played.revision = revision;
 			played.modulation = plan;
 			played.lanes = lanes;
-			// The player gets the block's audio: the buffers hold the whole run, so the block's start is m_offset.
+			// The player gets the block's audio: the buffers hold the whole run, so the block's start is mOffset.
 			for (auto& channel : own)
-				if (channel.size() < m_offset + frames)
-					channel.resize(m_offset + frames, 0.0f);
-			std::array<const float*, 2> ownNow = {own[0].data() + m_offset, own[1].data() + m_offset};
+				if (channel.size() < mOffset + frames)
+					channel.resize(mOffset + frames, 0.0f);
+			std::array<const float*, 2> ownNow = {own[0].data() + mOffset, own[1].data() + mOffset};
 			sideChainCount = 0;
 			for (const PlayedModulator& modulator : plan.modulators)
 				if (modulator.sideChainPort >= 0)
@@ -134,15 +134,15 @@ namespace
 			{
 				auto& buses = chain[static_cast<size_t>(p)];
 				for (auto& channel : buses)
-					if (channel.size() < m_offset + frames)
-						channel.resize(m_offset + frames, 0.0f);
-				chainAudio[static_cast<size_t>(p)] = {buses[0].data() + m_offset, buses[1].data() + m_offset};
+					if (channel.size() < mOffset + frames)
+						channel.resize(mOffset + frames, 0.0f);
+				chainAudio[static_cast<size_t>(p)] = {buses[0].data() + mOffset, buses[1].data() + mOffset};
 				sideChainBuses[static_cast<size_t>(p)] = {chainAudio[static_cast<size_t>(p)].data(), 2};
 			}
 			player.process(played, fresh, transport, ownNow.data(), static_cast<int>(ownNow.size()),
 				sideChainCount > 0 ? sideChainBuses.data() : nullptr, sideChainCount, frames, g_rate, {5, 7},
 				{nullptr, nullptr, &processor}, delays, source, fader, plugins);
-			m_offset += frames;
+			mOffset += frames;
 		}
 
 		// The audio the player takes as the channel's own (own, per channel) and as side-chain buses (chain, by port,
@@ -152,7 +152,7 @@ namespace
 		std::array<std::array<float*, 2>, 9> chainAudio;
 		std::array<graph::AudioBus, 9> sideChainBuses{};
 		int sideChainCount = 0;
-		uint32_t m_offset = 0; // where the next block starts in own and chain
+		uint32_t mOffset = 0; // where the next block starts in own and chain
 
 		// The parameter's value at each frame of blocks as the fader or the plugin plays the events, the first block
 		// with automation's.
@@ -160,7 +160,7 @@ namespace
 		{
 			std::vector<double> result;
 			graph::EventBuffer& events = plan.targets[0].route == ModulationRoute::Fader ? fader : plugins;
-			m_offset = 0;
+			mOffset = 0;
 			for (size_t block = 0; block < blocks; ++block)
 			{
 				events.clear();
@@ -272,8 +272,8 @@ TEST_CASE("the envelope follower follows the level of its audio input", "[unit]"
 	{
 		Rig rig(ModulatorType::EnvelopeFollower,
 			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
-		rig.own[0].assign(2 * g_modulationInterval, 1.0F);
-		rig.own[0].resize(4 * g_modulationInterval, 0.0F);
+		rig.own[0].assign(static_cast<size_t>(2) * g_modulationInterval, 1.0F);
+		rig.own[0].resize(static_cast<size_t>(4) * g_modulationInterval, 0.0F);
 		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
 	}
 	// The gain scales the output, and only levels above the threshold are processed (p. 1052).
@@ -281,22 +281,22 @@ TEST_CASE("the envelope follower follows the level of its audio input", "[unit]"
 		Rig rig(ModulatorType::EnvelopeFollower,
 			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -6.0},
 				{P::EnvelopeGain, 0.5}});
-		rig.own[0].assign(4 * g_modulationInterval, 0.5F); // -6.02 dB, below the threshold
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F); // -6.02 dB, below the threshold
 		checkValues(rig.run(4), {0.0, 0.0, 0.0, 0.0});
 	}
 	{
 		Rig rig(ModulatorType::EnvelopeFollower,
 			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -7.0},
 				{P::EnvelopeGain, 0.5}});
-		rig.own[0].assign(4 * g_modulationInterval, 0.5F);
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F);
 		checkValues(rig.run(4), {0.25, 0.25, 0.25, 0.25});
 	}
 	// The attack and release smooth the level over the steps (p. 1052).
 	{
 		Rig rig(ModulatorType::EnvelopeFollower,
 			{{P::EnvelopeAttack, 1.0}, {P::EnvelopeRelease, 1.0}, {P::EnvelopeGain, 1.0}});
-		rig.own[0].assign(4 * g_modulationInterval, 1.0F);
-		rig.own[0].resize(8 * g_modulationInterval, 0.0F);
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 1.0F);
+		rig.own[0].resize(static_cast<size_t>(8) * g_modulationInterval, 0.0F);
 		const double coefficient = 1.0 - std::exp(-(static_cast<double>(g_modulationInterval) / g_rate) / 0.001);
 		std::vector<double> expected;
 		double envelope = 0.0;
@@ -313,9 +313,9 @@ TEST_CASE("the envelope follower follows the level of its audio input", "[unit]"
 		Rig rig(ModulatorType::EnvelopeFollower,
 			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
 		rig.plan.modulators.back().sideChainPort = 1;
-		rig.own[0].assign(4 * g_modulationInterval, 0.5F);
-		rig.chain[1][0].assign(2 * g_modulationInterval, 1.0F);
-		rig.chain[1][0].resize(4 * g_modulationInterval, 0.0F);
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F);
+		rig.chain[1][0].assign(static_cast<size_t>(2) * g_modulationInterval, 1.0F);
+		rig.chain[1][0].resize(static_cast<size_t>(4) * g_modulationInterval, 0.0F);
 		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
 	}
 }
@@ -325,12 +325,13 @@ TEST_CASE("a side-chained sample and hold takes the side-chain signal once per c
 	Rig rig(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
 	rig.plan.modulators.back().sideChainPort = 1;
 	for (size_t step = 0; step < 4; ++step)
-		rig.chain[1][0].insert(rig.chain[1][0].end(), g_modulationInterval, step % 2 == 0 ? 0.9F : 0.2F);
+		rig.chain[1][0].insert(
+			rig.chain[1][0].end(), static_cast<size_t>(g_modulationInterval), step % 2 == 0 ? 0.9F : 0.2F);
 	// The side-chain signal, sampled at each cycle's start, not the Input parameter.
 	checkValues(rig.run(4), {0.9, 0.2, 0.9, 0.2});
 	// Without a side-chain source, the Input parameter is the input (p. 1062).
 	Rig own(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
-	own.own[0].assign(4 * g_modulationInterval, 1.0F);
+	own.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 1.0F);
 	checkValues(own.run(4), {0.3, 0.3, 0.3, 0.3});
 }
 
@@ -1142,10 +1143,10 @@ TEST_CASE("modulator presets are saved, listed, loaded, removed and made the def
 	CHECK(added.at("modulator").at("parameters").at("frequency") == 3.5);
 	CHECK(added.at("modulator").at("parameters").at("shape") == 0.25);
 	// Given parameters win over the default preset's.
-	const Json explicit_ = run(
+	const Json explicitParameters = run(
 		client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}, {"parameters", {{"frequency", 9.0}}}});
-	CHECK(explicit_.at("modulator").at("parameters").at("frequency") == 9.0);
-	CHECK(explicit_.at("modulator").at("parameters").at("shape") == 0.25);
+	CHECK(explicitParameters.at("modulator").at("parameters").at("frequency") == 9.0);
+	CHECK(explicitParameters.at("modulator").at("parameters").at("shape") == 0.25);
 	// savePreset with default true does the same as setDefaultPreset.
 	run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", 2.0}}}});
 	run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "Slow"}, {"default", true}});

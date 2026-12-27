@@ -352,24 +352,22 @@ namespace gnubase::engine
 
 	// The peak level of a bus over the frames of a step, as the audio input of an Envelope Follower or a
 	// side-chained Sample & Hold.
-	double peakLevel(const float* const* audio, int channels, uint32_t at, uint32_t frames) noexcept
+	static double peakLevel(const float* const* audio, int channels, uint32_t at, uint32_t frames) noexcept
 	{
 		double peak = 0.0;
 		for (int c = 0; c < channels; ++c)
 		{
 			const float* channel = audio[c];
-			for (uint32_t f = at; f < at + frames; ++f)
+			for (uint32_t f = at; f < (at + frames); ++f)
 			{
-				const double level = std::abs(static_cast<double>(channel[f]));
-				if (level > peak)
-					peak = level;
+				peak = std::max(peak, std::abs(static_cast<double>(channel[f])));
 			}
 		}
 		return peak;
 	}
 
 	// The audio input of a modulator for a step: its side-chain bus at its port, or the channel's own audio.
-	double inputLevel(const PlayedModulator& modulator, const float* const* audio, int audioChannels,
+	static double inputLevel(const PlayedModulator& modulator, const float* const* audio, int audioChannels,
 		const graph::AudioBus* sideChain, int sideChainCount, uint32_t at, uint32_t frames) noexcept
 	{
 		if (modulator.sideChainPort >= 0)
@@ -493,7 +491,9 @@ namespace gnubase::engine
 		case ModulatorType::SampleHold:
 			// With a side-chain input, it takes the side-chain signal once per cycle; without one, its Input
 			// parameter (reference manual p. 1062).
-			return newCycle ? (modulator.sideChainPort >= 0 ? input : values[P::SampleHoldInput]) : state.output;
+			if (newCycle)
+				return modulator.sideChainPort >= 0 ? input : values[P::SampleHoldInput];
+			return state.output;
 		case ModulatorType::EnvelopeFollower:
 		{
 			// A control signal from the envelope of the audio input (reference manual pp. 1051-1052): only levels

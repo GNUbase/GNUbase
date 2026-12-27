@@ -2442,7 +2442,7 @@ namespace gnubase::engine
 			if (modulator.bypass)
 				continue;
 			const Track& track = project.trackById.at(modulator.track);
-			RenderModulator render{modulator, {}};
+			RenderModulator render{modulator, {}, {}};
 			// Its side-chain sources, by their channels' indices and levels, at the port of its place among the
 			// channel's modulators, past the hosted instrument's port 0 (#187, pp. 1075-1076).
 			const size_t place =

@@ -58,12 +58,12 @@ namespace gnubase::ui
 		void change(Rml::Element& target, const Rml::Event& event);
 		void send(const std::string& command, engine::Json parameters);
 		std::string slotRml(size_t slot, const engine::Json& modulator, bool showTypes) const;
-		std::string parameterRml(const engine::Json& modulator, const engine::Json& parameter) const;
+		static std::string parameterRml(const engine::Json& modulator, const engine::Json& parameter);
 		std::string sideChainRml(const engine::Json& modulator) const;
 		std::string connectionsRml(const engine::Json& modulator) const;
 		std::string targetText(const engine::Json& target) const;
 		const engine::Json* typeOf(const std::string& id) const;
-		uint64_t idOf(const Rml::Element& element) const; // the data-id of the element or an ancestor
+		static uint64_t idOf(const Rml::Element& element); // the data-id of the element or an ancestor
 		std::vector<std::pair<uint64_t, std::string>> sideChainSources() const; // other tracks' channels
 
 		EngineBinding& m_binding;

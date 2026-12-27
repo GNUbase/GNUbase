@@ -745,7 +745,7 @@ namespace gnubase::engine
 							{"preFader", {{"type", "boolean"}}}}},
 					{"required", {"channel"}}, {"additionalProperties", false}}}};
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.savePreset", 1,
 				"Saves a modulator's type and settings as a user preset named name in \"Modulator Presets/<type>\" in "
 				"the settings folder, replacing one of that name; the modulation connections are not saved "
@@ -775,7 +775,7 @@ namespace gnubase::engine
 				return Json{{"name", name}, {"file", file.u8string()}};
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.presets", 1,
 				"The user presets of a modulator type (modulator.savePreset), each with name, file and whether it "
 				"is the type's default preset.",
@@ -818,7 +818,7 @@ namespace gnubase::engine
 				return resultOf(project, context, modulator);
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.removePreset", 1,
 				"Removes a user preset of a modulator type (modulator.savePreset), and clears it as the type's "
 				"default preset if it was one. Emits modulator.presetsChanged. Changes no project or history.",
@@ -846,7 +846,7 @@ namespace gnubase::engine
 				return Json{{"name", name}, {"file", file.u8string()}};
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.setDefaultPreset", 1,
 				"Makes the user preset name of a modulator type (modulator.savePreset) its default preset (Default "
 				"Preset > Save as Default Preset, reference manual p. 1075): modulator.add applies it to every new "
@@ -874,7 +874,7 @@ namespace gnubase::engine
 				return Json{{"type", type}, {"name", name}, {"file", file.u8string()}};
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.clearDefaultPreset", 1,
 				"Clears the default preset of a modulator type (modulator.setDefaultPreset, Remove Default Preset, "
 				"reference manual p. 1066): new modulators of the type start with their defaults again. Emits "
@@ -895,7 +895,7 @@ namespace gnubase::engine
 				return Json{{"type", type}};
 			});
 
-		model.addControl(engine,
+		ProjectModel::addControl(engine,
 			{"modulator.defaultPresets", 1,
 				"The default preset of each modulator type that has one (modulator.setDefaultPreset): each entry "
 				"with the type, the preset name and its file. The defaults are the user setting "

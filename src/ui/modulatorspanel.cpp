@@ -230,7 +230,7 @@ namespace gnubase::ui
 		return sources;
 	}
 
-	uint64_t ModulatorsPanel::idOf(const Rml::Element& element) const
+	uint64_t ModulatorsPanel::idOf(const Rml::Element& element)
 	{
 		const Rml::Element* with = withAttribute(&element, "data-id");
 		return with == nullptr ? 0 : with->GetAttribute<uint64_t>("data-id", 0);
@@ -246,7 +246,7 @@ namespace gnubase::ui
 		return target.dump();
 	}
 
-	std::string ModulatorsPanel::parameterRml(const Json& modulator, const Json& parameter) const
+	std::string ModulatorsPanel::parameterRml(const Json& modulator, const Json& parameter)
 	{
 		const std::string key = parameter.at("key").get<std::string>();
 		const std::string name = encode(parameter.at("name").get<std::string>());
@@ -254,7 +254,9 @@ namespace gnubase::ui
 		const Json& options = parameter.at("options");
 		std::string control;
 		if (!options.empty())
+		{
 			control = R"(<select action="parameter" data-key=")" + key + R"(" title=")" + name + R"("></select>)";
+		}
 		else
 		{
 			std::ostringstream field;
@@ -424,10 +426,10 @@ namespace gnubase::ui
 				fields, "div.modulator[data-id=\"" + std::to_string(modulator.at("id").get<uint64_t>()) + "\"] select");
 			for (Rml::Element* select : fields)
 			{
-				const std::string action = select->GetAttribute<Rml::String>("action", "");
+				const auto action = select->GetAttribute<Rml::String>("action", "");
 				if (action == "parameter")
 				{
-					const std::string key = select->GetAttribute<Rml::String>("data-key", "");
+					const auto key = select->GetAttribute<Rml::String>("data-key", "");
 					for (const Json& parameter : info->at("parameters"))
 						if (parameter.at("key") == key)
 						{
@@ -454,9 +456,14 @@ namespace gnubase::ui
 					for (const auto& [channel, name] : sideChainSources())
 						sources.emplace_back(std::to_string(channel), name);
 					const Json& sideChain = modulator.at("sideChain");
-					widgets::fill(*select, sources,
-						sideChain.empty() ? (sources.empty() ? std::string("0") : sources.front().first)
-										  : std::to_string(sideChain.at(0).at("channel").get<uint64_t>()));
+					std::string shown;
+					if (!sideChain.empty())
+						shown = std::to_string(sideChain.at(0).at("channel").get<uint64_t>());
+					else if (!sources.empty())
+						shown = sources.front().first;
+					else
+						shown = "0";
+					widgets::fill(*select, sources, shown);
 				}
 			}
 		}
@@ -475,7 +482,7 @@ namespace gnubase::ui
 
 	void ModulatorsPanel::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
 		const Rml::Element* actor = withAttribute(target, "action");
@@ -483,7 +490,7 @@ namespace gnubase::ui
 			return;
 		if (event == Rml::EventId::Click)
 		{
-			const std::string name = actor->GetAttribute<Rml::String>("action", "");
+			const auto name = actor->GetAttribute<Rml::String>("action", "");
 			if (name == "functions")
 			{
 				// The Functions menu of the modulator whose button this is (p. 1065): its presets are the ones read
@@ -530,12 +537,14 @@ namespace gnubase::ui
 			action(*const_cast<Rml::Element*>(actor), event);
 		}
 		else if (event == Rml::EventId::Change)
+		{
 			change(*const_cast<Rml::Element*>(actor), event);
+		}
 	}
 
 	void ModulatorsPanel::action(Rml::Element& target, const Rml::Event& event)
 	{
-		const std::string name = target.GetAttribute<Rml::String>("action", "");
+		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
 		if (name == "keep")
 		{
@@ -574,7 +583,9 @@ namespace gnubase::ui
 				send("modulator.set", {{"modulator", each.at("id")}, {"bypass", !all}});
 		}
 		else if (name == "removeAll")
+		{
 			send("modulator.remove", {{"track", m_track}});
+		}
 		else if (name == "add")
 		{
 			const Rml::Element* slot = withAttribute(&target, "data-slot");
@@ -583,23 +594,33 @@ namespace gnubase::ui
 				{{"track", m_track}, {"type", target.GetAttribute<Rml::String>("data-type", "")}, {"index", index}});
 		}
 		else if (name == "bypass")
+		{
 			send("modulator.set", {{"modulator", modulator}, {"bypass", !target.HasAttribute("checked")}});
+		}
 		else if (name == "rename")
 		{
 			if (event.GetParameter<bool>("linebreak", false))
 			{
-				const std::string text = target.GetAttribute<Rml::String>("value", "");
+				const auto text = target.GetAttribute<Rml::String>("value", "");
 				if (!text.empty())
+				{
 					send("modulator.set", {{"modulator", modulator}, {"name", text}});
+				}
 			}
 		}
 		else if (name == "remove")
+		{
 			send("modulator.remove", {{"modulator", m_menuFor}});
+		}
 		else if (name == "duplicate")
+		{
 			send("modulator.add", {{"copy", m_menuFor}});
+		}
 		else if (name == "loadPreset")
+		{
 			send("modulator.loadPreset",
 				{{"modulator", m_menuFor}, {"name", target.GetAttribute<Rml::String>("data-name", "")}});
+		}
 		else if (name == "savePreset" || name == "saveDefaultPreset")
 		{
 			// The name field in the toolbar, for the modulator whose menu this is (p. 1066).
@@ -611,20 +632,30 @@ namespace gnubase::ui
 				field->Focus();
 			}
 			if (Rml::Element* box = m_root->QuerySelector(".modulator-save-preset"))
+			{
 				setClass(box, "shown", true);
+			}
 		}
 		else if (name == "resetDefaultPreset" || name == "removeDefaultPreset")
 		{
 			for (const Json& each : m_modulators)
 				if (each.at("id").get<uint64_t>() == m_menuFor)
 				{
-					const std::string type = each.at("type").get<std::string>();
+					const auto type = each.at("type").get<std::string>();
 					if (name == "removeDefaultPreset")
+					{
 						send("modulator.clearDefaultPreset", {{"type", type}});
+					}
 					else if (const auto found = m_presets.find(type); found != m_presets.end())
+					{
 						for (const Json& preset : found->second)
+						{
 							if (preset.at("default").get<bool>())
+							{
 								send("modulator.loadPreset", {{"modulator", m_menuFor}, {"name", preset.at("name")}});
+							}
+						}
+					}
 				}
 		}
 		else if (name == "removeConnection")
@@ -640,8 +671,8 @@ namespace gnubase::ui
 				return;
 			const uint64_t id = box->GetAttribute<uint64_t>("data-id", 0);
 			const Rml::Element* select = m_slots->QuerySelector(
-				"div.modulator[data-id=\"" + std::to_string(id) + "\"] select[action=\"destination\"]");
-			const size_t destination = select == nullptr
+				R"(div.modulator[data-id=")" + std::to_string(id) + R"("] select[action="destination"])");
+			const auto destination = select == nullptr
 				? 0
 				: std::strtoull(select->GetAttribute<Rml::String>("value", "0").c_str(), nullptr, 10);
 			if (select != nullptr && destination < m_destinations.size())
@@ -660,7 +691,7 @@ namespace gnubase::ui
 
 	void ModulatorsPanel::change(Rml::Element& target, const Rml::Event& event)
 	{
-		const std::string name = target.GetAttribute<Rml::String>("action", "");
+		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
 		if (name == "parameter")
 		{
@@ -671,12 +702,14 @@ namespace gnubase::ui
 				if (target.GetTagName() == "select")
 				{
 					// A fill of the list's options sends a change whose value isn't a number: not a choice.
-					const std::string text = event.GetParameter<Rml::String>("value", "");
+					const auto text = event.GetParameter<Rml::String>("value", "");
 					const char* begin = text.c_str();
 					char* end = nullptr;
 					const double parsed = std::strtod(begin, &end);
 					if (end == begin || *end != '\0')
+					{
 						return;
+					}
 					value = parsed;
 				}
 				else
@@ -699,12 +732,16 @@ namespace gnubase::ui
 		{
 			if (event.GetParameter<bool>("linebreak", false))
 			{
-				const std::string preset = target.GetAttribute<Rml::String>("value", "");
+				const auto preset = target.GetAttribute<Rml::String>("value", "");
 				if (!preset.empty() && m_menuFor != 0)
+				{
 					send("modulator.savePreset",
 						{{"modulator", m_menuFor}, {"name", preset}, {"default", m_presetDefault}});
+				}
 				if (Rml::Element* box = m_root->QuerySelector(".modulator-save-preset"))
+				{
 					setClass(box, "shown", false);
+				}
 			}
 		}
 		else if (name == "sidechain" || name == "sidechainSource" || name == "sidechainLevel" || name == "sidechainPre")
@@ -716,22 +753,30 @@ namespace gnubase::ui
 				if (each.at("id").get<uint64_t>() == id)
 					shown = &each;
 			if (id == 0 || shown == nullptr)
+			{
 				return;
+			}
 			const Json& current = shown->at("sideChain");
 			if (current.empty() && name != "sidechain")
+			{
 				return; // a fill of the pane while the side-chain input is off, not a change
+			}
 			Json source = current.empty() ? Json::object() : current.at(0);
 			if (name == "sidechain")
 			{
 				// A toggle button's change carries its new state; off clears the sources, on starts from the
 				// first source track (pp. 1075-1076).
 				if (!event.GetParameter<bool>("value", false))
+				{
 					source = Json::object();
+				}
 				else if (source.empty())
 				{
 					const auto sources = sideChainSources();
 					if (sources.empty())
+					{
 						return;
+					}
 					source["channel"] = sources.front().first;
 				}
 			}
@@ -743,12 +788,18 @@ namespace gnubase::ui
 				source["preFader"] = event.GetParameter<bool>("value", false);
 			Json sideChain = Json::array();
 			if (!source.empty())
+			{
 				sideChain.push_back(source);
+			}
 			if (sideChain == current)
+			{
 				return; // the fill of the list echoing the shown routing, not a change
+			}
 			send("modulator.set", {{"modulator", id}, {"sideChain", sideChain}});
 		}
 		else if (name == "track" || name == "rename")
+		{
 			action(target, event);
+		}
 	}
 }
