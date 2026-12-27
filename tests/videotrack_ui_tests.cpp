@@ -7,6 +7,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/moviefiles.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -15,9 +16,7 @@
 
 #include <chrono>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,111 +37,6 @@ namespace
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		app.shell().step(std::chrono::milliseconds(0));
 	}
-
-	void put32(std::vector<uint8_t>& out, uint32_t value)
-	{
-		for (int i = 0; i < 4; ++i)
-			out.push_back(static_cast<uint8_t>((value >> (8 * i)) & 0xff));
-	}
-
-	void putBytes(std::vector<uint8_t>& out, const char* text)
-	{
-		out.insert(out.end(), text, text + std::strlen(text));
-	}
-
-	// An AVI chunk: id, size, content, padded to an even size.
-	void chunk(std::vector<uint8_t>& out, const char* id, const std::vector<uint8_t>& content)
-	{
-		putBytes(out, id);
-		put32(out, static_cast<uint32_t>(content.size()));
-		out.insert(out.end(), content.begin(), content.end());
-		if (content.size() % 2 != 0)
-			out.push_back(0);
-	}
-
-	void list(std::vector<uint8_t>& out, const char* id, const std::vector<uint8_t>& content)
-	{
-		std::vector<uint8_t> listContent;
-		putBytes(listContent, id);
-		listContent.insert(listContent.end(), content.begin(), content.end());
-		chunk(out, "LIST", listContent);
-	}
-
-	std::vector<uint8_t> strh(const char* type, uint32_t scale, uint32_t rate, uint32_t length)
-	{
-		std::vector<uint8_t> out(56, 0);
-		std::memcpy(out.data(), type, 4);
-		auto at = [&out](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				out[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		at(20, scale);
-		at(24, rate);
-		at(32, length);
-		return out;
-	}
-
-	// An AVI file with a video stream of the given size, frame rate and frame count, and a PCM audio stream of one
-	// second, so that the audio reader opens it too.
-	std::vector<uint8_t> makeAvi(int width, int height, uint32_t scale, uint32_t rate, uint32_t frames)
-	{
-		std::vector<uint8_t> videoStrf(40, 0);
-		auto at32 = [&videoStrf](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				videoStrf[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		at32(0, 40);
-		at32(4, static_cast<uint32_t>(width));
-		at32(8, static_cast<uint32_t>(height));
-		videoStrf[12] = 1;  // planes
-		videoStrf[14] = 24; // bits
-
-		std::vector<uint8_t> audioStrf(16, 0);
-		auto a32 = [&audioStrf](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				audioStrf[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		a32(0, 1);          // PCM
-		audioStrf[2] = 2;   // channels
-		a32(4, 48000);      // sample rate
-		a32(8, 48000 * 4);  // byte rate
-		audioStrf[12] = 4;  // block align
-		audioStrf[14] = 16; // bits
-
-		std::vector<uint8_t> videoStrl;
-		chunk(videoStrl, "strh", strh("vids", scale, rate, frames));
-		chunk(videoStrl, "strf", videoStrf);
-		std::vector<uint8_t> audioStrl;
-		chunk(audioStrl, "strh", strh("auds", 1, 48000, 48000));
-		chunk(audioStrl, "strf", audioStrf);
-
-		std::vector<uint8_t> hdrl;
-		chunk(hdrl, "avih", std::vector<uint8_t>(56, 0));
-		list(hdrl, "strl", videoStrl);
-		list(hdrl, "strl", audioStrl);
-
-		std::vector<uint8_t> movi;
-		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(48000) * 4, 0)); // one second of silence
-		std::vector<uint8_t> moviList;
-		list(moviList, "movi", movi);
-
-		std::vector<uint8_t> aviBody;
-		putBytes(aviBody, "AVI ");
-		list(aviBody, "hdrl", hdrl);
-		aviBody.insert(aviBody.end(), moviList.begin(), moviList.end());
-		std::vector<uint8_t> out;
-		chunk(out, "RIFF", aviBody);
-		return out;
-	}
-
-	void writeFile(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
-	{
-		std::ofstream out(path, std::ios::binary);
-		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	}
 }
 
 TEST_CASE("Studio > Video Player opens the window, which shows the frame at the cursor and whose context menu sets "
@@ -159,7 +53,7 @@ TEST_CASE("Studio > Video Player opens the window, which shows the frame at the 
 	// A video track with an event of a 4 s, 25 fps movie at the start.
 	const test::TempDir dir;
 	const auto avi = dir.path() / "clip.avi";
-	writeFile(avi, makeAvi(320, 240, 1, 25, 100));
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 	const uint64_t media = app.call("media.add", {{"path", avi.u8string()}}).at("media").at("id").get<uint64_t>();
 	const uint64_t track =
 		app.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
@@ -174,6 +68,22 @@ TEST_CASE("Studio > Video Player opens the window, which shows the frame at the 
 
 	// The timecode of the frame at the cursor: at 48000 samples (1 s at 48 kHz) the movie is at frame 25.
 	app.call("transport.locate", {{"position", 48000}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#video-timecode");
+			return found.size() == 1 && found[0].value("text", std::string()) == "00:00:01:00";
+		}));
+
+	// Muting the video track stops the frame showing; unmuting brings it back.
+	app.call("track.set", {{"track", track}, {"mute", true}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#video-timecode");
+			return found.size() == 1 && found[0].value("text", std::string()) == "No video plays at the project cursor";
+		}));
+	app.call("track.set", {{"track", track}, {"mute", false}});
 	REQUIRE(app.waitUntil(
 		[&]
 		{

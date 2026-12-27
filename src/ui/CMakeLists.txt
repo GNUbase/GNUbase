@@ -196,13 +196,13 @@ add_library(gnubase-ui STATIC
 	transportpanelfit.h
 	transposetrack.cpp
 	transposetrack.h
-	videoplayer.cpp
-	videoplayer.h
 	ui.cpp
 	ui.h
 	uisettings.cpp
 	uisettings.h
 	valuewidgets.cpp
+	videoplayer.cpp
+	videoplayer.h
 	viewwidgets.cpp
 	wheel.h
 	widgets.cpp

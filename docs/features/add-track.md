@@ -97,9 +97,10 @@ them).
   [signature-track.md](signature-track.md)).
 - **VCA tracks** (`type` `vca`, p. 154) have Add to Project 'VCA' Folder (`projectFolder`), the name and the count
   ([link-groups.md](link-groups.md)).
-- **Video tracks** (`type` `video`, p. 166) have no channel and may go into folders, and a project has at
-  most two of them; duplicating one is refused. Their track list controls are Mute, Lock, Show Thumbnails and Show
-  Frame Numbers, all `track.set`. Their video events and the video player window are in [video.md](video.md)).
+- **Video tracks** (`type` `video`, p. 166) have no channel and may go into folders, and a project has at most two of
+  them; duplicating one copies its events and respects that limit. Their track list controls are Mute, Lock, Show
+  Thumbnails and Show Frame Numbers, all `track.set`. Their video events and the video player window are in
+  [video.md](video.md).
 
 ## Not yet
 

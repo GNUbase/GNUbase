@@ -182,9 +182,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   track list when its lanes or view change (`onLayout`). The list sets each row's height from its lane and moves the
   list view up by the display's vertical scroll, so rows and lanes stay level; the header is as high as the overview
   line and the ruler, by style sheet, also without the overview line. The wheel over the list scrolls the display.
-- - - - **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their
-  order: `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks),
-  `read`
+- **Controls** (pp. 191–195). The user setting `ui.trackControls` chooses each track type's controls and their order:
+  `mute` (M) and `solo` (S), which tracks with a channel always show, `record` and `monitor` (audio tracks), `read`
   (every automation lane of the track reads, or with a click none does; disabled without lanes), `trim` (Trim
   Automation, T, not shown by default: `track.set`'s `trimAutomation`, `.checked` while enabled, left out of tracks
   without a channel (folders without a group channel, video tracks), as Read and Write are; a click sends `track.set` to

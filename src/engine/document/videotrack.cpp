@@ -120,6 +120,14 @@ namespace gnubase::engine
 			return json;
 		}
 
+		bool sameEvent(const VideoEvent& a, const VideoEvent& b)
+		{
+			return std::tie(a.id, a.track, a.position.value, a.position.base, a.end.value, a.end.base, a.media,
+					   a.offset, a.lock) ==
+				std::tie(b.id, b.track, b.position.value, b.position.base, b.end.value, b.end.base, b.media, b.offset,
+					b.lock);
+		}
+
 		// The video events of a track in timeline order.
 		std::vector<const VideoEvent*> eventsOf(const Project& project, ObjectId track)
 		{
@@ -180,8 +188,8 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			const VideoEvent& stored = findEvent(project, parameters.at("event").get<ObjectId>());
-			const bool unlockOnly =
-				parameters.size() == 2 && parameters.contains("event") && parameters.contains("lock");
+			const bool unlockOnly = parameters.size() == 2 && parameters.contains("event") &&
+				parameters.contains("lock") && !parameters.at("lock").get<bool>();
 			require(unlockOnly || (!stored.lock && !trackLocked(project, stored.track)),
 				"video event " + idText(stored.id) + " is locked");
 			VideoEvent event = stored;
@@ -213,19 +221,25 @@ namespace gnubase::engine
 				const VideoStream& video = videoOf(project, event.media);
 				const auto offset = parameters.at("offset").get<int64_t>();
 				require(offset >= 0 && offset < video.frames,
-					"offset must be 0 to " + std::to_string(video.frames - 1) + ", the frames of media file " + idText(event.media));
+					"offset must be 0 to " + std::to_string(video.frames - 1) + ", the frames of media file " +
+						idText(event.media));
 				event.offset = offset;
 			}
 			if (parameters.contains("lock"))
 				event.lock = parameters.at("lock").get<bool>();
+			if (sameEvent(event, stored))
+			{
+				context.markUnchanged();
+				return {{"event", eventJson(project, stored)}};
+			}
 			project.videoEvents.at(event.id) = event;
 			Json result = {{"event", eventJson(project, event)}};
 			context.emit("videoEvent.changed", result);
 			return result;
 		}
 
-		// The media file whose frame rate the project adopts: the given one, or the first video event's on the
-		// lowest video track that has one.
+		// The media file whose frame rate the project adopts: the given one, or the first video event's on the upper
+		// video track that has one (reference manual p. 1529).
 		ObjectId mediaForFrameRate(const Project& project, const Json& parameters)
 		{
 			if (parameters.contains("media"))
@@ -313,11 +327,10 @@ namespace gnubase::engine
 			{
 				ObjectId track = trackFor(project, context.parameters());
 				if (track == 0)
-				{
-					const Json parameters = {{"type", "video"}};
-					CommandContext inner(parameters, &context);
-					track = m_edits.at("track.add").handler(project, inner).at("track").at("id").get<ObjectId>();
-				}
+					track = runEdit("track.add", project, {{"type", "video"}}, context)
+								.at("track")
+								.at("id")
+								.get<ObjectId>();
 				return addEvent(project, context, track);
 			});
 		add(engine,
@@ -439,7 +452,7 @@ namespace gnubase::engine
 			{"video.adoptFrameRate", 1,
 				"Sets the project's frame rate to a video file's (Get Frame Rate from Video, reference manual p. "
 				"1529): "
-				"media is the pool media file (default: the first video event's on the lowest video track). The "
+				"media is the pool media file (default: the first video event's on the upper video track). The "
 				"video's "
 				"true frame rate must be one of the project's supported ones (reference manual p. 1527): 23.976, 24, "
 				"24.975, 25, 29.97, 29.97dfps, 30, 30dfps, 50, 59.94 or 60; a variable frame rate is refused. The "

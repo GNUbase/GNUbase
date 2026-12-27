@@ -68,7 +68,7 @@ namespace gnubase::time
 		double bestDistance = 0.0;
 		for (const NamedRate& entry : g_rates)
 		{
-			const double nominal = entry.rate.framesPerSecond * 1000.0 / speed(entry.rate);
+			const double nominal = realRate(entry.rate);
 			const double distance = std::abs(framesPerSecond - nominal) / nominal;
 			if (distance < 0.002 && (!best || distance < bestDistance))
 			{

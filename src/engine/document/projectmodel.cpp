@@ -793,6 +793,16 @@ namespace gnubase::engine
 		}
 		if (context != nullptr && arranged)
 			context->emit("arranger.changed", arrangerJson(project));
+		for (auto& [id, event] : project.videoEvents)
+			if (event.position.base == time::TimeBase::Linear)
+			{
+				event.position.value = rescale(event.position.value, factor);
+				event.end.value = rescale(event.end.value, factor);
+				if (event.end.value <= event.position.value)
+					event.end.value = event.position.value + 1;
+				if (context != nullptr)
+					context->emit("videoEvent.changed", {{"event", toJson(event)}});
+			}
 		bool transposed = false;
 		for (TransposeEvent& event : project.transpose.events)
 			if (event.position.base == time::TimeBase::Linear)
@@ -2661,9 +2671,10 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
-		// folder parent; returns the copy, not yet among parent's tracks. channels, slots and groups map each copied
-		// channel, slot and group of events (#2908) to its copy. The copied hosted plugins get the originals' states.
+		// Copies a track with its channel, events, parts, markers, video events and automation, and the tracks inside
+		// it, into the folder parent; returns the copy, not yet among parent's tracks. channels, slots and groups map
+		// each copied channel, slot and group of events (#2908) to its copy. The copied hosted plugins get the
+		// originals' states.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
 			std::map<ObjectId, ObjectId>& slots, std::map<ObjectId, ObjectId>& groups,
 			const plugins::SlotInstances::LiveStates& states, std::vector<std::pair<std::string, Json>>& added)
@@ -2677,7 +2688,11 @@ namespace gnubase::engine
 					group->second = project.newId();
 				copied.group = group->second;
 			};
-			Track copy = project.trackById.at(id);
+			const Track& source = project.trackById.at(id);
+			if (source.type == TrackType::Video)
+				require(countTracks(project, TrackType::Video) < g_maxVideoTracks,
+					"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
+			Track copy = source;
 			copy.id = project.newId();
 			copy.parent = parent;
 			// A copy follows the chord track as its original does.
@@ -2818,6 +2833,17 @@ namespace gnubase::engine
 				marker.track = copy.id;
 				project.markers[marker.id] = marker;
 				added.emplace_back("marker.added", Json{{"marker", toJson(marker)}});
+			}
+			std::vector<VideoEvent> videoEvents;
+			for (const auto& [eventId, event] : project.videoEvents)
+				if (event.track == id)
+					videoEvents.push_back(event);
+			for (VideoEvent& event : videoEvents)
+			{
+				event.id = project.newId();
+				event.track = copy.id;
+				project.videoEvents[event.id] = event;
+				added.emplace_back("videoEvent.added", Json{{"event", toJson(event)}});
 			}
 			std::vector<AutomationLane> lanes;
 			for (const auto& [laneId, lane] : project.automation)
@@ -3080,7 +3106,7 @@ namespace gnubase::engine
 			return Json::object();
 		}
 
-		// The tracks track.removeEmpty removes (docs/features/track-list.md): audio, instrument, MIDI and marker
+		// The tracks track.removeEmpty removes (docs/features/track-list.md): audio, instrument, MIDI, video and marker
 		// tracks without events, parts, markers, automation or other versions, and folders without tracks, unless a
 		// channel of another track plays or sends into theirs. Plugins in a channel's slots and an instrument track's
 		// instrument don't keep a track. Group and effect tracks are where others play through, VCA tracks control
@@ -4727,7 +4753,28 @@ namespace gnubase::engine
 						std::to_string(std::llround(info.sampleRate)) + " Hz, media file " + idText(id) + " " +
 						std::to_string(media.channels) + " at " + std::to_string(std::llround(media.sampleRate)) +
 						" Hz");
+				std::optional<VideoStream> video;
+				try
+				{
+					video = detail::readVideoStream(path);
+				}
+				catch (const AudioFileError&)
+				{
+					video = std::nullopt;
+				}
+				const bool playsVideo = std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+					[id](const auto& entry) { return entry.second.media == id; });
+				if (playsVideo && !video)
+				{
+					if (checked)
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					throw CommandError(path + " has no video stream");
+				}
 				media.path = path;
+				media.video = std::move(video);
 				// A file within media.locate's tolerance has another length than project.xml gave (#506); what played
 				// past a shorter file's end is trimmed, so that the events stay within their clips.
 				const time::Samples length = withinLongest(project, time::TimeBase::Linear, info.frames, "length");
@@ -4873,6 +4920,8 @@ namespace gnubase::engine
 			for (const auto& [clipId, clip] : project.clips)
 				require(clip.media != id && clip.sourceMedia != id,
 					"media file " + idText(id) + " is used by clip " + idText(clipId));
+			for (const auto& [eventId, event] : project.videoEvents)
+				require(event.media != id, "media file " + idText(id) + " is used by video event " + idText(eventId));
 			project.media.erase(id);
 			context.emit("media.removed", {{"media", id}});
 			return Json::object();
@@ -9059,8 +9108,8 @@ namespace gnubase::engine
 				"own settings, its channel and its automation can still change. For the tempo and signature tracks, "
 				"it is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
-				"track's events (tempo track) or the time signature events (signature track) is refused, and so is "
-				"every videoEvent.* change on a video track. "
+				"track's events (tempo track) or the time signature events (signature track) is refused; a video "
+				"track's Lock refuses every change to its video events (videoEvent.*). "
 				"showThumbnails and showFrameNumbers are a video track's Show Thumbnails and Show Frame Numbers "
 				"(reference "
 				"manual p. 166), saved with the project. "
@@ -9079,7 +9128,9 @@ namespace gnubase::engine
 				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
 				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "
 				"onLeavingTrimMode, the track leaving trim mode (its trimAutomation off while trim is off) freezes "
-				"its trim curves in this undo step. mute and solo, for a folder without a group channel, are its own "
+				"its trim curves in this undo step. mute on a video track is its Mute Video Track button (reference "
+				"manual p. 166) and decides whether its video plays (video.list, video.frameAt). mute and solo, for a "
+				"folder without a group channel, are its own "
 				"buttons (reference manual p. 221), saved with the project: while mute is on, every track inside it, "
 				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
 				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
@@ -9151,8 +9202,9 @@ namespace gnubase::engine
 			removeTrack);
 		add(engine,
 			{"track.removeEmpty", 1,
-				"Removes the empty tracks (Remove Empty Tracks, reference manual p. 213): audio, instrument, MIDI and "
-				"marker tracks without events, parts, markers or automation, and folders without tracks, unless "
+				"Removes the empty tracks (Remove Empty Tracks, reference manual p. 213): audio, instrument, MIDI, "
+				"video "
+				"and marker tracks without events, parts, markers or automation, and folders without tracks, unless "
 				"another track's channel plays or sends into theirs (an instrument track a MIDI track plays, a "
 				"folder's group channel). Plugins in a channel's slots and an instrument track's instrument don't keep "
 				"a track. Group, effect, VCA, ruler, tempo and signature tracks stay. The channels of the tracks it "
@@ -9170,7 +9222,8 @@ namespace gnubase::engine
 		add(engine,
 			{"track.duplicate", 1,
 				"Duplicates a track below it: its channel with every setting, its events, parts, patterns, markers and "
-				"automation, and for a folder the tracks inside it, whose channels play through the copies of the "
+				"video events, and automation, and for a folder the tracks inside it, whose channels play through the "
+				"copies of the "
 				"group channels they played through. Hosted plugins are copied as they are now, with what "
 				"was changed in their editors. Returns the copy.",
 				objectSchema({{"track", idSchema}}, {"track"}), resultSchema({"track"}), false},
@@ -9636,7 +9689,7 @@ namespace gnubase::engine
 				resultSchema({"media"}), false},
 			stretchMedia);
 		add(engine,
-			{"media.remove", 1, "Removes an audio file that no clip uses.",
+			{"media.remove", 1, "Removes an audio file that no clip or video event uses.",
 				objectSchema({{"media", idSchema}}, {"media"}), noResult, false},
 			removeMedia);
 		add(engine,

@@ -732,7 +732,7 @@ namespace gnubase::app
 		ui::WindowId m_markersWindow = 0;
 		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
 		ui::WindowId m_videoPlayerWindow = 0;
-		std::optional<ui::Subscription> m_videoSettingsChanged; // video.changed, while the video player window is open
+		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
 		ui::OnScreenKeyboard::Settings m_keyboardSettings;      // kept while its window is closed
 		std::unique_ptr<ui::OnScreenKeyboard> m_keyboard;
 		ui::WindowId m_keyboardWindow = 0;

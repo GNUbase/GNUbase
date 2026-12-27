@@ -5,7 +5,6 @@
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/Event.h>
 
 #include <string>
 #include <utility>
@@ -18,16 +17,20 @@ namespace gnubase::ui
 	{
 		m_area = document.GetElementById("video-area");
 		m_timecode = document.GetElementById("video-timecode");
-		if (m_area != nullptr)
-			m_area->AddEventListener("contextmenu", this);
 		// The frame follows the cursor and, while it plays, the playback position (the watch below), like the
 		// transport bar's time display does.
 		m_subscriptions.push_back(
 			m_binding.on("transport.changed", [this](const engine::Event&) { showFrame(m_playbackPosition()); }));
-		for (const char* name : {"videoEvent.added", "videoEvent.changed", "videoEvent.removed"})
+		for (const char* name : {"videoEvent.added", "videoEvent.changed", "videoEvent.removed", "track.changed",
+				 "track.removed", "project.reset"})
 			m_subscriptions.push_back(
 				m_binding.on(name, [this](const engine::Event&) { showFrame(m_playbackPosition()); }));
-		m_subscriptions.push_back(m_binding.on("video.changed", [this](const engine::Event&) { applySettings(); }));
+		m_subscriptions.push_back(m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				if (event.data.at("values").contains("video.settings"))
+					applySettings();
+			}));
 		m_watch = m_binding.watch(m_area, m_playbackPosition,
 			[this, alive = std::weak_ptr<bool>(m_alive)](int64_t position)
 			{
@@ -42,14 +45,6 @@ namespace gnubase::ui
 	VideoPlayer::~VideoPlayer()
 	{
 		*m_alive = false;
-		if (m_area != nullptr)
-			m_area->RemoveEventListener("contextmenu", this);
-	}
-
-	void VideoPlayer::ProcessEvent(Rml::Event& event)
-	{
-		if (event.GetType() == "contextmenu" && event.GetTargetElement() == m_area)
-			event.StopPropagation(); // the document's contextmenu attribute shows the menu
 	}
 
 	void VideoPlayer::showFrame(int64_t position)

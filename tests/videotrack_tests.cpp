@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/timecode.h"
+#include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,9 +14,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -55,189 +54,6 @@ namespace
 			if (const auto* event = std::get_if<Event>(&*message))
 				names.push_back(event->name);
 		return names;
-	}
-
-	void put32(std::vector<uint8_t>& out, uint32_t value)
-	{
-		for (int i = 0; i < 4; ++i)
-			out.push_back(static_cast<uint8_t>((value >> (8 * i)) & 0xff));
-	}
-
-	void putBytes(std::vector<uint8_t>& out, const char* text)
-	{
-		out.insert(out.end(), text, text + std::strlen(text));
-	}
-
-	// An AVI chunk: id, size, content, padded to an even size.
-	void chunk(std::vector<uint8_t>& out, const char* id, const std::vector<uint8_t>& content)
-	{
-		putBytes(out, id);
-		put32(out, static_cast<uint32_t>(content.size()));
-		out.insert(out.end(), content.begin(), content.end());
-		if (content.size() % 2 != 0)
-			out.push_back(0);
-	}
-
-	void list(std::vector<uint8_t>& out, const char* id, const std::vector<uint8_t>& content)
-	{
-		std::vector<uint8_t> listContent;
-		putBytes(listContent, id);
-		listContent.insert(listContent.end(), content.begin(), content.end());
-		chunk(out, "LIST", listContent);
-	}
-
-	std::vector<uint8_t> strh(const char* type, uint32_t scale, uint32_t rate, uint32_t length)
-	{
-		std::vector<uint8_t> out(56, 0);
-		std::memcpy(out.data(), type, 4);
-		auto at = [&out](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				out[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		at(20, scale);
-		at(24, rate);
-		at(32, length);
-		return out;
-	}
-
-	// An AVI file with a video stream of the given size, frame rate and frame count, and a PCM audio stream of one
-	// second, so that the audio reader opens it too.
-	std::vector<uint8_t> makeAvi(int width, int height, uint32_t scale, uint32_t rate, uint32_t frames)
-	{
-		std::vector<uint8_t> videoStrf(40, 0);
-		auto at32 = [&videoStrf](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				videoStrf[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		at32(0, 40);
-		at32(4, static_cast<uint32_t>(width));
-		at32(8, static_cast<uint32_t>(height));
-		videoStrf[12] = 1;  // planes
-		videoStrf[14] = 24; // bits
-
-		std::vector<uint8_t> audioStrf(16, 0);
-		auto a32 = [&audioStrf](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				audioStrf[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
-		};
-		a32(0, 1); // PCM
-		a32(2, 2); // channels (offset 2, 16 bits)
-		audioStrf[2] = 2;
-		audioStrf[3] = 0;
-		a32(4, 48000);      // sample rate
-		a32(8, 48000 * 4);  // byte rate
-		audioStrf[12] = 4;  // block align
-		audioStrf[14] = 16; // bits
-
-		std::vector<uint8_t> videoStrl;
-		chunk(videoStrl, "strh", strh("vids", scale, rate, frames));
-		chunk(videoStrl, "strf", videoStrf);
-		std::vector<uint8_t> audioStrl;
-		chunk(audioStrl, "strh", strh("auds", 1, 48000, 48000));
-		chunk(audioStrl, "strf", audioStrf);
-
-		std::vector<uint8_t> hdrl;
-		chunk(hdrl, "avih", std::vector<uint8_t>(56, 0));
-		list(hdrl, "strl", videoStrl);
-		list(hdrl, "strl", audioStrl);
-
-		std::vector<uint8_t> movi;
-		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(48000) * 4, 0)); // one second of silence
-		std::vector<uint8_t> moviList;
-		list(moviList, "movi", movi);
-
-		std::vector<uint8_t> file;
-		list(file, "hdrl", hdrl); // placeholder, rebuilt below with the RIFF wrapper
-		std::vector<uint8_t> aviBody;
-		putBytes(aviBody, "AVI ");
-		aviBody.insert(aviBody.end(), file.begin(), file.end());
-		aviBody.insert(aviBody.end(), moviList.begin(), moviList.end());
-		std::vector<uint8_t> out;
-		chunk(out, "RIFF", aviBody);
-		return out;
-	}
-
-	// An MP4 box: size (big-endian), type, content.
-	std::vector<uint8_t> box(const char* type, const std::vector<uint8_t>& content)
-	{
-		std::vector<uint8_t> out;
-		const auto size = static_cast<uint32_t>(content.size() + 8);
-		out.reserve(static_cast<size_t>(size));
-		for (int i = 0; i < 4; ++i)
-			out.push_back(static_cast<uint8_t>((size >> (8 * (3 - i))) & 0xff));
-		putBytes(out, type);
-		out.insert(out.end(), content.begin(), content.end());
-		return out;
-	}
-
-	// A MOV/MP4 file whose movie box has one video track: the given picture size, time scale, per-frame duration and
-	// frame count. No audio track: media.add reads it with explicit sampleRate, channels and length.
-	std::vector<uint8_t> makeMp4(int width, int height, uint32_t timescale, uint32_t frameDuration, uint32_t frames)
-	{
-		std::vector<uint8_t> tkhd(84, 0);
-		auto at = [&tkhd](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				tkhd[offset + i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
-		};
-		at(12, 1); // track id
-		at(76, static_cast<uint32_t>(width) << 16);
-		at(80, static_cast<uint32_t>(height) << 16);
-
-		std::vector<uint8_t> mdhd(24, 0);
-		auto md = [&mdhd](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				mdhd[offset + i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
-		};
-		md(12, timescale);
-		md(16, frameDuration * frames);
-
-		std::vector<uint8_t> hdlr(24, 0);
-		std::memcpy(hdlr.data() + 8, "vide", 4);
-
-		std::vector<uint8_t> stts(16, 0);
-		auto st = [&stts](size_t offset, uint32_t value)
-		{
-			for (int i = 0; i < 4; ++i)
-				stts[offset + i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
-		};
-		st(4, 1);      // one entry
-		st(8, frames); // count
-		st(12, frameDuration);
-
-		const std::vector<uint8_t> stbl = box("stts", stts);
-		const std::vector<uint8_t> minf = box("stbl", stbl);
-		std::vector<uint8_t> mdia = box("mdhd", mdhd);
-		mdia = box("hdlr", hdlr);
-		// assemble mdia properly: mdhd + hdlr + minf
-		std::vector<uint8_t> mdiaContent;
-		mdiaContent = box("mdhd", mdhd);
-		std::vector<uint8_t> h = box("hdlr", hdlr);
-		mdiaContent.insert(mdiaContent.end(), h.begin(), h.end());
-		std::vector<uint8_t> mf = box("minf", minf);
-		mdiaContent.insert(mdiaContent.end(), mf.begin(), mf.end());
-		std::vector<uint8_t> mdiaBox = box("mdia", mdiaContent);
-
-		std::vector<uint8_t> trakContent = box("tkhd", tkhd);
-		trakContent.insert(trakContent.end(), mdiaBox.begin(), mdiaBox.end());
-		const std::vector<uint8_t> trak = box("trak", trakContent);
-
-		std::vector<uint8_t> moov = box("moov", trak);
-		const std::vector<uint8_t> ftyp = box("ftyp", {'i', 's', 'o', 'm', 0, 0, 0, 0});
-
-		std::vector<uint8_t> out = ftyp;
-		out.insert(out.end(), moov.begin(), moov.end());
-		return out;
-	}
-
-	void writeFile(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)
-	{
-		std::ofstream file(path, std::ios::binary);
-		file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 	}
 
 	// Adds a media file of the given movie bytes and returns its id.
@@ -298,7 +114,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 {
 	const test::TempDir dir;
 	const auto avi = dir.path() / "clip.avi";
-	writeFile(avi, makeAvi(320, 240, 1, 25, 100)); // 25 fps, 100 frames
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 25 fps, 100 frames
 	const auto video = detail::readVideoStream(avi.u8string());
 	REQUIRE(video.has_value());
 	const VideoStream stream = video.value_or(VideoStream{});
@@ -308,7 +124,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	CHECK(stream.framesPerSecond == 25.0);
 
 	const auto pulldown = dir.path() / "pulldown.avi";
-	writeFile(pulldown, makeAvi(1920, 1080, 1001, 30000, 5994)); // 29.97 fps
+	test::writeBytes(pulldown, test::makeAvi(1920, 1080, 1001, 30000, 5994)); // 29.97 fps
 	const auto slow = detail::readVideoStream(pulldown.u8string());
 	REQUIRE(slow.has_value());
 	const VideoStream pull = slow.value_or(VideoStream{});
@@ -317,7 +133,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	CHECK_THAT(pull.framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
 
 	const auto mp4 = dir.path() / "clip.mp4";
-	writeFile(mp4, makeMp4(1280, 720, 1000, 40, 250)); // 25 fps at a 1000 tick scale
+	test::writeBytes(mp4, test::makeMp4(1280, 720, 1000, 40, 250)); // 25 fps at a 1000 tick scale
 	const auto mp4Video = detail::readVideoStream(mp4.u8string());
 	REQUIRE(mp4Video.has_value());
 	const VideoStream mp4Stream = mp4Video.value_or(VideoStream{});
@@ -327,7 +143,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	CHECK(mp4Stream.framesPerSecond == 25.0);
 
 	const auto mp4Pulldown = dir.path() / "pulldown.mp4";
-	writeFile(mp4Pulldown, makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
+	test::writeBytes(mp4Pulldown, test::makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
 	const auto mp4Slow = detail::readVideoStream(mp4Pulldown.u8string());
 	REQUIRE(mp4Slow.has_value());
 	CHECK_THAT(mp4Slow.value_or(VideoStream{}).framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
@@ -384,7 +200,7 @@ TEST_CASE("video events are added, listed, moved, trimmed, locked and removed", 
 	Client listener(engine);
 	const test::TempDir dir;
 	const auto avi = dir.path() / "clip.avi";
-	writeFile(avi, makeAvi(320, 240, 1, 25, 100)); // 4 s at 25 fps
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100)); // 4 s at 25 fps
 	const ObjectId media = addMovie(client, avi);
 	// The pool knows the file's video stream.
 	const Json mediaJson = mediaJsonOf(client, media);
@@ -407,6 +223,10 @@ TEST_CASE("video events are added, listed, moved, trimmed, locked and removed", 
 	CHECK(event.at("endSamples") == 48000 + 192000);
 	CHECK(eventNames(listener) == std::vector<std::string>{"track.added", "videoEvent.added", "history.changed"});
 
+	// Setting nothing keeps the event, emits nothing and adds no undo step.
+	CHECK(run(client, "videoEvent.set", {{"event", event.at("id")}}).at("event").at("position") == 48000);
+	CHECK(eventNames(listener).empty());
+
 	// media without a video stream is refused, as is an offset beyond the video's frames.
 	const auto wav = dir.path() / "sound.wav";
 	test::writeWav(wav, test::Audio{{}, 2, 48000});
@@ -428,19 +248,104 @@ TEST_CASE("video events are added, listed, moved, trimmed, locked and removed", 
 	CHECK_THAT(reject(client, "videoEvent.set", {{"event", event.at("id")}, {"end", 96000}}),
 		ContainsSubstring("at least one sample"));
 
+	// A media file a video event plays can't be removed.
+	CHECK_THAT(reject(client, "media.remove", {{"media", media}}), ContainsSubstring("used by video event"));
+
 	// A locked event or track refuses every change but unlocking.
 	run(client, "videoEvent.set", {{"event", event.at("id")}, {"lock", true}});
 	CHECK_THAT(
 		reject(client, "videoEvent.set", {{"event", event.at("id")}, {"position", 0}}), ContainsSubstring("locked"));
+	CHECK_THAT(
+		reject(client, "videoEvent.set", {{"event", event.at("id")}, {"lock", true}}), ContainsSubstring("locked"));
 	CHECK_THAT(reject(client, "videoEvent.remove", {{"event", event.at("id")}}), ContainsSubstring("locked"));
 	run(client, "videoEvent.set", {{"event", event.at("id")}, {"lock", false}});
 	run(client, "track.set", {{"track", track}, {"lock", true}});
 	CHECK_THAT(reject(client, "videoEvent.add", {{"media", media}, {"track", track}}), ContainsSubstring("locked"));
+	CHECK_THAT(
+		reject(client, "videoEvent.set", {{"event", event.at("id")}, {"lock", true}}), ContainsSubstring("locked"));
 	CHECK_THAT(reject(client, "videoEvent.remove", {{"event", event.at("id")}}), ContainsSubstring("locked"));
 	run(client, "track.set", {{"track", track}, {"lock", false}});
 	run(client, "videoEvent.remove", {{"event", event.at("id")}});
 	CHECK(run(client, "videoEvent.list", {{"track", track}}).at("events").empty());
 	eventNames(listener);
+}
+
+TEST_CASE("video events undo and redo", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId track = addVideoTrack(client);
+	const ObjectId event =
+		idOf(run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 48000}, {"end", 96000}})
+				.at("event"));
+	run(client, "videoEvent.set", {{"event", event}, {"offset", 5}});
+	run(client, "videoEvent.remove", {{"event", event}});
+	CHECK(run(client, "videoEvent.list").at("events").empty());
+
+	run(client, "history.undo"); // the removal
+	Json events = run(client, "videoEvent.list").at("events");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("position") == 48000);
+	CHECK(events.at(0).at("offset") == 5);
+	run(client, "history.undo"); // the offset
+	CHECK(run(client, "videoEvent.list").at("events").at(0).at("offset") == 0);
+	run(client, "history.undo"); // the event
+	CHECK(run(client, "videoEvent.list").at("events").empty());
+	run(client, "history.undo"); // the track
+	CHECK(run(client, "video.list").at("tracks").empty());
+
+	for (int step = 0; step < 3; ++step)
+		run(client, "history.redo");
+	events = run(client, "videoEvent.list").at("events");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("id") == event);
+	CHECK(events.at(0).at("position") == 48000);
+	CHECK(events.at(0).at("offset") == 5);
+}
+
+TEST_CASE("video events move between video tracks and duplicate with their track", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId upper = addVideoTrack(client);
+	const Json added = run(client, "videoEvent.add",
+		{{"media", media}, {"track", upper}, {"position", 48000}, {"end", 96000}, {"offset", 7}})
+						   .at("event");
+	const ObjectId eventId = idOf(added);
+
+	// Duplicating the track copies its video event with a new id.
+	const Json copy = run(client, "track.duplicate", {{"track", upper}}).at("track");
+	const ObjectId lower = idOf(copy);
+	CHECK(lower != upper);
+	CHECK(copy.at("type") == "video");
+	const Json copied = run(client, "videoEvent.list", {{"track", lower}}).at("events");
+	REQUIRE(copied.size() == 1);
+	CHECK(copied.at(0).at("id") != eventId);
+	CHECK(copied.at(0).at("track") == lower);
+	CHECK(copied.at(0).at("position") == 48000);
+	CHECK(copied.at(0).at("end") == 96000);
+	CHECK(copied.at(0).at("media") == media);
+	CHECK(copied.at(0).at("offset") == 7);
+
+	// Moving the event to the other video track keeps its position and offset.
+	const Json moved = run(client, "videoEvent.set", {{"event", eventId}, {"track", lower}}).at("event");
+	CHECK(moved.at("track") == lower);
+	CHECK(moved.at("positionSamples") == 48000);
+	CHECK(moved.at("endSamples") == 96000);
+	CHECK(moved.at("offset") == 7);
+	CHECK(run(client, "videoEvent.list", {{"track", upper}}).at("events").empty());
+	CHECK(run(client, "video.list").at("tracks") == Json::array({upper, lower}));
+
+	// With two video tracks, duplicating one more is refused.
+	CHECK_THAT(reject(client, "track.duplicate", {{"track", lower}}), ContainsSubstring("at most 2 video tracks"));
 }
 
 TEST_CASE("the lower unmuted video track plays, and video.frameAt maps a position to the video's frame", "[unit]")
@@ -449,10 +354,10 @@ TEST_CASE("the lower unmuted video track plays, and video.frameAt maps a positio
 	Client client(engine);
 	const test::TempDir dir;
 	const auto avi = dir.path() / "clip.avi";
-	writeFile(avi, makeAvi(320, 240, 1, 25, 100));
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 	const ObjectId media = addMovie(client, avi);
 	const auto mp4 = dir.path() / "pulldown.mp4";
-	writeFile(mp4, makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
 	const ObjectId pulldown = idOf(
 		run(client, "media.add", {{"path", mp4.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
 			.at("media"));
@@ -512,7 +417,7 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 	CHECK_THAT(reject(client, "video.adoptFrameRate"), ContainsSubstring("no video event"));
 
 	const auto mp4 = dir.path() / "pulldown.mp4";
-	writeFile(mp4, makeMp4(640, 480, 30000, 1001, 3000));
+	test::writeBytes(mp4, test::makeMp4(640, 480, 30000, 1001, 3000));
 	const ObjectId media = idOf(
 		run(client, "media.add", {{"path", mp4.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
 			.at("media"));
@@ -527,7 +432,7 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 
 	// A rate none of the supported ones follows is refused.
 	const auto odd = dir.path() / "odd.mp4";
-	writeFile(odd, makeMp4(640, 480, 1000, 50, 100)); // 20 fps
+	test::writeBytes(odd, test::makeMp4(640, 480, 1000, 50, 100)); // 20 fps
 	const ObjectId oddMedia = idOf(
 		run(client, "media.add", {{"path", odd.u8string()}, {"sampleRate", 48000}, {"channels", 2}, {"length", 48000}})
 			.at("media"));
@@ -542,7 +447,7 @@ TEST_CASE("removing a video track removes its events, and empty tracks include v
 	Client client(engine);
 	const test::TempDir dir;
 	const auto avi = dir.path() / "clip.avi";
-	writeFile(avi, makeAvi(320, 240, 1, 25, 100));
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 	const ObjectId media = addMovie(client, avi);
 	const ObjectId track = addVideoTrack(client);
 	run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}});
@@ -616,7 +521,7 @@ TEST_CASE("a project with video tracks, events and media video saves and loads",
 		Engine engine;
 		Client client(engine);
 		const auto avi = dir.path() / "clip.avi";
-		writeFile(avi, makeAvi(320, 240, 1, 25, 100));
+		test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 		media = addMovie(client, avi);
 		track = addVideoTrack(client);
 		run(client, "track.set", {{"track", track}, {"showFrameNumbers", true}, {"name", "Film"}});

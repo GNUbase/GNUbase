@@ -1747,6 +1747,12 @@ namespace gnubase::engine
 		bool lock = false;       // videoEvent.* commands don't move, resize or remove it
 	};
 
+	inline bool operator==(const VideoEvent& a, const VideoEvent& b)
+	{
+		return std::tie(a.id, a.track, a.position, a.end, a.media, a.offset, a.lock) ==
+			std::tie(b.id, b.track, b.position, b.end, b.media, b.offset, b.lock);
+	}
+
 	// An arranger event (#167, reference manual p. 404): a section of the project on the arranger track, in its time
 	// base, at least one sample long.
 	struct ArrangerEvent
@@ -2889,11 +2895,11 @@ namespace gnubase::engine
 	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
 	time::Samples delaySamples(const Project& project, const Channel& channel);
 
-	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
-	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	// The project's video tracks (#198), in track list order from top to bottom.
 	std::vector<ObjectId> videoTracks(const Project& project);
 
+	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
+	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
 
 	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).

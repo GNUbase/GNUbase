@@ -3,8 +3,6 @@
 
 #include "ui/enginebinding.h"
 
-#include <RmlUi/Core/EventListener.h>
-
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -28,19 +26,18 @@ namespace gnubase::ui
 {
 	class StringTable;
 
-	class VideoPlayer final : private Rml::EventListener
+	class VideoPlayer final
 	{
 	public:
 		VideoPlayer(EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document,
 			std::function<int64_t()> playbackPosition);
-		~VideoPlayer() override;
+		~VideoPlayer();
 		VideoPlayer(const VideoPlayer&) = delete;
 		VideoPlayer& operator=(const VideoPlayer&) = delete;
 		VideoPlayer(VideoPlayer&&) = delete;
 		VideoPlayer& operator=(VideoPlayer&&) = delete;
 
 	private:
-		void ProcessEvent(Rml::Event& event) override;
 		// Asks video.frameAt where the position is and shows the frame's timecode, or the no-video text.
 		void showFrame(int64_t position);
 		// Reads video.get and applies what the window shows from it: the timecode's visibility and position.

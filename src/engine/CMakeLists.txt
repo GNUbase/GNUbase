@@ -422,7 +422,7 @@ add_library(gnubase-engine STATIC
 	media/diskspace.cpp media/diskspace.h
 	media/medialibrary.cpp media/medialibrary.h
 	media/png.cpp media/png.h
-media/video.cpp media/video.h
+	media/video.cpp media/video.h
 	media/videostream.cpp media/videostream.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h

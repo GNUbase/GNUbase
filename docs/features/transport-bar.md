@@ -53,7 +53,7 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   throw `std::invalid_argument`, and so does a command or parameters that `KeyCommands::check` refuses, which `AppUi`
   passes in. A window whose controls are refused closes again with an error logged, as one whose document doesn't
   load.
-- - **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
+- **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
   Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
   `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
   it was. Return to Start Position on Stop below them is `transport.toggle` `returnToStart`, checked while it is on

@@ -1125,6 +1125,8 @@ namespace gnubase::engine
 						{"audioEvents", found.events}, {"rootKeysDiffer", found.differ},
 						{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}});
 				}
+				for (const auto& [id, event] : project.videoEvents)
+					usedMedia.insert(event.media);
 				Json folders = Json::array();
 				for (const auto& [id, folder] : project.poolFolders)
 					folders.push_back(toJson(folder));
@@ -1301,9 +1303,10 @@ namespace gnubase::engine
 
 		add(engine,
 			{"pool.removeUnused", 1,
-				"Removes the clips that no audio event or sampler track uses, then the media files that no clip uses, "
-				"from the pool (reference manual p. 747), as one undo step. Clips in the Trash folder stay there. The "
-				"files stay on disk. Returns the ids removed.",
+				"Removes the clips that no audio event or sampler track uses, then the media files that no clip or "
+				"video event uses, from the pool (reference manual p. 747), as one undo step. Clips in the Trash "
+				"folder "
+				"stay there. The files stay on disk. Returns the ids removed.",
 				objectSchema({}), objectSchema({{"clips", ids}, {"media", ids}}, {"clips", "media"}), false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1327,6 +1330,8 @@ namespace gnubase::engine
 					if (clip.sourceMedia != 0)
 						used.insert(clip.sourceMedia);
 				}
+				for (const auto& [id, event] : project.videoEvents)
+					used.insert(event.media);
 				Json media = Json::array();
 				for (auto file = project.media.begin(); file != project.media.end();)
 				{
@@ -1499,6 +1504,8 @@ namespace gnubase::engine
 				files.erase(clip.media);
 				files.erase(clip.sourceMedia);
 			}
+			for (const auto& [id, event] : project.videoEvents)
+				files.erase(event.media);
 			files.erase(0); // no source file
 			Json media = Json::array();
 			for (const ObjectId file : files)
@@ -1548,9 +1555,9 @@ namespace gnubase::engine
 
 		add(engine,
 			{"media.removeMissing", 1,
-				"Removes the media files that are missing from the pool with their clips and the audio events that "
-				"play them (reference manual p. 752), as one undo step; sampler tracks that play them are left without "
-				"a sample. Returns the ids removed.",
+				"Removes the media files that are missing from the pool with their clips, the audio events that play "
+				"them and their video events (reference manual p. 752), as one undo step; sampler tracks that play "
+				"them are left without a sample. Returns the ids removed.",
 				objectSchema({}),
 				objectSchema({{"media", ids}, {"clips", ids}, {"events", ids}}, {"media", "clips", "events"}), false},
 			[removeEventsOf](Project& project, CommandContext& context)
@@ -1590,6 +1597,16 @@ namespace gnubase::engine
 						project.clips.erase(clipId);
 						context.emit("clip.removed", {{"clip", clipId}});
 						clips.push_back(clipId);
+					}
+					std::vector<ObjectId> videoEvents;
+					for (const auto& [id, event] : project.videoEvents)
+						if (event.media == mediaId)
+							videoEvents.push_back(id);
+					for (const ObjectId eventId : videoEvents)
+					{
+						project.videoEvents.erase(eventId);
+						context.emit("videoEvent.removed", {{"event", eventId}});
+						events.push_back(eventId);
 					}
 					project.media.erase(mediaId);
 					context.emit("media.removed", {{"media", mediaId}});

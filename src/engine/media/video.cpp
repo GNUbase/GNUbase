@@ -39,6 +39,24 @@ namespace gnubase::engine
 		}
 	}
 
+	Json toJson(const VideoStream& video)
+	{
+		return {{"width", video.width}, {"height", video.height}, {"frames", video.frames},
+			{"framesPerSecond", video.framesPerSecond}};
+	}
+
+	VideoStream videoStreamFromJson(const Json& json)
+	{
+		VideoStream video;
+		video.width = json.at("width").get<int>();
+		video.height = json.at("height").get<int>();
+		video.frames = json.at("frames").get<int64_t>();
+		video.framesPerSecond = json.at("framesPerSecond").get<double>();
+		if (video.width <= 0 || video.height <= 0 || video.frames <= 0 || video.framesPerSecond <= 0.0)
+			throw std::invalid_argument("not a video stream: " + json.dump());
+		return video;
+	}
+
 	bool operator==(const VideoSettings& a, const VideoSettings& b)
 	{
 		return std::tie(a.outputDevice, a.offsetMs, a.colorSpace, a.filesColorSpace, a.showTimecode, a.timecodePosition,

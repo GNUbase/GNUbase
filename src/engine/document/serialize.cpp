@@ -16,6 +16,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/document/warp.h"
+#include "engine/media/video.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
@@ -2131,11 +2132,11 @@ namespace gnubase::engine
 			{"articulationMaps", toJsonArray(project.articulationMaps)}, {"patterns", toJsonArray(project.patterns)},
 			{"layered", layeredJson(project)}, {"modulators", modulatorsJson(project)},
 			{"inputTransformer", midi::toJson(project.inputTransformer)}, {"virginTerritory", project.virginTerritory},
-			{"adm", toJson(project.adm)},
-			{"automationSettings", toJson(project.automationSettings)}, {"ccAutomation", toJson(project.ccAutomation)},
-			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
-			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
-			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"adm", toJson(project.adm)}, {"automationSettings", toJson(project.automationSettings)},
+			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
+			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
+			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
+			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -4567,8 +4568,18 @@ namespace gnubase::engine
 			event.media = item.at("media").get<ObjectId>();
 			event.offset = item.value("offset", 0);
 			event.lock = item.value("lock", false);
-			if (project.media.count(event.media) == 0)
-				throw std::invalid_argument("video event " + std::to_string(event.id) + " plays no media file");
+			const std::string name = "video event " + std::to_string(event.id);
+			if (event.position.value < 0 || event.end.value <= event.position.value ||
+				event.end.value > longestPosition(project, timeBase))
+				throw std::invalid_argument(
+					name + " must have a position and an end at least one sample after it, within the project");
+			const auto media = project.media.find(event.media);
+			if (media == project.media.end())
+				throw std::invalid_argument(name + " plays no media file");
+			if (!media->second.video)
+				throw std::invalid_argument(name + " plays a media file without a video stream");
+			if (event.offset < 0 || event.offset >= media->second.video->frames)
+				throw std::invalid_argument(name + " starts outside the video's frames");
 			project.videoEvents[event.id] = event;
 		}
 		project.activeMarkerTrack = json.value("activeMarkerTrack", ObjectId{0});

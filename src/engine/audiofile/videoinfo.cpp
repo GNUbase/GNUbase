@@ -8,6 +8,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -194,7 +195,8 @@ namespace gnubase::engine::detail
 					if (size - boxHeader > maxMovieBox)
 						return std::nullopt;
 					movie.resize(static_cast<size_t>(size - boxHeader));
-					if (!readAt(file, static_cast<int64_t>(at + boxHeader), movie.data(), static_cast<int64_t>(movie.size())))
+					if (!readAt(file, static_cast<int64_t>(at + boxHeader), movie.data(),
+							static_cast<int64_t>(movie.size())))
 						return std::nullopt;
 				}
 				at += static_cast<int64_t>(size);

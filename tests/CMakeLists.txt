@@ -6,6 +6,7 @@ add_library(gnubase-testutils STATIC
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
 	testutils/heldjob.cpp testutils/heldjob.h
 	testutils/library.h
+	testutils/moviefiles.h
 	testutils/pseudoaudit.h
 	testutils/schemaguards.h
 	testutils/slowframe.h
@@ -329,8 +330,6 @@ add_executable(gnubase-tests
 	transportstate_tests.cpp
 	transpose_tests.cpp
 	transpose_ui_tests.cpp
-	videotrack_tests.cpp
-	video_ui_tests.cpp
 	uiapp.cpp
 	uiapp.h
 	uiapp_tests.cpp
@@ -338,6 +337,8 @@ add_executable(gnubase-tests
 	uisettings_tests.cpp
 	uithemes_tests.cpp
 	uitools_tests.cpp
+	videotrack_tests.cpp
+	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp

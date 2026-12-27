@@ -24,6 +24,10 @@ namespace gnubase::engine::settings
 
 namespace gnubase::engine
 {
+	Json toJson(const VideoStream& video);
+	// Throws std::invalid_argument on values that don't make a video stream.
+	VideoStream videoStreamFromJson(const Json& json);
+
 	// The video output and player settings (reference manual pp. 1531-1533), kept as one "video.settings" user
 	// setting, so they are the same in every project, like the reference keeps the offset per output device.
 	struct VideoSettings

@@ -4,7 +4,6 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
-
 #include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
@@ -1091,6 +1090,11 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_videoPlayer && m_shell.find(m_videoPlayerWindow) == nullptr)
+				{
+					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
+					m_videoSettingsChanged.reset();
+				}
 				// The project window selects events, markers, arranger, tempo or time signature events: an event
 				// selected deselects the others.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->selection() != m_eventSelection)
@@ -1258,18 +1262,6 @@ namespace gnubase::app
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
 			"needs a codec library GNUbase doesn't have yet, so the window shows the frame's timecode (video.frameAt).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleVideoPlayer(); }); }});
-		m_keys.add({"videoPlayer.fullscreen",
-			"Sets the video player window to full screen (Fullscreen Mode, reference "
-			"manual p. 1533): it is maximized while it is on.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
-			{
-				m_shell.post(
-					[this]
-					{
-						if (m_shell.find(m_videoPlayerWindow) != nullptr)
-							m_shell.setMaximized(m_videoPlayerWindow, true);
-					});
-			}});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -3876,8 +3868,12 @@ namespace gnubase::app
 			std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(m_videoPlayerWindow), document);
 		m_videoPlayer = std::make_unique<ui::VideoPlayer>(
 			m_binding, m_strings, document, [this] { return m_engine.playbackPosition(); });
-		m_videoSettingsChanged =
-			m_binding.on("video.changed", [this](const engine::Event&) { applyVideoPlayerSize(); });
+		m_videoSettingsChanged = m_binding.on("settings.changed",
+			[this](const engine::Event& event)
+			{
+				if (event.data.at("values").contains("video.settings"))
+					applyVideoPlayerSize();
+			});
 		applyVideoPlayerSize();
 		m_docking.saveWindows();
 		return m_videoPlayer.get();
@@ -3899,8 +3895,7 @@ namespace gnubase::app
 					return;
 				}
 				m_shell.setMaximized(m_videoPlayerWindow, false);
-				// The playing video's own size at the mode's scale: the media file of the lowest unmuted video track's
-				// event (reference manual p. 1530).
+				// The playing video's own size at the mode's scale.
 				double scale = 1.0;
 				if (mode == "quarter")
 					scale = 0.25;
@@ -3908,34 +3903,35 @@ namespace gnubase::app
 					scale = 0.5;
 				else if (mode == "double")
 					scale = 2.0;
-				m_binding.sendQuietly("project.get", engine::Json::object(),
-					[this, scale](const engine::Result& read)
+				const engine::Json framePosition = {{"position", m_engine.playbackPosition()}};
+				m_binding.sendQuietly("video.frameAt", framePosition,
+					[this, scale](const engine::Result& frame)
 					{
-						if (!read.ok() || m_shell.find(m_videoPlayerWindow) == nullptr)
+						if (!frame.ok() || m_shell.find(m_videoPlayerWindow) == nullptr ||
+							frame.value.at("event").is_null())
 							return;
-						const engine::Json& project = read.value;
-						std::map<uint64_t, const engine::Json*> media;
-						for (const engine::Json& item : project.at("media"))
-							media[item.at("id").get<uint64_t>()] = &item;
-						const engine::Json* video = nullptr;
-						for (const engine::Json& track : project.at("tracks"))
-						{
-							if (track.at("type") != "video" || track.value("mute", false))
-								continue;
-							for (const engine::Json& event : project.value("videoEvents", engine::Json::array()))
-								if (event.at("track") == track.at("id"))
-								{
-									const auto found = media.find(event.at("media").get<uint64_t>());
-									if (found != media.end() && found->second->contains("video"))
-										video = &found->second->at("video");
-								}
-						}
-						if (video == nullptr)
-							return;
-						ui::Rect bounds = m_shell.bounds(m_videoPlayerWindow);
-						bounds.width = static_cast<int>(video->at("width").get<double>() * scale);
-						bounds.height = static_cast<int>(video->at("height").get<double>() * scale);
-						m_shell.setBounds(m_videoPlayerWindow, bounds);
+						const engine::Json eventId = frame.value.at("event");
+						m_binding.sendQuietly("project.get", engine::Json::object(),
+							[this, scale, eventId](const engine::Result& read)
+							{
+								if (!read.ok() || m_shell.find(m_videoPlayerWindow) == nullptr)
+									return;
+								const engine::Json& project = read.value;
+								uint64_t mediaId = 0;
+								for (const engine::Json& event : project.value("videoEvents", engine::Json::array()))
+									if (event.at("id") == eventId)
+										mediaId = event.at("media").get<uint64_t>();
+								const engine::Json* video = nullptr;
+								for (const engine::Json& item : project.at("media"))
+									if (item.at("id") == mediaId && item.contains("video"))
+										video = &item.at("video");
+								if (video == nullptr)
+									return;
+								ui::Rect bounds = m_shell.bounds(m_videoPlayerWindow);
+								bounds.width = static_cast<int>(video->at("width").get<double>() * scale);
+								bounds.height = static_cast<int>(video->at("height").get<double>() * scale);
+								m_shell.setBounds(m_videoPlayerWindow, bounds);
+							});
 					});
 			});
 	}
