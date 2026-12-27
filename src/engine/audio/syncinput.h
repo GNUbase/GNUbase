@@ -30,12 +30,13 @@ namespace gnubase::engine
 		static constexpr time::Samples g_stop = -1;                // follow(): the transport stops
 
 		// Before the transport plays the block that starts at device frame blockStart: timecode has the quarter frames
-		// (F1) that came in, at their offsets. They arrived a block earlier (midi::InputQueue), and the block sounds
-		// latency frames later, so the transport's position at the block's first frame is the timecode's at a quarter
-		// frame plus frames - its offset + latency. playing and position say what the transport does at that frame.
-		// The project's frame rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30
-		// drop or 30), and its start time where the timecode is. Returns where the transport has to play from at
-		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep.
+		// (F1) that came in, at their offsets, and MTC's full-frame SysEx (F0 7F 7F 01 01 ... F7) as the whole
+		// timecode at once. They arrived a block earlier (midi::InputQueue), and the block sounds latency frames later,
+		// so the transport's position at the block's first frame is the timecode's at a quarter frame plus frames -
+		// its offset + latency. playing and position say what the transport does at that frame. The project's frame
+		// rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30 drop or 30), and its
+		// start time where the timecode is. Returns where the transport has to play from at that frame (it locks, or
+		// follows a jump or drift of more than a frame), g_stop or g_keep.
 		//
 		// A start or a move waits until the audio tracks' disk streams are cued there (CuedChase, #2318).
 		time::Samples follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,

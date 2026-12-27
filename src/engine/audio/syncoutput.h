@@ -94,7 +94,8 @@ namespace gnubase::engine
 		// Command thread: the user setting sync.setup, all settings or some; the others get their defaults. Emits
 		// sync.changed if they changed.
 		void apply(const Json& setup, CommandContext* context);
-		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it.
+		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it,
+		// and posts the machine control SysEx that came in at the machine control input (sync.machineControl).
 		void poll();
 
 		// Audio thread, after the graph processed the block: makes its messages and queues them for the ports, at
@@ -153,6 +154,10 @@ namespace gnubase::engine
 		};
 
 		Json status() const; // the settings with the status, as sync.get returns them
+		// Command thread: applies a machine control command that came in at the machine control input (the
+		// sync.machineControl command the cue thread posts): the transport commands move the transport, the record
+		// commands arm or disarm the audio tracks they select.
+		void applyMachineControl(CommandContext& context);
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
 		// Returns whether the output took it.
 		bool mmcSend(const audio::MidiMessage& message);

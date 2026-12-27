@@ -119,9 +119,23 @@ namespace gnubase::midi
 					reinterpret_cast<DWORD_PTR>(this), CALLBACK_FUNCTION);
 				if (result != MMSYSERR_NOERROR)
 					throw failure("cannot open the MIDI input", result, true);
+				for (size_t i = 0; i < m_sysexHeaders.size(); ++i)
+				{
+					MIDIHDR& header = m_sysexHeaders[i];
+					header.lpData = reinterpret_cast<LPSTR>(m_sysexBuffers[i].data());
+					header.dwBufferLength = static_cast<DWORD>(m_sysexBuffers[i].size());
+					header.dwUser = i; // which buffer this header carries
+					result = midiInAddBuffer(m_handle, &header, sizeof(header));
+					if (result != MMSYSERR_NOERROR)
+					{
+						midiInClose(m_handle);
+						throw failure("cannot post a SysEx buffer to the MIDI input", result, true);
+					}
+				}
 				result = midiInStart(m_handle);
 				if (result != MMSYSERR_NOERROR)
 				{
+					midiInReset(m_handle);
 					midiInClose(m_handle);
 					throw failure("cannot start the MIDI input", result, true);
 				}
@@ -131,6 +145,8 @@ namespace gnubase::midi
 			{
 				midiInStop(m_handle);
 				midiInReset(m_handle);
+				for (MIDIHDR& header : m_sysexHeaders)
+					midiInUnprepareHeader(m_handle, &header, sizeof(header));
 				midiInClose(m_handle);
 			}
 
@@ -138,28 +154,73 @@ namespace gnubase::midi
 			WinmmInput& operator=(const WinmmInput&) = delete;
 
 		private:
-			// WinMM's thread. SysEx (MIM_LONGDATA) isn't carried.
+			// WinMM's thread. Short messages come as MIM_DATA; a SysEx as MIM_LONGDATA in the buffers posted above.
 			static void CALLBACK received(
-				HMIDIIN /*handle*/, UINT message, DWORD_PTR instance, DWORD_PTR packed, DWORD_PTR /*milliseconds*/)
+				HMIDIIN handle, UINT message, DWORD_PTR instance, DWORD_PTR packed, DWORD_PTR /*milliseconds*/)
 			{
-				if (message != MIM_DATA)
-					return;
-				const HostTime time = hostTime(); // finer than WinMM's milliseconds
-				audio::MidiMessage midi;
-				midi.bytes = {static_cast<uint8_t>(packed), static_cast<uint8_t>(packed >> 8U),
-					static_cast<uint8_t>(packed >> 16U)};
-				const int size = messageSize(midi.bytes[0]);
-				if (size == 0)
-					return;
-				midi.size = static_cast<uint8_t>(size);
-				for (size_t i = midi.size; i < midi.bytes.size(); ++i)
-					midi.bytes[i] = 0;
 				// NOLINTNEXTLINE(performance-no-int-to-ptr): WinMM hands the instance back as an integer
-				reinterpret_cast<WinmmInput*>(instance)->m_receiver(midi, time);
+				WinmmInput& self = *reinterpret_cast<WinmmInput*>(instance);
+				const HostTime time = hostTime(); // finer than WinMM's milliseconds
+				if (message == MIM_DATA)
+				{
+					audio::MidiMessage midi;
+					midi.bytes = {static_cast<uint8_t>(packed), static_cast<uint8_t>(packed >> 8U),
+						static_cast<uint8_t>(packed >> 16U)};
+					const int size = messageSize(midi.bytes[0]);
+					if (size == 0)
+						return;
+					midi.size = static_cast<uint8_t>(size);
+					for (size_t i = midi.size; i < midi.bytes.size(); ++i)
+						midi.bytes[i] = 0;
+					self.m_receiver(midi, time);
+					return;
+				}
+				if (message != MIM_LONGDATA && message != MIM_LONGERROR)
+					return;
+				MIDIHDR* header = reinterpret_cast<MIDIHDR*>(packed);
+				if (message == MIM_LONGDATA)
+					self.takeSysex(*header, time);
+				else
+					self.m_sysexSize = 0; // the driver dropped part of it: the message is lost
+				// The buffer is done; post it again for the next SysEx.
+				header->dwBytesRecorded = 0;
+				midiInAddBuffer(handle, header, sizeof(MIDIHDR));
 			}
+
+			// Assembles one SysEx header's chunk into m_sysex and sends the message once it is complete: WinMM delivers
+			// a whole SysEx in one header when it fits, but a longer one may come in pieces; one that doesn't fit a
+			// message is dropped.
+			void takeSysex(const MIDIHDR& header, HostTime time)
+			{
+				const std::array<uint8_t, g_sysexBuffer>& buffer = m_sysexBuffers[static_cast<size_t>(header.dwUser)];
+				const size_t recorded = std::min<size_t>(header.dwBytesRecorded, buffer.size());
+				for (size_t i = 0; i < recorded; ++i)
+				{
+					if (m_sysexSize >= audio::MidiMessage::g_maxBytes)
+					{
+						m_sysexSize = 0; // doesn't fit a message: dropped
+						return;
+					}
+					m_sysex[m_sysexSize++] = buffer[i];
+				}
+				if (m_sysexSize == 0 || (m_sysex[m_sysexSize - 1] != 0xF7 && (header.dwFlags & MHDR_DONE) == 0))
+					return; // more of it comes in another header
+				audio::MidiMessage midi;
+				midi.size = m_sysexSize;
+				std::copy(m_sysex.data(), m_sysex.data() + m_sysexSize, midi.bytes.begin());
+				m_sysexSize = 0;
+				m_receiver(midi, time);
+			}
+
+			static constexpr size_t g_sysexBuffers = 4;
+			static constexpr size_t g_sysexBuffer = 512; // bytes per posted SysEx header
 
 			HMIDIIN m_handle = nullptr;
 			Receiver m_receiver;
+			std::array<std::array<uint8_t, g_sysexBuffer>, g_sysexBuffers> m_sysexBuffers{};
+			std::array<MIDIHDR, g_sysexBuffers> m_sysexHeaders{};
+			std::array<uint8_t, audio::MidiMessage::g_maxBytes> m_sysex{};
+			uint8_t m_sysexSize = 0;
 		};
 
 		// WinMM sends at once; a thread sends what is scheduled for later.

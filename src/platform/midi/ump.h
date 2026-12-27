@@ -3,6 +3,7 @@
 
 #include "platform/audio/device.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -39,8 +40,75 @@ namespace gnubase::midi
 	// The messages of a system (UMP type 1) or MIDI 1.0 channel voice (type 2) packet: one, or none for the others.
 	bool decodeMidi1(uint32_t word, audio::MidiMessage& message) noexcept;
 
-	// Calls handle(group, message) for each message of whole packets. SysEx (types 3 and 5) isn't carried.
-	template <typename Handle> void readPackets(const uint32_t* words, size_t count, Handle&& handle)
+	// Assembles the SysEx messages an input receives as data packets (UMP types 3, SysEx7, and 5, SysEx8) into whole
+	// messages (0xF0 ... 0xF7): one per input port, fed each packet by readPackets. Allocates nothing, so an input's
+	// callback may run on a real-time thread.
+	class SysexInput
+	{
+	public:
+		// One data packet, words its first word: sysex8 for type 5 (four words), else type 3 (two words).
+		// handle(message) is called for each whole SysEx that completes.
+		template <typename Handle> void packet(const uint32_t* words, bool sysex8, Handle&& handle) noexcept
+		{
+			// 0 complete, 1 start, 2 continue, 3 end.
+			const auto status = static_cast<uint8_t>((words[0] >> 20U) & 0xFU);
+			const auto count = static_cast<uint8_t>((words[0] >> 16U) & 0xFU);
+			if (count > (sysex8 ? 13U : 6U))
+			{
+				m_size = 0;
+				return;
+			}
+			if (status <= 1U) // complete or start: a new SysEx begins
+			{
+				m_size = 0;
+				m_bytes[m_size++] = 0xF0;
+			}
+			if (m_size == 0) // continue or end without a start: dropped
+				return;
+			for (uint8_t i = 0; i < count; ++i)
+			{
+				if (m_size >= audio::MidiMessage::g_maxBytes - 1) // no room for this byte and the F7: dropped
+				{
+					m_size = 0;
+					return;
+				}
+				m_bytes[m_size++] = static_cast<uint8_t>(data(words, sysex8, i));
+			}
+			if (status == 0 || status == 3U) // complete or end
+			{
+				m_bytes[m_size++] = 0xF7;
+				audio::MidiMessage message;
+				message.size = m_size;
+				std::copy(m_bytes.data(), m_bytes.data() + m_size, message.bytes.begin());
+				handle(message);
+				m_size = 0;
+			}
+		}
+
+	private:
+		// The packet's i-th data byte: two in the first word's low half and four in the second; type 5 goes on with
+		// four in the third word and three in the fourth.
+		static uint32_t data(const uint32_t* words, bool sysex8, uint8_t i) noexcept
+		{
+			if (i < 2)
+				return (words[0] >> (8U * (1U - i))) & 0xFFU;
+			if (i < 6)
+				return (words[1] >> (8U * (5U - i))) & 0xFFU;
+			if (!sysex8)
+				return 0;
+			if (i < 10)
+				return (words[2] >> (8U * (9U - i))) & 0xFFU;
+			return (words[3] >> (8U * (12U - i))) & 0xFFU;
+		}
+
+		std::array<uint8_t, audio::MidiMessage::g_maxBytes> m_bytes{};
+		uint8_t m_size = 0;
+	};
+
+	// Calls handle(group, message) for each message of whole packets; the SysEx ones (types 3 and 5) go through
+	// sysexByGroup[group] and come out whole.
+	template <typename Handle>
+	void readPackets(const uint32_t* words, size_t count, std::array<SysexInput, 16>& sysexByGroup, Handle&& handle)
 	{
 		for (size_t i = 0; i < count;)
 		{
@@ -49,14 +117,22 @@ namespace gnubase::midi
 			if (size > count - i)
 				return;
 			const auto group = static_cast<uint8_t>((words[i] >> 24U) & 0xFU);
-			std::array<audio::MidiMessage, 4> messages;
-			size_t made = 0;
-			if (type == 1 || type == 2)
-				made = decodeMidi1(words[i], messages[0]) ? 1 : 0;
-			else if (type == 4)
-				made = receiveMidi2Voice(words[i], words[i + 1], messages);
-			for (size_t each = 0; each < made; ++each)
-				handle(group, messages.at(each));
+			if (type == 3 || type == 5)
+			{
+				sysexByGroup.at(group).packet(words + i, type == 5,
+					[&handle, group](const audio::MidiMessage& message) { handle(group, message); });
+			}
+			else
+			{
+				std::array<audio::MidiMessage, 4> messages;
+				size_t made = 0;
+				if (type == 1 || type == 2)
+					made = decodeMidi1(words[i], messages[0]) ? 1 : 0;
+				else if (type == 4)
+					made = receiveMidi2Voice(words[i], words[i + 1], messages);
+				for (size_t each = 0; each < made; ++each)
+					handle(group, messages.at(each));
+			}
 			i += size;
 		}
 	}

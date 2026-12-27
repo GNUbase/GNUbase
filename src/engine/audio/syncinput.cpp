@@ -12,6 +12,14 @@ namespace gnubase::engine
 		{
 			return rate.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0);
 		}
+
+		// Whether the message is MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7).
+		bool isFullFrame(const audio::MidiMessage& message) noexcept
+		{
+			return message.size >= 10 && message.bytes[0] == 0xF0 && message.bytes[1] == 0x7F &&
+				message.bytes[2] == 0x7F && message.bytes[3] == 0x01 && message.bytes[4] == 0x01 &&
+				message.bytes[9] == 0xF7;
+		}
 	}
 
 	time::FrameRate SyncFollower::rateOf(int code, time::FrameRate project) noexcept
@@ -89,13 +97,53 @@ namespace gnubase::engine
 		m_chase.takeAnswers();
 		uint32_t offset = 0;
 		bool received = false;
+		bool quarters = false; // quarter frames came in this block
 		for (const audio::MidiMessage& message : timecode)
 		{
-			if (message.bytes[0] != 0xF1 || message.size < 2 || blockStart + message.offset < m_ignoreUntil)
+			const int64_t at = blockStart + message.offset;
+			if (at < m_ignoreUntil)
 				continue;
-			receive(message.bytes[1], blockStart + message.offset, projectRate);
-			offset = message.offset;
-			received = true;
+			if (message.bytes[0] == 0xF1 && message.size >= 2)
+			{
+				receive(message.bytes[1], at, projectRate);
+				offset = message.offset;
+				received = true;
+				quarters = true;
+			}
+		}
+		// MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7), when no quarter frames came in the same block — they
+		// carry the position then, and the full frame beside them would count it twice: it carries a whole timecode
+		// at once, where its eight quarter frames would carry it over two frames. It counts as one frame of the run,
+		// so that a lone full frame (a locate while the master stands) doesn't lock.
+		if (!quarters)
+		{
+			for (const audio::MidiMessage& message : timecode)
+			{
+				if (!isFullFrame(message))
+					continue;
+				const int64_t at = blockStart + message.offset;
+				if (at < m_ignoreUntil)
+					continue;
+				const uint8_t hours = message.bytes[5];
+				const int code = (hours >> 5) & 3;
+				time::Timecode full;
+				full.hours = hours & 0x1F;
+				full.minutes = message.bytes[6];
+				full.seconds = message.bytes[7];
+				full.frames = message.bytes[8];
+				const int64_t quarter = time::toFrameNumber(full, rateOf(code, projectRate)) * 4 + 7;
+				m_last = at;
+				m_piece = 7;
+				if (m_known && (quarter != m_quarter || code != m_code))
+					m_run = 4; // a jump or another frame count: the run starts with this timecode
+				else
+					m_run += 4;
+				m_quarter = quarter;
+				m_known = true;
+				m_code = code;
+				offset = message.offset;
+				received = true;
+			}
 		}
 		const time::FrameRate rate = rateOf(m_code < 0 ? 1 : m_code, projectRate);
 		const double perQuarter = sampleRate / quartersPerSecond(rate);
