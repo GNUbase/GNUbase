@@ -489,10 +489,15 @@ namespace gnubase::app
 			const std::string& merge = {});
 		// The first part of the target with notes to make a groove of, or 0.
 		uint64_t groovePart(const QuantizeTarget& target) const;
-		// The quantize panel's commands for several audio tracks (#145): command with parameters on the project
-		// window's selected audio events and the events of its selected audio parts.
+		// The quantize panel's commands for several audio tracks (#145): command with parameters on the audio part
+		// editor's selected events, or else the project window's selected audio events and the events of its selected
+		// audio parts.
 		void quantizeAudioTracks(const std::string& command, engine::Json parameters);
-		// The project window's selected audio events and the events of its selected audio parts.
+		// The open audio part editor whose selected events the quantize panel's audio sections act on, "window" or
+		// "lower", and those events, or nothing when no open audio part editor has selected events.
+		std::optional<std::pair<std::string, std::vector<uint64_t>>> audioEditorSelection() const;
+		// The open audio part editor's selected events, or else the project window's selected audio events and the
+		// events of its selected audio parts.
 		std::vector<uint64_t> selectedAudioEvents() const;
 		// The quantize panel's Hitpoint Tracks: [{track, name}] of the tracks of selectedAudioEvents whose clips have
 		// hitpoints, in the project's track order.

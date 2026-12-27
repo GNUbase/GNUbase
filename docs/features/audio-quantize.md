@@ -212,27 +212,29 @@ as a preset, so it is on every Quantize Presets menu.
   quantizing on Create (`#quantize-create-markers`; the other one is `.hidden`), and Crossfade Length
   (`#quantize-crossfade-length`) with Crossfade (`#quantize-crossfade`). Reset (`#quantize-slice-reset`) is next to
   Slice and sends `quantize.resetSlices`; with warp quantizing on, Reset (`#quantize-markers-reset`) is next to Create
-  and sends `quantize.resetWarpMarkers`. Each sends its engine command with the
-  selected audio events and those of the selected audio parts.
-- **Cutting positions** (p. 378): while the panel is open with Slice Rules (warp quantizing off), the project
-  window marks where Slice would cut the selected audio events with a vertical `.cutting-position` line over the
-  event lanes. The panel asks `quantize.slicePositions` with its Range, Offset and priorities after every selection
-  change and project update and when one of those changes, and `ui::EventDisplay::setCuttingPositions` shows them.
-  Each line shows that is at least 4 dp after the one shown before it, so zoomed out two hitpoints close together,
-  such as a flam, leave one line and the others stay (#1668): the reference manual shows them once the zoom is high
-  enough without saying how high. Closing the panel takes them away.
+  and sends `quantize.resetWarpMarkers`. Each sends its engine command with the open audio part editor's selected events
+  when it has any, or else the project window's selected audio events and those of its selected audio parts; Slice
+  selects every slice in the editor when the events came from there, or else in the project window.
+- **Cutting positions** (p. 378): while the panel is open with Slice Rules (warp quantizing off), the project window
+  marks where Slice would cut the selected audio events (the audio part editor's selection when it has any, or else the
+  project window's) with a vertical `.cutting-position` line over the event lanes. The panel asks
+  `quantize.slicePositions` with its Range, Offset and priorities after every selection change and project update and
+  when one of those changes, and `ui::EventDisplay::setCuttingPositions` shows them. Each line shows that is at least 4
+  dp after the one shown before it, so zoomed out two hitpoints close together, such as a flam, leave one line and the
+  others stay (#1668): the reference manual shows them once the zoom is high enough without saying how high. Closing the
+  panel takes them away.
 - **Hitpoint Tracks** lists the tracks of those events whose clips have hitpoints, in the project's track order, each
   with its priority in a value field (`.quantize-priority`, its `track` attribute the track's id): 0 to 5, dragged up or
   down or typed, 1 until it is changed. Slice and Create send them as `priorities`, so 0 leaves a track's hitpoints out.
-  The list follows the project window's selection and every project update (`ui::EventDisplay::onSelectionShown`); a
-  track keeps its priority while the panel is open, also when it leaves the list and comes back, until another project
-  is new or opened (`project.reset`): track ids start at 1 again in every project. The reference manual shows the
-  priority as up to five stars, dragged left or right (p. 378); a value field is the panel's own widget for a number,
-  and it drags vertically as every value field does. Nudge Crossfade Left and Right (`#quantize-nudge-left`,
-  `#quantize-nudge-right`, next to Crossfade) send `quantize.nudgeCrossfade` with -1 and 1 ms. Open Crossfade Editor
-  (`#quantize-crossfade-editor`) runs the UI command `audio.crossfadeEditor`, which opens the crossfade editor
-  ([fades.md](fades.md)) of the first crossfade into or out of a selected audio event, as Crossfade (`audio.crossfade`)
-  does when there is one, but never crossfades events itself.
+  The list follows the open audio part editor's selection (`editor.changed`), the project window's selection
+  (`ui::EventDisplay::onSelectionShown`) and every project update; a track keeps its priority while the panel is open,
+  also when it leaves the list and comes back, until another project is new or opened (`project.reset`): track ids start
+  at 1 again in every project. The reference manual shows the priority as up to five stars, dragged left or right (p.
+  378); a value field is the panel's own widget for a number, and it drags vertically as every value field does. Nudge
+  Crossfade Left and Right (`#quantize-nudge-left`, `#quantize-nudge-right`, next to Crossfade) send
+  `quantize.nudgeCrossfade` with -1 and 1 ms. Open Crossfade Editor (`#quantize-crossfade-editor`) runs the UI command
+  `audio.crossfadeEditor`, which opens the crossfade editor ([fades.md](fades.md)) of the first crossfade into or out of
+  a selected audio event, as Crossfade (`audio.crossfade`) does when there is one, but never crossfades events itself.
 - **The sample editor's toolbar** has the quantize functions of the project window's toolbar (p. 367): Apply
   Quantize, Quantize Presets, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel (`#toolbar-quantize` in its
   window, a `ui::QuantizePanel` toolbar section). Run there, Quantize and Reset Quantize, from the toolbar, the Edit
@@ -285,19 +287,21 @@ slicing the slices again, with a locked slice, with the event's fade out and on 
 slicing, also across a save and a load, and after the event's audio part moved or its start was sized with the contents,
 also onto a musical track across a save and a load; copies of slices with no origin, and a duplicated or imported track
 resetting its own; a duplicated track, a duplicated version and an imported track resetting quantized and crossfaded
-events and slices of a crossfaded event to the crossfades from the copies of their events, as a plain or shared copy
-of an audio part does for quantized events; the Warp Marker Creation
-Rules' Reset keeping the user's own marker, after warp quantizing and across a save and a load, with a locked event, and
-leaving a marker added where a removed one was; warp quantizing a selection range, rendered, with a range the event
-doesn't reach, a second range and its errors; the cutting positions where Slice then cuts, none without hitpoints, and
-no undo step. `tests/audioquantize_ui_tests.cpp` drives the app with `ui::Automation`: Edit > Quantize and Reset
-Quantize on a selected audio event, the sample editor toolbar's Apply Quantize on the event it edits, Warp Quantize
-On/Off, the panel's Slice, Apply, Crossfade, Nudge Crossfade, Open Crossfade Editor and Create on two tracks, the
-Hitpoint Tracks following the selection and a track at priority 0 leaving its hitpoints out of Slice and of Create, the
-priorities forgotten in a new project, and Create Groove Quantize Preset from a selected audio event, logged when it is
-refused, and from the event a selection range reaches; the panel's two Reset buttons after Slice and Apply and after
-Create, Edit > Quantize on a selection range with Warp Quantize on, and with it off logging the refusal, Reset Quantize
-on a selection range leaving an event outside it as it is, and with Group Editing on every track of the folder, and the
-cutting positions following the selection, the zoom and Warp Quantize On/Off, and going with the panel.
+events and slices of a crossfaded event to the crossfades from the copies of their events, as a plain or shared copy of
+an audio part does for quantized events; the Warp Marker Creation Rules' Reset keeping the user's own marker, after warp
+quantizing and across a save and a load, with a locked event, and leaving a marker added where a removed one was; warp
+quantizing a selection range, rendered, with a range the event doesn't reach, a second range and its errors; the cutting
+positions where Slice then cuts, none without hitpoints, and no undo step. `tests/audioquantize_ui_tests.cpp` drives the
+app with `ui::Automation`: Edit > Quantize and Reset Quantize on a selected audio event, the sample editor toolbar's
+Apply Quantize on the event it edits, Warp Quantize On/Off, the panel's Slice, Apply, Crossfade, Nudge Crossfade, Open
+Crossfade Editor and Create on two tracks, the Hitpoint Tracks following the selection and a track at priority 0 leaving
+its hitpoints out of Slice and of Create, the priorities forgotten in a new project, and Create Groove Quantize Preset
+from a selected audio event, logged when it is refused, and from the event a selection range reaches; the panel's two
+Reset buttons after Slice and Apply and after Create, Edit > Quantize on a selection range with Warp Quantize on, and
+with it off logging the refusal, Reset Quantize on a selection range leaving an event outside it as it is, and with
+Group Editing on every track of the folder, and the cutting positions following the selection, the zoom and Warp
+Quantize On/Off, and going with the panel; the panel's audio sections (Hitpoint Tracks, cutting positions, Slice, Apply,
+Crossfade, Slice Reset, Create and markers Reset) following the open audio part editor's selection and falling back to
+the project window's when it has none, with every slice selected in the editor after Slice.
 `tests/eventediting_tests.cpp` selects MIDI and audio parts with Group Editing, not one on another lane, by the
 outermost folder with Group Editing, and takes a group out with Ctrl and a click.

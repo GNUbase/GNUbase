@@ -238,9 +238,10 @@ it, which may be older than it, leaves that selection as it is.
   the editor, or from the Edit menu while it has the focus, act on the editor's selected events (`quantize.apply`,
   `quantize.reset`, [audio-quantize.md](audio-quantize.md)), never on the audio parts the project window has selected
   around it, and are disabled without a selected event. The quantize panel, with no zone, takes an open editor's
-  selected events before the project window's selection, as it does selected notes. The panel's Slice, Create Warp
-  Markers and Crossfade buttons and its hitpoint track list still use the project window's selection
-  (`AppUi::selectedAudioEvents`). The toolbar's own quantize section is not here yet.
+  selected events before the project window's selection, as it does selected notes. Its audio sections (Hitpoint Tracks,
+  cutting positions, Slice, Create Warp Markers, Crossfade, Nudge Crossfade and the two Reset buttons) act on an open
+  audio part editor's selected events when it has any, as the project window's selection otherwise; after Slice, every
+  slice is selected in the editor. The toolbar's own Quantize section is the editor's, above.
 - **Snap** (pp. 62, 105, 696-697): Snap On/Off and Snap to Zero Crossing on the toolbar are the project's snap switches
   (`snap.set` with `on` and `zeroCrossing`, [snap.md](snap.md)), shown as icons like the project window's: they follow
   the project, also when MCP, Lua or the other windows change it. Snap Type and Grid Type are menus of the project's
@@ -305,11 +306,9 @@ it, which may be older than it, leaves that selection as it is.
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on), Link
 Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
-tools; the quantize panel's audio sections (Slice, Create Warp Markers, Crossfade and the hitpoint tracks) on the
-editor's selection, and the independent track loop; the toolbar's context menu and the part display's context menu (the
-manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode off;
-the editor has no vertical zoom) and zoom presets; shared copies of audio parts (audio parts have none yet). The
-waveforms follow a change of the window's size, not yet one of the lower zone's.
+tools; the independent track loop; the toolbar's context menu and the part display's context menu (the manual describes
+neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no
+vertical zoom) and zoom presets. The waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 ## Checks
 
