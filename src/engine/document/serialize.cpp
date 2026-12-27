@@ -3879,6 +3879,43 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// Files from before video tracks (#198) have no videoEvents.
+		void readVideoEvents(Project& project, const Json& json)
+		{
+			for (const Json& item : json.value("videoEvents", Json::array()))
+			{
+				VideoEvent event;
+				event.id = item.at("id").get<ObjectId>();
+				event.track = item.at("track").get<ObjectId>();
+				if (project.trackById.count(event.track) == 0 ||
+					project.trackById.at(event.track).type != TrackType::Video)
+					throw std::invalid_argument(
+						"video event " + std::to_string(event.id) + " on a track that is not a video track");
+				const time::TimeBase timeBase = project.trackById.at(event.track).timeBase;
+				event.position = {timeBase, item.at("position").get<int64_t>()};
+				event.end = {timeBase, item.at("end").get<int64_t>()};
+				event.media = item.at("media").get<ObjectId>();
+				event.offset = item.value("offset", 0);
+				event.lock = item.value("lock", false);
+				const std::string name = "video event " + std::to_string(event.id);
+				if (event.position.value < 0 || event.end.value <= event.position.value ||
+					event.end.value > longestPosition(project, timeBase))
+					throw std::invalid_argument(
+						name + " must have a position and an end at least one sample after it, within the project");
+				const auto media = project.media.find(event.media);
+				if (media == project.media.end())
+					throw std::invalid_argument(name + " plays no media file");
+				if (!media->second.video)
+					throw std::invalid_argument(name + " plays a media file without a video stream");
+				if (event.offset < 0 || event.offset >= media->second.video->frames)
+					throw std::invalid_argument(name + " starts outside the video's frames");
+				project.videoEvents[event.id] = event;
+			}
+		}
+	}
+
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings)
 	{
 		Project project;
@@ -4553,35 +4590,7 @@ namespace gnubase::engine
 			marker.color = colorFrom(item.at("color"));
 			project.markers[marker.id] = marker;
 		}
-		// Files from before video tracks (#198) have no videoEvents.
-		for (const Json& item : json.value("videoEvents", Json::array()))
-		{
-			VideoEvent event;
-			event.id = item.at("id").get<ObjectId>();
-			event.track = item.at("track").get<ObjectId>();
-			if (project.trackById.count(event.track) == 0 || project.trackById.at(event.track).type != TrackType::Video)
-				throw std::invalid_argument(
-					"video event " + std::to_string(event.id) + " on a track that is not a video track");
-			const time::TimeBase timeBase = base(event.track);
-			event.position = {timeBase, item.at("position").get<int64_t>()};
-			event.end = {timeBase, item.at("end").get<int64_t>()};
-			event.media = item.at("media").get<ObjectId>();
-			event.offset = item.value("offset", 0);
-			event.lock = item.value("lock", false);
-			const std::string name = "video event " + std::to_string(event.id);
-			if (event.position.value < 0 || event.end.value <= event.position.value ||
-				event.end.value > longestPosition(project, timeBase))
-				throw std::invalid_argument(
-					name + " must have a position and an end at least one sample after it, within the project");
-			const auto media = project.media.find(event.media);
-			if (media == project.media.end())
-				throw std::invalid_argument(name + " plays no media file");
-			if (!media->second.video)
-				throw std::invalid_argument(name + " plays a media file without a video stream");
-			if (event.offset < 0 || event.offset >= media->second.video->frames)
-				throw std::invalid_argument(name + " starts outside the video's frames");
-			project.videoEvents[event.id] = event;
-		}
+		readVideoEvents(project, json);
 		project.activeMarkerTrack = json.value("activeMarkerTrack", ObjectId{0});
 		arrangerFromJson(project, json.value("arranger", Json::object())); // files from before #167 have none
 		project.rootKey = rootKeyFromName(json.value("rootKey", std::string())).value_or(-1); // and before #168
