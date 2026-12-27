@@ -109,8 +109,6 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Dragend:
 		case Rml::EventId::Mouseup:
-			letGo();
-			break;
 		case Rml::EventId::Dblclick:
 			letGo();
 			break;
@@ -220,7 +218,10 @@ namespace gnubase::ui
 			button->SetClass("disabled", (flags & engine::SpeakerStates::Disabled) != 0);
 			Rml::Vector2<double> at;
 			if (ambisonics) // the components in a row along the bottom, they have no place in the room
-				at = {static_cast<double>(i) / std::max<size_t>(layout.size() - 1, 1) * 2.0 - 1.0, -1.0};
+			{
+				const double last = static_cast<double>(std::max<size_t>(layout.size(), 1) - 1);
+				at = {((static_cast<double>(i) / last) * 2.0) - 1.0, -1.0};
+			}
 			else
 			{
 				const auto [ax, ay] = axes(*this, engine::speakerPosition(layout[i]));
@@ -235,7 +236,9 @@ namespace gnubase::ui
 		bool anyOutside = false;
 		for (int source = 0; source < channels; ++source)
 		{
-			Rml::Element* handle = m_state.stereo ? (source == 0 ? m_left : m_right) : m_handle;
+			Rml::Element* handle = m_handle;
+			if (m_state.stereo)
+				handle = source == 0 ? m_left : m_right;
 			const engine::RoomPosition at = engine::sourcePosition(channels, source, m_state.pan, m_state.settings);
 			const auto [ax, ay] = axes(*this, at);
 			const Rml::Vector2<double> where = screenOf(ax, ay);
@@ -265,8 +268,8 @@ namespace gnubase::ui
 		m_handle->SetClass("hidden", m_state.stereo);
 		m_left->SetClass("hidden", !m_state.stereo);
 		m_right->SetClass("hidden", !m_state.stereo);
-		m_effective->SetClass("hidden", !(anyOutside && !m_state.stereo));
-		if (Curve* curve = static_cast<Curve*>(m_lines))
+		m_effective->SetClass("hidden", !anyOutside || m_state.stereo);
+		if (auto* curve = static_cast<Curve*>(m_lines))
 			curve->setPoints(std::move(lines));
 	}
 
@@ -280,7 +283,7 @@ namespace gnubase::ui
 			std::max(static_cast<double>(size.y), 1.0);
 		// The room's coordinates, -1 to 1 across and from the rear (or bottom) to the front (or top); the drag
 		// clamps them to the room, whose walls the source plays on outside of it.
-		return {2.0 * x - 1.0, 1.0 - (2.0 * y)};
+		return {(2.0 * x) - 1.0, 1.0 - (2.0 * y)};
 	}
 
 	void PannerView::press(const Rml::Event& event)
@@ -334,7 +337,7 @@ namespace gnubase::ui
 		double x = m_relative ? m_at.x + (at.x - m_startMouse.x) : at.x;
 		double y = m_relative ? m_at.y + (at.y - m_startMouse.y) : at.y;
 		// The movement restriction (p. 823): a modifier key while dragging, else the view's restriction attribute.
-		std::string restriction = GetAttribute<Rml::String>("restriction", "none");
+		auto restriction = GetAttribute<Rml::String>("restriction", "none");
 		if (held("ctrl_key") || held("meta_key"))
 			restriction = held("shift_key") ? "vertical" : "horizontal";
 		else if (held("alt_key"))
@@ -342,13 +345,21 @@ namespace gnubase::ui
 		else if (held("shift_key"))
 			restriction = "fine";
 		if (restriction == "horizontal")
+		{
 			y = m_at.y;
+		}
 		else if (restriction == "vertical")
+		{
 			x = m_at.x;
+		}
 		else if (restriction == "diagonal")
+		{
 			y = x + (m_at.y - m_at.x);
+		}
 		else if (restriction == "antidiagonal")
+		{
 			y = -x + (m_at.y + m_at.x);
+		}
 		else if (restriction == "fine")
 		{
 			x = m_at.x + ((x - m_at.x) * g_fine);
@@ -385,7 +396,9 @@ namespace gnubase::ui
 			sent = m_gesture;
 		}
 		else if (gesture == 0)
+		{
 			m_changed.clear();
+		}
 		else if (gesture != m_externalGesture)
 		{
 			m_externalGesture = gesture;
@@ -562,7 +575,7 @@ namespace gnubase::ui
 						static_cast<float>(std::max(std::abs(state.pan), std::abs(state.settings.front)) * 100.0)));
 		}
 		// The Rear View pan area comes with the extended display (p. 819).
-		if (Rml::Element* extended = root.QuerySelector("[control=extended]"))
+		if (const Rml::Element* extended = root.QuerySelector("[control=extended]"))
 			root.SetClass("extended", extended->IsClassSet("checked"));
 	}
 
@@ -575,9 +588,13 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Change:
 			if (target->GetTagName() == "panner")
-				changePanner(*target, event);
+			{
+				changePanner(event);
+			}
 			else if (target->HasAttribute("restriction"))
+			{
 				setRestriction(attribute(*target, "restriction"));
+			}
 			else if (attribute(*target, "id") == "panner-orbit")
 			{
 				// Orbit Center (p. 826): the source goes to the angle the control shows.
@@ -613,10 +630,14 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Click:
 			if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
+			{
 				clickSpeaker(*target, event);
+			}
 			else if (attribute(*target, "id") == "panner-counter-shot")
+			{
 				if (auto* top = dynamic_cast<PannerView*>(m_root->QuerySelector("#panner-top")))
 					top->counterShot();
+			}
 			break;
 		default:
 			break;
@@ -646,7 +667,7 @@ namespace gnubase::ui
 		}
 	}
 
-	void PannerPanel::changePanner(Rml::Element&, const Rml::Event& event)
+	void PannerPanel::changePanner(const Rml::Event& event)
 	{
 		if (m_channel == 0)
 			return;

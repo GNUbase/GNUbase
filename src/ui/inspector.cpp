@@ -842,8 +842,8 @@ namespace gnubase::ui
 		std::function<void(uint64_t channel)> openPanner)
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
 		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
-		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
-		  m_openPanner(std::move(openPanner)), m_openInputTransformer(std::move(openInputTransformer)),
+		  m_editChannel(std::move(editChannel)), m_openPanner(std::move(openPanner)),
+		  m_setupArticulations(std::move(setupArticulations)), m_openInputTransformer(std::move(openInputTransformer)),
 		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
@@ -1500,7 +1500,7 @@ namespace gnubase::ui
 		view->show(state);
 	}
 
-	void Inspector::changePanner(Rml::Element&, const Rml::Event& event)
+	void Inspector::changePanner(const Rml::Event& event)
 	{
 		if (!m_channel.is_object())
 			return;
@@ -1521,7 +1521,7 @@ namespace gnubase::ui
 		if (!surround.empty())
 			parameters["surround"] = std::move(surround);
 		const std::string key = stepKey(m_stepOwner, m_channel.at("id"), "panner");
-		sendControlStep(event.GetParameter<int>("gesture", 0), key, std::move(shown), "Pan in Surround",
+		sendControlStep(event.GetParameter<int>("gesture", 0), key, shown, "Pan in Surround",
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}));
 	}
 
@@ -1529,7 +1529,7 @@ namespace gnubase::ui
 	{
 		if (!m_channel.is_object())
 			return;
-		const std::string name = button.GetAttribute<Rml::String>("speaker", "");
+		const auto name = button.GetAttribute<Rml::String>("speaker", "");
 		const Json& states = m_channel.value("speakerStates", Json::object());
 		const Json mine = states.value(name, Json::object());
 		bool solo = mine.value("solo", false);
@@ -3841,7 +3841,9 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Change:
 			if (target->GetTagName() == "panner")
-				changePanner(*target, event);
+			{
+				changePanner(event);
+			}
 			else if (!m_showing && !m_dropping && (target->HasAttribute("control") || target->HasAttribute("param")))
 			{
 				change(*target, event);

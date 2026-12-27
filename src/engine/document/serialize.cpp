@@ -2962,7 +2962,7 @@ namespace gnubase::engine
 				const uint8_t flags = sections.speakers.flags[i];
 				if (flags == 0)
 					continue;
-				const Speaker speaker = static_cast<Speaker>(i);
+				const auto speaker = static_cast<Speaker>(i);
 				speakers[speakerName(speaker)] = {{"solo", (flags & SpeakerStates::Solo) != 0},
 					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
 			}

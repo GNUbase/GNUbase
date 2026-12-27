@@ -3,6 +3,7 @@
 
 #include "engine/document/channelformat.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -62,10 +63,8 @@ namespace gnubase::engine
 		uint8_t at(Speaker speaker) const noexcept { return flags[static_cast<size_t>(speaker)]; }
 		bool anySolo(const std::vector<Speaker>& layout) const noexcept
 		{
-			for (const Speaker speaker : layout)
-				if ((at(speaker) & Solo) != 0)
-					return true;
-			return false;
+			return std::any_of(
+				layout.begin(), layout.end(), [this](Speaker speaker) { return (at(speaker) & Solo) != 0; });
 		}
 	};
 

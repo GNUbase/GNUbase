@@ -4397,7 +4397,9 @@ namespace gnubase::app
 			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
 		}
 		else if (!m_hidden)
+		{
 			m_shell.raise(m_pannerWindow);
+		}
 		m_pannerPanel->show(channel);
 		return m_pannerPanel.get();
 	}

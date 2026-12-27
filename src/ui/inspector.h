@@ -122,7 +122,7 @@ namespace gnubase::ui
 		// panner.
 		void showPanner();
 		// What a drag in the panner miniature changed.
-		void changePanner(Rml::Element& view, const Rml::Event& event);
+		void changePanner(const Rml::Event& event);
 		// A click on the panner miniature's speaker button (p. 829): solo, mute or disable that speaker.
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void changeSend(Rml::Element& control, const Rml::Event& event);

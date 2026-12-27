@@ -83,10 +83,10 @@ namespace gnubase::ui
 		PannerState m_state;
 		bool m_built = false; // rebuild() has made the destination's speaker buttons
 		bool m_dragging = false;
-		int m_button = 0;            // 0 left, 1 middle: which button drags
-		bool m_relative = false;     // move by the mouse's delta from the press, as Jump to Positioning Handle does
-		Rml::Vector2<double> m_at{}; // the source's displayed coordinates when the drag started
-		Rml::Vector2<double> m_startMouse{}; // the mouse's room coordinates when the drag started
+		int m_button = 0;          // 0 left, 1 middle: which button drags
+		bool m_relative = false;   // move by the mouse's delta from the press, as Jump to Positioning Handle does
+		Rml::Vector2<double> m_at; // the source's displayed coordinates when the drag started
+		Rml::Vector2<double> m_startMouse; // the mouse's room coordinates when the drag started
 		double m_hidden = 0.0; // what a middle-button drag changes: height in the top view, front in the rear view
 		std::map<std::string, double> m_changed; // the values this gesture changed, by their channel.set keys
 		int m_gesture = 0;
@@ -126,7 +126,7 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void fill();
 		PannerState stateOf(const engine::Json& channel) const;
-		void changePanner(Rml::Element& view, const Rml::Event& event);
+		void changePanner(const Rml::Event& event);
 		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		void setRestriction(const std::string& restriction);
 

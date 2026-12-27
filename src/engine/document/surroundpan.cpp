@@ -234,7 +234,9 @@ namespace gnubase::engine
 			for (size_t c = 0; c < layout.size(); ++c)
 			{
 				if (!audible(c))
+				{
 					out[c] = 0.0f;
+				}
 				else if (layout[c] != Speaker::Lfe)
 				{
 					alivePower += static_cast<double>(out[c]) * out[c];

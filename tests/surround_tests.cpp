@@ -396,7 +396,6 @@ TEST_CASE("center distribution, divergence and the LFE level spread a source", "
 TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gains (p. 829)", "[unit]")
 {
 	const SurroundPan center; // the source at C
-	const SurroundPan rear;   // the source between Ls and Rs
 	SurroundPan atRear;
 	atRear.front = -1.0;
 
