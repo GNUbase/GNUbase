@@ -3785,6 +3785,11 @@ namespace gnubase::engine
 				setSends(project, changed, parameters.at("sends"));
 			if (parameters.contains("cueSends"))
 				setCueSends(project, changed, parameters.at("cueSends"));
+			if (parameters.contains("cueSendsBypass"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no cue sends");
+				changed.cueSendsBypass = parameters.at("cueSendsBypass").get<bool>();
+			}
 			if (parameters.contains("directRouting"))
 			{
 				setDirectRouting(project, changed, parameters.at("directRouting"));
@@ -4171,6 +4176,69 @@ namespace gnubase::engine
 			}
 			context.emit("cue.removed", {{"cue", id}, {"slot", slot}});
 			return Json::object();
+		}
+
+		// cue.applyToSends: one of the cue mix context menu's functions (reference manual pp. 530-532), on the cue
+		// sends of the given channels, for one cue mix (cue) or all of them (allCues).
+		Json applyToSends(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::vector<ObjectId> channels = parameters.at("channels").get<std::vector<ObjectId>>();
+			require(!channels.empty(), "no channels given");
+			const std::string action = parameters.at("action").get<std::string>();
+			std::vector<int64_t> slots;
+			if (parameters.value("allCues", false))
+			{
+				for (const CueMix& cue : project.cueMixes)
+					slots.push_back(cue.slot);
+			}
+			else
+			{
+				require(parameters.contains("cue"), "cue or allCues is required");
+				const int64_t slot = parameters.at("cue").get<int64_t>();
+				require(std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+							[slot](const CueMix& cue) { return cue.slot == slot; }),
+					"no cue mix in slot " + std::to_string(slot));
+				slots.push_back(slot);
+			}
+			const bool relative = parameters.value("relative", false);
+			const double level = parameters.value("level", 0.0);
+			Json changed = Json::array();
+			for (const ObjectId id : channels)
+			{
+				const auto found = project.channels.find(id);
+				require(found != project.channels.end(), "no channel " + idText(id));
+				Channel& channel = found->second;
+				if (channel.format == ChannelFormat::None)
+					continue; // a MIDI or VCA channel has no cue sends
+				for (const int64_t slot : slots)
+				{
+					CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
+					if (action == "changeLevels")
+						send.level = relative ? std::clamp(send.level + level, g_minChannelVolume, project.maxVolume)
+											  : std::clamp(level, g_minChannelVolume, project.maxVolume);
+					else if (action == "useMixLevels") // the fader's level, pre-fader, so the mix doesn't move it
+					{
+						send.level = std::clamp(channel.volume, g_minChannelVolume, project.maxVolume);
+						send.preFader = true;
+					}
+					else if (action == "usePanSettings")
+						send.pan = std::clamp(channel.pan, -1.0, 1.0);
+					else if (action == "activate")
+						send.on = true;
+					else if (action == "deactivate")
+						send.on = false;
+					else // reset
+					{
+						send.on = false;
+						send.level = 0.0;
+						send.preFader = false;
+					}
+				}
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				changed.push_back(id);
+			}
+			return {{"channels", std::move(changed)}};
 		}
 
 		// The names bus.rename gives: the name as given, then counting up its number or its capital letter.
@@ -5462,6 +5530,7 @@ namespace gnubase::engine
 			{"cue.add", "Add cue mix"},
 			{"cue.set", "Change cue mix"},
 			{"cue.remove", "Remove cue mix"},
+			{"cue.applyToSends", "Apply to Cue Sends"},
 			{"track.add", "Add track"},
 			{"track.set", "Change track"},
 			{"track.move", "Move track"},
@@ -8824,6 +8893,26 @@ namespace gnubase::engine
 				objectSchema({{"slot", cueSlot}}, {"slot"}), noResult, false},
 			removeCue);
 
+		add(engine,
+			{"cue.applyToSends", 1,
+				"Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends "
+				"of the given channels, in one undo step, and announces each changed channel as channel.changed. cue "
+				"is the cue mix's slot, or allCues true for every cue mix; one of them is required. action is one of: "
+				"changeLevels, which sets each send's level to level in dB, or adds level to it with relative "
+				"(default false), clamped like the fader; useMixLevels, which sets each send's level to its "
+				"channel's fader level and its preFader on, so changes in the main mix do not affect the cue sends; "
+				"usePanSettings, which copies the channel's pan to each send; activate and deactivate, which switch "
+				"the sends on or off; reset, which switches them off, sets their level to 0 dB and preFader off. "
+				"Channels without cue sends (MIDI and VCA channels) are left alone. Returns the changed channels.",
+				objectSchema({{"channels", arraySchema(idSchema)}, {"cue", cueSlot}, {"allCues", booleanSchema},
+								 {"action",
+									 enumSchema({"changeLevels", "useMixLevels", "usePanSettings", "activate",
+										 "deactivate", "reset"})},
+								 {"level", numberSchema}, {"relative", booleanSchema}},
+					{"channels", "action"}),
+				objectSchema({{"channels", arraySchema(idSchema)}}, {"channels"}), false},
+			applyToSends);
+
 		addEdit(engine,
 			{"instrument.createRack", 1,
 				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
@@ -9227,7 +9316,9 @@ namespace gnubase::engine
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
 				"off, "
-				"at 0 dB, centered and after the fader. "
+				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
+				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
+				"manual p. 512). "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -9318,6 +9409,7 @@ namespace gnubase::engine
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema}},
 									{"cue"}))},
+						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",

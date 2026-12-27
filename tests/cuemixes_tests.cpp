@@ -376,3 +376,137 @@ TEST_CASE("bus.remapPorts re-routes the missing ports of cue mixes on another de
 	CHECK(run(smaller.client, "project.get").at("cueMixes") == Json::array({cue}));
 	CHECK(run(smaller.client, "audio.ports").at("missing").size() == 2);
 }
+
+TEST_CASE("cue.applyToSends applies the cue mix context menu's functions to the given channels' sends", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId first = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId second = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId midi = run(client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "cue.add", {{"name", "Cue A"}}); // slot 1
+	run(client, "cue.add", {{"name", "Cue B"}}); // slot 2
+	run(client, "channel.set",
+		{{"channel", first}, {"volume", -10.0}, {"pan", -0.5},
+			{"cueSends",
+				{{{"cue", 1}, {"on", true}, {"level", -6.0}, {"pan", 0.25}, {"preFader", true}},
+					{{"cue", 2}, {"on", true}, {"level", -3.0}}}}});
+	run(client, "channel.set", {{"channel", second}, {"cueSends", Json::array({{{"cue", 1}, {"on", true}}})}});
+
+	const auto sendOf = [&](ObjectId channel, size_t slot)
+	{ return channelOf(client, channel).at("cueSends").at(slot); };
+
+	// Validation: the channels and the action are required, the cue mix has to be there.
+	CHECK_THAT(reject(client, "cue.applyToSends", {{"channels", Json::array()}, {"cue", 1}, {"action", "activate"}}),
+		ContainsSubstring("channels"));
+	CHECK_THAT(
+		reject(client, "cue.applyToSends", {{"channels", Json::array({first})}, {"cue", 3}, {"action", "activate"}}),
+		ContainsSubstring("slot 3"));
+	CHECK_THAT(reject(client, "cue.applyToSends", {{"channels", Json::array({first})}, {"action", "activate"}}),
+		ContainsSubstring("cue"));
+	CHECK_THAT(
+		reject(client, "cue.applyToSends", {{"channels", Json::array({12345})}, {"cue", 1}, {"action", "activate"}}),
+		ContainsSubstring("channel"));
+	CHECK_THAT(reject(client, "cue.applyToSends", {{"channels", Json::array({first})}, {"cue", 1}, {"action", "solo"}}),
+		ContainsSubstring("action"));
+
+	// Activate and deactivate switch the sends on and off, for one cue mix only; the MIDI channel is left alone.
+	Json result = run(client, "cue.applyToSends",
+		{{"channels", Json::array({first, second, midi})}, {"cue", 2}, {"action", "deactivate"}});
+	CHECK(result.at("channels") == Json::array({first, second}));
+	CHECK(sendOf(first, 1).at("on") == false);
+	CHECK(sendOf(first, 0).at("on") == true);
+	CHECK(sendOf(second, 1).at("on") == false);
+	CHECK(channelOf(client, midi).at("cueSends").empty()); // a MIDI channel has none, and stays as it is
+	run(client, "history.undo");
+	CHECK(sendOf(first, 1).at("on") == true);
+
+	// Reset: off, 0 dB, post-fader.
+	run(client, "cue.applyToSends", {{"channels", Json::array({first})}, {"cue", 1}, {"action", "reset"}});
+	CHECK(sendOf(first, 0).at("on") == false);
+	CHECK(sendOf(first, 0).at("level") == 0.0);
+	CHECK(sendOf(first, 0).at("preFader") == false);
+	run(client, "history.undo");
+
+	// Use Current Mix Levels copies the fader level and makes the send pre-fader; Use Current Pan Settings the pan.
+	run(client, "cue.applyToSends",
+		{{"channels", Json::array({first})}, {"allCues", true}, {"action", "useMixLevels"}});
+	CHECK(sendOf(first, 0).at("level") == -10.0);
+	CHECK(sendOf(first, 0).at("preFader") == true);
+	CHECK(sendOf(first, 1).at("level") == -10.0);
+	run(client, "cue.applyToSends", {{"channels", Json::array({first})}, {"cue", 1}, {"action", "usePanSettings"}});
+	CHECK(sendOf(first, 0).at("pan") == -0.5);
+	CHECK(sendOf(first, 1).at("pan") == 0.0); // only the one cue mix
+	run(client, "history.undo");
+	run(client, "history.undo");
+
+	// Change Cue Sends Levels: relative adds to what is there, absolute sets it, both clamped like the fader.
+	run(client, "cue.applyToSends",
+		{{"channels", Json::array({first})}, {"cue", 1}, {"action", "changeLevels"}, {"level", -3.0},
+			{"relative", true}});
+	CHECK(sendOf(first, 0).at("level") == -9.0);
+	run(client, "cue.applyToSends",
+		{{"channels", Json::array({first})}, {"cue", 1}, {"action", "changeLevels"}, {"level", 100.0}});
+	CHECK(sendOf(first, 0).at("level") == 6.0); // the project's maximum volume
+	run(client, "cue.applyToSends",
+		{{"channels", Json::array({first, second})}, {"allCues", true}, {"action", "changeLevels"}, {"level", -144.0},
+			{"relative", true}});
+	CHECK(sendOf(first, 0).at("level") == -138.0); // 6 dB, clamped from 100, moved down by 144
+	CHECK(sendOf(second, 0).at("level") == -144.0);
+	CHECK(sendOf(second, 1).at("level") == -144.0);
+	run(client, "history.undo");
+	run(client, "history.undo");
+	run(client, "history.undo");
+	CHECK(sendOf(first, 0).at("level") == -6.0);
+	CHECK(sendOf(second, 1).at("level") == 0.0);
+}
+
+TEST_CASE("Cue Sends Bypass silences the channel's cue sends and round-trips", "[integration]")
+{
+	Cues cues(6);
+	cues.addCue({"Output 3", "Output 4"});
+	cues.addCue({"Output 5", "Output 6"});
+	cues.set({{"cueSends",
+		{{{"cue", 1}, {"on", true}, {"level", -6.0}, {"preFader", true}},
+			{{"cue", 2}, {"on", true}, {"level", 0.0}}}}});
+	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == false);
+	run(cues.client, "audio.render", {{"frames", 1000}});
+	checkGain(cues.output(2, 1000), gain(-6.0));
+	checkGain(cues.output(4, 1000), 1.0);
+
+	// Bypassed, both sends are silent, the pre-fader one too.
+	cues.set({{"cueSendsBypass", true}});
+	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == true);
+	run(cues.client, "audio.render", {{"frames", 2000}});
+	checkGain(cues.output(2, 500, 1500), 0.0, 1500);
+	checkGain(cues.output(3, 500, 1500), 0.0, 1500);
+	checkGain(cues.output(4, 500, 1500), 0.0, 1500);
+	checkGain(cues.output(5, 500, 1500), 0.0, 1500);
+	// The main mix still plays.
+	checkGain(cues.output(0, 500, 1500), 1.0, 1500);
+
+	// Undo brings the sends back, and the setting saves with the project.
+	run(cues.client, "history.undo");
+	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == false);
+	cues.set({{"cueSendsBypass", true}});
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "cue-bypass.dawproject").u8string();
+	run(cues.client, "project.save", {{"path", file}});
+
+	// A project opened on another device keeps the bypass, and its cue sends stay silent.
+	Cues loaded(6);
+	run(loaded.client, "project.load", {{"path", file}});
+	const Json loadedProject = run(loaded.client, "project.get");
+	bool anyBypass = false;
+	for (const Json& item : loadedProject.at("channels"))
+		anyBypass = anyBypass || item.value("cueSendsBypass", false);
+	CHECK(anyBypass);
+	run(loaded.client, "audio.render", {{"frames", 1000}});
+	checkGain(loaded.output(2, 500, 100), 0.0, 100);
+	checkGain(loaded.output(4, 500, 100), 0.0, 100);
+
+	// A MIDI channel has no cue sends to bypass.
+	const ObjectId midi = run(cues.client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+	CHECK_THAT(reject(cues.client, "channel.set", {{"channel", midi}, {"cueSendsBypass", true}}),
+		ContainsSubstring("cue sends"));
+}

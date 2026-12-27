@@ -2041,7 +2041,8 @@ namespace gnubase::engine
 					continue;
 				const CueSend& send = sourceChannel.cueSends[slot];
 				render.cueSends.push_back({static_cast<int>(slot), bus,
-					send.on ? static_cast<float>(volumeGain(send.level)) : 0.0f, send.preFader, send.pan,
+					send.on && !sourceChannel.cueSendsBypass ? static_cast<float>(volumeGain(send.level)) : 0.0f,
+					send.preFader, send.pan,
 					sendPannerFor(render.format, snapshot->busses[static_cast<size_t>(bus)].format)});
 			}
 			// A slot's split output's destinations, as the indices of their channels, now that every channel is
