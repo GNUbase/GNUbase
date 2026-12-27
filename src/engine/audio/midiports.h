@@ -207,7 +207,7 @@ namespace gnubase::engine
 
 		// What a message on a remote control input did on the audio thread, for the command thread to apply: a
 		// control change on the quick controls' (quickControl.remoteInput, #195), any channel message on the generic
-		// remote's (genericRemote.remoteInput, #194).
+		// remote's (genericRemote.remoteInput, #194) or on a Mackie Control device's (mackieControl.remoteInput, #194).
 		struct RemoteControlEvent
 		{
 			uint8_t channel = 0;    // 0 to 15
@@ -215,7 +215,9 @@ namespace gnubase::engine
 			uint8_t value = 0;      // 0 to 127
 			uint64_t port = 0;      // chordPadPortHash of the input port's key it came from
 			uint8_t status = 0xB0;  // the message type without its channel: control changes, and for the generic remote
-									// (#194) any channel message, then with controller and value as its two data bytes
+									// (#194) and the Mackie Control devices (#194) any channel message, then with
+									// controller and value as its two data bytes
+			bool mackie = false;    // it came from a Mackie Control device's input (#194)
 		};
 		// Command thread: the MIDI input port (key backend/in/id) whose control changes go to the track quick
 		// controls' remote control, or "" for none. Lists and opens the port, also when it is hidden.
@@ -224,6 +226,9 @@ namespace gnubase::engine
 		void setGlobalRemoteControlInput(const std::string& key);
 		// Command thread: the same for the generic remote, which gets every channel message of the input (#194).
 		void setGenericRemoteInput(const std::string& key);
+		// Command thread: the same for the Mackie Control devices, which get every channel message of their inputs
+		// (#194); the keys are the devices' inputs, "" for none, in the devices' order.
+		void setMackieControlInputs(const std::vector<std::string>& keys);
 		// Command thread: the next message that came in on a remote input, a control change of the quick controls' or
 		// every channel message of the generic remote's. False if there is none.
 		bool takeRemoteControl(RemoteControlEvent& event) { return m_remoteControls.tryPop(event); }
@@ -456,12 +461,15 @@ namespace gnubase::engine
 		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
 		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
 		std::atomic<size_t> m_monitorDropped{0};
-		std::string m_remoteControlKey;                           // command thread: setRemoteControlInput's key
-		std::atomic<uint64_t> m_remoteControlPort{0};             // audio thread: its chordPadPortHash, 0 for none
-		std::string m_globalRemoteControlKey;                     // command thread: setGlobalRemoteControlInput's key
-		std::atomic<uint64_t> m_globalRemoteControlPort{0};       // audio thread: its chordPadPortHash, 0 for none
-		std::string m_genericRemoteKey;                           // command thread: setGenericRemoteInput's key
-		std::atomic<uint64_t> m_genericRemotePort{0};             // audio thread: its chordPadPortHash, 0 for none
+		std::string m_remoteControlKey;                     // command thread: setRemoteControlInput's key
+		std::atomic<uint64_t> m_remoteControlPort{0};       // audio thread: its chordPadPortHash, 0 for none
+		std::string m_globalRemoteControlKey;               // command thread: setGlobalRemoteControlInput's key
+		std::atomic<uint64_t> m_globalRemoteControlPort{0}; // audio thread: its chordPadPortHash, 0 for none
+		std::string m_genericRemoteKey;                     // command thread: setGenericRemoteInput's key
+		std::atomic<uint64_t> m_genericRemotePort{0};       // audio thread: its chordPadPortHash, 0 for none
+		// Command thread: the Mackie Control devices' input keys (#194); audio thread: their chordPadPortHashes.
+		std::vector<std::string> m_mackieControlKeys;
+		std::array<std::atomic<uint64_t>, 8> m_mackieControlPorts{};
 		rt::SpscQueue<RemoteControlEvent> m_remoteControls{1024}; // remote messages, for the command thread
 		// MIDI output: what the audio thread queued, the open outputs by slot and their keys, and the thread that
 		// sends to them, woken by the audio thread.

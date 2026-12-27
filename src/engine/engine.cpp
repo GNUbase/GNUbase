@@ -17,6 +17,7 @@
 #include "engine/midi/devices.h"
 #include "engine/midi/drummaps.h"
 #include "engine/midi/genericremote.h"
+#include "engine/midi/mackiecontrol.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
@@ -232,6 +233,8 @@ namespace gnubase::engine
 			{ return m_audio->playMidiOutput(key, message); });
 		midi::registerGenericRemoteCommands(
 			*m_project, *this, [this](const std::string& key) { m_audio->setGenericRemoteInput(key); });
+		midi::registerMackieControlCommands(
+			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); });
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);

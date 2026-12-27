@@ -648,6 +648,19 @@ namespace gnubase::engine
 		followSettings();
 	}
 
+	void MidiPorts::setMackieControlInputs(const std::vector<std::string>& keys)
+	{
+		for (const std::string& key : keys)
+			if (!key.empty())
+				listOnce();
+		m_mackieControlKeys = keys;
+		for (size_t index = 0; index < m_mackieControlPorts.size(); ++index)
+			m_mackieControlPorts[index].store(
+				index < keys.size() && !keys[index].empty() ? chordPadPortHash(keys[index]) : 0,
+				std::memory_order_relaxed);
+		followSettings();
+	}
+
 	void MidiPorts::addInput(int slot, const audio::MidiMessage& message, graph::EventBuffer& allInputs) noexcept
 	{
 		if (message.size == 0)
@@ -816,16 +829,22 @@ namespace gnubase::engine
 				const uint64_t remoteControl = m_remoteControlPort.load(std::memory_order_relaxed);
 				const uint64_t globalRemoteControl = m_globalRemoteControlPort.load(std::memory_order_relaxed);
 				const uint64_t genericRemote = m_genericRemotePort.load(std::memory_order_relaxed);
+				bool mackie = false;
+				for (const auto& port : m_mackieControlPorts)
+					if (const uint64_t mackiePort = port.load(std::memory_order_relaxed);
+						mackiePort != 0 && mackiePort == hash)
+						mackie = true;
 				const bool controlChange = status == 0xB0 && message.size == 3 &&
 					((remoteControl != 0 && hash == remoteControl) ||
 						(globalRemoteControl != 0 && hash == globalRemoteControl));
 				if (controlChange ||
 					(genericRemote != 0 && hash == genericRemote && status >= 0x80 && status < 0xF0 &&
-						message.size >= 2))
+						message.size >= 2) ||
+					(mackie && status >= 0x80 && status < 0xF0 && message.size >= 2))
 					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
 						static_cast<uint8_t>(message.bytes[1] & 0x7F),
 						static_cast<uint8_t>(message.size > 2 ? message.bytes[2] & 0x7F : 0), hash,
-						static_cast<uint8_t>(status)});
+						static_cast<uint8_t>(status), mackie});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))
