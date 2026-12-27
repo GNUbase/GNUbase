@@ -155,8 +155,8 @@ namespace gnubase::engine
 
 		Json status() const; // the settings with the status, as sync.get returns them
 		// Command thread: applies a machine control command that came in at the machine control input (the
-		// sync.machineControl command the cue thread posts): the transport commands move the transport, the record
-		// commands arm or disarm the audio tracks they select.
+		// sync.machineControl command the cue thread posts): the transport commands move the transport, Record Strobe
+		// and Record Exit start and end recording.
 		void applyMachineControl(CommandContext& context) const;
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
 		// Returns whether the output took it.

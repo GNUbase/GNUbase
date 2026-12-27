@@ -50,15 +50,16 @@ settings are the user setting `sync.setup`, so they stay after a restart, extern
 `sources` holds the Sources page. With **Activate External Sync** (`externalSync`) on and **MIDI Timecode** as the
 timecode source (`timecode`: `mtc`; `internal` makes GNUbase the timecode master), playback follows the timecode
 that comes in at the **MIDI Input** (`mtcInput`: an input key, `backend/in/id`, or `all` for all MIDI inputs): the
-quarter frames (`F1`), and MTC's full-frame SysEx (`F0 7F 7F 01 01` hours minutes seconds frames `F7`) as a whole
-timecode at once, as its eight quarter frames. The timecode is a time at the project setup's start time and frame rate:
+quarter frames (`F1`), and MTC's full-frame SysEx (`F0 7F 7F 01 01` hours minutes seconds frames `F7`), which says
+where the master is now, as a whole timecode at once. The timecode is a time at the project setup's start time and frame rate:
 MTC carries 24, 25, 30 drop or 30 frames, and the project's frame rate says whether they are pulled down (23.976,
 29.97). Following never changes the speed, which comes from the audio clock (word clock), as the reference manual has
 it (p. 1506).
 
-- **Lock Frames** (`lockFrames`, 2 to 100, default 2): after that many frames of timecode in a row, from a quarter
-  frame that begins a full timecode on, playback starts where the timecode is. A timecode before the start time waits
-  for it.
+- **Lock Frames** (`lockFrames`, 2 to 100, default 2): after that many frames of quarter-frame timecode in a row, from a
+  quarter frame that begins a full timecode on, playback starts where the timecode is. A timecode before the start time
+  waits for it. A full frame doesn't count towards them: it ends the run, and while playback stands it only moves the
+  cursor to where the master is — playback starts when the quarter frames that follow have locked.
 - While locked, a jump of the timecode, or playback that drifted more than a frame from it (a locate, a cycle), moves
   playback to where the timecode is.
 - **Arranger mode** (pp. 412-413, [arranger.md](arranger.md)): while arranger mode plays a chain, the timecode is a
@@ -108,10 +109,10 @@ all devices (127): the audio thread queues them (`MidiPorts::takeMachineControl`
 `sync.machineControl`, and the command thread applies them. Stop (`01`) stops playback, play (`02`) and deferred play
 (`03`) start it, and the locate (`44 06 01` hours minutes seconds frames subframes) moves the cursor to the timecode's
 position at the project's frame rate, start time and sample rate, subframes as hundredths of a frame. Record Strobe
-(`06`) arms the audio tracks for recording and Record Exit (`07`) disarms them: the track selectors after the
-command byte each name the n-th audio track in the track list's order (1 to 126), 127 names all of them, and without
-any they all apply (p. 1511). A command the transport refuses (a locked recording, say) is logged and otherwise left
-alone. The other commands have no transport equivalent here and are ignored.
+(`06`) and Record Exit (`07`) carry no data: they punch in and out as the transport's record command does — recording
+starts, playback too if it stood, and a punch out leaves playback running. A command the transport refuses (a locked
+recording, say) is logged and otherwise left alone. The other commands have no transport equivalent here and are
+ignored.
 
 ## In the UI
 
@@ -140,11 +141,11 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 `audio::MidiMessage` carries a whole SysEx (`0xF0 ... 0xF7`, up to 32 bytes) as well as a channel or system message. The
 MIDI output ports send one as the backends have it: WinMM with `midiOutLongMsg`, CoreMIDI and Windows MIDI
 Services as UMP data packets of type 3 (`midi::sysex7Packets`) in the event list they send anyway, ALSA and JACK with
-their SysEx paths, the dummy loopback as it is. Only the engine's own output makes such messages — MTC's full frame
-and MMC above. The inputs carry SysEx in as well, so that machine control and MTC's full frames can come in: WinMM
-assembles the `MIM_LONGDATA` headers it is posted, the UMP backends (Windows MIDI Services, CoreMIDI) assemble the
-data packets of types 3 and 5 (`midi::SysexInput`), ALSA takes a SysEx event whole when it fits, JACK assembles the
-events of a cycle, and the dummy loopback passes it as it is. What the engine then does with a SysEx is above: MTC's
+their SysEx paths, the dummy loopback as it is. On outputs, only the engine's own makes such messages — MTC's full
+frame and MMC above. The inputs carry SysEx in as well, so that machine control and MTC's full frames can come in: WinMM
+assembles the `MIM_LONGDATA` headers it is posted and JACK the events of a cycle (`midi::SysexStream`), the UMP backends
+(Windows MIDI Services, CoreMIDI) assemble the data packets of type 3 (`midi::SysexInput`), ALSA takes a SysEx event
+whole when it fits, and the dummy loopback passes it as it is. What the engine then does with a SysEx is above: MTC's
 full frame on the timecode input positions the follower, and MMC on the machine control input is followed.
 
 ## Not yet
@@ -153,13 +154,16 @@ full frame on the timecode input positions the follower, and MMC on the machine 
   check), and system link beyond what [Ableton Link](link.md) does.
 - The Machine Control page of the Project Synchronization Setup dialog and the MMC Master Panel (pp. 1511-1512) in the
   UI; the engine's `machineControl` settings, the MMC master's commands and receiving MMC are there.
+- The Track Record Ready field (p. 1511): MMC's Write (`40`) and Masked Write (`41`) with the `4F` field, which
+  record-enable the tracks a bitmap names, aren't followed; Record Strobe and Record Exit record regardless of it.
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 
 ## Tests
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
-frame rate, after more Lock Frames, and with a timecode before the start time; locked to MTC's full-frame SysEx at
-its timecode, and moved by a later full frame; it locks where the cue is when the cue side answers 50 blocks after the
+frame rate, after more Lock Frames, and with a timecode before the start time; positioned by MTC's full-frame SysEx
+without locking — the cursor moves to its position while playback stands, and the quarter frames that follow lock —
+and moved by a later full frame while playing; it locks where the cue is when the cue side answers 50 blocks after the
 publication, and still at the published target when the answer comes beyond the first horizon; it publishes again
 where a jump back takes the timecode while a target is pending, and moves there within
 about the horizon; Drop Out Frames and Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate
@@ -168,7 +172,8 @@ its from and to); arranging to the timecode (the reference's example, p. 412): a
 first step at 10 s, a locate to 00:01:10:00 playing the second A at 10 s, the chain's turn at 00:02:00:00 left alone
 and a locate into the first C; and `sync.set` following quarter frames sent to a dummy loopback port through the dummy
 device, until they drop out, again after the device opens anew, and not from another input unless `mtcInput` is
-`all`, and following MTC's full-frame SysEx sent there the same way. With the render loop answering each published
+`all`, and following MTC's full-frame SysEx sent there the same way: the cursor moves to its position while playback
+stands, and quarter frames that follow lock playback. With the render loop answering each published
 chase, an audio track's ramp file renders through a lock and a jump
 of the master frame by frame, without silence where playback runs and without dropouts (#2318).
 `tests/rtcheck_tests.cpp` follows the engine's own timecode through
@@ -193,14 +198,17 @@ cancelled by `transport.toggle` with record, and off when MMC master no longer w
 Re-Record refused with the output gone that keeps the running recording; and a record with the source internal and
 no output refused as a play is. `tests/midi2_tests.cpp` checks `midi::sysex7Packets`, the UMP type-3 packets a SysEx
 becomes, carrying only the bytes between the `F0` and the `F7`, and `midi::SysexInput`, which assembles the type-3
-and type-5 data packets an input receives back into whole messages, complete or in start-continue-end chunks.
+data packets an input receives back into whole messages, complete or in start-continue-end chunks. `tests/sysex_tests.cpp`
+checks `midi::SysexStream`, the raw-byte assembly WinMM's and JACK's inputs use: whole in one chunk, split over
+chunks with only the `F7` ending a message, one that doesn't fit a message dropped with the rest of it up to its `F7`,
+a chunk that begins in the middle of one dropped the same way, and an abort when another status byte ends it.
 
 `tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControl` `input`),
 sent to a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the
 transport, the locate moves the cursor to the timecode's position at the project's frame rate, start time and sample
 rate; a command for another device id, one from another input, and a locate that isn't the target-point form are
-ignored; Record Strobe and Record Exit arm and disarm the audio tracks their track selectors name (all of them with
-127 or with none); and without a machine control input nothing comes in.
+ignored; Record Strobe and Record Exit start and end recording as `transport.record` does; and without a machine
+control input nothing comes in.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
 shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and

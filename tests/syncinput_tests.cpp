@@ -62,7 +62,11 @@ namespace
 				lastQf = block + message.offset;
 			const int64_t to =
 				follower.follow(pending, block, frames, 0, playing, position, 48000.0, rate, startTime, options);
-			if (to >= 0)
+			if (to == SyncFollower::g_locate)
+			{
+				position = follower.locateTarget(); // the cursor goes there; playback stays stopped
+			}
+			else if (to >= 0)
 			{
 				playing = true;
 				position = to;
@@ -158,11 +162,11 @@ TEST_CASE("the follower locks to MIDI timecode at the master's position after Lo
 	}
 }
 
-TEST_CASE("the follower locks to MTC's full-frame SysEx at its timecode", "[unit]")
+TEST_CASE("MTC's full-frame SysEx positions a stopped follower without locking it", "[unit]")
 {
 	Chase chase;
 	chase.sending = false;              // the master sends full frames only
-	chase.options.dropOutFrames = 1000; // no drop out while the chase to the next full frame waits
+	chase.options.dropOutFrames = 1000; // no drop out while the test goes on
 	// A full frame of 01:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6); the harness's start
 	// time is an hour on.
 	const auto fullFrame = [](int seconds)
@@ -172,21 +176,46 @@ TEST_CASE("the follower locks to MTC's full-frame SysEx at its timecode", "[unit
 		message.bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, static_cast<uint8_t>(seconds), 0x00, 0xF7};
 		return message;
 	};
+	// While playback stands, a full frame moves the cursor to where the master is now — 10.00 s at 48 kHz, plus the
+	// block the message arrived in — but doesn't lock: playback doesn't start.
 	chase.pending.add(fullFrame(10));
-	CHECK(chase.step() == SyncFollower::g_keep); // one full frame is one frame of the run, not a lock yet (2 needed)
+	CHECK(chase.step() == SyncFollower::g_locate);
+	CHECK(chase.position == 480000 + g_block); // 10.00 s at the block's first frame, not 10.07
+	CHECK_FALSE(chase.playing);
+	CHECK_FALSE(chase.follower.locked());
+	// Another equal one doesn't lock either: only quarter frames count towards the lock's run.
 	chase.pending.add(fullFrame(10));
+	CHECK(chase.step() == SyncFollower::g_locate);
+	CHECK_FALSE(chase.playing);
+	CHECK_FALSE(chase.follower.locked());
+	// A full frame of another time moves the cursor there.
+	chase.pending.add(fullFrame(20));
+	CHECK(chase.step() == SyncFollower::g_locate);
+	CHECK(chase.position == 960000 + g_block); // 20.00 s
+	CHECK_FALSE(chase.playing);
+	// Quarter frames that follow lock the follower where they are: one whole timecode of them is the default Lock
+	// Frames of 2, at the last quarter frame's position.
+	const auto quarters = [](int seconds)
+	{
+		std::vector<gnubase::audio::MidiMessage> messages;
+		// 01:00:ss:00 at 25 fps: the hours in pieces 6 and 7, the frame count code 1 in piece 7's bits 1-2
+		for (const int data : {0x00, 0x10, 0x20 | (seconds & 0xF), 0x30 | (seconds >> 4), 0x40, 0x50, 0x61, 0x72})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			messages.push_back(message);
+		}
+		return messages;
+	};
+	for (const gnubase::audio::MidiMessage& message : quarters(10))
+		chase.pending.add(message);
 	const int64_t to = chase.until();
 	REQUIRE(to >= 0);
 	CHECK(chase.follower.locked());
-	CHECK(to >= 483360);                         // 10.07 s at 48 kHz: the quarter frame piece 7 of frame 250
+	CHECK(chase.playing);
+	CHECK(to >= 483360);                         // 10.07 s: the last quarter frame of frame 250
 	CHECK(to <= 483360 + 24000 + (2 * g_block)); // published about half a second ahead, a whole number of blocks
-	// A full frame of another time jumps playback there.
-	chase.pending.add(fullFrame(20));
-	chase.pending.add(fullFrame(20));
-	const int64_t jumped = chase.until();
-	REQUIRE(jumped >= 0);
-	CHECK(jumped >= 963360); // 20.07 s
-	CHECK(jumped <= 963360 + 24000 + (2 * g_block));
 }
 
 TEST_CASE("the follower locks where the cue is when the cue side answers many blocks late", "[unit]")
@@ -680,22 +709,43 @@ TEST_CASE("sync.set follows MTC's full-frame SysEx that comes in at a MIDI input
 		{{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
 	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 
-	// 00:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6) as a full-frame SysEx, twice — one
-	// full frame is one frame of the lock's run, two lock — long ago: at the next block's first frame.
+	// 00:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6) as a full-frame SysEx, long ago: at
+	// the next block's first frame.
 	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
 	gnubase::audio::MidiMessage full;
 	full.size = 10;
 	full.bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x0A, 0x00, 0xF7};
 	tape->send(full, gnubase::hostTime() - 1000000000);
+	run(client, "audio.render", {{"frames", g_block}});
+	// While playback stands, the full frame moves the cursor to where the master is — 10.00 s at 48 kHz — but doesn't
+	// lock: playback doesn't start, as two equal full frames would with the lock's run.
+	CHECK(run(client, "transport.get").at("playing") == false);
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
+	const int64_t located = run(client, "transport.get").at("position").get<int64_t>();
+	CHECK(located >= 480000); // 10.00 s, not the 10.07 s of the timecode's last quarter frame
+	CHECK(located <= 480000 + g_block);
+	// Another equal full frame doesn't lock either.
 	tape->send(full, gnubase::hostTime() - 1000000000);
+	run(client, "audio.render", {{"frames", g_block}});
+	CHECK(run(client, "transport.get").at("playing") == false);
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
 
+	// Quarter frames that follow lock playback where they are: 00:00:10:00 as its eight pieces, long ago.
+	const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+	for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, 0x72})
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 2;
+		message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+		tape->send(message, past);
+	}
 	// The follower publishes a target about half a second ahead of the timecode, the render loop cues it and answers,
 	// and playback starts where the timecode reaches the published target.
 	run(client, "audio.render", {{"frames", 7 * g_block}});
 	CHECK(run(client, "transport.get").at("playing") == true);
 	CHECK(run(client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
 	const int64_t position = run(client, "transport.get").at("position").get<int64_t>();
-	CHECK(position >= 483360); // 10.07 s, the quarter frame piece 7 of frame 250
+	CHECK(position >= 483360); // 10.07 s, the last quarter frame of frame 250
 	// The published target is about half a second (a whole number of blocks) ahead of it, and playback started there.
 	CHECK(position <= 483360 + 24576 + (4 * g_block));
 }

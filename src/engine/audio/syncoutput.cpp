@@ -340,12 +340,13 @@ namespace gnubase::engine
 				"input port the machine is connected to: the machine control commands (SysEx F0 7F <deviceId> 06 ... "
 				"F7) that come in there, addressed to deviceId or to all (127), are followed — stop, play and the "
 				"locate "
-				"move the transport, and the record commands arm or disarm the audio tracks their track selectors name "
-				"(sync.machineControl). sources: with externalSync on and timecode mtc, playback "
+				"move the transport, and Record Strobe (06) and Record Exit (07) start and end recording as "
+				"transport.record does (sync.machineControl). sources: with externalSync on and timecode mtc, playback "
 				"follows the MIDI "
-				"timecode (quarter frames, and MTC's full-frame SysEx as a whole timecode at once) that comes in at "
+				"timecode (quarter frames, and MTC's full-frame SysEx as the position at once) that comes in at "
 				"mtcInput (an input key, backend/in/id, or all for all MIDI "
-				"inputs): after lockFrames frames of it in a row it plays from where the timecode is, at the project "
+				"inputs): after lockFrames frames of quarter frames in a row it plays from where the timecode is, at "
+				"the project "
 				"setup's start time and frame rate, follows its jumps and a drift of more than a frame, and stops "
 				"after dropOutFrames frames without it; after a stop it ignores the timecode for inhibitRestart ms. "
 				"With detectFrameRateChanges a change of the timecode's frame count stops playback too, and announces "
@@ -398,8 +399,9 @@ namespace gnubase::engine
 			{"sync.machineControl", 1,
 				"Applies a MIDI machine control (MMC) command that came in at the machine control input (sync.set "
 				"machineControl input): message is the SysEx's bytes, F0 to F7, addressed to the machine control "
-				"deviceId or to all (127). Stop, play and the locate move the transport, and the record commands arm "
-				"or disarm the audio tracks their track selectors name (all of them without any). The engine runs it "
+				"deviceId or to all (127). Stop, play and the locate move the transport, and Record Strobe (06) and "
+				"Record Exit (07) start and end recording as transport.record does (they carry no data). The engine "
+				"runs it "
 				"on its own.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"message": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255},
@@ -537,7 +539,10 @@ namespace gnubase::engine
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
 			position, sampleRate, rate, startTime, config.followOptions);
 		m_locked.store(m_follower.lockedCode(), std::memory_order_release);
-		if (to != SyncFollower::g_keep)
+		if (to == SyncFollower::g_locate)
+			transport.locateAlong(
+				m_follower.locateTarget(), chain); // a full frame while playback stands: the cursor goes there
+		else if (to != SyncFollower::g_keep)
 			transport.chaseAlong(to, chain);
 	}
 
@@ -650,34 +655,12 @@ namespace gnubase::engine
 		case 0x03: // Deferred Play
 			call("transport.play", Json::object());
 			break;
-		case 0x06: // Record Strobe: arm the tracks the selectors name
-		case 0x07: // Record Exit: disarm them
-		{
-			// The track selectors after the command byte: each names the n-th audio track, 1 to 126, and 127 all
-			// of them; without any, all.
-			std::vector<size_t> selected;
-			bool all = bytes.size() <= 6;
-			for (size_t i = 5; i + 1 < bytes.size(); ++i)
-			{
-				const uint8_t selector = byte(i);
-				if (selector == 0x7F)
-					all = true;
-				else if (selector >= 1 && selector <= 126)
-					selected.push_back(selector);
-			}
-			const Json project = context.call("project.get");
-			size_t audio = 0; // the audio tracks so far, in the track list's order
-			for (const Json& track : project.at("tracks"))
-			{
-				if (track.at("type") != "audio")
-					continue;
-				++audio;
-				if (!all && std::find(selected.begin(), selected.end(), audio) == selected.end())
-					continue;
-				call("channel.set", {{"channel", track.at("channel")}, {"recordEnable", command == 0x06}});
-			}
+		case 0x06: // Record Strobe: punch in — recording starts as transport.record does, playback too if it stood
+			call("transport.record", {{"record", true}});
 			break;
-		}
+		case 0x07: // Record Exit: punch out, playback goes on
+			call("transport.record", {{"record", false}});
+			break;
 		case 0x44: // Locate: 06 01 hr mn ss ff sub, the target point with its subframes in hundredths of a frame
 		{
 			if (bytes.size() < 12 || byte(5) != 0x06 || byte(6) != 0x01)

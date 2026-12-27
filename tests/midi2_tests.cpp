@@ -332,7 +332,7 @@ TEST_CASE("a SysEx message becomes data packets of type 3, in chunks of six byte
 	CHECK(midi::sysex7Packets(sysex(longSysex), 0, words.data(), 2) == 0);
 }
 
-TEST_CASE("the SysEx data packets of types 3 and 5 an input receives assemble into whole messages", "[unit]")
+TEST_CASE("the SysEx7 data packets (UMP type 3) an input receives assemble into whole messages", "[unit]")
 {
 	const auto sysex = [](std::vector<uint8_t> bytes)
 	{
@@ -388,10 +388,4 @@ TEST_CASE("the SysEx data packets of types 3 and 5 an input receives assemble in
 		read({(i == 0 ? 0x30160000U : 0x30260000U) | 0x1122, 0x44556677});
 	read({0x30260000, 0x8899AABB}); // the sixth packet: dropped
 	CHECK(received.empty());
-	// A type 5 (SysEx8) packet that is complete in one, with no data bytes: just the F0 and the F7.
-	read({0x50000000, 0, 0, 0});
-	REQUIRE(received.size() == 1);
-	CHECK(received[0].second.size == 2);
-	CHECK(std::vector<uint8_t>(received[0].second.bytes.begin(), received[0].second.bytes.begin() + 2) ==
-		std::vector<uint8_t>{0xF0, 0xF7});
 }

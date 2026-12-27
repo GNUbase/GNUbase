@@ -298,6 +298,7 @@ add_executable(gnubase-tests
 	syncinput_tests.cpp
 	systemcomponents_tests.cpp
 	syncsetup_ui_tests.cpp
+	sysex_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp

@@ -2,6 +2,7 @@
 #include "platform/midi/winmm.h"
 
 #include "platform/log.h"
+#include "platform/midi/sysex.h"
 #include "platform/winutf8.h"
 
 #include <cfgmgr32.h>
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cwctype>
@@ -119,47 +121,61 @@ namespace gnubase::midi
 					reinterpret_cast<DWORD_PTR>(this), CALLBACK_FUNCTION);
 				if (result != MMSYSERR_NOERROR)
 					throw failure("cannot open the MIDI input", result, true);
+				// Each buffer goes to midiInAddBuffer prepared: Windows refuses an unprepared one with
+				// MIDIERR_UNPREPARED, and no input would open at all.
 				for (size_t i = 0; i < m_sysexHeaders.size(); ++i)
 				{
 					MIDIHDR& header = m_sysexHeaders[i];
 					header.lpData = reinterpret_cast<LPSTR>(m_sysexBuffers[i].data());
 					header.dwBufferLength = static_cast<DWORD>(m_sysexBuffers[i].size());
 					header.dwUser = i; // which buffer this header carries
-					result = midiInAddBuffer(m_handle, &header, sizeof(header));
+					result = midiInPrepareHeader(m_handle, &header, sizeof(header));
+					if (result == MMSYSERR_NOERROR)
+					{
+						++m_prepared;
+						result = midiInAddBuffer(m_handle, &header, sizeof(header));
+					}
 					if (result != MMSYSERR_NOERROR)
 					{
-						midiInClose(m_handle);
+						close();
 						throw failure("cannot post a SysEx buffer to the MIDI input", result, true);
 					}
 				}
 				result = midiInStart(m_handle);
 				if (result != MMSYSERR_NOERROR)
 				{
-					midiInReset(m_handle);
-					midiInClose(m_handle);
+					close();
 					throw failure("cannot start the MIDI input", result, true);
 				}
 			}
 
-			~WinmmInput() override
-			{
-				midiInStop(m_handle);
-				midiInReset(m_handle);
-				for (MIDIHDR& header : m_sysexHeaders)
-					midiInUnprepareHeader(m_handle, &header, sizeof(header));
-				midiInClose(m_handle);
-			}
+			~WinmmInput() override { close(); }
 
 			WinmmInput(const WinmmInput&) = delete;
 			WinmmInput& operator=(const WinmmInput&) = delete;
 
 		private:
+			// Stops the input, hands the posted buffers back, unprepares them and closes the port. Also on the way out
+			// of the constructor, where only the first m_prepared headers were prepared.
+			void close() noexcept
+			{
+				m_closing.store(true, std::memory_order_release); // the callback adds no buffer again from now on
+				midiInStop(m_handle);
+				midiInReset(m_handle); // hands every posted buffer back through the callback, which drops it now
+				for (size_t i = 0; i < m_prepared; ++i)
+					midiInUnprepareHeader(m_handle, &m_sysexHeaders[i], sizeof(MIDIHDR));
+				midiInClose(m_handle); // no callback comes after this, so the instance may go
+				m_handle = nullptr;
+			}
+
 			// WinMM's thread. Short messages come as MIM_DATA; a SysEx as MIM_LONGDATA in the buffers posted above.
 			static void CALLBACK received(
 				HMIDIIN handle, UINT message, DWORD_PTR instance, DWORD_PTR packed, DWORD_PTR /*milliseconds*/)
 			{
 				// NOLINTNEXTLINE(performance-no-int-to-ptr): WinMM hands the instance back as an integer
 				WinmmInput& self = *reinterpret_cast<WinmmInput*>(instance);
+				if (self.m_closing.load(std::memory_order_acquire))
+					return; // closing: the buffers come back through here once and aren't posted again
 				const HostTime time = hostTime(); // finer than WinMM's milliseconds
 				if (message == MIM_DATA)
 				{
@@ -181,35 +197,23 @@ namespace gnubase::midi
 				if (message == MIM_LONGDATA)
 					self.takeSysex(*header, time);
 				else
-					self.m_sysexSize = 0; // the driver dropped part of it: the message is lost
-				// The buffer is done; post it again for the next SysEx.
-				header->dwBytesRecorded = 0;
-				midiInAddBuffer(handle, header, sizeof(MIDIHDR));
+					self.m_sysex.abort(); // the driver dropped part of it: the message is lost
+				// The buffer is done; post it again for the next SysEx — not when it came back empty, as on a reset.
+				if (header->dwBytesRecorded > 0)
+				{
+					header->dwBytesRecorded = 0;
+					midiInAddBuffer(handle, header, sizeof(MIDIHDR));
+				}
 			}
 
-			// Assembles one SysEx header's chunk into m_sysex and sends the message once it is complete: WinMM delivers
-			// a whole SysEx in one header when it fits, but a longer one may come in pieces; one that doesn't fit a
-			// message is dropped.
+			// Assembles one header's chunk into whole SysEx messages with m_sysex and sends each once its F7 came:
+			// WinMM delivers a whole SysEx in one header when it fits, but a longer one may come in pieces.
 			void takeSysex(const MIDIHDR& header, HostTime time)
 			{
 				const std::array<uint8_t, g_sysexBuffer>& buffer = m_sysexBuffers[static_cast<size_t>(header.dwUser)];
 				const size_t recorded = std::min<size_t>(header.dwBytesRecorded, buffer.size());
-				for (size_t i = 0; i < recorded; ++i)
-				{
-					if (m_sysexSize >= audio::MidiMessage::g_maxBytes)
-					{
-						m_sysexSize = 0; // doesn't fit a message: dropped
-						return;
-					}
-					m_sysex[m_sysexSize++] = buffer[i];
-				}
-				if (m_sysexSize == 0 || (m_sysex[m_sysexSize - 1] != 0xF7 && (header.dwFlags & MHDR_DONE) == 0))
-					return; // more of it comes in another header
-				audio::MidiMessage midi;
-				midi.size = m_sysexSize;
-				std::copy(m_sysex.data(), m_sysex.data() + m_sysexSize, midi.bytes.begin());
-				m_sysexSize = 0;
-				m_receiver(midi, time);
+				m_sysex.take(buffer.data(), recorded,
+					[this, time](const audio::MidiMessage& message) { m_receiver(message, time); });
 			}
 
 			static constexpr size_t g_sysexBuffers = 4;
@@ -217,10 +221,11 @@ namespace gnubase::midi
 
 			HMIDIIN m_handle = nullptr;
 			Receiver m_receiver;
+			std::atomic<bool> m_closing{false}; // set before the reset that hands the buffers back
+			size_t m_prepared = 0;              // headers midiInPrepareHeader took, of m_sysexHeaders
 			std::array<std::array<uint8_t, g_sysexBuffer>, g_sysexBuffers> m_sysexBuffers{};
 			std::array<MIDIHDR, g_sysexBuffers> m_sysexHeaders{};
-			std::array<uint8_t, audio::MidiMessage::g_maxBytes> m_sysex{};
-			uint8_t m_sysexSize = 0;
+			SysexStream m_sysex; // the SysEx the posted headers' chunks assemble to
 		};
 
 		// WinMM sends at once; a thread sends what is scheduled for later.

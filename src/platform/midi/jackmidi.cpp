@@ -3,13 +3,13 @@
 
 #include "platform/jacklibrary.h"
 #include "platform/log.h"
+#include "platform/midi/sysex.h"
 #include "platform/rt/mpmcqueue.h"
 #include "platform/rt/realtime.h"
 
 #include <pthread.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -58,8 +58,7 @@ namespace gnubase::midi
 			bool hasPending = false;
 			std::atomic<int> unsent{0}; // an output's messages in queue and pending
 			// An input's SysEx assembly: JACK may split one SysEx over several events of a cycle.
-			std::array<uint8_t, audio::MidiMessage::g_maxBytes> sysex{};
-			uint8_t sysexSize = 0;
+			SysexStream sysex;
 		};
 
 		// GNUbase's client "gnubase-midi" (or "gnubase-midi-01" and so on, if the name is taken) and its ports. It is
@@ -257,41 +256,29 @@ namespace gnubase::midi
 					if (m_jack.midiEventGet(&event, buffer, i) != 0 || event.size == 0)
 						continue;
 					const HostTime at = previous + ((start - previous) * event.time / frames);
-					if (event.buffer[0] == 0xF0 || slot.sysexSize != 0)
+					const uint8_t first = event.buffer[0];
+					if (slot.sysex.open()) // a SysEx is being assembled
 					{
-						takeSysex(slot, event, at);
+						if (first == 0xF0)
+							slot.sysex.abort(); // a new one begins: the incomplete one is dropped
+						else if (first >= 0x80 && first < 0xF7)
+							slot.sysex.abort(); // another status byte ends it: the event is handled as usual below
+						// The F7 continues the SysEx; a real-time message (F8 and up) passes through and leaves it
+						// open.
+					}
+					if (first == 0xF0 || first == 0xF7 || (slot.sysex.open() && first < 0x80))
+					{
+						slot.sysex.take(event.buffer, event.size,
+							[&slot, at](const audio::MidiMessage& message) { slot.receiver(message, at); });
 						continue;
 					}
-					if (static_cast<size_t>(messageSize(event.buffer[0])) != event.size)
+					if (static_cast<size_t>(messageSize(first)) != event.size)
 						continue; // a broken message
 					audio::MidiMessage message;
 					message.size = static_cast<uint8_t>(event.size);
 					std::copy_n(event.buffer, event.size, message.bytes.begin());
 					slot.receiver(message, at);
 				}
-			}
-
-			// Assembles a SysEx, which JACK may split over several events of one cycle, into slot.sysex, and sends it
-			// whole once its last byte, the F7, came; one that doesn't fit a message is dropped. No allocation, as this
-			// runs on the process thread.
-			static void takeSysex(Slot& slot, const jack_midi_event_t& event, HostTime at)
-			{
-				for (uint32_t i = 0; i < event.size; ++i)
-				{
-					if (slot.sysexSize >= audio::MidiMessage::g_maxBytes)
-					{
-						slot.sysexSize = 0; // doesn't fit a message: dropped
-						return;
-					}
-					slot.sysex[slot.sysexSize++] = event.buffer[i];
-				}
-				if (slot.sysexSize == 0 || slot.sysex[slot.sysexSize - 1] != 0xF7)
-					return; // more of it comes in a later event
-				audio::MidiMessage message;
-				message.size = slot.sysexSize;
-				std::copy(slot.sysex.data(), slot.sysex.data() + slot.sysexSize, message.bytes.begin());
-				slot.sysexSize = 0;
-				slot.receiver(message, at);
 			}
 
 			// Messages due before this cycle go to its start; those due after it wait, and so do the ones behind them.

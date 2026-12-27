@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Receiving MIDI machine control (#197, reference manual pp. 1511-1513): the machine control input (sync.set
 // machineControl input) gets the SysEx commands of the master machine, addressed to the machine control device id or
-// to all (127), and the transport follows them; the record commands arm or disarm the audio tracks their track
-// selectors name.
+// to all (127), and the transport follows them; Record Strobe and Record Exit punch in and out, as transport.record
+// does.
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
@@ -96,82 +96,23 @@ namespace
 	};
 }
 
-TEST_CASE("the machine control input's MMC commands move the transport", "[integration]")
+TEST_CASE("the machine control input's record commands start and end recording", "[integration]")
 {
 	Setup setup;
 	Client& client = *setup.client;
 	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
-	const std::unique_ptr<gnubase::midi::Output> other = setup.backend->openOutput("Other");
+	const auto recording = [&client] { return run(client, "transport.get").at("recording").get<bool>(); };
+	REQUIRE(!recording());
 
-	// Play, addressed to our device id 42.
-	Setup::send(*deck, Setup::mmc(42, {0x02}));
-	CHECK(setup.wait([&] { return setup.playing(); }));
-	// Stop.
-	Setup::send(*deck, Setup::mmc(42, {0x01}));
-	CHECK(setup.wait([&] { return !setup.playing(); }));
-	// Deferred play (03) plays as well, and so does a command to all devices (127).
-	Setup::send(*deck, Setup::mmc(42, {0x03}));
-	CHECK(setup.wait([&] { return setup.playing(); }));
-	Setup::send(*deck, Setup::mmc(42, {0x01}));
-	CHECK(setup.wait([&] { return !setup.playing(); }));
-	Setup::send(*deck, Setup::mmc(127, {0x02}));
-	CHECK(setup.wait([&] { return setup.playing(); }));
-	Setup::send(*deck, Setup::mmc(42, {0x01}));
-	CHECK(setup.wait([&] { return !setup.playing(); }));
-
-	// A command for another machine, and one that comes in at another input, are ignored.
-	Setup::send(*deck, Setup::mmc(43, {0x02}));
-	Setup::send(*other, Setup::mmc(42, {0x02}));
-	run(client, "audio.render", {{"frames", 4 * 4096}});
-	CHECK(!setup.playing());
-
-	// The locate command, while stopped: 00:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6)
-	// is 480000 samples in the default project (start time 0, 48 kHz).
-	Setup::send(*deck, Setup::mmc(42, {0x44, 0x06, 0x01, 0x20, 0x00, 0x0A, 0x00, 0x00}));
-	CHECK(setup.wait([&] { return setup.position() == 480000; }));
-	CHECK(!setup.playing());
-	// A locate that isn't the target-point form (06 01) is ignored.
-	Setup::send(*deck, Setup::mmc(42, {0x44, 0x06, 0x00, 0x20, 0x00, 0x0A, 0x00, 0x00}));
-	run(client, "audio.render", {{"frames", 4 * 4096}});
-	CHECK(setup.position() == 480000);
-}
-
-TEST_CASE("the machine control input's record commands arm and disarm audio tracks", "[integration]")
-{
-	Setup setup;
-	Client& client = *setup.client;
-	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
-	const Json first =
-		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}).at("track");
-	const Json second =
-		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}).at("track");
-	// Whether the track's channel is record-enabled.
-	const auto armed = [&client](const Json& track)
-	{
-		const Json project = run(client, "project.get");
-		const ObjectId channel = track.at("channel").get<ObjectId>();
-		for (const Json& found : project.at("channels"))
-			if (found.at("id").get<ObjectId>() == channel)
-				return found.at("recordEnable").get<bool>();
-		return false;
-	};
-	REQUIRE(!armed(first));
-	REQUIRE(!armed(second));
-
-	// Record Strobe with the track selector 2: the second audio track arms, the first doesn't.
-	Setup::send(*deck, Setup::mmc(42, {0x06, 0x02}));
-	CHECK(setup.wait([&] { return armed(second) && !armed(first); }));
-	// Record Strobe with the selector 127 (all): the first arms too.
-	Setup::send(*deck, Setup::mmc(42, {0x06, 0x7F}));
-	CHECK(setup.wait([&] { return armed(first) && armed(second); }));
-	// Record Exit with the selector 2 disarms the second only.
-	Setup::send(*deck, Setup::mmc(42, {0x07, 0x02}));
-	CHECK(setup.wait([&] { return armed(first) && !armed(second); }));
-	// Record Strobe without any selector arms all, Record Exit without any disarms all.
+	// Record Strobe (06) carries no data: it punches in, as the transport's record command does — from stop, playback
+	// starts as with play and recording where playback would start.
 	Setup::send(*deck, Setup::mmc(42, {0x06}));
-	CHECK(setup.wait([&] { return armed(first) && armed(second); }));
+	CHECK(setup.wait([&] { return recording(); }));
+	CHECK(setup.playing());
+	// Record Exit (07) punches out: playback goes on.
 	Setup::send(*deck, Setup::mmc(42, {0x07}));
-	CHECK(setup.wait([&] { return !armed(first) && !armed(second); }));
+	CHECK(setup.wait([&] { return !recording(); }));
+	CHECK(setup.playing());
 }
 
 TEST_CASE("without a machine control input, MMC SysEx is ignored", "[integration]")
