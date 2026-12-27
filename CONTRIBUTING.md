@@ -1,6 +1,6 @@
-# Contributing to GNUbase
+# Contributing to Kuhbeat
 
-Thanks for helping. GNUbase is licensed under the [GPL-3.0-or-later](LICENSE), and contributions are accepted under the same license.
+Thanks for helping. Kuhbeat is licensed under the [GPL-3.0-or-later](LICENSE), and contributions are accepted under the same license.
 
 [CLAUDE.md](CLAUDE.md) holds the rules for everyone, human or AI: architecture rules, test-driven development and code conventions. This file covers the workflow around them. Read both, plus [docs/architecture.md](docs/architecture.md) before you change module boundaries, threads or the engine API.
 
@@ -24,7 +24,7 @@ Formatting and static analysis use clang-format 22.1.3 and clang-tidy 22.1.8, th
 
 ## Naming policy
 
-GNUbase follows the feature set and workflow of an established commercial DAW, called "the reference". Never write the reference's product name, its vendor's name or any of its branded feature names anywhere public: code, comments, file names, commit messages, branch names, issues, pull requests, the wiki and docs. Say "the reference", and use generic feature names, for example "mixer" or "sampler track".
+Kuhbeat follows the feature set and workflow of an established commercial DAW, called "the reference". Never write the reference's product name, its vendor's name or any of its branded feature names anywhere public: code, comments, file names, commit messages, branch names, issues, pull requests, the wiki and docs. Say "the reference", and use generic feature names, for example "mixer" or "sampler track".
 
 Two checks enforce this:
 
@@ -57,7 +57,7 @@ These are summaries; [CLAUDE.md](CLAUDE.md) has the full rules.
 
 - **Engine and UI stay separate.** The engine is a headless library. The UI only sends commands through the engine API and renders engine events. CMake fails if the engine links UI code.
 - **Real-time safety.** On audio threads: no allocations, no locks, no blocking system calls, no file or network I/O, no exceptions, and logging only through the real-time logger. The RT checker in the tests must stay green.
-- **Plugins never run inside GNUbase.** They run in separate `gnubase-pluginhost` processes.
+- **Plugins never run inside Kuhbeat.** They run in separate `gnubase-pluginhost` processes.
 - **Deterministic rendering.** The same project and input give bit-identical output with any number of threads.
 - **License headers.** Every source file starts with `SPDX-License-Identifier: GPL-3.0-or-later`. CI checks this with `tools/check-spdx.sh`.
 - **Third-party code** comes in as a pinned git submodule in `ext/` under a GPLv3-compatible license. List it in [docs/third-party.md](docs/third-party.md); [docs/dependencies.md](docs/dependencies.md) explains how to add and update submodules.
