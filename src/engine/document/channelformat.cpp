@@ -294,11 +294,7 @@ namespace gnubase::engine
 			return Panner::Stereo;
 		if ((channel == ChannelFormat::Mono || channel == ChannelFormat::Stereo) && channelCount(destination) > 2)
 			return Panner::Surround;
-		if (ambisonicsOrder(channel) > 0 && ambisonicsOrder(destination) == 0 && destination != ChannelFormat::None &&
-			destination != ChannelFormat::Stereo && destination != ChannelFormat::Mono)
-			return Panner::Decoder;
-		if (ambisonicsOrder(channel) > 0 &&
-			(destination == ChannelFormat::Mono || destination == ChannelFormat::Stereo))
+		if (ambisonicsOrder(channel) > 0 && destination != ChannelFormat::None && ambisonicsOrder(destination) == 0)
 			return Panner::Decoder;
 		return Panner::None;
 	}

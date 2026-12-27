@@ -11,9 +11,6 @@
 // mono or stereo channel plays, on a destination in a surround, 3D or Ambisonics format.
 namespace gnubase::engine
 {
-	// The most audio channels a format has: fourth-order Ambisonics'.
-	inline constexpr size_t g_maxFormatSpeakers = 25;
-
 	// The surround panner's settings; its left-right position is the channel's pan (Channel::pan). The room is a box:
 	// left to right, rear to front and bottom to top from -1 to 1, with the listener at 0, 0, 0 and the speakers on its
 	// walls. Percentages from 0 to 100.
@@ -79,6 +76,11 @@ namespace gnubase::engine
 	// then up by pitch, then towards the right shoulder by roll, in degrees. Real-time safe.
 	using RotationGains = std::array<std::array<float, g_maxFormatSpeakers>, g_maxFormatSpeakers>;
 	RotationGains ambisonicsRotation(double yaw, double pitch, double roll) noexcept;
+
+	// gains[to][from] weighting an Ambisonics sound field toward a sector around a direction of the room (x right, y
+	// front, z up): directions within size degrees of it stay at 1, the others are lowered to offGain, projected onto
+	// the components of every order. Real-time safe.
+	RotationGains ambisonicsFocus(const RoomPosition& axis, double size, double offGain) noexcept;
 
 	// gains[to][from] converting an Ambisonics order's channels between FuMa and AmbiX (p. 869). FuMa is defined up
 	// to the third order and uses its own channel order and maxN weighting (with W at -3 dB); the fourth order

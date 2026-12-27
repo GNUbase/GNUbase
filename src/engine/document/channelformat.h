@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -11,6 +12,9 @@
 // from one format to another where a channel feeds a destination of a different format.
 namespace gnubase::engine
 {
+	// The most audio channels a format has: fourth-order Ambisonics'.
+	inline constexpr size_t g_maxFormatSpeakers = 25;
+
 	enum class Speaker : uint8_t
 	{
 		M,   // mono

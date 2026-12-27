@@ -9,7 +9,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Formats** (pp. 809–810, 855). `5.0.2`, `5.1.2`, `5.0.4`, `5.1.4`, `7.0.2`, `7.1.2`, `7.0.4` and `7.1.4` are the 2D
   formats with two (Tsl, Tsr) or four (Tfl, Tfr, Tbl, Tbr) top channels after the others. `1OA`, `2OA`, `3OA` and
   `4OA` are Ambisonics of the first to fourth order, with 4, 9, 16 and 25 components in AmbiX (ACN order, SN3D; p.
-  855). Busses, audio, group and effect channels take them by name; `channels` alone never picks one.
+  855). Busses, audio, group and effect channels take them by name; `channels` alone never picks one. Formats have at
+  most 25 channels: the channel strip's processors, the plugin slots' bypass delays, the meters and audio files handle
+  all 25.
 - **The room** (`src/engine/document/surroundpan.h`). A box from -1 to 1 from left to right (`pan`), from the rear to
   the front (`front`) and from the bottom to the top (`height`, 0 is ear level), with the listener in the middle and the
   speakers on its walls: L, C and R in front, Sl and Sr at the sides, Ls, Rs and Cs behind, the top speakers above them.
@@ -64,12 +66,15 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   is heard decoded without a plugin; its LFE stays silent.
 - **Ambisonics decoder** (`Panner::Decoder`). An Ambisonics channel that plays into a speaker destination decodes there,
   in its node after the strip and before the destination's conversion: the fields are decoded by `ambisonicsGains` with
-  their max-rE weights, then the decoder's flips mirror the components by their axis parity, its Front Focus turns the
-  speakers outside the sector down, its output gain scales them, and its LFE output is the low-passed mean of the
-  non-LFE outputs. The settings are parameters of the channel strip (ids 91 to 101), so automation, quick controls,
-  write automation and `channel.set` treat them as the others, and `parameter.list` has them for the channel only while
-  it decodes. The decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1
-  bus, and its post-fader slots run in the destination's format.
+  their max-rE weights, then the decoder's flips mirror the components by their axis parity, its Front Focus weights the
+  sound field's directions before decoding (1 inside the sector and Off-Focus outside, projected onto the components of
+  every order), its output gain scales them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's
+  sign and Front Focus's mix glide along their parameter ramps, and the powers, angles and focus matrix are kept until a
+  decoder setting moves; the focus matrix is worked out only when one of its settings changes and glides after it. The
+  settings are parameters of the channel strip (ids 91 to 101), so automation, quick controls, write automation and
+  `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
+  decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
+  post-fader slots run in the destination's format.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -110,11 +115,13 @@ the decoder as an insert effect, and remote control of a 360-degree video player
 
 - `tests/surround_tests.cpp`: the top channels' downmix; a source on and between speakers, alone and with constant power
   over every setting; width, rotation, center distribution, divergence and LFE; Ambisonics encoding in ACN and SN3D up
-  to the fourth order, conversion between AmbiX and FuMa, decoding for 5.1, stereo and mono by order, and rotation; the
-  panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass; its parameters, automation without steps and
-  gliding changes; undo, saving, linking and refused values; interleaved and split exports of 7.1.4; the Ambisonics
-  Rotator and Converter on group channels; and the Ambisonics decoder's flips, gain, LFE, front focus and listed
-  parameters.
+  to the fourth order, conversion between AmbiX and FuMa with each maxN weight measured over the sphere, decoding for
+  5.1, stereo and mono by order, and rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass;
+  its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; interleaved
+  and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics decoder's flips,
+  gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, gliding switches and
+  listed parameters; and 25-component fourth-order Ambisonics through the strip's low cut, limiter and meter, a
+  bypassed plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
   and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip.

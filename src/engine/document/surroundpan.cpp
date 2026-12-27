@@ -371,13 +371,14 @@ namespace gnubase::engine
 		}
 		// FuMa channel order for orders 1 to 3: W X Y Z | R S T U V | K L M N O P Q, as ACN indices.
 		constexpr std::array<size_t, 16> fuMaToAcn = {0, 3, 1, 2, 6, 7, 5, 8, 4, 12, 13, 11, 14, 10, 15, 9};
-		// SN3D to FuMa (maxN, with W at -3 dB) per ACN component of orders 1 to 3.
+		// SN3D to FuMa (maxN, with W at -3 dB) per ACN component of orders 1 to 3: R (ACN 6) and K (ACN 12) are
+		// already at their largest value, 1.
 		const double sqrt8of5 = std::sqrt(8.0 / 5.0);
 		const double threeOverSqrt5 = 3.0 / std::sqrt(5.0);
 		const double threeSqrt10Over8 = 3.0 * std::sqrt(10.0) / 8.0;
 		const std::array<double, 16> sn3dToFuMa = {1.0 / std::sqrt(2.0), 1.0, 1.0, 1.0, 2.0 / std::sqrt(3.0),
-			2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), sqrt8of5,
-			threeOverSqrt5, threeSqrt10Over8, 1.0, threeSqrt10Over8, threeOverSqrt5, sqrt8of5};
+			2.0 / std::sqrt(3.0), 1.0, 2.0 / std::sqrt(3.0), 2.0 / std::sqrt(3.0), sqrt8of5, threeOverSqrt5,
+			threeSqrt10Over8, 1.0, threeSqrt10Over8, threeOverSqrt5, sqrt8of5};
 		const auto count = static_cast<size_t>(order + 1) * static_cast<size_t>(order + 1);
 		for (size_t fuMa = 0; fuMa < count; ++fuMa)
 		{
@@ -429,6 +430,40 @@ namespace gnubase::engine
 						if (orderOf(to) == orderOf(from))
 							sums[to][from] += shares[h] / 2.0 / steps *
 								((2.0 * static_cast<double>(orderOf(from))) + 1.0) * after[to] * before[from];
+			}
+		RotationGains gains{};
+		for (size_t to = 0; to < sums.size(); ++to)
+			for (size_t from = 0; from < sums.size(); ++from)
+				gains[to][from] = std::abs(sums[to][from]) < 1e-9 ? 0.0f : static_cast<float>(sums[to][from]);
+		return gains;
+	}
+
+	RotationGains ambisonicsFocus(const RoomPosition& axis, double size, double offGain) noexcept
+	{
+		const double length = std::sqrt((axis.x * axis.x) + (axis.y * axis.y) + (axis.z * axis.z));
+		const RoomPosition unit = length > 0.0 ? RoomPosition{axis.x / length, axis.y / length, axis.z / length}
+											   : RoomPosition{0.0, 1.0, 0.0};
+		const double cosine = std::cos(std::clamp(size, 0.0, 180.0) * g_pi / 180.0);
+		constexpr std::array<double, 5> heights = {
+			-0.906179845938664, -0.538469310105683, 0.0, 0.538469310105683, 0.906179845938664};
+		constexpr std::array<double, 5> shares = {
+			0.236926885056189, 0.478628670499366, 0.568888888888889, 0.478628670499366, 0.236926885056189};
+		constexpr int steps = 10;
+		std::array<std::array<double, g_maxFormatSpeakers>, g_maxFormatSpeakers> sums{};
+		for (size_t h = 0; h < heights.size(); ++h)
+			for (int step = 0; step < steps; ++step)
+			{
+				const double azimuth = (step + 0.5) / steps * 2.0 * g_pi;
+				const double around = std::sqrt(1.0 - (heights[h] * heights[h]));
+				const RoomPosition at{std::sin(azimuth) * around, std::cos(azimuth) * around, heights[h]};
+				const double dot = (at.x * unit.x) + (at.y * unit.y) + (at.z * unit.z);
+				const double weight = dot >= cosine ? 1.0 : offGain;
+				Gains encoded{};
+				encodeDirection(at, encoded);
+				for (size_t to = 0; to < sums.size(); ++to)
+					for (size_t from = 0; from < sums.size(); ++from)
+						sums[to][from] += shares[h] / 2.0 / steps * weight *
+							((2.0 * static_cast<double>(orderOf(to))) + 1.0) * encoded[to] * encoded[from];
 			}
 		RotationGains gains{};
 		for (size_t to = 0; to < sums.size(); ++to)

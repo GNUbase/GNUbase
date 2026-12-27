@@ -1319,6 +1319,21 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The decoder's fields in m_surround: its switch and gain settings, then the ones the focus matrix is built
+		// from.
+		constexpr size_t g_decoderFields =
+			static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
+		constexpr size_t g_focusFields =
+			static_cast<size_t>(StripParameter::DecoderOffFocus - StripParameter::SurroundFront);
+
+		size_t surroundField(StripParameter::Id id)
+		{
+			return static_cast<size_t>(id - StripParameter::SurroundFront);
+		}
+	}
+
 	ChannelFader::ChannelFader()
 	{
 		m_volume.set(1.0, 0);
@@ -1328,11 +1343,17 @@ namespace gnubase::engine
 		const SurroundPan defaults;
 		for (size_t i = 0; i < m_surround.size(); ++i)
 			m_surround[i].set(defaults.*g_surroundFields[i].member, 0);
+		const double offGain = std::pow(10.0, std::clamp(defaults.decoderOffFocus, -60.0, 0.0) / 20.0);
+		m_focusFrom = ambisonicsFocus(RoomPosition{0.0, 1.0, 0.0}, defaults.decoderSize, offGain);
+		m_focusTo = m_focusFrom;
 		prepare(48000.0);
 	}
 
 	void ChannelFader::prepare(double sampleRate) noexcept
 	{
+		if (sampleRate == m_sampleRate)
+			return;
+		m_sampleRate = sampleRate;
 		constexpr double pi = 3.14159265358979323846;
 		constexpr double cutoff = 80.0;
 		constexpr double q = 0.7071067811865476;
@@ -1371,7 +1392,14 @@ namespace gnubase::engine
 			{
 				if (const size_t field = event.parameter - g_stripEvents - StripParameter::SurroundFront;
 					field < m_surround.size())
+				{
 					m_surround[field].set(event.parameterValue, event.ramp);
+					if (field >= g_focusFields)
+					{
+						m_focusRamp = m_focusDirty ? std::max(m_focusRamp, event.ramp) : event.ramp;
+						m_focusDirty = true;
+					}
+				}
 				continue;
 			}
 			Ramp* const ramps[] = {&m_volume, &m_pan, &m_panLeft, &m_panRight};
@@ -1406,35 +1434,40 @@ namespace gnubase::engine
 		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
 		const bool decoder = panning.panner == Panner::Decoder && panning.decodeGains != nullptr && decodeTo > 0 &&
 			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
+		const auto decoderGlides = [this]() noexcept
+		{
+			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
+				[](const Ramp& ramp) { return ramp.length != 0; });
+		};
 		SurroundGains gains{};
 		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
-		// The decoder's speakers and their directions in the room, and the number of them but LFE.
+		// The decoder's LFE speaker and how many speakers it has besides LFE.
 		const std::vector<Speaker>& layout = speakers(panning.output);
-		std::array<RoomPosition, g_maxFormatSpeakers> speakerDirections{};
 		size_t lfeSpeaker = g_maxFormatSpeakers;
 		size_t nonLfeSpeakers = 0;
 		if (decoder)
-			for (size_t s = 0; s < layout.size() && s < speakerDirections.size(); ++s)
-			{
+			for (size_t s = 0; s < layout.size(); ++s)
 				if (layout[s] == Speaker::Lfe)
-				{
 					lfeSpeaker = s;
-					continue;
-				}
-				const RoomPosition at = speakerPosition(layout[s]);
-				const double length = std::sqrt((at.x * at.x) + (at.y * at.y) + (at.z * at.z));
-				speakerDirections[s] =
-					length > 0.0 ? RoomPosition{at.x / length, at.y / length, at.z / length} : RoomPosition{};
-				++nonLfeSpeakers;
-			}
+				else
+					++nonLfeSpeakers;
 		// Each real spherical harmonic of ACN 0 to 24 has an axis-reflection parity: 1 odd in x, 2 in y, 4 in z.
 		static constexpr std::array<uint8_t, g_maxFormatSpeakers> parity = {
 			0, 2, 4, 1, 3, 6, 0, 5, 0, 2, 7, 2, 4, 1, 4, 1, 3, 6, 3, 6, 0, 5, 0, 5, 0};
+		// The decoder's gains and matrices, worked out again only while one of its settings moves.
+		bool decoderMoved = true;
+		std::array<float, g_maxFormatSpeakers> signs{};
+		RotationGains focusMatrix{};
+		bool focusActive = false;
+		float outputGain = 1.0f;
+		float lfeGain = 0.0f;
+		std::array<float, g_maxFormatSpeakers> focusInput{};
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
 			// The ramps' next() gives this frame's value and moves on to the next frame's.
 			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
+			const bool decoderMoves = decoder && gliding && decoderGlides();
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;
@@ -1447,6 +1480,92 @@ namespace gnubase::engine
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains);
 			moved = moves;
+			if (decoder && decoderMoved)
+			{
+				const size_t from = decodeFrom;
+				if (m_focusDirty)
+				{
+					m_focusDirty = false;
+					const double followHead = m_surround[surroundField(StripParameter::DecoderFollowHead)].target;
+					const double azimuth = m_surround[surroundField(StripParameter::DecoderAzimuth)].target;
+					const double elevation = m_surround[surroundField(StripParameter::DecoderElevation)].target;
+					const double size = m_surround[surroundField(StripParameter::DecoderSize)].target;
+					const double offFocus = m_surround[surroundField(StripParameter::DecoderOffFocus)].target;
+					if (followHead != m_focusFollowHead || azimuth != m_focusAzimuth || elevation != m_focusElevation ||
+						size != m_focusSize || offFocus != m_focusOffFocus)
+					{
+						m_focusFollowHead = followHead;
+						m_focusAzimuth = azimuth;
+						m_focusElevation = elevation;
+						m_focusSize = size;
+						m_focusOffFocus = offFocus;
+						RoomPosition axis{0.0, 1.0, 0.0};
+						if (followHead < 0.5)
+						{
+							constexpr double pi = 3.14159265358979323846;
+							const double az = azimuth * pi / 180.0;
+							const double el = elevation * pi / 180.0;
+							axis = {std::sin(az) * std::cos(el), std::cos(az) * std::cos(el), std::sin(el)};
+						}
+						const double offGain = std::pow(10.0, std::clamp(offFocus, -60.0, 0.0) / 20.0);
+						const RotationGains target = ambisonicsFocus(axis, size, offGain);
+						if (m_focusLength > 0 && m_focusDone < m_focusLength)
+						{
+							const float done = static_cast<float>(m_focusDone) / static_cast<float>(m_focusLength);
+							for (size_t to = 0; to < m_focusFrom.size(); ++to)
+								for (size_t field = 0; field < m_focusFrom[to].size(); ++field)
+									m_focusFrom[to][field] += (m_focusTo[to][field] - m_focusFrom[to][field]) * done;
+						}
+						else
+							m_focusFrom = m_focusTo;
+						m_focusTo = target;
+						m_focusLength = m_focusRamp;
+						m_focusDone = 0;
+						if (m_focusLength == 0)
+							m_focusFrom = m_focusTo;
+					}
+					m_focusRamp = 0;
+				}
+				if (m_focusLength > 0)
+					m_focusDone = std::min(m_focusDone + 1, m_focusLength);
+				const float leftRight =
+					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipLeftRight, 0.0, 1.0));
+				const float frontBack =
+					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipFrontBack, 0.0, 1.0));
+				const float topBottom =
+					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipTopBottom, 0.0, 1.0));
+				for (size_t s = 0; s < from; ++s)
+				{
+					float sign = 1.0f;
+					if ((parity[s] & 2U) != 0)
+						sign *= leftRight;
+					if ((parity[s] & 1U) != 0)
+						sign *= frontBack;
+					if ((parity[s] & 4U) != 0)
+						sign *= topBottom;
+					signs[s] = sign;
+				}
+				const float focusAmount = static_cast<float>(std::clamp(settings.decoderFrontFocus, 0.0, 1.0));
+				focusActive = focusAmount > 0.0f;
+				if (focusActive)
+				{
+					const float done =
+						m_focusLength > 0 ? static_cast<float>(m_focusDone) / static_cast<float>(m_focusLength) : 1.0f;
+					for (size_t to = 0; to < focusMatrix.size(); ++to)
+						for (size_t field = 0; field < focusMatrix[to].size(); ++field)
+						{
+							const float weighted =
+								m_focusFrom[to][field] + ((m_focusTo[to][field] - m_focusFrom[to][field]) * done);
+							focusMatrix[to][field] =
+								(to == field ? 1.0f - focusAmount : 0.0f) + (weighted * focusAmount);
+						}
+				}
+				outputGain = static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOutput, -24.0, 24.0) / 20.0));
+				lfeGain = nonLfeSpeakers > 0 ? static_cast<float>(std::clamp(settings.decoderLfe, 0.0, 100.0) / 100.0 /
+												   static_cast<double>(nonLfeSpeakers))
+											 : 0.0f;
+			}
+			decoderMoved = decoderMoves;
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
@@ -1465,48 +1584,6 @@ namespace gnubase::engine
 				const size_t from = decodeFrom;
 				const size_t to = decodeTo;
 				const std::vector<float>& base = *panning.decodeGains;
-				const bool leftRight = settings.decoderFlipLeftRight >= 0.5;
-				const bool frontBack = settings.decoderFlipFrontBack >= 0.5;
-				const bool topBottom = settings.decoderFlipTopBottom >= 0.5;
-				std::array<float, g_maxFormatSpeakers> signs{};
-				for (size_t s = 0; s < from; ++s)
-				{
-					const int flips = (leftRight && (parity[s] & 2U) != 0 ? 1 : 0) +
-						(frontBack && (parity[s] & 1U) != 0 ? 1 : 0) + (topBottom && (parity[s] & 4U) != 0 ? 1 : 0);
-					signs[s] = flips % 2 != 0 ? -1.0f : 1.0f;
-				}
-				std::array<float, g_maxFormatSpeakers> focus{};
-				focus.fill(1.0f);
-				const bool focused = settings.decoderFrontFocus >= 0.5;
-				if (focused)
-				{
-					RoomPosition axis{0.0, 1.0, 0.0};
-					if (settings.decoderFollowHead < 0.5)
-					{
-						constexpr double pi = 3.14159265358979323846;
-						const double azimuth = settings.decoderAzimuth * pi / 180.0;
-						const double elevation = settings.decoderElevation * pi / 180.0;
-						axis = {std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
-							std::sin(elevation)};
-					}
-					constexpr double pi = 3.14159265358979323846;
-					const double cosine = std::cos(std::clamp(settings.decoderSize, 0.0, 180.0) * pi / 180.0);
-					const float off =
-						static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOffFocus, -60.0, 0.0) / 20.0));
-					for (size_t s = 0; s < to; ++s)
-						if (s != lfeSpeaker)
-						{
-							const RoomPosition& direction = speakerDirections[s];
-							const double dot = (direction.x * axis.x) + (direction.y * axis.y) + (direction.z * axis.z);
-							focus[s] = dot >= cosine ? 1.0f : off;
-						}
-				}
-				const float outputGain =
-					static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOutput, -24.0, 24.0) / 20.0));
-				const float lfeGain = nonLfeSpeakers > 0
-					? static_cast<float>(
-						  std::clamp(settings.decoderLfe, 0.0, 100.0) / 100.0 / static_cast<double>(nonLfeSpeakers))
-					: 0.0f;
 				const auto faderGain = static_cast<float>(volume * audible);
 				std::array<float, g_maxFormatSpeakers> input{};
 				std::array<float, g_maxFormatSpeakers> decoded{};
@@ -1514,6 +1591,18 @@ namespace gnubase::engine
 				{
 					for (size_t s = 0; s < from; ++s)
 						input[s] = context.audio[s][frame] * signs[s];
+					const float* field = input.data();
+					if (focusActive)
+					{
+						for (size_t k = 0; k < from; ++k)
+						{
+							float sum = 0.0f;
+							for (size_t s = 0; s < from; ++s)
+								sum += focusMatrix[k][s] * input[s];
+							focusInput[k] = sum;
+						}
+						field = focusInput.data();
+					}
 					for (size_t t = 0; t < to; ++t)
 					{
 						if (t == lfeSpeaker)
@@ -1521,8 +1610,8 @@ namespace gnubase::engine
 						float sum = 0.0f;
 						const float* row = base.data() + (t * from);
 						for (size_t s = 0; s < from; ++s)
-							sum += row[s] * input[s];
-						decoded[t] = sum * focus[t];
+							sum += row[s] * field[s];
+						decoded[t] = sum;
 					}
 					if (lfeSpeaker < to)
 					{

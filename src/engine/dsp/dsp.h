@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/channelformat.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -12,7 +14,7 @@
 namespace gnubase::engine::dsp
 {
 	// The most channels a core processes; the most a bus or channel has. Channels beyond it pass unchanged.
-	inline constexpr int g_maxChannels = 16;
+	inline constexpr int g_maxChannels = static_cast<int>(g_maxFormatSpeakers);
 
 	inline constexpr double g_pi = 3.14159265358979323846;
 

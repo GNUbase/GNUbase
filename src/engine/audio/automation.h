@@ -365,6 +365,7 @@ namespace gnubase::engine
 		Ramp m_panRight;
 		Ramp m_audible;                                       // 1 - mute
 		std::array<Ramp, g_surroundFields.size()> m_surround; // the panner's and decoder's settings (g_stripEvents)
+		double m_sampleRate = 0.0;
 		// The decoder's LFE low-pass, a two-pole Butterworth at 80 Hz over the sum of the non-LFE channels.
 		float m_lfeB0 = 0.0f;
 		float m_lfeB1 = 0.0f;
@@ -373,6 +374,19 @@ namespace gnubase::engine
 		float m_lfeA2 = 0.0f;
 		float m_lfeZ1 = 0.0f;
 		float m_lfeZ2 = 0.0f;
+		// The decoder's Front Focus matrix and the settings it was last worked out for, gliding from m_focusFrom to
+		// m_focusTo. Worked out only when a focus setting changes, off the frame loop.
+		RotationGains m_focusFrom{};
+		RotationGains m_focusTo{};
+		uint32_t m_focusDone = 0;
+		uint32_t m_focusLength = 0;
+		uint32_t m_focusRamp = 0;
+		bool m_focusDirty = false;
+		double m_focusAzimuth = 0.0;
+		double m_focusElevation = 0.0;
+		double m_focusSize = 90.0;
+		double m_focusOffFocus = -6.0;
+		double m_focusFollowHead = 0.0;
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.
