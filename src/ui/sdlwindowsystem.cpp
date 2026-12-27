@@ -323,6 +323,7 @@ namespace gnubase::ui
 		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
+		m_icon.reset();
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 
@@ -384,6 +385,19 @@ namespace gnubase::ui
 		return SDL_ShowMessageBox(&box, &chosen) ? chosen : -1;
 	}
 
+	void SdlWindowSystem::DestroySurface::operator()(SDL_Surface* surface) const
+	{
+		SDL_DestroySurface(surface);
+	}
+
+	bool SdlWindowSystem::loadIcon(const std::filesystem::path& file)
+	{
+		m_icon.reset(SDL_LoadPNG(file.u8string().c_str()));
+		if (m_icon == nullptr)
+			logging::warning("Cannot load the program icon {}: {}", file.u8string(), SDL_GetError());
+		return m_icon != nullptr;
+	}
+
 	std::vector<Display> SdlWindowSystem::displays() const
 	{
 		std::vector<Display> result;
@@ -434,6 +448,8 @@ namespace gnubase::ui
 			throw sdlError("SDL cannot open a window");
 		const WindowId id = SDL_GetWindowID(window);
 		m_textInputs[id] = std::make_unique<SdlTextInput>(window);
+		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
+			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		return id;
 	}
 
