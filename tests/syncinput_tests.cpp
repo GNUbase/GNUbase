@@ -259,7 +259,7 @@ TEST_CASE("the follower stops after Drop Out Frames without timecode and waits I
 	REQUIRE(chase.until() >= 0);
 	chase.step();
 	chase.sending = false;
-	chase.generator.stop();
+	chase.generator.stop(chase.master, 48000.0, chase.masterRate, chase.masterStart);
 	const int64_t stopped = chase.until();
 	CHECK(stopped == SyncFollower::g_stop);
 	const int64_t at = chase.block - g_block; // where the stopping block started
@@ -302,6 +302,14 @@ TEST_CASE("the follower follows a jump of the timecode and a stop of the transpo
 		// Without it playback goes on: 30 fps timecode says the same time.
 		CHECK(to == (chase.options.detectRateChanges ? SyncFollower::g_stop : SyncFollower::g_keep));
 		CHECK(chase.playing == !chase.options.detectRateChanges);
+	}
+	SECTION("Auto-Detect Frame Rate Changes announces the change it stopped playback for")
+	{
+		chase.options.detectRateChanges = true;
+		chase.masterRate = gnubase::time::g_fps30; // code 3, the locked 25 fps was code 1
+		CHECK(chase.until(3) == SyncFollower::g_stop);
+		CHECK(chase.follower.takeRateChange() == ((1 << 8) | 3));
+		CHECK(chase.follower.takeRateChange() == -1); // taken
 	}
 }
 
@@ -625,4 +633,47 @@ TEST_CASE(
 	CHECK(wrong == 0);
 	CHECK(silent == 0);
 	CHECK(run(client, "audio.get").at("playbackDropouts") == 0);
+}
+
+TEST_CASE("Auto-Detect Frame Rate Changes announces the frame rate change with sync.frameRateChanged", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Tape");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
+	run(client, "sync.set",
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"lockFrames", 2},
+				{"detectFrameRateChanges", true}}}});
+	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
+
+	// 00:00:10:00 at 25 fps (code 1), long ago: playback locks.
+	const std::unique_ptr<gnubase::midi::Output> tape = backend.openOutput("Tape");
+	const auto sendTimecode = [&tape](int code)
+	{
+		const gnubase::HostTime past = gnubase::hostTime() - 1000000000;
+		const int hours = 0x70 | ((code << 1) & 0x06); // piece 7: the frame count in bits 1-2
+		for (const int data : {0x00, 0x10, 0x2A, 0x30, 0x40, 0x50, 0x60, hours, 0x02})
+		{
+			gnubase::audio::MidiMessage message;
+			message.size = 2;
+			message.bytes = {0xF1, static_cast<uint8_t>(data), 0};
+			tape->send(message, past);
+		}
+	};
+	sendTimecode(1);
+	run(client, "audio.render", {{"frames", 7 * g_block}});
+	CHECK(run(client, "transport.get").at("playing") == true);
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
+
+	// The master changes to 30 fps (code 3): playback stops and the change is announced.
+	sendTimecode(3);
+	run(client, "audio.render", {{"frames", 2 * g_block}}); // the second block's poll announces the change
+	CHECK(run(client, "transport.get").at("playing") == false);
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
+	CHECK(gnubase::test::waitForEvent(client, "sync.frameRateChanged") == Json{{"from", "25"}, {"to", "30"}});
 }

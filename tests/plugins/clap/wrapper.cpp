@@ -6,6 +6,7 @@
 #include "../common/testplugin.h"
 #include "plugin/clap/lowlatency.h"
 
+#include <ARA_API/ARACLAP.h>
 #include <clap/clap.h>
 
 #include <cmath>
@@ -23,6 +24,8 @@ namespace gnubase::testplugins
 			CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 		const char* const g_instrumentFeatures[] = {
 			CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+		const char* const g_araFeatures[] = {
+			CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_ARA_SUPPORTED, nullptr};
 		const char* const g_analyzerFeatures[] = {CLAP_PLUGIN_FEATURE_ANALYZER, nullptr};
 
 		const clap_plugin_descriptor_t& clapDescriptor()
@@ -44,6 +47,8 @@ namespace gnubase::testplugins
 					d.features = g_instrumentFeatures;
 				else if (plugin.analyzer)
 					d.features = g_analyzerFeatures;
+				else if (plugin.araFactory != nullptr)
+					d.features = g_araFeatures;
 				else
 					d.features = g_effectFeatures;
 				return d;
@@ -289,6 +294,9 @@ namespace gnubase::testplugins
 					process.audio_outputs[0].constant_mask = 0;
 				}
 				block.frames = process.frames_count;
+				if (process.transport != nullptr)
+					block.position = std::llround(
+						static_cast<double>(process.transport->song_pos_seconds) / CLAP_SECTIME_FACTOR * m_sampleRate);
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
@@ -613,6 +621,19 @@ namespace gnubase::testplugins
 				return true;
 			}
 
+			static const ARA::ARAFactory* araFactory(const clap_plugin_t* /*plugin*/)
+			{
+				return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory());
+			}
+
+			static const ARA::ARAPlugInExtensionInstance* bindToAra(const clap_plugin_t* plugin,
+				ARA::ARADocumentControllerRef controller, ARA::ARAPlugInInstanceRoleFlags known,
+				ARA::ARAPlugInInstanceRoleFlags assigned)
+			{
+				return static_cast<const ARA::ARAPlugInExtensionInstance*>(
+					ClapPlugin::self(plugin)->m_core->bindToAra(controller, known, assigned));
+			}
+
 			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
 			// window. Wayland is floating-only, as the wrapper's Gui says.
 			static bool guiIsApiSupported(const clap_plugin_t* /*plugin*/, const char* api, bool floating)
@@ -719,6 +740,7 @@ namespace gnubase::testplugins
 				if (!self->m_guiCreated)
 					return false;
 				// The test editor reports the requests so tests can see them reach the host.
+				self->m_core->editorShown();
 				if (self->m_hostGui != nullptr && self->m_hostGui->request_show != nullptr)
 					self->m_hostGui->request_show(self->m_host);
 				if (self->m_hostGui != nullptr && self->m_hostGui->request_resize != nullptr)
@@ -804,8 +826,12 @@ namespace gnubase::testplugins
 			ClapPlugin::guiSetParent, ClapPlugin::guiSetTransient, ClapPlugin::guiSuggestTitle, ClapPlugin::guiShow,
 			ClapPlugin::guiHide};
 
+		const clap_ara_plugin_extension_t g_ara = {ClapPlugin::araFactory, ClapPlugin::bindToAra};
+
 		const void* ClapPlugin::extension(const char* id)
 		{
+			if (std::strcmp(id, CLAP_EXT_ARA_PLUGINEXTENSION) == 0 && pluginDescriptor().araFactory != nullptr)
+				return &g_ara;
 			if (std::strcmp(id, CLAP_EXT_AUDIO_PORTS) == 0)
 				return &g_audioPorts;
 			if (std::strcmp(id, CLAP_EXT_CONFIGURABLE_AUDIO_PORTS) == 0 ||
