@@ -528,6 +528,24 @@ TEST_CASE("a window keeps drawing while its document animates", "[unit]")
 	CHECK_FALSE(ui.shell.idleTimeout().has_value());
 }
 
+TEST_CASE("the shell records how long the frames it drew took", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.step(milliseconds(0)); // draws nothing
+	CHECK(ui.shell.frameTimes().count() == 1);
+	ui.shell.requestRender();
+	ui.shell.step(milliseconds(0));
+	REQUIRE(ui.shell.frameTimes().count() == 2);
+	const ui::FrameTimes::Frame& frame = ui.shell.frameTimes().frames().back();
+	CHECK(frame.update >= 0.0);
+	CHECK(frame.period >= frame.input + frame.tasks);
+	ui.shell.frameTimes().clear();
+	CHECK(ui.shell.frameTimes().count() == 0);
+}
+
 TEST_CASE("step tasks run in every step, and once a frame while they have values to follow", "[unit]")
 {
 	Ui ui({primary()});

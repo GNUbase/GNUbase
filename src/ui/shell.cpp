@@ -30,6 +30,11 @@ namespace gnubase::ui
 			return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::max(seconds, 0.0)));
 		}
 
+		double milliseconds(Clock::time_point from, Clock::time_point to)
+		{
+			return std::chrono::duration<double, std::milli>(to - from).count();
+		}
+
 		// The size of a window opened without bounds, in desktop coordinates: size, in dp, on the primary monitor at
 		// the UI scale, or without one 80 % of that monitor's usable area.
 		Size openingSize(Size size, const std::vector<Display>& displays, float uiScale)
@@ -505,12 +510,14 @@ namespace gnubase::ui
 
 	void Shell::update(Window& window)
 	{
+		const Clock::time_point begin = Clock::now();
 		window.m_context->Update();
 		bool again = false;
 		for (const std::function<bool(Window&)>& task : m_afterUpdate)
 			again = task(window) || again;
 		if (again)
 			window.m_context->Update();
+		m_updating += milliseconds(begin, Clock::now());
 	}
 
 	void Shell::draw(Window& window)
@@ -542,11 +549,14 @@ namespace gnubase::ui
 		} stepped{m_stepping};
 
 		std::optional<WindowEvent> event = m_windows.nextEvent(timeout);
+		const Clock::time_point begin = Clock::now();
 		while (event && m_running)
 		{
 			handle(*event);
 			event = m_windows.nextEvent(std::chrono::milliseconds(0));
 		}
+
+		const Clock::time_point handled = Clock::now();
 
 		std::vector<Posted> posted;
 		{
@@ -588,9 +598,20 @@ namespace gnubase::ui
 		m_nextFrame = following ? Clock::now() + g_framePeriod : Clock::time_point::max();
 
 		now = Clock::now();
+		m_updating = 0.0;
+		bool drawn = false;
 		for (auto& [id, window] : m_open)
+		{
 			if (window->m_renderRequested || nextUpdate(*window, now) <= now)
+			{
 				draw(*window);
+				drawn = true;
+			}
+		}
+		if (drawn)
+			m_frameTimes.add(begin,
+				{0.0, milliseconds(begin, handled), milliseconds(handled, now), m_updating,
+					milliseconds(now, Clock::now()) - m_updating});
 	}
 
 	void Shell::unusedKey(Window& window, const KeyPress& keys)
