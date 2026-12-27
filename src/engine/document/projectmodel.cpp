@@ -10392,7 +10392,7 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
-				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
+				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
@@ -10480,6 +10480,7 @@ namespace gnubase::engine
 						parameter.automatable = each.at("automatable").get<bool>();
 						parameter.hidden = each.at("hidden").get<bool>();
 						parameter.readOnly = each.at("readOnly").get<bool>();
+						parameter.file = each.value("file", false);
 						parameter.value = each.at("value").get<double>();
 						parameter.interpolates = each.value("interpolated", false);
 						// A value the host set for the slot is the one to play and send, not the plugin's state value.

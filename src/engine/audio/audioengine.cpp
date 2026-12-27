@@ -3367,7 +3367,8 @@ namespace gnubase::engine
 					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
 					{"interpolated", parameter.interpolates}});
 			return list;
 		}

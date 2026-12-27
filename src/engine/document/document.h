@@ -660,6 +660,7 @@ namespace gnubase::engine
 		bool automatable = true;
 		bool hidden = false;
 		bool readOnly = false;
+		bool file = false;  // a file: the value is the hash of its path, the text is the path (ParamInfo::File)
 		double value = 0.0; // the plugin's value, as it reported it, at the last change or when it was made
 		// Whether value is the plugin's own report or the host's parameter.set: a reported value must not be sent back
 		// to the plugin it came from (#70).
@@ -671,9 +672,9 @@ namespace gnubase::engine
 	inline bool operator==(const PluginParameter& a, const PluginParameter& b)
 	{
 		return std::tie(a.id, a.name, a.module, a.minimum, a.maximum, a.defaultValue, a.stepCount, a.stepped,
-				   a.automatable, a.hidden, a.readOnly, a.value, a.fromPlugin) ==
+				   a.automatable, a.hidden, a.readOnly, a.file, a.value, a.fromPlugin) ==
 			std::tie(b.id, b.name, b.module, b.minimum, b.maximum, b.defaultValue, b.stepCount, b.stepped,
-				b.automatable, b.hidden, b.readOnly, b.value, b.fromPlugin);
+				b.automatable, b.hidden, b.readOnly, b.file, b.value, b.fromPlugin);
 	}
 
 	inline bool operator!=(const PluginParameter& a, const PluginParameter& b)
