@@ -191,6 +191,7 @@ namespace gnubase::engine
 			only.soloParts.reset();
 			only.trackById.at(track).enabled = true;
 			only.trackById.at(track).frozen.reset();
+			only.channels.at(only.trackById.at(track).channel).delay = 0.0; // the trims go by where the events are
 			return only;
 		}
 

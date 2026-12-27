@@ -577,9 +577,9 @@ namespace gnubase::engine
 				"Turns a layered instrument, folder, back into separate instrument tracks: each layer's track "
 				"gets copies of the source's parts (a pattern event's as plain parts with the notes of its "
 				"pattern) with the notes and controllers its filter lets through as the source plays them, the "
-				"notes transposed, the source track is removed, and the folder stays with "
-				"the tracks in it. Emits midiPart.added, track.removed and layered.changed. Returns the layered "
-				"list.",
+				"notes transposed, and the source's delay added to its own (channel.set; at most 2000 ms either "
+				"way), the source track is removed, and the folder stays with the tracks in it. Emits midiPart.added, "
+				"channel.changed, track.removed and layered.changed. Returns the layered list.",
 				objectSchema({{"folder", integer}}, {"folder"}), resultSchema, false},
 			"Split layered instrument",
 			[&model](Project& project, CommandContext& context)
@@ -587,6 +587,16 @@ namespace gnubase::engine
 				const LayeredInstrument layered = layeredOf(project, context.parameters().at("folder").get<ObjectId>());
 				for (const ObjectId id : copyParts(project, layered))
 					context.emit("midiPart.added", {{"part", toJson(project.midiParts.at(id))}});
+				// The layers play on with the source's delay (#2930).
+				const auto channelOf = [&project](ObjectId track) -> Channel&
+				{ return project.channels.at(project.trackById.at(track).channel); };
+				if (const double delay = channelOf(layered.source).delay; delay != 0.0)
+					for (const InstrumentLayer& layer : layered.layers)
+					{
+						Channel& channel = channelOf(layer.track);
+						channel.delay = std::clamp(channel.delay + delay, -g_maxTrackDelay, g_maxTrackDelay);
+						context.emit("channel.changed", {{"channel", toJson(channel)}});
+					}
 				project.layered.erase(std::find(project.layered.begin(), project.layered.end(), layered));
 				model.runEdit("track.remove", project, {{"track", layered.source}}, context);
 				return announce(project, context);

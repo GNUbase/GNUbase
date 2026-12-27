@@ -14,6 +14,7 @@
 #include "engine/document/layered.h"
 #include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/renderinplace.h"
 #include "engine/document/samplertrack.h"
 #include "engine/document/serialize.h"
 #include "engine/document/trackversions.h"
@@ -1147,6 +1148,8 @@ namespace gnubase::engine
 					disconnectSideChain(project, inner, old.id);
 				channel.id = old.id;
 				channel.track = id;
+				if (lockedByFreeze(project, old)) // the freeze file has the track's
+					channel.delay = old.delay;
 				channel.mute = old.mute;
 				channel.solo = old.solo;
 				channel.listen = old.listen;
@@ -1213,6 +1216,8 @@ namespace gnubase::engine
 			if (preset.presetKeeps != "patch")
 				channel.midiChannel = sound.midiChannel;
 			channel.device = sound.device;
+			if (!lockedByFreeze(project, channel)) // else the freeze file has the track's
+				channel.delay = sound.delay;
 			channel.modifiers = sound.modifiers;
 			const Channel before = channel;
 			channel.midiInserts = sound.midiInserts;
@@ -1669,8 +1674,9 @@ namespace gnubase::engine
 				"replacing a preset of that name: of one track, or of several as a multi-track preset (p. 241), "
 				"which keeps them in the order of the track list, whatever the order of tracks. "
 				"Audio, instrument, MIDI, group and effect tracks have one: their channel's pre section, equalizer, "
-				"strip, fader, pan and inserts, their MIDI modifiers, inserts, sends, volume, pan, program, bank and "
-				"device, the MIDI channel (channel.set midiChannel), the instrument with its parameters "
+				"strip, fader, pan and inserts, their delay (which loading leaves on a track where a freeze locks it, "
+				"channel.set), MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI channel "
+				"(channel.set midiChannel), the instrument with its parameters "
 				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
 				"not those of other tracks' parameters) and the modulators (modulator.list), which track.addFromPreset "
 				"adds. The folder of a layered instrument (layered.list) saves the "
