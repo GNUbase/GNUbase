@@ -1972,6 +1972,38 @@ TEST_CASE("a strip on a surround output has the surround panner's knobs and sect
 	CHECK(!shown("surround.width"));
 }
 
+TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	const Json added = app.call("track.add", {{"type", "group"}, {"name", "Ambi"}, {"format", "1OA"}});
+	const uint64_t group = added.at("channel").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", group}, {"output", room}});
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, strip(group)).size() == 1; }));
+	const std::string s = strip(group);
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, s), "decoder"); }));
+	CHECK(!has(element(app, window, s), "surround"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=decoder]");
+	const std::string section = s + " [section=decoder]";
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section), "hidden"); }));
+	app.ui().key(window, "Escape");
+	CHECK(elements(app, window, section + " knob").size() == 6);
+	CHECK(elements(app, window, section + " button.toggle").size() == 5);
+	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
+	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderOutput", -6.0}}}});
+	CHECK(channelJson(app, group).at("surround").at("decoderOutput").get<double>() == -6.0);
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control("decoderOutput")).at("attributes").at("value") == "-6"; }));
+	click(app, window, control("decoderFlipLeftRight"));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, group).at("surround").at("decoderFlipLeftRight") == true; }));
+}
+
 TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")
 {
 	test::UiApp app({1200, 900});

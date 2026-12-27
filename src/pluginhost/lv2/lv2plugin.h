@@ -13,7 +13,9 @@
 #include <lv2/atom/forge.h>
 #include <lv2/log/log.h>
 #include <lv2/options/options.h>
+#include <lv2/patch/patch.h>
 
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <cstddef>
@@ -32,6 +34,9 @@ namespace gnubase::pluginhost::lv2
 	// - Audio ports, one LV2 port per channel, become GNUbase ports by their port groups.
 	// - Control ports are parameters, with the FNV-1a hash of their symbol as the id. Changes split the block into
 	//   sub-blocks of at least plugin::g_minParameterSubBlock frames, since a control port has one value per run().
+	// - patch: properties are parameters too, with the FNV-1a hash of their URI as the id. A change goes to the plugin
+	//   as a patch:Set in an atom port at its frame, so the block isn't split; what the plugin sends comes back as
+	//   output events, and the values are asked for with patch:Get in the first block after the plugin is activated.
 	// - Atom ports carry MIDI 1.0 and the transport.
 	// - The state is the Turtle that lilv writes of the control ports' values and the plugin's state interface.
 	// An LV2 plugin is made for one sample rate, so activating it at another one makes a new instance with the state of
@@ -81,7 +86,7 @@ namespace gnubase::pluginhost::lv2
 		uint32_t notePortCount(bool input) const override;
 		bool notePortInfo(bool input, uint32_t index, plugin::NotePortInfo& info) const override;
 		// Params
-		uint32_t paramCount() const override { return static_cast<uint32_t>(m_params.size()); }
+		uint32_t paramCount() const override { return static_cast<uint32_t>(m_params.size() + m_properties.size()); }
 		bool paramInfo(uint32_t index, plugin::ParamInfo& info) const override;
 		bool paramValue(uint32_t param, double& value) const override;
 		bool paramValueToText(uint32_t param, double value, std::string& text) const override;
@@ -146,8 +151,56 @@ namespace gnubase::pluginhost::lv2
 			LV2_Atom_Forge_Frame frame{};
 			bool midi = false;
 			bool time = false;
+			bool patch = false;                     // supports patch:Message: patch: properties go through it
 			std::optional<NoteConverter> converter; // MIDI inputs
 			int16_t notePort = -1;
+		};
+
+		// A patch: property of the plugin, as a parameter (#3082): what the plugin lists with patch:writable or
+		// patch:readable, set and read with patch:Set and patch:Get on an atom port that supports patch:Message.
+		struct Property
+		{
+			enum class Range : uint8_t
+			{
+				Float,
+				Double,
+				Int,
+				Long,
+				Bool,
+				Path, // a file: the parameter's value is the hash of its path, its text is the path
+			};
+			Range range = Range::Float;
+			bool writable = false;
+			std::string uri;
+			LV2_URID urid = 0;
+			plugin::ParamInfo info;
+			double value = 0.0;             // what the audio thread set last; `shown` is what the main thread sees
+			std::atomic<uint64_t> shown{0}; // the value's bits
+			std::optional<double> missed;   // keepEvents(): the parameter's last value
+			bool pending = false;           // send a patch:Set at the next block's frame 0
+
+			// A Path property's files, by the hash that is the parameter's value. The list only grows, on the main
+			// thread, which owns its nodes in `pathNodes` and publishes the head atomically, so the audio thread
+			// reads it without locking or allocating. What the plugin itself sends on the audio thread goes to
+			// `incoming`, which the main thread moves into the list and gives the slot back.
+			static constexpr uint32_t g_maxPath = 4096;    // bytes
+			static constexpr uint32_t g_incomingPaths = 4; // slots for the paths the plugin sends
+			struct PathNode
+			{
+				PathNode* next = nullptr;
+				uint32_t hash = 0;
+				std::string path;
+			};
+			std::atomic<PathNode*> pathHead{nullptr};
+			std::vector<std::unique_ptr<PathNode>> pathNodes; // main thread only: owns the list's nodes
+			struct IncomingPath
+			{
+				std::atomic<uint32_t> seq{0}; // 0 empty, odd while the audio thread writes it, even once full
+				uint32_t hash = 0;
+				uint32_t size = 0;
+				std::array<char, g_maxPath> text{};
+			};
+			std::array<IncomingPath, g_incomingPaths> incoming{};
 		};
 
 		// What the user did with a control in the editor.
@@ -196,19 +249,40 @@ namespace gnubase::pluginhost::lv2
 		void readControl(Port& port, const LilvPort* lilvPort) const;
 		void readAtomPort(Port& port, uint32_t index, const LilvPort* lilvPort);
 		void addParameter(Port& port, uint32_t index, bool enabled);
+		void readProperties();
+		void addProperty(const LilvNode* node, bool writable);
 		std::string groupName(const LilvPort* lilvPort) const;
 		void addAudioPort(uint32_t index, const LilvPort* lilvPort);
 		bool instantiate(double sampleRate, uint32_t maxFrames);
 		void connect() noexcept;
 		void measureLatency(uint32_t maxFrames);
 		const Port* paramPort(uint32_t param) const noexcept;
+		const Property* paramProperty(uint32_t param) const noexcept;
+		// The property a parameter id names, mutable for paramTextToValue, which remembers a file's path.
+		Property* propertyOf(uint32_t param) const noexcept;
 		// A port's value as the parameter's, which for lv2:enabled is its opposite; setPort takes the parameter's.
 		static double shownValue(const Port& port, float value) noexcept;
 		static void setPort(Port& port, double value) noexcept;
+		static void setProperty(Property& property, double value) noexcept;
+		// The range a property's number has when the plugin gives none: the type's own for an integer, a wide one
+		// otherwise.
+		static std::pair<double, double> typeRange(Property::Range range);
+		// A property's value as text: the path for a file, On/Off for a boolean, a number with its unit otherwise.
+		static bool propertyText(const Property& property, double value, std::string& text);
+		// A Path property's files, by the hash that is the value. rememberPath only runs on the main thread and only
+		// grows the list; pathText and pathKnown run on both threads and read it. What the plugin sends on the audio
+		// thread goes to Property::incoming, which the main thread moves into the list with drainIncomingPaths.
+		static void rememberPath(Property& property, uint32_t hash, std::string_view path) noexcept;
+		static bool pathText(const Property& property, uint32_t hash, char* out, uint32_t& size) noexcept;
+		static bool pathKnown(const Property& property, uint32_t hash) noexcept;
+		void drainIncomingPaths() const;
 
 		using Snapshot = std::unique_ptr<LilvState, void (*)(LilvState*)>;
 		Snapshot capture(uint32_t flags);
 		void restore(const LilvState* state);
+		// [main] Gives the property changes that wait for a block to the plugin with a run() of 0 frames, so that
+		// its state holds them when it is saved before any block runs.
+		void deliverPending();
 		void activateInstance();
 		void deactivateInstance();
 		void restoreValue(std::string_view symbol, const void* value, uint32_t size, uint32_t type) noexcept;
@@ -218,6 +292,7 @@ namespace gnubase::pluginhost::lv2
 		void takeEdits(plugin::EventList& out) noexcept;
 		// The input that a parameter change is for, or null for another event.
 		Port* changedPort(const plugin::Event& event) noexcept;
+		Property* changedProperty(const plugin::Event& event) noexcept;
 		void applyParam(const plugin::Event& event) noexcept;
 		// For a block that the gate keeps out of the plugin: the next one that runs starts with applyMissed(), and ends
 		// the notes if the block had any events for them.
@@ -228,10 +303,16 @@ namespace gnubase::pluginhost::lv2
 		void beginAtoms() noexcept;
 		void endAtoms() noexcept;
 		void fillAtoms(const plugin::Process& process, uint32_t start, uint32_t end) noexcept;
+		// A patch:Set or patch:Get for one property at its frame, in the patch input port's sequence.
+		void addPatchSet(uint32_t frame, const Property& property, double value) noexcept;
+		void addPatchGet(uint32_t frame, const Property& property) noexcept;
 		void addNote(Port& port, uint32_t frame, const plugin::Event& event, const plugin::EventList& list) noexcept;
 		void addTransport(Port& port, uint32_t frame, const plugin::Transport& transport) const noexcept;
 		void addMidi(Port& port, uint32_t frame, const uint8_t* bytes, uint32_t size) const noexcept;
 		void readAtoms(uint32_t start, uint32_t end, plugin::EventList& out) noexcept;
+		// A patch:Set that the plugin sent: a property's new value as an output event.
+		void takePatch(uint32_t start, uint32_t end, uint32_t frame, const LV2_Atom_Object& object,
+			plugin::EventList& out) noexcept;
 		static void takeMidi(
 			int16_t port, uint32_t offset, const uint8_t* bytes, uint32_t size, plugin::EventList& out) noexcept;
 		void reportOutputs(uint32_t offset, plugin::EventList& out) noexcept;
@@ -258,6 +339,12 @@ namespace gnubase::pluginhost::lv2
 		std::deque<Port> m_ports; // by LV2 port index
 		std::vector<uint32_t> m_params;
 		std::vector<std::pair<uint32_t, uint32_t>> m_paramPorts; // parameter id and port, sorted
+		std::deque<Property> m_properties;                       // patch: properties, as parameters (#3082)
+		std::vector<std::pair<uint32_t, uint32_t>> m_paramProps; // parameter id and property index, sorted
+		std::optional<uint32_t> m_patchIn;                       // atom input port that supports patch:Message
+		std::optional<uint32_t> m_patchOut;                      // atom output port that supports patch:Message
+		std::atomic<bool> m_askProperties{false};                // ask the values with patch:Get in the next block
+		LV2_URID m_pluginUrid = 0;                               // the plugin's URI, as a patch:subject
 		std::vector<AudioPort> m_audioInputs;
 		std::vector<AudioPort> m_audioOutputs;
 		std::vector<uint32_t> m_midiInputs;
@@ -277,6 +364,7 @@ namespace gnubase::pluginhost::lv2
 
 		std::vector<float> m_silence;
 		std::vector<float> m_scratch;
+		std::array<char, Property::g_maxPath> m_pathScratch{};            // for a patch:Set's path while a block runs
 		plugin::EventList m_converted{NoteConverter::g_maxOutputs, 0, 0}; // no reserve: MIDI's note-offs are no ends
 		plugin::Transport m_transport; // as the plugin last heard it, moved on by what it played since
 		bool m_transportKnown = false;

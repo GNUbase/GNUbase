@@ -174,6 +174,20 @@ namespace gnubase::midi
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
 				const uint8_t status = message.bytes[0];
+				if (status == 0xf0) // a SysEx goes out as data packets (UMP type 3), at the same time as the others
+				{
+					std::array<uint32_t, 16> words{};
+					const size_t packets = sysex7Packets(message, 0, words.data(), words.size() / 2);
+					if (packets == 0)
+						return;
+					// One packet holds 64 words, enough for a SysEx's.
+					MIDIEventList list{};
+					MIDIEventListAdd(&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_1_0), toMach(time),
+						static_cast<UInt32>(packets * 2), words.data());
+					MIDISendEventList(m_port, m_destination, &list);
+					m_last = std::max(m_last, time);
+					return;
+				}
 				if (messageSize(status) == 0)
 					return;
 				const UInt32 word = ((status >= 0xf0 ? 1U : 2U) << 28U) | (UInt32{status} << 16U) |

@@ -116,6 +116,8 @@ namespace gnubase::engine
 			if (static_cast<double>(blockStart - m_last) > options.dropOutFrames * 4.0 * perQuarter ||
 				(options.detectRateChanges && m_code != m_lockedCode))
 			{
+				if (options.detectRateChanges && m_code != m_lockedCode)
+					m_rateChange.store((m_lockedCode << 8) | m_code, std::memory_order_release);
 				stop();
 				return g_stop;
 			}

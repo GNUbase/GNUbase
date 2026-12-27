@@ -987,7 +987,8 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
 	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
-	// missing until the host's menus cross host processes (#2741).
+	// missing until the host's menus cross host processes (#2741), and RandomAccess, as only plugins with ARA have it
+	// (randomaccess_tests.cpp).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
