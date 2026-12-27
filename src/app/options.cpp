@@ -66,7 +66,7 @@ namespace gnubase::app
 			const auto openProject = [&options](const std::string& file)
 			{
 				if (!options.project.empty())
-					throw UsageError("GNUbase opens one project: " + options.project + " or " + file + ", not both");
+					throw UsageError("Kuhbeat opens one project: " + options.project + " or " + file + ", not both");
 				options.project = file;
 			};
 			if (arg == "--help" || arg == "-h")
@@ -210,13 +210,13 @@ namespace gnubase::app
 	{
 		return R"(Usage: gnubase [options] [FILE]
 
-Opens GNUbase's main window, with the project FILE if given, or with --headless runs without UI.
+Opens Kuhbeat's main window, with the project FILE if given, or with --headless runs without UI.
 
   --headless            run without UI: the engine and its MCP server
   --pseudo-localize     show string-table messages in the UI with accents and extra length for localization checks
   --mcp-stdio           MCP over stdin and stdout (the default with --headless)
   --mcp-http[=PORT]     MCP over HTTP on 127.0.0.1, on PORT or a free port; prints the URL and the access token.
-                        Headless it serves until Ctrl+C; with the UI, until GNUbase quits, with the UI tools too
+                        Headless it serves until Ctrl+C; with the UI, until Kuhbeat quits, with the UI tools too
   --project FILE        load a DAWproject file, as FILE alone does, also one whose name starts with -
   --script FILE         run a Lua script, then exit (trusted: all standard libraries but os.exit)
   --audio BACKEND       the audio backend's default device: )" +
@@ -230,7 +230,7 @@ Opens GNUbase's main window, with the project FILE if given, or with --headless 
   --settings DIR        keep the user settings in DIR, e.g. for a portable install; by default the folder in
                         GNUBASE_SETTINGS_DIR or the user's settings folder
   --safe-mode           ask for the safe start options below before the main window opens (holding Ctrl+Shift+Alt
-                        while GNUbase starts does too, on Windows)
+                        while Kuhbeat starts does too, on Windows)
   --no-third-party-plugins  deactivate the plugins that run in plugin host processes, for this run
   --factory-settings    start with the factory settings, kept in memory: the user settings stay as they are
   --delete-settings     delete the user settings (and the quantize presets), then start with the factory settings
