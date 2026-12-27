@@ -893,9 +893,8 @@ TEST_CASE("event.resize with time stretch keeps an audio part's events in musica
 	CHECK(stretch() == 1.0);
 }
 
-TEST_CASE("event.resize with time stretch keeps events of a clip sized alike on one clip", "[unit]")
+namespace
 {
-	Fixture f;
 	// Bars that don't start on whole samples.
 	struct Tempo
 	{
@@ -903,78 +902,98 @@ TEST_CASE("event.resize with time stretch keeps events of a clip sized alike on 
 		int64_t rate;
 		int64_t linearStart;
 	};
-	// At 128 BPM and 44.1 kHz a bar is half a sample off a whole one.
-	const auto [bpm, rate, linearStart] =
-		GENERATE(Tempo{130.0, 48000, 2500001}, Tempo{140.0, 48000, 2500001}, Tempo{128.0, 44100, 2500004});
-	const bool musicalTrack = GENERATE(true, false);
-	const bool musicalClip = GENERATE(true, false);
-	const std::string edge = GENERATE("start", "end");
-	// The last beyond the stretcher's range.
-	const int64_t longer = GENERATE(g_bar, -g_quarter, 20 * g_bar);
-	CAPTURE(bpm, rate, musicalTrack, musicalClip, edge, longer);
-	f.call("project.set", {{"tempoTrackActive", true}, {"sampleRate", rate}});
-	f.call("tempo.add", {{"position", 0}, {"bpm", bpm}, {"ramp", false}});
-	const int64_t track = f.track("audio", musicalTrack ? "musical" : "linear");
-	const auto frames = static_cast<int64_t>(4 * 60 * static_cast<double>(rate) / bpm); // a bar
-	const Json media =
-		f.call("media.add", {{"path", "loop.wav"}, {"sampleRate", rate}, {"channels", 1}, {"length", frames}})
-			.at("media");
-	const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
-	f.call("clip.setWarp", {{"clip", clip}, {"musical", musicalClip}, {"tempo", bpm}});
-	Json events = Json::array();
-	events.push_back(
-		f.call("audioEvent.add",
-			 {{"track", track}, {"clip", clip}, {"position", musicalTrack ? 25 * g_bar : linearStart}, {"offset", 0},
-				 {"length", frames}})
-			.at("event")
-			.at("id"));
-	for (int64_t bar = 1; bar < 8; ++bar)
-		events.push_back(f.call("event.copy", {{"events", {events[0]}}, {"ticks", bar * g_bar}}).at("events")[0]);
-	const auto resize = [&](const char* unit, int64_t by)
-	{ f.call("event.resize", {{"events", events}, {"edge", edge}, {unit, by}, {"mode", "timeStretch"}}); };
-	const auto oneClip = [&]
-	{
-		CHECK(f.count("clips") == 1);
-		return std::all_of(
-			events.begin(), events.end(), [&](const Json& event) { return f.audio(event).at("clip") == clip; });
-	};
-	const auto stretch = [&] { return f.object("clips", clip).at("warp").at("stretch").get<double>(); };
 
-	const int64_t out = edge == "start" ? -longer : longer;
-	resize("ticks", out);
-	CHECK(oneClip());
-	const double wanted = 1.0 + (static_cast<double>(longer) / static_cast<double>(g_bar));
-	CHECK_THAT(stretch(), WithinAbs(std::min(wanted, 4.0), 1e-4));
-	if (wanted <= 4.0)
+	void checkTimeStretchKeepsOneClip(const Tempo& tempo)
 	{
-		resize("ticks", -out);
+		Fixture f;
+		const auto [bpm, rate, linearStart] = tempo;
+		const bool musicalTrack = GENERATE(true, false);
+		const bool musicalClip = GENERATE(true, false);
+		const std::string edge = GENERATE("start", "end");
+		// The last beyond the stretcher's range.
+		const int64_t longer = GENERATE(g_bar, -g_quarter, 20 * g_bar);
+		CAPTURE(bpm, rate, musicalTrack, musicalClip, edge, longer);
+		f.call("project.set", {{"tempoTrackActive", true}, {"sampleRate", rate}});
+		f.call("tempo.add", {{"position", 0}, {"bpm", bpm}, {"ramp", false}});
+		const int64_t track = f.track("audio", musicalTrack ? "musical" : "linear");
+		const auto frames = static_cast<int64_t>(4 * 60 * static_cast<double>(rate) / bpm); // a bar
+		const Json media =
+			f.call("media.add", {{"path", "loop.wav"}, {"sampleRate", rate}, {"channels", 1}, {"length", frames}})
+				.at("media");
+		const Json clip = f.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+		f.call("clip.setWarp", {{"clip", clip}, {"musical", musicalClip}, {"tempo", bpm}});
+		Json events = Json::array();
+		events.push_back(
+			f.call("audioEvent.add",
+				 {{"track", track}, {"clip", clip}, {"position", musicalTrack ? 25 * g_bar : linearStart},
+					 {"offset", 0}, {"length", frames}})
+				.at("event")
+				.at("id"));
+		for (int64_t bar = 1; bar < 8; ++bar)
+			events.push_back(f.call("event.copy", {{"events", {events[0]}}, {"ticks", bar * g_bar}}).at("events")[0]);
+		const auto resize = [&](const char* unit, int64_t by)
+		{ f.call("event.resize", {{"events", events}, {"edge", edge}, {unit, by}, {"mode", "timeStretch"}}); };
+		const auto oneClip = [&]
+		{
+			CHECK(f.count("clips") == 1);
+			return std::all_of(
+				events.begin(), events.end(), [&](const Json& event) { return f.audio(event).at("clip") == clip; });
+		};
+		const auto stretch = [&] { return f.object("clips", clip).at("warp").at("stretch").get<double>(); };
+
+		const int64_t out = edge == "start" ? -longer : longer;
+		resize("ticks", out);
+		CHECK(oneClip());
+		const double wanted = 1.0 + (static_cast<double>(longer) / static_cast<double>(g_bar));
+		CHECK_THAT(stretch(), WithinAbs(std::min(wanted, 4.0), 1e-4));
+		if (wanted <= 4.0)
+		{
+			resize("ticks", -out);
+			CHECK(oneClip());
+			CHECK(stretch() == 1.0);
+		}
+		else
+		{
+			f.call("history.undo");
+		}
+		// In samples too.
+		const int64_t delta = edge == "start" ? -50001 : 50001;
+		const auto edges = [&]
+		{
+			std::vector<int64_t> at;
+			const Json got = f.call("event.get", {{"events", events}});
+			for (const Json& event : got.at("events"))
+				at.push_back(event.at(edge).get<int64_t>());
+			return at;
+		};
+		const std::vector<int64_t> before = edges();
+		resize("delta", delta);
+		CHECK(oneClip());
+		const std::vector<int64_t> after = edges();
+		for (size_t i = 0; i < before.size(); ++i)
+			CHECK(std::abs(after.at(i) - before.at(i) - delta) <= 2);
+		CHECK(stretch() > 1.5);
+		resize("delta", -delta);
 		CHECK(oneClip());
 		CHECK(stretch() == 1.0);
 	}
-	else
-	{
-		f.call("history.undo");
-	}
-	// In samples too.
-	const int64_t delta = edge == "start" ? -50001 : 50001;
-	const auto edges = [&]
-	{
-		std::vector<int64_t> at;
-		const Json got = f.call("event.get", {{"events", events}});
-		for (const Json& event : got.at("events"))
-			at.push_back(event.at(edge).get<int64_t>());
-		return at;
-	};
-	const std::vector<int64_t> before = edges();
-	resize("delta", delta);
-	CHECK(oneClip());
-	const std::vector<int64_t> after = edges();
-	for (size_t i = 0; i < before.size(); ++i)
-		CHECK(std::abs(after.at(i) - before.at(i) - delta) <= 2);
-	CHECK(stretch() > 1.5);
-	resize("delta", -delta);
-	CHECK(oneClip());
-	CHECK(stretch() == 1.0);
+}
+
+// One test for each tempo, as one for all of them takes minutes under the sanitizers.
+TEST_CASE("event.resize with time stretch keeps events of a clip sized alike on one clip at 130 BPM", "[unit]")
+{
+	checkTimeStretchKeepsOneClip({130.0, 48000, 2500001});
+}
+
+TEST_CASE("event.resize with time stretch keeps events of a clip sized alike on one clip at 140 BPM", "[unit]")
+{
+	checkTimeStretchKeepsOneClip({140.0, 48000, 2500001});
+}
+
+TEST_CASE(
+	"event.resize with time stretch keeps events of a clip sized alike on one clip at 128 BPM and 44.1 kHz", "[unit]")
+{
+	checkTimeStretchKeepsOneClip({128.0, 44100, 2500004}); // a bar is half a sample off a whole one
 }
 
 TEST_CASE("event.resize with time stretch sized back in ticks plays unstretched", "[unit]")

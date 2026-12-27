@@ -62,6 +62,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/cpp-httplib` | [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) | `v0.61.0` |
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
+| `ext/ara/ARA_API`, `ext/ara/ARA_Library` | [Celemony/ARA_API](https://github.com/Celemony/ARA_API), [Celemony/ARA_Library](https://github.com/Celemony/ARA_Library) | `releases/2.3.0` |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
 | `ext/fst` | [zmoelnig/FST](https://git.iem.at/zmoelnig/FST), on the GitLab server of its author's institute | `v0.177.0` |
 | `ext/link` | [Ableton/link](https://github.com/Ableton/link) | `Link-4.1.1`, with the standalone Asio it pins as a submodule |

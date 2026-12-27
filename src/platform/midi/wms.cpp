@@ -284,6 +284,17 @@ namespace gnubase::midi
 
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
+				if (message.bytes[0] == 0xf0) // a SysEx goes out as data packets (UMP type 3)
+				{
+					std::array<uint32_t, 16> words{};
+					const size_t packets = sysex7Packets(message, m_group, words.data(), words.size() / 2);
+					if (packets != 0)
+					{
+						m_connection->send(words.data(), static_cast<uint32_t>(packets * 2), time);
+						m_last = std::max(m_last, time);
+					}
+					return;
+				}
 				std::array<uint32_t, 2> words =
 					m_connection->midi2(m_group) ? midi2Packet(message) : midi1Packet(message);
 				if (words[0] == 0)
