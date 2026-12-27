@@ -267,8 +267,14 @@ namespace gnubase::engine
 				{
 					Json settings = Json::parse(process.settings);
 					for (Json& point : settings.at("points"))
+					{
 						point["position"] =
 							frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
+						if (const auto silence = point.find("positionSilence");
+							silence != point.end() && silence->is_object() && silence->contains("offset"))
+							silence->at("offset") =
+								frameJson(std::max(0.0, moved(silence->at("offset").get<double>())));
+					}
 					process.settings = settings.dump();
 				}
 			}

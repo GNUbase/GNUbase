@@ -112,6 +112,41 @@ namespace gnubase::engine
 			return settings.at(key).get<bool>();
 		}
 
+		constexpr const char* g_pointSilence = "positionSilence";
+
+		// Where an envelope point is: in the source file, with the Insert Silence process whose silence it is in
+		// when it is in one.
+		OfflinePosition pointPosition(const Json& point)
+		{
+			OfflinePosition position{point.at("position").get<double>(), 0, 0.0};
+			if (const auto silence = point.find(g_pointSilence); silence != point.end() && silence->is_object())
+			{
+				position.silence = silence->value("process", ObjectId{0});
+				position.offset = silence->value("offset", 0.0);
+			}
+			return position;
+		}
+
+		void setPointPosition(Json& point, const OfflinePosition& position)
+		{
+			point["position"] = frameJson(position.frame);
+			if (position.silence != 0)
+				point[g_pointSilence] = {{"process", position.silence}, {"offset", frameJson(position.offset)}};
+			else
+				point.erase(g_pointSilence);
+		}
+
+		bool positionLess(const OfflinePosition& a, const OfflinePosition& b)
+		{
+			if (a.frame != b.frame)
+				return a.frame < b.frame;
+			if ((a.silence == 0) != (b.silence == 0))
+				return a.silence != 0;
+			if (a.silence != b.silence)
+				return a.silence < b.silence;
+			return a.offset < b.offset;
+		}
+
 		// The settings of a process with everything filled in, or CommandError if they don't fit the type, the audio's
 		// channels or its length.
 		Json normalizedSettings(
@@ -206,16 +241,30 @@ namespace gnubase::engine
 				std::vector<Json> points;
 				for (const Json& item : settings.at("points"))
 				{
-					allowOnly(item, {"position", "volume", "curve"}, "an envelope point");
+					allowOnly(item, {"position", "volume", "curve", g_pointSilence}, "an envelope point");
 					require(item.contains("position") && item.at("position").is_number() && item.at("position") >= 0 &&
 							item.at("position") <= length,
 						"a point's position must be a frame from 0 to " + std::to_string(length));
-					points.push_back({{"position", frameJson(item.at("position").get<double>())},
+					Json point{{"position", frameJson(item.at("position").get<double>())},
 						{"volume", numberSetting(item, "volume", 0.0, g_minEventVolume, 20.0)},
-						{"curve", numberSetting(item, "curve", 0.0, -1.0, 1.0)}});
+						{"curve", numberSetting(item, "curve", 0.0, -1.0, 1.0)}};
+					if (const auto silence = item.find(g_pointSilence); silence != item.end())
+					{
+						require(silence->is_object(), "an envelope point's silence must be an object");
+						allowOnly(*silence, {"process", "offset"}, "an envelope point's silence");
+						require(silence->contains("process") && silence->at("process").is_number_integer() &&
+								silence->at("process").get<int64_t>() > 0,
+							"an envelope point's silence needs the Insert Silence process's id");
+						require(silence->contains("offset") && silence->at("offset").is_number() &&
+								silence->at("offset").get<double>() >= 0.0,
+							"an envelope point's silence offset must be a frame from 0");
+						point[g_pointSilence] = {{"process", silence->at("process").get<ObjectId>()},
+							{"offset", frameJson(silence->at("offset").get<double>())}};
+					}
+					points.push_back(std::move(point));
 				}
 				std::stable_sort(points.begin(), points.end(),
-					[](const Json& a, const Json& b) { return a.at("position") < b.at("position"); });
+					[](const Json& a, const Json& b) { return positionLess(pointPosition(a), pointPosition(b)); });
 				return {{"points", points}};
 			}
 			if (type == "pitchShift")
@@ -808,10 +857,16 @@ namespace gnubase::engine
 				std::vector<GainPoint> points;
 				for (const Json& point : settings.at("points"))
 				{
+					const OfflinePosition position = pointPosition(point);
+					double at = before.fromSource(position.frame);
+					if (const std::optional<double> resolved = before.resolve(position))
+						at = *resolved;
 					const double volume = point.at("volume").get<double>();
-					points.push_back({std::llround(before.fromSource(point.at("position").get<double>())),
-						volume <= g_minEventVolume ? 0.0 : dbToGain(volume), point.at("curve").get<double>()});
+					points.push_back({std::llround(at), volume <= g_minEventVolume ? 0.0 : dbToGain(volume),
+						point.at("curve").get<double>()});
 				}
+				std::stable_sort(points.begin(), points.end(),
+					[](const GainPoint& a, const GainPoint& b) { return a.position < b.position; });
 				scale([&points](time::Samples frame) { return curveGain(points, static_cast<double>(frame)); });
 			}
 			else if (type == "stereoFlip")
@@ -950,10 +1005,7 @@ namespace gnubase::engine
 				stack.push_back(std::move(process));
 			}
 			for (OfflineProcess& process : stack)
-			{
-				remapPosition(process.start, changedIds);
-				remapPosition(process.end, changedIds);
-			}
+				remapOfflinePositions(process, changedIds);
 			const std::vector<ObjectId> oldMedia = offlineMediaIds(old.processes);
 			const std::vector<ObjectId> newMedia = offlineMediaIds(stack);
 			for (const ObjectId id : newMedia)
@@ -1086,6 +1138,32 @@ namespace gnubase::engine
 		const auto found = project.clips.find(id);
 		require(found != project.clips.end(), "no clip " + std::to_string(id));
 		return found->second;
+	}
+
+	void remapOfflinePositions(OfflineProcess& process, const std::map<ObjectId, ObjectId>& ids)
+	{
+		remapPosition(process.start, ids);
+		remapPosition(process.end, ids);
+		if (process.type != "envelope")
+			return;
+		Json settings = Json::parse(process.settings, nullptr, false);
+		if (settings.is_discarded() || !settings.is_object() || !settings.contains("points") ||
+			!settings.at("points").is_array())
+			return;
+		bool changed = false;
+		for (Json& point : settings.at("points"))
+		{
+			const auto silence = point.find(g_pointSilence);
+			if (silence == point.end() || !silence->is_object() || !silence->contains("process"))
+				continue;
+			const auto found = ids.find(silence->at("process").get<ObjectId>());
+			if (found == ids.end())
+				continue;
+			silence->at("process") = found->second;
+			changed = true;
+		}
+		if (changed)
+			process.settings = settings.dump();
 	}
 
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
@@ -1255,19 +1333,24 @@ namespace gnubase::engine
 	{
 		if (length <= 0)
 			return {0, 0, 0};
-		const std::optional<double> startPosition = resolve(process.start);
-		if (!startPosition)
-			return {0, 0, 0};
+		// A position whose Insert Silence process isn't before this one stays on its source frame, as applyProcessing
+		// and the clip's JSON do.
+		const auto at = [this](const OfflinePosition& position)
+		{
+			const std::optional<double> frame = resolve(position);
+			return frame ? *frame : fromSource(position.frame);
+		};
+		const double startPosition = at(process.start);
 		if (process.type == "insertSilence")
 		{
-			const time::Samples start = std::clamp<time::Samples>(std::llround(*startPosition), 0, length);
+			const time::Samples start = std::clamp<time::Samples>(std::llround(startPosition), 0, length);
 			return {start, start, sectionLength(process, 0, sourceSampleRate, media)};
 		}
-		const std::optional<double> endPosition = resolve(process.end);
-		if (!endPosition || *endPosition <= *startPosition)
+		const double endPosition = at(process.end);
+		if (endPosition <= startPosition)
 			return {0, 0, 0}; // the processes before it took the section away
-		const time::Samples start = std::clamp<time::Samples>(std::llround(*startPosition), 0, length - 1);
-		const time::Samples end = std::clamp<time::Samples>(std::llround(*endPosition), start + 1, length);
+		const time::Samples start = std::clamp<time::Samples>(std::llround(startPosition), 0, length - 1);
+		const time::Samples end = std::clamp<time::Samples>(std::llround(endPosition), start + 1, length);
 		return {start, end, sectionLength(process, end - start, sourceSampleRate, media)};
 	}
 
@@ -1523,10 +1606,12 @@ namespace gnubase::engine
 			"regions, hitpoints, fades, snap points, volume curves and warp follow the audio, and the events lose "
 			"their "
 			"quantize origins. A process in the project has its start, end and envelope points in frames of the source "
-			"file, fractions of one inside stretched audio, so it stays on its audio whatever the others do; clipStart "
-			"and clipEnd are where its section is in the clip as it plays now, inputLength and outputLength how many "
-			"frames long it is in the audio the process gets and after the process. A change of the project while the "
-			"job runs makes it fail. Emits media.added and clip.changed, or for a new version clip.added and "
+			"file, fractions of one inside stretched audio, so it stays on its audio whatever the others do; in an "
+			"inserted silence a position also names that Insert Silence process and its offset (startSilence, "
+			"endSilence, positionSilence); clipStart and clipEnd are where its section is in the clip as it plays now, "
+			"inputLength and outputLength how many frames long it is in the audio the process gets and after the "
+			"process. A change of the project while the job runs makes it fail. Emits media.added and clip.changed, or "
+			"for a new version clip.added and "
 			"audioEvent.changed. Not usable inside history.transaction. ";
 		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
 
@@ -1587,18 +1672,23 @@ namespace gnubase::engine
 						position.frame = std::min(position.frame, whole);
 					return position;
 				};
-				const auto toSource = [&](double frame)
-				{
-					const auto whole = static_cast<double>(source.length);
-					return frame >= static_cast<double>(media.length) ? whole : std::min(frames.toSource(frame), whole);
-				};
 				process.start = toPosition(static_cast<double>(start));
 				process.end = toPosition(static_cast<double>(end));
 				Json settings = normalizedSettings(
 					process.type, parameters.value("settings", Json::object()), media.channels, media.length, &project);
 				if (process.type == "envelope")
-					for (Json& point : settings.at("points"))
-						point["position"] = frameJson(toSource(point.at("position").get<double>()));
+				{
+					std::vector<Json> points;
+					for (const Json& item : settings.at("points"))
+					{
+						Json point = item;
+						setPointPosition(point, toPosition(point.at("position").get<double>()));
+						points.push_back(std::move(point));
+					}
+					std::stable_sort(points.begin(), points.end(),
+						[](const Json& a, const Json& b) { return positionLess(pointPosition(a), pointPosition(b)); });
+					settings["points"] = std::move(points);
+				}
 				process.settings = settings.dump();
 				std::vector<OfflineProcess> stack = clip.processes;
 				const auto index = parameters.value("index", static_cast<int64_t>(stack.size()));

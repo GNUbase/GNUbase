@@ -51,8 +51,10 @@ process's section and an envelope's points are kept in frames of the source**, s
 happens to those before it: bypassing, moving or removing a Time Stretch changes no other process. Inside stretched
 audio such a position can lie between two source frames (`250.5`), so that it still falls on the frame given, and in an
 inserted silence a position also says which Insert Silence process it is in and how many frames into its silence it is
-(`startSilence` and `endSilence`). When an earlier process takes a section away, as a Delete before a Gain on the same
-range, that process does nothing.
+(`startSilence` and `endSilence` for a section, `positionSilence` for an envelope point). When that Insert Silence is
+bypassed, removed or moved behind the process, the position stays on its source frame: a section that lies only in the
+silence does nothing, and one that reaches out of it keeps its source part. When an earlier process takes a section
+away, as a Delete before a Gain on the same range, that process does nothing.
 
 - `clip.addProcess` takes `start`, `end` and envelope points in frames of the clip **as it plays now**, as events have
   them, and converts them.
@@ -76,7 +78,8 @@ A clip's last process can be an extension, a plug-in that edits the clip in its 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
 `clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end`, `clipStart`,
 `clipEnd`, `inputLength`, `outputLength` and `settings`; a section inside an inserted silence also has `startSilence`
-and `endSilence`, each `process` (the Insert Silence's id) and `offset` (frames into its silence).
+and `endSilence`, each `process` (the Insert Silence's id) and `offset` (frames into its silence), and an envelope
+point inside one has `positionSilence` in the same form.
 
 ## One event of a shared clip
 
@@ -229,12 +232,12 @@ the one that changed to the document.
 - A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders
   from the whole source.
 - `media.conform` and `media.relinkResampled` move each process's section and envelope points to the source file's new
-  sample frames, scaling them without rounding so that a position between two frames stays there, and clamp sections to
-  its new length. Relinking a processed clip's source file to one of another length or sample rate is refused, since the
-  next render would change the clip's length. The source and the rendered file are converted each by itself, so with a
-  process that changes the length they can be some frames apart (`OfflineFrames::fits`), more so the longer it
-  stretches; the next render makes up for it, and the events follow. A paste process's media file is conformed and
-  relinked like any other media file of the project.
+  sample frames, scaling them and their offsets into inserted silence without rounding so that a position between two
+  frames stays there, and clamp sections to its new length. Relinking a processed clip's source file to one of another
+  length or sample rate is refused, since the next render would change the clip's length. The source and the rendered
+  file are converted each by itself, so with a process that changes the length they can be some frames apart
+  (`OfflineFrames::fits`), more so the longer it stretches; the next render makes up for it, and the events follow. A
+  paste process's media file is conformed and relinked like any other media file of the project.
 - `media.removeMissing` removes a processed clip with its events when its rendered file, its source file or a paste
   process's media file is missing.
 - A project file loads without the processes this version doesn't know, whose section isn't within the source file, or
@@ -281,5 +284,6 @@ and processing one event of a shared clip: a new version or all copies with undo
 pads as users, and locks (#2870). It also checks sample editor Cut, Delete, Insert Silence, Paste and Draw as
 processes: after other processes, bypassed, removed and restored bit for bit, saved and loaded, with the paste media
 kept in the pool and refused by `media.remove`; edits inside and across inserted silence, a section that an earlier
-process took away, deleting a whole clip or a section with events, and conforming sections between source frames without
-rounding.
+process took away, processes next to inserted silence when it is bypassed, removed or moved behind, envelope points
+inside inserted silence rendered, saved and conformed, deleting a whole clip or a section with events, and conforming
+sections between source frames without rounding.

@@ -152,14 +152,6 @@ namespace gnubase::engine
 			return {{"clip", clip.id}};
 		}
 
-		void remapOfflinePosition(OfflinePosition& position, const std::map<ObjectId, ObjectId>& ids)
-		{
-			if (position.silence == 0)
-				return;
-			if (const auto found = ids.find(position.silence); found != ids.end())
-				position.silence = found->second;
-		}
-
 		struct ProcessRange
 		{
 			time::Samples start = 0;
@@ -590,10 +582,7 @@ namespace gnubase::engine
 					range.inserted = 0;
 			}
 			for (OfflineProcess& process : stack)
-			{
-				remapOfflinePosition(process.start, changedIds);
-				remapOfflinePosition(process.end, changedIds);
-			}
+				remapOfflinePositions(process, changedIds);
 			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
 				[range](time::Samples frame) { return range.moveAnchor(frame); },
 				[range](time::Samples frame) { return range.contains(frame); }};

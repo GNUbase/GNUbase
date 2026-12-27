@@ -28,6 +28,9 @@ namespace gnubase::engine
 	// The clip that a command's parameters name, by clip or by event, an audio event that plays it.
 	const Clip& clipOf(const Project& project, const Json& parameters);
 
+	// Changes the ids of the Insert Silence processes that a process's section and envelope points name.
+	void remapOfflinePositions(OfflineProcess& process, const std::map<ObjectId, ObjectId>& ids);
+
 	// Starts the job that renders stack as clip's processes. The stack is checked; the source file is the clip's own
 	// while it has no processes, else its sourceMedia. The command's sharedCopies says whether they become those of a
 	// new version of the clip for its event only (reference manual pp. 387-388, 575). A clip with an extension refuses
@@ -102,8 +105,9 @@ namespace gnubase::engine
 		void add(const OfflineProcess& process);
 
 		// The section that another process after the others would work on. Insert Silence's section is empty at its
-		// position; the others' have at least one frame. A section that the processes before it took away, or a
-		// position in an inserted silence that isn't there, is empty and has no length, so the process does nothing.
+		// position; the others' have at least one frame. A section that the processes before it took away is empty and
+		// has no length, so the process does nothing. A position in an inserted silence that isn't there stays on its
+		// source frame, so only the part of a section outside that silence is left.
 		Change section(const OfflineProcess& process) const;
 
 		double fromSource(double frame) const;
