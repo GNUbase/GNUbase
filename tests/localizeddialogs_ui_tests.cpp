@@ -2153,6 +2153,7 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	run(app, "window.controlRoom");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "control-room"); }));
 	const auto [window, title] = shownDocument(app, "control-room");
+	const ui::WindowId room = window; // a lambda can't capture a structured binding before C++20
 	CHECK(test::translated(title));
 	auditIn(app, window, "#control-room-off");
 	for (const char* channel : {"monitor", "phones", "external", "talkback"})
@@ -2167,7 +2168,7 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	// Sends Levels opens.
 	app.ui().click(window, {"[room=cue1]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, "#cue-menu-1.open", 0).at("elements").empty(); }));
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(room, "#cue-menu-1.open", 0).at("elements").empty(); }));
 	app.ui().move(window, {"#cue-1-own", 0, std::nullopt});
 	app.shell().step(std::chrono::milliseconds(0));
 	auditIn(app, window, "#control-room-menus");
