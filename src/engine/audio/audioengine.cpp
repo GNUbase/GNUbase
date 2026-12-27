@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <future>
@@ -704,7 +705,7 @@ namespace gnubase::engine
 			uint64_t session = 0;
 			std::map<uint64_t, std::map<uint32_t, Json>> slots; // the changes by slot and parameter
 		};
-		std::vector<Group> groups;
+		std::deque<Group> groups; // grows without moving the groups
 		for (const WaitingChange& waiting : m_waitingChanges)
 		{
 			const plugins::ParameterChange& each = waiting.change;
