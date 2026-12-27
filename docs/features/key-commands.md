@@ -113,7 +113,9 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 
-The user's own keys go over these ([below](#the-users-key-commands-and-macros)).
+The user's own keys go over these, and over a zone's below only in that zone
+([below](#the-users-key-commands-and-macros)): a key of the user's that counts everywhere loses to a default of the zone
+it is pressed in.
 
 UI commands are added after the key map, so their keys are bound where the app adds them. The project window's
 (`app::AppUi`, [event-display.md](event-display.md)), in the zone `project`:
@@ -244,24 +246,52 @@ display (p. 717):
 | Shift+F | `samplerPanel.zoomFull` | Zoom Full |
 
 The UI command `file.quit` (Quit, in the main menu's File menu) has Mod+Q, everywhere, and `window.onScreenKeyboard`
-(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. Commands that come with their
+(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. These have their keys everywhere
+too (#2934, pp. 1561-1573), so that a key the user gave another command goes over them, and a key of the user's for one
+of them works in every window:
+
+| Keys | Command | Reference |
+|---|---|---|
+| T | `project.addTrack` | Add Track ([add-track.md](add-track.md)) |
+| Shift+Delete | `track.removeSelected` | Remove Selected Tracks ([track-list.md](track-list.md)) |
+| Shift+S | `window.projectSetup` | Project Setup ([project-setup.md](project-setup.md)) |
+| F11 | `window.instrumentRack` | the instrument rack |
+| Mod+Shift+C | `window.chordPads` | Show/Hide Chord Pads ([chord-pads.md](chord-pads.md)) |
+| Mod+Num0 | `window.addWorkspace` | New workspace ([workspaces.md](workspaces.md)) |
+| Alt+U | `window.updateWorkspace` | Update Workspace |
+
+Shift+Delete removes the selected tracks in the project window, in the mixer, also in the lower zone, and in every other
+window but those below. It asks first for tracks that aren't empty; the question is in the project window, which comes to
+the front when the key was pressed in another one. The default key doesn't run the command where something else is
+selected and deleted (`KeyCommands::keepDefaultKeysOut`): anywhere in the editor window, the sample editor, the tempo
+track editor, the arranger editor and the settings window ([settings-window.md](settings-window.md)), in the lower
+zone's editor, the pool, the chord pads and the sampler, also in windows of their own, and in the in-place editor. It does nothing there, except that text fields, the list editor, the
+pattern editor with a step selected, the tempo track editor and the sampler's envelopes take it as Delete. A Shift+Delete
+that the user gave a command, this one too, isn't kept out anywhere.
+
+Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
+`writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
+[automation-panel.md](automation-panel.md)) have no default keys (#2877). Commands that come with their
 tickets bring their keys, such as the mixer's F3 and Alt+F3 ([mixer-window.md](mixer-window.md)), cycle, record and the
 rest of the reference's tables.
 
 ## Checks
 
-`tests/keycommands_tests.cpp`: keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
-name reads back as written); the default key map passes the engine's schemas on every platform and binds no keys twice
-in a zone; UI commands, replacing bindings and refusing unknown commands, bad parameters and unknown keys; `check`
-refusing a typo in a command, parameters an engine command doesn't take or of the wrong type, and parameters for a UI
-command. In the app's
-UI (`test::UiApp`, [ui-tests.md](ui-tests.md)), keys pressed through `ui::Automation` start, stop and locate the
-transport and undo through the UI's client; the same keys run different commands in a project zone, an editor zone
-inside a lower zone, an element of the lower zone and outside any zone; lock keys don't count; a key from SDL's own
-event queue runs its command; and text fields, also their arrow keys at the ends, a focused button, a focused knob and
-a modal dialog keep their keys, while Space and NumEnter after a click on a button of a docking window or
-a panel window run their key commands and the buttons of setup panes and dialogs keep Space
-(`tests/transportbar_tests.cpp`).
+`tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
+project window and not in a text field; the user's own Shift+Delete on another command, and an own key for Remove
+Selected Tracks in the mixer window; Shift+Delete in the mixer window raising the project window with its question, and
+in the chord pads, the pool, the arranger editor and the settings window (in the key, drum and in-place editor:
+`tests/midieditorkeys_ui_tests.cpp`) removing no track unless the user bound it; keys read and written per platform
+(`Mod` as Cmd on macOS, Ctrl elsewhere; every key name reads back as written); the default key map passes the engine's
+schemas on every platform and binds no keys twice in a zone; UI commands, replacing bindings and refusing unknown
+commands, bad parameters and unknown keys; `check` refusing a typo in a command, parameters an engine command doesn't
+take or of the wrong type, and parameters for a UI command. In the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)),
+keys pressed through `ui::Automation` start, stop and locate the transport and undo through the UI's client; the same
+keys run different commands in a project zone, an editor zone inside a lower zone, an element of the lower zone and
+outside any zone; lock keys don't count; a key from SDL's own event queue runs its command; and text fields, also their
+arrow keys at the ends, a focused button, a focused knob and a modal dialog keep their keys, while Space and NumEnter
+after a click on a button of a docking window or a panel window run their key commands and the buttons of setup panes
+and dialogs keep Space (`tests/transportbar_tests.cpp`).
 
 `tests/keycommandsdialog_tests.cpp` checks the user's key commands and macros, their presets and files (including an
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key
@@ -322,7 +352,8 @@ the commands with their default keys from `gnubase.ui.keyCommands()` (`KeyComman
 engine's that change something and run without parameters, the default bindings' commands with their parameters, and
 Trigger Arranger Event 1 to 9, `arranger.trigger` with `number`, without default keys ([arranger.md](arranger.md)),
 Lock Record and Unlock Record, `transport.set` with `lockRecord` true and false, likewise
-([recording.md](recording.md)), and Save Mixer Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
+([recording.md](recording.md)), the automation write modes, `automation.set` with `writeMode`, likewise, and Save Mixer
+Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
 commands `mixer.recallSnapshot1` to `mixer.recallSnapshot10`, likewise ([mixer-snapshots.md](mixer-snapshots.md)); not
 those that need one of their parameters though none is required, such as `chordPads.trigger` and `marker.locate`, whose
 schema says so with `minProperties`, `engine::needsOne`) and writes keys with `gnubase.ui.keyName`, which takes `keys`
