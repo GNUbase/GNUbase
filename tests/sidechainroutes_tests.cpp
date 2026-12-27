@@ -740,7 +740,7 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 			run(client, "channel.set", parameters);
 			// A connection can activate a previously unconnected side-chain port and restart its plugin.
 			for (const ObjectId plugin : {effect, instrument.channel})
-				if (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") == "loading")
+				if (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") != "inactive")
 					waitForSideChainPlugin(client, plugin);
 			run(client, "transport.locate", {{"position", 0}});
 			run(client, "transport.play");

@@ -1620,8 +1620,6 @@ namespace gnubase::engine
 
 	namespace
 	{
-		// An insert slot of a channel or an output bus; what it is routed to is resolved once every channel has its
-		// index.
 		std::optional<bool> sideChainEnabled(
 			std::optional<bool> enabled, bool hasSources, const std::set<ObjectId>& destinations, ObjectId slot)
 		{
@@ -1630,6 +1628,8 @@ namespace gnubase::engine
 			return enabled;
 		}
 
+		// An insert slot of a channel or an output bus; what it is routed to is resolved once every channel has its
+		// index.
 		RenderSlot insertSlot(
 			const Project& project, const Slot& slot, bool preFader, const std::set<ObjectId>& sideChainDestinations)
 		{
