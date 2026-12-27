@@ -313,7 +313,8 @@ namespace gnubase::engine::graph
 					break;
 				case RenderTarget::Kind::Channel:
 					if (node >= 0)
-						graph.events.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
+						graph.events.push_back(
+							{node, entry[static_cast<size_t>(channel.output.index)], -1, false, true});
 					break;
 				case RenderTarget::Kind::SideChain: // only an audio channel's
 					break;
@@ -443,15 +444,17 @@ namespace gnubase::engine::graph
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			for (const int output : snapshot.channels[i].midiSendOutputs)
+			for (size_t slot = 0; slot < snapshot.channels[i].midiSendOutputs.size(); ++slot)
 			{
+				const int output = snapshot.channels[i].midiSendOutputs[slot];
 				if (output == -1)
 					continue;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::MidiSend, snapshot.channels[i].id, ChannelFormat::None, nullptr});
+				graph.nodes.back().identity = static_cast<uint32_t>(slot);
 				graph.events.push_back({entry[i], node});
 				if (output >= 0)
-					graph.events.push_back({node, entry[static_cast<size_t>(output)]});
+					graph.events.push_back({node, entry[static_cast<size_t>(output)], -1, false, true});
 			}
 
 		// A drum sound's way to another instrument track (RenderChannel::soundOutputs): one node per channel and
@@ -722,6 +725,85 @@ namespace gnubase::engine::graph
 		std::array<std::atomic<uint64_t>, g_maxThreads> m_busy{}; // per thread, nanoseconds in this block
 	};
 
+	// A routed MIDI connection's events waiting for the instrument's late audio. The destination's processing
+	// thread owns the queue. An unchanged connection shares it across rebuilds, even when its delay changes.
+	class CompiledGraph::EventDelay
+	{
+	public:
+		void addTo(const EventBuffer& input, EventBuffer& output, uint32_t frames, uint32_t delay) noexcept
+		{
+			output.nextSource();
+			if (frames != 0)
+				m_sysex.release(m_playedSysex); // the previous block is done with its bytes
+			const uint64_t end = m_frame + frames;
+			while (m_size != 0 && at(0).frame < end)
+			{
+				const LinkEvent& next = at(0);
+				play(next.event, next.frame, output);
+				m_playedSysex = next.sysexEnd;
+				m_read = (m_read + 1) % m_events.size();
+				--m_size;
+			}
+			for (const ProcessEvent& event : input)
+			{
+				// If compensation shrank, keep the already queued events ahead of new ones from this source.
+				const uint64_t due = std::max(m_lastFrame, m_frame + event.offset + delay);
+				if (due < end || (frames == 0 && delay == 0 && m_size == 0))
+					play(event, due, output);
+				else if (!queue(event, due))
+					continue;
+				m_lastFrame = due;
+			}
+			m_frame = end;
+		}
+
+	private:
+		LinkEvent& at(size_t offset) noexcept { return m_events[(m_read + offset) % m_events.size()]; }
+
+		void play(ProcessEvent event, uint64_t due, EventBuffer& output) const noexcept
+		{
+			event.offset = due > m_frame ? static_cast<uint32_t>(due - m_frame) : 0;
+			if (endsNotes(event))
+				output.addEnd(event);
+			else
+				output.add(event);
+		}
+
+		bool queue(ProcessEvent event, uint64_t due) noexcept
+		{
+			if (m_size == m_events.size())
+			{
+				if (!endsNotes(event))
+					return false;
+				// Like EventBuffer, make room for a note-off or pedal-up by dropping a non-ending event.
+				size_t replace = m_size;
+				while (replace > 0 && endsNotes(at(replace - 1).event))
+					--replace;
+				if (replace == 0)
+					return false;
+				for (size_t i = replace; i < m_size; ++i)
+					at(i - 1) = at(i);
+				--m_size;
+			}
+			if (event.type == ProcessEvent::Type::SysEx)
+			{
+				event.data = m_sysex.write(event.data, event.size);
+				if (event.data == nullptr)
+					return false;
+			}
+			at(m_size++) = {due, event, m_sysex.written()};
+			return true;
+		}
+
+		std::vector<LinkEvent> m_events = std::vector<LinkEvent>(8 * g_maxEventsPerBlock);
+		SysexRing m_sysex{2 * g_maxLinkedSysex, g_maxLinkedSysex};
+		uint64_t m_frame = 0;
+		uint64_t m_lastFrame = 0;
+		uint64_t m_playedSysex = 0;
+		size_t m_read = 0;
+		size_t m_size = 0;
+	};
+
 	CompiledGraph::CompiledGraph(
 		const GraphDesc& graph, double sampleRate, uint32_t maxFrames, const CompiledGraph* previous)
 		: m_sampleRate(sampleRate), m_maxFrames(maxFrames), m_order(processingOrder(graph))
@@ -926,6 +1008,7 @@ namespace gnubase::engine::graph
 				m_outputLatency = std::max(m_outputLatency, node.pathLatency);
 		if (m_outputLatency > 0)
 			computeLatencies(m_outputLatency);
+		compileEventDelays(graph, previous);
 
 		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up, the
 		// side-chain inputs with the main ones. The rings are allocated here, once, so the audio thread never
@@ -1080,6 +1163,39 @@ namespace gnubase::engine::graph
 	}
 
 	CompiledGraph::~CompiledGraph() = default;
+
+	void CompiledGraph::compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous)
+	{
+		for (const Connection& connection : graph.events)
+		{
+			if (!connection.compensateEvents)
+				continue;
+			const auto from = static_cast<size_t>(connection.from);
+			const auto to = static_cast<size_t>(connection.to);
+			const Node& sender = m_nodes[from];
+			Node& target = m_nodes[to];
+			// A MIDI send gets the events of its source's sequencer. An instrument's sequencer already plays
+			// behind the transport by its input latency, before the instrument and strip add their own latency.
+			const Node& sequencer =
+				sender.kind == NodeKind::MidiSend ? m_nodes[static_cast<size_t>(sender.eventInputs.front())] : sender;
+			const uint32_t delay = target.inputLatency - sequencer.inputLatency;
+			const auto key = std::make_pair(m_senders[from], m_senders[to]);
+			std::shared_ptr<EventDelay> state;
+			if (previous != nullptr)
+				if (const auto old = previous->m_eventDelayStates.find(key); old != previous->m_eventDelayStates.end())
+					state = old->second;
+			if (!state && delay == 0)
+				continue;
+			if (!state)
+				state = std::make_shared<EventDelay>();
+			const size_t input = static_cast<size_t>(
+				std::lower_bound(target.eventInputs.begin(), target.eventInputs.end(), connection.from) -
+				target.eventInputs.begin());
+			target.eventDelays.resize(target.eventInputs.size());
+			target.eventDelays[input] = {delay, state.get()};
+			m_eventDelayStates.emplace(key, std::move(state));
+		}
+	}
 
 	void CompiledGraph::assignIdentities()
 	{
@@ -1462,8 +1578,14 @@ namespace gnubase::engine::graph
 		}
 
 		EventBuffer& eventsIn = m_eventsIn[i];
-		for (const int input : node.eventInputs)
-			eventsIn.merge(m_eventsOut[static_cast<size_t>(input)]);
+		for (size_t i = 0; i < node.eventInputs.size(); ++i)
+		{
+			const EventBuffer& events = m_eventsOut[static_cast<size_t>(node.eventInputs[i])];
+			if (!node.eventDelays.empty() && node.eventDelays[i].state != nullptr)
+				node.eventDelays[i].state->addTo(events, eventsIn, frames, node.eventDelays[i].frames);
+			else
+				eventsIn.merge(events);
+		}
 
 		EventBuffer& eventsOut = m_eventsOut[i];
 		eventsOut.clear();

@@ -115,39 +115,41 @@ How recorded input lines up with what played, and how input is heard while it is
   checks two tracks with the same clip, one on an input bus with a limiter insert, against each other in playback and in
   an export. A track fed by a channel or an output bus plays its own clips through a separate delay line at the strip's
   input, so it can still monitor the feed independently and both arrive at the strip together. An instrument with a late
-  side-chain plays its own MIDI parts and instrument automation at the position of that input. The listen bus plays what
-  the user listens to and keeps its own path latency. The sums stay in a fixed order, so the output is bit-identical for
-  any number of processing threads. A graph built to replace a playing one takes over the delay lines of the input paths
-  whose compensation stayed the same, so a routing change, a plugin inserted or removed, or a reported latency change
-  elsewhere does not make those paths drop out (#2510). A line is matched by the node that receives and by what plays
-  into it: a channel's output by the channel, whichever of its nodes is the last one, so post-fader inserts added, moved
-  and removed on a delayed channel leave its line alone (#3063), and so do inserts above one whose main input waits for
-  its side chain; a send by its number, an automated direct route by its slot, and a side-chain source by its place
-  among its channel's. A channel or output bus counts as the same receiving node with and without inserts, although its
-  first insert gives it a source node (#2911). The delay that keeps an output bus in step with a later one sits in front
-  of its first node, less the latency of its own inserts and strip, so changing its inserts doesn't move it to another
-  connection. What to take over is chosen on the audio thread at the swap: the new graph reads the state of the graph
-  that actually played, following any graphs compiled in between that never processed a block, and continues its hold,
-  crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line is also
-  crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for the
-  whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into the
-  undelayed input over at most a block instead of jumping forward. The line keeps taking the input during that
-  crossfade, so compensation that comes back before its end finds it complete and plays delayed again at once. After the
-  crossfade the line is gone: compensation that comes back later, like that of a path that had none, starts with an
-  empty line, so the path is silent for its new delay and nothing from before plays (#3063). A length that changes again
-  while a longer line still holds the old delay goes on from that old delay; one that changes during a crossfade ends
-  the crossfade there. A line whose sender's channel count changes starts anew. The take-over happens on the audio
-  thread, copying into storage allocated at compile, so nothing allocates, locks or blocks; storage it replaces is freed
-  on the command thread with the graphs that used it. A plugin that reports a new latency asks for a restart as before:
-  the engine builds the graph again off the audio thread and reads the new latency, which sizes the delay lines anew;
-  tails are handled as they were. While `adjustRecordLatency` is on, a recording's path latency is taken into account:
-  the record offset includes the main mix's path latency, and the graph feeds of tracks that record a channel or an
-  output bus are read `path latency` frames earlier, as far as their path latency is below the record offset, so both
-  device input and downmix recordings line up. `tests/delaycompensation_tests.cpp` covers the delay lines, the output
-  busses lining up with each other, the render skipping and the rebuilds, also those from inserts added, moved and
-  removed on an output bus while it plays. It also null-tests the clips of an internally fed track through a rebuild and
-  a mixdown, and an instrument's note gate against its late side-chain input with the latency reporter;
-  `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
+  side-chain plays its own MIDI parts and instrument automation at the position of that input. Other tracks' MIDI
+  outputs and sends play at that position too, including the pedals and other controls chased at a start or jump. The
+  listen bus plays what the user listens to and keeps its own path latency. The sums stay in a fixed order, so the
+  output is bit-identical for any number of processing threads. A graph built to replace a playing one takes over the
+  delay lines of the input paths whose compensation stayed the same, so a routing change, a plugin inserted or removed,
+  or a reported latency change elsewhere does not make those paths drop out (#2510). A line is matched by the node that
+  receives and by what plays into it: a channel's output by the channel, whichever of its nodes is the last one, so
+  post-fader inserts added, moved and removed on a delayed channel leave its line alone (#3063), and so do inserts above
+  one whose main input waits for its side chain; a send by its number, an automated direct route by its slot, and a
+  side-chain source by its place among its channel's. A channel or output bus counts as the same receiving node with and
+  without inserts, although its first insert gives it a source node (#2911). The delay that keeps an output bus in step
+  with a later one sits in front of its first node, less the latency of its own inserts and strip, so changing its
+  inserts doesn't move it to another connection. What to take over is chosen on the audio thread at the swap: the new
+  graph reads the state of the graph that actually played, following any graphs compiled in between that never processed
+  a block, and continues its hold, crossfade and read position. A line whose compensation changed is shifted to the new
+  length; a shorter line is also crossfaded out of the old one over at most a block, and a longer one keeps playing the
+  old delayed signal for the whole growth before it crossfades. When a line's compensation drops to zero, its remaining
+  samples crossfade into the undelayed input over at most a block instead of jumping forward. The line keeps taking the
+  input during that crossfade, so compensation that comes back before its end finds it complete and plays delayed again
+  at once. After the crossfade the line is gone: compensation that comes back later, like that of a path that had none,
+  starts with an empty line, so the path is silent for its new delay and nothing from before plays (#3063). A length
+  that changes again while a longer line still holds the old delay goes on from that old delay; one that changes during
+  a crossfade ends the crossfade there. A line whose sender's channel count changes starts anew. The take-over happens
+  on the audio thread, copying into storage allocated at compile, so nothing allocates, locks or blocks; storage it
+  replaces is freed on the command thread with the graphs that used it. A plugin that reports a new latency asks for a
+  restart as before: the engine builds the graph again off the audio thread and reads the new latency, which sizes the
+  delay lines anew; tails are handled as they were. While `adjustRecordLatency` is on, a recording's path latency is
+  taken into account: the record offset includes the main mix's path latency, and the graph feeds of tracks that record
+  a channel or an output bus are read `path latency` frames earlier, as far as their path latency is below the record
+  offset, so both device input and downmix recordings line up. `tests/delaycompensation_tests.cpp` covers the delay
+  lines, the output busses lining up with each other, the render skipping and the rebuilds, also those from inserts
+  added, moved and removed on an output bus while it plays. It also null-tests the clips of an internally fed track
+  through a rebuild and a mixdown, and an instrument's note gate against its late side-chain input with the latency
+  reporter. It checks the note timing and sustain chase from the instrument's own track, a routed MIDI track and a MIDI
+  send. `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
 - **Automation behind latency** (#71). A channel's source node plays the automation for the whole channel, but the audio
   reaches what applies it later: the plugins in the lower slots, the strip's sections, the fader with the panner, the
   mute and the sends, and everything on a group, effect or output channel or a bus whose inputs are late. So each lane
@@ -160,7 +162,11 @@ How recorded input lines up with what played, and how input is heard while it is
   While writing a fader lane, each manual move is saved at the project position of the audio then arriving at the fader.
   `tests/delaycompensation_tests.cpp` null-tests a mix with automated tracks, sends, plugins, group and effect channels
   with the latency reporter in front of them against the mix without it; `tests/automation_tests.cpp` compares late
-  lanes with lanes in time across jumps and stops.
+  lanes with lanes in time across jumps and stops. It also checks that a fader released or punched out before its audio
+  catches up keeps its old curve, and that VCA gains and automation still apply while a fader write waits.
+- **Not compensated yet** (#71). Pan, mute, send controls, strip sections and plugin slot parameters are still written
+  at the project cursor. Their lanes play at the position of the late audio, so the written moves play back later than
+  they were heard.
 - **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
   render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its
   file, so the file's first frame is the range's start (or the project's start for a freeze or preview) and it lines up

@@ -938,7 +938,6 @@ TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integ
 	REQUIRE(!silent(expected, 800, 2600));
 	REQUIRE(silent(expected, 2600, expected.size()));
 	project.addLatency(source.channel);
-	checkSame(project.exported(range, "sideChainLatency"), expected);
 
 	const auto pedals = [&]
 	{
@@ -956,8 +955,11 @@ TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integ
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", g_testLatency}});
 	CHECK(pedals().empty());
+	run(client, "track.add", {{"type", "audio"}}); // keep the queued chase across an unrelated graph rebuild
 	run(client, "audio.render", {{"frames", g_testLatency}});
 	CHECK(pedals() == std::vector<int>{127});
+	run(client, "transport.stop");
+	checkSame(project.exported(range, "sideChainLatency"), expected);
 }
 
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
