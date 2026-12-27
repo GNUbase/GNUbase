@@ -2162,6 +2162,17 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	waitForElement(app, window, "[room=cue1]");
 	waitForElement(app, window, "[room=gain-talkback1]");
 	auditIn(app, window, "#control-room-sections");
+
+	// The cue mix context menu (pp. 530-532), with its two submenu titles, and the cue value dialog that Change Cue
+	// Sends Levels opens.
+	app.ui().click(window, {"[room=cue1]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, "#cue-menu-1.open", 0).at("elements").empty(); }));
+	app.ui().move(window, {"#cue-1-own", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	auditIn(app, window, "#control-room-menus");
+	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
+	auditAndCancel(app, "cue-value");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")

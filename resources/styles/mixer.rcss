@@ -273,9 +273,10 @@ menu input.mixer-find-search
 
 /* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
    on one line, and scrolls to the others. */
+/* Room for the Bypass row and four cue sends, or for eight of them on one line in a wide strip. */
 .mixer-cue-sends
 {
-	max-height: 192dp;
+	max-height: 220dp;
 	overflow-y: auto;
 }
 
@@ -884,42 +885,4 @@ menu input.mixer-find-search
 	flex: 0 0 auto;
 	width: 76dp;
 	height: 240dp;
-}
-
-/* The value dialog of the Functions menu's Control Room Cue Channels (reference manual p. 462), which ui::Mixer
-   adds to the document when a cue channel's Level or Pan is asked for. */
-#mixer-cue-value
-{
-	position: absolute;
-	left: 0;
-	top: 0;
-	right: 0;
-	bottom: 0;
-	z-index: 200;
-}
-
-#mixer-cue-value.hidden
-{
-	display: none;
-}
-
-#mixer-cue-value-box
-{
-	position: absolute;
-	left: 24dp;
-	top: 24dp;
-	width: 240dp;
-	box-sizing: border-box;
-}
-
-#mixer-cue-value-box .mixer-cue-value-buttons
-{
-	display: flex;
-	justify-content: flex-end;
-	margin-top: 8dp;
-}
-
-#mixer-cue-value-box .mixer-cue-value-buttons button
-{
-	margin-left: 6dp;
 }

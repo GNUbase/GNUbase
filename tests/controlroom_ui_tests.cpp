@@ -514,33 +514,36 @@ TEST_CASE("the Control Room window's cue mix context menu applies its functions 
 		}));
 	app.call("history.undo");
 
-	// Change Cue Sends Levels asks for a level and Relative Mode: relative moves the existing levels by it.
+	// Change Cue Sends Levels asks for a level and Relative Mode in the cue value dialog (pp. 531-532): relative
+	// moves the existing levels by it. OK confirms the dialog, Escape cancels it.
 	openCueMenu(app, window, 1, false);
 	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
-	REQUIRE(app.waitUntil([&] { return !hasClass(app, window, "#cue-levels", "hidden"); }));
-	click(app, window, "#cue-levels-relative");
-	enter(app, window, "#cue-levels-level", "-3");
-	click(app, window, "#cue-levels-ok");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	click(app, window, "#cue-value-relative");
+	enter(app, window, "#cue-value-field", "-3"); // its Enter confirms the dialog, as OK does
 	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("level") == -9.0; }));
 	CHECK(sendsOf(app, channel)[1].at("level") == -3.0);
-	CHECK(hasClass(app, window, "#cue-levels", "hidden"));
-	// Cancel leaves the sends as they are.
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	// Escape cancels the dialog: the sends stay as they are.
 	openCueMenu(app, window, 1, false);
 	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
-	REQUIRE(app.waitUntil([&] { return !hasClass(app, window, "#cue-levels", "hidden"); }));
-	enter(app, window, "#cue-levels-level", "0");
-	click(app, window, "#cue-levels-cancel");
-	CHECK(app.waitUntil([&] { return sendsOf(app, channel)[0].at("level") == -9.0; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	click(app, window, "#cue-value-field", 2);
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "0");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(sendsOf(app, channel)[0].at("level") == -9.0);
 }
 
-TEST_CASE("the mixer's Functions menu switches the control room's cue channels and cue sends bypass", "[ui]")
+TEST_CASE("the mixer's Functions menu switches the control room's cue channels", "[ui]")
 {
 	test::UiApp app({1200, 700});
 	app.appUi().showProject();
 	const Json track = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
 	const uint64_t channel = track.at("channel").at("id").get<uint64_t>();
 	app.call("cue.add", {{"name", "Singer"}});
-	app.call("channel.set", {{"channel", channel}, {"cueSends", Json::array({{{"cue", 1}, {"on", true}}})}});
 
 	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
@@ -550,31 +553,32 @@ TEST_CASE("the mixer's Functions menu switches the control room's cue channels a
 	click(app, window, strip + " .mixer-channel-name");
 	REQUIRE(app.waitUntil([&] { return hasClass(app, window, strip, "selected"); }));
 
-	// The Functions menu's Control Room Cue Channels (p. 462): the cue channel's on, then its level.
+	// The Functions menu's Control Room Cue Channels (p. 462): the cue channel's on, then its level in the cue
+	// value dialog, which Enter confirms too.
 	openMixerCue(app, window, 1);
 	CHECK(room(app).at("cues").at("1").at("on") == true);
 	click(app, window, "#mixer-cue-1 > menu menuitem[cue-on=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("on") == false; }));
 	openMixerCue(app, window, 1);
 	click(app, window, "#mixer-cue-1 > menu menuitem[cue-level=\"1\"]");
-	REQUIRE(app.waitUntil([&] { return !hasClass(app, window, "#mixer-cue-value", "hidden"); }));
-	enter(app, window, "#mixer-cue-value-field", "-6");
-	click(app, window, "#mixer-cue-value-ok");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	enter(app, window, "#cue-value-field", "-6"); // its Enter confirms the dialog, as OK does
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("level") == -6.0; }));
-	CHECK(hasClass(app, window, "#mixer-cue-value", "hidden"));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	openMixerCue(app, window, 1);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-level=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	click(app, window, "#cue-value-cancel"); // Cancel closes the dialog without sending
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(room(app).at("cues").at("1").at("level") == -6.0);
 
-	// Cue Sends Bypass (p. 512) switches the selected channel's cue sends off.
-	click(app, window, "#mixer-functions");
-	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-functions-menu.open").empty(); }));
-	click(app, window, "#mixer-functions-menu menuitem[function=cueSendsBypass]");
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json project = app.call("project.get");
-			for (const Json& item : project.at("channels"))
-				if (item.at("id") == channel)
-					return item.value("cueSendsBypass", false) == true;
-			return false;
-		}));
-	CHECK(checked(app, window, "#mixer-functions-menu menuitem[function=cueSendsBypass]"));
+	// Click Pan... sets the cue channel's click pan, the only pan p. 524 gives a cue channel, read back from
+	// controlRoom.get.
+	openMixerCue(app, window, 1);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-click-pan=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	enter(app, window, "#cue-value-field", "0.5");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickPan") == 0.5; }));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(!room(app).at("cues").at("1").contains("pan")); // a cue channel has no pan of its own
 }

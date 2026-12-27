@@ -300,9 +300,9 @@ namespace gnubase::ui
 		// Fills the Functions menu's Control Room Cue Channels submenu (reference manual p. 462), once per change of
 		// the project's cue mixes or the control room.
 		void showCueChannels();
-		// The value dialog of the Control Room Cue Channels submenu (p. 462), added to the document when a cue
-		// channel's Level or Pan is asked for.
-		Rml::Element* cueValueBox();
+		// The value dialog of the Control Room Cue Channels submenu (p. 462): the cue-value.rml dialog document,
+		// shown while a cue channel's Level or Click Pan is asked for.
+		void openCueValue(int slot, const std::string& field);
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
 		// Drops pending clicks that the mixer's project has caught up with.
@@ -502,8 +502,6 @@ namespace gnubase::ui
 		// The control room as controlRoom.get gave it, for the Functions menu's Control Room Cue Channels (p. 462).
 		engine::Json m_room = engine::Json::object();
 		std::string m_cueMenuRml;    // the cue channels submenu's markup as it stands
-		int m_cueValueSlot = 0;      // the cue channel the value dialog edits, 0 while it is shut
-		std::string m_cueValueField; // the field it edits: level or pan
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
 		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
 		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
@@ -571,10 +569,11 @@ namespace gnubase::ui
 		bool m_quickLink = false;                           // Q-Link on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
-		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
-		uint64_t m_latencyDialogChannel = 0;            // the channel it shows
-		bool m_updating = false;                        // while the strips show the project's values
-		bool m_dropping = false;                        // while another project drops the notes being typed
+		Rml::ObserverPtr<Rml::Element> m_latencyDialog;  // channel-latency.rml while open
+		Rml::ObserverPtr<Rml::Element> m_cueValueDialog; // cue-value.rml while open
+		uint64_t m_latencyDialogChannel = 0;             // the channel it shows
+		bool m_updating = false;                         // while the strips show the project's values
+		bool m_dropping = false;                         // while another project drops the notes being typed
 		// The Quick Controls section (reference manual p. 495): each shown track's slots as quickControl.list has them,
 		// with the parameters its channel offers (parameter.list), by track; and whether the section shows.
 		std::map<uint64_t, engine::Json> m_quickControls;

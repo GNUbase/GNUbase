@@ -3368,6 +3368,11 @@ namespace gnubase::engine
 				for (const ObjectId other : quick)
 					if (Channel& to = follower(other); to.format != ChannelFormat::None)
 						to.panBypass = channel.panBypass;
+			// Cue Sends Bypass (p. 512) as it is now, like the pan bypass: Q-Link only.
+			if (parameters.contains("cueSendsBypass"))
+				for (const ObjectId other : quick)
+					if (Channel& to = follower(other); to.format != ChannelFormat::None)
+						to.cueSendsBypass = channel.cueSendsBypass;
 			// A MIDI channel's pan: by as much as it moved while both have one, else as it is now.
 			if (parameters.contains("midiPan") && channel.midiPan != before.midiPan)
 				for (const ObjectId other : quick)
@@ -9371,7 +9376,8 @@ namespace gnubase::engine
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
 				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass, "
-				"midiPan and cueSends, which no group links. A group that links the routing, and quickLink, pass "
+				"cueSendsBypass, midiPan and cueSends, which no group links. A group that links the routing, and "
+				"quickLink, pass "
 				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "

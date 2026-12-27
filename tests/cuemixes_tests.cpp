@@ -509,4 +509,18 @@ TEST_CASE("Cue Sends Bypass silences the channel's cue sends and round-trips", "
 	const ObjectId midi = run(cues.client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
 	CHECK_THAT(reject(cues.client, "channel.set", {{"channel", midi}, {"cueSendsBypass", true}}),
 		ContainsSubstring("cue sends"));
+
+	// Q-Link (quickLink, p. 461) passes the bypass on to the other channels as they are now, like panBypass, in the
+	// same undo step; a MIDI channel among them is left alone.
+	const ObjectId other = run(cues.client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(cues.client, "channel.set",
+		{{"channel", cues.track}, {"cueSendsBypass", false}, {"quickLink", Json::array({other, midi})}});
+	CHECK(channelOf(cues.client, other).at("cueSendsBypass") == false);
+	run(cues.client, "channel.set",
+		{{"channel", cues.track}, {"cueSendsBypass", true}, {"quickLink", Json::array({other, midi})}});
+	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == true);
+	CHECK(channelOf(cues.client, other).at("cueSendsBypass") == true);
+	run(cues.client, "history.undo");
+	CHECK(channelOf(cues.client, cues.track).at("cueSendsBypass") == false);
+	CHECK(channelOf(cues.client, other).at("cueSendsBypass") == false);
 }

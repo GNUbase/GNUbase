@@ -423,6 +423,16 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 	click(app, window, "[param=\"cueSends.1.on\"]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSends")[0].at("on") == true; }));
 
+	// Cue Sends Bypass (p. 512) at the top of the section switches all of the channel's cue sends off, and the button
+	// shows it.
+	CHECK(!channelJson(app, guitar.channel).at("cueSendsBypass"));
+	const std::string bypass = "[section=cueSends] [param=\"cueSendsBypass\"]";
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == true; }));
+	CHECK(app.waitUntil([&] { return element(app, window, bypass).at("attributes").contains("checked"); }));
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == false; }));
+
 	// The previous and the next mixer channel, which the track list selects too.
 	click(app, window, "#settings-next");
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{keys.channel}; }));

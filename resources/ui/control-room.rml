@@ -8,7 +8,7 @@
      meter; every source select has its signal indicator, lit from controlRoom.meters. The Talk button latches on a
      click and is momentary when held (ui.talkHold). A cue channel's section opens, on a right click, the cue mix
      context menu (pp. 530-532), whose functions cue.applyToSends applies to the channels selected in the mixers;
-     Change Cue Sends Levels asks for its level and Relative Mode in a dialog first. -->
+     Change Cue Sends Levels asks for its level and Relative Mode in the cue value dialog (cue-value.rml) first. -->
 <rml>
 <head>
 	<title>Control Room</title>
@@ -30,42 +30,6 @@
 			right: 0;
 			bottom: 0;
 			overflow-y: auto;
-		}
-
-		#cue-levels
-		{
-			position: absolute;
-			left: 0;
-			top: 0;
-			right: 0;
-			bottom: 0;
-			z-index: 200;
-		}
-
-		#cue-levels.hidden
-		{
-			display: none;
-		}
-
-		#cue-levels-box
-		{
-			position: absolute;
-			left: 24dp;
-			top: 24dp;
-			width: 280dp;
-			box-sizing: border-box;
-		}
-
-		#cue-levels-box .room-buttons
-		{
-			display: flex;
-			justify-content: flex-end;
-			margin-top: 8dp;
-		}
-
-		#cue-levels-box .room-buttons button
-		{
-			margin-left: 6dp;
 		}
 
 		.room-section
@@ -138,8 +102,6 @@
 		local shown = nil
 		local shownMenus = nil
 		local filling = false
-		-- The cue mix the Change Cue Sends Levels dialog works on (pp. 531-532), while it is open.
-		local levelsFor = nil
 		-- The last controlRoom.meters event's readings, for the signal meter and the source indicators.
 		local readings = nil
 		-- The Talk button's press: what the talkback was when it went down, and when.
@@ -228,11 +190,14 @@
 					item(all, "deactivate", "deactivateSends", "deactivateSendsTip") ..
 					item(all, "reset", "resetSends", "resetSendsTip")
 			end
+			local function title(id, arguments)
+				return '<span data-i18n-user="">' .. escape(gnubase.ui.translate{id = id, arguments = arguments}) .. "</span>"
+			end
 			return '<menu id="cue-menu-' .. slot .. '">' ..
-				'<menuitem id="cue-' .. slot .. '-own"><span>Cue "</span><span data-i18n-user="">' .. escape(name) ..
-				'</span><span>" (' .. text("selectedChannels") .. ')</span><menu>' .. items(false) .. "</menu></menuitem>" ..
-				'<menuitem id="cue-' .. slot .. '-all"><span>' .. text("allCues") .. " (" .. text("selectedChannels") ..
-				')</span><menu>' .. items(true) .. "</menu></menuitem></menu>"
+				'<menuitem id="cue-' .. slot .. '-own">' ..
+					title("controlRoom.cueSelectedChannels", {name = name}) .. "<menu>" .. items(false) .. "</menu></menuitem>" ..
+				'<menuitem id="cue-' .. slot .. '-all">' ..
+					title("controlRoom.allCuesSelectedChannels") .. "<menu>" .. items(true) .. "</menu></menuitem></menu>"
 		end
 
 		local function markup(room, cues)
@@ -443,9 +408,9 @@
 		end
 
 		-- Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends of the
-		-- channels selected in the mixers, for one cue channel or all of them. Change Cue Sends Levels opens its
-		-- dialog first, which calls back with the level and the Relative Mode.
-		function ControlRoom.applySends(slot, all, action, level, relative)
+		-- channels selected in the mixers, for one cue channel or all of them. Change Cue Sends Levels opens the cue
+		-- value dialog first, which sends cue.applyToSends itself with the level and the Relative Mode.
+		function ControlRoom.applySends(slot, all, action)
 			local selected = gnubase.ui.projectSelection().channels
 			if not selected or #selected == 0 then
 				return
@@ -456,10 +421,6 @@
 			else
 				parameters.cue = slot
 			end
-			if level ~= nil then
-				parameters.level = level
-				parameters.relative = relative
-			end
 			send(ControlRoom.document, gnubase.cue.applyToSends, parameters)
 		end
 
@@ -469,30 +430,11 @@
 			local all = item:GetAttribute("cue-all") == "true"
 			local action = item:GetAttribute("cue-action")
 			if action == "changeLevels" then
-				levelsFor = {slot = slot, all = all}
-				document:GetElementById("cue-levels-title").inner_rml = text("changeLevels")
-				document:GetElementById("cue-levels-level"):SetAttribute("value", "0")
-				document:GetElementById("cue-levels"):SetClass("hidden", false)
+				-- Change Cue Sends Levels asks for the level and Relative Mode in the cue value dialog (pp. 531-532).
+				gnubase.ui.openDialog{name = "cue-value.rml", mode = "sends", slot = tostring(slot), all = tostring(all)}
 				return
 			end
 			ControlRoom.applySends(slot, all, action)
-		end
-
-		function ControlRoom.levelsOk(document)
-			local target = levelsFor
-			levelsFor = nil
-			document:GetElementById("cue-levels"):SetClass("hidden", true)
-			if not target then
-				return
-			end
-			local level = tonumber(document:GetElementById("cue-levels-level"):GetAttribute("value")) or 0.0
-			local relative = document:GetElementById("cue-levels-relative"):HasAttribute("checked")
-			ControlRoom.applySends(target.slot, target.all, "changeLevels", level, relative)
-		end
-
-		function ControlRoom.levelsCancel(document)
-			levelsFor = nil
-			document:GetElementById("cue-levels"):SetClass("hidden", true)
 		end
 
 		-- The Talk button's press: the talkback goes on at once, and a hold (ui.talkHold seconds or longer) makes it
@@ -557,7 +499,6 @@
 			ControlRoom.document = document
 			shown = nil
 			shownMenus = nil
-			document:GetElementById("cue-levels-level"):SetAttribute("unit", text("decibels"))
 			ControlRoom.refresh(document)
 			for _, name in ipairs(events) do gnubase.on(name, ControlRoom.follow) end
 		end
@@ -581,20 +522,5 @@
 		<div id="control-room-message" class="room-section"/>
 	</div>
 	<div id="control-room-menus"/>
-	<div id="cue-levels" class="hidden">
-		<div id="cue-levels-box" class="panel">
-			<div class="room-title" id="cue-levels-title"/>
-			<div class="room-row"><span data-i18n="controlRoom.relativeMode">Relative Mode</span>
-				<button type="toggle" id="cue-levels-relative" class="toggle text" data-i18n="controlRoom.on"
-					data-i18n-title="controlRoom.relativeModeTip">On</button></div>
-			<div class="room-row"><span data-i18n="controlRoom.level">Level</span>
-				<valuefield id="cue-levels-level" min="-144" max="12" step="0.5" decimals="1" unit="dB"
-					data-i18n-title="controlRoom.level"/></div>
-			<div class="room-buttons">
-				<button id="cue-levels-ok" onclick="ControlRoom.levelsOk(document)" data-i18n="common.ok">OK</button>
-				<button id="cue-levels-cancel" onclick="ControlRoom.levelsCancel(document)" data-i18n="common.cancel">Cancel</button>
-			</div>
-		</div>
-	</div>
 </body>
 </rml>
