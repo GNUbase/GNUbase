@@ -3,8 +3,10 @@
 // windows draw what they changed without input (#715, #745).
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -37,4 +39,24 @@ TEST_CASE("a document's Lua event handler draws what it changed in the step the 
 	}
 	REQUIRE(counted);
 	CHECK(drawn == 1);
+}
+
+TEST_CASE("a document may rebuild a control within the event that the control sends", "[ui]")
+{
+	// The list's onchange sends a command, whose event the document's handler gets before the command returns: it
+	// builds a new list while RmlUi still goes on with the old one, which therefore stays alive until the next update.
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("lua-list.rml");
+	const auto text = [&document](const char* id) { return document.GetElementById(id)->GetInnerRML(); };
+	REQUIRE(text("built") == "1");
+	auto* list = dynamic_cast<Rml::ElementFormControl*>(document.GetElementById("list"));
+	REQUIRE(list != nullptr);
+	const Rml::ObserverPtr<Rml::Element> before = list->GetObserverPtr();
+	list->SetValue("b");
+	CHECK(text("built") != "1");
+	CHECK(document.GetElementById("list") != list);
+	CHECK(before.get() == list);
+	CHECK(list->GetOwnerDocument() == nullptr);
+	app.main().context().Update();
+	CHECK(before.get() == nullptr);
 }
