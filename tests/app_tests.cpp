@@ -131,7 +131,7 @@ TEST_CASE("the command line selects headless mode, the MCP transport, the audio 
 	CHECK(file.audio == "dummy");
 	CHECK(file.blockSize == std::optional<int64_t>(512));
 	CHECK_THROWS_WITH(parseOptions({"a.dawproject", "b.dawproject"}),
-		"GNUbase opens one project: a.dawproject or b.dawproject, not both");
+		"Kuhbeat opens one project: a.dawproject or b.dawproject, not both");
 	CHECK_THROWS_AS(parseOptions({"--project", "a.dawproject", "b.dawproject"}), UsageError);
 	CHECK_THROWS_AS(parseOptions({""}), UsageError);
 

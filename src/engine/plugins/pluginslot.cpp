@@ -60,10 +60,13 @@ namespace gnubase::engine::plugins
 		  m_transport(g_maxTransportSegments)
 	{
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
+		m_portActivation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin);
+		m_sideChainOnAudioThread =
+			m_portActivation != nullptr && m_portActivation->audioPortsActivatableWhileProcessing();
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
 		m_waitingEnds.reserve(graph::g_maxEventsPerBlock);
 		captureParameters();
-		captureOutputs();
+		capturePorts();
 	}
 
 	std::vector<plugin::AudioPortInfo> PluginSlot::outputPorts() const
@@ -72,27 +75,50 @@ namespace gnubase::engine::plugins
 		return m_outputInfos;
 	}
 
-	std::vector<plugin::AudioPortInfo> PluginSlot::readOutputs() const
+	std::vector<plugin::AudioPortInfo> PluginSlot::sideChainInputs() const
 	{
-		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(false) : 0);
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_sideChainInfos;
+	}
+
+	bool PluginSlot::setSideChainEnabled(std::optional<bool> enabled)
+	{
+		SideChainActivation wanted = SideChainActivation::Default;
+		if (enabled.has_value())
+			wanted = *enabled ? SideChainActivation::On : SideChainActivation::Off;
+		const SideChainActivation previous = m_wantedSideChain.exchange(wanted, std::memory_order_relaxed);
+		if (previous == wanted || m_portActivation == nullptr || m_sideChainOnAudioThread)
+			return false;
+		const std::scoped_lock lock(m_parameterMutex);
+		return !m_sideChainInfos.empty();
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::readPorts(bool input) const
+	{
+		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(input) : 0);
 		for (uint32_t i = 0; i < infos.size(); ++i)
-			m_ports->audioPortInfo(false, i, infos[i]);
-		// The port that allocate makes the main one: the first flagged, or the first without a flag.
+			m_ports->audioPortInfo(input, i, infos[i]);
+		// The port that allocate makes the main one: the first flagged, or the first output without a flag.
 		constexpr uint32_t flag = plugin::AudioPortInfo::Main;
 		auto main = std::find_if(
 			infos.begin(), infos.end(), [](const plugin::AudioPortInfo& info) { return (info.flags & flag) != 0; });
-		if (main == infos.end())
+		if (!input && main == infos.end())
 			main = infos.begin();
 		for (auto info = infos.begin(); info != infos.end(); ++info)
 			info->flags = info == main ? info->flags | flag : info->flags & ~flag;
 		return infos;
 	}
 
-	void PluginSlot::captureOutputs()
+	void PluginSlot::capturePorts()
 	{
-		std::vector<plugin::AudioPortInfo> infos = readOutputs();
+		std::vector<plugin::AudioPortInfo> outputs = readPorts(false);
+		std::vector<plugin::AudioPortInfo> inputs = readPorts(true);
+		inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [](const plugin::AudioPortInfo& info)
+						 { return (info.flags & plugin::AudioPortInfo::Main) != 0; }),
+			inputs.end());
 		const std::scoped_lock lock(m_parameterMutex);
-		m_outputInfos = std::move(infos);
+		m_outputInfos = std::move(outputs);
+		m_sideChainInfos = std::move(inputs);
 	}
 
 	bool PluginSlot::setOutputs(const std::set<uint32_t>& outputs)
@@ -126,7 +152,7 @@ namespace gnubase::engine::plugins
 		std::set<uint32_t> active = wanted;
 		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
 		{
-			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
+			const std::vector<plugin::AudioPortInfo> infos = readPorts(false);
 			for (uint32_t port = 0; port < infos.size(); ++port)
 			{
 				const bool on = wanted.count(port) != 0;
@@ -143,6 +169,36 @@ namespace gnubase::engine::plugins
 			}
 		}
 		m_activeOutputs = std::move(active);
+	}
+
+	void PluginSlot::activateSideChain()
+	{
+		if (const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+			remote != nullptr && remote->failure() != plugin::remote::Failure::None)
+			return; // retry after the proxy reloads
+		const SideChainActivation wanted = m_wantedSideChain.load(std::memory_order_relaxed);
+		bool applied = true;
+		if (m_portActivation != nullptr && (wanted != SideChainActivation::Default || wanted != m_appliedSideChain))
+		{
+			const std::vector<plugin::AudioPortInfo> inputs = readPorts(true);
+			for (uint32_t port = 0; port < inputs.size(); ++port)
+				if ((inputs[port].flags & plugin::AudioPortInfo::Main) == 0 &&
+					!m_portActivation->setAudioPortActive(true, port, wanted != SideChainActivation::Off))
+					applied = false;
+		}
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
+	}
+
+	void PluginSlot::activateSideChainWhileProcessing(SideChainActivation wanted) noexcept
+	{
+		if (!m_sideChainOnAudioThread || !m_started || wanted == m_appliedSideChain)
+			return;
+		bool applied = true;
+		for (uint32_t port = 0; port < m_inputSideChain.size(); ++port)
+			if (m_inputSideChain[port] >= 0 &&
+				!m_portActivation->setAudioPortActiveWhileProcessing(true, port, wanted != SideChainActivation::Off))
+				applied = false;
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
 	}
 
 	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
@@ -1080,7 +1136,9 @@ namespace gnubase::engine::plugins
 			return true;
 		const plugin::ProcessMode mode = m_mode.load(std::memory_order_relaxed);
 		auto* remote = dynamic_cast<plugin::remote::RemotePlugin*>(m_plugin.get());
-		if (!m_active && remote != nullptr && outputsActivated() && remote->activeFor(sampleRate, maxFrames, mode))
+		if (!m_active && remote != nullptr && outputsActivated() &&
+			m_wantedSideChain.load(std::memory_order_relaxed) == m_appliedSideChain &&
+			remote->activeFor(sampleRate, maxFrames, mode))
 		{
 			m_active = true; // its reload activated it
 		}
@@ -1089,12 +1147,13 @@ namespace gnubase::engine::plugins
 			deactivate();
 			m_plugin->setProcessMode(mode);
 			activateOutputs();
+			activateSideChain();
 			m_active = m_plugin->activate(sampleRate, 1, maxFrames);
 		}
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);
-		captureOutputs();
+		capturePorts();
 		m_delay = m_active && m_latency != nullptr ? m_latency->latency() : 0;
 		m_dryLength = m_delay + maxFrames;
 		m_dry.assign(size_t{g_maxAudioChannels} * m_dryLength, 0.0f);
@@ -1531,13 +1590,17 @@ namespace gnubase::engine::plugins
 
 		// The node's audio goes to the main input; a mono node feeds every channel of it. Its side-chain buses go to
 		// the plugin's side-chain inputs, in their order.
+		const SideChainActivation sideChainActivation = m_wantedSideChain.load(std::memory_order_relaxed);
+		activateSideChainWhileProcessing(sideChainActivation);
 		for (uint32_t port = 0; port < m_inputs.size(); ++port)
 		{
 			plugin::AudioBuffer& buffer = m_inputs[port];
-			buffer.constantMask = 0;
 			const int sideChain = port < m_inputSideChain.size() ? m_inputSideChain[port] : -1;
-			const graph::AudioBus* bus =
-				sideChain >= 0 && sideChain < context.sideChainCount ? &context.sideChain[sideChain] : nullptr;
+			const bool sideChainOff = sideChain >= 0 && sideChainActivation == SideChainActivation::Off;
+			buffer.constantMask = sideChainOff ? ~uint64_t{0} : 0;
+			const graph::AudioBus* bus = sideChain >= 0 && sideChain < context.sideChainCount && !sideChainOff
+				? &context.sideChain[sideChain]
+				: nullptr;
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];

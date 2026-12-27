@@ -456,6 +456,10 @@ namespace gnubase::engine
 		{
 			m_slotOutputs = std::move(outputs);
 		}
+		void setSlotSideChainInputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> inputs)
+		{
+			m_slotSideChainInputs = std::move(inputs);
+		}
 		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
 		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
 		// quick controls then use its reported parameters.
@@ -1145,6 +1149,7 @@ namespace gnubase::engine
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
+		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotSideChainInputs;
 		struct PendingDefaultQuickControls
 		{
 			ObjectId channel = 0;
