@@ -896,8 +896,9 @@ TEST_CASE("an envelope follower side-chained from another track moves the track'
 	Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
 	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
 	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
-	// The source track is monitored, so that it plays the device's sine into the side-chain.
-	run(track.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}});
+	// The source track is monitored, so that it plays the device's sine into the side-chain, and has no output,
+	// so that the sine doesn't play into the main mix on top of the modulated track as well.
+	run(track.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}, {"output", 0}});
 	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
 	run(track.client, "modulator.set",
 		{{"modulator", track.modulator},
