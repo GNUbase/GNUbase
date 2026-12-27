@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,21 +35,38 @@ namespace gnubase::engine
 	Json startProcessing(ProjectModel& model, Engine& engine, CommandContext& context, const Clip& clip,
 		std::vector<OfflineProcess> stack, bool extension = false);
 
+	// The processes at the start of a stack that the clip already renders into the file it plays, so that rendering
+	// only the new processes after them gives the same result.
+	struct OfflineRenderPrefix
+	{
+		std::vector<OfflineProcess> processes;
+		MediaFile media;
+	};
+
 	// [job thread] Renders the stack's active processes, in order, from the source file into one new file each in
 	// folder and returns the last one, or source without any. The others are deleted as the next is made; written has
 	// those that are left, also when it throws. An extension without edits gets those that its plugin starts with.
 	// media has the files of the stack's paste processes; progressBase and progressSpan place the job's progress.
+	// With rendered, its processes are the stack's first ones and media is the file they render, so only the rest
+	// render, starting from that file.
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
 		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written,
-		const std::map<ObjectId, MediaFile>& media = {}, double progressBase = 0.0, double progressSpan = 0.95);
+		const std::map<ObjectId, MediaFile>& media = {}, double progressBase = 0.0, double progressSpan = 0.95,
+		const OfflineRenderPrefix* rendered = nullptr);
 
 	// [job thread] The same, and makes the result the clip's file and processes with clip.applyProcessing, whose other
 	// parameters are given. Returns that command's result.
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
-		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media = {});
+		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media = {},
+		const OfflineRenderPrefix* rendered = nullptr);
 
 	// The media files that paste processes use, by media file id; on job threads, where the project isn't reachable.
 	using OfflineMediaMap = std::map<ObjectId, MediaFile>;
+
+	// If stack is clip's processes with more at the end, and the file clip plays renders the processes it has, those
+	// processes and that file.
+	std::optional<OfflineRenderPrefix> renderedPrefix(const Project& project, const Clip& clip,
+		const std::vector<OfflineProcess>& stack, const MediaFile& source, const OfflineMediaMap& media = {});
 
 	// The media files that the paste processes of a stack use.
 	std::vector<ObjectId> offlineMediaIds(const std::vector<OfflineProcess>& processes);
@@ -71,6 +89,7 @@ namespace gnubase::engine
 			time::Samples start = 0;
 			time::Samples end = 0;
 			time::Samples length = 0; // the section's afterwards
+			ObjectId process = 0;     // the process's id, for an Insert Silence
 
 			bool insertion() const { return end == start; }
 			double ratio() const { return static_cast<double>(length) / static_cast<double>(end - start); }
@@ -83,13 +102,20 @@ namespace gnubase::engine
 		void add(const OfflineProcess& process);
 
 		// The section that another process after the others would work on. Insert Silence's section is empty at its
-		// position; the others' have at least one frame.
+		// position; the others' have at least one frame. A section that the processes before it took away, or a
+		// position in an inserted silence that isn't there, is empty and has no length, so the process does nothing.
 		Change section(const OfflineProcess& process) const;
 
 		double fromSource(double frame) const;
 		double toSource(double frame) const;
 		// toSource with the first count changes only.
 		double toSource(double frame, size_t count) const;
+
+		// Where position is in the audio these processes render; none when it lies in an inserted silence that isn't
+		// one of these changes.
+		std::optional<double> resolve(const OfflinePosition& position) const;
+		// The extended source position of a frame of the rendered audio.
+		OfflinePosition toPosition(double frame) const;
 
 		// The source frames where one of the changes starts or ends.
 		std::vector<double> breaks() const;

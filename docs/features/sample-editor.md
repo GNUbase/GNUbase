@@ -85,8 +85,10 @@ and copies the source samples. Draw preserves timing. The internal completion co
 `sampleEditor.finishProcess` accept only engine-posted work; clients use `sampleEditor.process`.
 
 Edits work on a clip that already has processes: the new process goes after the ones there, and the warp, grid, event
-and fade rules below apply to the range in the clip as it plays now. A clip with an extension refuses them until
-`extension.remove`.
+and fade rules below apply to the range in the clip as it plays now. A section inside inserted silence stays in that
+silence, and one across its edge takes both the silence and the source audio there. An edit that takes all the clip's
+audio away removes its events; the offline processing commands refuse a stack that leaves no audio. A clip with an
+extension refuses the edits until `extension.remove`.
 
 The Process section's Basic Commands menu and the sample editor's Cut, Copy, Paste, Delete and Insert Silence key
 commands send these operations for the selected range. Without a selection they are disabled. The keys are Mod+X, Mod+C,

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -149,6 +150,14 @@ namespace gnubase::engine
 				if (each.id == region)
 					return {{"clip", clip.id}, {"region", toJson(each)}};
 			return {{"clip", clip.id}};
+		}
+
+		void remapOfflinePosition(OfflinePosition& position, const std::map<ObjectId, ObjectId>& ids)
+		{
+			if (position.silence == 0)
+				return;
+			if (const auto found = ids.find(position.silence); found != ids.end())
+				position.silence = found->second;
 		}
 
 		struct ProcessRange
@@ -523,6 +532,7 @@ namespace gnubase::engine
 				context.emit("media.added", {{"media", toJson(added)}});
 			}
 			std::vector<OfflineProcess> stack;
+			std::map<ObjectId, ObjectId> changedIds;
 			for (const Json& item : parameters.at("processes"))
 			{
 				OfflineProcess process = offlineProcessFromJson(item, 0);
@@ -535,8 +545,11 @@ namespace gnubase::engine
 						process.settings = settings.dump();
 					}
 				}
+				const ObjectId oldId = process.id;
 				if (!all || process.id == 0)
 					process.id = project.newId();
+				if (oldId != 0)
+					changedIds[oldId] = process.id;
 				stack.push_back(std::move(process));
 			}
 			require(!stack.empty(), "a sample editor edit needs its process");
@@ -547,14 +560,17 @@ namespace gnubase::engine
 			for (const ObjectId id : oldMedia)
 				if (std::find(newMedia.begin(), newMedia.end(), id) == newMedia.end())
 					project.replacedMedia.insert(id);
-			const OfflineProcess& edit = stack.back();
-			const bool draw = edit.type == "draw";
 			OfflineMediaMap refs;
 			addOfflineMedia(refs, project, old.processes);
 			addOfflineMedia(refs, project, stack);
 			const OfflineFrames before(old.processes, source.length, source.sampleRate, &refs);
+			const bool draw = stack.back().type == "draw";
+			const OfflineProcess& edit = stack.back();
 			ProcessRange range;
-			range.start = std::clamp<time::Samples>(std::llround(before.fromSource(edit.start)), 0, oldLength);
+			const std::optional<double> editStart = before.resolve(edit.start);
+			const std::optional<double> editEnd = before.resolve(edit.end);
+			require(editStart.has_value(), "the edited section is not in the clip anymore");
+			range.start = std::clamp<time::Samples>(std::llround(*editStart), 0, oldLength);
 			if (edit.type == "insertSilence")
 			{
 				range.end = range.start;
@@ -562,14 +578,19 @@ namespace gnubase::engine
 			}
 			else
 			{
-				range.end =
-					std::clamp<time::Samples>(std::llround(before.fromSource(edit.end)), range.start, oldLength);
+				require(editEnd.has_value(), "the edited section is not in the clip anymore");
+				range.end = std::clamp<time::Samples>(std::llround(*editEnd), range.start, oldLength);
 				if (edit.type == "paste")
 					range.inserted = media.length - oldLength + (range.end - range.start);
 				else if (draw)
 					range.inserted = range.end - range.start;
 				else
 					range.inserted = 0;
+			}
+			for (OfflineProcess& process : stack)
+			{
+				remapOfflinePosition(process.start, changedIds);
+				remapOfflinePosition(process.end, changedIds);
 			}
 			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
 				[range](time::Samples frame) { return range.moveAnchor(frame); },
@@ -764,7 +785,7 @@ namespace gnubase::engine
 					process.type = operation;
 					if (operation == "insertSilence")
 					{
-						process.start = frames.toSource(static_cast<double>(range.start));
+						process.start = frames.toPosition(static_cast<double>(range.start));
 						process.end = process.start;
 						process.settings =
 							Json{{"length", range.end - range.start}, {"sampleRate", source.sampleRate}}.dump();
@@ -773,8 +794,8 @@ namespace gnubase::engine
 					}
 					else
 					{
-						process.start = frames.toSource(static_cast<double>(range.start));
-						process.end = frames.toSource(static_cast<double>(range.end));
+						process.start = frames.toPosition(static_cast<double>(range.start));
+						process.end = frames.toPosition(static_cast<double>(range.end));
 						if (operation == "draw")
 						{
 							std::vector<float> samples;
@@ -811,10 +832,12 @@ namespace gnubase::engine
 					parameters["inserted"] = range.inserted;
 					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
+					std::optional<OfflineRenderPrefix> prefix =
+						renderedPrefix(project, clip, stack, source, renderMedia);
 					return engine.startJob("sampleEditor.process",
 						[&engine, source, played, stack = std::move(stack), folder = folder,
 							parameters = std::move(parameters), operation, range, paste,
-							renderMedia = std::move(renderMedia)](JobContext& job) mutable
+							renderMedia = std::move(renderMedia), prefix = std::move(prefix)](JobContext& job) mutable
 						{
 							std::vector<std::string> owned;
 							std::vector<std::string> rendered;
@@ -848,8 +871,8 @@ namespace gnubase::engine
 								}
 								const double base = operation == "cut" ? 0.4 : 0.0;
 								const double span = operation == "cut" ? 0.55 : 0.95;
-								const MediaFile output = renderProcesses(
-									engine, job, source, stack, folder, rendered, renderMedia, base, span);
+								const MediaFile output = renderProcesses(engine, job, source, stack, folder, rendered,
+									renderMedia, base, span, prefix ? &*prefix : nullptr);
 								parameters["media"] = toJson(output);
 								Json processes = Json::array();
 								for (const OfflineProcess& each : stack)

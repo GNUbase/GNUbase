@@ -559,8 +559,10 @@ namespace gnubase::engine
 				}
 				OfflineProcess process;
 				process.type = g_extensionProcess;
-				process.end = static_cast<double>(
-					model.project().media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media).length);
+				process.end = {
+					static_cast<double>(
+						model.project().media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media).length),
+					0, 0.0};
 				process.settings =
 					normalizedExtensionSettings({{"plugin", plugin.at("id")}, {"name", plugin.at("name")}}).dump();
 				stack.push_back(std::move(process));

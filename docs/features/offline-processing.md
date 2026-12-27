@@ -10,8 +10,9 @@ written. The sample editor's edits (Cut, Delete, Insert Silence, Paste and Draw)
 A clip with processes has two media files: `sourceMedia`, the file the processes apply to, and `media`, the 32-bit float
 WAV file they render, which is what the clip's events play. A clip without processes has `sourceMedia` 0 and plays its
 original `media`. Removing the last process points `media` at the source again, so **the original audio comes back bit
-for bit**. Every change of the stack renders the whole stack again from the source, so the order of the processes is the
-order in which they act on the audio.
+for bit**. A change that adds processes at the end starts from the file the clip plays and renders only the new ones;
+any other change renders the whole stack from the source again, so the order of the processes is the order in which they
+act on the audio.
 
 The rendering is a cancellable job (`clip.process`) that writes into the project's media folder (the folder of
 recordings for a project without a file) and ends with the internal edit `clip.applyProcessing`, one undo step. It fails
@@ -46,9 +47,12 @@ and after a process that shortens the audio, positions return only to within its
 warp markers that fell together are gone. An undo restores everything.
 
 `OfflineFrames` (`offlineprocessing.h`) is the map between the source file's frames and the rendered file's. **A
-process's section and an envelope's points are kept in frames of the source**, so a process stays on its audio
-whatever happens to those before it: bypassing, moving or removing a Time Stretch changes no other process. Inside
-stretched audio such a position can lie between two source frames (`250.5`), so that it still falls on the frame given.
+process's section and an envelope's points are kept in frames of the source**, so a process stays on its audio whatever
+happens to those before it: bypassing, moving or removing a Time Stretch changes no other process. Inside stretched
+audio such a position can lie between two source frames (`250.5`), so that it still falls on the frame given, and in an
+inserted silence a position also says which Insert Silence process it is in and how many frames into its silence it is
+(`startSilence` and `endSilence`). When an earlier process takes a section away, as a Delete before a Gain on the same
+range, that process does nothing.
 
 - `clip.addProcess` takes `start`, `end` and envelope points in frames of the clip **as it plays now**, as events have
   them, and converts them.
@@ -71,7 +75,8 @@ A clip's last process can be an extension, a plug-in that edits the clip in its 
 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
 `clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end`, `clipStart`,
-`clipEnd`, `inputLength`, `outputLength` and `settings`.
+`clipEnd`, `inputLength`, `outputLength` and `settings`; a section inside an inserted silence also has `startSilence`
+and `endSilence`, each `process` (the Insert Silence's id) and `offset` (frames into its silence).
 
 ## One event of a shared clip
 
@@ -113,9 +118,11 @@ needs no choice.
 
 `sampleEditor.process` adds the sample editor's edits as these processes, after those the clip has, with the warp, grid,
 event and fade rules of [sample-editor.md](sample-editor.md). Paste keeps its audio in a media file of the project, in
-the pool's files and in saves, backups and archives; `pool.removeUnused` keeps it while a process uses it, and
-`media.removeMissing` removes the clip when it is missing. Draw's samples are in its settings. Copy only fills the
-clipboard and adds no process. A clip with an extension refuses sample editor edits until `extension.remove`.
+the pool's files and in saves, backups and archives; `media.remove` refuses it and `pool.remove` and `pool.removeUnused`
+keep it while a process uses it, and `media.removeMissing` removes the clip when it is missing. Draw's samples are in
+its settings. Copy only fills the clipboard and adds no process. A clip with an extension refuses sample editor edits
+until `extension.remove`. A stack that leaves no audio, such as a Delete or Cut of the whole clip, is refused, and a
+Delete or Cut removes events that lie inside its section as the sample editor does.
 
 ## In the UI
 
@@ -222,11 +229,12 @@ the one that changed to the document.
 - A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders
   from the whole source.
 - `media.conform` and `media.relinkResampled` move each process's section and envelope points to the source file's new
-  sample frames, and clamp sections to its new length. Relinking a processed clip's source file to one of another length
-  or sample rate is refused, since the next render would change the clip's length. The source and the rendered file are
-  converted each by itself, so with a process that changes the length they can be some frames apart
-  (`OfflineFrames::fits`), more so the longer it stretches; the next render makes up for it, and the events follow. A
-  paste process's media file is conformed and relinked like any other media file of the project.
+  sample frames, scaling them without rounding so that a position between two frames stays there, and clamp sections to
+  its new length. Relinking a processed clip's source file to one of another length or sample rate is refused, since the
+  next render would change the clip's length. The source and the rendered file are converted each by itself, so with a
+  process that changes the length they can be some frames apart (`OfflineFrames::fits`), more so the longer it
+  stretches; the next render makes up for it, and the events follow. A paste process's media file is conformed and
+  relinked like any other media file of the project.
 - `media.removeMissing` removes a processed clip with its events when its rendered file, its source file or a paste
   process's media file is missing.
 - A project file loads without the processes this version doesn't know, whose section isn't within the source file, or
@@ -272,4 +280,6 @@ replaced renderings, and the source after the processing was made permanent, als
 and processing one event of a shared clip: a new version or all copies with undo and redo, sampler tracks and drum
 pads as users, and locks (#2870). It also checks sample editor Cut, Delete, Insert Silence, Paste and Draw as
 processes: after other processes, bypassed, removed and restored bit for bit, saved and loaded, with the paste media
-kept in the pool.
+kept in the pool and refused by `media.remove`; edits inside and across inserted silence, a section that an earlier
+process took away, deleting a whole clip or a section with events, and conforming sections between source frames without
+rounding.

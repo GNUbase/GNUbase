@@ -678,7 +678,8 @@
 				local process = row.process
 				local settings = copy(process.settings)
 				if settings.points then
-					local scale = process.inputLength / (process["end"] - process.start)
+					local span = process["end"] - process.start
+					local scale = span ~= 0 and process.inputLength / span or 1
 					settings.points = {}
 					for index, point in ipairs(process.settings.points) do
 						settings.points[index] = copy(point)
@@ -803,6 +804,8 @@
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.on(name, queueRefresh)
 			end
+			window.resetCopied = function() window.copied = {} end
+			gnubase.on("project.reset", window.resetCopied)
 			window.refresh()
 		end
 
@@ -810,6 +813,7 @@
 			for _, name in ipairs({"clip.changed", "clip.added", "audioEvent.changed", "project.reset"}) do
 				gnubase.off(name, window.handler)
 			end
+			gnubase.off("project.reset", window.resetCopied)
 			window.document = nil
 			window.job.close()
 		end

@@ -898,19 +898,29 @@ namespace gnubase::engine
 		std::vector<time::Samples> created;
 	};
 
+	// A place in a clip's audio: a frame of the source file, possibly between two frames where the audio is
+	// stretched, or a frame in the silence that an Insert Silence process inserts.
+	struct OfflinePosition
+	{
+		double frame = 0.0;
+		ObjectId silence = 0; // the Insert Silence process whose silence it is in; 0: the source audio
+		double offset = 0.0;  // frames into that silence
+	};
+
 	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
 	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
-	// envelope, stereoFlip, pitchShift, resample or timeStretch), whether it is bypassed, the section it works on, and
-	// its own settings as JSON text, as the commands checked them. The section, and an envelope's points, are in frames
-	// of the source file, so that they stay on the same audio while processes before it change the clip's length; they
-	// can be between two frames where the audio is stretched (OfflineFrames).
+	// envelope, stereoFlip, pitchShift, resample, timeStretch, cut, delete, insertSilence, paste or draw), whether it
+	// is bypassed, the section it works on, and its own settings as JSON text, as the commands checked them. The
+	// section, and an envelope's points, are in frames of the source file, so that they stay on the same audio while
+	// processes before it change the clip's length; they can be between two frames where the audio is stretched, or
+	// in an inserted silence (OfflineFrames).
 	struct OfflineProcess
 	{
 		ObjectId id = 0;
 		std::string type;
 		bool bypass = false;
-		double start = 0.0;
-		double end = 0.0;
+		OfflinePosition start;
+		OfflinePosition end;
 		std::string settings = "{}";
 	};
 
@@ -3239,6 +3249,11 @@ namespace gnubase::engine
 				   a.window, a.smear, a.formantShift, a.quantizeOrigin, a.created) ==
 			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset, b.window,
 				b.smear, b.formantShift, b.quantizeOrigin, b.created);
+	}
+
+	inline bool operator==(const OfflinePosition& a, const OfflinePosition& b)
+	{
+		return std::tie(a.frame, a.silence, a.offset) == std::tie(b.frame, b.silence, b.offset);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)

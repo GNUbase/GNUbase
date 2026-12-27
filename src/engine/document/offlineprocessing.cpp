@@ -48,12 +48,6 @@ namespace gnubase::engine
 				"paste", "draw"};
 		}
 
-		// The processes clip.addProcess adds: the built-in processes and the sample editor's edits.
-		std::vector<std::string> addableProcessTypes()
-		{
-			return processTypes();
-		}
-
 		std::vector<std::string> flipModes()
 		{
 			return {"flipLeftRight", "leftToStereo", "rightToStereo", "merge", "subtract"};
@@ -292,8 +286,8 @@ namespace gnubase::engine
 			if (process.type == "paste")
 			{
 				const auto id = settings.at("media").get<ObjectId>();
-				require(
-					media != nullptr && media->count(id) != 0, "paste process has no media file " + std::to_string(id));
+				if (media == nullptr || media->count(id) == 0)
+					return frames; // a missing file changes nothing in a clip's JSON; rendering refuses it
 				const MediaFile& paste = media->at(id);
 				return Resampler::outputLength(paste.length, paste.sampleRate, sampleRate);
 			}
@@ -303,6 +297,43 @@ namespace gnubase::engine
 			else if (process.type == "timeStretch")
 				length = dsp::stretchedLength(frames, settings.at("ratio").get<double>() / 100.0);
 			return std::max<time::Samples>(length, 1);
+		}
+
+		bool samePosition(const OfflinePosition& a, const OfflinePosition& b)
+		{
+			return a.frame == b.frame && a.silence == b.silence && a.offset == b.offset;
+		}
+
+		bool positionWithin(const OfflinePosition& position, double length)
+		{
+			return position.frame >= 0.0 && position.frame <= length && position.offset >= 0.0;
+		}
+
+		bool sectionOrdered(const OfflinePosition& start, const OfflinePosition& end, bool insertion)
+		{
+			if (start.frame > end.frame)
+				return false;
+			if (start.frame < end.frame)
+				return true;
+			if (start.silence == 0 && end.silence == 0)
+				return insertion;
+			if (start.silence == end.silence)
+				return insertion ? start.offset <= end.offset : start.offset < end.offset;
+			return start.silence != 0;
+		}
+
+		bool sameProcess(const OfflineProcess& a, const OfflineProcess& b)
+		{
+			return a.id == b.id && a.type == b.type && a.bypass == b.bypass && samePosition(a.start, b.start) &&
+				samePosition(a.end, b.end) && a.settings == b.settings;
+		}
+
+		void remapPosition(OfflinePosition& position, const std::map<ObjectId, ObjectId>& ids)
+		{
+			if (position.silence == 0)
+				return;
+			if (const auto found = ids.find(position.silence); found != ids.end())
+				position.silence = found->second;
 		}
 
 		// Rendering
@@ -634,7 +665,18 @@ namespace gnubase::engine
 			}
 			const Json settings = Json::parse(process.settings);
 			const std::string& type = process.type;
+			if (type == "paste")
+			{
+				const auto id = settings.at("media").get<ObjectId>();
+				require(media.count(id) != 0, "paste process has no media file " + std::to_string(id));
+			}
 			const OfflineFrames::Change section = before.section(process);
+			if (type == "insertSilence" ? section.length <= 0 : section.end <= section.start)
+			{
+				stage.copy(0, input.length);
+				stage.close();
+				return;
+			}
 			const time::Samples start = section.start;
 			const time::Samples end = section.end;
 			const size_t channels = stage.channels();
@@ -892,11 +934,25 @@ namespace gnubase::engine
 			const bool newVersion = parameters.contains("event");
 			const Clip old = found->second;
 			std::vector<OfflineProcess> stack;
+			std::map<ObjectId, ObjectId> changedIds;
+			std::map<ObjectId, ObjectId> oldIds;
 			for (const Json& item : parameters.at("processes"))
 			{
-				stack.push_back(offlineProcessFromJson(item, 0));
-				if (newVersion || stack.back().id == 0)
-					stack.back().id = project.newId();
+				OfflineProcess process = offlineProcessFromJson(item, 0);
+				const ObjectId oldId = process.id;
+				if (newVersion || process.id == 0)
+					process.id = project.newId();
+				if (oldId != 0)
+				{
+					changedIds[oldId] = process.id;
+					oldIds[process.id] = oldId;
+				}
+				stack.push_back(std::move(process));
+			}
+			for (OfflineProcess& process : stack)
+			{
+				remapPosition(process.start, changedIds);
+				remapPosition(process.end, changedIds);
 			}
 			const std::vector<ObjectId> oldMedia = offlineMediaIds(old.processes);
 			const std::vector<ObjectId> newMedia = offlineMediaIds(stack);
@@ -956,14 +1012,51 @@ namespace gnubase::engine
 			else
 			{
 				// The audio moves inside the file, and what lies on it follows.
-				const auto at = [&](double frame) { return after.fromSource(before.toSource(frame)); };
+				const auto at = [&](double frame)
+				{
+					OfflinePosition position = before.toPosition(frame);
+					remapPosition(position, changedIds);
+					if (const std::optional<double> mapped = after.resolve(position))
+						return *mapped;
+					return after.fromSource(position.frame);
+				};
 				const auto move = [&](time::Samples frame)
 				{
 					return frame >= oldLength
 						? after.length
 						: std::min<time::Samples>(std::llround(at(static_cast<double>(frame))), after.length);
 				};
-				const FrameMove moves{move, move, {}};
+				// The sections of active Cut and Delete processes of the new stack, in the old clip's frames: events
+				// and hitpoints there go away instead of keeping one frame.
+				std::vector<std::pair<time::Samples, time::Samples>> goneRanges;
+				for (const OfflineProcess& process : stack)
+				{
+					if (process.bypass || (process.type != "cut" && process.type != "delete"))
+						continue;
+					OfflinePosition from = process.start;
+					OfflinePosition to = process.end;
+					for (OfflinePosition* position : {&from, &to})
+						if (position->silence != 0)
+							if (const auto was = oldIds.find(position->silence); was != oldIds.end())
+								position->silence = was->second;
+					const std::optional<double> start = before.resolve(from);
+					const std::optional<double> end = before.resolve(to);
+					if (!start || !end)
+						continue;
+					const time::Samples first = std::clamp<time::Samples>(std::llround(*start), 0, oldLength);
+					const time::Samples last = std::clamp<time::Samples>(std::llround(*end), first, oldLength);
+					if (last > first)
+						goneRanges.push_back({first, last});
+				}
+				FrameMove moves{move, move, {}};
+				if (!goneRanges.empty())
+					moves.removed = [goneRanges](time::Samples frame)
+					{
+						for (const auto& [first, last] : goneRanges)
+							if (frame >= first && frame < last)
+								return true;
+						return false;
+					};
 				id = replaceClipMedia(project, model, context, {old.id, event, played, &moves},
 					[&](Clip& clip)
 					{
@@ -999,23 +1092,28 @@ namespace gnubase::engine
 
 	MediaFile renderProcesses(Engine& engine, JobContext& job, const MediaFile& source,
 		std::vector<OfflineProcess>& stack, const std::filesystem::path& folder, std::vector<std::string>& written,
-		const std::map<ObjectId, MediaFile>& media, double progressBase, double progressSpan)
+		const std::map<ObjectId, MediaFile>& media, double progressBase, double progressSpan,
+		const OfflineRenderPrefix* rendered)
 	{
-		OfflineFrames lengths({}, source.length, source.sampleRate, &media);
+		const std::vector<OfflineProcess> done =
+			rendered != nullptr ? rendered->processes : std::vector<OfflineProcess>{};
+		OfflineFrames lengths(done, source.length, source.sampleRate, &media);
 		Progress progress{0, 0, progressBase, progressSpan};
-		for (const OfflineProcess& process : stack)
+		const size_t first = done.size();
+		for (size_t i = first; i < stack.size(); ++i)
 		{
-			if (process.bypass)
+			if (stack[i].bypass)
 				continue;
-			lengths.add(process);
+			lengths.add(stack[i]);
 			progress.total += lengths.length;
 		}
 		progress.total = std::max<time::Samples>(progress.total, 1);
-		job.progress(progressBase, source.path);
-		MediaFile current = source;
-		OfflineFrames before({}, source.length, source.sampleRate, &media);
-		for (OfflineProcess& process : stack)
+		MediaFile current = rendered != nullptr ? rendered->media : source;
+		job.progress(progressBase, current.path);
+		OfflineFrames before(done, source.length, source.sampleRate, &media);
+		for (size_t i = first; i < stack.size(); ++i)
 		{
+			OfflineProcess& process = stack[i];
 			if (process.bypass)
 				continue;
 			job.checkCancelled();
@@ -1041,19 +1139,21 @@ namespace gnubase::engine
 	}
 
 	Json renderClip(Engine& engine, JobContext& job, const MediaFile& source, std::vector<OfflineProcess> stack,
-		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media)
+		const std::filesystem::path& folder, Json parameters, const std::map<ObjectId, MediaFile>& media,
+		const OfflineRenderPrefix* rendered)
 	{
 		std::vector<std::string> written;
 		try
 		{
-			const MediaFile rendered = renderProcesses(engine, job, source, stack, folder, written, media);
+			const MediaFile renderedFile =
+				renderProcesses(engine, job, source, stack, folder, written, media, 0.0, 0.95, rendered);
 			Json processes = Json::array();
 			for (const OfflineProcess& process : stack)
 				processes.push_back(toJson(process));
 			parameters["processes"] = std::move(processes);
 			if (!written.empty())
-				parameters["rendered"] = {{"path", rendered.path}, {"sampleRate", rendered.sampleRate},
-					{"channels", rendered.channels}, {"length", rendered.length}};
+				parameters["rendered"] = {{"path", renderedFile.path}, {"sampleRate", renderedFile.sampleRate},
+					{"channels", renderedFile.channels}, {"length", renderedFile.length}};
 			return job.command("clip.applyProcessing", parameters);
 		}
 		catch (const AudioFileError& error)
@@ -1089,8 +1189,9 @@ namespace gnubase::engine
 		requireEditable(project, clip, newVersion);
 		MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 		const OfflineMediaMap media = offlineMedia(project, stack);
-		require(OfflineFrames(stack, source.length, source.sampleRate, &media).length <= time::g_maxPosition,
-			"the processed clip exceeds the maximum length");
+		const time::Samples length = OfflineFrames(stack, source.length, source.sampleRate, &media).length;
+		require(length <= time::g_maxPosition, "the processed clip exceeds the maximum length");
+		require(length > 0, "the processing leaves no audio");
 		const bool render =
 			std::any_of(stack.begin(), stack.end(), [](const OfflineProcess& process) { return !process.bypass; });
 		std::filesystem::path folder;
@@ -1099,13 +1200,36 @@ namespace gnubase::engine
 			folder = model.writeFolder();
 			require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 		}
+		std::optional<OfflineRenderPrefix> prefix = renderedPrefix(project, clip, stack, source, media);
 		Json parameters = {{"clip", clip.id}, {"revision", context.call("project.revision").at("revision")}};
 		if (newVersion != 0)
 			parameters["event"] = newVersion;
 		return engine.startJob("clip.process",
 			[&engine, source = std::move(source), stack = std::move(stack), folder = std::move(folder),
-				parameters = std::move(parameters), media](JobContext& job)
-			{ return renderClip(engine, job, source, stack, folder, parameters, media); });
+				parameters = std::move(parameters), media, prefix = std::move(prefix)](JobContext& job)
+			{ return renderClip(engine, job, source, stack, folder, parameters, media, prefix ? &*prefix : nullptr); });
+	}
+
+	std::optional<OfflineRenderPrefix> renderedPrefix(const Project& project, const Clip& clip,
+		const std::vector<OfflineProcess>& stack, const MediaFile& source, const OfflineMediaMap& media)
+	{
+		const size_t count = clip.processes.size();
+		if (stack.size() <= count)
+			return std::nullopt;
+		if (!std::equal(clip.processes.begin(), clip.processes.end(), stack.begin(), sameProcess))
+			return std::nullopt;
+		const auto played = project.media.find(clip.media);
+		if (played == project.media.end())
+			return std::nullopt;
+		const OfflineFrames before(clip.processes, source.length, source.sampleRate, &media);
+		if (played->second.sampleRate != source.sampleRate || played->second.channels != source.channels ||
+			played->second.length != before.length)
+			return std::nullopt;
+		const bool renders = std::any_of(stack.begin() + static_cast<std::ptrdiff_t>(count), stack.end(),
+			[](const OfflineProcess& process) { return !process.bypass; });
+		if (!renders)
+			return std::nullopt;
+		return OfflineRenderPrefix{clip.processes, played->second};
 	}
 
 	OfflineFrames::OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double rate,
@@ -1121,9 +1245,10 @@ namespace gnubase::engine
 	{
 		if (process.type == g_extensionProcess)
 			return; // an extension renders the whole input at its existing length
-		const Change change = section(process);
+		Change change = section(process);
 		if (change.length == change.end - change.start)
 			return;
+		change.process = process.id;
 		changes.push_back(change);
 		length += change.length - (change.end - change.start);
 	}
@@ -1132,14 +1257,76 @@ namespace gnubase::engine
 	{
 		if (length <= 0)
 			return {0, 0, 0};
+		const std::optional<double> startPosition = resolve(process.start);
+		if (!startPosition)
+			return {0, 0, 0};
 		if (process.type == "insertSilence")
 		{
-			const time::Samples start = std::clamp<time::Samples>(std::llround(fromSource(process.start)), 0, length);
+			const time::Samples start = std::clamp<time::Samples>(std::llround(*startPosition), 0, length);
 			return {start, start, sectionLength(process, 0, sourceSampleRate, media)};
 		}
-		const time::Samples start = std::clamp<time::Samples>(std::llround(fromSource(process.start)), 0, length - 1);
-		const time::Samples end = std::clamp<time::Samples>(std::llround(fromSource(process.end)), start + 1, length);
+		const std::optional<double> endPosition = resolve(process.end);
+		if (!endPosition || *endPosition <= *startPosition)
+			return {0, 0, 0}; // the processes before it took the section away
+		const time::Samples start = std::clamp<time::Samples>(std::llround(*startPosition), 0, length - 1);
+		const time::Samples end = std::clamp<time::Samples>(std::llround(*endPosition), start + 1, length);
 		return {start, end, sectionLength(process, end - start, sourceSampleRate, media)};
+	}
+
+	std::optional<double> OfflineFrames::resolve(const OfflinePosition& position) const
+	{
+		const auto forward = [](const Change& change, double frame)
+		{
+			const auto start = static_cast<double>(change.start);
+			if (change.insertion())
+				return frame >= start ? frame + static_cast<double>(change.length) : frame;
+			const auto end = static_cast<double>(change.end);
+			if (frame >= end)
+				return frame + static_cast<double>(change.length) - (end - start);
+			if (frame > start)
+				return start + ((frame - start) * change.ratio());
+			return frame;
+		};
+		if (position.silence == 0)
+			return fromSource(position.frame);
+		for (size_t i = 0; i < changes.size(); ++i)
+		{
+			const Change& change = changes[i];
+			if (!change.insertion() || change.process != position.silence)
+				continue;
+			double frame = static_cast<double>(change.start) +
+				std::clamp(position.offset, 0.0, static_cast<double>(change.length));
+			for (size_t j = i + 1; j < changes.size(); ++j)
+				frame = forward(changes[j], frame);
+			return frame;
+		}
+		return std::nullopt;
+	}
+
+	OfflinePosition OfflineFrames::toPosition(double frame) const
+	{
+		for (size_t i = changes.size(); i > 0; --i)
+		{
+			const Change& change = changes[i - 1];
+			const auto start = static_cast<double>(change.start);
+			const auto now = static_cast<double>(change.length);
+			if (change.insertion())
+			{
+				if (frame >= start + now)
+				{
+					frame -= now;
+					continue;
+				}
+				if (frame >= start)
+					return {toSource(start, i - 1), change.process, frame - start};
+				continue;
+			}
+			if (frame >= start + now)
+				frame += static_cast<double>(change.end - change.start) - now;
+			else if (frame > start)
+				frame = start + ((frame - start) / change.ratio());
+		}
+		return {frame, 0, 0.0};
 	}
 
 	double OfflineFrames::fromSource(double frame) const
@@ -1366,13 +1553,13 @@ namespace gnubase::engine
 				"Adds a built-in audio process to a clip's offline processing (reference "
 				"manual pp. 575-598) at index (default: the end of the stack, whose processes run in order on the "
 				"clip's original audio). type: " +
-					Json(addableProcessTypes()).dump() + "; " + settingsText +
+					Json(processTypes()).dump() + "; " + settingsText +
 					"start and end, in frames of the clip as it plays now, are the section it works on "
 					"(default: the whole clip); so are an envelope's points. " +
 					jobText,
 				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies},
-								 {"type", {{"type", "string"}, {"enum", addableProcessTypes()}}},
-								 {"settings", processJson}, {"start", integer}, {"end", integer}, {"index", integer}},
+								 {"type", {{"type", "string"}, {"enum", processTypes()}}}, {"settings", processJson},
+								 {"start", integer}, {"end", integer}, {"index", integer}},
 					{"type"}),
 				jobResult, false},
 			[&model, &engine](CommandContext& context)
@@ -1392,13 +1579,23 @@ namespace gnubase::engine
 				const MediaFile& source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 				const OfflineMediaMap mediaFiles = offlineMedia(project, clip.processes);
 				const OfflineFrames frames(clip.processes, source.length, source.sampleRate, &mediaFiles);
+				const auto toPosition = [&](double frame)
+				{
+					const auto whole = static_cast<double>(source.length);
+					if (frame >= static_cast<double>(media.length))
+						return OfflinePosition{whole, 0, 0.0};
+					OfflinePosition position = frames.toPosition(frame);
+					if (position.silence == 0)
+						position.frame = std::min(position.frame, whole);
+					return position;
+				};
 				const auto toSource = [&](double frame)
 				{
 					const auto whole = static_cast<double>(source.length);
 					return frame >= static_cast<double>(media.length) ? whole : std::min(frames.toSource(frame), whole);
 				};
-				process.start = toSource(static_cast<double>(start));
-				process.end = toSource(static_cast<double>(end));
+				process.start = toPosition(static_cast<double>(start));
+				process.end = toPosition(static_cast<double>(end));
 				Json settings = normalizedSettings(
 					process.type, parameters.value("settings", Json::object()), media.channels, media.length, &project);
 				if (process.type == "envelope")
@@ -1433,12 +1630,14 @@ namespace gnubase::engine
 					model.project().media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 				OfflineProcess& process = *processOf(clip, parameters);
 				process.bypass = parameters.value("bypass", process.bypass);
-				process.start = parameters.value("start", process.start);
-				process.end = parameters.value("end", process.end);
+				if (parameters.contains("start"))
+					process.start = OfflinePosition{parameters.at("start").get<double>(), 0, 0.0};
+				if (parameters.contains("end"))
+					process.end = OfflinePosition{parameters.at("end").get<double>(), 0, 0.0};
 				const bool insertion = process.type == "insertSilence";
-				require(process.start >= 0.0 &&
-						(insertion ? process.start <= process.end : process.start < process.end) &&
-						process.end <= static_cast<double>(media.length),
+				require(positionWithin(process.start, static_cast<double>(media.length)) &&
+						positionWithin(process.end, static_cast<double>(media.length)) &&
+						sectionOrdered(process.start, process.end, insertion),
 					"start and end must be within the source file (0 to " + std::to_string(media.length) +
 						"), start before end");
 				process.settings = normalizedSettings(process.type,
