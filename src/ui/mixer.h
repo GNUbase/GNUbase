@@ -297,6 +297,12 @@ namespace gnubase::ui
 		std::vector<uint64_t> settingsChannels() const;
 		void showFunctions();
 		void show();
+		// Fills the Functions menu's Control Room Cue Channels submenu (reference manual p. 462), once per change of
+		// the project's cue mixes or the control room.
+		void showCueChannels();
+		// The value dialog of the Control Room Cue Channels submenu (p. 462), added to the document when a cue
+		// channel's Level or Pan is asked for.
+		Rml::Element* cueValueBox();
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
 		// Drops pending clicks that the mixer's project has caught up with.
@@ -493,6 +499,11 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_hardwarePorts = engine::Json::object();
+		// The control room as controlRoom.get gave it, for the Functions menu's Control Room Cue Channels (p. 462).
+		engine::Json m_room = engine::Json::object();
+		std::string m_cueMenuRml;    // the cue channels submenu's markup as it stands
+		int m_cueValueSlot = 0;      // the cue channel the value dialog edits, 0 while it is shut
+		std::string m_cueValueField; // the field it edits: level or pan
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
 		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
 		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project

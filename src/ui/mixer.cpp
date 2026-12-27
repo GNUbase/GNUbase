@@ -1186,8 +1186,16 @@ namespace gnubase::ui
 					std::string(m_actions.openAudioConnections
 							? R"(<menuitem function="audioConnections">Open Audio Connections</menuitem>)"
 							: "") +
+					R"(<menuitem id="mixer-cue-channels" submenu="cueChannels" title=")" +
+					encode(m_strings.text("mixer.cueChannelsTip")) + R"(">)" +
+					encode(m_strings.text("mixer.cueChannels")) +
+					R"(<menu id="mixer-cue-channels-menu"></menu></menuitem>)" +
 					R"(<menuitem type="toggle" function="constrain">Constrain Delay Compensation</menuitem>)"
-					R"(<menuitem type="toggle" function="summing">Direct Routing: Summing Mode</menuitem>)"
+					R"(<menuitem type="toggle" function="summing">Direct Routing: Summing Mode</menuitem>)" +
+					R"(<menuitem type="toggle" function="cueSendsBypass" title=")" +
+					encode(m_strings.text("mixer.cueSendsBypassTip")) + R"(">)" +
+					encode(m_strings.text("mixer.cueSendsBypass")) +
+					R"(</menuitem>)"
 					R"(<menuitem submenu="eqTransition">EQ/Filter Transition<menu>)"
 					R"(<menuitem eq-transition="soft" checked="">Soft</menuitem>)"
 					R"(<menuitem eq-transition="quick">Quick</menuitem>)"
@@ -1397,6 +1405,23 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					showWriting(result.value.at("writingLanes"));
+			});
+		// The Functions menu's Control Room Cue Channels (reference manual p. 462) shows the control room's cue
+		// channels as they are.
+		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
+			[this](const engine::Event& event)
+			{
+				m_room = event.data;
+				showCueChannels();
+			}));
+		m_binding.send("controlRoom.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+				{
+					m_room = result.value;
+					showCueChannels();
+				}
 			});
 		m_subscriptions.push_back(m_binding.on("mixer.changed",
 			[this](const engine::Event& event)
@@ -2116,10 +2141,94 @@ namespace gnubase::ui
 			setEnabled(*item, some);
 			setChecked(*item, some && all);
 		}
+		// Control Room Cue Channels (reference manual p. 462): the submenu of cue channels, as the project and the
+		// control room have them now.
+		showCueChannels();
+		// Cue Sends Bypass (p. 512): enabled for selected channels with cue sends, checked while all of them bypass.
+		if (Rml::Element* item =
+				functions != nullptr ? functions->QuerySelector("menuitem[function=cueSendsBypass]") : nullptr)
+		{
+			bool some = false;
+			bool all = true;
+			for (const MixerChannel& channel : m_channels)
+				if (m_selected.count(channel.id) != 0 && channel.channel != nullptr &&
+					channel.channel->at("format") != "none" && channel.type != "vca")
+				{
+					some = true;
+					all = all && channel.channel->value("cueSendsBypass", false);
+				}
+			setEnabled(*item, some);
+			setChecked(*item, some && all);
+		}
+
 		// Link Mixer Windows (reference manual p. 462), checked while its mixer is linked.
 		if (Rml::Element* item =
 				functions != nullptr ? functions->QuerySelector("menuitem[function=linkMixers]") : nullptr)
 			setChecked(*item, m_linked);
+	}
+
+	// The value dialog of the Control Room Cue Channels submenu (reference manual p. 462), added to the document
+	// when a cue channel's Level or Pan is asked for, so that it is in a mixer window's and the project window's
+	// document alike.
+	Rml::Element* Mixer::cueValueBox()
+	{
+		if (m_root == nullptr)
+			return nullptr;
+		if (Rml::Element* found = m_root->QuerySelector("#mixer-cue-value"))
+			return found;
+		Rml::ElementDocument* document = m_root->GetOwnerDocument();
+		Rml::ElementPtr holder = document->CreateElement("div");
+		holder->SetInnerRML(
+			R"(<div id="mixer-cue-value" class="hidden"><div id="mixer-cue-value-box" class="panel">)"
+			R"(<div class="panel-header" id="mixer-cue-value-title"></div>)"
+			R"(<valuefield id="mixer-cue-value-field" min="-144" max="12" step="0.5" decimals="1" unit="dB"/>)"
+			R"(<div class="mixer-cue-value-buttons">)"
+			R"(<button id="mixer-cue-value-ok"></button><button id="mixer-cue-value-cancel"></button>)"
+			R"(</div></div></div>)");
+		Rml::Element* box = m_root->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		setText(*box->QuerySelector("#mixer-cue-value-ok"), m_strings.text("common.ok"));
+		setText(*box->QuerySelector("#mixer-cue-value-cancel"), m_strings.text("common.cancel"));
+		return box;
+	}
+
+	// Fills the Functions menu's Control Room Cue Channels submenu (reference manual p. 462): for every cue mix of
+	// the project, a submenu that switches its cue channel on or off and sets its level or pan.
+	void Mixer::showCueChannels()
+	{
+		Rml::Element* functions = menu("mixer-functions-menu");
+		Rml::Element* cues = functions != nullptr ? functions->QuerySelector("#mixer-cue-channels-menu") : nullptr;
+		if (cues == nullptr)
+			return;
+		std::string rml;
+		const Json& roomCues = m_room.value("cues", Json::object());
+		if (const auto found = m_project.find("cueMixes"); found != m_project.end())
+			for (const Json& cue : *found)
+			{
+				const int slot = cue.at("slot").get<int>();
+				const Json& channel = roomCues.value(std::to_string(slot), Json::object());
+				const std::string number = std::to_string(slot);
+				rml += R"(<menuitem id="mixer-cue-)";
+				rml += number;
+				rml += R"(" submenu="cue">)";
+				rml += encode(cue.at("name").get<std::string>());
+				rml += R"(<menu><menuitem type="toggle" cue-on=")";
+				rml += number;
+				rml += R"(")";
+				rml += channel.value("on", true) ? R"( checked="")" : "";
+				rml += R"(>)";
+				rml += encode(m_strings.text("mixer.activateCue"));
+				rml += R"(</menuitem><menuitem cue-level=")";
+				rml += number;
+				rml += R"(">)";
+				rml += encode(m_strings.text("mixer.cueLevel"));
+				rml += R"(</menuitem><menuitem cue-pan=")";
+				rml += number;
+				rml += R"(">)";
+				rml += encode(m_strings.text("mixer.cuePan"));
+				rml += R"(</menuitem></menu></menuitem>)";
+			}
+		if (rml != m_cueMenuRml)
+			cues->SetInnerRML(m_cueMenuRml = std::move(rml));
 	}
 
 	void Mixer::show()
@@ -4817,6 +4926,27 @@ namespace gnubase::ui
 					m_binding.send("history.transaction",
 						{{"description", "Change Summing Mode"}, {"commands", std::move(commands)}});
 			}
+			else if (target->HasAttribute("cue-on")) // Control Room Cue Channels (reference manual p. 462)
+			{
+				m_binding.send("controlRoom.setChannel",
+					{{"type", "cue"}, {"number", idAttribute(*target, "cue-on")},
+						{"on", event.GetParameter("value", true)}});
+			}
+			else if (attribute(*target, "function") == "cueSendsBypass") // Cue Sends Bypass (p. 512)
+			{
+				// The selected channels with cue sends, in one undo step.
+				Json commands = Json::array();
+				for (const MixerChannel& channel : m_channels)
+					if (m_selected.count(channel.id) != 0 && channel.channel != nullptr &&
+						channel.channel->at("format") != "none" && channel.type != "vca")
+						commands.push_back({{"command", "channel.set"},
+							{"parameters",
+								{{"channel", channel.id}, {"cueSendsBypass", event.GetParameter("value", true)},
+									{"linked", false}}}});
+				if (!commands.empty())
+					m_binding.send("history.transaction",
+						{{"description", "Cue Sends Bypass"}, {"commands", std::move(commands)}});
+			}
 			else if (attribute(*target, "function") == "scrollToSelected") // Scroll to Selected Channel (p. 461)
 			{
 				m_binding.send("settings.set",
@@ -5094,6 +5224,49 @@ namespace gnubase::ui
 						channels.push_back(channel.id);
 				m_binding.send(
 					"mixer.resetChannels", channels.empty() ? Json::object() : Json{{"channels", std::move(channels)}});
+			}
+			else if (target->HasAttribute("cue-level") || target->HasAttribute("cue-pan"))
+			{
+				// A cue channel's Level or Pan of the Control Room Cue Channels submenu (reference manual p. 462): the
+				// value dialog asks for it.
+				const bool level = target->HasAttribute("cue-level");
+				m_cueValueSlot = static_cast<int>(idAttribute(*target, level ? "cue-level" : "cue-pan"));
+				m_cueValueField = level ? "level" : "pan";
+				if (Rml::Element* box = cueValueBox())
+				{
+					const Json& channel =
+						m_room.value("cues", Json::object()).value(std::to_string(m_cueValueSlot), Json::object());
+					setText(*box->QuerySelector("#mixer-cue-value-title"),
+						m_strings.text(level ? "mixer.cueValueLevel" : "mixer.cueValuePan"));
+					if (Rml::Element* field = box->QuerySelector("#mixer-cue-value-field"))
+					{
+						field->SetAttribute("min", level ? "-144" : "-1");
+						field->SetAttribute("max", level ? "12" : "1");
+						field->SetAttribute("step", level ? "0.5" : "0.05");
+						field->SetAttribute("decimals", level ? "1" : "2");
+						field->SetAttribute("unit", level ? "dB" : "");
+						field->SetAttribute(
+							"value", widgets::format(static_cast<float>(channel.value(m_cueValueField, 0.0))));
+					}
+					box->SetClass("hidden", false);
+					box->QuerySelector("#mixer-cue-value-field")->Focus();
+				}
+			}
+			else if (target->GetId() == "mixer-cue-value-ok" || target->GetId() == "mixer-cue-value-cancel")
+			{
+				if (Rml::Element* box = cueValueBox())
+				{
+					if (target->GetId() == "mixer-cue-value-ok" && m_cueValueSlot != 0)
+					{
+						const auto value =
+							box->QuerySelector("#mixer-cue-value-field")->GetAttribute<double>("value", 0.0);
+						m_binding.send("controlRoom.setChannel",
+							{{"type", "cue"}, {"number", m_cueValueSlot}, {m_cueValueField, value}});
+					}
+					box->SetClass("hidden", true);
+					m_cueValueSlot = 0;
+					m_cueValueField.clear();
+				}
 			}
 			else if (target->HasAttribute("zoom") && !target->HasAttribute("disabled"))
 			{

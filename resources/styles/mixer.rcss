@@ -885,3 +885,41 @@ menu input.mixer-find-search
 	width: 76dp;
 	height: 240dp;
 }
+
+/* The value dialog of the Functions menu's Control Room Cue Channels (reference manual p. 462), which ui::Mixer
+   adds to the document when a cue channel's Level or Pan is asked for. */
+#mixer-cue-value
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 200;
+}
+
+#mixer-cue-value.hidden
+{
+	display: none;
+}
+
+#mixer-cue-value-box
+{
+	position: absolute;
+	left: 24dp;
+	top: 24dp;
+	width: 240dp;
+	box-sizing: border-box;
+}
+
+#mixer-cue-value-box .mixer-cue-value-buttons
+{
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 8dp;
+}
+
+#mixer-cue-value-box .mixer-cue-value-buttons button
+{
+	margin-left: 6dp;
+}
