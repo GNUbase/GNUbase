@@ -161,9 +161,7 @@ namespace
 				return info;
 			}
 			CAPTURE(slot, info);
-			// Inactive while it restarts to switch its ports on; the update below activates it again.
-			REQUIRE((info.at("status") == "loading" || info.at("status") == "inactive"));
-			run(client, "audio.updatePlugins");
+			REQUIRE(info.at("status") == "loading");
 			REQUIRE(std::chrono::steady_clock::now() < deadline);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
@@ -741,9 +739,17 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 			parameters["channel"] = source.channel;
 			run(client, "channel.set", parameters);
 			// A connection can activate a previously unconnected side-chain port and restart its plugin.
+			// A plugin switched off on purpose ends up "inactive", so wait for loading to end, not for "active".
 			for (const ObjectId plugin : {effect, instrument.channel})
-				if (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") != "inactive")
-					waitForSideChainPlugin(client, plugin);
+			{
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+				while (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") == "loading")
+				{
+					REQUIRE(std::chrono::steady_clock::now() < deadline);
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}
+			}
+			run(client, "audio.updatePlugins");
 			run(client, "transport.locate", {{"position", 0}});
 			run(client, "transport.play");
 			run(client, "audio.render", {{"frames", 9600}});
