@@ -927,6 +927,7 @@ namespace gnubase::plugin::remote
 	ProcessStatus RemotePlugin::process(const Process& process) noexcept
 	{
 		ProcessStatus status = ProcessStatus::Error;
+		m_tookBlock = false;
 		if (failure() == Failure::None && m_processing.load(std::memory_order_relaxed))
 		{
 			m_busy.store(true);
@@ -941,8 +942,9 @@ namespace gnubase::plugin::remote
 					const Exchanged block = exchange(*live, &process, flags, process.eventsIn, &process.eventsOut);
 					status = block.status;
 					live->started = live->started || status != ProcessStatus::Error;
+					m_tookBlock = block.sent;
 					// A block the host never got lost its notes and audio: the next one resets the plugin, so no
-					// note hangs.
+					// note hangs. For a plugin that keeps its voices then, the slot sends the lost note-offs again.
 					m_flags = block.sent ? 0 : m_flags | Reset;
 				}
 			}

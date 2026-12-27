@@ -18,6 +18,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -685,6 +686,51 @@ namespace gnubase::testformat
 			std::vector<float> m_line;
 		};
 
+		// test:slownote, only in this format: an instrument whose first note takes 300 ms, as one that loads its
+		// sounds then, and that keeps its voices when it is reset or activated again.
+		class SlowNote final : public testplugins::TestPlugin
+		{
+		public:
+			SlowNote() : TestPlugin({}) {}
+
+		protected:
+			void handleEvent(const testplugins::Event& event) override
+			{
+				if (event.type == testplugins::EventType::NoteOn)
+				{
+					if (std::exchange(m_first, false))
+						std::this_thread::sleep_for(std::chrono::milliseconds(300));
+					m_sounding = true;
+				}
+				else if (event.type == testplugins::EventType::NoteOff)
+				{
+					m_sounding = false;
+				}
+			}
+
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				for (uint32_t c = 0; c < block.outputChannels; ++c)
+					std::fill(block.outputs[c] + from, block.outputs[c] + to, m_sounding ? 0.25f : 0.0f);
+			}
+
+		private:
+			bool m_first = true;
+			bool m_sounding = false;
+		};
+
+		const testplugins::Descriptor& slowNoteDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.slownote", "GNUbase Test Slow Note",
+				"Plays a steady tone while a note is held, and takes 300 ms for its first note", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createSlowNote(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<SlowNote>();
+		}
+
 		const testplugins::Descriptor& latencyInstrumentDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.latencyinstrument",
@@ -1343,6 +1389,7 @@ namespace gnubase::testformat
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
+			Entry{"slownote", slowNoteDescriptor, createSlowNote},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},

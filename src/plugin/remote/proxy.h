@@ -297,6 +297,9 @@ namespace gnubase::plugin::remote
 		// [any] Changes whenever the plugin's instance is replaced: on a failure, a move to another host process or a
 		// reload. The engine closes open editors when it changes.
 		uint64_t epoch() const noexcept { return m_epoch.load(std::memory_order_acquire); }
+		// [audio thread] Whether the last process() call's block went to the host process, in time or not. The notes of
+		// one that didn't are lost, as the plugin never gets them.
+		bool tookBlock() const noexcept { return m_tookBlock; }
 
 		// [main] Called when the proxy is destroyed, before it releases its instance, e.g. to unregister it.
 		void onDestroy(std::function<void()> callback) { m_onDestroy = std::move(callback); }
@@ -513,6 +516,7 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_idled{0};
 
 		// Audio thread.
+		bool m_tookBlock = false; // see tookBlock
 		uint64_t m_sequence = 0;
 		// m_changes when a block went out, by its sequence number. The host has two blocks at most.
 		std::array<uint64_t, 4> m_sentChanges{};

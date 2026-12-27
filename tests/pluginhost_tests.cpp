@@ -3678,6 +3678,52 @@ TEST_CASE("a block its host can't take yet passes its parameter changes on, and 
 	CHECK(savedValue(plugin, "test:stall", g_resets) > resets);
 }
 
+TEST_CASE("a plugin's first note ends though its host was still busy with it at the note-off (#3168)", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:slownote", "", "GNUbase"});
+	const plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph synth(std::move(remote), plugin::ProcessMode::Realtime);
+	const std::vector<float> input(128, 0.0f);
+	const auto answers = [&]
+	{
+		return eventually(
+			[&]
+			{
+				std::this_thread::sleep_for(5ms);
+				synth.render(input);
+				return !synth.slot().failed();
+			});
+	};
+	const auto note = [](graph::ProcessEvent::Type type)
+	{
+		graph::ProcessEvent event;
+		event.type = type;
+		event.key = 60;
+		event.velocity = 0x8000;
+		return event;
+	};
+	REQUIRE(answers());
+
+	// The host works on the first note while two more blocks come: it can take one, and the note-off is in the other.
+	synth.render(input, {note(graph::ProcessEvent::Type::NoteOn)});
+	synth.render(input);
+	synth.render(input, {note(graph::ProcessEvent::Type::NoteOff)});
+	REQUIRE(!plugin.tookBlock());
+	REQUIRE(answers());
+	CHECK(silent(synth.render(input)));
+	CHECK(!synth.slot().failed());
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+
+	// The next note plays and ends as usual.
+	CHECK(!silent(synth.render(input, {note(graph::ProcessEvent::Type::NoteOn)})));
+	CHECK(silent(synth.render(input, {note(graph::ProcessEvent::Type::NoteOff)})));
+}
+
 TEST_CASE("a values rescan keeps the parameter changes of a block its host can't take yet", "[integration]")
 {
 	plugins::HostManager::Options options = testOptions();
