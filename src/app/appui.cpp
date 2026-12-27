@@ -1745,6 +1745,14 @@ namespace gnubase::app
 					ui::parseTime(ui::TimeFormat::Timecode, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
 			});
+		// For panels that measure how long a button was held, like the control room's Talk: seconds since the UI
+		// started, with fractions, where os.time counts whole seconds only.
+		m_lua.addFunction("ui.elapsedTime",
+			[](const engine::Json&)
+			{
+				auto* system = Rml::GetSystemInterface();
+				return engine::Json(system != nullptr ? system->GetElapsedTime() : 0.0);
+			});
 		m_keys.add({"window.preferences",
 			"Opens the settings window on the user's preferences, page by page, with their presets.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("preferences"); }});
