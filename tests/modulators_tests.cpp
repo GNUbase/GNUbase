@@ -1556,6 +1556,55 @@ TEST_CASE("an LFO on an instrument's parameter renders the same whatever the blo
 	CHECK(small == large);
 }
 
+TEST_CASE("an LFO on a follower's gain renders the same whatever the block size", "[integration]")
+{
+	// The follower hears its own track, so it runs after the source, over the block's steps that run made, and
+	// takes the LFO's output from the step: the samples don't depend on the device's block size.
+	const auto render = [](uint32_t blockSize)
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice",
+			{{"blockSize", blockSize}, {"captureSeconds", 2},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+		const Json added = run(client, "track.add", {{"type", "audio"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		// The track passes the device's sine on, which the follower hears and opens the fader by.
+		run(client, "channel.set", {{"channel", channel}, {"monitor", true}, {"volume", -144.0}});
+		// A pulse of 1 Hz: high for the first 24000 frames, so the follower's Gain moves from 1 to 2 and back.
+		const ObjectId lfo = run(client, "modulator.add",
+			{{"track", track}, {"type", "lfo"},
+				{"parameters", {{"waveform", 3}, {"shape", 0.5}, {"frequency", 1.0}, {"syncMode", 0}}}})
+								 .at("modulator")
+								 .at("id")
+								 .get<ObjectId>();
+		const ObjectId follower = run(client, "modulator.add",
+			{{"track", track}, {"type", "envelopeFollower"},
+				{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+								 .at("modulator")
+								 .at("id")
+								 .get<ObjectId>();
+		run(client, "modulator.connect",
+			{{"modulator", lfo}, {"depth", 1.0},
+				{"target", {{"type", "modulator"}, {"modulator", follower}, {"parameter", "gain"}}}});
+		const double top = std::pow(10.0, 6.0 / 20.0); // the fader's, whose range the depth is a part of
+		run(client, "modulator.connect",
+			{{"modulator", follower}, {"depth", 1.0 / top}, {"target", {{"type", "volume"}}}});
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> small = render(128);
+	const std::vector<float> large = render(2048);
+	REQUIRE(small.size() == large.size());
+	REQUIRE(loudest(small, 0, small.size()) > 0.05F);
+	CHECK(small == large);
+}
+
 namespace
 {
 	constexpr int64_t g_beatTicks = 1720320; // a quarter note, 24000 samples at 120 BPM
