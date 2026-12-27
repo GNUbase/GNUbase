@@ -1878,7 +1878,8 @@ namespace gnubase::engine
 		return m_slots->load(slot, std::move(action));
 	}
 
-	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(ObjectId slot, plugin::StateContext context)
+	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(
+		ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		if (!m_slots)
 		{
@@ -1887,7 +1888,7 @@ namespace gnubase::engine
 			promise.set_value({});
 			return {0, std::move(result)};
 		}
-		return m_slots->saveState(slot, context);
+		return m_slots->saveState(slot, context, own);
 	}
 
 	plugins::SlotInstances::PendingStates AudioEngine::saveSlotStates(
@@ -3381,7 +3382,7 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
 			return list;
 		}
 	}
