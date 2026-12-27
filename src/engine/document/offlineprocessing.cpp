@@ -612,7 +612,8 @@ namespace gnubase::engine
 					: 0.0;
 				const auto index = static_cast<size_t>(at);
 				const auto next = std::min(index + 1, samples.size() - 1);
-				resized[i] = static_cast<float>(samples[index] + ((samples[next] - samples[index]) * (at - index)));
+				resized[i] = static_cast<float>(
+					samples[index] + ((samples[next] - samples[index]) * (at - static_cast<double>(index))));
 			}
 			return resized;
 		}
@@ -1108,8 +1109,8 @@ namespace gnubase::engine
 	}
 
 	OfflineFrames::OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double rate,
-		const OfflineMediaMap* offlineMediaRef)
-		: length(sourceLength), sourceSampleRate(rate), media(offlineMediaRef)
+		const OfflineMediaMap* referencedMedia)
+		: length(sourceLength), sourceSampleRate(rate), media(referencedMedia)
 	{
 		for (const OfflineProcess& process : processes)
 			if (!process.bypass)
@@ -1243,15 +1244,10 @@ namespace gnubase::engine
 		{
 			if (process.type != "paste")
 				continue;
-			try
-			{
-				const Json settings = Json::parse(process.settings);
-				if (settings.contains("media") && settings.at("media").is_number_integer())
-					ids.push_back(settings.at("media").get<ObjectId>());
-			}
-			catch (const std::exception&)
-			{
-			}
+			const Json settings = Json::parse(process.settings, nullptr, false);
+			if (!settings.is_discarded() && settings.is_object() && settings.contains("media") &&
+				settings.at("media").is_number_integer())
+				ids.push_back(settings.at("media").get<ObjectId>());
 		}
 		return ids;
 	}
@@ -1287,13 +1283,16 @@ namespace gnubase::engine
 
 	std::vector<float> decodeSampleData(const std::string& text, size_t samples)
 	{
-		const std::optional<std::vector<uint8_t>> bytes = fromBase64(text);
-		require(bytes.has_value(), "samples must be base64");
-		require(bytes->size() == samples * sizeof(float), "samples must be " + std::to_string(samples) + " floats");
+		std::vector<uint8_t> bytes;
+		if (const std::optional<std::vector<uint8_t>> decoded = fromBase64(text))
+			bytes = *decoded;
+		else
+			throw CommandError("samples must be base64");
+		require(bytes.size() == samples * sizeof(float), "samples must be " + std::to_string(samples) + " floats");
 		std::vector<float> result(samples, 0.0F);
 		for (size_t i = 0; i < samples; ++i)
 		{
-			const auto* p = bytes->data() + (i * 4);
+			const auto* p = bytes.data() + (i * 4);
 			const uint32_t bits = static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) |
 				(static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
 			std::memcpy(&result[i], &bits, sizeof(bits));

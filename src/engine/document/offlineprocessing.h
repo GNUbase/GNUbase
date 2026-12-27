@@ -76,8 +76,8 @@ namespace gnubase::engine
 			double ratio() const { return static_cast<double>(length) / static_cast<double>(end - start); }
 		};
 
-		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double sourceSampleRate,
-			const OfflineMediaMap* media = nullptr);
+		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double rate,
+			const OfflineMediaMap* referencedMedia = nullptr);
 
 		// Puts another process after the others.
 		void add(const OfflineProcess& process);

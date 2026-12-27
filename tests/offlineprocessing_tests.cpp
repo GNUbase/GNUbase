@@ -474,7 +474,7 @@ TEST_CASE("sample editor edits are processes of the stack and removing them rest
 	CHECK(clip.at("processes").at(1).at("inputLength") == 200);
 	CHECK(clip.at("processes").at(1).at("outputLength") == 0);
 	test::Audio deleted = gained;
-	deleted.samples.erase(deleted.samples.begin() + (100 * 2), deleted.samples.begin() + (300 * 2));
+	deleted.samples.erase(deleted.samples.begin() + 200, deleted.samples.begin() + 600);
 	CHECK(near(f.played(), deleted, 0.0F));
 
 	// Bypassed, the Delete process plays the Gain audio again; enabled, it deletes again.
@@ -523,15 +523,15 @@ TEST_CASE("cut, insert silence, paste and draw are sample editor processes", "[i
 		REQUIRE(clip.at("processes").size() == 2);
 		CHECK(clip.at("processes").at(1).at("type") == "cut");
 		test::Audio cutAudio = gained;
-		cutAudio.samples.erase(cutAudio.samples.begin() + (100 * 2), cutAudio.samples.begin() + (300 * 2));
+		cutAudio.samples.erase(cutAudio.samples.begin() + 200, cutAudio.samples.begin() + 600);
 		CHECK(near(f.played(), cutAudio, 0.0F));
 
 		// The cut frames are on the clipboard; pasting them over the same range replaces the audio there.
 		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 100}, {"end", 300}});
 		CHECK(f.played().frames() == cutAudio.frames());
 		test::Audio replaced = cutAudio;
-		for (size_t i = 0; i < 200 * 2; ++i)
-			replaced.samples.at((100 * 2) + i) = gained.samples.at((100 * 2) + i);
+		for (size_t i = 0; i < 400; ++i)
+			replaced.samples.at(200 + i) = gained.samples.at(200 + i);
 		CHECK(near(f.played(), replaced, 0.0F));
 		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
 		CHECK(near(f.played(), audio, 0.0F));
@@ -546,7 +546,7 @@ TEST_CASE("cut, insert silence, paste and draw are sample editor processes", "[i
 		REQUIRE(clip.at("processes").size() == 2);
 		CHECK(clip.at("processes").at(1).at("type") == "insertSilence");
 		test::Audio expected = gained;
-		expected.samples.insert(expected.samples.begin() + (200 * 2), 150 * 2, 0.0F);
+		expected.samples.insert(expected.samples.begin() + 400, 300, 0.0F);
 		CHECK(near(f.played(), expected, 0.0F));
 		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
 		CHECK(near(f.played(), audio, 0.0F));
@@ -566,10 +566,9 @@ TEST_CASE("cut, insert silence, paste and draw are sample editor processes", "[i
 		test::Audio expected;
 		expected.channels = audio.channels;
 		expected.sampleRate = audio.sampleRate;
-		expected.samples.insert(expected.samples.end(), gained.samples.begin(), gained.samples.begin() + (100 * 2));
-		expected.samples.insert(
-			expected.samples.end(), gained.samples.begin() + (700 * 2), gained.samples.begin() + (1000 * 2));
-		expected.samples.insert(expected.samples.end(), gained.samples.begin() + (300 * 2), gained.samples.end());
+		expected.samples.insert(expected.samples.end(), gained.samples.begin(), gained.samples.begin() + 200);
+		expected.samples.insert(expected.samples.end(), gained.samples.begin() + 1400, gained.samples.begin() + 2000);
+		expected.samples.insert(expected.samples.end(), gained.samples.begin() + 600, gained.samples.end());
 		CHECK(near(f.played(), expected, 0.0F));
 		const test::Audio edited = f.played();
 
