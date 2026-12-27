@@ -25,6 +25,11 @@
 			margin: 8dp 12dp 0 12dp;
 		}
 
+		.row.hidden
+		{
+			display: none;
+		}
+
 		.row > span
 		{
 			flex: 1;

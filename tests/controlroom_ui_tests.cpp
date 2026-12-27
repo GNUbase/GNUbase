@@ -519,6 +519,13 @@ TEST_CASE("the Control Room window's cue mix context menu applies its functions 
 	openCueMenu(app, window, 1, false);
 	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// Relative Mode belongs to Change Cue Sends Levels: the row is shown, not hidden by cue-value.rml.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == true;
+		}));
 	click(app, window, "#cue-value-relative");
 	enter(app, window, "#cue-value-field", "-3"); // its Enter confirms the dialog, as OK does
 	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("level") == -9.0; }));
@@ -562,6 +569,13 @@ TEST_CASE("the mixer's Functions menu switches the control room's cue channels",
 	openMixerCue(app, window, 1);
 	click(app, window, "#mixer-cue-1 > menu menuitem[cue-level=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// No Relative Mode for a cue channel's level: cue-value.rml hides the row.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == false;
+		}));
 	enter(app, window, "#cue-value-field", "-6"); // its Enter confirms the dialog, as OK does
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("level") == -6.0; }));
 	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
@@ -577,6 +591,13 @@ TEST_CASE("the mixer's Functions menu switches the control room's cue channels",
 	openMixerCue(app, window, 1);
 	click(app, window, "#mixer-cue-1 > menu menuitem[cue-click-pan=\"1\"]");
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// No Relative Mode for the click pan either: cue-value.rml hides the row.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == false;
+		}));
 	enter(app, window, "#cue-value-field", "0.5");
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickPan") == 0.5; }));
 	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
