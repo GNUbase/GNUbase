@@ -365,21 +365,29 @@ namespace gnubase::ui
 		for (size_t i = 0; i < sideChain.size() && i < 8; ++i)
 		{
 			const Json& source = sideChain.at(i);
-			rows += R"(<div class="sidechain-source" data-index=")" + std::to_string(i) + R"(")>"
-				R"(<select action="sidechainSource" title=")" +
-				encode(m_strings.text("modulators.sidechainSourceTip")) + R"(">)" + sources +
-				R"(</select>)"
-				R"(<valuefield action="sidechainLevel" min="-144" max=")" +
-				levelMax + R"(" step="0.5" decimals="1" value=")" + std::to_string(numberOf(source, "level", 0.0)) +
-				R"(" unit="dB" title=")" + encode(m_strings.text("modulators.sidechainLevelTip")) + R"("/>")" +
-				R"(<button type="toggle" action="sidechainPre" title=")" +
-				encode(m_strings.text("modulators.sidechainPreTip")) + R"(")" +
-				(source.value("preFader", false) ? R"( checked="")" : "") + R"(>)" +
-				encode(m_strings.text("modulators.sidechainPre")) +
-				R"(</button>)"
-				R"(<button action="sidechainRemove" title=")" +
-				encode(m_strings.text("modulators.sidechainRemoveTip")) + R"(">)" +
-				encode(m_strings.text("modulators.sidechainRemove")) + R"(</button></div>)";
+			rows += R"(<div class="sidechain-source" data-index=")";
+			rows += std::to_string(i);
+			rows += R"(">)<select action="sidechainSource" title=")";
+			rows += encode(m_strings.text("modulators.sidechainSourceTip"));
+			rows += R"(">)" + sources + R"(</select>)";
+			rows += R"(<valuefield action="sidechainLevel" min="-144" max=")";
+			rows += levelMax;
+			rows += R"(" step="0.5" decimals="1" value=")";
+			rows += std::to_string(numberOf(source, "level", 0.0));
+			rows += R"(" unit="dB" title=")";
+			rows += encode(m_strings.text("modulators.sidechainLevelTip"));
+			rows += R"("/>")<button type="toggle" action="sidechainPre" title=")";
+			rows += encode(m_strings.text("modulators.sidechainPreTip"));
+			rows += R"(")";
+			rows += source.value("preFader", false) ? R"( checked="")" : "";
+			rows += R"(>)";
+			rows += encode(m_strings.text("modulators.sidechainPre"));
+			rows += R"(</button>)";
+			rows += R"(<button action="sidechainRemove" title=")";
+			rows += encode(m_strings.text("modulators.sidechainRemoveTip"));
+			rows += R"(">)";
+			rows += encode(m_strings.text("modulators.sidechainRemove"));
+			rows += R"(</button></div>)";
 		}
 		if (sideChain.size() < 8)
 			rows += R"(<button action="sidechainAdd" title=")" + encode(m_strings.text("modulators.sidechainAddTip")) +
