@@ -3,6 +3,7 @@
 
 #include "platform/jacklibrary.h"
 #include "platform/log.h"
+#include "platform/midi/sysex.h"
 #include "platform/rt/mpmcqueue.h"
 #include "platform/rt/realtime.h"
 
@@ -56,6 +57,8 @@ namespace gnubase::midi
 			Scheduled pending;                               // an output's next message, not due yet
 			bool hasPending = false;
 			std::atomic<int> unsent{0}; // an output's messages in queue and pending
+			// An input's SysEx assembly: JACK may split one SysEx over several events of a cycle.
+			SysexStream sysex;
 		};
 
 		// GNUbase's client "gnubase-midi" (or "gnubase-midi-01" and so on, if the name is taken) and its ports. It is
@@ -243,20 +246,37 @@ namespace gnubase::midi
 				}
 			}
 
-			void receive(const Slot& slot, uint32_t frames, HostTime previous, HostTime start) const
+			void receive(Slot& slot, uint32_t frames, HostTime previous, HostTime start) const
 			{
 				void* buffer = m_jack.portGetBuffer(slot.port, frames);
 				const uint32_t count = m_jack.midiGetEventCount(buffer);
 				for (uint32_t i = 0; i < count; ++i)
 				{
 					jack_midi_event_t event{};
-					if (m_jack.midiEventGet(&event, buffer, i) != 0 || event.size == 0 ||
-						static_cast<size_t>(messageSize(event.buffer[0])) != event.size)
-						continue; // SysEx and broken messages
+					if (m_jack.midiEventGet(&event, buffer, i) != 0 || event.size == 0)
+						continue;
+					const HostTime at = previous + ((start - previous) * event.time / frames);
+					const uint8_t first = event.buffer[0];
+					if (slot.sysex.open()) // a SysEx is being assembled
+					{
+						if (first == 0xF0 || (first >= 0x80 && first < 0xF7))
+							slot.sysex.abort(); // a new F0 begins one, another status byte ends it: the incomplete one
+												// is dropped, and the event is handled as usual below
+						// The F7 continues the SysEx; a real-time message (F8 and up) passes through and leaves it
+						// open.
+					}
+					if (first == 0xF0 || first == 0xF7 || (slot.sysex.open() && first < 0x80))
+					{
+						slot.sysex.take(event.buffer, event.size,
+							[&slot, at](const audio::MidiMessage& message) { slot.receiver(message, at); });
+						continue;
+					}
+					if (static_cast<size_t>(messageSize(first)) != event.size)
+						continue; // a broken message
 					audio::MidiMessage message;
 					message.size = static_cast<uint8_t>(event.size);
 					std::copy_n(event.buffer, event.size, message.bytes.begin());
-					slot.receiver(message, previous + ((start - previous) * event.time / frames));
+					slot.receiver(message, at);
 				}
 			}
 

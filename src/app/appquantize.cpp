@@ -3,6 +3,7 @@
 // Edit menu's quantize commands.
 #include "app/appui.h"
 #include "platform/log.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -25,25 +26,25 @@ namespace gnubase::app
 		{
 			const char* id;
 			const char* command; // the engine's
-			const char* step;    // the undo step of several parts' notes
+			const char* step;    // the string-table id of the undo step of several parts' notes
 			const char* description;
 			const char* keys;
 		};
 
 		constexpr std::array<QuantizeCommand, 5> g_quantizeCommands{{
-			{"edit.quantize", "quantize.apply", "Quantize",
+			{"edit.quantize", "quantize.apply", "undo.quantize",
 				"Quantizes the starts of the selected MIDI notes or parts, or audio events or parts, to the quantize "
 				"grid.",
 				"Q"},
-			{"edit.resetQuantize", "quantize.reset", "Reset quantize",
+			{"edit.resetQuantize", "quantize.reset", "undo.resetQuantize",
 				"Puts the selected MIDI notes or parts, or audio events or parts, back to their timing before "
 				"quantizing.",
 				nullptr},
-			{"edit.quantizeLengths", "quantize.lengths", "Quantize lengths",
+			{"edit.quantizeLengths", "quantize.lengths", "undo.quantizeLengths",
 				"Sets the lengths of the selected MIDI notes or parts to the length quantize value.", nullptr},
-			{"edit.quantizeEnds", "quantize.ends", "Quantize ends",
+			{"edit.quantizeEnds", "quantize.ends", "undo.quantizeEnds",
 				"Quantizes the ends of the selected MIDI notes or parts to the quantize grid.", nullptr},
-			{"edit.freezeQuantize", "quantize.freeze", "Freeze quantize",
+			{"edit.freezeQuantize", "quantize.freeze", "undo.freezeQuantize",
 				"Makes the quantized timing of the selected MIDI notes or parts permanent.", nullptr},
 		}};
 	}
@@ -51,7 +52,7 @@ namespace gnubase::app
 	void AppUi::addQuantize()
 	{
 		// The quantize panel (pp. 372-378), a window of its own there: the right zone, or a window of its own here.
-		m_docking.add({"quantize", "Quantize", "project", "right", [this](Rml::Element& element)
+		m_docking.add({"quantize", "panel.quantize", "project", "right", [this](Rml::Element& element)
 			{
 				auto panel = std::make_shared<ui::QuantizePanel>(
 					m_binding, m_strings, element, ui::QuantizePanel::Layout::Panel,
@@ -66,7 +67,7 @@ namespace gnubase::app
 					{
 						// Auto Apply: what Quantize takes, a value field's drag as one undo step.
 						ui::Window* window = m_docking.windowOf("quantize");
-						quantize("quantize.apply", "Quantize",
+						quantize("quantize.apply", "undo.quantize",
 							quantizeTarget(window != nullptr ? *window : m_main, nullptr),
 							gesture != 0 ? "quantize auto apply " + std::to_string(gesture) : std::string());
 					});
@@ -431,15 +432,15 @@ namespace gnubase::app
 		}
 		// Refused, as Quantize on a selection range with Warp Quantize off is (#1668), it is logged as a refused
 		// Slice is.
-		const auto refused = [step](const engine::Result& result)
+		const auto refused = [this, step](const engine::Result& result)
 		{
 			if (!result.ok())
-				logging::warning("{} failed: {}", step, result.error);
+				logging::warning("{} failed: {}", m_strings.text(step), result.error);
 		};
 		if (commands.size() == 1 && merge.empty())
 			m_binding.send(command, commands[0].at("parameters"), refused);
 		else
 			m_binding.send("history.transaction",
-				{{"description", step}, {"commands", std::move(commands)}, {"merge", merge}}, refused);
+				{{"description", m_strings.text(step)}, {"commands", std::move(commands)}, {"merge", merge}}, refused);
 	}
 }

@@ -1,0 +1,236 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- The studio setup dialog's Mackie Control page (#194, docs/features/mackie-control.md, reference manual pp. 1079-1081):
+-- the devices with their name, MIDI input and output ports and Enable Auto Select, with Add Device, Remove Device and
+-- Reset. The page keeps a copy of the engine's list (mackieControl.list), which Apply and OK send.
+local setup = StudioSetup
+local widgets = setup.widgets
+local escape, option, checkbox, field = widgets.escape, widgets.option, widgets.checkbox, widgets.field
+local valueOf, checked = widgets.valueOf, widgets.checked
+
+local mackie = {selected = 1}
+setup.mackie = mackie
+
+local function select(id, options, title, change)
+	return '<select id="' .. id .. '" title="' .. escape(title) .. '" onchange="' .. change .. '">' ..
+		table.concat(options) .. "</select>"
+end
+
+local function button(id, action, text)
+	return '<button id="mackie-' .. id .. '" onclick="StudioSetup.mackie.' .. action .. '">' .. escape(text) ..
+		"</button>"
+end
+
+-- The device list: every device by its name, the selected one chosen.
+local function showDevices(document)
+	local options = {}
+	for index, device in ipairs(mackie.state.devices) do
+		options[#options + 1] = option(tostring(index), device.name, index == mackie.selected, true)
+	end
+	document:GetElementById("mackie-device-field").inner_rml = select("mackie-device", options,
+		gnubase.ui.translate{id = "studioSetup.mackieDevices"}, "StudioSetup.mackie.deviceChanged(document, element)")
+end
+
+-- The selected device's fields: its name, ports and Enable Auto Select.
+local function showFields(document)
+	local device = mackie.state.devices[mackie.selected]
+	local fields = ""
+	if device ~= nil then
+		local change = ' onchange="StudioSetup.mackie.fieldsChanged(document)"'
+		fields = field(gnubase.ui.translate{id = "studioSetup.mackieDeviceField"},
+			'<input type="text" id="mackie-name" value="' .. escape(device.name) .. '"' .. change .. "/>") ..
+			field(gnubase.ui.translate{id = "studioSetup.midiInput"},
+				widgets.portSelect("mackie-input", setup.midiPorts, device.input, true, change)) ..
+			field(gnubase.ui.translate{id = "studioSetup.midiOutput"},
+				widgets.portSelect("mackie-output", setup.midiPorts, device.output, false, change)) ..
+			'<div class="remote-row">' .. checkbox('id="mackie-auto-select"' .. change, device.autoSelect) ..
+			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.autoSelect"}) .. "</span></div>"
+	end
+	document:GetElementById("mackie-fields").inner_rml = fields
+end
+
+-- Builds the page from its copy of the engine's list.
+local function showPage(document)
+	mackie.selected = math.max(1, math.min(mackie.selected, math.max(1, #mackie.state.devices)))
+	mackie.building = true
+	document:GetElementById("page-mackie-control").inner_rml =
+		'<div class="remote-row"><span class="label">' ..
+		escape(gnubase.ui.translate{id = "studioSetup.mackieDevices"}) .. '</span><div id="mackie-device-field"/>' ..
+		button("add", "add(document)", gnubase.ui.translate{id = "studioSetup.mackieAddDevice"}) ..
+		button("remove", "remove(document)", gnubase.ui.translate{id = "studioSetup.mackieRemoveDevice"}) ..
+		button("reset", "reset(document)", gnubase.ui.translate{id = "studioSetup.mackieResetDevice"}) ..
+		'</div><div id="mackie-fields"/>'
+	showDevices(document)
+	showFields(document)
+	mackie.building = false
+end
+
+-- Shows the engine's list, dropping what the page changed.
+function mackie.show(document, state)
+	mackie.state, mackie.dirty = state, false
+	showPage(document)
+end
+
+-- The dialog loads its pages again after Apply, Reset and an OK that failed: what the engine doesn't have yet stays on
+-- the page.
+function mackie.load(document)
+	if mackie.dirty then
+		showPage(document)
+	else
+		mackie.show(document, gnubase.mackieControl.list())
+	end
+end
+
+-- The MIDI ports changed: their lists show them, with what the page has chosen, and the rest of the page stays.
+function mackie.showPorts(document)
+	if mackie.state ~= nil then
+		showFields(document)
+	end
+end
+
+-- The engine's list changed elsewhere, e.g. another client: the page follows unless the user is editing. Only the
+-- list and the fields are rebuilt, not the whole page: a button of it may be what runs.
+function mackie.changed(event)
+	local document = setup.document
+	if document == nil or mackie.dirty or mackie.state == nil then
+		return
+	end
+	mackie.state = event.data
+	showDevices(document)
+	showFields(document)
+end
+
+function mackie.deviceChanged(document, element)
+	if document == nil or mackie.building then
+		return -- a field that shows its first value while the page is built
+	end
+	mackie.selected = tonumber(element:GetAttribute("value")) or 1
+	showFields(document)
+end
+
+function mackie.fieldsChanged(document)
+	if document == nil or mackie.building then
+		return -- a field that shows its first value while the page is built
+	end
+	local device = mackie.state.devices[mackie.selected]
+	if device == nil then
+		return
+	end
+	-- A page without devices has no fields yet.
+	local name = document:GetElementById("mackie-name")
+	local input = document:GetElementById("mackie-input")
+	local output = document:GetElementById("mackie-output")
+	local autoSelect = document:GetElementById("mackie-auto-select")
+	if name ~= nil then
+		device.name = valueOf(name) or device.name
+	end
+	if input ~= nil then
+		device.input = valueOf(input) or device.input
+	end
+	if output ~= nil then
+		device.output = valueOf(output) or device.output
+	end
+	if autoSelect ~= nil then
+		device.autoSelect = checked(autoSelect)
+	end
+	mackie.dirty = true
+end
+
+function mackie.add(document)
+	mackie.fieldsChanged(document)
+	local devices = mackie.state.devices
+	devices[#devices + 1] = {id = 0, name = gnubase.ui.translate{id = "studioSetup.mackieDeviceName",
+		arguments = {number = tostring(#devices + 1)}}, input = "", output = "", autoSelect = false}
+	mackie.selected, mackie.dirty = #devices, true
+	-- Not the whole page: its buttons are what runs this, and replacing them would end the handler.
+	showDevices(document)
+	showFields(document)
+end
+
+function mackie.remove(document)
+	mackie.fieldsChanged(document)
+	local devices = mackie.state.devices
+	if devices[mackie.selected] ~= nil then
+		table.remove(devices, mackie.selected)
+		mackie.dirty = true
+	end
+	mackie.selected = math.max(1, math.min(mackie.selected, math.max(1, #devices)))
+	showDevices(document)
+	showFields(document)
+end
+
+-- Reset sends the device everything it shows again, as after the communication with it was interrupted.
+function mackie.reset(document)
+	local errors = {}
+	if mackie.apply(document, errors) then
+		local device = mackie.state.devices[mackie.selected]
+		if device ~= nil and device.id ~= 0 then
+			widgets.call(errors, gnubase.mackieControl.reset, {device = device.id})
+		end
+	end
+	widgets.report(document, errors)
+end
+
+-- Sends the page's list: adds the devices without an id, then changes those whose fields differ from the engine's and
+-- removes those the page no longer has. Adds what is wrong to errors and returns whether the engine has the list.
+function mackie.apply(document, errors)
+	mackie.fieldsChanged(document)
+	if not mackie.dirty then
+		return true
+	end
+	local count = #errors
+	for _, device in ipairs(mackie.state.devices) do
+		if device.id == 0 then
+			local ok, result = pcall(gnubase.mackieControl.add,
+				{name = device.name, input = device.input, output = device.output})
+			if not ok then
+				errors[#errors + 1] = tostring(result)
+			else
+				device.id = result.devices[#result.devices].id
+			end
+		end
+	end
+	local engine = gnubase.mackieControl.list().devices
+	local byId = {}
+	for _, device in ipairs(engine) do
+		byId[device.id] = device
+	end
+	local kept = {}
+	for _, device in ipairs(mackie.state.devices) do
+		local current = byId[device.id]
+		if current ~= nil then
+			local changes = {device = device.id}
+			if current.name ~= device.name then
+				changes.name = device.name
+			end
+			if current.input ~= device.input then
+				changes.input = device.input
+			end
+			if current.output ~= device.output then
+				changes.output = device.output
+			end
+			if current.autoSelect ~= device.autoSelect then
+				changes.autoSelect = device.autoSelect
+			end
+			if next(changes) ~= nil then
+				widgets.call(errors, gnubase.mackieControl.set, changes)
+			end
+			kept[#kept + 1] = device.id
+		end
+	end
+	for _, device in ipairs(engine) do
+		local there = false
+		for _, id in ipairs(kept) do
+			if id == device.id then
+				there = true
+			end
+		end
+		if not there then
+			widgets.call(errors, gnubase.mackieControl.remove, {device = device.id})
+		end
+	end
+	mackie.dirty = #errors > count
+	if not mackie.dirty then
+		mackie.state = gnubase.mackieControl.list()
+	end
+	return not mackie.dirty
+end

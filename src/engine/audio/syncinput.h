@@ -21,26 +21,34 @@ namespace gnubase::engine
 		bool detectRateChanges = false; // a frame rate change of the incoming timecode stops playback
 	};
 
-	// Follows incoming MIDI timecode (quarter frames): where the transport has to play so that it runs with the
-	// timecode, and when it has to stop. Audio thread; it allocates nothing.
+	// Follows incoming MIDI timecode (the quarter frames, and MTC's full-frame SysEx as the position at once): where
+	// the transport has to play so that it runs with the timecode, and when it has to stop. Audio thread; it
+	// allocates nothing.
 	class SyncFollower
 	{
 	public:
 		static constexpr time::Samples g_keep = CuedChase::g_keep; // follow(): the transport goes on as it is
 		static constexpr time::Samples g_stop = -1;                // follow(): the transport stops
+		static constexpr time::Samples g_locate =
+			-3; // follow(): the cursor goes to locateTarget(), playback stays as it is
 
 		// Before the transport plays the block that starts at device frame blockStart: timecode has the quarter frames
-		// (F1) that came in, at their offsets. They arrived a block earlier (midi::InputQueue), and the block sounds
-		// latency frames later, so the transport's position at the block's first frame is the timecode's at a quarter
-		// frame plus frames - its offset + latency. playing and position say what the transport does at that frame.
-		// The project's frame rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30
-		// drop or 30), and its start time where the timecode is. Returns where the transport has to play from at
-		// that frame (it locks, or follows a jump or drift of more than a frame), g_stop or g_keep.
+		// (F1) that came in, at their offsets, and MTC's full-frame SysEx (F0 7F 7F 01 01 ... F7) as the whole
+		// timecode at once. They arrived a block earlier (midi::InputQueue), and the block sounds latency frames later,
+		// so the transport's position at the block's first frame is the timecode's at a quarter frame plus frames -
+		// its offset + latency. playing and position say what the transport does at that frame. The project's frame
+		// rate gives the pull-down of the incoming frame count (MIDI timecode carries 24, 25, 30 drop or 30), and its
+		// start time where the timecode is. Returns where the transport has to play from at that frame (it locks, or
+		// follows a jump or drift of more than a frame), g_stop, g_locate (a full frame while playback stands: the
+		// cursor goes there), or g_keep.
 		//
 		// A start or a move waits until the audio tracks' disk streams are cued there (CuedChase, #2318).
 		time::Samples follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
 			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
 			const FollowOptions& options) noexcept;
+
+		// Audio thread, with follow() having returned g_locate: where the cursor goes.
+		time::Samples locateTarget() const noexcept { return m_target; }
 
 		// Forgets the timecode, unlocked: the next one is counted afresh (external sync switched on or off).
 		void reset() noexcept;
