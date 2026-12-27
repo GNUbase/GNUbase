@@ -364,7 +364,7 @@ TEST_CASE("while locked, full frames alone neither move playback nor keep it goi
 		}
 		CHECK(to == SyncFollower::g_keep); // no jump to the full frame
 		CHECK(chase.playing);
-		CHECK(chase.position == lockedAt + (i + 1) * g_block); // plays on where it was
+		CHECK(chase.position == lockedAt + (static_cast<int64_t>(i + 1) * g_block)); // plays on where it was
 	}
 	REQUIRE(stoppedAt >= 0);
 	CHECK_FALSE(chase.playing);
