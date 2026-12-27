@@ -530,6 +530,16 @@ namespace gnubase::engine
 		{
 			m_midiOutput = std::move(play);
 		}
+		// Engine wires the media library here: says whether a file's media library tag makes audio events from it start
+		// with Global Transpose Independent (drums or effects, reference manual p. 421).
+		void setMediaTagCheck(std::function<bool(const std::string& file)> tagged)
+		{
+			m_mediaTagCheck = std::move(tagged);
+		}
+		bool mediaTaggedDrumsOrEffects(const std::string& file) const
+		{
+			return m_mediaTagCheck && m_mediaTagCheck(file);
+		}
 		// False if no such port is present.
 		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message) const
 		{
@@ -964,6 +974,7 @@ namespace gnubase::engine
 		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
 		std::string m_quickControlGlobalRemoteInputKey;
 		std::function<bool(const std::string&, const audio::MidiMessage&)> m_midiOutput; // setMidiOutput
+		std::function<bool(const std::string&)> m_mediaTagCheck;                         // setMediaTagCheck
 		std::vector<std::function<void(CommandContext&)>> m_remoteFeedback;              // addRemoteFeedback
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when

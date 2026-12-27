@@ -21,6 +21,11 @@
 	flex: 1;
 }
 
+#instrument-presets-dialog #instrument-preset-filter-category
+{
+	margin-right: 6dp;
+}
+
 #instrument-presets-dialog .preset-buttons
 {
 	justify-content: flex-end;
