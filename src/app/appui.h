@@ -935,6 +935,8 @@ namespace gnubase::app
 		// Workspaces (#163, appworkspaces.cpp): the windows that ui.layout keeps, and the Workspaces menu's commands
 		// and dialogs.
 		void addWorkspaces();
+		// The automation commands for all tracks and Automation Follows Events (#2877, appautomation.cpp).
+		void addAutomationCommands();
 		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;         // the project window's Workspaces menu
 		Rml::ObserverPtr<Rml::Element> m_workspaces;                  // the open workspaces organizer's document
 		std::unique_ptr<ui::ExtensionsMenu> m_extensionsMenu;         // the project window's Extensions submenu

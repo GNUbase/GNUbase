@@ -924,6 +924,15 @@ namespace gnubase::engine::settings
 					"added to the project by importing (audioFile.import) or recording (recording.add), its clip's "
 					"hitpoints are detected automatically, as clip.detectHitpoints does, in a job of its own.",
 					Json{{"type", "boolean"}}, true, true},
+				{"editing.automationFollowsEvents",
+					"Automation Follows Events (reference manual p. 874): the automation of moved events and parts "
+					"moves "
+					"along. automation.set's followsEvents, which sets it.",
+					Json{{"type", "boolean"}}, false},
+				{"editing.automationWriteMode",
+					"The global automation write mode (reference manual pp. 885-887): touch, latch or crossover. "
+					"automation.set's writeMode, which sets it.",
+					Json{{"type", "string"}, {"enum", {"touch", "latch", "crossover"}}}, "latch"},
 				{"editing.autoTrackColor",
 					"The color new tracks get when none is given (reference manual p. 1621): default (the default "
 					"color), previous (the color of the track above), previousPlusOne (the color after that one in "
@@ -1545,6 +1554,23 @@ namespace gnubase::engine::settings
 					"new slot of the plugin the preset's state in the same undo step; plugin.setDefaultPreset, "
 					"plugin.clearDefaultPreset and plugin.defaultPresets change and list them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}},
+					Json::object()},
+				{"plugins.presetFavorites",
+					"The plugin presets marked as favorites (plugin.setPresetFavorite), by plugin id: each preset's "
+					"source (plugin or user), name, location and key identify it, and favorite is true to list it "
+					"under Favorites or false to unmark one the plugin itself reports as a favorite. plugin.presets "
+					"reports the mark in each preset's favorite flag.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false},
+										{"required", Json::array({"source", "favorite"})},
+										{"properties",
+											{{"source", {{"type", "string"}, {"enum", {"plugin", "user"}}}},
+												{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
+												{"key", {{"type", "string"}}},
+												{"favorite", {{"type", "boolean"}}}}}}}}}},
 					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "

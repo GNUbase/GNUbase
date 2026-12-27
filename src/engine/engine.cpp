@@ -217,7 +217,7 @@ namespace gnubase::engine
 		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
-		registerMediaLibraryCommands(*this, *m_jobs);
+		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		settings::registerProfileCommands(*this, m_profileDirectory);
@@ -471,6 +471,7 @@ namespace gnubase::engine
 		m_audio->setPeakCache(m_peaks.get());
 		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
+		applyAutomationSettings(true, true);
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
@@ -546,11 +547,25 @@ namespace gnubase::engine
 			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
+	void Engine::applyAutomationSettings(bool followsEvents, bool writeMode, CommandContext* context)
+	{
+		std::optional<bool> follows;
+		if (followsEvents)
+			follows = m_settings->get(settings::g_editingAutomationFollowsEvents);
+		std::optional<AutomationWriteMode> mode;
+		if (writeMode)
+			mode = automationWriteModeFromName(m_settings->get(settings::g_editingAutomationWriteMode));
+		m_project->setAutomationUserSettings(follows, mode, context);
+	}
+
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+		// Each only when it changed: what automation.set couldn't save stays until GNUbase ends.
+		applyAutomationSettings(changed(settings::g_editingAutomationFollowsEvents.name),
+			changed(settings::g_editingAutomationWriteMode.name), &context);
 		m_audio->portSettingsChanged(
 			context, changed("audio.portSettings"), changed("midi.portSettings"), changed("midi.windowsMidiServices"));
 	}
