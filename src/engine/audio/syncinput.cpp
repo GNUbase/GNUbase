@@ -115,8 +115,10 @@ namespace gnubase::engine
 		// MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7), when no quarter frames came in the same block — they
 		// carry the position then, and the full frame beside them would count it twice. A full frame says where the
 		// master is now, so it ends the run — only quarter frames count towards the lock — and gives the position
-		// without locking: while playback stands, it moves the cursor there.
-		if (!quarters)
+		// without locking: while playback stands, it moves the cursor there. While locked it is ignored altogether:
+		// only quarter frames move playback and keep it going, so a master that winds sends no full frames through,
+		// and one that stops is left to the drop-out.
+		if (!quarters && !m_locked)
 		{
 			for (const audio::MidiMessage& message : timecode)
 			{

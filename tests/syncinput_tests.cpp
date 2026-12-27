@@ -59,7 +59,8 @@ namespace
 		int64_t step()
 		{
 			for (const gnubase::audio::MidiMessage& message : pending)
-				lastQf = block + message.offset;
+				if (message.bytes[0] == 0xF1) // only a quarter frame counts towards the drop-out while locked
+					lastQf = block + message.offset;
 			const int64_t to =
 				follower.follow(pending, block, frames, 0, playing, position, 48000.0, rate, startTime, options);
 			if (to == SyncFollower::g_locate)
@@ -333,6 +334,43 @@ TEST_CASE("the follower stops after Drop Out Frames without timecode and waits I
 	REQUIRE(restarted >= 0);
 	CHECK(restarted == chase.master - g_block);
 	CHECK(chase.block - g_block >= at + 24000); // the timecode before at + 24000 was ignored
+}
+
+TEST_CASE("while locked, full frames alone neither move playback nor keep it going", "[unit]")
+{
+	Chase chase;
+	REQUIRE(chase.until() >= 0); // the lock
+	chase.step();                // one more block of quarter frames
+	chase.sending = false;       // the master stands still: no quarter frames come in any more
+	const int64_t lockedAt = chase.position;
+	// The master winds back to its start and sends a full frame of it, then one after the other there. While locked,
+	// full frames are ignored: playback doesn't jump to them, and they don't keep it alive.
+	const auto fullFrame = [](int seconds)
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 10;
+		message.bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, static_cast<uint8_t>(seconds), 0x00, 0xF7};
+		return message;
+	};
+	int64_t stoppedAt = -1;
+	for (int i = 0; i < 20; ++i)
+	{
+		chase.pending.add(fullFrame(0)); // 01:00:00:00 at 25 fps: the master's start, 0 s in this project
+		const int64_t to = chase.step();
+		if (to == SyncFollower::g_stop)
+		{
+			stoppedAt = chase.block - g_block; // where the stopping block started
+			break;
+		}
+		CHECK(to == SyncFollower::g_keep); // no jump to the full frame
+		CHECK(chase.playing);
+		CHECK(chase.position == lockedAt + (i + 1) * g_block); // plays on where it was
+	}
+	REQUIRE(stoppedAt >= 0);
+	CHECK_FALSE(chase.playing);
+	// The drop-out counted from the last quarter frame, not from the full frames: Drop Out Frames 10, at 25 fps.
+	CHECK(stoppedAt - chase.lastQf > 19200);
+	CHECK(stoppedAt - g_block - chase.lastQf <= 19200);
 }
 
 TEST_CASE("the follower follows a jump of the timecode and a stop of the transport", "[unit]")

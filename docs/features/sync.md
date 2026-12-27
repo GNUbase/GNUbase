@@ -59,7 +59,9 @@ it (p. 1506).
 - **Lock Frames** (`lockFrames`, 2 to 100, default 2): after that many frames of quarter-frame timecode in a row, from a
   quarter frame that begins a full timecode on, playback starts where the timecode is. A timecode before the start time
   waits for it. A full frame doesn't count towards them: it ends the run, and while playback stands it only moves the
-  cursor to where the master is — playback starts when the quarter frames that follow have locked.
+  cursor to where the master is — playback starts when the quarter frames that follow have locked. While playback
+  is locked, a full frame is ignored: only quarter frames move it and keep it going, so a master that stops is left
+  to Drop Out Frames below.
 - While locked, a jump of the timecode, or playback that drifted more than a frame from it (a locate, a cycle), moves
   playback to where the timecode is.
 - **Arranger mode** (pp. 412-413, [arranger.md](arranger.md)): while arranger mode plays a chain, the timecode is a
@@ -162,8 +164,9 @@ full frame on the timecode input positions the follower, and MMC on the machine 
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
 frame rate, after more Lock Frames, and with a timecode before the start time; positioned by MTC's full-frame SysEx
-without locking — the cursor moves to its position while playback stands, and the quarter frames that follow lock —
-and moved by a later full frame while playing; it locks where the cue is when the cue side answers 50 blocks after the
+without locking — the cursor moves to its position while playback stands, and the quarter frames that follow lock;
+while locked, full frames alone neither move playback nor keep it going, so the drop-out stops it; it locks where the
+cue is when the cue side answers 50 blocks after the
 publication, and still at the published target when the answer comes beyond the first horizon; it publishes again
 where a jump back takes the timecode while a target is pending, and moves there within
 about the horizon; Drop Out Frames and Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate
