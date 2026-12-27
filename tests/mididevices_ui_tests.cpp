@@ -1256,6 +1256,27 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	apply();
 	REQUIRE(app.waitUntil([&] { return controls().size() == 3 && control("Notes").is_null(); }));
 
+	// Clicking an object while the size field has the focus must not lose the click: the field's blur takes
+	// the new size over without replacing the edit area's elements, so the object under the mouse still gets
+	// the press, is selected, and takes the keys.
+	click(app, objectOf("Cutoff"), 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 1; }));
+	type("#panel-width", "500");                                           // a new width, the focus still in the field
+	click(app, objectOf(addedName), 1, panel);                             // an object other than the selected one
+	REQUIRE(app.waitUntil([&] { return stageBox().at("width") == 500; })); // the blur took the width over
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 1; }));
+	CHECK(elements(app, objectOf(addedName) + ".selected", panel).size() == 1);
+	{
+		const int x = extra().at("x").get<int>();
+		app.ui().key(panel, "Right"); // the clicked object takes the keys and moves
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("x") == x + 1; }));
+	}
+	// The width goes back to the panel's own, for the rest of the test.
+	type("#panel-width", "352");
+	click(app, "#panel-height", 1, panel); // the width field's blur takes the size over again
+	REQUIRE(app.waitUntil([&] { return stageBox().at("width") == 352; }));
+
 	// A background object added from the kind chooser covers the panel, and its row's color goes with it.
 	choose(app, "#new-control-kind", 5, panel); // background
 	click(app, "#add-control", 1, panel);

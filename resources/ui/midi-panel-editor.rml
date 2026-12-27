@@ -365,6 +365,25 @@
 				escape(control.name) .. "</span>" .. handles .. "</div>"
 		end
 
+		-- The edit area's size and each object's place and size, set on the elements that are already there.
+		-- A blur listener must not make the elements again: replacing them takes out the object that is just
+		-- getting the focus (PanelEditor.sizeChanged).
+		local function layoutObjects(document)
+			local stage = document:GetElementById("panel-stage")
+			stage.style.width = panelWidth(document) .. "dp"
+			stage.style.height = panelHeight(document) .. "dp"
+			for i, control in ipairs(controls) do
+				local object = stage:QuerySelector('.panel-object[object="' .. i .. '"]')
+				if object ~= nil then
+					local w, h = sizeOf(document, control)
+					object.style.left = (control.x or 0) .. "dp"
+					object.style.top = (control.y or 0) .. "dp"
+					object.style.width = w .. "dp"
+					object.style.height = h .. "dp"
+				end
+			end
+		end
+
 		local function renderObjects(document)
 			local stage = document:GetElementById("panel-stage")
 			local objects = {}
@@ -373,8 +392,7 @@
 			end
 			objects[#objects + 1] = '<div id="marquee"/>'
 			stage.inner_rml = table.concat(objects)
-			stage.style.width = panelWidth(document) .. "dp"
-			stage.style.height = panelHeight(document) .. "dp"
+			layoutObjects(document)
 			-- A background's color is user data (tests/stylerules_tests.cpp).
 			for i, control in ipairs(controls) do
 				if control.kind == "background" and not control.removed and control.color ~= nil and control.color ~= "" then
@@ -1055,7 +1073,9 @@
 		end
 
 		-- The panel's size changed, with Enter or when the field loses the focus, not with every character:
-		-- keep the objects inside it.
+		-- keep the objects inside it. The elements stay as they are, and only the edit area's size and each
+		-- object's place and size are set: the field's blur fires while the focus moves to the object under
+		-- the mouse, and replacing the objects here would take that one out before it gets the press.
 		function PanelEditor.sizeChanged(document, event)
 			if event ~= nil and event.type == "change" and not event.parameters.linebreak then
 				return
@@ -1063,7 +1083,7 @@
 			for _, control in ipairs(controls) do
 				clamp(document, control)
 			end
-			renderObjects(document)
+			layoutObjects(document)
 		end
 
 		function PanelEditor.apply(document)
