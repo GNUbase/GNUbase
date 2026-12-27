@@ -126,7 +126,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
 | Alt+S | `zoom.toSelection` | Zoom to Selection |
-| F | `view.autoScroll`, in a focused key or drum editor its own | Auto-Scroll On/Off |
+| F | `view.autoScroll`, in a focused key, drum or audio part editor its own | Auto-Scroll On/Off |
 | Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
@@ -180,11 +180,11 @@ have no default keys: bound by the user, they cycle the parts the focused editor
 ([midi-editors.md](midi-editors.md)).
 
 The audio part editor is the focus zone `audioPartEditor` ([audio-part-editor.md](audio-part-editor.md)): the Nudge
-commands (`edit.nudgeLeft` and the five others) and Snap On/Off have their keys there too, and the nudge commands act on
-the editor's selected events instead of the project window's. The Zoom category's `zoom.in`, `zoom.out`, `zoom.full`,
-`zoom.undo` and `zoom.redo` act on the editor's time axis and its own zoom history there. A command bound everywhere
-that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it (`AppUi::quantizeTarget`),
-as for the key editor below.
+commands (`edit.nudgeLeft` and the five others), Snap On/Off and Auto-Scroll have their keys there too, and the nudge
+commands act on the editor's selected events instead of the project window's. The Zoom category's `zoom.in`,
+`zoom.out`, `zoom.full`, `zoom.undo` and `zoom.redo` act on the editor's time axis and its own zoom history there. A
+command bound everywhere that asks which editor, such as `edit.quantize`, looks past this zone to the zone around it
+(`AppUi::quantizeTarget`), as for the key editor below.
 
 The sample editor is the focus zone `sampleEditor` ([sample-editor.md](sample-editor.md)): the same five zoom commands,
 with H, G and Shift+F, act on its waveform display and its own zoom history there.

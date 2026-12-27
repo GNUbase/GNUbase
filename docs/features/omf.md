@@ -103,7 +103,8 @@ Not exported: warping. Warped clips are written as if they played unwarped.
 ## Reading and writing the file
 
 `src/engine/omf/omf.cpp` reads the file; the command (`src/engine/document/omfcommands.cpp`) turns what it finds into
-the project. An OMF 2.0 file is a Bento container: the values of its objects' properties lie anywhere in the file, and a
+the project. The AAF reader fills the same model (`src/engine/omf/omf.h`, [aaf.md](aaf.md)) and the same import command
+works on it. An OMF 2.0 file is a Bento container: the values of its objects' properties lie anywhere in the file, and a
 table of contents at its end, found through the 24-byte label that ends the file, says which object, property and type
 each value belongs to. Files of 4 GiB or more have a minor version of 1 and give the table's size as 0 in that label,
 and have its 64-bit offset and size in an extended label of 24 bytes before it. Property and type names are objects of
