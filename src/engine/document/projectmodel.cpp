@@ -4647,7 +4647,7 @@ namespace gnubase::engine
 					media.sampleRate = project.sampleRate;
 					media.channels = 0;
 					media.length = 0;
-					media.video = std::move(video);
+					media.video = video;
 					silent = true;
 				}
 			}

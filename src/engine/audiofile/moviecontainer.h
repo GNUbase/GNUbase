@@ -145,7 +145,7 @@ namespace gnubase::engine::detail
 		AviStreams parse(int64_t fileSize)
 		{
 			chunks(0, fileSize, 0);
-			return {std::move(m_movieAudio), std::move(m_video)};
+			return {std::move(m_movieAudio), m_video};
 		}
 
 	private:
@@ -170,7 +170,7 @@ namespace gnubase::engine::detail
 						return;
 					if (is("strl", 8))
 						++m_streams;
-					if (!is("INFO", 8) && !(!m_audio && is("movi", 8)))
+					if (!is("INFO", 8) && (m_audio || !is("movi", 8)))
 						chunks(content + 4, content + size, depth + 1);
 				}
 				else if (is("strh") && size >= 4)

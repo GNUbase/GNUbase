@@ -730,7 +730,7 @@ TEST_CASE("media.conform leaves out files that a video event plays", "[integrati
 	const auto avi = dir.path() / "movie.avi";
 	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100, 44100)); // 44.1 kHz audio in a 48 kHz project
 	const auto wav = dir.path() / "slow.wav";
-	test::writeWav(wav, test::Audio{std::vector<float>(44100 * 2, 0.25F), 2, 44100});
+	test::writeWav(wav, test::Audio{std::vector<float>(static_cast<size_t>(44100) * 2, 0.25F), 2, 44100});
 	const ObjectId movie = idOf(run(client, "media.add", {{"path", avi.u8string()}}).at("media"));
 	const ObjectId sound = idOf(run(client, "media.add", {{"path", wav.u8string()}}).at("media"));
 	const ObjectId track = addVideoTrack(client);
@@ -739,7 +739,7 @@ TEST_CASE("media.conform leaves out files that a video event plays", "[integrati
 	const Json started = run(client, "media.conform", {{"media", {movie, sound}}}).at("job");
 	const Json finished = test::waitForJob(client, started.at("id").get<uint64_t>());
 	REQUIRE(finished.at("state") == "done");
-	const Json result = finished.at("result");
+	const Json& result = finished.at("result");
 	CHECK(result.at("media") == Json::array({sound}));
 	CHECK(result.at("changed").empty());
 	// The movie keeps its file and its picture, and its event still plays it.

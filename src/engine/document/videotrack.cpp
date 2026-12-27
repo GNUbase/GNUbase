@@ -461,8 +461,8 @@ namespace gnubase::engine
 				true},
 			[](const Project& project, CommandContext& context) -> Json
 			{
-				const Json none = {{"track", nullptr}, {"event", nullptr}, {"frame", nullptr},
-					{"framesPerSecond", nullptr}, {"frameRate", nullptr}, {"timecode", nullptr}};
+				Json none = {{"track", nullptr}, {"event", nullptr}, {"frame", nullptr}, {"framesPerSecond", nullptr},
+					{"frameRate", nullptr}, {"timecode", nullptr}};
 				const time::Samples at = context.parameters().contains("position")
 					? context.parameters().at("position").get<time::Samples>()
 					: context.call("transport.get").at("position").get<time::Samples>();
