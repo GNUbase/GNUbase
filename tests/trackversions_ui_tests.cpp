@@ -6,6 +6,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/tracklist.h"
 
@@ -235,6 +236,25 @@ TEST_CASE("the Track Versions pop-up menu at a track's name", "[ui]")
 	click(app, "#track-versions-menu menuitem[versions-action=showVersionName]");
 	REQUIRE(app.waitUntil(shown));
 	CHECK(app.call("settings.get", {{"key", "ui.showVersionName"}}).at("value") == true);
+}
+
+// The pop-up menu's fixed items come from the string table; the versions' names and IDs in its list stay user data.
+TEST_CASE("the Track Versions pop-up menu has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 600}, true);
+	app.appUi().showProject();
+	const uint64_t audio = add(app, "Vox");
+	app.call("trackVersion.add", {{"tracks", Json::array({audio})}});
+	REQUIRE(app.waitUntil([&] { return track(app, audio).at("versions").size() == 2; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(audio) + " .track-versions-toggle").size() == 1; }));
+	openPopup(app, audio);
+	const Json menu = elements(app, "#track-versions-menu menuitem");
+	REQUIRE(!menu.empty());
+	for (const Json& item : menu)
+	{
+		INFO(item.dump());
+		CHECK(test::translatedTree(item));
+	}
 }
 
 TEST_CASE("Rename Version and the inspector's Track Versions section", "[ui]")

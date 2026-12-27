@@ -145,7 +145,7 @@ namespace gnubase::midi
 				for (UInt32 p = 0; p < list.numPackets; ++p, packet = MIDIEventPacketNext(packet))
 				{
 					const HostTime time = fromMach(packet->timeStamp);
-					readPackets(packet->words, packet->wordCount,
+					readPackets(packet->words, packet->wordCount, m_sysex,
 						[this, time](uint8_t /*group*/, const audio::MidiMessage& message)
 						{ m_receiver(message, time); });
 				}
@@ -153,6 +153,7 @@ namespace gnubase::midi
 
 			MIDIPortRef m_port = 0;
 			Receiver m_receiver;
+			mutable std::array<SysexInput, 16> m_sysex; // the SysEx the packets assemble to, per group
 		};
 
 		// CoreMIDI schedules what is sent for later.
