@@ -1100,12 +1100,19 @@ namespace gnubase::engine
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
 				{"color", drum.color}});
 		json["pads"] = std::move(pads);
+		if (channel.instrumentSideChainEnabled.has_value())
+			json["instrumentSideChainEnabled"] = *channel.instrumentSideChainEnabled;
 		if (!channel.instrumentSideChain.empty())
 		{
 			Json sideChain = Json::array();
 			for (const SideChainSource& source : channel.instrumentSideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
+			{
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (!source.enabled)
+					item["enabled"] = false;
+				sideChain.push_back(std::move(item));
+			}
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
 		if (channel.instrumentOutput.channel != 0)
@@ -1125,12 +1132,19 @@ namespace gnubase::engine
 			{"bypass", slot.bypass}, {"active", slot.active}, {"parameters", std::move(parameters)}};
 		if (slot.splitLeft != 0 || slot.splitRight != 0)
 			json["split"] = {{"left", slot.splitLeft}, {"right", slot.splitRight}};
+		if (slot.sideChainEnabled.has_value())
+			json["sideChainEnabled"] = *slot.sideChainEnabled;
 		if (!slot.sideChain.empty())
 		{
 			Json sideChain = Json::array();
 			for (const SideChainSource& source : slot.sideChain)
-				sideChain.push_back({{"input", source.input}, {"channel", source.channel}, {"level", source.level},
-					{"preFader", source.preFader}});
+			{
+				Json item = {{"input", source.input}, {"channel", source.channel}, {"level", source.level},
+					{"preFader", source.preFader}};
+				if (!source.enabled)
+					item["enabled"] = false;
+				sideChain.push_back(std::move(item));
+			}
 			json["sideChain"] = std::move(sideChain);
 		}
 		if (slot.state)
@@ -2355,6 +2369,7 @@ namespace gnubase::engine
 				read.channel = source.at("channel").get<ObjectId>();
 				read.level = source.value("level", 0.0);
 				read.preFader = source.value("preFader", false);
+				read.enabled = source.value("enabled", true);
 				sources.push_back(read);
 			}
 			return sources;
@@ -2383,6 +2398,8 @@ namespace gnubase::engine
 				slot.splitLeft = split.value("left", ObjectId{0});
 				slot.splitRight = split.value("right", ObjectId{0});
 			}
+			if (item.contains("sideChainEnabled"))
+				slot.sideChainEnabled = item.at("sideChainEnabled").get<bool>();
 			if (item.contains("sideChain"))
 				slot.sideChain = sideChainFromJson(item.at("sideChain"), name, "sideChain");
 			if (item.contains("state"))
@@ -3933,6 +3950,8 @@ namespace gnubase::engine
 			// Files from before instrument parameters have none.
 			channel.instrumentParameters = instrumentParametersFromJson(
 				item.value("instrumentParameters", Json::array()), channel.instrument, name);
+			if (item.contains("instrumentSideChainEnabled"))
+				channel.instrumentSideChainEnabled = item.at("instrumentSideChainEnabled").get<bool>();
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
@@ -4181,7 +4200,7 @@ namespace gnubase::engine
 			if (channel.instrument.empty() || processors::findBuiltin(channel.instrument) != nullptr ||
 				!isPluginId(channel.instrument))
 			{
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				continue;
 			}
 			const ObjectId channelId = id;

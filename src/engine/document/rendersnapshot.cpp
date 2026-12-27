@@ -1629,6 +1629,7 @@ namespace gnubase::engine
 			render.plugin = slot.plugin;
 			render.bypass = slot.bypass;
 			render.active = slot.active;
+			render.sideChainEnabled = slot.sideChainEnabled;
 			render.preFader = preFader;
 			render.parameters = slot.parameters;
 			render.state = slot.state;
@@ -1649,8 +1650,8 @@ namespace gnubase::engine
 			std::vector<RenderSideChainSource> sideChain;
 			for (const SideChainSource& source : sources)
 				if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
-					sideChain.push_back(
-						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+					sideChain.push_back({source.input, found->second,
+						source.enabled ? static_cast<float>(volumeGain(source.level)) : 0.0f, source.preFader});
 			return sideChain;
 		}
 	}
@@ -1772,6 +1773,7 @@ namespace gnubase::engine
 				slot.id = channel.id;
 				slot.plugin = render.instrument;
 				slot.parameters = channel.instrumentParameters;
+				slot.sideChainEnabled = channel.instrumentSideChainEnabled;
 				slot.state = channel.instrumentState;
 				if (const auto reported = project.pluginParameters.find(channel.id);
 					reported != project.pluginParameters.end())

@@ -249,6 +249,7 @@ namespace gnubase::engine
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
 		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
+		m_project->setSlotSideChainInputs([this](ObjectId slot) { return m_audio->slotSideChainInputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotKeySwitches(
 			[this](ObjectId slot, const std::string& plugin) { return m_audio->slotKeySwitches(slot, plugin); });
