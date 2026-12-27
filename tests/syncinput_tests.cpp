@@ -176,22 +176,23 @@ TEST_CASE("MTC's full-frame SysEx positions a stopped follower without locking i
 		message.bytes = {0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, static_cast<uint8_t>(seconds), 0x00, 0xF7};
 		return message;
 	};
-	// While playback stands, a full frame moves the cursor to where the master is now — 10.00 s at 48 kHz, plus the
-	// block the message arrived in — but doesn't lock: playback doesn't start.
+	// While playback stands, a full frame moves the cursor to where the master is now — exactly 10.00 s at 48 kHz,
+	// not a block further on, as running timecode would be — but doesn't lock: playback doesn't start.
 	chase.pending.add(fullFrame(10));
 	CHECK(chase.step() == SyncFollower::g_locate);
-	CHECK(chase.position == 480000 + g_block); // 10.00 s at the block's first frame, not 10.07
+	CHECK(chase.position == 480000); // 10.00 s where the master stands, not 10.07
 	CHECK_FALSE(chase.playing);
 	CHECK_FALSE(chase.follower.locked());
 	// Another equal one doesn't lock either: only quarter frames count towards the lock's run.
 	chase.pending.add(fullFrame(10));
 	CHECK(chase.step() == SyncFollower::g_locate);
+	CHECK(chase.position == 480000);
 	CHECK_FALSE(chase.playing);
 	CHECK_FALSE(chase.follower.locked());
 	// A full frame of another time moves the cursor there.
 	chase.pending.add(fullFrame(20));
 	CHECK(chase.step() == SyncFollower::g_locate);
-	CHECK(chase.position == 960000 + g_block); // 20.00 s
+	CHECK(chase.position == 960000); // 20.00 s
 	CHECK_FALSE(chase.playing);
 	// Quarter frames that follow lock the follower where they are: one whole timecode of them is the default Lock
 	// Frames of 2, at the last quarter frame's position.
@@ -722,8 +723,7 @@ TEST_CASE("sync.set follows MTC's full-frame SysEx that comes in at a MIDI input
 	CHECK(run(client, "transport.get").at("playing") == false);
 	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
 	const int64_t located = run(client, "transport.get").at("position").get<int64_t>();
-	CHECK(located >= 480000); // 10.00 s, not the 10.07 s of the timecode's last quarter frame
-	CHECK(located <= 480000 + g_block);
+	CHECK(located == 480000); // 10.00 s where the master stands: not 10.07 s, nor a block further on
 	// Another equal full frame doesn't lock either.
 	tape->send(full, gnubase::hostTime() - 1000000000);
 	run(client, "audio.render", {{"frames", g_block}});

@@ -176,11 +176,13 @@ namespace gnubase::engine
 			return g_keep;
 		}
 		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
-		// from the last block's, as the timecode runs at the audio clock's speed.
+		// from the last block's, as the timecode runs at the audio clock's speed. A full frame says where the master
+		// is now, and one from a standing master doesn't run on while the block plays: its position alone is where
+		// the cursor goes (g_locate).
 		if (received)
 			m_target =
 				std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
-				(frames - offset) + latency;
+				(full ? 0 : (frames - offset) + latency);
 		else
 			m_target += frames;
 		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it. A full
