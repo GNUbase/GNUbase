@@ -289,8 +289,7 @@ TEST_CASE("the labels and lists of the inspector show on one line, cut off ones 
 	}
 	const std::string select = ".inspector select[control=quickControl-0]";
 	one(app, select).ScrollIntoView();
-	REQUIRE(app.waitUntil([&]
-		{ return !app.ui().dom(std::nullopt, select, 0).at("elements").at(0).value("text", std::string()).empty(); }));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, select).find(name) != std::string::npos; }));
 	step(app);
 	CHECK_THAT(tooltip(app, select), ContainsSubstring(name));
 	app.screenshot("uifit-inspector-" + language + (dpRatio > 1.0F ? "-150" : ""), {1000, 684});
