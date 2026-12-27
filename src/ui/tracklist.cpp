@@ -2199,7 +2199,8 @@ namespace gnubase::ui
 					else if (channel != nullptr)
 					{
 						std::vector<bool> userData;
-						widgets::Options programs = midipatches::options(m_devices, *channel, &m_strings, &userData);
+						const widgets::Options programs =
+							midipatches::options(m_devices, *channel, &m_strings, &userData);
 						widgets::fill(*button, programs, midipatches::value(*channel));
 						if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
 							for (int index = 0;
