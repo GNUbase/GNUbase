@@ -163,7 +163,9 @@ namespace gnubase::engine
 				"position, in sample frames from the project start (default 0). Each file goes on "
 				"an audio track of its own: "
 				"the first on track if given (such as the selected track), the others on new audio tracks named "
-				"after them, with their channels. With oneTrack they go one after another on one track: track, or a "
+				"after them, with their channels. A file that the media library tags as drums or effects "
+				"(mediaLibrary.setAttributes, its category or subCategory) starts with Global Transpose Independent "
+				"(reference manual p. 421). With oneTrack they go one after another on one track: track, or a "
 				"new one. lane puts those that go on track on that lane of it, from 0 (default), as event.set does. "
 				"copy copies files from outside the project folder into its media folder (see "
 				"project.location) as a job, returned in the result as job (null without one) with the result "
@@ -340,6 +342,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < files.size(); ++i)
 		{
 			const std::string& path = files[i];
+			// Files the media library tags as drums or effects start Independent (reference manual p. 421).
+			const bool independent = mediaTaggedDrumsOrEffects(path);
 			const Json& prepared = outputs.at(i);
 			require(prepared.is_array() && !prepared.empty(), "outputs has no files for " + path);
 			std::vector<std::string> paths;
@@ -410,11 +414,14 @@ namespace gnubase::engine
 										  .at("part")
 										  .at("id");
 					for (const Json& slice : loop.at("slices"))
-						run("audioEvent.add",
-							{{"track", track}, {"clip", clip.at("id")}, {"part", part},
-								{"position", place(slice.at("position").get<time::Ticks>())},
-								{"offset", slice.at("offset")}, {"length", slice.at("length")},
-								{"mute", slice.at("mute")}});
+					{
+						Json eventParameters = {{"track", track}, {"clip", clip.at("id")}, {"part", part},
+							{"position", place(slice.at("position").get<time::Ticks>())},
+							{"offset", slice.at("offset")}, {"length", slice.at("length")}, {"mute", slice.at("mute")}};
+						if (independent)
+							eventParameters["globalTranspose"] = "independent";
+						run("audioEvent.add", eventParameters);
+					}
 					events.push_back(part);
 					length =
 						time::rebase({at.base, end}, time::TimeBase::Linear, project.tempo, project.sampleRate).value -
@@ -424,6 +431,8 @@ namespace gnubase::engine
 				Json eventParameters = {{"track", track}, {"clip", clip.at("id")}, {"position", at.value}};
 				if (track == given)
 					eventParameters["lane"] = lane;
+				if (independent)
+					eventParameters["globalTranspose"] = "independent";
 				events.push_back(run("audioEvent.add", eventParameters).at("event").at("id"));
 				length = std::llround(static_cast<double>(added.at("length").get<time::Samples>()) *
 					project.sampleRate / added.at("sampleRate").get<double>());

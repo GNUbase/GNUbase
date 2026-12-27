@@ -4881,6 +4881,7 @@ namespace gnubase::engine
 			event.volume = parameters.value("volume", 0.0);
 			event.mute = parameters.value("mute", false);
 			event.lane = parameters.value("lane", 0);
+			event.independent = parameters.value("globalTranspose", std::string("follow")) == "independent";
 			if (parameters.contains("part"))
 			{
 				event.part = parameters.at("part").get<ObjectId>();
@@ -9452,11 +9453,14 @@ namespace gnubase::engine
 				"event.toFront brings another one to the front. snapPoint is where in the clip (its sample frames) "
 				"the event snaps, inside it; null or left out: its start. lane puts it on that lane of the track, "
 				"from 0 (default), as event.set does. part puts it into that audio part of the track, where lane is "
-				"one of the part's lanes; position still counts from the project's start.",
+				"one of the part's lanes; position still counts from the project's start. globalTranspose follow "
+				"(the default) or independent says whether the project root key and the transpose track transpose "
+				"it, as audioEvent.set does.",
 				objectSchema(
 					{{"track", idSchema}, {"clip", idSchema}, {"position", integerSchema}, {"offset", integerSchema},
 						{"length", integerSchema}, {"volume", numberSchema}, {"mute", booleanSchema},
-						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}, {"part", idSchema}},
+						{"snapPoint", Json{{"type", {"integer", "null"}}}}, {"lane", laneSchema}, {"part", idSchema},
+						{"globalTranspose", enumSchema({"follow", "independent"})}},
 					{"track", "clip", "position"}),
 				resultSchema({"event"}), false},
 			addAudioEvent);

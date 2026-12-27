@@ -1645,6 +1645,36 @@ namespace
 	}
 }
 
+TEST_CASE("the rack's preset browser keeps Revert to Last Setting off for a built-in instrument", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json channel = synth.at("channel").at("id");
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	const auto parameter = [&]
+	{ return app.call("parameter.get", {{"channel", channel}, {"target", target}}).at("parameter").at("value"); };
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.3}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Alpha"}});
+	app.call("parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.7}});
+	app.call("instrument.savePreset", {{"channel", channel}, {"name", "Beta"}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, row(synth) + " .instrument-presets").size() == 1; }));
+	click(app, row(synth) + " .instrument-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return test::selectOptions(app, "#instrument-preset-list").size() == 2; }));
+	// No preset is current, so Revert would have nothing to return to.
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.3; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+	click(app, "#instrument-preset-list");
+	app.ui().key(std::nullopt, "Down");
+	click(app, "#instrument-preset-list");
+	click(app, "#instrument-preset-load");
+	REQUIRE(app.waitUntil([&] { return parameter() == 0.7; }));
+	CHECK(elements(app, "#instrument-preset-revert")[0].at("attributes").contains("disabled"));
+}
+
 TEST_CASE("the rack's preset browser renames removes and sets default instrument presets", "[ui]")
 {
 	presetLibraryUi(false);
@@ -1845,9 +1875,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	CHECK(disabled("#instrument-preset-default"));
 	CHECK(disabled("#instrument-preset-remove"));
 
-	// Loading a factory preset loads it into the live plugin and updates the reported values.
+	// Loading a factory preset loads it into the live plugin and updates the reported values; the browser stays open.
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1855,10 +1884,11 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -6.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	// The load job applies the value before job.finished reaches the browser, so wait until it can act again.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 
 	// Saving the live state as a user preset sends the attributes and lists the preset.
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	click(app, "#instrument-preset-name");
 	app.ui().text(std::nullopt, "Mine");
@@ -1888,7 +1918,6 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	// Loading another factory preset changes the values; loading the user preset restores them.
 	choosePreset("Soft");
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1896,8 +1925,7 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -24.0;
 		},
 		std::chrono::seconds(30)));
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	choosePreset("Mine");
 	CHECK(!disabled("#instrument-preset-remove"));
@@ -1932,7 +1960,6 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	REQUIRE(app.waitUntil([&] { return !isDefault(); }));
 	CHECK(defaultName().empty());
 	click(app, "#instrument-preset-load");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(
 		[&]
 		{
@@ -1940,10 +1967,10 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 			return v && *v == -6.0;
 		},
 		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 
 	// The open browser follows presets saved and removed by another client.
-	click(app, row(added) + " .instrument-presets");
-	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").size() == 1; }));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	app.call("plugin.savePreset", {{"slot", channel}, {"name", "Remote"}});
 	REQUIRE(app.waitUntil([&] { return options().size() == 4; }, std::chrono::seconds(30)));
