@@ -67,14 +67,11 @@
 		local function setHostedValue(st, id, value)
 			local parameter = st.hostedParameters[id]
 			if not parameter then return end
-			value = value or parameter.default
-			if parameter.value == value then return end
-			parameter.value = value
-			if st.playing[id] == nil then
-				st.updating = true
-				st.document:GetElementById("instrument-parameter-" .. id):SetAttribute("value", tostring(value))
-				st.updating = false
-			end
+			parameter.value = value or parameter.default
+			st.updating = true
+			st.document:GetElementById("instrument-parameter-" .. id):SetAttribute("value",
+				tostring(st.playing[id] or parameter.value))
+			st.updating = false
 		end
 		local function followHostedValues(st, before, set)
 			local previous = {}
@@ -329,9 +326,13 @@
 		function panels.copy(document)
 			local st = state(document)
 			local copied = {instrument = st.channel.instrument, values = {}}
-			local ok, result = call(st, gnubase.parameter.list, {channel = st.channel.id})
-			if not ok then return end
-			for _, parameter in ipairs(result.parameters) do
+			local parameters = st.parameters
+			if not st.hosted then
+				local ok, result = call(st, gnubase.parameter.list, {channel = st.channel.id})
+				if not ok then return end
+				parameters = result.parameters
+			end
+			for _, parameter in ipairs(parameters) do
 				if parameter.target.type == "instrument" and not parameter.file then
 					copied.values[#copied.values + 1] = {target = parameter.target, value = parameter.value}
 				end

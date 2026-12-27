@@ -1122,7 +1122,9 @@ namespace gnubase::engine
 			setValue(project, channel, parameter, newValue);
 			if (parameter.target.type == AutomationTargetType::Plugin &&
 				project.slots.count(parameter.target.slot) != 0)
+			{
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
+			}
 			else
 			{
 				Json changed = {{"channel", toJson(channel)}};
