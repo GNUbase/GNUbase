@@ -186,7 +186,7 @@ namespace gnubase::engine
 				return slot < delays.slots.size() ? delays.slots[slot] : 0;
 			}
 			case ModulationRoute::Source:
-				return 0;
+				return delays.instrument;
 			}
 			return 0;
 		}

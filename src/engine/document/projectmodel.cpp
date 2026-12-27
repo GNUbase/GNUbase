@@ -6304,7 +6304,7 @@ namespace gnubase::engine
 		AutomationPass& pass = m_automationPasses.at(lane.id);
 		const bool held = pass.held;
 		const double last = pass.lastValue;
-		punchOutLane(project, context, lane, pass, where, true);
+		punchOutLane(project, context, lane, pass, where, held && resumes, nullptr, true);
 		if (held && resumes)
 			deferFaderWrite(lane.id, last, destination, {}, true);
 	}
@@ -6495,7 +6495,10 @@ namespace gnubase::engine
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 		{
-			punchOutLane(project, context, *lane, pass, transport);
+			Json where = transport;
+			if (fader.position >= 0)
+				where["position"] = fader.position;
+			punchOutLane(project, context, *lane, pass, where);
 		}
 		else if (stamp != nullptr && stamp->playing && !transport.at("playing").get<bool>())
 		{
@@ -6507,7 +6510,7 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
-		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write)
+		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write, bool keepLast)
 	{
 		if (!pass.active)
 			return;
@@ -6604,10 +6607,10 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
-		// held.
+		// On/off switches like the mute always latch (p. 887). A held control or delayed fader jumping away also
+		// keeps its last value through the punch out, so the end of the audio already on its way keeps that value.
 		const AutomationWriteMode mode =
-			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
+			held || keepLast ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)

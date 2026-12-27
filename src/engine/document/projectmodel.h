@@ -1140,7 +1140,7 @@ namespace gnubase::engine
 		// playback jumped with Continue Writing on Transport Jump, so the pass ends keeping the last value, without the
 		// fill options.
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
-			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
+			const Json& transport, bool held = false, const AutomationWrite* write = nullptr, bool keepLast = false);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
 		// suspended, punches a running pass out (reference manual pp. 885, 892-893).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);

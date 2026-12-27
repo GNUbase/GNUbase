@@ -5483,7 +5483,8 @@ TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing 
 	}
 	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
 	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
-	const double expected = continues ? (retouch ? -9.0 : -3.0) : -15.0;
+	const double continued = retouch ? -9.0 : -3.0;
+	const double expected = continues ? continued : -15.0;
 	CHECK(std::any_of(resumed.begin(), resumed.end(),
 		[&](const Written& point) { return point.position == target && point.value == expected; }));
 }
