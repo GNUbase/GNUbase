@@ -214,6 +214,35 @@ namespace gnubase::midi
 			// With m_mutex held.
 			void sendNow(const audio::MidiMessage& message)
 			{
+				if (message.bytes[0] == 0xf0) // a SysEx goes out as one long message
+				{
+					MIDIHDR header{};
+					header.lpData = reinterpret_cast<LPSTR>(const_cast<uint8_t*>(message.bytes.data()));
+					header.dwBufferLength = message.size;
+					header.dwBytesRecorded = message.size;
+					if (midiOutPrepareHeader(m_handle, &header, sizeof(header)) != MMSYSERR_NOERROR)
+						return;
+					if (midiOutLongMsg(m_handle, &header, sizeof(header)) != MMSYSERR_NOERROR)
+						midiOutUnprepareHeader(m_handle, &header, sizeof(header));
+					else
+					{
+						// The header must stay valid until the driver is done with it. One that never gives it
+						// back, e.g. after its device was unplugged, would hold this port's lock forever: give up
+						// after a second and reset, which returns the buffers.
+						const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+						while (midiOutUnprepareHeader(m_handle, &header, sizeof(header)) == MIDIERR_STILLPLAYING)
+						{
+							if (std::chrono::steady_clock::now() >= giveUp)
+							{
+								midiOutReset(m_handle);
+								midiOutUnprepareHeader(m_handle, &header, sizeof(header));
+								break;
+							}
+							std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						}
+					}
+					return;
+				}
 				const DWORD packed =
 					message.bytes[0] | (DWORD{message.bytes[1]} << 8U) | (DWORD{message.bytes[2]} << 16U);
 				midiOutShortMsg(m_handle, packed);
