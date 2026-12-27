@@ -621,7 +621,7 @@ namespace gnubase::engine
 		ObjectId splitRight = 0;
 		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
-		std::vector<SideChainSource> sideChain;
+		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
 		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.

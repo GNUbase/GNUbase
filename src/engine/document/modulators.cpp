@@ -177,7 +177,10 @@ namespace gnubase::engine
 
 		// The modulator's side-chain sources (reference manual pp. 1075-1076), as plugin.set takes them for a slot,
 		// without input: a modulator has one side-chain input, at the port of its place among the track's modulators.
-		std::vector<SideChainSource> sideChainOf(const Project& project, const Modulator& modulator, const Json& json)
+		// While loading, a source that doesn't fit is left out and a level above the project's maximum comes down to
+		// it, instead of throwing and taking the whole modulator with it.
+		std::vector<SideChainSource> sideChainOf(
+			const Project& project, const Modulator& modulator, const Json& json, bool loading = false)
 		{
 			std::vector<SideChainSource> sources;
 			if (json.is_null())
@@ -185,16 +188,27 @@ namespace gnubase::engine
 			require(json.is_array(), "sideChain must be an array or null");
 			require(
 				hasSideChainInput(modulator.type), "only an Envelope Follower or Sample & Hold has a side-chain input");
-			require(json.size() <= g_maxSideChainSources,
+			require(loading || json.size() <= g_maxSideChainSources,
 				"at most " + std::to_string(g_maxSideChainSources) + " side-chain sources");
 			const ObjectId own = project.trackById.at(modulator.track).channel;
 			for (const Json& item : json)
 			{
+				if (loading && sources.size() >= g_maxSideChainSources)
+					break; // while loading, the ones past the limit go, not the whole modulator
 				SideChainSource source;
 				source.channel = item.at("channel").get<ObjectId>();
 				source.level = item.value("level", 0.0);
 				source.preFader = item.value("preFader", false);
 				const auto channel = project.channels.find(source.channel);
+				if (loading)
+				{
+					if (channel == project.channels.end() || channel->second.format == ChannelFormat::None ||
+						routingLoops(project, source.channel, own))
+						continue; // only this source goes
+					source.level = std::clamp(source.level, g_minChannelVolume, project.maxVolume);
+					sources.push_back(source);
+					continue;
+				}
 				require(channel != project.channels.end(),
 					"no channel " + std::to_string(source.channel) + " for a side-chain source");
 				require(channel->second.format != ChannelFormat::None, "a MIDI channel cannot be a side-chain source");
@@ -206,6 +220,16 @@ namespace gnubase::engine
 				sources.push_back(source);
 			}
 			return sources;
+		}
+
+		// Every side-chain source of a modulator that is on must not lead back to its track's channel: switching the
+		// bypass off checks them again, as setting them does (sideChainOf).
+		void checkSideChainLoops(const Project& project, const Modulator& modulator)
+		{
+			const ObjectId own = project.trackById.at(modulator.track).channel;
+			for (const SideChainSource& source : modulator.sideChain)
+				require(!routingLoops(project, source.channel, own),
+					"a side-chain from channel " + std::to_string(source.channel) + " would make a loop");
 		}
 
 		Json sideChainJson(const Modulator& modulator)
@@ -559,7 +583,7 @@ namespace gnubase::engine
 					setNodes(modulator, item.at("nodes"));
 				setTrigger(project, modulator, item.value("trigger", ObjectId{0}));
 				if (item.contains("sideChain") && hasSideChainInput(modulator.type))
-					modulator.sideChain = sideChainOf(project, modulator, item.at("sideChain"));
+					modulator.sideChain = sideChainOf(project, modulator, item.at("sideChain"), true);
 				project.modulators.push_back(std::move(modulator));
 			}
 			catch (const std::exception&)
@@ -1051,6 +1075,10 @@ namespace gnubase::engine
 				Modulator& modulator = modulatorOf(project, id);
 				modulator.name = parameters.value("name", modulator.name);
 				modulator.bypass = parameters.value("bypass", modulator.bypass);
+				// Switching the bypass off checks the side-chain sources again: a loop that came in while the
+				// modulator was bypassed must not reach the graph.
+				if (parameters.contains("bypass") && !modulator.bypass)
+					checkSideChainLoops(project, modulator);
 				setParameters(modulator, parameters.value("parameters", Json::object()));
 				if (parameters.contains("nodes"))
 					setNodes(modulator, parameters.at("nodes"));

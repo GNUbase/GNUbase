@@ -266,6 +266,20 @@ TEST_CASE("the LFO's waveforms and their shapes", "[unit]")
 	CHECK(cycle(LfoWaveform::Log, 0.0).at(4) < 0.1);
 }
 
+TEST_CASE("sample and hold waveforms hold a random value per cycle, the same in every render", "[unit]")
+{
+	const auto play = [](LfoWaveform waveform)
+	{ return Rig(ModulatorType::Lfo, {{P::Frequency, g_perStep / 4}, {P::LfoWave, lfo(waveform)}}).run(64); };
+	const std::vector<double> held = play(LfoWaveform::SampleHold1);
+	CHECK(held == play(LfoWaveform::SampleHold1));
+	CHECK(std::set<double>(held.begin(), held.end()).size() == 16);
+	for (size_t i = 0; i < held.size(); ++i)
+		CHECK(held[i] == held[i / 4 * 4]);
+	const std::vector<double> alternating = play(LfoWaveform::SampleHold2);
+	for (size_t i = 0; i < alternating.size(); ++i)
+		CHECK((alternating[i] >= 0.5) == (i / 4 % 2 == 0));
+}
+
 TEST_CASE("the envelope follower follows the level of its audio input", "[unit]")
 {
 	// An almost instant attack and release make the output the input's level of the step.
@@ -847,10 +861,10 @@ TEST_CASE("an envelope follower side-chained from another track moves the track'
 	run(track.client, "modulator.set",
 		{{"modulator", track.modulator},
 			{"sideChain", {{{"channel", sourceChannel}, {"level", 6.0}}}}}); // the sine's 0.5, doubled
-	// The follower's port on its channel's node is past the hosted instrument's 0.
+	// The follower's port on its channel's node is past the hosted instrument's side-chain inputs.
 	const RenderModulator rendered = track.rendered();
 	REQUIRE(rendered.sideChain.size() == 1);
-	CHECK(rendered.sideChain.at(0).input == 1);
+	CHECK(rendered.sideChain.at(0).input == static_cast<int>(g_maxSideChainInputs));
 	CHECK(rendered.sideChain.at(0).channel >= 0);
 	const double top = std::pow(10.0, 6.0 / 20.0);
 	track.connect({{"type", "volume"}}, 1.0 / top);
@@ -878,6 +892,126 @@ TEST_CASE("an envelope follower side-chained from another track moves the track'
 			.get<std::vector<float>>();
 	CHECK(loudest(own, 0, own.size()) == Approx(0.25F).margin(0.01));
 	CHECK(track.rendered().sideChain.empty());
+}
+
+TEST_CASE("an envelope follower hears what its own track plays: a clip, an instrument, not an unmonitored input",
+	"[integration]")
+{
+	// A clip of a constant 0.25 on the track, whose device input (a sine of 0.5) is not monitored: the follower's
+	// input is the clip alone (p. 1051), so the fader opens to 0.25 (-12 dB) and the clip plays at 0.0625.
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(48000, 0.25F);
+	gnubase::test::writeWav(dir.path() / "level.wav", audio);
+	const double top = std::pow(10.0, 6.0 / 20.0); // the fader's, whose range the depth is a part of
+
+	const auto clipOn = [&dir](Client& client, ObjectId track)
+	{
+		const Json media = run(client, "media.add", {{"path", (dir.path() / "level.wav").u8string()}});
+		const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+		run(client, "audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+	};
+	const auto follower = [](Client& client, ObjectId track, ObjectId& modulator)
+	{
+		modulator = run(client, "modulator.add",
+			{{"track", track}, {"type", "envelopeFollower"},
+				{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+						.at("modulator")
+						.at("id")
+						.get<ObjectId>();
+	};
+	const auto captureFrom = [](Client& client, int64_t start)
+	{
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", start}, {"frames", 40000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+
+	// A clip: with no input monitored, the follower hears only the clip.
+	{
+		Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
+		run(track.client, "channel.set", {{"channel", track.channel}, {"monitor", false}});
+		clipOn(track.client, track.track);
+		run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
+		track.connect({{"type", "volume"}}, 1.0 / top);
+		run(track.client, "transport.play");
+		const std::vector<float> samples = track.render(48000);
+		CHECK(loudest(samples, 24000, 47000) == Approx(0.0625F).margin(0.01));
+		// While the input is monitored, the follower hears it too: the clip and the sine together open the fader
+		// further, and the sine plays as well.
+		run(track.client, "channel.set", {{"channel", track.channel}, {"monitor", true}});
+		const std::vector<float> monitored = captureFrom(track.client, 49000);
+		CHECK(loudest(monitored, 0, monitored.size()) > 0.3F);
+	}
+
+	// An instrument: the follower on the instrument track hears the synth's notes, and with the threshold above
+	// their level nothing is processed.
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 2}});
+		const Json added = run(client, "track.add", {{"type", "instrument"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		constexpr int64_t beat = 1720320;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"position", 0}, {"length", 4 * beat}, {"pitch", 60}, {"velocity", 1.0}}}}});
+		ObjectId modulator = 0;
+		follower(client, track, modulator);
+		run(client, "channel.set", {{"channel", channel}, {"volume", -144.0}});
+		run(client, "modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 1.0 / top}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+				.at("samples")
+				.get<std::vector<float>>();
+		// The synth plays at 0.25: the follower hears it, opens the fader to 0.25 and the note plays at 0.0625.
+		CHECK(loudest(samples, 24000, 47000) == Approx(0.0625F).margin(0.02));
+		// A threshold above the note's level processes nothing: silence.
+		run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"threshold", 0.0}}}});
+		const std::vector<float> silent = captureFrom(client, 49000);
+		CHECK(loudest(silent, 0, silent.size()) < 1e-4F);
+	}
+}
+
+TEST_CASE("a bypassed modulator's side-chain source still counts in the routing loop check", "[unit]")
+{
+	Modulated track("envelopeFollower");
+	const Json effect = run(track.client, "track.add", {{"type", "effect"}}).at("track");
+	const ObjectId effectChannel = effect.at("channel").get<ObjectId>();
+	// Side-chain the follower from the effect channel: no loop yet, the track doesn't route there.
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"sideChain", {{{"channel", effectChannel}, {"level", 0.0}}}}});
+	CHECK(run(track.client, "modulator.list").at("modulators").at(0).at("sideChain").size() == 1);
+	// Bypass the modulator, then route the track to the effect channel: refused, the bypassed modulator's source
+	// would close a loop once the bypass goes off.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", true}});
+	CHECK_THAT(reject(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}}),
+		ContainsSubstring("loop"));
+	// The same while it is on.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
+	CHECK_THAT(reject(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}}),
+		ContainsSubstring("loop"));
+	// Setting a source that would loop while the modulator is bypassed is refused too.
+	const Json looping = {{{"channel", effectChannel}, {"level", 0.0}}};
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", true}});
+	CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", looping}}),
+		ContainsSubstring("loop"));
+	// With the track routed away again, the source fits and switching the bypass off is accepted.
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", 0}});
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"sideChain", {{{"channel", effectChannel}, {"level", 0.0}}}}});
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
+	CHECK(run(track.client, "modulator.list").at("modulators").at(0).at("bypass") == false);
 }
 
 TEST_CASE("a macro knob moves a built-in plugin's parameter and the pan", "[integration]")

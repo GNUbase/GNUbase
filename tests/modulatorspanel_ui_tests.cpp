@@ -264,8 +264,23 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0; }));
 	window.click("#modulators-slots .modulator-sidechain button[action=sidechainPre]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
+	// Another source adds as its own row, and one of them removes (a modulator can have eight, pp. 1075-1076).
+	window.click("#modulators-slots .modulator-sidechain button[action=sidechainAdd]");
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 2; }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").size() == 2; }));
+	window.click("#modulators-slots .sidechain-source[data-index=\"1\"] button[action=sidechainRemove]");
+	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 1; }));
 	window.click(toggle); // off again
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").empty(); }));
+	// On again: the source and its level come back, not lost (pp. 1075-1076).
+	window.click(toggle);
+	CHECK(window.wait(
+		[&]
+		{
+			const Json sideChain = window.modulators(track).at(0).at("sideChain");
+			return sideChain.size() == 1 && sideChain.at(0).at("channel") == sourceChannel &&
+				sideChain.at(0).at("level") == -6.0 && sideChain.at(0).at("preFader") == true;
+		}));
 	(void)follower;
 }
 
