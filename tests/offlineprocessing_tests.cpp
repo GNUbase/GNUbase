@@ -643,12 +643,12 @@ TEST_CASE("edits inside and across inserted silence work on the silence", "[inte
 {
 	const test::Audio audio = ramp(2);
 	const size_t channels = 2;
-	auto insertFrames = [channels](test::Audio& target, size_t at, size_t count)
+	auto insertFrames = [](test::Audio& target, size_t at, size_t count)
 	{
 		target.samples.insert(
 			target.samples.begin() + static_cast<std::ptrdiff_t>(at * channels), count * channels, 0.0F);
 	};
-	auto appendFrames = [channels](test::Audio& target, const test::Audio& from, size_t start, size_t end)
+	auto appendFrames = [](test::Audio& target, const test::Audio& from, size_t start, size_t end)
 	{
 		target.samples.insert(target.samples.end(),
 			from.samples.begin() + static_cast<std::ptrdiff_t>(start * channels),

@@ -1046,16 +1046,14 @@ namespace gnubase::engine
 					const time::Samples first = std::clamp<time::Samples>(std::llround(*start), 0, oldLength);
 					const time::Samples last = std::clamp<time::Samples>(std::llround(*end), first, oldLength);
 					if (last > first)
-						goneRanges.push_back({first, last});
+						goneRanges.emplace_back(first, last);
 				}
 				FrameMove moves{move, move, {}};
 				if (!goneRanges.empty())
 					moves.removed = [goneRanges](time::Samples frame)
 					{
-						for (const auto& [first, last] : goneRanges)
-							if (frame >= first && frame < last)
-								return true;
-						return false;
+						return std::any_of(goneRanges.begin(), goneRanges.end(),
+							[frame](const auto& range) { return frame >= range.first && frame < range.second; });
 					};
 				id = replaceClipMedia(project, model, context, {old.id, event, played, &moves},
 					[&](Clip& clip)

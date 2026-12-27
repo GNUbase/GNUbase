@@ -569,8 +569,9 @@ namespace gnubase::engine
 			ProcessRange range;
 			const std::optional<double> editStart = before.resolve(edit.start);
 			const std::optional<double> editEnd = before.resolve(edit.end);
-			require(editStart.has_value(), "the edited section is not in the clip anymore");
-			range.start = std::clamp<time::Samples>(std::llround(*editStart), 0, oldLength);
+			if (!editStart)
+				throw CommandError("the edited section is not in the clip anymore");
+			range.start = std::clamp<time::Samples>(std::llround(editStart.value()), 0, oldLength);
 			if (edit.type == "insertSilence")
 			{
 				range.end = range.start;
@@ -578,8 +579,9 @@ namespace gnubase::engine
 			}
 			else
 			{
-				require(editEnd.has_value(), "the edited section is not in the clip anymore");
-				range.end = std::clamp<time::Samples>(std::llround(*editEnd), range.start, oldLength);
+				if (!editEnd)
+					throw CommandError("the edited section is not in the clip anymore");
+				range.end = std::clamp<time::Samples>(std::llround(editEnd.value()), range.start, oldLength);
 				if (edit.type == "paste")
 					range.inserted = media.length - oldLength + (range.end - range.start);
 				else if (draw)
