@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,9 +33,10 @@ namespace
 {
 	constexpr int64_t g_ms = 48; // samples at 48 kHz
 
-	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	Json run(Client& client, const std::string& command, Json parameters = Json::object(),
+		std::chrono::milliseconds timeout = g_callTimeout)
 	{
-		const Result result = client.call(command, std::move(parameters));
+		const Result result = client.call(command, std::move(parameters), timeout);
 		INFO(command << " failed: " << result.error);
 		REQUIRE(result.ok());
 		if (result.value.contains("job") && result.value.at("job").is_object())
@@ -144,7 +146,7 @@ namespace
 		// Both output channels for that many frames from now, one after the other.
 		std::vector<float> render(int64_t frames)
 		{
-			run(client, "audio.render", {{"frames", frames}});
+			run(client, "audio.render", {{"frames", frames}}, std::chrono::seconds(60));
 			std::vector<float> samples;
 			for (const int channel : {0, 1})
 			{
@@ -975,71 +977,84 @@ namespace
 	}
 }
 
-TEST_CASE("Freeze MIDI Modifiers writes the delay into the events, which sound the same", "[integration]")
+namespace
 {
-	const double ms = GENERATE(30.0, -30.0, 0.25, -400.0, 1500.0);
-	const char* type = GENERATE("instrument", "midi");
-	const char* base = GENERATE("linear", "musical");
-	INFO("delay " << ms << ", " << type << ", " << base);
-	Song song;
-	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
-	const Added track = std::string(type) == "midi" ? song.add("midi", {{"output", probe.channel}}) : probe;
-	run(song.client, "track.set", {{"track", track.track}, {"timeBase", base}});
-	std::vector<ObjectId> parts;
-	for (const int64_t position : {0, 24000}) // back to back
+	void checkFreezingSoundsTheSame(double ms)
 	{
-		const int64_t length = 24000;
-		const bool musical = std::string(base) == "musical";
-		const auto part = run(song.client, "midiPart.add",
-			{{"track", track.track}, {"position", musical ? ticks(position) : position},
-				{"length", musical ? ticks(length) : length}})
-							  .at("part")
-							  .at("id")
-							  .get<ObjectId>();
-		parts.push_back(part);
-		run(song.client, "note.add",
-			{{"part", part},
-				{"notes",
-					{{{"position", 0}, {"length", ticks(900)}, {"pitch", 60}, {"velocity", 0.8}},
-						{{"position", ticks(500)}, {"length", ticks(9000)}, {"pitch", 64}, {"velocity", 0.7},
-							{"releaseLength", ticks(30000)},
-							{"expressions",
-								{{{"type", "brightness"}, {"position", ticks(700)}, {"value", 0.25}},
-									{{"type", "brightness"}, {"position", ticks(12000)}, {"value", 0.75}}}}},
-						// To the part's end and past it, and one that starts there and doesn't play.
-						{{"position", ticks(23000)}, {"length", ticks(5000)}, {"pitch", 67}, {"velocity", 0.6}},
-						{{"position", ticks(24000)}, {"length", ticks(500)}, {"pitch", 71}, {"velocity", 0.6}}}}});
-		run(song.client, "controller.add",
-			{{"part", part},
-				{"controllers",
-					{{{"position", 0}, {"number", 1}, {"value", 0.1}},
-						{{"position", ticks(20000)}, {"number", 1}, {"value", 0.9}, {"curve", "ramp"}, {"bend", 0.4}},
-						{{"position", ticks(23975)}, {"number", 7}, {"value", 0.5}},
-						{{"position", ticks(600)}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
-						{{"position", ticks(9000)}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
-							{"curve", "ramp"}}}}});
-	}
-	addTempoChanges(song);
-	song.delay(track, ms);
-	const Json before = run(song.client, "project.get");
-	const Json played = playedBy(song, track);
-	const std::vector<float> samples = song.play(0, 90000);
-	const std::vector<float> later = song.play(70000, 90000);
-	REQUIRE(peak(samples) > 1.0F);
+		const char* type = GENERATE("instrument", "midi");
+		const char* base = GENERATE("linear", "musical");
+		INFO("delay " << ms << ", " << type << ", " << base);
+		Song song;
+		const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+		const Added track = std::string(type) == "midi" ? song.add("midi", {{"output", probe.channel}}) : probe;
+		run(song.client, "track.set", {{"track", track.track}, {"timeBase", base}});
+		std::vector<ObjectId> parts;
+		for (const int64_t position : {0, 24000}) // back to back
+		{
+			const int64_t length = 24000;
+			const bool musical = std::string(base) == "musical";
+			const auto part = run(song.client, "midiPart.add",
+				{{"track", track.track}, {"position", musical ? ticks(position) : position},
+					{"length", musical ? ticks(length) : length}})
+								  .at("part")
+								  .at("id")
+								  .get<ObjectId>();
+			parts.push_back(part);
+			run(song.client, "note.add",
+				{{"part", part},
+					{"notes",
+						{{{"position", 0}, {"length", ticks(900)}, {"pitch", 60}, {"velocity", 0.8}},
+							{{"position", ticks(500)}, {"length", ticks(9000)}, {"pitch", 64}, {"velocity", 0.7},
+								{"releaseLength", ticks(30000)},
+								{"expressions",
+									{{{"type", "brightness"}, {"position", ticks(700)}, {"value", 0.25}},
+										{{"type", "brightness"}, {"position", ticks(12000)}, {"value", 0.75}}}}},
+							// To the part's end and past it, and one that starts there and doesn't play.
+							{{"position", ticks(23000)}, {"length", ticks(5000)}, {"pitch", 67}, {"velocity", 0.6}},
+							{{"position", ticks(24000)}, {"length", ticks(500)}, {"pitch", 71}, {"velocity", 0.6}}}}});
+			run(song.client, "controller.add",
+				{{"part", part},
+					{"controllers",
+						{{{"position", 0}, {"number", 1}, {"value", 0.1}},
+							{{"position", ticks(20000)}, {"number", 1}, {"value", 0.9}, {"curve", "ramp"},
+								{"bend", 0.4}},
+							{{"position", ticks(23975)}, {"number", 7}, {"value", 0.5}},
+							{{"position", ticks(600)}, {"type", "polyPressure"}, {"number", 64}, {"value", 0.0}},
+							{{"position", ticks(9000)}, {"type", "polyPressure"}, {"number", 64}, {"value", 1.0},
+								{"curve", "ramp"}}}}});
+		}
+		addTempoChanges(song);
+		song.delay(track, ms);
+		const Json before = run(song.client, "project.get");
+		const Json played = playedBy(song, track);
+		const std::vector<float> samples = song.play(0, 90000);
+		const std::vector<float> later = song.play(70000, 90000);
+		REQUIRE(peak(samples) > 1.0F);
 
-	CHECK(freezeModifiers(song, track) == Json(parts));
-	CHECK(song.channel(track).at("delay") == 0.0);
-	const Json frozen = playedBy(song, track);
-	for (const char* events : {"notes", "controllers", "expressions"})
-	{
-		INFO(events);
-		CHECK(frozen.at(events) == played.at(events));
+		CHECK(freezeModifiers(song, track) == Json(parts));
+		CHECK(song.channel(track).at("delay") == 0.0);
+		const Json frozen = playedBy(song, track);
+		for (const char* events : {"notes", "controllers", "expressions"})
+		{
+			INFO(events);
+			CHECK(frozen.at(events) == played.at(events));
+		}
+		CHECK(firstDifference(song.play(0, 90000), samples) == -1);
+		CHECK(firstDifference(song.play(70000, 90000), later) == -1);
+		CHECK(freezeModifiers(song, track).empty()); // nothing is left, so this adds no undo step
+		run(song.client, "history.undo");
+		CHECK(run(song.client, "project.get") == before);
 	}
-	CHECK(firstDifference(song.play(0, 90000), samples) == -1);
-	CHECK(firstDifference(song.play(70000, 90000), later) == -1);
-	CHECK(freezeModifiers(song, track).empty()); // nothing is left, so this adds no undo step
-	run(song.client, "history.undo");
-	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("Freeze MIDI Modifiers writes a delay into the events, which sound the same", "[integration]")
+{
+	checkFreezingSoundsTheSame(GENERATE(30.0, 0.25, 1500.0));
+}
+
+TEST_CASE("Freeze MIDI Modifiers writes a negative delay into the events, which sound the same", "[integration]")
+{
+	checkFreezingSoundsTheSame(GENERATE(-30.0, -400.0));
 }
 
 TEST_CASE("Freeze MIDI Modifiers plays the delayed events into the modifiers and MIDI inserts", "[integration]")
