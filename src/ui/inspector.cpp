@@ -108,6 +108,9 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="midiPan"><span class="inspector-label">Pan</span>)"
 			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
 			R"( title="MIDI Pan"/></div>)"
+			R"(<div class="inspector-row" row="delay"><span class="inspector-label">Delay</span>)"
+			R"(<valuefield control="delay" min="-2000" max="2000" default="0" step="1" decimals="2" unit="ms"/>)"
+			R"(</div>)"
 			R"(</div></div>)"
 			R"(<div class="inspector-section" data-i18n-help="help.inspector.routing" section="routing" label="Routing">)"
 			R"(<button class="section-header">Routing</button><div class="section-body">)"
@@ -2090,6 +2093,16 @@ namespace gnubase::ui
 		available("[row=midiVolume]", type == "midi");
 		available("[row=midiPan]", type == "midi");
 		available("[row=pan]", audio);
+		// The track's Delay (reference manual pp. 171-176), which a freeze file has in it.
+		const bool delays = type == "audio" || noteTrack;
+		available("[row=delay]", delays);
+		if (Rml::Element* delay = element("valuefield[control=delay]"); delay != nullptr && delays)
+		{
+			setAttribute(*delay, "value",
+				fieldValue(
+					stepKey(m_stepOwner, channel->at("id"), "delay"), widgets::format(channel->value("delay", 0.0F))));
+			setDisabled(*delay, frozenLocked);
+		}
 		available("[row=input]", type == "audio" || noteTrack);
 		// A MIDI track's patch (pp. 1108, 1113): by its device's patches, or by bank and program without one.
 		const Json* device = nullptr;
@@ -4138,7 +4151,7 @@ namespace gnubase::ui
 			learn(event.GetParameter<bool>("value", false));
 			return;
 		}
-		if (name == "volume" || name == "pan" || name == "midiVolume" || name == "midiPan")
+		if (name == "volume" || name == "pan" || name == "delay" || name == "midiVolume" || name == "midiPan")
 		{
 			// A drag, wheel turns or a held arrow key: one undo step.
 			const double number = event.GetParameter<float>("value", 0.0F);
@@ -4146,14 +4159,15 @@ namespace gnubase::ui
 			Json value = number;
 			if (name == "pan")
 				value = number / 100.0;
-			else if (name != "volume")
+			else if (name != "volume" && name != "delay")
 				value = std::lround(number); // a MIDI value
 			const Json step = {
 				{"command", "channel.set"}, {"parameters", {{"channel", channel}, {name, std::move(value)}}}};
+			const char* undoId = "undo.changeDelay";
+			if (name != "delay")
+				undoId = name == "volume" || name == "midiVolume" ? "undo.changeVolume" : "undo.changePan";
 			sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
-				static_cast<float>(number),
-				m_strings.text(name == "volume" || name == "midiVolume" ? "undo.changeVolume" : "undo.changePan"),
-				Json::array({step}));
+				static_cast<float>(number), m_strings.text(undoId), Json::array({step}));
 			return;
 		}
 		std::string key = name;

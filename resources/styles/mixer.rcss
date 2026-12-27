@@ -538,7 +538,8 @@ menu input.mixer-find-search
 	display: inline-block;
 }
 
-.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround
+.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround,
+.mixer-channel:not(.decoder) .mixer-decoder
 {
 	display: none;
 }

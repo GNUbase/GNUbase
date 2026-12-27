@@ -849,7 +849,8 @@ namespace gnubase::engine
 					{"stepCount", info.stepCount}, {"stepped", (info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0},
+					{"file", (info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
 					{"interpolated", parameter.interpolates}});
 			}
 			return list;
@@ -870,6 +871,7 @@ namespace gnubase::engine
 			parameter.automatable = item.at("automatable").get<bool>();
 			parameter.hidden = item.at("hidden").get<bool>();
 			parameter.readOnly = item.at("readOnly").get<bool>();
+			parameter.file = item.value("file", false);
 			parameter.value = item.at("value").get<double>();
 			parameter.interpolates = item.value("interpolated", false);
 			parameter.fromPlugin = true;
@@ -1707,8 +1709,11 @@ namespace gnubase::engine
 				"describe the preset (the Attribute Inspector, reference manual p. 568): category, subCategory, "
 				"style, subStyle, character, author and comment, as text; empty ones are left out, and saving replaces "
 				"the ones the name had. default true also makes it the plugin's default preset, as "
-				"plugin.setDefaultPreset does (Save as Default Preset, p. 569). Runs as a background job: the job's "
-				"result has name and file. Changes no project or history.",
+				"plugin.setDefaultPreset does (Save as Default Preset, p. 569). A parameter that automation or "
+				"modulation "
+				"moves is saved with its own value, and the live plugin gets its moved value back afterwards. Runs as "
+				"a "
+				"background job: the job's result has name and file. Changes no project or history.",
 				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"attributes", attributesSchema},
 								 {"default", booleanSchema}},
 					{"slot", "name"}),
@@ -1725,8 +1730,14 @@ namespace gnubase::engine
 				const ObjectId slotId = slot.id;
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.savePreset", {slot}, false, [this, start, slotId]
-					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Preset); },
+					"plugin.savePreset", {slot}, false,
+					[this, start, slotId]
+					{
+						const auto own = automatedStaticValues(m_project);
+						const auto found = own.find(slotId);
+						start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Preset,
+							found != own.end() ? found->second : std::map<uint32_t, double>{});
+					},
 					[slotId, name, file, attributes, start,
 						defaultOf = parameters.value("default", false) ? slot.plugin : std::string()](JobContext& job)
 					{
@@ -1854,8 +1865,10 @@ namespace gnubase::engine
 			{"plugin.copySettings", 1,
 				"Copies a slot's plugin settings for plugin.pasteSettings (reference manual p. 565): the live "
 				"plugin's state saved with the duplicate state context, kept in an engine-side clipboard, not in the "
-				"project or undo. The slot is an insert slot, or a hosted instrument's slot, which has its channel's "
-				"id (#73). Runs as a background job: when the job finishes, the clipboard holds the plugin id and "
+				"project or undo. A parameter that automation or modulation moves is saved with its own value, and the "
+				"live plugin gets its moved value back afterwards. The slot is an insert slot, or a hosted "
+				"instrument's slot, which has its channel's id (#73). Runs as a background job: when the job finishes, "
+				"the clipboard holds the plugin id and "
 				"state, and the job's result has plugin (the plugin id). The job fails if the slot has no plugin "
 				"instance or the plugin cannot save its state; the clipboard then keeps what it had, as when the job "
 				"is cancelled. Copies and pastes run one after the other in the order of their commands, whatever "
@@ -1870,8 +1883,14 @@ namespace gnubase::engine
 				const std::string plugin = slot.plugin;
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.copySettings", {slot}, true, [this, start, slotId]
-					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
+					"plugin.copySettings", {slot}, true,
+					[this, start, slotId]
+					{
+						const auto own = automatedStaticValues(m_project);
+						const auto found = own.find(slotId);
+						start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate,
+							found != own.end() ? found->second : std::map<uint32_t, double>{});
+					},
 					[slotId, plugin, start](JobContext& job)
 					{
 						const plugins::SlotInstances::StateResult saved = start->saved.result.get();
@@ -2105,7 +2124,7 @@ namespace gnubase::engine
 						start->first = !now.otherParameters.has_value();
 						const std::shared_ptr<const std::vector<uint8_t>> other = now.otherState;
 						require(start->first || other != nullptr, "the slot has no other A/B settings state");
-						start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate);
+						start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate, {});
 						if (!start->first)
 							start->loaded = m_slotPresets.load(slotId, [other](plugins::PluginSlot& processor)
 								{ return processor.loadState(*other, plugin::StateContext::Duplicate); });
@@ -2135,10 +2154,10 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}},
 				{"default", {{"type", "number"}}}, {"stepCount", {{"type", "integer"}}},
 				{"stepped", {{"type", "boolean"}}}, {"automatable", {{"type", "boolean"}}},
-				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
-				{"interpolated", {{"type", "boolean"}}}},
+				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"file", {{"type", "boolean"}}},
+				{"value", {{"type", "number"}}}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "name", "module", "unit", "minimum", "maximum", "default", "stepCount", "stepped", "automatable",
-				"hidden", "readOnly", "value"});
+				"hidden", "readOnly", "file", "value"});
 		addEdit(engine,
 			{"plugin.finishCompare", 1,
 				"Internal A/B settings compare job completion: stores the live plugin state the job saved in the bank "
@@ -2245,7 +2264,7 @@ namespace gnubase::engine
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
 					"plugin.applyCompare", {slot}, false, [this, start, slotId]
-					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
+					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate, {}); },
 					[slotId, plugin, start](JobContext& job)
 					{
 						const plugins::SlotInstances::StateResult live = start->saved.result.get();
@@ -2404,8 +2423,10 @@ namespace gnubase::engine
 				"reference manual pp. 570-571), replacing one of that name. The preset keeps the insert effects in "
 				"order with their plugin ids, names, bypass and active switches, parameter values and live plugin "
 				"states saved with the preset state context, and the channel's preFaderSlots divider; not its split "
-				"outputs, side-chain connections or A/B banks. Channels with audio and top-level busses have "
-				"inserts. Runs as a background "
+				"outputs, side-chain connections or A/B banks. A parameter that automation or modulation moves is "
+				"saved "
+				"with its own value, and the live plugin gets its moved value back afterwards. Channels with audio and "
+				"top-level busses have inserts. Runs as a background "
 				"job: the job's result has name and file. The file is FX Chain Presets/<name>.json in the settings "
 				"folder. Changes no project or history.",
 				objectSchema({{"channel", idSchema}, {"name", {{"type", "string"}}}}, {"channel", "name"}),
@@ -2432,10 +2453,13 @@ namespace gnubase::engine
 					"channel.saveFxChainPreset", chain, false,
 					[this, start, chain]
 					{
+						const auto own = automatedStaticValues(m_project);
 						for (const PresetSlot& slot : chain)
 						{
 							start->slots.push_back(m_project.slots.at(slot.id));
-							start->saves.push_back(m_slotPresets.saveState(slot.id, plugin::StateContext::Preset));
+							const auto found = own.find(slot.id);
+							start->saves.push_back(m_slotPresets.saveState(slot.id, plugin::StateContext::Preset,
+								found != own.end() ? found->second : std::map<uint32_t, double>{}));
 						}
 					},
 					[start, preFaderSlots, name, file](JobContext&)

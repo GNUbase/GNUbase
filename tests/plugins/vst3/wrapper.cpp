@@ -6,6 +6,7 @@
 
 #include "pluginhost/vst3/vst3ns.h"
 
+#include <ARA_API/ARAVST3.h>
 #include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/base/ipluginbase.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
@@ -203,6 +204,8 @@ namespace gnubase::testplugins
 								 public vst::Vst::IAudioProcessor,
 								 public vst::Vst::IEditController,
 								 public vst::Vst::IProcessContextRequirements,
+								 public ARA::IPlugInEntryPoint,
+								 public ARA::IPlugInEntryPoint2,
 								 public Host
 		{
 		public:
@@ -225,6 +228,10 @@ namespace gnubase::testplugins
 					return found(static_cast<vst::Vst::IEditController*>(this), obj);
 				if (sameId(interfaceId, vst::Vst::IProcessContextRequirements_iid))
 					return found(static_cast<vst::Vst::IProcessContextRequirements*>(this), obj);
+				if (pluginDescriptor().araFactory != nullptr && sameId(interfaceId, ARA::IPlugInEntryPoint_iid))
+					return found(static_cast<ARA::IPlugInEntryPoint*>(this), obj);
+				if (pluginDescriptor().araFactory != nullptr && sameId(interfaceId, ARA::IPlugInEntryPoint2_iid))
+					return found(static_cast<ARA::IPlugInEntryPoint2*>(this), obj);
 				*obj = nullptr;
 				return vst::kNoInterface;
 			}
@@ -239,6 +246,24 @@ namespace gnubase::testplugins
 					const std::unique_ptr<Vst3Plugin> owner(this);
 				}
 				return refs;
+			}
+
+			// ARA's entry points
+			const ARA::ARAFactory* PLUGIN_API getFactory() override
+			{
+				return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory());
+			}
+			const ARA::ARAPlugInExtensionInstance* PLUGIN_API bindToDocumentController(
+				ARA::ARADocumentControllerRef /*controller*/) override
+			{
+				return nullptr; // ARA 1 only
+			}
+			const ARA::ARAPlugInExtensionInstance* PLUGIN_API bindToDocumentControllerWithRoles(
+				ARA::ARADocumentControllerRef controller, ARA::ARAPlugInInstanceRoleFlags known,
+				ARA::ARAPlugInInstanceRoleFlags assigned) override
+			{
+				return static_cast<const ARA::ARAPlugInExtensionInstance*>(
+					m_core->bindToAra(controller, known, assigned));
 			}
 
 			// IPluginBase, for the component and the controller
@@ -420,6 +445,8 @@ namespace gnubase::testplugins
 					data.outputs[0].silenceFlags = 0;
 				}
 				block.frames = static_cast<uint32_t>(data.numSamples);
+				if (data.processContext != nullptr)
+					block.position = data.processContext->projectTimeSamples;
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
@@ -689,28 +716,32 @@ namespace gnubase::testplugins
 				return vst::kResultOk;
 			}
 
-			int32 PLUGIN_API countClasses() override { return 1; }
+			// The ARA test plugin has a second class, whose category and name say that it has ARA. Its instances would
+			// be ARA::IMainFactory, which GNUbase doesn't need.
+			int32 PLUGIN_API countClasses() override { return pluginDescriptor().araFactory != nullptr ? 2 : 1; }
 
 			tresult PLUGIN_API getClassInfo(int32 index, vst::PClassInfo* info) override
 			{
-				if (index != 0 || info == nullptr)
+				if (index < 0 || index >= countClasses() || info == nullptr)
 					return vst::kInvalidArgument;
 				*info = vst::PClassInfo();
 				classId(info->cid);
+				info->cid[0] = static_cast<char>(info->cid[0] ^ index);
 				info->cardinality = vst::PClassInfo::kManyInstances;
-				copyName(info->category, kVstAudioEffectClass);
+				copyName(info->category, index == 0 ? kVstAudioEffectClass : kARAMainFactoryClass);
 				copyName(info->name, pluginDescriptor().name);
 				return vst::kResultOk;
 			}
 
 			tresult PLUGIN_API getClassInfo2(int32 index, vst::PClassInfo2* info) override
 			{
-				if (index != 0 || info == nullptr)
+				if (index < 0 || index >= countClasses() || info == nullptr)
 					return vst::kInvalidArgument;
 				*info = vst::PClassInfo2();
 				classId(info->cid);
+				info->cid[0] = static_cast<char>(info->cid[0] ^ index);
 				info->cardinality = vst::PClassInfo::kManyInstances;
-				copyName(info->category, kVstAudioEffectClass);
+				copyName(info->category, index == 0 ? kVstAudioEffectClass : kARAMainFactoryClass);
 				copyName(info->name, pluginDescriptor().name);
 				info->classFlags = 0; // processor and controller are one object, so they can't be distributed
 				copyName(info->subCategories, subCategories());
@@ -722,12 +753,13 @@ namespace gnubase::testplugins
 
 			tresult PLUGIN_API getClassInfoUnicode(int32 index, vst::PClassInfoW* info) override
 			{
-				if (index != 0 || info == nullptr)
+				if (index < 0 || index >= countClasses() || info == nullptr)
 					return vst::kInvalidArgument;
 				*info = vst::PClassInfoW();
 				classId(info->cid);
+				info->cid[0] = static_cast<char>(info->cid[0] ^ index);
 				info->cardinality = vst::PClassInfo::kManyInstances;
-				copyName(info->category, kVstAudioEffectClass);
+				copyName(info->category, index == 0 ? kVstAudioEffectClass : kARAMainFactoryClass);
 				copyWide(info->name, std::size(info->name), pluginDescriptor().name);
 				info->classFlags = 0;
 				copyName(info->subCategories, subCategories());

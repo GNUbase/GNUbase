@@ -91,6 +91,15 @@ namespace gnubase::engine
 					percent(P::SurroundRearDivergence, "Rear Divergence"),
 					percent(P::SurroundHeightDivergence, "Height Divergence"), percent(P::SurroundLfe, "LFE Level"),
 					percent(P::SurroundSourceSize, "Source Size")});
+			list.insert(list.end(),
+				{onOff(P::DecoderFlipLeftRight, "Flip L/R"), onOff(P::DecoderFlipFrontBack, "Flip F/B"),
+					onOff(P::DecoderFlipTopBottom, "Flip T/B"), percent(P::DecoderLfe, "LFE"),
+					number(P::DecoderOutput, "Output", -24.0, 24.0, 0.0, "dB"),
+					onOff(P::DecoderFrontFocus, "Front Focus"),
+					number(P::DecoderOffFocus, "Off-Focus", -60.0, 0.0, -6.0, "dB"),
+					number(P::DecoderSize, "Size", 0.0, 180.0, 90.0, "°"), onOff(P::DecoderFollowHead, "Follow Head"),
+					number(P::DecoderAzimuth, "Azimuth", -180.0, 180.0, 0.0, "°"),
+					number(P::DecoderElevation, "Elevation", -90.0, 90.0, 0.0, "°")});
 			return list;
 		}
 

@@ -3,6 +3,7 @@
 
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/extensions.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -259,7 +260,8 @@ namespace gnubase::engine
 			},
 			[this](ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)
 			{ return m_audio->loadSlot(slot, std::move(action)); },
-			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
+			[this](ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
+			{ return m_audio->saveSlotState(slot, context, own); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); },
@@ -534,6 +536,7 @@ namespace gnubase::engine
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
 		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
+		m_audio->syncSettingsChanged();
 		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
@@ -887,6 +890,7 @@ namespace gnubase::engine
 					break;
 				}
 			}
+			m_project->extensionEditors().announceClosed(context);
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			// What a control shows changes with an event, so a command without one has no feedback to send.

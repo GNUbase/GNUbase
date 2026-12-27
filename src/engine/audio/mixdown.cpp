@@ -2625,6 +2625,8 @@ namespace gnubase::engine
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
 				}
+				if (first)
+					first = std::max<time::Samples>(*first, 0); // a track delay moves audio before the project start
 				time::Samples end = projectEnd();
 				if (!first || end <= *first)
 					throw CommandError("the project has no events to export");
