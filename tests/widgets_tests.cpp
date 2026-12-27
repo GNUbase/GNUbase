@@ -1469,6 +1469,29 @@ TEST_CASE("in a menu bar the mouse and Left and Right move between the open menu
 	CHECK_FALSE(visible(app, "#help"));
 }
 
+TEST_CASE("moving from one open menu of a menu bar to the next lays out the document once", "[ui]")
+{
+	// Each layout comes with a restyle of the whole document, which showed as a delay in the project window (#3175).
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const LayoutProbe probe(document);
+	click(app, "#plain");
+	click(app, "#file-title");
+	REQUIRE(visible(app, "#file"));
+	LayoutProbe::take();
+	Rml::Context& context = app.main().context();
+	const Json title = element(app, "#view-title").at("box");
+	context.ProcessMouseMove(title.at("x").get<int>() + 2, title.at("y").get<int>() + 2, 0);
+	CHECK(document.GetElementById("view")->IsClassSet("open"));
+	CHECK(!document.GetElementById("file")->IsClassSet("open"));
+	CHECK(LayoutProbe::take() == 1);
+	CHECK(context.GetFocusElement() == document.GetElementById("view"));
+	// It gives the focus back to what had it before the first menu.
+	app.ui().key(std::nullopt, "Escape");
+	CHECK_FALSE(visible(app, "#view"));
+	CHECK(focused(app, "#plain"));
+}
+
 TEST_CASE("Alt opens the menu bar's first menu on Windows and Linux, and closes it again", "[ui]")
 {
 	test::UiApp app;
