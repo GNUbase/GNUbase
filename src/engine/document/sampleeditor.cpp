@@ -13,6 +13,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/snap.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 
@@ -171,32 +172,239 @@ namespace gnubase::engine
 			}
 		};
 
-		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples length)
+		// How many frames the clip's warp plays a frame of audio for at a clip frame: the slope of map up to it.
+		double localSlope(const std::vector<dsp::WarpPoint>& map, double frame)
 		{
-			warp.gridStart = std::min(range.moveAnchor(warp.gridStart), std::max<time::Samples>(0, length - 1));
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(),
-								 [&](const BeatEdit& beat) { return range.contains(beat.frame); }),
-				warp.beats.end());
-			for (BeatEdit& beat : warp.beats)
-				beat.frame = range.moveAnchor(beat.frame);
-			warp.beats.erase(std::remove_if(warp.beats.begin(), warp.beats.end(), [&](const BeatEdit& beat)
-								 { return beat.frame <= warp.gridStart || beat.frame >= length; }),
-				warp.beats.end());
-			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(), [&](const WarpMarker& marker)
-								   { return range.contains(marker.position) || range.contains(marker.target); }),
-				warp.markers.end());
-			for (WarpMarker& marker : warp.markers)
+			const auto next = std::lower_bound(map.begin(), map.end(), frame,
+				[](const dsp::WarpPoint& point, double value) { return point.source < value; });
+			size_t index = static_cast<size_t>(next - map.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, map.size() - 2);
+			const dsp::WarpPoint& a = map[index];
+			const dsp::WarpPoint& b = map[index + 1];
+			return (b.target - a.target) / (b.source - a.source);
+		}
+
+		// How many frames the clip's warp plays a frame of audio for just after a clip frame: the slope of map at it.
+		double localSlopeAfter(const std::vector<dsp::WarpPoint>& map, double frame)
+		{
+			const auto next = std::upper_bound(map.begin(), map.end(), frame,
+				[](double value, const dsp::WarpPoint& point) { return value < point.source; });
+			size_t index = static_cast<size_t>(next - map.begin());
+			if (index > 0)
+				--index;
+			index = std::min(index, map.size() - 2);
+			const dsp::WarpPoint& a = map[index];
+			const dsp::WarpPoint& b = map[index + 1];
+			return (b.target - a.target) / (b.source - a.source);
+		}
+
+		// Markers sorted by position, with those outside the clip or not after the one before removed.
+		std::vector<WarpMarker> settledMarkers(std::vector<WarpMarker> markers, time::Samples length)
+		{
+			std::sort(markers.begin(), markers.end(), [](const WarpMarker& a, const WarpMarker& b)
+				{ return std::tie(a.position, a.target) < std::tie(b.position, b.target); });
+			std::vector<WarpMarker> kept;
+			WarpMarker before;
+			for (const WarpMarker& marker : markers)
 			{
-				marker.position = range.moveAnchor(marker.position);
-				marker.target = range.moveAnchor(marker.target);
+				if (marker.position <= 0 || marker.target <= 0 || marker.position >= length ||
+					marker.target >= length || marker.position <= before.position || marker.target <= before.target)
+					continue;
+				kept.push_back(marker);
+				before = marker;
 			}
-			warp.markers.erase(std::remove_if(warp.markers.begin(), warp.markers.end(),
-								   [&](const WarpMarker& marker)
-								   {
-									   return marker.position <= 0 || marker.target <= 0 || marker.position >= length ||
-										   marker.target >= length;
-								   }),
-				warp.markers.end());
+			return kept;
+		}
+
+		// Moves the definition grid's start and edited beats with the audio: in front of the edit they stay, behind it
+		// they move by the clip's change in length, and those inside replaced audio go, the grid start collapsing to
+		// the splice. Grid anchors are frames of what the clip's warp plays, not of the audio.
+		void moveGridAnchors(
+			ClipWarp& warp, double heardStart, double heardEnd, double delta, bool insertion, time::Samples length)
+		{
+			const auto moved = [&](double frame)
+			{
+				if (insertion)
+					return frame < heardStart ? frame : frame + delta;
+				if (frame < heardStart)
+					return frame;
+				if (frame < heardEnd)
+					return heardStart;
+				return frame + delta;
+			};
+			warp.gridStart = std::min<time::Samples>(
+				static_cast<time::Samples>(std::llround(moved(static_cast<double>(warp.gridStart)))),
+				std::max<time::Samples>(0, length - 1));
+			std::vector<BeatEdit> beats;
+			beats.reserve(warp.beats.size());
+			time::Samples previous = warp.gridStart;
+			for (const BeatEdit& edit : warp.beats)
+			{
+				const auto frame = static_cast<double>(edit.frame);
+				if (!insertion && frame >= heardStart && frame < heardEnd)
+					continue;
+				const auto next = static_cast<time::Samples>(std::llround(moved(frame)));
+				if (next > previous && next < length)
+				{
+					beats.push_back({edit.beat, next});
+					previous = next;
+				}
+			}
+			warp.beats = std::move(beats);
+		}
+
+		void processWarp(ClipWarp& warp, const ProcessRange& range, time::Samples oldLength, time::Samples length)
+		{
+			const std::vector<dsp::WarpPoint> old = clipWarpMap(warp, oldLength);
+			if (range.end == range.start)
+			{
+				// Insert Silence: markers at its start and end, as many frames apart in both, so the silence plays its
+				// own length and everything behind it moves by exactly that.
+				const auto start = static_cast<double>(range.start);
+				const double heardStart = dsp::warpTarget(old, start);
+				std::vector<WarpMarker> markers;
+				markers.reserve(warp.markers.size() + 2);
+				bool markerAtStart = false;
+				for (const WarpMarker& marker : warp.markers)
+				{
+					WarpMarker next = marker;
+					if (marker.position >= range.start)
+					{
+						next.position += range.inserted;
+						next.target += range.inserted;
+						markerAtStart = markerAtStart || marker.position == range.start;
+					}
+					markers.push_back(next);
+				}
+				const auto startTarget = static_cast<time::Samples>(std::llround(heardStart));
+				if (range.start > 0 && localSlope(old, start) != 1.0)
+					markers.push_back({range.start, startTarget});
+				if (localSlopeAfter(old, start) != 1.0 && !markerAtStart)
+					markers.push_back({range.start + range.inserted,
+						static_cast<time::Samples>(std::llround(heardStart + static_cast<double>(range.inserted)))});
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardStart, static_cast<double>(range.inserted), true, length);
+				warp.quantizeOrigin.reset();
+				warp.created.clear();
+				return;
+			}
+			const auto start = static_cast<double>(range.start);
+			const auto end = static_cast<double>(range.end);
+			const double heardStart = dsp::warpTarget(old, start);
+			const double heardEnd = dsp::warpTarget(old, end);
+			const time::Samples change = range.inserted - (range.end - range.start);
+			if (range.inserted == 0)
+			{
+				// Cut and Delete: markers in front stay, while markers behind move by the clip's change in length and
+				// keep their sections' stretch. Only the section between the splice and the first marker behind kept
+				// takes up the difference; if it would leave the real-time range, that marker goes and the next one,
+				// or the clip's end, is used. A marker at the splice keeps the audio in front playing as it did.
+				std::vector<WarpMarker> front;
+				std::vector<WarpMarker> behind;
+				bool markerAtStart = false;
+				for (const WarpMarker& marker : warp.markers)
+				{
+					if (marker.position <= range.start)
+					{
+						front.push_back(marker);
+						markerAtStart = markerAtStart || marker.position == range.start;
+					}
+					else if (marker.position >= range.end)
+					{
+						behind.push_back({static_cast<time::Samples>(marker.position + change),
+							static_cast<time::Samples>(marker.target + change)});
+					}
+				}
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				const double stretch = warp.stretch > 0.0 ? warp.stretch : 1.0;
+				std::vector<WarpMarker> keptBehind;
+				double tailSlope = 0.0;
+				bool hasTail = false;
+				if (range.start < length)
+				{
+					for (size_t i = 0; i < behind.size(); ++i)
+					{
+						const WarpMarker& marker = behind[i];
+						if (marker.position <= range.start || static_cast<double>(marker.target) <= heardStart ||
+							marker.position >= length || marker.target >= length)
+							continue;
+						const double slope = (static_cast<double>(marker.target) - heardStart) /
+							static_cast<double>(marker.position - range.start);
+						if (slope * stretch < limits.minRatio || slope * stretch > limits.maxRatio)
+							continue;
+						keptBehind.push_back(marker);
+						tailSlope = slope;
+						hasTail = true;
+						for (size_t j = i + 1; j < behind.size(); ++j)
+							if (behind[j].position > keptBehind.back().position &&
+								behind[j].target > keptBehind.back().target && behind[j].position < length &&
+								behind[j].target < length)
+								keptBehind.push_back(behind[j]);
+						break;
+					}
+					if (!hasTail)
+					{
+						// Even the clip's end would leave the range: the last section takes the difference.
+						tailSlope = (static_cast<double>(length) - heardStart) /
+							(static_cast<double>(length) - static_cast<double>(range.start));
+						hasTail = true;
+					}
+				}
+				std::vector<WarpMarker> markers = std::move(front);
+				if (!markerAtStart && range.start > 0 && hasTail && range.start < length && heardStart > 0.0 &&
+					heardStart < static_cast<double>(length) && std::abs(tailSlope - localSlope(old, start)) > 1e-12)
+					markers.push_back({range.start, static_cast<time::Samples>(std::llround(heardStart))});
+				markers.insert(markers.end(), keptBehind.begin(), keptBehind.end());
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardEnd, static_cast<double>(change), false, length);
+			}
+			else
+			{
+				// Paste: the pasted audio plays between two markers at the splice, and everything outside the splice
+				// keeps its timing unless the pasted section would leave the real-time range.
+				const double removedHeard = heardEnd - heardStart;
+				const auto delta = static_cast<double>(change);
+				const auto inserted = static_cast<double>(range.inserted);
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				const double stretch = warp.stretch > 0.0 ? warp.stretch : 1.0;
+				const double pastedHeard = std::clamp(
+					removedHeard + delta, limits.minRatio / stretch * inserted, limits.maxRatio / stretch * inserted);
+				const double slope = pastedHeard / inserted;
+				const double targetShift = pastedHeard - removedHeard;
+				const std::vector<WarpMarker> original = warp.markers;
+				std::vector<WarpMarker> markers;
+				markers.reserve(original.size() + 2);
+				WarpMarker before;
+				bool hasAtEnd = false;
+				for (const WarpMarker& marker : original)
+				{
+					const auto target = static_cast<double>(marker.target);
+					if (range.contains(marker.position) || (target >= heardStart && target < heardEnd))
+						continue;
+					WarpMarker next = marker;
+					if (marker.position >= range.end)
+					{
+						next.position += static_cast<time::Samples>(delta);
+						next.target = static_cast<time::Samples>(std::llround(target + targetShift));
+					}
+					if (next.position <= before.position || next.target <= before.target || next.position <= 0 ||
+						next.target <= 0 || next.position >= length || next.target >= length)
+						continue;
+					hasAtEnd = hasAtEnd || next.position == range.start + range.inserted;
+					markers.push_back(next);
+					before = next;
+				}
+				if (range.start > 0 && std::abs(localSlope(old, start) - slope) > 1e-12)
+					markers.push_back({range.start, static_cast<time::Samples>(std::llround(heardStart))});
+				if (range.start + range.inserted < length && !hasAtEnd &&
+					std::abs(localSlopeAfter(old, end) - slope) > 1e-12)
+					markers.push_back({range.start + range.inserted,
+						static_cast<time::Samples>(std::llround(heardStart + pastedHeard))});
+				warp.markers = settledMarkers(std::move(markers), length);
+				moveGridAnchors(warp, heardStart, heardEnd, delta, false, length);
+			}
 			warp.quantizeOrigin.reset();
 			warp.created.clear();
 		}
@@ -396,7 +604,7 @@ namespace gnubase::engine
 				[&](Clip& changed)
 				{
 					if (!draw)
-						processWarp(changed.warp, range, media.length);
+						processWarp(changed.warp, range, oldLength, media.length);
 					// A new start or end of the file doesn't have the bounced one's fade.
 					if (parameters.at("start") == 0)
 						changed.fadedIn = false;
@@ -483,9 +691,20 @@ namespace gnubase::engine
 					"all copies, including inactive track versions. Sampler tracks and drum pads count as users too. "
 					"Without another user, omitting sharedCopies edits the clip in place and keeps its region ids. "
 					"Locked events/parts and frozen "
-					"tracks refuse edits. Grid points and warp anchors inside replaced audio are removed; surviving "
-					"anchors move with the samples and keep their beat numbers. Event fades follow played time "
-					"through the old and new warp. Paste converts to the target's "
+					"tracks refuse edits. Warp markers in front of the edit stay; a marker goes at the splice, at the "
+					"target where the edit's start is heard, when the stretch changes there. Markers behind move by "
+					"the clip's change in length in position and target and keep their sections' stretch; the section "
+					"between the splice and the next marker takes up the difference, and if that would leave the "
+					"real-time range, that marker is dropped for the next one or the clip's end, or the last section "
+					"takes the difference. The tempo stays; the grid start and edited beats in front of the edit "
+					"stay, those behind move by the change in length, and those inside replaced audio are removed, "
+					"the grid start collapsing to the splice. Insert Silence adds a marker at its start and one at "
+					"its end, as many frames apart in both, so the silence plays its own length and everything behind "
+					"it moves by that. Paste plays the pasted audio between markers at the splice, spanning the "
+					"replaced audio's heard length plus the clip's change in length, clamped to the real-time range, "
+					"with the last section taking the difference. Event fades follow played time through the old and "
+					"new warp. Paste converts to the "
+					"target's "
 					"sample rate and default speaker arrangement, using engine downmix gains and unity mono "
 					"duplication. "
 					"Unknown channel counts map by index with silent extra channels. Writes new "

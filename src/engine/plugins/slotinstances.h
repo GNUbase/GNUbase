@@ -104,6 +104,7 @@ namespace gnubase::engine::plugins
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
 		// [command thread] The slot plugin's audio output ports, or none for no slot or while its plugin isn't made.
 		std::vector<plugin::AudioPortInfo> outputPorts(uint64_t slot) const;
+		std::vector<plugin::AudioPortInfo> sideChainInputs(uint64_t slot) const;
 		// [command thread] The slot plugin's remote control pages, or none for no slot or plugin, or a plugin without
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;
@@ -191,7 +192,7 @@ namespace gnubase::engine::plugins
 			uint64_t generation = 0;
 			std::future<StateResult> result;
 		};
-		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+		PendingSave saveState(uint64_t slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 
 		// What a slot's plugin holds now, for what stores or copies the slot (#2937). It is newer than the slot's own
 		// state once the plugin changed something by itself, such as a patch chosen in its editor.

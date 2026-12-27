@@ -264,7 +264,8 @@ namespace gnubase::app
 				"editor.",
 				nullptr},
 			{"view.autoScroll",
-				"Switches the auto-scroll of the project window, or of the focused key or drum editor, on or off.",
+				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
+				"or off.",
 				"F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
@@ -715,7 +716,17 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
+					[this](uint64_t channel, bool generic)
+					{
+						m_shell.post(
+							[this, channel, generic]
+							{
+								if (generic)
+									openInstrumentPanel(channel);
+								else
+									editInstrument(channel);
+							});
+					},
 					[this](uint64_t track)
 					{
 						m_shell.post(
@@ -1235,6 +1246,9 @@ namespace gnubase::app
 		m_keys.bind({"Mod+T", "window.tempoTrack"});
 		m_keys.add({"window.arranger", "Opens or closes the arranger editor.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleArranger(); }); }});
+		m_keys.add({"window.admAuthoring", "Opens or closes the ADM authoring window.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
@@ -1745,6 +1759,14 @@ namespace gnubase::app
 					ui::parseTime(ui::TimeFormat::Timecode, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
 			});
+		// For panels that measure how long a button was held, like the control room's Talk: seconds since the UI
+		// started, with fractions, where os.time counts whole seconds only.
+		m_lua.addFunction("ui.elapsedTime",
+			[](const engine::Json&)
+			{
+				auto* system = Rml::GetSystemInterface();
+				return engine::Json(system != nullptr ? system->GetElapsedTime() : 0.0);
+			});
 		m_keys.add({"window.preferences",
 			"Opens the settings window on the user's preferences, page by page, with their presets.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("preferences"); }});
@@ -2211,9 +2233,9 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
-				// F switches the focused key or drum editor's own auto-scroll (pp. 316, 1192).
+				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -2254,6 +2276,7 @@ namespace gnubase::app
 				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
+		addExtensions();
 		addHarmonyVoices();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
@@ -3131,7 +3154,14 @@ namespace gnubase::app
 			instances.push_back(entry.instance);
 		}
 		for (const uint64_t instance : instances)
-			m_binding.send("pluginhost.reload", {{"instance", instance}});
+			m_binding.send("pluginhost.reload", {{"instance", instance}},
+				[this, instance](const engine::Result& result)
+				{
+					// An instance that is gone, such as that of an extension's editor, has nothing left to reload.
+					if (!result.ok())
+						pluginReloaded({{"instance", instance}, {"error", result.error}},
+							result.error == "no plugin instance " + std::to_string(instance));
+				});
 	}
 
 	void AppUi::pluginReloaded(const engine::Json& recovery, bool recovered)
@@ -3467,6 +3497,7 @@ namespace gnubase::app
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
 		m_recentProjectsMenu.reset();
+		m_extensionsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -3600,6 +3631,10 @@ namespace gnubase::app
 		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
 			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
 				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
+		if (Rml::Element* extensions = document.GetElementById("extensions-menu"))
+			m_extensionsMenu = std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
+				[this](const std::string& plugin)
+				{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -3891,6 +3926,18 @@ namespace gnubase::app
 			return;
 		}
 		openWindow(m_arrangerWindow, "arranger", "Arranger", {640, 360}, "arranger-editor.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleAdmAuthoring()
+	{
+		if (m_shell.find(m_admWindow) != nullptr)
+		{
+			m_shell.close(m_admWindow);
+			m_docking.saveWindows();
+			return;
+		}
+		openWindow(m_admWindow, "admAuthoring", m_strings.text("adm.title"), {760, 420}, "adm-authoring.rml").Show();
 		m_docking.saveWindows();
 	}
 
@@ -5726,11 +5773,18 @@ namespace gnubase::app
 				return;
 			}
 		if (id == "view.autoScroll")
+		{
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
 				return;
 			}
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->toggleAutoScroll();
+				return;
+			}
+		}
 		// The nudge commands act on the focused audio part editor's selected events.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))

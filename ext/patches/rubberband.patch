@@ -3,7 +3,7 @@ GNUbase's changes to Rubber Band Library v4.0.0 (ext/rubberband), applied to a c
 by src/engine/CMakeLists.txt; docs/dependencies.md explains why. Text before the first diff is ignored by git apply.
 
 diff --git a/src/common/BQResampler.cpp b/src/common/BQResampler.cpp
-index 153f9cc..bcceb92 100644
+index 153f9cc..96a6747 100644
 --- a/src/common/BQResampler.cpp
 +++ b/src/common/BQResampler.cpp
 @@ -72,6 +72,13 @@ BQResampler::BQResampler(Parameters parameters, int channels) :
@@ -20,7 +20,7 @@ index 153f9cc..bcceb92 100644
      int buffer_reserve = 1000 * m_channels;
      m_state_a.phase_info.reserve(phase_reserve);
      m_state_a.buffer.reserve(buffer_reserve);
-@@ -113,6 +120,14 @@ BQResampler::reset()
+@@ -113,6 +120,16 @@ BQResampler::reset()
  {
      m_initialised = false;
      m_fade_count = 0;
@@ -32,10 +32,12 @@ index 153f9cc..bcceb92 100644
 +        s->fill = 0;
 +        s->current_channel = 0;
 +    }
++    m_s = &m_state_a;
++    m_fade = &m_state_b;
  }
  
  BQResampler::QualityParams::QualityParams(Quality q)
-@@ -556,7 +571,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+@@ -556,7 +573,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
              target_state.buffer = prev_state.buffer;
              target_state.fill = prev_state.fill;
          } else {
@@ -44,7 +46,7 @@ index 153f9cc..bcceb92 100644
              for (int i = 0; i < prev_state.fill; ++i) {
                  int offset = i - prev_state.centre;
                  int new_ix = offset + target_state.centre;
-@@ -575,7 +590,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+@@ -575,7 +592,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
              target_state.current_phase = n_phases - 1;
          }
      } else {
@@ -213,7 +215,7 @@ index f0958d1..3f8da94 100644
      
      void advance(process_t *const *outPhase,
 diff --git a/src/finer/R3Stretcher.h b/src/finer/R3Stretcher.h
-index 91fdb74..6da7cd0 100644
+index 91fdb74..3d11d6a 100644
 --- a/src/finer/R3Stretcher.h
 +++ b/src/finer/R3Stretcher.h
 @@ -175,6 +175,11 @@ protected:
@@ -228,13 +230,16 @@ index 91fdb74..6da7cd0 100644
              v_zero(prevMag.data(), prevMag.size());
              v_zero(pendingKick.data(), pendingKick.size());
              v_zero(accumulator.data(), accumulator.size());
-@@ -257,6 +262,9 @@ protected:
+@@ -257,6 +262,12 @@ protected:
              segmentation = BinSegmenter::Segmentation();
              prevSegmentation = BinSegmenter::Segmentation();
              nextSegmentation = BinSegmenter::Segmentation();
 +            // GNUbase: the next frame's band edges, phase reset range
 +            // and kick start from the guidance of the one before
 +            guidance = Guide::Guidance();
++            for (size_t i = 0; i < classification.size(); ++i) {
++                classification[i] = BinClassifier::Classification::Residual;
++            }
              for (size_t i = 0; i < nextClassification.size(); ++i) {
                  nextClassification[i] = BinClassifier::Classification::Residual;
              }

@@ -253,6 +253,11 @@ namespace gnubase::engine
 		}
 	}
 
+	std::vector<dsp::WarpPoint> clipWarpMap(const ClipWarp& warp, time::Samples length)
+	{
+		return markerMap(warp, static_cast<double>(length));
+	}
+
 	dsp::StretchAlgorithm stretchAlgorithm(const ClipWarp& warp)
 	{
 		return {dsp::stretchPresetFromString(warp.preset).value_or(dsp::StretchPreset::Quality),
@@ -573,24 +578,23 @@ namespace gnubase::engine
 			std::max(clip.warp.stretch, limits.maxRatio / longest * (1.0 - inside))};
 	}
 
-	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
-		time::Samples oldLength, time::Samples length, double sampleRate)
+	HeardMap heardMap(
+		const std::vector<dsp::WarpPoint>& old, const std::function<double(double)>& at, std::vector<double> breaks)
 	{
-		const auto oldEnd = static_cast<double>(oldLength);
-		const std::vector<dsp::WarpPoint> old = markerMap(warp, oldEnd);
+		const double oldEnd = old.back().source;
 		breaks.erase(std::remove_if(breaks.begin(), breaks.end(),
 						 [oldEnd](double frame) { return frame <= 0.0 || frame >= oldEnd; }),
 			breaks.end());
 		std::sort(breaks.begin(), breaks.end());
 		// Where audio was heard, to where it is heard now: each stretch of it is as many times as long as its frames.
-		std::vector<dsp::WarpPoint> heard{{0.0, 0.0}};
-		std::vector<double> bends;
+		HeardMap heard;
+		heard.map.push_back({0.0, 0.0});
 		double from = 0.0;
 		const auto stretchTo = [&](double to)
 		{
 			const double end = dsp::warpTarget(old, to);
-			heard.push_back(
-				{end, heard.back().target + ((end - heard.back().source) * (at(to) - at(from)) / (to - from))});
+			heard.map.push_back(
+				{end, heard.map.back().target + ((end - heard.map.back().source) * (at(to) - at(from)) / (to - from))});
 			from = to;
 		};
 		for (const double frame : breaks)
@@ -598,9 +602,19 @@ namespace gnubase::engine
 			if (frame - from < 1e-6)
 				continue;
 			stretchTo(frame);
-			bends.push_back(heard.back().source);
+			heard.breaks.push_back(heard.map.back().source);
 		}
 		stretchTo(oldEnd);
+		return heard;
+	}
+
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
+		time::Samples oldLength, time::Samples length, double sampleRate)
+	{
+		const auto oldEnd = static_cast<double>(oldLength);
+		const std::vector<dsp::WarpPoint> old = markerMap(warp, oldEnd);
+		HeardMap heard = heardMap(old, at, std::move(breaks));
+		std::vector<double> bends = std::move(heard.breaks);
 		// Shorter audio can bring anchors together: only those that still come one after the other stay.
 		WarpMarker before;
 		double lastKept = 0.0; // the target it had
@@ -608,8 +622,8 @@ namespace gnubase::engine
 		for (const WarpMarker& marker : warp.markers)
 		{
 			const auto target = static_cast<double>(marker.target);
-			const WarpMarker next{
-				std::llround(at(static_cast<double>(marker.position))), std::llround(dsp::warpTarget(heard, target))};
+			const WarpMarker next{std::llround(at(static_cast<double>(marker.position))),
+				std::llround(dsp::warpTarget(heard.map, target))};
 			if (next.position <= before.position || next.target <= before.target || next.position >= length ||
 				next.target >= length)
 				continue;
@@ -619,7 +633,8 @@ namespace gnubase::engine
 		}
 		// The clip's end always plays at its end, so a section behind the last marker kept can be heard elsewhere than
 		// the map says. The grid goes by the clip's new warp then, which bends at that marker, to stay on the audio.
-		const bool mapped = markers.size() == warp.markers.size() && std::abs(heard.back().target - at(oldEnd)) <= 2.0;
+		const bool mapped =
+			markers.size() == warp.markers.size() && std::abs(heard.map.back().target - at(oldEnd)) <= 2.0;
 		if (!mapped)
 			for (const WarpMarker& marker : warp.markers)
 				if (static_cast<double>(marker.target) >= lastKept)
@@ -629,7 +644,7 @@ namespace gnubase::engine
 		warp.created.clear();
 		const std::vector<dsp::WarpPoint> now = markerMap(warp, static_cast<double>(length));
 		const auto moved = [&](double frame)
-		{ return mapped ? dsp::warpTarget(heard, frame) : dsp::warpTarget(now, at(dsp::warpSource(old, frame))); };
+		{ return mapped ? dsp::warpTarget(heard.map, frame) : dsp::warpTarget(now, at(dsp::warpSource(old, frame))); };
 		const auto gridStart = static_cast<double>(warp.gridStart);
 		const time::Samples newStart = std::min<time::Samples>(std::llround(moved(gridStart)), length - 1);
 		if (warp.tempo <= 0.0)

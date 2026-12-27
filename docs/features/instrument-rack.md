@@ -158,10 +158,16 @@ and regular instrument tracks.
 Edit Instrument opens a hosted instrument's own editor for an instrument track or return whose instrument is a
 third-party plug-in, like the Inserts rack's edit button, and shows it again when Window > Hide Plug-in Windows hid it;
 if the plug-in has no editor or can't open it, and for a built-in track instrument or return, it opens a separate
-generic control panel (reference manual pp. 982–988). Opening it again raises the same window. Each panel shows the
-track and instrument names, editable parameter values and the instrument's factory programs. Parameter edits share the
-engine's undo history; successive wheel or drag changes in one gesture form one undo step. Programs and changes from
-other clients update the displayed controls.
+generic control panel (reference manual pp. 982–988). Right-click Edit Instrument on a hosted rack entry and choose
+Switch to Generic Editor to open that panel directly. Opening it again raises the same window. Each panel shows the
+track and instrument names and editable parameters from `parameter.list`. Built-in instruments with factory programs
+also show their program selector. Parameter edits share the engine's undo history. Successive wheel or drag changes in
+one gesture form one undo step. On continuous hosted parameters, the wheel and arrow keys move one hundredth of the
+range per step. Programs, presets and parameter changes update the displayed controls. A hosted panel that opens while a
+plug-in is loading fills in its controls when the engine reports the parameters. It follows numeric changes from the
+channel and the plug-in, and refreshes the list when parameter metadata, the instrument, its preset or its bank changes.
+If an engine query delivers another refresh while one is already running, the panel keeps the newer controls and
+continues to use the loaded instrument's A/B commands.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
@@ -191,10 +197,12 @@ values; sample references, drum pads, routing and automation are shared. Each op
 and rack follow changes from other clients.
 
 The engine commands are `instrument.setActive` (`channel`, `active`), `instrument.switchSettings` (`channel`) and
-`instrument.copySettingsToOther` (`channel`). Each returns the changed `channel` and emits `channel.changed`. They
-require a loaded built-in instrument on an instrument track or standalone return. Native project data saves
-`instrumentActive`, `settingsB` and `otherParameters`; projects without the activation flag load as active, and
-instruments without bank data use A.
+`instrument.copySettingsToOther` (`channel`) for built-in instruments. Each returns the changed `channel` and emits
+`channel.changed`. For hosted instruments, the rack and generic panel use `plugin.compare` and `plugin.applyCompare`
+with the instrument's channel as the slot. These background jobs save and restore the plug-in state and parameter
+values. Each completion reports the channel and updates the bank shown in both views. Native project data saves
+`instrumentActive`, `settingsB`, `otherParameters` and hosted instruments' `otherInstrumentState`. Projects without the
+activation flag load as active, and instruments without bank data use A.
 
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
@@ -213,10 +221,10 @@ sends its `parameter.set` commands in one undoable transaction; subsequent sourc
 It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
 clipboard lasts for the application session and can be used after the source panel closes.
 
-A right click on a parameter in the panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x"
-to Quick Controls Slot (reference manual p. 1009); they send `quickControl.assign` with the parameter's instrument
-target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md) describes. Elsewhere the
-right click opens the Functions menu.
+A right click on a built-in or hosted parameter in the generic panel opens `#instrument-parameter-menu` with Add "x" to
+Quick Controls and Add "x" to Quick Controls Slot (reference manual p. 1009). They send `quickControl.assign` with the
+parameter's instrument target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md)
+describes. Elsewhere the right click opens the Functions menu.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -485,3 +493,11 @@ channel id.
 The hosted instrument tests run the test format's plugins in the test process: Input Options lists a multi-output
 instrument's further outputs, activates one, which adds its return's track but no rack entry, and deactivates it again;
 the preset browser loads, saves, renames, removes and makes default a hosted instrument's user presets.
+
+The generic editor test uses both a hosted instrument track and a rack instrument at 1024×600. It opens the panel from
+the Edit context menu, checks the wheel increment and both Quick Controls assignments, and switches banks from the rack
+and the panel. It checks that host and plug-in parameter edits and channel level changes issue no `parameter.list`
+calls. Before switching back from the panel, it delivers a nested parameter refresh during a query and verifies the
+panel still uses the hosted instrument's compare command. The hosted activation test checks that deactivation silences
+the main and active return outputs, preserves the two settings banks and restores playback on both outputs when
+reactivated.

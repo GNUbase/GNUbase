@@ -207,7 +207,7 @@ lost).
 undo/redo, and file cleanup after transaction and render-lock rollbacks.
 
 `tests/warp_tests.cpp`: the warp reader placing clicks where a map with a ratio change puts them, also after a seek; a
-seek away from the middle of busy audio playing exactly what a new reader plays from there, with every preset, shifted,
+seek playing exactly what a new reader plays from there, whatever was read before it, with every preset, shifted,
 stretched and both; the
 render test of musical mode following a fixed tempo and a tempo track change, with undo, and off again; bars and beats,
 Auto Adjust from hitpoints moving the snap point and every Manual Adjust mode with their errors; an edited beat playing

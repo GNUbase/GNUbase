@@ -18,6 +18,9 @@ or a power-of-two length, which GNUbase's blocks aren't.
 | `lv2:AudioPort`, one per channel | the ports of a port group are one audio port. Without groups, the first two main ones are one, and so are the first two with `lv2:isSideChain`; each further one is a port of its own |
 | `lv2:ControlPort`, input | a parameter; its id is the FNV-1a hash of the port's symbol, its module the port group's name |
 | `lv2:ControlPort`, output | a read-only parameter, whose changes are output events that aren't recorded |
+| `patch:writable` property with a number or boolean range | a parameter; its id is the FNV-1a hash of the property's URI, with its label, range, default and unit as a port's |
+| `patch:readable` property that isn't writable | a read-only parameter |
+| `atom:Path` property | a file parameter (`ParamInfo::File`): the value is the FNV-1a hash of the path, the text is the path |
 | `lv2:toggled`, `lv2:integer`, `lv2:enumeration`, scale points | steps and their texts |
 | `lv2:sampleRate` ranges | the range at 48 kHz, at every sample rate, so automation keeps its values |
 | `pprops:notAutomatic`, `pprops:notOnGUI` | not automatable, hidden |
@@ -34,6 +37,26 @@ or a power-of-two length, which GNUbase's blocks aren't.
 
 - **Sub-blocks.** A control port has one value per `run()`, so a block is split where a parameter changes, but no part is
   shorter than 32 frames (`plugin::g_minParameterSubBlock`): a change that comes sooner waits that long.
+- **patch: properties** (#3082). A plugin lists its properties with `patch:writable` and `patch:readable`, and describes
+  them in its Turtle as an `lv2:Parameter`: `rdfs:label`, `rdfs:range`, `lv2:minimum`, `lv2:maximum`, `lv2:default` and
+  `units:unit`. A number the plugin gives no range for has its type's range, an integer's own and a wide one
+  otherwise, rather than 0 to 1, and an integer's value is rounded, not cut off. They go through the atom port that
+  supports `patch:Message`, the one designated `lv2:control` when there is one, whose sequence carries the MIDI and
+  the transport too. A sequence is in the order of its frames: the `patch:Get`s of the first block after the plugin is
+  activated or a state is restored and the `patch:Set`s that waited for a block come first, at frame 0, and each
+  change goes at its own frame, after the transport's changes that come earlier, so the block isn't split as for a
+  control port. What the plugin sends as `patch:Set` comes back as output `ParamValue` events that aren't recorded, so
+  the engine's mirror follows the plugin's own changes too. A property whose range is `atom:Path` is a file: its
+  parameter's value is the FNV-1a hash of the path and its text is the path
+  (`ParamInfo::File`, [plugin-api.md](../plugin-api.md)), so a file is set through the engine API's text, as
+  `parameter.set`'s `text`, and so through MCP and Lua. Every path stays known while the plugin lives, in a list the
+  main thread grows — what the plugin itself sends goes through a small intake that the main thread moves into the
+  list — so a hash always has its text again; a value that is no path's hash is sent to the plugin as nothing. The
+  generic panel has no control for a file yet, so it doesn't list file parameters (`parameter.list`'s `file`). The
+  state holds the properties: they are properties of the plugin's state, which its state interface saves and
+  restores, as LV2 plans them, and a change that waits for a block is given to the plugin with a `run()` of 0 frames
+  before the state is saved, its worker's work run at once for that one run, and doesn't go over a state that was
+  just restored.
 - **Sample rate.** An LV2 plugin is made for one sample rate and a longest block. Activating it at another rate or with
   longer blocks makes a new instance, which gets the old one's state; an open editor closes.
 - **Restoring a state** must not come at the same time as `run()`. Meanwhile the audio thread doesn't wait but gives
@@ -47,7 +70,7 @@ or a power-of-two length, which GNUbase's blocks aren't.
 - **Libraries** stay loaded until the host process ends. Some can't be loaded a second time, among them Calf's, whose
   SoundFont player registers types with GLib.
 
-Not mapped: `patch:` parameters, which a plugin gets through its editor and its state only, old event ports, CV ports,
+Not mapped: `patch:` properties of another range than a number, a boolean or a path, old event ports, CV ports,
 which get silence, and MIDI 2.0 and MPE.
 
 ## Editors
@@ -68,7 +91,14 @@ reports that the editor can't be shown until it has.
 `tests/lv2_adapter_tests.cpp` runs the bundle in `tests/lv2adapter` in process and through a plugin host process: the
 list of plugins, ports and parameters, sub-blocks, side-chain, bypass, MIDI and transport, the audio thread under the RT
 checker, the worker in real time and offline, state at another sample rate, blocks that come during a restore, presets,
-latency, and an editor that opens no window. "the installed LV2 plugins
+latency, an editor that opens no window, and the `patch:` properties in both directions: set at their frames without
+splitting the block, the plugin's own changes and its answers to `patch:Get`, a file set through its path, the state
+that holds them, and all of it through a host process. "an LV2 plugin's atom sequence is in the order of its
+frames, and its files stay known" checks the frames of a block with a note, a loop jump and a change behind them right
+after the activation, a change that waits for a block not going over a restored state, the waiting value in a state
+saved before any block runs — the file it loads in its worker, so that work runs at once for the `run()` of 0 frames
+— every path staying known, the paths the plugin itself reports, more than the intake's four slots, and a value that
+is no path's hash sent as nothing. "the installed LV2 plugins
 load, process, keep their state and load their presets" does so with every bundle in the folder that
 `GNUBASE_TEST_LV2_FOLDER` names, each in a host process, and is skipped without it. CI's `linux-x64-gcc` job installs
 the x42 and Calf plugins and sets it to `/usr/lib/lv2`.

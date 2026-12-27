@@ -81,12 +81,15 @@ namespace gnubase::audio
 		double pan = -1.0;
 	};
 
-	// A MIDI channel message at a frame within a block.
+	// A MIDI 1.0 message at a frame within a block: a channel or system message of 1 to 3 bytes, or a whole SysEx
+	// (0xF0 ... 0xF7) of up to g_maxBytes bytes, which only the engine's own output makes.
 	struct MidiMessage
 	{
+		static constexpr size_t g_maxBytes = 32; // what bytes holds, a SysEx included
+
 		uint32_t offset = 0;
-		uint8_t size = 0; // bytes used, 1 to 3
-		std::array<uint8_t, 3> bytes{};
+		uint8_t size = 0; // bytes used, 1 to g_maxBytes
+		std::array<uint8_t, g_maxBytes> bytes{};
 		// A note-on's MIDI 2.0 attribute (#1862, #2777): the orchestral articulation profile's classification
 		// (0x10-0x1F) and its 16-bit data; type 0 for none. Backends that receive MIDI 2.0 set it.
 		uint8_t attributeType = 0;

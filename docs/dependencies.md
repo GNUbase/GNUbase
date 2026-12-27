@@ -9,7 +9,7 @@ SDL and RmlUi are forked to the GNUbase account so we can carry our own changes.
 | Submodule | Fork | Upstream | Branch | Pinned at |
 |---|---|---|---|---|
 | `ext/SDL` | [GNUbase/SDL](https://github.com/GNUbase/SDL) | [libsdl-org/SDL](https://github.com/libsdl-org/SDL) | `gnubase` | `release-3.4.18`, plus `SDL_StartTextDrag`, which starts the window system's drag-and-drop on Wayland ([features/cross-window-drags.md](features/cross-window-drags.md)) |
-| `ext/RmlUi` | [GNUbase/RmlUi](https://github.com/GNUbase/RmlUi) | [mikke89/RmlUi](https://github.com/mikke89/RmlUi) | `gnubase` | `6.3`, plus upstream's fix for vector indexing (e74ad4ed), which GCC's optimizer broke transforms without, the effects in the SDL_GPU renderer ([render-backend.md](render-backend.md#effects-in-sdl_gpu-285)), `currentColor` drawn white in the SVG plugin ([features/svg.md](features/svg.md)), the SVG plugin's 9-slice decorator with file names relative to the style sheet ([features/themes.md](features/themes.md)), a hit test that gives a mouse pixel to the element under the pixel's centre ([features/ui-automation.md](features/ui-automation.md)), and the SDL backend's horizontal wheel |
+| `ext/RmlUi` | [GNUbase/RmlUi](https://github.com/GNUbase/RmlUi) | [mikke89/RmlUi](https://github.com/mikke89/RmlUi) | `gnubase` | `6.3`, plus upstream's fix for vector indexing (e74ad4ed), which GCC's optimizer broke transforms without, the effects in the SDL_GPU renderer ([render-backend.md](render-backend.md#effects-in-sdl_gpu-285)), `currentColor` drawn white in the SVG plugin ([features/svg.md](features/svg.md)), the SVG plugin's 9-slice decorator with file names relative to the style sheet ([features/themes.md](features/themes.md)), a hit test that gives a mouse pixel to the element under the pixel's centre ([features/ui-automation.md](features/ui-automation.md)), the SDL backend's horizontal wheel, and elements replaced during an event kept until the next update, as unloaded documents are, since the event may be the replaced control's own ([features/ui-lua.md](features/ui-lua.md)) |
 
 Rules:
 - GNUbase changes are commits on the fork's `gnubase` branch: small, focused and written so they could be sent upstream.
@@ -62,6 +62,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/cpp-httplib` | [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) | `v0.61.0` |
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
+| `ext/ara/ARA_API`, `ext/ara/ARA_Library` | [Celemony/ARA_API](https://github.com/Celemony/ARA_API), [Celemony/ARA_Library](https://github.com/Celemony/ARA_Library) | `releases/2.3.0` |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
 | `ext/fst` | [zmoelnig/FST](https://git.iem.at/zmoelnig/FST), on the GitLab server of its author's institute | `v0.177.0` |
 | `ext/link` | [Ableton/link](https://github.com/Ableton/link) | `Link-4.1.1`, with the standalone Asio it pins as a submodule |

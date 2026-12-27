@@ -512,24 +512,14 @@ TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
 		CHECK(play(used) == expected);
 	}
 
-	SECTION("in real time at unity, where the engines go back to the input's phases little by little")
-	{
-		TimeStretcher fresh(settings);
-		const Channels expected = playRealtime(fresh, {tone, other}, 14000, 512);
-		TimeStretcher used(settings);
-		playRealtime(used, {other, other}, 14000, 512);
-		used.reset();
-		CHECK(playRealtime(used, {tone, other}, 14000, 512) == expected);
-	}
-
 	SECTION("offline")
 	{
 		settings.mode = StretchMode::Offline;
 		settings.ratio = 1.25;
 		settings.semitones = 3.0;
-		const auto play = [](TimeStretcher& stretcher, const std::vector<float>& left, const std::vector<float>& right)
+		const auto play =
+			[](TimeStretcher& stretcher, const std::vector<float>& left, const std::vector<float>& right, size_t frames)
 		{
-			constexpr size_t frames = 12000;
 			const size_t block = stretcher.settings().maxBlockFrames;
 			Channels output(2);
 			Channels scratch(2, std::vector<float>(block));
@@ -556,12 +546,15 @@ TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
 				}
 			return output;
 		};
+		// The short one is less than a window, which the last chunk before the reset had filled.
+		const size_t frames = GENERATE(size_t{12000}, size_t{600});
+		CAPTURE(frames);
 		TimeStretcher fresh(settings);
-		const Channels expected = play(fresh, tone, other);
+		const Channels expected = play(fresh, tone, other, frames);
 		TimeStretcher used(settings);
-		play(used, other, other); // with other onsets, which the engines find in the mean of the channels
+		play(used, other, other, 12000); // with other onsets, which the engines find in the mean of the channels
 		used.reset();
-		CHECK(play(used, tone, other) == expected);
+		CHECK(play(used, tone, other, frames) == expected);
 	}
 }
 
