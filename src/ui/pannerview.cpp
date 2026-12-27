@@ -849,7 +849,9 @@ namespace gnubase::ui
 			const double fine = held("shift_key") ? g_fine : 1.0;
 			const double changed = m_hidden + ((at.y - m_startMouse.y) * fine);
 			if (rearView(*this))
+			{
 				moveTo(m_state.pan, std::clamp(changed, -1.0, 1.0), m_state.settings.height, rotation, 0, true);
+			}
 			else
 			{
 				const double floor = ambisonics(m_state.destination) ? -1.0 : 0.0;
