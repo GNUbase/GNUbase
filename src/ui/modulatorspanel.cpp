@@ -715,7 +715,9 @@ namespace gnubase::ui
 					value = parsed;
 				}
 				else
+				{
 					value = event.GetParameter<double>("value", 0.0);
+				}
 				for (const Json& each : m_modulators)
 					if (each.at("id").get<uint64_t>() == modulator && each.at("parameters").value(key, value) == value)
 						return; // the fill of the list echoing the shown value, not a change
