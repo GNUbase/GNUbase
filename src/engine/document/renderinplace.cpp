@@ -455,7 +455,7 @@ namespace gnubase::engine
 			for (auto& [id, slot] : project.slots)
 				if (slot.channel != channel && path.count(slot.channel) == 0 && !isBus(project, slot.channel) &&
 					!leads(slot.channel))
-					slot.sideChain.clear();
+					slot.clearSideChain();
 			for (auto& [id, other] : project.channels)
 			{
 				other.solo = id == channel;
@@ -464,7 +464,7 @@ namespace gnubase::engine
 					continue;
 				if (!leads(id))
 				{
-					other.instrumentSideChain.clear();
+					other.clearInstrumentSideChain();
 					if (!other.monitor && !other.recordEnable)
 						other.input = 0;
 				}
@@ -1769,7 +1769,7 @@ namespace gnubase::engine
 							// its side-chain connections are lost (#74).
 							slot.splitLeft = 0;
 							slot.splitRight = 0;
-							slot.sideChain.clear();
+							slot.clearSideChain();
 							channel.slots.push_back(slot.id);
 							slots.push_back(slot.id);
 							project.slots[slot.id] = std::move(slot);

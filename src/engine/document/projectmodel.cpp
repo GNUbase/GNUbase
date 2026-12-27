@@ -2002,7 +2002,7 @@ namespace gnubase::engine
 					if (!changed.instrument.empty())
 						changed.instrumentActive = true;
 					changed.instrumentParameters.clear();
-					changed.instrumentSideChain.clear();
+					changed.clearInstrumentSideChain();
 					changed.instrumentState.reset();
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
@@ -2683,7 +2683,7 @@ namespace gnubase::engine
 				channel.id = project.newId();
 				channel.track = copy.id;
 				// The copy's instrument side-chain connections stay with the source channel (#74).
-				channel.instrumentSideChain.clear();
+				channel.clearInstrumentSideChain();
 				channel.instrumentOutput = {}; // duplicateTrack connects it to a copied instrument (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
@@ -2696,7 +2696,7 @@ namespace gnubase::engine
 					slot.splitLeft = 0;
 					slot.splitRight = 0;
 					// Its side-chain connections are lost, as when an effect is copied to another channel (#74).
-					slot.sideChain.clear();
+					slot.clearSideChain();
 					slots[slotId] = slot.id;
 					slotId = slot.id;
 					project.slots[slot.id] = std::move(slot);

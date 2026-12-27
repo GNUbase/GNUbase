@@ -1667,15 +1667,26 @@ namespace gnubase::engine
 
 	namespace
 	{
+		std::optional<bool> sideChainEnabled(
+			std::optional<bool> enabled, bool hasSources, const std::set<ObjectId>& destinations, ObjectId slot)
+		{
+			if (hasSources || destinations.count(slot) != 0)
+				return enabled.value_or(true);
+			return enabled;
+		}
+
 		// An insert slot of a channel or an output bus; what it is routed to is resolved once every channel has its
 		// index.
-		RenderSlot insertSlot(const Project& project, const Slot& slot, bool preFader)
+		RenderSlot insertSlot(
+			const Project& project, const Slot& slot, bool preFader, const std::set<ObjectId>& sideChainDestinations)
 		{
 			RenderSlot render;
 			render.id = slot.id;
 			render.plugin = slot.plugin;
 			render.bypass = slot.bypass;
 			render.active = slot.active;
+			render.sideChainEnabled =
+				sideChainEnabled(slot.sideChainEnabled, !slot.sideChain.empty(), sideChainDestinations, slot.id);
 			render.preFader = preFader;
 			render.parameters = slot.parameters;
 			render.state = slot.state;
@@ -1696,8 +1707,8 @@ namespace gnubase::engine
 			std::vector<RenderSideChainSource> sideChain;
 			for (const SideChainSource& source : sources)
 				if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
-					sideChain.push_back(
-						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+					sideChain.push_back({source.input, found->second,
+						source.enabled ? static_cast<float>(volumeGain(source.level)) : 0.0f, source.preFader});
 			return sideChain;
 		}
 	}
@@ -1744,6 +1755,25 @@ namespace gnubase::engine
 		snapshot->maxVolume = project.maxVolume;
 		snapshot->recordBitDepth = project.setup.recordBitDepth;
 
+		// Configured connections switch on the target's ports in automatic mode, including off sends and direct routes.
+		std::set<ObjectId> sideChainDestinations;
+		const auto addSideChainDestination = [&](ObjectId destination)
+		{
+			if (destination != 0 && isSideChainDestination(project, destination))
+				sideChainDestinations.insert(destination);
+		};
+		for (const auto& entry : project.channels)
+		{
+			const Channel& channel = entry.second;
+			if (channel.format == ChannelFormat::None)
+				continue;
+			addSideChainDestination(channel.output);
+			for (const ObjectId destination : channel.directRouting.destinations)
+				addSideChainDestination(destination);
+			for (const Send& send : channel.sends)
+				addSideChainDestination(send.destination);
+		}
+
 		std::map<ObjectId, int> busIndex;
 		for (const Bus& bus : project.busses)
 		{
@@ -1751,8 +1781,8 @@ namespace gnubase::engine
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
 				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}, {}});
 			for (size_t slot = 0; slot < bus.slots.size(); ++slot)
-				snapshot->busses.back().slots.push_back(
-					insertSlot(project, project.slots.at(bus.slots[slot]), slot < bus.preFaderSlots));
+				snapshot->busses.back().slots.push_back(insertSlot(
+					project, project.slots.at(bus.slots[slot]), slot < bus.preFaderSlots, sideChainDestinations));
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1819,6 +1849,8 @@ namespace gnubase::engine
 				slot.id = channel.id;
 				slot.plugin = render.instrument;
 				slot.parameters = channel.instrumentParameters;
+				slot.sideChainEnabled = sideChainEnabled(channel.instrumentSideChainEnabled,
+					!channel.instrumentSideChain.empty(), sideChainDestinations, slot.id);
 				slot.state = channel.instrumentState;
 				if (const auto reported = project.pluginParameters.find(channel.id);
 					reported != project.pluginParameters.end())
@@ -1849,7 +1881,8 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts && slotIndex < channel.preFaderSlots)
 					continue;
-				render.slots.push_back(insertSlot(project, slot, slotIndex < channel.preFaderSlots));
+				render.slots.push_back(
+					insertSlot(project, slot, slotIndex < channel.preFaderSlots, sideChainDestinations));
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;

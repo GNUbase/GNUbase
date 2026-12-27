@@ -263,6 +263,7 @@ namespace gnubase::engine
 		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, in the order their sends add up
 		// A hosted instrument's further output ports that returns play (RenderChannel::outputOf): the active ones.
 		std::set<uint32_t> outputs;
+		std::optional<bool> sideChainEnabled = std::nullopt;
 	};
 
 	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).

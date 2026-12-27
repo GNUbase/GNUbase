@@ -7,6 +7,7 @@
 #include "engine/document/serialize.h"
 #include "ui/eventdisplay.h"
 #include "ui/eventwaveforms.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 
@@ -142,7 +143,7 @@ namespace gnubase::ui
 		const std::string key = std::to_string(shown->id);
 		const Json* record = m_binding.shown(m_wheelSteps, m_read);
 		const Json sent = record != nullptr && record->contains(key) ? record->at(key) : Json::object();
-		const auto send = [this, &key](const char* description, const char* command, Json parameters, Json value)
+		const auto send = [this, &key](const std::string& description, const char* command, Json parameters, Json value)
 		{
 			m_binding.sendStep(0, m_wheelSteps, description,
 				Json::array({{{"command", command}, {"parameters", std::move(parameters)}}}),
@@ -160,8 +161,8 @@ namespace gnubase::ui
 			const double volume =
 				std::clamp(from - (lines * g_wheelVolume), engine::g_minEventVolume, engine::g_maxEventVolume);
 			if (volume != from)
-				send("Change event volume", "audioEvent.set", {{"event", shown->id}, {"volume", volume}},
-					{{"volume", volume}});
+				send(m_strings.text("undo.changeEventVolume"), "audioEvent.set",
+					{{"event", shown->id}, {"volume", volume}}, {{"volume", volume}});
 			return true;
 		}
 		// The fade in's end in the event's left half, the fade out's start in its right half (p. 382): up lengthens.
@@ -171,7 +172,7 @@ namespace gnubase::ui
 		const int64_t length = std::clamp<int64_t>(own - std::llround(lines * g_wheelFade * m_view.scale * audio.rate),
 			0, std::max<int64_t>(0, audio.fadeRoom - other));
 		if (length != own)
-			send("Change fades", "audioEvent.setFades",
+			send(m_strings.text("undo.changeFades"), "audioEvent.setFades",
 				{{"event", shown->id}, {in ? "fadeIn" : "fadeOut", {{"length", length}}}, {"wholeGroups", true}},
 				{{in ? "fadeIn" : "fadeOut", length}});
 		return true;
@@ -188,7 +189,8 @@ namespace gnubase::ui
 		m_dragDy = 0.0;
 		m_volumeDy = 0.0;
 		if (!commands.empty())
-			edit("history.transaction", {{"description", "Change event volume"}, {"commands", std::move(commands)}});
+			edit("history.transaction",
+				{{"description", m_strings.text("undo.changeEventVolume")}, {"commands", std::move(commands)}});
 		showFades();
 	}
 
@@ -636,7 +638,7 @@ namespace gnubase::ui
 	void EventDisplay::sendCurve(uint64_t event, const std::vector<engine::VolumePoint>& curve)
 	{
 		const Json points = engine::toJson(curve);
-		m_binding.sendStep(0, m_curveSteps, "Change volume curve",
+		m_binding.sendStep(0, m_curveSteps, m_strings.text("undo.changeVolumeCurve"),
 			Json::array(
 				{{{"command", "audioEvent.setVolumeCurve"}, {"parameters", {{"event", event}, {"points", points}}}}}),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
