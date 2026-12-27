@@ -56,12 +56,13 @@ namespace gnubase::engine
 			return found->second;
 		}
 
-		const MediaFile& videoMedia(const Project& project, ObjectId id)
+		const VideoStream& videoOf(const Project& project, ObjectId id)
 		{
 			const auto found = project.media.find(id);
 			require(found != project.media.end(), "no media file " + idText(id));
-			require(found->second.video.has_value(), "media file " + idText(id) + " has no video stream to play");
-			return found->second;
+			if (!found->second.video.has_value())
+				throw CommandError("media file " + idText(id) + " has no video stream to play");
+			return found->second.video.value();
 		}
 
 		time::Samples samples(const Project& project, const time::Position& position)
@@ -143,8 +144,7 @@ namespace gnubase::engine
 			VideoEvent event;
 			event.track = trackId;
 			event.media = parameters.at("media").get<ObjectId>();
-			const MediaFile& media = videoMedia(project, event.media);
-			const VideoStream& video = media.video.value();
+			const VideoStream& video = videoOf(project, event.media);
 			event.position = parameters.contains("position")
 				? position(project, track, parameters.at("position"), "position", context)
 				: fromSamples(project, track, context.call("transport.get").at("position").get<time::Samples>());
@@ -210,11 +210,10 @@ namespace gnubase::engine
 			requireRange(project, track, event);
 			if (parameters.contains("offset"))
 			{
-				const MediaFile& media = videoMedia(project, event.media);
+				const VideoStream& video = videoOf(project, event.media);
 				const auto offset = parameters.at("offset").get<int64_t>();
-				require(offset >= 0 && offset < media.video.value().frames,
-					"offset must be 0 to " + std::to_string(media.video.value().frames - 1) +
-						", the frames of media file " + idText(event.media));
+				require(offset >= 0 && offset < video.frames,
+					"offset must be 0 to " + std::to_string(video.frames - 1) + ", the frames of media file " + idText(event.media));
 				event.offset = offset;
 			}
 			if (parameters.contains("lock"))
@@ -266,8 +265,7 @@ namespace gnubase::engine
 	VideoFrame frameAt(const Project& project, const VideoEvent& event, time::Samples position)
 	{
 		VideoFrame result;
-		const MediaFile& media = project.media.at(event.media);
-		const VideoStream& video = media.video.value();
+		const VideoStream& video = videoOf(project, event.media);
 		result.framesPerSecond = video.framesPerSecond;
 		// The video's own rate when it is one the project supports (reference manual p. 1527), else the project's.
 		result.rate = time::frameRateFor(video.framesPerSecond).value_or(project.setup.frameRate);
@@ -452,8 +450,7 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context) -> Json
 			{
 				const ObjectId mediaId = mediaForFrameRate(project, context.parameters());
-				const MediaFile& media = videoMedia(project, mediaId);
-				const double fps = media.video->framesPerSecond;
+				const double fps = videoOf(project, mediaId).framesPerSecond;
 				const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
 				require(rate.has_value(),
 					"the video's frame rate " + std::to_string(fps) +

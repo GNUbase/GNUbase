@@ -301,7 +301,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	writeFile(avi, makeAvi(320, 240, 1, 25, 100)); // 25 fps, 100 frames
 	const auto video = detail::readVideoStream(avi.u8string());
 	REQUIRE(video.has_value());
-	const VideoStream& stream = video.value();
+	const VideoStream stream = video.value_or(VideoStream{});
 	CHECK(stream.width == 320);
 	CHECK(stream.height == 240);
 	CHECK(stream.frames == 100);
@@ -311,7 +311,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	writeFile(pulldown, makeAvi(1920, 1080, 1001, 30000, 5994)); // 29.97 fps
 	const auto slow = detail::readVideoStream(pulldown.u8string());
 	REQUIRE(slow.has_value());
-	const VideoStream& pull = slow.value();
+	const VideoStream pull = slow.value_or(VideoStream{});
 	CHECK(pull.width == 1920);
 	CHECK(pull.frames == 5994);
 	CHECK_THAT(pull.framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
@@ -320,7 +320,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	writeFile(mp4, makeMp4(1280, 720, 1000, 40, 250)); // 25 fps at a 1000 tick scale
 	const auto mp4Video = detail::readVideoStream(mp4.u8string());
 	REQUIRE(mp4Video.has_value());
-	const VideoStream& mp4Stream = mp4Video.value();
+	const VideoStream mp4Stream = mp4Video.value_or(VideoStream{});
 	CHECK(mp4Stream.width == 1280);
 	CHECK(mp4Stream.height == 720);
 	CHECK(mp4Stream.frames == 250);
@@ -330,7 +330,7 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	writeFile(mp4Pulldown, makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
 	const auto mp4Slow = detail::readVideoStream(mp4Pulldown.u8string());
 	REQUIRE(mp4Slow.has_value());
-	CHECK_THAT(mp4Slow.value().framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
+	CHECK_THAT(mp4Slow.value_or(VideoStream{}).framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
 
 	// A WAV file has no video stream.
 	const auto wav = dir.path() / "sound.wav";
