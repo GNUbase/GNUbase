@@ -67,10 +67,11 @@ Object Group and Object ID, in controls that `adm.set` changes: a source track's
 instrument tracks and None, in the project's track order, leaving out tracks that other items use, and the group list
 has the structure's groups and None. Names and Object ID fields commit with Enter or when they lose the focus; an
 unedited field that has the focus follows a change from elsewhere, such as an undo, and leaving it doesn't set its old
-value again. The engine's message shows for a command it refuses. The script follows `adm.get`, `adm.changed`,
-`project.reset` and track events, including `track.moved` and `track.reordered`, keeping the rows and their fields in
-place when only values change so a focused field stays, and refilling a row's lists only when its tracks, their names,
-their order or the groups change. Track and group names in the lists are marked `data-i18n-user`.
+value again, even when making the rows again removes the focused row. The engine's message shows for a command it
+refuses. The script follows `adm.get`, `adm.changed`, `project.reset` and track events, including `track.moved` and
+`track.reordered`, keeping the rows and their fields in place when only values change so a focused field stays, and
+refilling a row's lists only when its tracks, their names, their order or the groups change. Track and group names in
+the lists are marked `data-i18n-user`.
 
 ## Checks
 
@@ -83,8 +84,8 @@ their order or the groups change. Track and group names in the lists are marked 
   through the UI automation API.
 - `tests/lua/ui/adm.lua`: the window's list adding, renaming and removing objects and the bed, a name typed letter by
   letter and undone once, an empty name refused, an object ID of two digits whose first digit is in use, a focused Name
-  or Object ID field following an undo elsewhere without setting its old value again, the Source Track lists following a
-  track move, undo and redo, its Add Bed button and Close.
+  or Object ID field following an undo elsewhere without setting its old value again, also when the rows are made again
+  and redo still works, the Source Track lists following a track move, undo and redo, its Add Bed button and Close.
 
 ## Not yet
 

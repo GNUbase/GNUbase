@@ -256,8 +256,6 @@
 			if key ~= editor.listKey then
 				editor.listKey = key
 				editor.trackKeys = {}
-				editor.nameBaseline = {}
-				editor.objectIdBaseline = {}
 				local rows = {}
 				for _, object in ipairs(structure.objects) do
 					local selected = editor.selected[object.id] and " selected" or ""
@@ -282,6 +280,9 @@
 						'</div>'
 				end
 				document:GetElementById("adm-rows").inner_rml = table.concat(rows)
+				-- After the old rows are gone, so their blur still knows the text each focused field had.
+				editor.nameBaseline = {}
+				editor.objectIdBaseline = {}
 				editor.groupKey = groupKey
 			end
 			local refillGroups = editor.groupKey ~= groupKey

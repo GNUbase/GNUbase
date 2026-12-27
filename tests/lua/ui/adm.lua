@@ -173,6 +173,78 @@ test.case("a focused ADM name and object ID field follow an undo elsewhere", fun
 	test.equal(#gnubase.history.get().steps, steps)
 end)
 
+test.case("a focused ADM field leaves no extra undo step when the rows are made again", function()
+	test.cleanup(close)
+	gnubase.track.add{type = "audio", name = "Voice"}
+	ui.command{command = "window.admAuthoring"}
+	local window = openedWindow()
+	test.ok(window)
+	ui.wait{window = window, selector = "#adm-rows"}
+	ui.click{window = window, selector = "#adm-add-objects"}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 1), 1)
+	local object = gnubase.adm.get().objects[1]
+	local nameField = "#adm-obj-" .. object.id .. " .adm-name"
+	local idField = "#adm-obj-" .. object.id .. " .adm-object-id"
+
+	-- Rename object 1, add a second object, focus object 1's name and undo both steps at once: the rows are made
+	-- again without the second one, and the blur of the focused field must neither set its old name nor drop the
+	-- redo steps.
+	gnubase.adm.set{object = object.id, name = "Dialogue"}
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = nameField}.elements[1].value
+	end, "Dialogue"), "Dialogue")
+	ui.click{window = window, selector = "#adm-add-objects"}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 2), 2)
+	local history = gnubase.history.get()
+	local position = history.position
+	local steps = #history.steps
+	ui.click{window = window, selector = nameField}
+	gnubase.history.undo{steps = 2}
+	test.equal(settled(function() return gnubase.adm.get().objects[1].name end, "Object 1"), "Object 1")
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 1), 1)
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = nameField}.elements[1].value
+	end, "Object 1"), "Object 1")
+	step()
+	history = gnubase.history.get()
+	test.equal(history.position, position - 2)
+	test.equal(#history.steps, steps)
+	gnubase.history.redo{steps = 2}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 2), 2)
+	test.equal(settled(function() return gnubase.adm.get().objects[1].name end, "Dialogue"), "Dialogue")
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = nameField}.elements[1].value
+	end, "Dialogue"), "Dialogue")
+
+	-- The same for its Object ID field.
+	gnubase.adm.set{object = object.id, objectId = 7}
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = idField}.elements[1].value
+	end, "7"), "7")
+	ui.click{window = window, selector = "#adm-add-objects"}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 3), 3)
+	history = gnubase.history.get()
+	position = history.position
+	steps = #history.steps
+	ui.click{window = window, selector = idField}
+	gnubase.history.undo{steps = 2}
+	test.equal(settled(function() return gnubase.adm.get().objects[1].objectId end, 1), 1)
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 2), 2)
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = idField}.elements[1].value
+	end, "1"), "1")
+	step()
+	history = gnubase.history.get()
+	test.equal(history.position, position - 2)
+	test.equal(#history.steps, steps)
+	gnubase.history.redo{steps = 2}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 3), 3)
+	test.equal(settled(function() return gnubase.adm.get().objects[1].objectId end, 7), 7)
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = idField}.elements[1].value
+	end, "7"), "7")
+end)
+
 test.case("the ADM authoring window's Source Track lists follow track moves and undos", function()
 	test.cleanup(close)
 	local first = gnubase.track.add{type = "audio", name = "First"}.track.id
