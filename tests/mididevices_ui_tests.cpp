@@ -10,6 +10,8 @@
 #include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
 
+#include <RmlUi/Core/Context.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -1488,4 +1490,42 @@ TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {filter}}});
 	CHECK(app.waitUntil([&] { return selected(app, section + " select") == "No Panel"; }));
 	CHECK(elements(app, section + " .device-control").empty());
+}
+
+TEST_CASE("a panel wider than the inspector's Device Panel section scrolls the section's controls", "[ui]")
+{
+	// The area a panel's objects are placed on keeps the panel's width instead of shrinking to the section's
+	// (resources/styles/base.rcss, .device-panel-area), so the section's .device-controls has something to
+	// scroll and the objects at the right can be reached.
+	test::UiApp app{{1000, 700}};
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json wide = {{"name", "Wide"}, {"width", 800}, {"height", 120},
+		{"controls",
+			{{{"name", "Left"}, {"controller", 74}, {"x", 8}, {"y", 8}, {"width", 48}, {"height", 64}},
+				{{"name", "Right"}, {"controller", 75}, {"x", 744}, {"y", 8}, {"width", 48}, {"height", 64}}}}};
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {wide}}});
+	const Json added = app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil([&] { return display.project().at("tracks").size() == 1; }));
+	app.appUi().trackList()->select({added.at("track").at("id").get<uint64_t>()});
+	const std::string section = ".inspector [section=devicePanel]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, section).empty(); }));
+	app.call("channel.set", {{"channel", added.at("channel").at("id")}, {"device", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " select").size() == 1; }));
+	choose(app, section + " select", 1);
+	REQUIRE(app.waitUntil([&] { return elements(app, section + " .device-control.placed").size() == 2; }));
+
+	// The area is as wide as the panel, wider than the section, and the controls scroll to reach the right object.
+	const Json area = elements(app, section + " .device-panel-area")[0].at("box");
+	CHECK(area.at("width") == 800);
+	Rml::Context& context = app.main().context();
+	Rml::Element* controls = nullptr;
+	for (int i = 0; i < context.GetNumDocuments() && controls == nullptr; ++i)
+		controls = context.GetDocument(i)->QuerySelector(section + " .device-controls");
+	REQUIRE(controls != nullptr);
+	REQUIRE(controls->GetClientWidth() < 800); // the section is narrower than the panel
+	CHECK(controls->GetScrollWidth() > controls->GetClientWidth());
+	CHECK(controls->GetScrollWidth() >= static_cast<float>(area.at("width").get<int>()));
 }

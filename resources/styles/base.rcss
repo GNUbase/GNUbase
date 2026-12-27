@@ -3423,11 +3423,13 @@ splitter.column .splitter-grip-horizontal
 
 /* The area a device panel's objects are placed on (docs/features/midi-devices.md): the panel's size when it has
    one, with its placed objects absolutely on it; without a size, the controls that have no place flow in it
-   and wrap, as they did before panels had a size. */
+   and wrap, as they did before panels had a size. It doesn't shrink to the section's width, so a panel wider
+   than the section scrolls the list of controls. */
 .device-panel-area
 {
 	display: flex;
 	flex-wrap: wrap;
+	flex-shrink: 0;
 	position: relative;
 }
 

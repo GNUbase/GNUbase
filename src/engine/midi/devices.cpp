@@ -115,7 +115,7 @@ namespace gnubase::engine::midi
 								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background"}}}},
 						{"controller", value}, {"min", value}, {"max", value}, {"default", value}, {"x", place},
 						{"y", place}, {"width", place}, {"height", place},
-						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}}}}},
+						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
 				{"properties",
