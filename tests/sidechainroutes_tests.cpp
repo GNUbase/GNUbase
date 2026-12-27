@@ -161,7 +161,9 @@ namespace
 				return info;
 			}
 			CAPTURE(slot, info);
-			REQUIRE(info.at("status") == "loading");
+			// Inactive while it restarts to switch its ports on; the update below activates it again.
+			REQUIRE((info.at("status") == "loading" || info.at("status") == "inactive"));
+			run(client, "audio.updatePlugins");
 			REQUIRE(std::chrono::steady_clock::now() < deadline);
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
