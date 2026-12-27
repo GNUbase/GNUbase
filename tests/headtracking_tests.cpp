@@ -306,7 +306,7 @@ TEST_CASE("head tracking commands set, reset and recenter the orientation", "[in
 
 	std::vector<Json> events;
 	{
-		Listener listener(engine,
+		const Listener listener(engine,
 			[&events](const Event& event)
 			{
 				if (event.name == "headTracking.changed")

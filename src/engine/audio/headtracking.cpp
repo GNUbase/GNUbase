@@ -334,8 +334,8 @@ namespace gnubase::engine
 #else
 				socklen_t fromLength = sizeof(from);
 #endif
-				const int received = static_cast<int>(::recvfrom(socket, reinterpret_cast<char*>(buffer.data()),
-					static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr*>(&from), &fromLength));
+				const auto received = ::recvfrom(socket, reinterpret_cast<char*>(buffer.data()),
+					static_cast<int>(buffer.size()), 0, reinterpret_cast<sockaddr*>(&from), &fromLength);
 				if (received <= 0)
 					continue;
 				handle(buffer.data(), static_cast<size_t>(received));
