@@ -38,7 +38,7 @@ TEST_CASE("messages due at the same time get the same queue time, whenever they 
 	for (HostTime now = g_start; now < due; now += 100 * g_us)
 	{
 		// The readings jitter, and one thread lost the processor in the middle of it.
-		clock.read(now - g_us, now - g_start + ((now / g_us) % 300) * g_us, now);
+		clock.read(now - g_us, now - g_start + (((now / g_us) % 300) * g_us), now);
 		clock.read(now - (10 * g_ms), now - g_start - (9 * g_ms), now);
 		CHECK(clock.schedule(due, now) == first);
 	}
