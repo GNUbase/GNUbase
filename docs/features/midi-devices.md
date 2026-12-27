@@ -86,8 +86,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   controllers: each panel a name, the MIDI channel it sends on (`channel`, 1 to 16, 1 if left out), its size in dp
   (`width` and `height`, the general size 352 by 352 when left out) and its controls in their z-order, the first at the
   back; each control a name, a `kind` (`knob`, the default, `fader`, `dataEntry`, a value field, `switch`, `label`, or
-  `background`), where it is on the panel (`x`, `y`, `width` and `height` in dp from the panel's top left corner, 0, 0
-  and the kind's own size when left out), the `controller` it sends (0 to 127), a range from `min` (0) to `max` (127)
+  `background`), where it is on the panel (`x`, `y`, `width` and `height` in dp from the panel's top left corner, at
+  the kind's own size when the size is left out; a control without a place is laid out in the panel's flow of
+  controls), the `controller` it sends (0 to 127), a range from `min` (0) to `max` (127)
   and the `default` it starts at (`min`). A control of the kind `label` is only its name and has no controller; a
   `background` is its name and its `color` (`#rrggbb`, the theme's when left out) and has no controller either. Panels
   of a device and the controls of a panel have names of their own, a default lies within its range, and a switch's
@@ -118,7 +119,9 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   it a row for each control — the Control Parameter Assignment — with its name, kind, controller, min, max and default,
   or for a background its color; a double click on an object opens its row. Add Control adds an object of the kind
   chosen beside it ("Control N", with the lowest controller number from 1 that the panel's controls don't use) at a free
-  place; Remove takes the selected objects out. In the edit area a click selects an object, Shift-click adds to or takes
+  place; Remove takes the selected objects out. A control of a panel made before places were a thing has no place; the
+  Edit Panel window gives the panel's controls without one places, one after the other in rows, when it loads the
+  panel. In the edit area a click selects an object, Shift-click adds to or takes
   from the selection, a drag over an empty place selects the objects it covers, and Ctrl/Cmd+A selects all; a drag moves
   the selected objects, the arrow keys move them one dp, ten with Shift, and with Use Raster on the moves snap to the
   raster (5 dp by default); the handles at a selected object's corners resize it, and resizing one of several selected

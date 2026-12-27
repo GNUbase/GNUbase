@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -814,6 +815,17 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
 	const ui::WindowId panel = app.appUi().devicePanelWindow();
 	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls .device-control", panel).size() == 5; }));
+	// The panel's controls have no place (it was made before places were a thing), so they flow into rows
+	// instead of standing below each other or lying on top of each other.
+	{
+		std::set<std::pair<int, int>> places;
+		for (const Json& each : elements(app, "#device-controls .device-control", panel))
+		{
+			const Json found = each.at("box");
+			places.insert({found.at("x").get<int>(), found.at("y").get<int>()});
+		}
+		CHECK(places.size() == 5);
+	}
 	CHECK(elements(app, "#device-panel-title", panel)[0].at("text") == "Rack");
 	CHECK(elements(app, "#device-controls knob", panel).size() == 1);
 	CHECK(elements(app, "#device-controls fader", panel).size() == 1);
@@ -849,6 +861,24 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, "#device-panel-message", panel)[0].at("text") == "The device has no output"; }));
 	CHECK(received().size() == 4);
+
+	// Edit Panel on the panel whose controls have no place gives them places, one after the other in rows:
+	// in the edit area they don't lie on top of each other in the corner.
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 5; }));
+	{
+		const Json stage = elements(app, "#panel-stage", panel)[0].at("box");
+		std::set<std::pair<int, int>> places;
+		for (const Json& object : elements(app, "#panel-stage .panel-object", panel))
+		{
+			const Json found = object.at("box");
+			places.insert({found.at("x").get<int>() - stage.at("x").get<int>(),
+				found.at("y").get<int>() - stage.at("y").get<int>()});
+		}
+		CHECK(places.size() == 5);
+	}
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
 
 	// The other panel, and none once the device has no panels.
 	choose(app, "#device-panels", 1, panel);
@@ -1087,7 +1117,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	CHECK(added.at("x").get<int>() >= 8);
 	CHECK(added.at("y").get<int>() >= 8);
 	CHECK(added.at("width") == 56);
-	CHECK(added.at("height") == 80);
+	CHECK(added.at("height") == 88);
 
 	// Dragging an object moves it by where the mouse goes.
 	{
@@ -1137,7 +1167,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 			{"", 0, ui::Point{targetX, targetY}}, {});
 		apply();
 		REQUIRE(app.waitUntil([&] { return extra().at("width") == 72; }));
-		CHECK(extra().at("height") == 96);
+		CHECK(extra().at("height") == 104);
 	}
 
 	// Move Notes aside, so that the three controls have distinct places, then select them all: Shift-click adds to
@@ -1176,6 +1206,10 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	app.ui().drag(panel, {"", 0, ui::Point{stageBox().at("x").get<int>() + 5, stageBox().at("y").get<int>() + 150}},
 		{"", 0, ui::Point{stageBox().at("x").get<int>() + 340, stageBox().at("y").get<int>() + 190}}, {});
 	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
+	// A selection rectangle with Shift doesn't add an object that is selected already.
+	app.ui().drag(panel, {"", 0, ui::Point{stageBox().at("x").get<int>() + 5, stageBox().at("y").get<int>() + 150}},
+		{"", 0, ui::Point{stageBox().at("x").get<int>() + 340, stageBox().at("y").get<int>() + 190}}, {"shift"});
+	CHECK(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
 	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
 	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 3; }));
 	app.ui().click(panel, {objectOf("Cutoff"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
@@ -1240,10 +1274,25 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 		CHECK(!addedBackground().contains("controller"));
 	}
 
-	// The panel's size is edited with its fields; what isn't a whole number is refused and changes nothing.
-	type("#panel-width", "400");
+	// The panel's size is taken over with Enter or when the field loses the focus, not with every character:
+	// typing the width one character at a time leaves the edit area and its objects where they were.
+	click(app, "#panel-width", 1, panel);
+	app.ui().key(panel, "Mod+A");
+	app.ui().text(panel, "4");
+	CHECK(attribute(app, "#panel-width", "value", panel) == "4");
+	CHECK(stageBox().at("width") == 352);
+	app.ui().text(panel, "00");
+	CHECK(stageBox().at("width") == 352);
+	CHECK(objectBox(2).at("x").get<int>() - stageBox().at("x").get<int>() == 8); // Cutoff still at its place
+	// The field loses the focus when the edit area is clicked: the size is taken over.
+	app.ui().click(panel, {"", 0, ui::Point{stageBox().at("x").get<int>() + 300, stageBox().at("y").get<int>() + 190}},
+		ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return stageBox().at("width") == 400; }));
 	apply();
 	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("panels")[0].at("width") == 400; }));
+	CHECK(control("Cutoff").at("x") == 8); // taking the size over kept the places
+
+	// What isn't a whole number is refused and changes nothing.
 	type("#panel-width", "40.5");
 	apply();
 	CHECK(app.waitUntil([&] { return !message().empty(); }));
@@ -1253,6 +1302,118 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	REQUIRE(app.waitUntil(
 		[&] { return elements(app, "#device-controls .device-control.placed", panel).size() == controls().size(); }));
 	CHECK(elements(app, "#device-controls .device-background", panel).size() == 2);
+
+	// A left or top handle dragged past the opposite edge stops the edge that moves at the minimum size,
+	// instead of pushing the object away.
+	type("#panel-width", "400");                         // the field still has the refused 40.5 in it
+	click(app, ".panel-object[object=\"4\"]", 1, panel); // the background added last, which is in front
+	app.ui().key(panel, "Delete");
+	apply();
+	REQUIRE(app.waitUntil([&] { return controls().size() == 3; }));
+	{
+		const Json before = extra();
+		click(app, objectOf(addedName), 1, panel); // its handles show on a selected object
+		const Json handle = box(objectOf(addedName) + " .panel-handle.nw");
+		const int targetX = handle.at("x").get<int>() + (handle.at("width").get<int>() / 2) + 200;
+		const int targetY = handle.at("y").get<int>() + (handle.at("height").get<int>() / 2) + 150;
+		app.ui().drag(panel, {objectOf(addedName) + " .panel-handle.nw", 0, std::nullopt},
+			{"", 0, ui::Point{targetX, targetY}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return extra().at("width") == 8 && extra().at("height") == 8; }));
+		CHECK(extra().at("x") == before.at("x").get<int>() + before.at("width").get<int>() - 8);
+		CHECK(extra().at("y") == before.at("y").get<int>() + before.at("height").get<int>() - 8);
+	}
+
+	// Changing a control's kind in its row changes the row and the edit area at once: a background gets a
+	// color field instead of a controller, and its object the kind.
+	const std::string kindSelect = "select[control=\"2\"][field=\"kind\"]";
+	click(app, kindSelect, 1, panel); // opens the list
+	for (int i = 0; i < 5; ++i)
+		app.ui().key(panel, "Down"); // to background; the row's fields are drawn again after each step
+	REQUIRE(app.waitUntil([&] { return elements(app, "input[control=\"2\"][field=\"color\"]", panel).size() == 1; }));
+	CHECK(elements(app, "input[control=\"2\"][field=\"controller\"]", panel).empty());
+	CHECK(elements(app, ".panel-object[object=\"2\"].kind-background", panel).size() == 1);
+}
+
+TEST_CASE(
+	"the Edit Panel window drags a selected group and counts the mouse's pixels as dp at the display's scale", "[ui]")
+{
+	// Building device panels, the separate document MIDI Devices pp. 11-12: a drag moves all the selected
+	// objects together, and the mouse's distances are pixels, so at a display scale of 150 % a drag of 30
+	// pixels moves an object 20 dp.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json filter = {{"name", "Filter"}, {"width", 352}, {"height", 200},
+		{"controls",
+			{{{"name", "A"}, {"controller", 1}, {"x", 8}, {"y", 8}, {"width", 48}, {"height", 48}},
+				{{"name", "B"}, {"controller", 2}, {"x", 120}, {"y", 8}, {"width", 48}, {"height", 48}},
+				{{"name", "C"}, {"controller", 3}, {"x", 8}, {"y", 120}, {"width", 48}, {"height", 48}}}}};
+	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", {filter}}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	app.shell().setBounds(panel, {0, 0, 1000, 800}); // room for the edit area at a scale of 150 % too
+	click(app, "#edit-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 3; }));
+
+	const auto controls = [&] { return devices(app).at("Rack").at("panels")[0].at("controls"); };
+	const auto control = [&](const std::string& name)
+	{
+		for (const Json& each : controls())
+			if (each.at("name") == name)
+				return each;
+		return Json();
+	};
+	const auto objectOf = [&](const std::string& name)
+	{
+		const Json list = controls();
+		for (size_t i = 0; i < list.size(); ++i)
+			if (list[i].at("name") == name)
+				return ".panel-object[object=\"" + std::to_string(i + 1) + "\"]";
+		return std::string();
+	};
+	const auto box = [&](const std::string& selector) { return elements(app, selector, panel)[0].at("box"); };
+	const auto apply = [&]
+	{
+		click(app, "#panel-editor-apply", 1, panel);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A drag of one of two selected objects moves both by where the mouse goes; the one left out stays.
+	click(app, objectOf("A"), 1, panel);
+	app.ui().click(panel, {objectOf("B"), 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object.selected", panel).size() == 2; }));
+	{
+		const Json a = box(objectOf("A"));
+		const int centerX = a.at("x").get<int>() + (a.at("width").get<int>() / 2);
+		const int centerY = a.at("y").get<int>() + (a.at("height").get<int>() / 2);
+		app.ui().drag(panel, {objectOf("A"), 0, std::nullopt}, {"", 0, ui::Point{centerX + 30, centerY + 20}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return control("A").at("x") == 38 && control("A").at("y") == 28; }));
+		CHECK(control("B").at("x") == 150);
+		CHECK(control("B").at("y") == 28);
+		CHECK(control("C").at("x") == 8);
+		CHECK(control("C").at("y") == 120);
+	}
+
+	// At a display scale of 150 %, the mouse's pixels count as dp: a drag of 30 by 15 pixels moves the objects
+	// 20 by 10 dp.
+	app.setDpRatio(1.5F);
+	REQUIRE(app.waitUntil([&] { return box("#panel-stage").at("width") == 528; })); // 352 dp at 150 %
+	{
+		const Json a = box(objectOf("A"));
+		const int centerX = a.at("x").get<int>() + (a.at("width").get<int>() / 2);
+		const int centerY = a.at("y").get<int>() + (a.at("height").get<int>() / 2);
+		app.ui().drag(panel, {objectOf("A"), 0, std::nullopt}, {"", 0, ui::Point{centerX + 30, centerY + 15}}, {});
+		apply();
+		REQUIRE(app.waitUntil([&] { return control("A").at("x") == 58; })); // 38 + 30 / 1.5
+		CHECK(control("A").at("y") == 38);                                  // 28 + 15 / 1.5
+		CHECK(control("B").at("x") == 170);
+		CHECK(control("B").at("y") == 38);
+	}
 }
 
 TEST_CASE("the inspector's and the mixer's Device Panel sections show a panel of the track's MIDI device", "[ui]")

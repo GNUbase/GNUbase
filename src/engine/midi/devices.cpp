@@ -98,7 +98,8 @@ namespace gnubase::engine::midi
 		// sends on (1 to 16, 1 if left out), its size in dp (width and height, the general size 352 by 352 when left
 		// out) and its controls in their z-order, the first at the back. Each control a name, a kind (knob, the
 		// default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, width and height
-		// in dp, 0, 0 and the kind's own size when left out) and, unless it is a label or a background, the MIDI
+		// in dp, at the kind's own size when the size is left out; a control without a place is laid out in the
+		// panel's flow of controls) and, unless it is a label or a background, the MIDI
 		// controller it sends, with a range from min (0) to max (127) and the default value it starts at (min). A
 		// switch sends only min and max, a label is only its name, and a background is its name and its color
 		// (#rrggbb, the theme's when left out).
@@ -464,7 +465,8 @@ namespace gnubase::engine::midi
 				"the MIDI channel it sends on (1 to 16, 1 if left out), its size in dp (width and height, 352 by 352 "
 				"when left out) and its controls in their z-order, the first at the back; each a unique name, a kind "
 				"(knob, the default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, "
-				"width and height in dp from its top left corner, 0, 0 and the kind's own size when left out), the "
+				"width and height in dp from its top left corner, at the kind's own size when the size is left out; "
+				"a control without a place is laid out in the panel's flow of controls), the "
 				"MIDI controller it sends (0 to 127) unless it is a label or a background, a range from min (0) to "
 				"max (127) and a default (min) within it, a switch's its min or its max; a label is only its name, "
 				"and a background is its name and its color (#rrggbb, the theme's when left out). "

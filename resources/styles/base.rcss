@@ -3392,7 +3392,8 @@ splitter.column .splitter-grip-horizontal
 }
 
 /* A MIDI device's panel (docs/features/midi-devices.md) in the Device Panel sections and in its own window: the list
-   of the device's panels with the button that opens the window, and the controls, which wrap. */
+   of the device's panels with the button that opens the window, and the controls, which wrap. A panel wider than
+   the section scrolls, as the panel window's does. */
 .device-panel-head
 {
 	display: flex;
@@ -3417,12 +3418,16 @@ splitter.column .splitter-grip-horizontal
 {
 	display: flex;
 	flex-wrap: wrap;
+	overflow: auto;
 }
 
-/* The panel-sized area a device panel's objects are placed on (docs/features/midi-devices.md). */
+/* The area a device panel's objects are placed on (docs/features/midi-devices.md): the panel's size when it has
+   one, with its placed objects absolutely on it; without a size, the controls that have no place flow in it
+   and wrap, as they did before panels had a size. */
 .device-panel-area
 {
-	display: block;
+	display: flex;
+	flex-wrap: wrap;
 	position: relative;
 }
 

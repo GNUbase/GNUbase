@@ -117,13 +117,13 @@
 			end
 			local values = panel and gnubase.midiDevice.panelValues{device = document:GetAttribute("device")}.
 				panels[panel.name] or {}
-			-- The panel's own size, when it has one, as the area its objects are placed on.
+			-- The area the panel's objects are placed on: the panel's own size when it has one; a panel without
+			-- a size flows its controls that have no place, as before.
 			local body = document:GetElementById("device-controls")
-			local area, close = "", ""
+			local area, close = '<div class="device-panel-area">', "</div>"
 			if panel ~= nil and panel.width ~= nil and panel.height ~= nil then
 				area = string.format('<div class="device-panel-area" style="width:%ddp;height:%ddp">', panel.width,
 					panel.height)
-				close = "</div>"
 			end
 			local items = {}
 			for i, control in ipairs(controls) do

@@ -150,6 +150,17 @@
 			margin-right: 6dp;
 		}
 
+		.control-row .control-fields
+		{
+			display: flex;
+			align-items: center;
+		}
+
+		.control-row .control-fields > *
+		{
+			margin-right: 6dp;
+		}
+
 		.control-row input.text, .control-row select
 		{
 			width: 52dp;
@@ -208,10 +219,14 @@
 		-- The drag in progress: its mode ("move", "resize" or "marquee"), where the mouse went down and where each
 		-- selected control started.
 		local drag = nil
+		-- While the rows and the edit area are made again: making the rows fires the kind list's onchange, which
+		-- must not start the render again from inside itself.
+		local rendering = false
 		local fields = {"name", "kind", "controller", "min", "max", "default", "color"}
 		local kinds = {"knob", "fader", "dataEntry", "switch", "label", "background"}
-		-- The size a new object of each kind gets, in dp; a background gets the panel's size.
-		local defaultSize = {knob = {56, 80}, fader = {32, 140}, dataEntry = {72, 48}, switch = {32, 48},
+		-- The size a new object of each kind gets, in dp, the same the panel's window and the Device Panel
+		-- sections give a control without a size of its own; a background gets the panel's size.
+		local defaultSize = {knob = {56, 88}, fader = {32, 152}, dataEntry = {72, 56}, switch = {32, 56},
 			label = {96, 20}}
 		local generalSize = {352, 352}
 
@@ -313,10 +328,15 @@
 			return v
 		end
 
+		-- A whole number, as the places are: what the mouse gives in dp can have a fraction.
+		local function round(v)
+			return math.floor(v + 0.5)
+		end
+
 		local function clamp(document, control)
 			local w, h = sizeOf(document, control)
-			control.x = math.max(0, math.min(control.x or 0, math.max(0, panelWidth(document) - w)))
-			control.y = math.max(0, math.min(control.y or 0, math.max(0, panelHeight(document) - h)))
+			control.x = round(math.max(0, math.min(control.x or 0, math.max(0, panelWidth(document) - w))))
+			control.y = round(math.max(0, math.min(control.y or 0, math.max(0, panelHeight(document) - h))))
 			-- A background without a size of its own follows the panel's, so it keeps none.
 			if control.kind ~= "background" then
 				control.width, control.height = w, h
@@ -367,6 +387,24 @@
 		end
 
 		-- The Control Parameter Assignment: a row per control with its fields.
+		-- The cells of a control's row that depend on its kind: its color for a background, its controller,
+		-- range and default otherwise, nothing for a label.
+		local function kindCells(document, i, control)
+			local cells = {}
+			if control.kind == "background" then
+				cells[#cells + 1] = '<input type="text" class="text control-color" data-i18n-user="" control="' .. i ..
+					'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
+					escape(translate("panelEditor.color")) .. '"/>'
+				elseif control.kind ~= "label" then
+					for _, field in ipairs({"controller", "min", "max", "default"}) do
+						cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
+							'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
+							'"/>'
+					end
+				end
+			return table.concat(cells)
+		end
+
 		local function renderRows(document)
 			local rows = {}
 			for i, control in ipairs(controls) do
@@ -375,27 +413,15 @@
 					options[#options + 1] = '<option value="' .. kind .. '"' .. (control.kind == kind and " selected" or "") ..
 						">" .. escape(translate("panelEditor." .. kind)) .. "</option>"
 				end
-				local cells = {'<input type="text" class="text control-name" data-i18n-user="" control="' .. i ..
-					'" field="name" value="' .. escape(control.name) .. '" title="' .. escape(translate("common.name")) ..
-					'"/>',
+				rows[i] = '<div class="control-row' .. (control.removed and " removed" or "") .. '" control="' .. i .. '">' ..
+					'<input type="text" class="text control-name" data-i18n-user="" control="' .. i ..
+						'" field="name" value="' .. escape(control.name) .. '" title="' .. escape(translate("common.name")) .. '"/>' ..
 					'<select class="control-kind" control="' .. i .. '" field="kind" title="' ..
-					escape(translate("panelEditor.kind")) .. '">' .. table.concat(options) .. "</select>"}
-				if control.kind == "background" then
-					cells[#cells + 1] = '<input type="text" class="text control-color" data-i18n-user="" control="' .. i ..
-						'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
-						escape(translate("panelEditor.color")) .. '"/>'
-				elseif control.kind ~= "label" then
-					for _, field in ipairs({"controller", "min", "max", "default"}) do
-						cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
-							'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
-							'"/>'
-					end
-				end
-				cells[#cells + 1] = '<button class="remove-control" control="' .. i ..
-					'" onclick="PanelEditor.remove(document, ' .. i .. ')">' .. escape(translate("common.remove")) ..
-					"</button>"
-				rows[i] = '<div class="control-row' .. (control.removed and " removed" or "") .. '" control="' .. i ..
-					'">' .. table.concat(cells) .. "</div>"
+						escape(translate("panelEditor.kind")) .. '" onchange="PanelEditor.kindChanged(document, event)">' ..
+						table.concat(options) .. "</select>" ..
+					'<span class="control-fields">' .. kindCells(document, i, control) .. '</span>' ..
+					'<button class="remove-control" control="' .. i ..
+						'" onclick="PanelEditor.remove(document, ' .. i .. ')">' .. escape(translate("common.remove")) .. "</button></div>"
 			end
 			document:GetElementById("panel-controls").inner_rml = table.concat(rows)
 		end
@@ -408,8 +434,10 @@
 				end
 			end
 			controls = kept
+			rendering = true
 			renderRows(document)
 			renderObjects(document)
+			rendering = false
 		end
 
 		function PanelEditor.load(document)
@@ -434,6 +462,9 @@
 			document:GetElementById("new-control-kind").inner_rml = table.concat(options)
 			controls = {}
 			selected = {}
+			-- A control the panel doesn't place (a panel made before places were a thing) gets one, one
+			-- after the other in rows, instead of lying on top of the others in the corner.
+			local rowX, rowY, rowHeight = 8, 8, 0
 			for i, control in ipairs(panel.controls) do
 				controls[i] = {x = tonumber(control.x), y = tonumber(control.y), width = tonumber(control.width),
 					height = tonumber(control.height)}
@@ -441,12 +472,42 @@
 					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
 						field == "max" and 127 or field == "controller" and 0 or ""))
 				end
+				if controls[i].x == nil or controls[i].y == nil then
+					local w, h = sizeOf(document, controls[i])
+					if rowX + w > panelWidth(document) - 8 then
+						rowX = 8
+						rowY = rowY + rowHeight + 8
+						rowHeight = 0
+					end
+					controls[i].x, controls[i].y = rowX, rowY
+					rowX = rowX + w + 8
+					rowHeight = math.max(rowHeight, h)
+				end
 			end
 			render(document)
 		end
 
 		function PanelEditor.unload()
 			PanelEditor.document = nil
+		end
+
+		-- A control's kind changed in its row: the row's kind-dependent fields are drawn again (a background
+		-- gets its color, not a controller), and so is the edit area. The list itself stays, so the user can
+		-- keep choosing with the arrow keys.
+		function PanelEditor.kindChanged(document, event)
+			if rendering then
+				return
+			end
+			collect(document)
+			local index = tonumber(event.target_element:GetAttribute("control"))
+			local control = controls[index]
+			if control ~= nil then
+				local fields = document:QuerySelector('.control-row[control="' .. index .. '"] .control-fields')
+				if fields ~= nil then
+					fields.inner_rml = kindCells(document, index, control)
+				end
+				renderObjects(document)
+			end
 		end
 
 		function PanelEditor.add(document)
@@ -741,7 +802,11 @@
 			local stage = document:GetElementById("panel-stage")
 			stage:Focus()
 			local ox, oy = origin(stage)
-			local x, y = p.mouse_x - ox, p.mouse_y - oy
+			-- The mouse's coordinates are pixels, the places dp: divide by the context's dp ratio, and
+			-- round, as the places are whole numbers.
+			local ratio = document.context.dp_ratio
+			local x = round((p.mouse_x - ox) / ratio)
+			local y = round((p.mouse_y - oy) / ratio)
 			local handle = attributeOf(event.target_element, "handle", stage)
 			local object = attributeOf(event.target_element, "object", stage)
 			local function held(key)
@@ -773,10 +838,15 @@
 					else
 						selected[#selected + 1] = control
 					end
+					drag = {mode = "move", start = {}}
+				elseif isSelected(control) then
+					-- The pressed object is in the selection: keep it for the drag, which moves them all;
+					-- PanelEditor.up reduces the selection to this one when the button comes up without a drag.
+					drag = {mode = "move", pressed = control, start = {}}
 				else
 					selectOnly(control)
+					drag = {mode = "move", start = {}}
 				end
-				drag = {mode = "move", start = {}}
 				for _, each in ipairs(selected) do
 					drag.start[#drag.start + 1] = {c = each, x = each.x or 0, y = each.y or 0}
 				end
@@ -797,8 +867,15 @@
 			end
 			local stage = document:GetElementById("panel-stage")
 			local ox, oy = origin(stage)
-			local x, y = event.parameters.mouse_x - ox, event.parameters.mouse_y - oy
+			-- The mouse's coordinates are pixels, the places dp: divide by the context's dp ratio, and
+			-- round, as the places are whole numbers.
+			local ratio = document.context.dp_ratio
+			local x = round((event.parameters.mouse_x - ox) / ratio)
+			local y = round((event.parameters.mouse_y - oy) / ratio)
 			local dx, dy = x - drag.x, y - drag.y
+			if dx ~= 0 or dy ~= 0 then
+				drag.moved = true
+			end
 			if drag.mode == "move" then
 				for _, s in ipairs(drag.start) do
 					s.c.x = math.max(0, snap(document, s.x + dx))
@@ -836,10 +913,20 @@
 					nw, nh = s.w - dx, s.h - dy
 					nx, ny = s.x + dx, s.y + dy
 				end
+				nw = math.max(8, snap(document, nw))
+				nh = math.max(8, snap(document, nh))
+				-- The edge the handle doesn't move stays where it was: dragged past the opposite edge,
+				-- the moving edge stops at the minimum size instead of pushing the object away.
+				if drag.handle == "ne" or drag.handle == "nw" then
+					ny = s.y + s.h - nh
+				end
+				if drag.handle == "sw" or drag.handle == "nw" then
+					nx = s.x + s.w - nw
+				end
 				s.c.x = math.max(0, snap(document, nx))
 				s.c.y = math.max(0, snap(document, ny))
-				s.c.width = math.max(8, snap(document, nw))
-				s.c.height = math.max(8, snap(document, nh))
+				s.c.width = nw
+				s.c.height = nh
 				clamp(document, s.c)
 				local i = indexOf(s.c)
 				if i ~= nil then
@@ -881,7 +968,7 @@
 					if not control.removed then
 						local w, h = sizeOf(document, control)
 						local x, y = control.x or 0, control.y or 0
-						if x < right and x + w > left and y < bottom and y + h > top then
+						if x < right and x + w > left and y < bottom and y + h > top and not isSelected(control) then
 							selected[#selected + 1] = control
 						end
 					end
@@ -891,6 +978,11 @@
 				for _, each in ipairs(selected) do
 					each.width, each.height = drag.primary.width, drag.primary.height
 				end
+			end
+			if drag.mode == "move" and drag.pressed ~= nil and not drag.moved then
+				-- The button came up without a drag on an object that was in the selection: the selection
+				-- is that object alone.
+				selectOnly(drag.pressed)
 			end
 			drag = nil
 			renderObjects(document)
@@ -962,8 +1054,12 @@
 			event:StopPropagation()
 		end
 
-		-- The panel's size changed: keep the objects inside it.
-		function PanelEditor.sizeChanged(document)
+		-- The panel's size changed, with Enter or when the field loses the focus, not with every character:
+		-- keep the objects inside it.
+		function PanelEditor.sizeChanged(document, event)
+			if event ~= nil and event.type == "change" and not event.parameters.linebreak then
+				return
+			end
 			for _, control in ipairs(controls) do
 				clamp(document, control)
 			end
@@ -1050,10 +1146,10 @@
 				data-i18n-title="panelEditor.channel"/>
 			<span data-i18n="panelEditor.width">Width</span>
 			<input type="text" class="text" id="panel-width" title="Width" data-i18n-title="panelEditor.width"
-				onchange="PanelEditor.sizeChanged(document)"/>
+				onchange="PanelEditor.sizeChanged(document, event)" onblur="PanelEditor.sizeChanged(document, event)"/>
 			<span data-i18n="panelEditor.height">Height</span>
 			<input type="text" class="text" id="panel-height" title="Height" data-i18n-title="panelEditor.height"
-				onchange="PanelEditor.sizeChanged(document)"/>
+				onchange="PanelEditor.sizeChanged(document, event)" onblur="PanelEditor.sizeChanged(document, event)"/>
 		</div>
 		<div class="row toolbar">
 			<select id="new-control-kind" title="Kind" data-i18n-title="panelEditor.kind"/>
