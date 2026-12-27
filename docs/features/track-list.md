@@ -295,7 +295,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   where the line shows: before the track in the upper half of a row, after it in the lower half, and into a folder,
   last, on the middle of the folder's row. The moves are `track.move` commands in one `history.transaction`, "Move
   Tracks", so one undo restores the order.
-- **Heights** (p. 217): dragging a row's lower edge (its last 4 dp) sets its track's height, with Ctrl (Cmd) every
+- **Heights** (p. 217): the mouse over a row's lower edge (its last 4 dp), or an automation track's, shows the vertical
+  resize cursor (the state class `.height-edge`, #3167), and dragging it sets its track's height, with Ctrl (Cmd) every
   track's: all the tracks of the project, as the manual says, also those inside folded folders and those the track
   visibility hides (#1131). Releasing the mouse sends the heights the drag changed with `trackLayout.set`, and nothing
   for a press that changed none or a drag that ends at the heights the engine has (also at the limit of 20 or 400 dp). A
