@@ -4,7 +4,7 @@ Hardware effects used like plugins, routed through the audio device's outputs an
 pp. 45–53, 563). External instruments and the setup views come later.
 
 - **Setup** (pp. 46–47). An external effect has a name, a send and a return with one device port per channel (1 for
-  mono, 2 for stereo, up to 16), a delay in milliseconds, and a send and a return gain in dB. They belong to the
+  mono, 2 for stereo, up to 25), a delay in milliseconds, and a send and a return gain in dB. They belong to the
   computer, not to a project (p. 51): the user setting `audio.externalEffects`, by name, which `externalEffect.add`,
   `externalEffect.set` and `externalEffect.remove` change. `externalEffect.list` lists them with `used` (a slot of the
   project has it) and `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive

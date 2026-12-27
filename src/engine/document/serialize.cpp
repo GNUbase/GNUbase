@@ -2934,8 +2934,11 @@ namespace gnubase::engine
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
 		if (!bus)
-			for (const auto& [key, member] : g_surroundFields)
-				json["surround"][key] = sections.surround.*member;
+			for (const SurroundField& field : g_surroundFields)
+			{
+				const double value = sections.surround.*field.member;
+				json["surround"][field.key] = field.flag ? Json(value >= 0.5) : Json(value);
+			}
 		return json;
 	}
 
@@ -3151,8 +3154,26 @@ namespace gnubase::engine
 		for (size_t i = 0; i < g_surroundFields.size(); ++i)
 			if (const processors::ParameterInfo* info =
 					findStripParameter(StripParameter::SurroundFront + static_cast<uint32_t>(i)))
-				read(surround, g_surroundFields[i].key, sections.surround.*g_surroundFields[i].member, info->minimum,
-					info->maximum, "surround");
+			{
+				const SurroundField& field = g_surroundFields[i];
+				if (!field.flag)
+				{
+					read(
+						surround, field.key, sections.surround.*field.member, info->minimum, info->maximum, "surround");
+					continue;
+				}
+				if (!surround.contains(field.key))
+					continue;
+				const Json& value = surround.at(field.key);
+				if (!value.is_boolean() && !value.is_number())
+					throw std::invalid_argument(std::string("surround.") + field.key + " must be true or false");
+				bool on = false;
+				if (value.is_boolean())
+					on = value.get<bool>();
+				else
+					on = value.get<double>() >= 0.5;
+				sections.surround.*field.member = on ? 1.0 : 0.0;
+			}
 		return sections;
 	}
 

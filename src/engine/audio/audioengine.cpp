@@ -1167,8 +1167,8 @@ namespace gnubase::engine
 				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
 				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
 				source.source = played.id;
-				channels = channelCount(played.format);
-				channels = std::max(channels, channelCount(played.panned));
+				channels =
+					played.panned == ChannelFormat::None ? channelCount(played.format) : channelCount(played.panned);
 			}
 			const auto shared = std::find_if(sources.begin(), sources.end(),
 				[&source](const RecordSource& previous) { return previous.source == source.source; });
@@ -2840,8 +2840,12 @@ namespace gnubase::engine
 				automation->generation = m_generation;
 				state->automation.setAutomation(std::move(automation), m_blocks);
 			}
+			std::shared_ptr<const std::vector<float>> decodeGains;
+			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
+				decodeGains =
+					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
 			const Panning panning{
-				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned};
+				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned, decodeGains};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -2969,7 +2973,7 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw},
+						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3364,7 +3368,8 @@ namespace gnubase::engine
 					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
 					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
 			return list;
 		}
