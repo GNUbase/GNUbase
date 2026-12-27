@@ -178,15 +178,15 @@ TEST_CASE("the follower locks to MTC's full-frame SysEx at its timecode", "[unit
 	const int64_t to = chase.until();
 	REQUIRE(to >= 0);
 	CHECK(chase.follower.locked());
-	CHECK(to >= 483360);                       // 10.07 s at 48 kHz: the quarter frame piece 7 of frame 250
-	CHECK(to <= 483360 + 24000 + 2 * g_block); // published about half a second ahead, a whole number of blocks
+	CHECK(to >= 483360);                         // 10.07 s at 48 kHz: the quarter frame piece 7 of frame 250
+	CHECK(to <= 483360 + 24000 + (2 * g_block)); // published about half a second ahead, a whole number of blocks
 	// A full frame of another time jumps playback there.
 	chase.pending.add(fullFrame(20));
 	chase.pending.add(fullFrame(20));
 	const int64_t jumped = chase.until();
 	REQUIRE(jumped >= 0);
 	CHECK(jumped >= 963360); // 20.07 s
-	CHECK(jumped <= 963360 + 24000 + 2 * g_block);
+	CHECK(jumped <= 963360 + 24000 + (2 * g_block));
 }
 
 TEST_CASE("the follower locks where the cue is when the cue side answers many blocks late", "[unit]")
@@ -697,7 +697,7 @@ TEST_CASE("sync.set follows MTC's full-frame SysEx that comes in at a MIDI input
 	const int64_t position = run(client, "transport.get").at("position").get<int64_t>();
 	CHECK(position >= 483360); // 10.07 s, the quarter frame piece 7 of frame 250
 	// The published target is about half a second (a whole number of blocks) ahead of it, and playback started there.
-	CHECK(position <= 483360 + 24576 + 4 * g_block);
+	CHECK(position <= 483360 + 24576 + (4 * g_block));
 }
 
 TEST_CASE("Auto-Detect Frame Rate Changes announces the frame rate change with sync.frameRateChanged", "[integration]")

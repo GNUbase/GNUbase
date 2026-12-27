@@ -87,8 +87,8 @@ namespace
 			}
 		}
 
-		bool playing() { return run(*client, "transport.get").at("playing").get<bool>(); }
-		int64_t position() { return run(*client, "transport.get").at("position").get<int64_t>(); }
+		bool playing() const { return run(*client, "transport.get").at("playing").get<bool>(); }
+		int64_t position() const { return run(*client, "transport.get").at("position").get<int64_t>(); }
 
 		gnubase::midi::DummyBackend* backend;
 		std::unique_ptr<Engine> engine;

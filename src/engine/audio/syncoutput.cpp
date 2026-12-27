@@ -620,7 +620,7 @@ namespace gnubase::engine
 		return mmcSend(mmcMessage(m_mmcDeviceId, {on ? uint8_t{0x06} : uint8_t{0x07}})); // Record Strobe, Record Exit
 	}
 
-	void SyncOutput::applyMachineControl(CommandContext& context)
+	void SyncOutput::applyMachineControl(CommandContext& context) const
 	{
 		const Json& bytes = context.parameters().at("message");
 		if (bytes.size() < 6)
@@ -630,11 +630,11 @@ namespace gnubase::engine
 			return; // not a machine control command
 		if (const uint8_t device = byte(2); device != m_mmcDeviceId && device != 0x7F)
 			return; // for another machine
-		const auto call = [&context](const char* name, Json parameters)
+		const auto call = [&context](const char* name, const Json& parameters)
 		{
 			try
 			{
-				context.call(name, std::move(parameters));
+				context.call(name, parameters);
 			}
 			catch (const CommandError& error) // a locked recording, or a start mode without its selection
 			{
@@ -689,7 +689,7 @@ namespace gnubase::engine
 			const int code = (byte(7) >> 5) & 3; // the frame count in the hours byte's bits 5-6
 			const time::FrameRate rate = SyncFollower::rateOf(code, *named);
 			const time::Timecode timecode{false, byte(7) & 0x1F, byte(8), byte(9), byte(10)};
-			const double seconds = time::toSeconds(timecode, rate) + byte(11) / (100.0 * rate.framesPerSecond);
+			const double seconds = time::toSeconds(timecode, rate) + (byte(11) / (100.0 * rate.framesPerSecond));
 			const double startTime = project.at("startTime").get<double>();
 			const int64_t position = std::llround((seconds - startTime) * project.at("sampleRate").get<double>());
 			if (position >= 0)

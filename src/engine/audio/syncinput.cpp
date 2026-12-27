@@ -131,7 +131,7 @@ namespace gnubase::engine
 				full.minutes = message.bytes[6];
 				full.seconds = message.bytes[7];
 				full.frames = message.bytes[8];
-				const int64_t quarter = time::toFrameNumber(full, rateOf(code, projectRate)) * 4 + 7;
+				const int64_t quarter = (time::toFrameNumber(full, rateOf(code, projectRate)) * 4) + 7;
 				m_last = at;
 				m_piece = 7;
 				if (m_known && (quarter != m_quarter || code != m_code))

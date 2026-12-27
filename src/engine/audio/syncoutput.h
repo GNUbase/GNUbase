@@ -157,7 +157,7 @@ namespace gnubase::engine
 		// Command thread: applies a machine control command that came in at the machine control input (the
 		// sync.machineControl command the cue thread posts): the transport commands move the transport, the record
 		// commands arm or disarm the audio tracks they select.
-		void applyMachineControl(CommandContext& context);
+		void applyMachineControl(CommandContext& context) const;
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
 		// Returns whether the output took it.
 		bool mmcSend(const audio::MidiMessage& message);

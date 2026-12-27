@@ -274,7 +274,7 @@ namespace gnubase::midi
 			// Assembles a SysEx, which JACK may split over several events of one cycle, into slot.sysex, and sends it
 			// whole once its last byte, the F7, came; one that doesn't fit a message is dropped. No allocation, as this
 			// runs on the process thread.
-			void takeSysex(Slot& slot, const jack_midi_event_t& event, HostTime at) const
+			static void takeSysex(Slot& slot, const jack_midi_event_t& event, HostTime at)
 			{
 				for (uint32_t i = 0; i < event.size; ++i)
 				{
