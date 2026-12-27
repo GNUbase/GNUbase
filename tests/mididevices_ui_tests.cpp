@@ -1153,7 +1153,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 		const int x = extra().at("x").get<int>();
 		app.ui().key(panel, "Right");
 		apply();
-		const int snapped = static_cast<int>(std::floor((x + 1) / 20.0 + 0.5) * 20);
+		const int snapped = static_cast<int>(std::floor(((x + 1) / 20.0) + 0.5) * 20);
 		CHECK(app.waitUntil([&] { return extra().at("x") == snapped; }));
 	}
 	click(app, "#use-raster", 1, panel);
@@ -1326,7 +1326,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 
 	// Changing a control's kind in its row changes the row and the edit area at once: a background gets a
 	// color field instead of a controller, and its object the kind.
-	const std::string kindSelect = "select[control=\"2\"][field=\"kind\"]";
+	const std::string kindSelect = R"(select[control="2"][field="kind"])";
 	click(app, kindSelect, 1, panel); // opens the list
 	for (int i = 0; i < 5; ++i)
 		app.ui().key(panel, "Down"); // to background; the row's fields are drawn again after each step
