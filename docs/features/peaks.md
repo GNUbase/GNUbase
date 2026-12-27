@@ -18,9 +18,11 @@ including files a 4 GB split starts (`tests/recording_tests.cpp`).
 
 `audioFile.peaks {file, start, frames, pixels, channels}` draws the previewer's waveform of a file on the disk that
 needn't be the project's ([media-rack.md](media-rack.md), reference manual pp. 783-784): the same sample columns over
-the span as `media.peaks` at fine zoom, read on the command thread in 4096-frame blocks, without writing a peak file. A
-loop of slices (.rx2, .rex, .rcy) is decoded, its slices one after another as the import writes them. `available` says
-how many frames the columns cover, and `frames`, `sampleRate` and `channels` describe the file.
+the span as `media.peaks` at fine zoom, without writing a peak file. It returns a cancellable background job of kind
+`audioFile.peaks`, which reads the whole span in 4096-frame blocks and whose result, with the columns, comes with
+`job.finished`; a client that no longer shows the file cancels the job. A loop of slices (.rx2, .rex, .rcy) is decoded,
+its slices one after another as the import writes them. `available` says how many frames the columns cover, and
+`frames`, `sampleRate` and `channels` describe the file.
 
 ## Drawing
 
@@ -35,11 +37,11 @@ file that was just written or copied), which would stall the command thread at e
 showed such stalls every second or two for many seconds after writing 345 MB.
 
 `tests/peaks_tests.cpp` compares fine columns with direct sample scans, including subsample zoom, partial cached blocks,
-channel selection and the file end, and checks `audioFile.peaks` on a WAV file and a loop of slices, over spans and
-past their ends. It also checks that a recording's peaks grow with every append, announce
-`media.peaksProgress`, and answer under the recording's temporary media id until the recording lands or fails.
-`tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform variation below the finest cached
-level in the real views.
+channel selection and the file end, and checks `audioFile.peaks` on a WAV file and a loop of slices, over spans and past
+their ends, a file longer than 16777216 frames, and a cancelled job. It also checks that a recording's peaks grow with
+every append, announce `media.peaksProgress`, and answer under the recording's temporary media id until the recording
+lands or fails. `tests/sampler_ui_tests.cpp` and `tests/sampleeditor_ui_tests.cpp` check waveform variation below the
+finest cached level in the real views.
 
 The event display ([event-display.md](event-display.md)) draws each audio event's waveform from `media.peaks`, as one more client of the engine API (`ui::EventWaveforms`, `src/ui/eventwaveforms.h`):
 
