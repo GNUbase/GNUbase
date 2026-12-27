@@ -391,3 +391,71 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	start = run(library.client, "mediaLibrary.browse");
 	CHECK_FALSE(start.at("folders").empty());
 }
+
+TEST_CASE("the library's media types: loops of slices, MIDI loops, patterns, presets, video and project files", "[integration]")
+{
+	Library library;
+	// The media types of the Show Media Types selector (reference manual p. 781) beside the audio and MIDI files.
+	writeMidi(library.loops / "Groove.midiloop"); // read like a MIDI file
+	writeText(library.loops / "Beat.patternbank");
+	writeText(library.loops / "Quiet.trackpreset");
+	writeText(library.loops / "Verb.vstpreset");
+	writeText(library.loops / "Glue.strippreset");
+	writeText(library.loops / "Master.fxchainpreset");
+	writeText(library.loops / "Clip.mov");       // a video file, listed even unreadable
+	writeText(library.loops / "Song.dawproject"); // a project file
+	writeText(library.loops / "notes.txt");       // not a media file
+	CHECK(library.scan(library.loops) == Json{{"added", 12}, {"changed", 0}, {"removed", 0}, {"unreadable", 1}});
+
+	const auto types = [&library](const std::string& name)
+	{
+		const Json result = run(library.client, "mediaLibrary.search", {{"text", name}});
+		for (const Json& file : result.at("files"))
+			if (file.at("name") == name)
+				return file.at("type").get<std::string>();
+		return std::string();
+	};
+	CHECK(types("Groove.mid") == "midi");
+	CHECK(types("Groove.midiloop") == "midiloop");
+	CHECK(types("Beat.patternbank") == "pattern");
+	CHECK(types("Quiet.trackpreset") == "trackpreset");
+	CHECK(types("Verb.vstpreset") == "pluginpreset");
+	CHECK(types("Glue.strippreset") == "strippreset");
+	CHECK(types("Master.fxchainpreset") == "fxchainpreset");
+	CHECK(types("Clip.mov") == "video");
+	CHECK(types("Song.dawproject") == "project");
+	CHECK(types("notes.txt").empty());
+
+	// All types come by default; one type filters; the video file is listed without a length, the MIDI loop with one.
+	CHECK(run(library.client, "mediaLibrary.search").at("total") == 12);
+	CHECK(library.names({{"types", {"video"}}}) == Names{"Clip.mov"});
+	CHECK(library.names({{"types", {"pattern", "pluginpreset"}}}) == Names{"Beat.patternbank", "Verb.vstpreset"});
+	const Json files = run(library.client, "mediaLibrary.search").at("files");
+	for (const Json& file : files)
+	{
+		if (file.at("name") == "Clip.mov")
+		{
+			CHECK(file.at("type") == "video");
+			CHECK_FALSE(file.contains("length"));
+		}
+		if (file.at("name") == "Groove.midiloop")
+			CHECK(file.at("type") == "midiloop");
+	}
+	// A MIDI loop's length and tempo are read like a MIDI file's.
+	const Json loop = run(library.client, "mediaLibrary.search", {{"text", "midiloop"}}).at("files").at(0);
+	CHECK(loop.at("length") == 3.0);
+	CHECK(loop.at("attributes") == Json{{"tempo", 60.0}});
+
+	// Browsing shows them too, with their type.
+	const Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", library.loops.u8string()}});
+	const auto browsedType = [&browsed](const std::string& name)
+	{
+		for (const Json& file : browsed.at("files"))
+			if (file.at("name") == name)
+				return file.at("type").get<std::string>();
+		return std::string();
+	};
+	CHECK(browsedType("Beat.patternbank") == "pattern");
+	CHECK(browsedType("Clip.mov") == "video");
+	CHECK(browsed.at("total") == 11); // notes.txt isn't one
+}

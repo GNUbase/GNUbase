@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/stringtable.h"
 
@@ -13,40 +14,43 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
 {
-	// What the media rack lists: a media file, an instrument, an effect, a track preset or a folder.
+	// What the media rack lists: a media file, an instrument, an effect, a preset or a folder.
 	struct MediaItem
 	{
 		enum class Kind : uint8_t
 		{
 			File,
-			Instrument, // id: as channel.set takes it
-			Effect,     // id: as plugin.insert takes it
-			TrackPreset,
+			Instrument,    // id: as channel.set takes it
+			Effect,        // id: as plugin.insert takes it
+			TrackPreset,   // id: as track.addFromPreset takes it
+			FxChainPreset, // id: as channel.loadFxChainPreset takes it
 			Folder,
 		};
 		Kind kind = Kind::File;
 		std::string id; // a file's or folder's path, a preset's name
 		std::string name;
 		std::string detail;                               // a file's length and tempo, a plugin's vendor
-		std::string type;                                 // a file's: "audio" or "midi"
+		std::string type;                                 // a file's media type: "audio", "midi", ... (p. 781)
 		bool inLibrary = false;                           // a file the media library knows, whose attributes can be set
 		bool scanned = false;                             // a folder the media library scans
 		bool within = false;                              // a folder scanned with one around it
 		engine::Json attributes = engine::Json::object(); // a file's
 	};
 
-	// The media rack (#196, docs/features/media-rack.md, reference manual pp. 95-97, 761-772): the right zone's Media
+	// The media rack (#196, docs/features/media-rack.md, reference manual pp. 95-97, 761-807): the right zone's Media
 	// tab. Its Home page has a tile for each of the others: Instruments, Effects, Loops & Samples (the media library's
-	// files, mediaLibrary.search), Track Presets, Favorites and the File Browser (mediaLibrary.browse). Above them are
-	// Back, Home, where it is, and a search field, which on the Home and Favorites pages searches the library; below
-	// them the previewer, which plays the selected audio file with audition.start. What the user inserts with a double
-	// click or its menu, or drags out, goes to the app, which owns the project window. Use it on the UI thread; the
-	// binding and the strings must outlive it.
+	// files, mediaLibrary.search), Presets, User Presets, Favorites and the File Browser (mediaLibrary.browse). Above
+	// them are Back, Home, where it is, and a search field, which on the Home and Favorites pages searches the library;
+	// below them the previewer, which plays the selected audio file with audition.start, with its waveform and
+	// selection ranges (pp. 783-785). What the user inserts with a double click or its menu, or drags out, goes to the
+	// app, which owns the project window. Use it on the UI thread; the binding and the strings must outlive it.
 	class MediaRack final : private Rml::EventListener
 	{
 	public:
@@ -58,6 +62,9 @@ namespace gnubase::ui
 			std::function<void(std::function<void(const std::string& folder)>)> chooseFolder;
 			// Edit Attributes for files that the library knows.
 			std::function<void(const std::vector<MediaItem>&)> editAttributes;
+			// Runs the task in the shell's next step (Shell::post): what an event handler changes that destroys the
+			// element handling it, such as the tiles for the page a tile's click goes to.
+			std::function<void(std::function<void()>)> later;
 		};
 
 		MediaRack(EngineBinding& binding, const StringTable& strings, Rml::Element& element, Actions actions);
@@ -70,30 +77,38 @@ namespace gnubase::ui
 		// Whether items are being dragged.
 		bool dragging() const { return m_dragStarted; }
 
-	private:
+		// The rack's pages; a page's name (pageName in mediarack.cpp) is its tile's id or its own.
 		enum class Page : uint8_t
 		{
 			Home,
 			Instruments,
 			Effects,
 			Library,
+			Presets,
 			TrackPresets,
+			UserPresets,
 			Favorites,
 			Browser,
 		};
+
+	private:
 		// Where the rack is: a page, and the folder the Library or Browser page shows (empty for all of the library or
-		// the folders to start from), with the name the user knows it by.
+		// the folders to start from), with the name the user knows it by and the media type a preset page shows.
 		struct Place
 		{
 			Page page = Page::Home;
 			std::string folder;
 			std::string name;
+			std::string type;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
 		void clicked(const Rml::Element& target, const std::string& id);
 		void changed(Rml::Event& event, const Rml::Element& target);
 		void go(Place place, bool remember = true);
+		// A tile's click: go, but in the shell's next step, as the page it goes to rebuilds the tiles the clicked one
+		// is in.
+		void goLater(Place place);
 		void back();
 		// Asks the engine for what the place shows.
 		void refresh();
@@ -104,12 +119,15 @@ namespace gnubase::ui
 		void showFolder(const engine::Json& folder);
 		void showPlugins(const engine::Json& plugins);
 		void showFavorites(const engine::Json& library);
+		void showUserPresets(const engine::Json& trackPresets, const engine::Json& fxChains);
 		void showItems(std::vector<MediaItem> items, size_t total);
 		// The rows whose names have the search field's text, for the pages that aren't the library's.
 		std::vector<MediaItem> named(std::vector<MediaItem> items) const;
 		void showTiles();
 		void showPlace();
 		void showPreview();
+		void showWave();
+		void showSelection();
 		void showMessage(const std::string& text, bool error);
 		// Sends a command of the rack's own; a failure shows in the message line.
 		void send(const std::string& command, const engine::Json& parameters);
@@ -123,6 +141,10 @@ namespace gnubase::ui
 		void play(const std::string& file);
 		void stopPreview();
 		void savePreview();
+		// The selected file's frame at an x in the waveform, in device pixels from its left edge.
+		int64_t waveFrameAt(float x) const;
+		// The context's dp ratio, for the waveform's mouse positions.
+		float waveDpRatio() const;
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
@@ -130,6 +152,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_menu;     // the rows' menu, in the document's body
 		Rml::ObserverPtr<Rml::Element> m_tileMenu; // the favorites' menu, too
+		Rml::ObserverPtr<Rml::Element> m_wave;     // the previewer's waveform, a Waveform
 		Place m_place;
 		std::vector<Place> m_back;
 		std::string m_search;
@@ -144,7 +167,18 @@ namespace gnubase::ui
 		bool m_localPreview = true;                   // Space previews (transport.playbackToggleLocalPreview)
 		bool m_loop = false;
 		bool m_autoPlay = false;
+		bool m_waitForPlay = false; // Wait for Project Play (p. 784)
+		bool m_linkTempo = false;   // Link to Project Tempo (p. 785)
+		double m_speed = 1.0;       // Half Speed 0.5, Double Speed 2 (p. 785)
+		double m_transpose = 0.0;  // semitones (p. 784)
 		double m_level = 1.0;
+		std::optional<std::pair<int64_t, int64_t>> m_selection; // the selection range, in the file's frames
+		std::string m_waveFile;   // the file whose waveform shows
+		int64_t m_waveFrames = 0; // its frames
+		bool m_waveAsked = false; // a peaks query is on its way
+		int m_waveX = 0;          // where the selection drag started, in dp from the wave's left
+		int m_waveEdge = 0;       // the selection edge the drag holds: -1 left, 1 right, 0 none
+		bool m_waveDown = false;  // the mouse is down on the waveform
 		int m_savesSent = 0;              // the previewer's settings.set that aren't answered yet
 		std::vector<MediaItem> m_dragged; // what a mouse button went down on
 		bool m_dragStarted = false;

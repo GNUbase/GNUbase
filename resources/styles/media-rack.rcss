@@ -118,7 +118,8 @@ listview.media-list
 }
 
 .page-library .media-filters, .page-browser .media-folders, .page-favorites .media-folders, .page-home .media-tiles,
-.page-favorites .media-tiles, .page-library .media-previewer, .page-browser .media-previewer
+.page-presets .media-tiles, .page-favorites .media-tiles, .page-library .media-previewer,
+.page-browser .media-previewer, .page-trackPresets .media-previewer, .page-userPresets .media-previewer
 {
 	display: flex;
 }
@@ -128,7 +129,50 @@ listview.media-list
 	display: inline-block;
 }
 
-.page-home listview.media-list, .page-favorites listview.media-list
+.page-home listview.media-list, .page-favorites listview.media-list, .page-presets listview.media-list
 {
 	display: none;
+}
+
+/* The previewer (pp. 783-785): the waveform of the selected file with its selection range, and the controls. */
+.media-previewer
+{
+	flex-direction: column;
+	flex-shrink: 0;
+}
+
+.media-wave-row
+{
+	position: relative;
+	height: 44dp;
+	margin: 0 6dp;
+}
+
+waveform.media-wave
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.media-selection
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	display: none;
+	pointer-events: none;
+}
+
+.media-selection.shown
+{
+	display: block;
+}
+
+#media-transpose
+{
+	width: 56dp;
+	flex-shrink: 0;
 }

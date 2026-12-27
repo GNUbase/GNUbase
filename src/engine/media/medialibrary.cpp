@@ -46,6 +46,25 @@ namespace gnubase::engine
 		constexpr std::array<const char*, 14> g_audioExtensions = {".wav", ".w64", ".rf64", ".bwf", ".aif", ".aiff",
 			".aifc", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".mp4", ".wave"};
 		constexpr std::array<const char*, 3> g_midiExtensions = {".mid", ".midi", ".smf"};
+		constexpr std::array<const char*, 1> g_midiLoopExtensions = {".midiloop"};
+		constexpr std::array<const char*, 1> g_patternExtensions = {".patternbank"};
+		constexpr std::array<const char*, 1> g_trackPresetExtensions = {".trackpreset"};
+		constexpr std::array<const char*, 3> g_pluginPresetExtensions = {".vstpreset", ".fxp", ".aupreset"};
+		constexpr std::array<const char*, 1> g_stripPresetExtensions = {".strippreset"};
+		constexpr std::array<const char*, 1> g_fxChainPresetExtensions = {".fxchainpreset"};
+		constexpr std::array<const char*, 9> g_videoExtensions = {".mov", ".avi", ".m4v", ".webm", ".mkv", ".mpg",
+			".mpeg", ".wmv", ".dv"};
+		constexpr std::array<const char*, 1> g_projectExtensions = {".dawproject"};
+
+		// The media types of the Show Media Types selector (reference manual p. 781), in their order there.
+		constexpr std::array<const char*, 10> g_mediaTypes = {"audio", "midi", "midiloop", "pattern", "trackpreset",
+			"pluginpreset", "strippreset", "fxchainpreset", "video", "project"};
+
+		template <size_t N>
+		bool hasExtension(const std::string& extension, const std::array<const char*, N>& extensions)
+		{
+			return std::find(extensions.begin(), extensions.end(), extension) != extensions.end();
+		}
 
 		void require(bool condition, const std::string& message)
 		{
@@ -92,14 +111,39 @@ namespace gnubase::engine
 			return std::nullopt;
 		}
 
-		// A media type by a file's extension: "audio", "midi", or null for other files.
+		// The media types as a JSON schema enum (reference manual p. 781).
+		Json mediaTypesSchema()
+		{
+			Json types = Json::array();
+			for (const char* type : g_mediaTypes)
+				types.push_back(type);
+			return {{"type", "string"}, {"enum", std::move(types)}};
+		}
+
+		// A media type by a file's extension (reference manual p. 781): one of g_mediaTypes, or null for other files.
 		const char* typeOf(const fs::path& file)
 		{
 			const std::string extension = text::asciiLower(utf8(file.extension()).value_or(std::string()));
-			if (std::find(g_audioExtensions.begin(), g_audioExtensions.end(), extension) != g_audioExtensions.end())
+			if (hasExtension(extension, g_audioExtensions))
 				return "audio";
-			if (std::find(g_midiExtensions.begin(), g_midiExtensions.end(), extension) != g_midiExtensions.end())
+			if (hasExtension(extension, g_midiExtensions))
 				return "midi";
+			if (hasExtension(extension, g_midiLoopExtensions))
+				return "midiloop";
+			if (hasExtension(extension, g_patternExtensions))
+				return "pattern";
+			if (hasExtension(extension, g_trackPresetExtensions))
+				return "trackpreset";
+			if (hasExtension(extension, g_pluginPresetExtensions))
+				return "pluginpreset";
+			if (hasExtension(extension, g_stripPresetExtensions))
+				return "strippreset";
+			if (hasExtension(extension, g_fxChainPresetExtensions))
+				return "fxchainpreset";
+			if (hasExtension(extension, g_videoExtensions))
+				return "video";
+			if (hasExtension(extension, g_projectExtensions))
+				return "project";
 			return nullptr;
 		}
 
@@ -234,29 +278,35 @@ namespace gnubase::engine
 			entry["length"] = seconds;
 		}
 
-		// What the library keeps of a file, or none if it can't be read as what its extension says.
+		// What the library keeps of a file, or none if it can't be read as what its extension says. Audio and MIDI
+		// files that can't be read are left out; video files are listed even without a length, as the Show Media
+		// Types selector shows all video files (reference manual p. 781); the preset, pattern and project files are
+		// listed without their content being read.
 		std::optional<Json> describe(const fs::path& file, const char* type, int64_t size, int64_t modified)
 		{
 			Json entry = {{"type", type}, {"size", size}, {"modified", modified}};
+			const std::string kind = type;
 			try
 			{
-				if (std::string(type) == "midi")
-				{
-					describeMidi(file.u8string(), entry);
-				}
-				else
+				if (kind == "audio" || kind == "video")
 				{
 					const AudioFileInfo info = AudioFileReader::open(file.u8string())->info();
 					if (info.sampleRate <= 0.0)
-						return std::nullopt;
+						return kind == "audio" ? std::optional<Json>(std::nullopt) : std::optional<Json>(entry);
 					entry["length"] = static_cast<double>(info.frames) / info.sampleRate;
 					entry["sampleRate"] = info.sampleRate;
 					entry["channels"] = info.channels;
+					if (kind == "video")
+						entry["movie"] = info.movie;
+				}
+				else if (kind == "midi" || kind == "midiloop")
+				{
+					describeMidi(file.u8string(), entry);
 				}
 			}
 			catch (const std::exception&)
 			{
-				return std::nullopt;
+				return kind == "video" ? std::optional<Json>(entry) : std::optional<Json>(std::nullopt);
 			}
 			return entry;
 		}
@@ -357,7 +407,7 @@ namespace gnubase::engine
 				{"inLibrary", entry != nullptr}, {"attributes", Json::object()}};
 			if (entry == nullptr)
 				return result;
-			for (const char* detail : {"size", "length", "sampleRate", "channels"})
+			for (const char* detail : {"size", "length", "sampleRate", "channels", "movie"})
 				if (const auto found = entry->find(detail); found != entry->end())
 					result[detail] = *found;
 			if (const auto attributes = entry->find("attributes"); attributes != entry->end())
@@ -417,9 +467,9 @@ namespace gnubase::engine
 			const Json number = {{"type", "number"}};
 			const Json integer = {{"type", "integer"}};
 			return object({{"path", {{"type", "string"}}}, {"name", {{"type", "string"}}},
-							  {"type", {{"type", "string"}, {"enum", {"audio", "midi"}}}},
-							  {"inLibrary", {{"type", "boolean"}}}, {"size", integer}, {"length", number},
-							  {"sampleRate", number}, {"channels", integer}, {"attributes", attributesSchema(false)}},
+							  {"type", mediaTypesSchema()}, {"inLibrary", {{"type", "boolean"}}}, {"size", integer},
+							  {"length", number}, {"sampleRate", number}, {"channels", integer},
+							  {"movie", {{"type", "boolean"}}}, {"attributes", attributesSchema(false)}},
 				{"path", "name", "type", "inLibrary", "attributes"});
 		}
 
@@ -442,12 +492,13 @@ namespace gnubase::engine
 									  {"additionalProperties",
 										  {{"type", "object"},
 											  {"properties",
-												  {{"type", {{"type", "string"}, {"enum", {"audio", "midi"}}}},
+												  {{"type", mediaTypesSchema()},
 													  {"size", {{"type", "integer"}}},
 													  {"modified", {{"type", "integer"}}},
 													  {"length", {{"type", "number"}}},
 													  {"sampleRate", {{"type", "number"}}},
 													  {"channels", {{"type", "integer"}}},
+													  {"movie", {{"type", "boolean"}}},
 													  {"tempo", {{"type", "number"}}},
 													  {"attributes", attributesSchema(false)}}},
 											  {"required", {"type", "size", "modified"}}}}},
@@ -543,7 +594,10 @@ namespace gnubase::engine
 		Json search(const Library& library, const Json& parameters)
 		{
 			const TextSearch text(parameters.value("text", std::string()));
-			const Json types = parameters.value("types", Json::array({"audio", "midi"}));
+			Json allTypes = Json::array();
+			for (const char* type : g_mediaTypes)
+				allTypes.push_back(type);
+			const Json types = parameters.value("types", std::move(allTypes));
 			const Json filters = parameters.value("filters", Json::array());
 			std::optional<Inside> inside;
 			if (const auto folder = parameters.find("folder"); folder != parameters.end())
@@ -1028,14 +1082,15 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"mediaLibrary.search", 1,
 				"The media library's files that fit, sorted by name, at most limit (default 1000) of total: in folder "
-				"and its subfolders if given, of one of types if given, whose name or attributes have text (reference "
+				"and its subfolders if given, of one of types if given (all of them by default), whose name or "
+				"attributes have text (reference "
 				"manual pp. 782-783) in any case: words, which must all be there, with and (+), or (,), not (-), "
 				"parentheses, and quotation marks around several words or a word with a hyphen; and which have, for "
 				"each of filters, one of the values of the attribute. count names attributes to count the values of "
 				"(the Attribute Filter, pp. 793-794): counts has, for each, the values found and how many files have "
 				"them, regardless of a filter by the same attribute. length is in seconds.",
 				object({{"text", {{"type", "string"}, {"maxLength", 1000}}}, {"folder", path},
-					{"types", listOf({{"type", "string"}, {"enum", {"audio", "midi"}}})}, {"filters", listOf(filter)},
+					{"types", listOf(mediaTypesSchema())}, {"filters", listOf(filter)},
 					{"count", listOf(attributeNames)}, {"limit", limit}}),
 				object({{"files", listOf(mediaSchema())}, {"total", integer},
 						   {"counts", {{"type", "object"}, {"additionalProperties", listOf(countSchema)}}}},

@@ -60,6 +60,7 @@ namespace gnubase::app
 				};
 				actions.editAttributes = [this](const std::vector<ui::MediaItem>& items)
 				{ editMediaAttributes(items); };
+			actions.later = [this](std::function<void()> task) { m_shell.post(std::move(task)); };
 				auto rack = std::make_shared<ui::MediaRack>(m_binding, m_strings, element, std::move(actions));
 				m_mediaRack = rack;
 				return rack;
@@ -135,6 +136,20 @@ namespace gnubase::app
 		for (const ui::MediaItem& item : items)
 			if (item.kind == Kind::TrackPreset)
 				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			else if (item.kind == Kind::FxChainPreset)
+			{
+				// Load FX Chain Preset (reference manual p. 803) onto the selected track, if there is one.
+				const std::vector<uint64_t> tracks =
+					m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
+				uint64_t channel = 0;
+				for (const Json& each : m_eventDisplay->project().value("tracks", Json::array()))
+					if (!tracks.empty() && each.at("id") == tracks.front() && each.at("type") != "midi")
+						channel = each.at("channel").get<uint64_t>();
+				if (channel != 0)
+					m_binding.send("channel.loadFxChainPreset", {{"channel", channel}, {"name", item.id}}, mediaDone());
+				else
+					m_files.showError(m_main.id(), m_strings.text("mediaRack.loadFxChainNeedsTrack"));
+			}
 			else if (item.kind == Kind::Instrument || item.kind == Kind::Effect)
 				addMediaPlugin(item);
 	}
@@ -191,6 +206,9 @@ namespace gnubase::app
 				m_binding.send("track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
 			else if (item.kind == Kind::TrackPreset)
 				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			// An FX chain preset dropped on a track loads onto its inserts (p. 803).
+			else if (item.kind == Kind::FxChainPreset && channel != 0)
+				m_binding.send("channel.loadFxChainPreset", {{"channel", channel}, {"name", item.id}}, mediaDone());
 			// On the track list an effect makes a track of its own (p. 770), on a track's lane it is an insert.
 			else if (item.kind == Kind::Effect && display && channel != 0)
 				m_binding.send("plugin.insert", {{"channel", channel}, {"plugin", item.id}}, mediaDone());

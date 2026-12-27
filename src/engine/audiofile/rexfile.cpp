@@ -28,6 +28,44 @@ namespace gnubase::engine
 		};
 		using RexFile = std::unique_ptr<std::remove_pointer_t<VLFile>, RexCloser>;
 
+		// The loop's decoded slices in memory, as a file the previewer reads: the file the import writes for the
+		// loop, without writing it.
+		class LoopReader final : public AudioFileReader
+		{
+		public:
+			explicit LoopReader(std::shared_ptr<const RexLoop> loop) : m_loop(std::move(loop))
+			{
+				m_info.sampleRate = m_loop->sampleRate;
+				m_info.channels = m_loop->channels;
+				m_info.frames = static_cast<time::Samples>(m_loop->samples.size() / static_cast<size_t>(m_loop->channels));
+				m_info.format = AudioFormat::Wav;
+				m_info.sampleFormat = SampleFormat::Float32;
+			}
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				const auto channels = static_cast<size_t>(m_loop->channels);
+				const auto total = static_cast<size_t>(m_info.frames);
+				const size_t at = std::min(static_cast<size_t>(m_position), total);
+				const size_t count = std::min(frames, total - at);
+				if (count > 0)
+					std::memcpy(buffer, m_loop->samples.data() + (at * channels), count * channels * sizeof(float));
+				m_position += static_cast<time::Samples>(frames);
+				return count;
+			}
+
+		protected:
+			bool seekTo(time::Samples frame) override
+			{
+				m_position = frame;
+				return true;
+			}
+
+		private:
+			std::shared_ptr<const RexLoop> m_loop;
+			time::Samples m_position = 0;
+		};
+
 		void check(int32_t error, const std::string& path)
 		{
 			if (error < 0)
@@ -71,6 +109,7 @@ namespace gnubase::engine
 		RexLoop loop;
 		loop.sampleRate = info.sample_rate;
 		loop.channels = info.channels;
+		loop.tempo = info.tempo > 0 ? info.tempo / 1000.0 : 0.0; // the loop's own playback tempo
 		loop.length = info.ppq_length * g_ticksPerRexTick;
 		const auto channels = static_cast<size_t>(info.channels);
 		std::vector<float> left;
@@ -103,5 +142,10 @@ namespace gnubase::engine
 		if (loop.slices.empty())
 			throw AudioFileError("can't read " + path + ": the loop has no slices");
 		return loop;
+	}
+
+	std::unique_ptr<AudioFileReader> rexLoopReader(std::shared_ptr<const RexLoop> loop)
+	{
+		return std::make_unique<LoopReader>(std::move(loop));
 	}
 }

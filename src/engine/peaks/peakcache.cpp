@@ -2,6 +2,7 @@
 #include "engine/peaks/peakcache.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/rexfile.h"
 #include "engine/engine.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
@@ -9,10 +10,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace gnubase::engine::peaks
 {
@@ -932,6 +935,142 @@ namespace gnubase::engine::peaks
 					list.push_back(toJson(id, *found));
 				}
 				return Json{{"media", list}, {"fallbackFolder", m_settings.fallbackFolder.u8string()}};
+			});
+
+		// The waveform of a file on the disk that needn't be the project's, as the media rack's previewer draws it
+		// (reference manual pp. 783-784). Read here on the command thread, in blocks, bounded as media.peaks bounds
+		// its reads; no peak file is written.
+		constexpr int64_t g_maxReadFrames = 16777216;
+		constexpr size_t g_chunkFrames = 65536;
+		engine.registerCommand(
+			{"audioFile.peaks", 1,
+				"The waveform overview of a file on the disk: frames sample frames of it from start (default 0; the "
+				"rest of the file by default), in pixels columns (up to 65536). Per channel (default all of them; "
+				"channels picks some, numbered from 0), the smallest and largest sample of each column, from -32767 "
+				"to 32767 (full scale), at sample resolution (level: 1). Pixels times channels can be up to 262144. The "
+				"file is read here over the span in 4096-frame blocks, up to 16777216 frames of it in all, so available "
+				"says how many frames the columns cover and the columns past them are 0. A loop of slices (.rx2, .rex, "
+				".rcy) is decoded, and its slices "
+				"are read one after another, as the import writes them. frames, sampleRate and channels say what the "
+				"file has. Throws for a file that can't be read.",
+				{{"type", "object"},
+					{"properties",
+						{{"file", {{"type", "string"}, {"minLength", 1}}},
+							{"start", integerSchema()},
+							{"frames", integerSchema()},
+							{"pixels", integerSchema()},
+							{"channels", {{"type", "array"}, {"items", integerSchema()}}}}},
+					{"required", {"file", "pixels"}},
+					{"additionalProperties", false}},
+				{{"type", "object"},
+					{"properties",
+						{{"file", {{"type", "string"}}},
+							{"status", stateSchema()},
+							{"level", integerSchema()},
+							{"available", integerSchema()},
+							{"frames", integerSchema()},
+							{"sampleRate", {{"type", "number"}}},
+							{"channels", {{"type", "array"}, {"items", columnsSchema}}}}},
+					{"required", {"file", "status", "level", "available", "frames", "sampleRate", "channels"}}},
+				true},
+			[&](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string file = parameters.at("file").get<std::string>();
+				const auto start = parameters.value("start", int64_t{0});
+				require(start >= 0, "start must not be negative");
+				const auto pixels = parameters.at("pixels").get<int64_t>();
+				require(pixels > 0 && static_cast<uint64_t>(pixels) <= g_maxPixels,
+					"pixels must be from 1 to " + std::to_string(g_maxPixels));
+				std::vector<int> picked;
+				if (parameters.contains("channels"))
+				{
+					for (const Json& channel : parameters.at("channels"))
+						picked.push_back(static_cast<int>(channel.get<int64_t>()));
+					require(!picked.empty(), "channels must name at least one channel");
+				}
+				int channels = 0;
+				double sampleRate = 0.0;
+				uint64_t frames = 0; // the file's frames
+				std::optional<RexLoop> loop; // a loop of slices, decoded
+				std::unique_ptr<AudioFileReader> reader;
+				try
+				{
+					if (isRexFile(file))
+					{
+						loop.emplace(readRexFile(file));
+						channels = loop->channels;
+						sampleRate = loop->sampleRate;
+						frames = loop->samples.size() / static_cast<size_t>(loop->channels);
+					}
+					else
+					{
+						reader = AudioFileReader::open(file);
+						const AudioFileInfo& info = reader->info();
+						channels = info.channels;
+						sampleRate = info.sampleRate;
+						frames = static_cast<uint64_t>(info.frames);
+					}
+				}
+				catch (const AudioFileError& error)
+				{
+					throw CommandError(error.what());
+				}
+				require(channels > 0 && sampleRate > 0.0, "can't read " + file);
+				const size_t asked = picked.empty() ? static_cast<size_t>(channels) : picked.size();
+				require(static_cast<uint64_t>(pixels) * asked <= g_maxColumnValues,
+					"pixels times channels can be up to " + std::to_string(g_maxColumnValues));
+				for (const int channel : picked)
+					require(channel >= 0 && channel < channels, "there is no channel " + std::to_string(channel));
+				uint64_t wanted = frames - static_cast<uint64_t>(start);
+				if (const auto given = parameters.find("frames"); given != parameters.end())
+				{
+					const auto count = given->get<int64_t>();
+					require(count > 0, "frames must be positive");
+					wanted = static_cast<uint64_t>(count);
+				}
+				// At most g_maxReadFrames of the file are read, from start.
+				const uint64_t count =
+					std::min<uint64_t>(wanted, g_maxReadFrames - std::min<uint64_t>(start, g_maxReadFrames));
+				Columns columns;
+				if (loop)
+				{
+					// The loop's decoded slices, one after another, as the import writes them.
+					PeakBuilder builder(channels, sampleRate);
+					const auto width = static_cast<size_t>(channels);
+					const uint64_t span = std::min<uint64_t>(count, frames);
+					uint64_t at = 0;
+					while (at < span)
+					{
+						const size_t chunk = static_cast<size_t>(std::min<uint64_t>(g_chunkFrames, span - at));
+						builder.append(loop->samples.data() + (at * width), chunk);
+						at += chunk;
+					}
+					columns = peaks::columns(builder.data(), static_cast<uint64_t>(start), count,
+						static_cast<size_t>(pixels), picked);
+				}
+				else
+				{
+					// The file's samples, read over the span in fixed blocks, as media.peaks does.
+					columns = sampleColumns(*reader, static_cast<uint64_t>(start), count, static_cast<size_t>(pixels), picked);
+				}
+				Json listed = Json::array();
+				for (int channel = 0; channel < columns.channels; ++channel)
+				{
+					const auto first = static_cast<std::ptrdiff_t>(static_cast<size_t>(channel) * columns.pixels);
+					const auto last = first + static_cast<std::ptrdiff_t>(columns.pixels);
+					const int index = picked.empty() ? channel : picked[static_cast<size_t>(channel)];
+					listed.push_back({{"channel", index},
+						{"min", std::vector<int16_t>(columns.min.begin() + first, columns.min.begin() + last)},
+						{"max", std::vector<int16_t>(columns.max.begin() + first, columns.max.begin() + last)}});
+				}
+				return Json{{"file", file},
+					{"status", "ready"},
+					{"level", static_cast<int64_t>(columns.factor)},
+					{"available", static_cast<int64_t>(count)},
+					{"frames", static_cast<int64_t>(frames)},
+					{"sampleRate", sampleRate},
+					{"channels", std::move(listed)}};
 			});
 	}
 }

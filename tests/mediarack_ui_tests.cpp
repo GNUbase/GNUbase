@@ -120,7 +120,15 @@ namespace
 		void page(const std::string& tile)
 		{
 			if (elements("#media-tile-" + tile).empty())
+			{
 				click("#media-home");
+				if (elements("#media-tile-" + tile).empty())
+				{
+					// A tile of the Presets page.
+					REQUIRE(wait("#media-tile-presets"));
+					click("#media-tile-presets");
+				}
+			}
 			REQUIRE(wait("#media-tile-" + tile));
 			click("#media-tile-" + tile);
 		}
@@ -393,7 +401,8 @@ TEST_CASE("the media rack previews audio files, by hand and once they are select
 	f.click(f.row("Bass.wav"));
 	CHECK(f.app.waitUntil([&] { return started().back() == f.path("Bass.wav"); }));
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value") ==
-		Json{{"loop", true}, {"autoPlay", true}, {"level", 1.0}});
+		Json{{"loop", true}, {"autoPlay", true}, {"waitForPlay", false}, {"linkTempo", false}, {"speed", 1.0},
+			{"transpose", 0.0}, {"level", 1.0}});
 
 	// The level slider sets the level of the next preview.
 	CHECK(f.previews().back().at("level") == 1.0);
@@ -445,11 +454,14 @@ TEST_CASE("the media previewer keeps quick changes while the events of older one
 	f.app.engine().setCommandRanHook({});
 	CHECK(f.elements("#media-auto-play[checked]").size() == 1);
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value") ==
-		Json{{"loop", true}, {"autoPlay", true}, {"level", 1.0}});
+		Json{{"loop", true}, {"autoPlay", true}, {"waitForPlay", false}, {"linkTempo", false}, {"speed", 1.0},
+			{"transpose", 0.0}, {"level", 1.0}});
 
 	// A change from elsewhere shows once the previewer's own are answered.
-	f.app.call(
-		"settings.set", {{"key", "ui.mediaPreview"}, {"value", {{"loop", false}, {"autoPlay", true}, {"level", 1.0}}}});
+	f.app.call("settings.set",
+		{{"key", "ui.mediaPreview"},
+		{"value", {{"loop", false}, {"autoPlay", true}, {"waitForPlay", false}, {"linkTempo", false}, {"speed", 1.0},
+			{"transpose", 0.0}, {"level", 1.0}}}});
 	CHECK(f.app.waitUntil([&f] { return f.elements("#media-loop[checked]").empty(); }));
 }
 
@@ -590,7 +602,8 @@ TEST_CASE("the media rack and its attributes dialog are translated in pseudo mod
 		CHECK(test::translatedTree(tree[0]));
 	};
 	audit("#media-rack");
-	for (const char* page : {"library", "favorites", "browser", "instruments", "effects", "trackPresets"})
+	for (const char* page :
+		{"library", "favorites", "browser", "instruments", "effects", "presets", "userPresets", "trackPresets"})
 	{
 		INFO(page);
 		f.page(page);
@@ -605,4 +618,175 @@ TEST_CASE("the media rack and its attributes dialog are translated in pseudo mod
 	f.click("#media-edit-attributes");
 	REQUIRE(f.wait("#media-attributes-dialog"));
 	audit("#media-attributes-dialog");
+}
+
+TEST_CASE("the media rack's previewer draws the waveform, selects a range and previews it with its options", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.click(f.row("Drums.wav"));
+	// The waveform of the selected file is drawn (96000 frames).
+	REQUIRE(f.app.waitUntil([&f] {
+		const Json wave = f.elements("#media-wave");
+		return !wave.empty() && wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "96000";
+	}));
+	const Json box = f.elements("#media-wave").at(0).at("box");
+	const int x = box.at("x").get<int>();
+	const int y = box.at("y").get<int>();
+	const int w = box.at("width").get<int>();
+	const int h = box.at("height").get<int>();
+	// A drag over the middle of the waveform selects a range (p. 785).
+	f.app.ui().drag(std::nullopt, {"", 0, ui::Point{x + w / 4, y + h / 2}}, {"", 0, ui::Point{x + (3 * w) / 4, y + h / 2}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(f.elements("#media-selection.shown").empty());
+	f.click("#media-play");
+	REQUIRE(f.wait("#media-play.checked"));
+	REQUIRE(f.app.waitUntil([&f] { return !f.previews().empty(); }));
+	const int64_t tolerance = 96000 / w + 2;
+	const Json preview = f.previews().back();
+	CHECK(preview.at("file") == f.path("Drums.wav"));
+	CHECK(std::abs(preview.at("position").get<int64_t>() - 24000) <= tolerance);
+	CHECK(std::abs(preview.at("end").get<int64_t>() - 72000) <= tolerance);
+	f.click("#media-play"); // stops
+	CHECK(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+
+	// Half and double speed, transpose and Link to Project Tempo go with the next preview (pp. 784-785).
+	const auto nextPreview = [&f]
+	{
+		if (!f.elements("#media-play.checked").empty())
+		{
+			f.click("#media-play");
+			f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); });
+		}
+		const size_t before = f.previews().size();
+		f.click("#media-play");
+		REQUIRE(f.app.waitUntil([&f, before] { return f.previews().size() > before; }));
+		return f.previews().back();
+	};
+	f.click(f.row("Bass.wav"));
+	REQUIRE(f.app.waitUntil([&f] {
+		const Json wave = f.elements("#media-wave");
+		return !wave.empty() && wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "48000";
+	}));
+	f.click("#media-half");
+	CHECK(nextPreview().at("speed") == 0.5);
+	f.click("#media-half");
+	f.click("#media-double");
+	CHECK(nextPreview().at("speed") == 2.0);
+	f.click("#media-double");
+	f.click("#media-transpose");
+	f.app.ui().text(std::nullopt, "3");
+	CHECK(nextPreview().at("transpose") == 3.0);
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Bass.wav")}}, {"attributes", {{"tempo", 90.0}}}});
+	f.click("#media-link-tempo");
+	const Json linked = nextPreview();
+	CHECK(linked.at("linkTempo") == true);
+	CHECK(linked.at("fileTempo") == 90.0);
+	CHECK(linked.at("position") == 0); // no selection range with Link to Project Tempo
+	f.click("#media-link-tempo");
+
+	// The level fader changes what already plays, without restarting it (p. 784).
+	f.click("#media-play"); // stop the linked preview
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+	f.click("#media-play"); // start again
+	REQUIRE(f.wait("#media-play.checked"));
+	const size_t started = f.previews().size();
+	const Json slider = f.elements("#media-level").at(0).at("box");
+	const auto sx = static_cast<int>(slider.at("x").get<double>() + (slider.at("width").get<double>() / 4.0));
+	const auto sy = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));
+	f.app.ui().drag(std::nullopt, {"#media-level", 0, std::nullopt}, {"", 0, ui::Point{sx, sy}});
+	REQUIRE(f.app.waitUntil([&f] {
+		const Json log = f.app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "audition.setLevel")
+				return true;
+		return false;
+	}));
+	CHECK(f.previews().size() == started); // no new audition.start: the level changed the playing one
+	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("level").get<double>() < 1.0);
+	f.click("#media-play");
+
+	// Wait for Project Play (p. 784): the transport's play starts the preview, its stop ends it.
+	f.click("#media-wait");
+	CHECK(f.elements("#media-wait[checked]").size() == 1);
+	const size_t before = f.previews().size();
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&f, before] { return f.previews().size() > before; }));
+	CHECK(f.previews().back().at("file") == f.path("Bass.wav"));
+	f.app.call("transport.stop");
+	CHECK(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+	f.click("#media-wait");
+	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("waitForPlay") == false);
+}
+
+TEST_CASE("the media rack's Presets and User Presets pages list the preset files and the user's own presets", "[ui]")
+{
+	Fixture f;
+	// Preset files of the scanned folder, one of each media type (p. 781).
+	std::ofstream(f.loops / "Quiet.trackpreset") << "preset";
+	std::ofstream(f.loops / "Verb.vstpreset") << "preset";
+	std::ofstream(f.loops / "Glue.strippreset") << "preset";
+	std::ofstream(f.loops / "Master.fxchainpreset") << "preset";
+	std::ofstream(f.loops / "Beat.patternbank") << "pattern";
+	std::ofstream(f.loops / "Clip.mov") << "video";
+	f.addFavorite();
+	f.page("favorites");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("button.media-tile.favorite");
+	REQUIRE(f.shows({"Bass.wav", "Beat.patternbank", "Clip.mov", "Drums.wav", "Glue.strippreset", "Groove.mid",
+		"Master.fxchainpreset", "Quiet.trackpreset", "Snare.wav", "Verb.vstpreset"}));
+
+	// The Home page's tiles include Presets and User Presets (p. 762).
+	f.click("#media-home");
+	REQUIRE(f.wait("#media-tile-presets"));
+	CHECK_FALSE(f.elements("#media-tile-userPresets").empty());
+	f.click("#media-tile-presets");
+	REQUIRE(f.wait("#media-tile-pluginPresets"));
+	for (const char* tile : {"trackPresets", "pluginPresets", "stripPresets", "fxChainPresets", "patterns"})
+		CHECK_FALSE(f.elements(std::string("#media-tile-") + tile).empty());
+
+	// A preset page shows the files of its media type, and the Media Types selector says which.
+	f.page("pluginPresets");
+	CHECK(f.shows({"Verb.vstpreset"}));
+	f.page("patterns");
+	CHECK(f.shows({"Beat.patternbank"}));
+	f.page("stripPresets");
+	CHECK(f.shows({"Glue.strippreset"}));
+	f.page("fxChainPresets");
+	CHECK(f.shows({"Master.fxchainpreset"}));
+	// The selector lists all the media types (p. 781).
+	f.click("#media-home");
+	f.page("library");
+	const Json options = f.elements("#media-type").at(0).at("options");
+	Names texts;
+	for (const Json& option : options)
+		texts.push_back(option.at("text").get<std::string>());
+	CHECK(texts == Names{"All Media Types", "Audio Files", "MIDI Files", "MIDI Loops", "Patterns", "Track Presets",
+		"Plug-in Presets", "Strip Presets", "FX Chain Presets", "Video Files", "Projects"});
+	f.click("#media-type");
+	for (int i = 0; i < 9; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-type");
+	CHECK(f.shows({"Clip.mov"})); // the tenth option: Video Files
+
+	// The User Presets page shows the user's own track presets and FX chain presets.
+	const uint64_t track = f.addTrack("audio");
+	f.app.call("track.savePreset", {{"tracks", {track}}, {"name", "Quiet"}});
+	f.app.call("channel.saveFxChainPreset",
+		{{"channel", f.project().at("tracks").at(0).at("channel")}, {"name", "Master"}});
+	REQUIRE(f.app.waitUntil([&f] { return f.app.call("channel.fxChainPresets").at("presets").size() == 1; }));
+	f.page("userPresets");
+	CHECK(f.shows({"Quiet", "Master"}));
+	// Double-clicking an FX chain preset loads it onto the selected track (p. 803).
+	f.click("#track-list listitem[value=\"" + std::to_string(track) + "\"]"); // select the track
+	f.click(f.row("Master"), 2);
+	REQUIRE(f.app.waitUntil([&f] {
+		const Json log = f.app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "channel.loadFxChainPreset")
+				return true;
+		return false;
+	}));
 }

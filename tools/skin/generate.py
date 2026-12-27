@@ -1522,6 +1522,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".media-list span.detail", {"color": c["textMuted"]}),
         (".media-list listitem.folder.scanned span.name", {"color": c["accent"]}),
         (".media-message.error", {"color": c["danger"]}),
+        # The previewer's selection range over the waveform (reference manual p. 785), like the tools' one
+        (".media-rack .media-selection", {"border-width": f"{widths['hairline']}dp", "border-color": c["text"],
+                                          "background-color": c["text"] + "33"}),
         # The edit history (docs/features/edit-history.md): undone steps dimmed, and the separator after the done ones
         (".history tr.undone, .history tr.undone input.text", {"color": c["textMuted"]}),
         (".history .history-separator", {"background-color": c["accent"]}),

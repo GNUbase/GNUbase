@@ -1,8 +1,8 @@
 # Media library
 
 The media library (#196, reference manual pp. 761-807) is the database behind the
-[media rack](media-rack.md): the audio and MIDI files in the folders that the user had scanned, with their attributes.
-It belongs to the user, not to a project. The code is `src/engine/media/medialibrary.{h,cpp}`; the `mediaLibrary.*`
+[media rack](media-rack.md): the media files in the folders that the user had scanned, with their attributes. It
+belongs to the user, not to a project. The code is `src/engine/media/medialibrary.{h,cpp}`; the `mediaLibrary.*`
 commands are all of it, so MCP and Lua can scan, search and tag files as the rack does.
 
 ## Folders and scans
@@ -12,10 +12,10 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   Without `folder` it scans all of them again (Refresh Views, p. 777). It returns a job
   ([architecture.md](../architecture.md)): a second scan of the same folders returns the one that runs. The job finds
   the media files by their extensions, reads the length, sample rate and channels of audio files and the length and
-  first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot, among them the `._`
-  files that macOS writes on foreign drives) and files that can't be read or whose names aren't valid text (Linux allows
-  any bytes, Windows invalid UTF-16), which its result counts as `unreadable`. Files whose size and modification time
-  are the library's aren't opened again.
+  first tempo of MIDI files and MIDI loops, and leaves out hidden files and folders (names that begin with a dot, among
+  them the `._` files that macOS writes on foreign drives) and files that can't be read or whose names aren't valid text
+  (Linux allows any bytes, Windows invalid UTF-16), which its result counts as `unreadable`. Files whose size and
+  modification time are the library's aren't opened again.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
 - On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
@@ -46,8 +46,12 @@ written into the files. A MIDI file shows its own first tempo until the user giv
   must all be there, as parts of words too; `and` or `+`, `or` or a comma, `not` or `-`, parentheses, and quotation marks
   around several words or a name with a hyphen. `and` binds before `or`. An operator without anything after it doesn't
   count, so that a search works while it is typed.
-- `folder`, `types` (`audio`, `midi`) and `filters`, each an attribute with the values that fit (the Attribute Filter,
-  pp. 793-794): files must fit every filter with one of its values.
+- `folder`, `types` and `filters`, each an attribute with the values that fit (the Attribute Filter, pp. 793-794): files
+  must fit every filter with one of its values. `types` are the media types of the Show Media Types selector (p. 781),
+  all of them by default: `audio`, `midi`, `midiloop`, `pattern`, `trackpreset`, `pluginpreset`, `strippreset`,
+  `fxchainpreset`, `video` and `project`, by the extensions in `medialibrary.cpp`. Audio and MIDI files and loops are
+  read for their length; video files are listed even when they can't be read (without a length, with `movie` when they
+  have audio GNUbase can play); the preset, pattern and project files are listed without their content being read.
 - `count` names attributes whose values the result counts in `counts`, for the filter's columns: what the text, the
   folder, the types and the other attributes' filters leave, so that further values of a filtered attribute can be seen.
 
@@ -61,8 +65,7 @@ files, which is quick enough for some ten thousand; a much larger library needs 
 
 In #196: attributes written into the files and read from them, with write protection and pending tags (p. 799); user
 attributes (p. 800); the logical filter (pp. 791-793); volume databases on external drives (pp. 804-806); a scan that
-waits while the project plays or records (p. 807); presets, projects, video files, patterns and MIDI loops as media
-types (p. 781).
+waits while the project plays or records (p. 807).
 
 ## Checks
 
@@ -70,4 +73,5 @@ types (p. 781).
 hidden and unreadable files and names that aren't valid text, the library read again by another engine; a folder spelled
 in another case; a folder that isn't there; folders inside each other, taken out, also while they are scanned, and a
 cancelled scan (`test::HeldJob`); searches by text, folder, type and attributes with their counts and limit; attributes
-set and taken away, all or none; favorites and browsing.
+set and taken away, all or none; favorites and browsing; the media types of p. 781 beside audio and MIDI files, in a
+search and in browsing.

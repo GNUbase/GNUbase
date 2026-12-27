@@ -1856,12 +1856,19 @@ namespace gnubase::engine::settings
 					"recording.",
 					Json{{"type", "boolean"}}, true},
 				{"ui.mediaPreview",
-					"The media rack's previewer (reference manual p. 784): loop, whether it repeats the file; "
-					"autoPlay, "
-					"whether it plays a file once it is selected; and level, its linear gain.",
+					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
+					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
+					"play starts the preview and its stop ends it; linkTempo, whether the file plays stretched from "
+					"its own tempo to the project's; speed, its tape-style speed from 0.25 to 4; transpose, its pitch "
+					"shift in semitones from -24 to 24; and level, its linear gain.",
 					Json{{"type", "object"},
 						{"properties",
-							{{"loop", {{"type", "boolean"}}}, {"autoPlay", {{"type", "boolean"}}},
+							{{"loop", {{"type", "boolean"}}},
+								{"autoPlay", {{"type", "boolean"}}},
+								{"waitForPlay", {{"type", "boolean"}}},
+								{"linkTempo", {{"type", "boolean"}}},
+								{"speed", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
+								{"transpose", {{"type", "number"}, {"minimum", -24}, {"maximum", 24}}},
 								{"level", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
 					Json::object()},
 				{"ui.noWorkspaceLayout",

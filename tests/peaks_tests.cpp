@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Waveform overviews (#83): peak levels, peak files, the background cache and media.peaks.
+// Waveform overviews (#83): peak levels, peak files, the background cache and media.peaks, and audioFile.peaks
+// for a file on the disk, as the media rack's previewer draws it (#196).
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/audiofile/rexfile.h"
 #include "engine/engine.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/peaks/peaks.h"
@@ -16,6 +18,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -1384,4 +1387,70 @@ TEST_CASE("the waveform of a one-hour file is answered in milliseconds once its 
 	WARN("the slowest view of a one-hour file, " << slowestView.frames << " frames from " << slowestView.start
 												 << ", took " << slowest.count() << " us");
 	CHECK(slowest < std::chrono::milliseconds(100));
+}
+
+TEST_CASE("audioFile.peaks returns the columns of a file on the disk, of a loop of slices too", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	const std::vector<float> samples = testSignal(2, 100000, 29);
+	writeAudio(file, samples, 2);
+
+	Engine engine;
+	Client client(engine);
+	const Json result = run(client, "audioFile.peaks", {{"file", file.u8string()}, {"pixels", 50}});
+	CHECK(result.at("file") == file.u8string());
+	CHECK(result.at("status") == "ready");
+	CHECK(result.at("frames") == 100000);
+	CHECK(result.at("sampleRate") == 48000.0);
+	CHECK(result.at("available") == 100000);
+	REQUIRE(result.at("channels").size() == 2);
+	const peaks::Columns expected = peaks::columns(build(samples, 2, {uint32_t{1}}), 0, 100000, 50); // sample resolution
+	for (size_t channel = 0; channel < 2; ++channel)
+	{
+		const Json& columns = result.at("channels").at(channel);
+		CHECK(columns.at("channel") == channel);
+		REQUIRE(columns.at("min").size() == 50);
+		for (size_t i = 0; i < 50; ++i)
+		{
+			CHECK(columns.at("min").at(i) == expected.min[(channel * 50) + i]);
+			CHECK(columns.at("max").at(i) == expected.max[(channel * 50) + i]);
+		}
+	}
+
+	// A span and some channels.
+	const Json part = run(client, "audioFile.peaks",
+		{{"file", file.u8string()}, {"start", 1000}, {"frames", 2560}, {"pixels", 10}, {"channels", Json::array({1})}});
+	CHECK(part.at("channels").size() == 1);
+	CHECK(part.at("channels").at(0).at("channel") == 1);
+	CHECK(part.at("channels").at(0).at("min").size() == 10);
+
+	// A loop of slices: its decoded slices, one after another, as the import writes them.
+	const std::string loopFile = (std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "../../ext/velociloops/tests/data" /
+		"120Stereo.rx2")
+									 .lexically_normal()
+									 .u8string();
+	const RexLoop loop = readRexFile(loopFile);
+	const Json loopPeaks = run(client, "audioFile.peaks", {{"file", loopFile}, {"pixels", 20}, {"channels", Json::array({0})}});
+	CHECK(loopPeaks.at("frames") == static_cast<int64_t>(loop.samples.size() / 2));
+	CHECK(loopPeaks.at("sampleRate") == 44100.0);
+	const peaks::Columns loopExpected =
+		peaks::columns(build(loop.samples, loop.channels, peaks::defaultLevels(), loop.sampleRate), 0,
+							  loop.samples.size() / 2, 20, {0});
+	REQUIRE(loopPeaks.at("channels").size() == 1);
+	for (size_t i = 0; i < 20; ++i)
+	{
+		CHECK(loopPeaks.at("channels").at(0).at("min").at(i) == loopExpected.min[i]);
+		CHECK(loopPeaks.at("channels").at(0).at("max").at(i) == loopExpected.max[i]);
+	}
+
+	// Refused: a missing file, bad pixels, too many values, a channel the file doesn't have.
+	CHECK_THAT(client.call("audioFile.peaks", {{"file", (dir.path() / "gone.wav").u8string()}, {"pixels", 10}}).error,
+		ContainsSubstring("gone.wav"));
+	CHECK_THAT(client.call("audioFile.peaks", {{"file", file.u8string()}, {"pixels", 0}}).error,
+		ContainsSubstring("pixels"));
+	CHECK_THAT(client.call("audioFile.peaks", {{"file", file.u8string()}, {"pixels", 70000}}).error,
+		ContainsSubstring("pixels"));
+	CHECK_THAT(client.call("audioFile.peaks", {{"file", file.u8string()}, {"pixels", 50}, {"channels", Json::array({9})}}).error,
+		ContainsSubstring("no channel 9"));
 }
