@@ -779,7 +779,7 @@ namespace gnubase::engine
 			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
-		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
+		int attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
@@ -1061,7 +1061,8 @@ namespace gnubase::engine
 		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
 		ObjectId m_clickInstrument = 0;
 		std::shared_ptr<InstrumentChannel> m_clickChannel;
-		int m_clickNode = -1; // the metronome's graph node in the newest program
+		int m_clickNode = -1; // the metronome's node in the newest graph; the audio thread reads the click bus node of
+							  // the program that plays (ControlRoomRouting::clickNode), never this one
 		// The output ports of the installed MIDI devices that have one, by name (midi.devices), as the newest program
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;

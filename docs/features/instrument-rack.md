@@ -227,12 +227,17 @@ subscriptions, and different instruments have independent windows and controls.
 
 Presets on a rack slot or in its generic panel opens Instrument Sound Presets in that window (reference manual pp.
 988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
-browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
-that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
-Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
-with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
-Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
-instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
+browser lists the user's compatible presets by name, filters Results by a search text and the category and style
+attributes, and lists favorites first. Save as stores the current sound under the entered name, replacing that name;
+Load applies the selected sound and keeps the browser open, and Close closes it without changing the sound. Revert to
+Last Setting loads again the preset that was current when the browser opened and selects it in the Results list; it
+stays disabled when no preset is current, as for the built-in instruments, whose presets report none. Saving adds no
+undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved with (reference
+manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text. Missing sample
+files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
+instrument/project closes the browser. The docked rack, floating rack and panel share the same library. For a hosted
+instrument the presets are the plugin's, the Favorite button marks or unmarks the chosen preset with
+`plugin.setPresetFavorite`, and Revert follows a renamed or removed preset.
 
 `instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
 `subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving
@@ -442,7 +447,8 @@ changes, refuse taken, missing and invalid names and check the announcements. Th
 into new instrument tracks, rack instruments and replaced instruments in one undo step, keep a reselected instrument's
 sound, follow a rename and fall back to the instrument's defaults after removing, clearing or losing the preset file.
 The UI tests rename, set, clear and remove presets in the docked rack's browser and through the panel's Default Preset
-at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
+at 1024×600 and 1024×684, step through the panel's factory programs with the previous and next buttons, with undo, and
+check that a built-in instrument's browser keeps Revert to Last Setting disabled, also after loading user presets.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.
 

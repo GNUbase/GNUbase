@@ -1079,6 +1079,104 @@ TEST_CASE("a plugin's user default preset is set, cleared, listed and loaded int
 	REQUIRE(until([&] { return value(saved) == -6.0; }));
 }
 
+TEST_CASE("plugin preset favorites are marked, stored, and follow renamed and removed user presets", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const auto control = std::make_shared<PresetControl>();
+	engine.setRenderPluginFactory(
+		[control](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& /*host*/)
+		{ return std::unique_ptr<gnubase::plugin::Plugin>(std::make_unique<PresetPlugin>(control, plugin)); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 32}, {"captureSeconds", 1}});
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "plugin");
+	scanAndWait(client, file.string());
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:gain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, slot);
+	REQUIRE(presetsReady(client, slot, "test:gain").at("presets").size() == 3);
+	const Json saving = run(client, "plugin.savePreset", {{"slot", slot}, {"name", "Warm"}});
+	REQUIRE(gnubase::test::waitForJob(client, saving.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const auto presets = [&client, slot] { return presetsReady(client, slot, "test:gain").at("presets"); };
+	const auto favoriteOf = [&presets](const std::string& source, const std::string& name)
+	{
+		const Json listed = presets();
+		for (const Json& preset : listed)
+			if (preset.at("source") == source && preset.at("name") == name)
+				return preset.at("favorite").get<bool>();
+		return false;
+	};
+
+	// A user preset is marked as a favorite and kept in the user setting, and the list reports it.
+	const Json marked = run(
+		client, "plugin.setPresetFavorite", {{"slot", slot}, {"name", "Warm"}, {"source", "user"}, {"favorite", true}});
+	CHECK(marked.at("slot") == slot);
+	CHECK(marked.at("name") == "Warm");
+	CHECK(marked.at("favorite") == true);
+	const auto changed = gnubase::test::waitForEvent(client, "plugin.presetsChanged",
+		[](const Json& data) { return data.value("plugin", std::string()) == "test:gain"; });
+	CHECK(changed.has_value());
+	CHECK(favoriteOf("user", "Warm"));
+	CHECK(!favoriteOf("plugin", "Bright"));
+	CHECK(run(client, "settings.get", {{"key", "plugins.presetFavorites"}}).at("value") ==
+		Json{{"test:gain",
+			Json::array({{{"source", "user"}, {"name", "Warm"}, {"location", ""}, {"key", ""}, {"favorite", true}}})}});
+
+	// A plugin's own preset can be marked too, by its identity.
+	run(client, "plugin.setPresetFavorite",
+		{{"slot", slot}, {"name", "Loud"}, {"source", "plugin"}, {"key", "loud"}, {"favorite", true}});
+	CHECK(favoriteOf("plugin", "Loud"));
+	CHECK(!favoriteOf("plugin", "Quiet"));
+
+	// A plugin preset named by its name alone is looked up in the plugin's list, keeping its location and key.
+	run(client, "plugin.setPresetFavorite",
+		{{"slot", slot}, {"name", "Bright"}, {"source", "plugin"}, {"favorite", true}});
+	CHECK(favoriteOf("plugin", "Bright"));
+	const Json withBright = run(client, "settings.get", {{"key", "plugins.presetFavorites"}}).at("value");
+	const Json& brightEntries = withBright.at("test:gain");
+	const auto bright = std::find_if(
+		brightEntries.begin(), brightEntries.end(), [](const Json& entry) { return entry.at("name") == "Bright"; });
+	REQUIRE(bright != brightEntries.end());
+	CHECK(bright->at("key") == "bright");
+	CHECK(bright->at("location") == "");
+	CHECK_THAT(reject(client, "plugin.setPresetFavorite",
+				   {{"slot", slot}, {"name", "Absent"}, {"source", "plugin"}, {"favorite", true}}),
+		ContainsSubstring("does not list"));
+
+	// Unmarking keeps the preset in the setting with false, and takes the favorite flag away.
+	run(client, "plugin.setPresetFavorite",
+		{{"slot", slot}, {"name", "Loud"}, {"source", "plugin"}, {"key", "loud"}, {"favorite", false}});
+	CHECK(!favoriteOf("plugin", "Loud"));
+
+	// Renaming keeps a user preset's favorite mark; removing it drops the mark.
+	run(client, "plugin.renamePreset", {{"slot", slot}, {"name", "Warm"}, {"newName", "Cosy"}});
+	CHECK(favoriteOf("user", "Cosy"));
+	CHECK(!favoriteOf("user", "Warm"));
+	run(client, "plugin.removePreset", {{"slot", slot}, {"name", "Cosy"}});
+	const Json afterRemoval = presets();
+	CHECK(std::none_of(
+		afterRemoval.begin(), afterRemoval.end(), [](const Json& preset) { return preset.at("source") == "user"; }));
+	const Json stored = run(client, "settings.get", {{"key", "plugins.presetFavorites"}}).at("value");
+	REQUIRE(stored.at("test:gain").is_array());
+	CHECK(std::none_of(stored.at("test:gain").begin(), stored.at("test:gain").end(),
+		[](const Json& entry) { return entry.at("source") == "user"; }));
+
+	// A missing user preset and an unknown source are refused.
+	CHECK_THAT(reject(client, "plugin.setPresetFavorite",
+				   {{"slot", slot}, {"name", "Absent"}, {"source", "user"}, {"favorite", true}}),
+		ContainsSubstring("no plugin preset"));
+	CHECK(!client
+			.call(
+				"plugin.setPresetFavorite", {{"slot", slot}, {"name", "Loud"}, {"source", "other"}, {"favorite", true}})
+			.ok());
+}
+
 TEST_CASE("plugin.compare switches a slot between its A and B settings, which the project keeps", "[integration]")
 {
 	const gnubase::test::TempDir dir;
