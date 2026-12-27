@@ -1187,6 +1187,15 @@ namespace gnubase::engine::settings
 					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
 					"peers that share it too, and the other way round (see link.set).",
 					Json{{"type", "boolean"}}, false},
+				{"headTracking.device",
+					"The device that sends the head's orientation (reference manual pp. 862-866, "
+					"docs/features/head-tracking.md): none, or osc for an OSC server whose messages head tracking "
+					"receives on 127.0.0.1 at headTracking.port.",
+					Json{{"type", "string"}, {"enum", {"none", "osc"}}}, "none"},
+				{"headTracking.port",
+					"The UDP port on which head tracking's OSC server listens when headTracking.device is osc "
+					"(reference manual p. 863).",
+					Json{{"type", "integer"}, {"minimum", 1}, {"maximum", 65535}}, 7000},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",

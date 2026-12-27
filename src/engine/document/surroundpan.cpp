@@ -200,7 +200,8 @@ namespace gnubase::engine
 				pan.sideDivergence, pan.rearDivergence, pan.heightDivergence, pan.lfe, pan.sourceSize,
 				pan.decoderFlipLeftRight, pan.decoderFlipFrontBack, pan.decoderFlipTopBottom, pan.decoderLfe,
 				pan.decoderOutput, pan.decoderFrontFocus, pan.decoderOffFocus, pan.decoderSize, pan.decoderFollowHead,
-				pan.decoderAzimuth, pan.decoderElevation);
+				pan.decoderAzimuth, pan.decoderElevation, pan.decoderHeadTracking, pan.decoderYaw, pan.decoderPitch,
+				pan.decoderRoll);
 		};
 		return tie(a) == tie(b);
 	}
@@ -436,6 +437,22 @@ namespace gnubase::engine
 			for (size_t from = 0; from < sums.size(); ++from)
 				gains[to][from] = std::abs(sums[to][from]) < 1e-9 ? 0.0f : static_cast<float>(sums[to][from]);
 		return gains;
+	}
+
+	RoomPosition ambisonicsHeadDirection(double yaw, double pitch, double roll) noexcept
+	{
+		const double toRadians = g_pi / 180.0;
+		const auto turn = [](double& a, double& b, double angle) noexcept
+		{
+			const double old = a;
+			a = (a * std::cos(angle)) - (b * std::sin(angle));
+			b = (old * std::sin(angle)) + (b * std::cos(angle));
+		};
+		RoomPosition at{0.0, 1.0, 0.0};
+		turn(at.z, at.x, roll * toRadians);
+		turn(at.z, at.y, -pitch * toRadians);
+		turn(at.x, at.y, -yaw * toRadians);
+		return at;
 	}
 
 	RotationGains ambisonicsFocus(const RoomPosition& axis, double size, double offGain) noexcept

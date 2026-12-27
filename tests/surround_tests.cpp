@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1209,7 +1210,7 @@ TEST_CASE("the Ambisonics decoder's parameters are listed where it decodes", "[i
 	const std::vector<std::string> ambisonics = names(groupParameters);
 	CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string("Rear-Front Pan")) == 0);
 	for (const char* expected : {"Flip L/R", "Flip F/B", "Flip T/B", "LFE", "Output", "Front Focus", "Off-Focus",
-			 "Size", "Follow Head", "Azimuth", "Elevation"})
+			 "Size", "Follow Head", "Azimuth", "Elevation", "Head Tracking", "Yaw", "Pitch", "Roll"})
 		CHECK(std::count(ambisonics.begin(), ambisonics.end(), std::string(expected)) == 1);
 }
 
@@ -1217,7 +1218,9 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 {
 	Room room("5.1");
 	const ObjectId group = decodedGroup(room);
-	setDecoder(room, group, {{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true}});
+	setDecoder(room, group,
+		{{"decoderFlipLeftRight", true}, {"decoderOutput", -3.0}, {"decoderFrontFocus", true}, {"decoderYaw", 40.0},
+			{"decoderHeadTracking", true}});
 	const auto groupJson = [&]
 	{
 		const Json project = run(room.client, "project.get");
@@ -1230,11 +1233,15 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 	CHECK(changed.at("surround").at("decoderFlipLeftRight") == true);
 	CHECK(changed.at("surround").at("decoderOutput") == -3.0);
 	CHECK(changed.at("surround").at("decoderFrontFocus") == true);
+	CHECK(changed.at("surround").at("decoderYaw") == 40.0);
+	CHECK(changed.at("surround").at("decoderHeadTracking") == true);
 	run(room.client, "history.undo");
 	const Json undone = groupJson();
 	CHECK(undone.at("surround").at("decoderFlipLeftRight") == false);
 	CHECK(undone.at("surround").at("decoderOutput") == 0.0);
 	CHECK(undone.at("surround").at("decoderFrontFocus") == false);
+	CHECK(undone.at("surround").at("decoderYaw") == 0.0);
+	CHECK(undone.at("surround").at("decoderHeadTracking") == false);
 	run(room.client, "history.redo");
 	CHECK(groupJson() == changed);
 
@@ -1245,4 +1252,153 @@ TEST_CASE("the Ambisonics decoder's settings are undone and saved", "[integratio
 	run(room.client, "project.new");
 	run(room.client, "project.load", {{"path", file}});
 	CHECK(run(room.client, "project.get") == project);
+}
+
+TEST_CASE("the head tracking direction is the room direction the listener faces", "[unit]")
+{
+	const auto encode = [](const RoomPosition& at)
+	{
+		SurroundPan settings;
+		settings.front = at.y;
+		settings.height = at.z;
+		SurroundGains gains{};
+		surroundGains(ChannelFormat::Ambisonics3, 1, at.x, settings, gains);
+		return gains[0];
+	};
+	const std::array<float, g_maxFormatSpeakers> front = encode(RoomPosition{0.0, 1.0, 0.0});
+	RoomPosition at = ambisonicsHeadDirection(0.0, 0.0, 0.0);
+	CHECK(at.x == Approx(0.0).margin(1e-9));
+	CHECK(at.y == Approx(1.0).margin(1e-9));
+	CHECK(at.z == Approx(0.0).margin(1e-9));
+	at = ambisonicsHeadDirection(90.0, 0.0, 0.0);
+	CHECK(at.x == Approx(1.0).margin(1e-9));
+	at = ambisonicsHeadDirection(0.0, 90.0, 0.0);
+	CHECK(at.z == Approx(1.0).margin(1e-9));
+
+	// Turning the head brings the direction it faces to the front, for any yaw, pitch and roll.
+	constexpr std::array<std::array<double, 3>, 4> angles = {
+		{{35.0, 0.0, 0.0}, {0.0, -40.0, 0.0}, {0.0, 0.0, 25.0}, {-20.0, 15.0, -10.0}}};
+	for (const auto& angle : angles)
+	{
+		const RoomPosition facing = ambisonicsHeadDirection(angle[0], angle[1], angle[2]);
+		const double reach = std::max({std::abs(facing.x), std::abs(facing.y), std::abs(facing.z)});
+		const std::array<float, g_maxFormatSpeakers> encoded =
+			encode(RoomPosition{facing.x / reach, facing.y / reach, facing.z / reach});
+		const RotationGains gains = ambisonicsRotation(angle[0], angle[1], angle[2]);
+		for (size_t to = 0; to < front.size(); ++to)
+		{
+			double sum = 0.0;
+			for (size_t from = 0; from < encoded.size(); ++from)
+				sum += static_cast<double>(gains[to][from]) * encoded[from];
+			INFO("turn " << angle[0] << ", " << angle[1] << ", " << angle[2] << " ACN " << to);
+			CHECK(sum == Approx(front[to]).margin(1e-5));
+		}
+	}
+}
+
+TEST_CASE("the Ambisonics decoder turns the sound field by its yaw, pitch and roll", "[integration]")
+{
+	const auto render = [](double pan, double front, double height, double yaw, double pitch, double roll)
+	{
+		Room room("7.1.4");
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", pan}, {"surround", {{"front", front}, {"height", height}}}});
+		setDecoder(room, group, {{"decoderYaw", yaw}, {"decoderPitch", pitch}, {"decoderRoll", roll}});
+		run(room.client, "audio.render", {{"frames", 3000}});
+		return room.levels(12, 500, g_frames);
+	};
+	// What is at the right is in front once the sound field turned the other way; what is above is in front when the
+	// field turned down, and on the left when it rolled.
+	const std::vector<double> right = render(1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+	const std::vector<double> rightToFront = render(1.0, 0.0, 0.0, 90.0, 0.0, 0.0);
+	const std::vector<double> front = render(0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+	CHECK(std::accumulate(right.begin(), right.end(), 0.0) > 0.5);
+	checkLevels(rightToFront, front);
+
+	const std::vector<double> above = render(0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+	const std::vector<double> aboveToFront = render(0.0, 0.0, 1.0, 0.0, 90.0, 0.0);
+	CHECK(std::accumulate(above.begin(), above.end(), 0.0) > 0.5);
+	checkLevels(aboveToFront, front);
+	const std::vector<double> aboveToLeft = render(0.0, 0.0, 1.0, 0.0, 0.0, 90.0);
+	const std::vector<double> left = render(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+	checkLevels(aboveToLeft, left);
+}
+
+TEST_CASE("head tracking turns the decoder's sound field and Follow Head turns its sector with it", "[integration]")
+{
+	{
+		const auto render = [](double pan, double front, bool headTracking, double yaw)
+		{
+			Room room("5.1");
+			const ObjectId group = decodedGroup(room);
+			room.set({{"pan", pan}, {"surround", {{"front", front}, {"height", 0.0}}}});
+			setDecoder(room, group, {{"decoderHeadTracking", headTracking}});
+			if (headTracking)
+				run(room.client, "headTracking.set", {{"yaw", yaw}});
+			run(room.client, "audio.render", {{"frames", 3000}});
+			return room.levels(6, 500, g_frames);
+		};
+		const std::vector<double> reference = render(0.0, 1.0, false, 0.0);
+		const std::vector<double> turned = render(1.0, 0.0, true, 90.0);
+		checkLevels(turned, reference);
+		// Reset turns the field back: the source at the right is heard on the side again.
+		Room room("5.1");
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 1.0}, {"surround", {{"front", 0.0}, {"height", 0.0}}}});
+		setDecoder(room, group, {{"decoderHeadTracking", true}});
+		run(room.client, "headTracking.set", {{"yaw", 90.0}});
+		run(room.client, "audio.render", {{"frames", 3000}});
+		run(room.client, "headTracking.reset");
+		run(room.client, "audio.render", {{"frames", 3000}});
+		const std::vector<double> reset = room.levels(6, 3500, g_frames);
+		checkLevels(reset, render(1.0, 0.0, false, 0.0));
+	}
+
+	// Follow Head points the Focus sector where the listener looks: right, when the head is turned there.
+	const auto focused = [](bool followHead)
+	{
+		Room room("5.1");
+		const ObjectId group = decodedGroup(room, "4OA");
+		room.set({{"pan", 1.0}, {"surround", {{"front", 0.0}, {"height", 0.0}}}});
+		setDecoder(room, group,
+			{{"decoderHeadTracking", true}, {"decoderFrontFocus", true}, {"decoderOffFocus", -60.0},
+				{"decoderSize", 20.0}, {"decoderFollowHead", followHead}});
+		run(room.client, "headTracking.set", {{"yaw", 90.0}});
+		run(room.client, "audio.render", {{"frames", 3000}});
+		const std::vector<double> levels = room.levels(6, 500, g_frames);
+		return std::accumulate(levels.begin(), levels.end(), 0.0);
+	};
+	const double withFollow = focused(true);
+	const double withoutFollow = focused(false);
+	INFO("with " << withFollow << " without " << withoutFollow);
+	CHECK(withFollow > 3.0 * withoutFollow);
+}
+
+TEST_CASE("a decoder yaw change while playing glides", "[integration]")
+{
+	const auto steps = [](Room& room, int8_t output, ObjectId group, const Json& change)
+	{
+		run(room.client, "transport.play");
+		run(room.client, "audio.render", {{"frames", 4092}}); // the 1 kHz sine at a peak
+		setDecoder(room, group, change);
+		run(room.client, "audio.render", {{"frames", 600}});
+		run(room.client, "transport.stop");
+		const std::vector<float> samples = room.output(output, 0, 4692);
+		double peak = 0.0;
+		double most = 0.0;
+		for (size_t i = 0; i < samples.size(); ++i)
+		{
+			peak = std::max(peak, static_cast<double>(std::abs(samples[i])));
+			if (i > 0)
+				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
+		}
+		INFO("peak " << peak << " step " << most);
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
+		CHECK(peak > 0.1);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
+	};
+	Room room("5.1", "mono", 1000.0);
+	const ObjectId group = decodedGroup(room);
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	steps(room, 4, group, {{"decoderYaw", 90.0}});
 }
