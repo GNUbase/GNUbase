@@ -72,8 +72,9 @@ namespace gnubase::ui
 		KeyEditor* keyEditor() { return m_keys.get(); }
 		// Runs when the drum editor's Map menu chooses Drum Map Setup (KeyEditor::setDrumMapSetup).
 		void setDrumMapSetup(std::function<void()> open);
-		// What the list editor's auditioning column (ListEditor), before the list editor shows, and the key editor's
-		// controller lanes' values (ControllerLanes) read the playback position from.
+		// What the list editor's auditioning column (ListEditor), before the list editor shows, the key editor's
+		// controller lanes' values (ControllerLanes) and the audio part editor's project cursor read the playback
+		// position from.
 		void setPlaybackPosition(std::function<int64_t()> read);
 		// How the list editor and the audio part editor run a UI command of their toolbars, such as edit.quantize of
 		// their Apply Quantize buttons: run(command, zone) runs it as a key command in the window and zone it is given

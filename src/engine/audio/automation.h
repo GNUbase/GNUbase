@@ -981,11 +981,13 @@ namespace gnubase::engine
 	};
 
 	// The processor of a channel's listen node (graph::NodeKind::Listen): it glides the channel's output over a block
-	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped.
+	// from the gain of the last block to 1 while the channel listens, to 0 once it stopped. With a tap (listenMode
+	// pfl), it reads the channel's pre-fader tap instead of the channel's output, which the graph connects by events.
 	class ListenStrip : public graph::Processor
 	{
 	public:
-		ListenStrip(std::shared_ptr<ChannelState> state, bool listens) : m_state(std::move(state)), m_listens(listens)
+		ListenStrip(std::shared_ptr<ChannelState> state, bool listens, std::shared_ptr<PreFaderTap> tap = nullptr)
+			: m_state(std::move(state)), m_listens(listens), m_tap(std::move(tap))
 		{
 		}
 
@@ -994,6 +996,7 @@ namespace gnubase::engine
 	private:
 		std::shared_ptr<ChannelState> m_state;
 		bool m_listens = false;
+		std::shared_ptr<PreFaderTap> m_tap;
 	};
 
 	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): the slot's plugin, with the
