@@ -35,7 +35,7 @@ namespace
 			}
 			if (options.version)
 			{
-				std::cout << "GNUbase " << gnubase::engine::version() << '\n';
+				std::cout << "Kuhbeat " << gnubase::engine::version() << '\n';
 				return app::g_exitOk;
 			}
 

@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -814,8 +815,17 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	draw(2.3 * g_bar);
 	CHECK(f.partJson().at("notes").empty());
 	f.drag(of(".part-border[edge=end]"), f.ruler(1.0, 0.5)); // back over the start: stops there
+	// The editor shows a drag, and what it shows around the part, after the engine has it: an undo waits for that, or
+	// the editor as it was before the drag would pass for the undone one, and move below the mouse later.
+	const auto undo = [&]
+	{
+		const std::pair undone(0.0, 3.0 * g_bar);
+		REQUIRE(f.app.waitUntil([&] { return f.shown() != undone; }));
+		f.app.call("history.undo");
+		REQUIRE(f.app.waitUntil([&] { return f.shown() == undone; }));
+	};
 	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") < g_bar; }));
-	f.app.call("history.undo");
+	undo();
 	REQUIRE(f.app.waitUntil([&] { return border("end", 2 * g_bar) && f.partJson().at("length") == 2 * g_bar; }));
 	const Json flag = f.box(".part-border[edge=end]");
 	const double middle = (flag.at("x").get<double>() + (flag.at("width").get<double>() / 2.0));
@@ -850,7 +860,7 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 			const Json part = f.partJson();
 			return part.at("position") == g_bar && part.at("length") == g_bar;
 		}));
-	f.app.call("history.undo");
+	undo();
 	REQUIRE(f.app.waitUntil([&] { return border("start", 0); }));
 
 	// With the editor's Snap off it goes where the mouse does, between two lines of the grid.
@@ -859,7 +869,7 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	f.drag(toBar(0.0), toBar(0.53));
 	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") != 2 * g_bar; }));
 	CHECK(f.partJson().at("length").get<int64_t>() % (g_quarter / 4) != 0);
-	f.app.call("history.undo");
+	undo();
 	REQUIRE(f.app.waitUntil([&] { return border("end", 2 * g_bar); }));
 
 	// The button switches them, and with them the room after the part.
