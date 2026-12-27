@@ -61,12 +61,14 @@ namespace gnubase::engine::graph
 			return "busSource";
 		case NodeKind::BusFader:
 			return "busFader";
+		case NodeKind::ClickBus:
+			return "clickBus";
 		}
 		return "unknown";
 	}
 
-	GraphDesc describe(
-		const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading, const std::vector<FadingSend>& fadingSends)
+	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading,
+		const std::vector<FadingSend>& fadingSends, bool listenPreFader)
 	{
 		GraphDesc graph;
 		for (const RenderBus& bus : snapshot.busses)
@@ -200,7 +202,8 @@ namespace gnubase::engine::graph
 		// A return that plays a further output of an instrument reads it from the instrument's processor, which it
 		// follows by an event connection, as a pre-fader send follows its channel.
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+			if (const int instrument = snapshot.channels[i].outputOf;
+				instrument >= 0 && snapshot.channels[static_cast<size_t>(instrument)].instrumentSlot)
 				graph.events.push_back({entry[static_cast<size_t>(instrument)], entry[i]});
 		// Routes a node's audio to the first side-chain input of a plugin on a channel (#74): one in a slot, or the
 		// instrument the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
@@ -501,13 +504,19 @@ namespace gnubase::engine::graph
 			for (size_t i = 0; i < snapshot.channels.size(); ++i)
 			{
 				const RenderChannel& channel = snapshot.channels[i];
-				if (!listens(channel) || outputNode[i] < 0)
+				// AFL: the channel's output, after its fader, pan and post-fader slots. PFL: its pre-fader tap, which
+				// the channel's node writes for the nodes that follow it by an event connection, as a pre-fader send.
+				const bool post = !listenPreFader;
+				if (!listens(channel) || (post && outputNode[i] < 0))
 					continue;
-				const ChannelFormat output = channel.panned;
+				const ChannelFormat output =
+					post && channel.panned != ChannelFormat::None ? channel.panned : channel.format;
 				nodes.push_back(static_cast<int>(graph.nodes.size()));
-				graph.nodes.push_back(
-					{NodeKind::Listen, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr});
-				graph.audio.push_back({outputNode[i], nodes.back()});
+				graph.nodes.push_back({NodeKind::Listen, channel.id, output, nullptr});
+				if (post)
+					graph.audio.push_back({outputNode[i], nodes.back()});
+				else
+					graph.events.push_back({firstChannel + static_cast<int>(i), nodes.back()});
 			}
 			const int listen = static_cast<int>(graph.nodes.size());
 			graph.nodes.push_back({NodeKind::ListenBus, 0, mainMix->format, nullptr});

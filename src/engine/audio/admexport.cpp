@@ -230,7 +230,8 @@ namespace gnubase::engine
 					scene.bed.format = bus.format;
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.id == id)
-					scene.bed.format = channelOutputFormat(channel);
+					scene.bed.format =
+						channel.panner == Panner::Decoder ? channel.format : channelOutputFormat(channel);
 			require(scene.bed.format != ChannelFormat::None,
 				"there is no output bus or audio channel " + std::to_string(id));
 			require(isBedFormat(scene.bed.format),

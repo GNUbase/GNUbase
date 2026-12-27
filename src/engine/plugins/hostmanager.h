@@ -145,6 +145,7 @@ namespace gnubase::engine::plugins
 		// How long a host process may take to start and connect; set before any is started. For tests, which start
 		// them on loaded machines.
 		void setLaunchTimeout(std::chrono::milliseconds timeout) { m_options.launchTimeout = timeout; }
+		std::chrono::milliseconds launchTimeout() const { return m_options.launchTimeout; }
 		// [command thread] How long a command waits for the plugins' states (Deadlines::states).
 		std::chrono::milliseconds statesDeadline() const { return m_options.deadlines.states; }
 

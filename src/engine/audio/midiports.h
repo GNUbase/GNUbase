@@ -130,6 +130,9 @@ namespace gnubase::engine
 		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
 		bool playOutput(const std::string& key, const audio::MidiMessage& message);
 
+		// Command thread: whether an output port with this key (backend/out/id) is present now.
+		bool hasOutput(const std::string& key);
+
 		// The notes a channel started on an output and hasn't ended there, by MIDI channel * 128 + pitch.
 		using HeldNotes = std::bitset<size_t{16} * 128>;
 

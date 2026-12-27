@@ -239,6 +239,24 @@ TEST_CASE("a bounced event sounds bit-identical to the event it replaces, and un
 	}
 }
 
+TEST_CASE("events and parts of a track with a delay bounce whole and stay where they are", "[integration]")
+{
+	const double ms = GENERATE(20.0, -20.0); // the latter plays the event from before the project's start
+	const bool part = GENERATE(false, true);
+	INFO("delay " << ms << ", part " << part);
+	Session session;
+	Json id = session.event(session.clip(), part ? 1000 : 0);
+	if (part)
+		id = session.run("event.toPart", {{"events", {id}}}).at("events").at(0);
+	session.run("channel.set", {{"channel", session.channel}, {"delay", ms}});
+	const std::vector<float> before = session.mix();
+	const Json bounced = session.bounce(Json::array({id}));
+	const Json event = session.object("audioEvents", bounced.at("events").at(0));
+	CHECK(event.at("position") == (part ? 1000 : 0));
+	CHECK(event.at("length") == 6000);
+	CHECK(difference(session.mix(), before) == 0.0f);
+}
+
 TEST_CASE("bouncing without replace only adds the clips to the pool", "[integration]")
 {
 	Session s;

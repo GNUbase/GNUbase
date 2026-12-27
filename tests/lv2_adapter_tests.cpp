@@ -24,10 +24,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -47,6 +49,7 @@ namespace
 	constexpr uint32_t g_frames = 256;
 	constexpr const char* g_effect = "lv2:urn:gnubase:test:effect";
 	constexpr const char* g_synth = "lv2:urn:gnubase:test:synth";
+	constexpr const char* g_props = "lv2:urn:gnubase:test:props";
 
 	// What the plugins ask of their host.
 	class LocalHost final : public plugin::Host,
@@ -142,6 +145,15 @@ namespace
 		event.key = key;
 		event.value = velocity;
 		return event;
+	}
+
+	// FNV-1a, as the adapter hashes a property's URI and a file's path: saved projects depend on it.
+	uint32_t fnv1a(std::string_view text)
+	{
+		uint32_t hash = 2166136261U;
+		for (const char c : text)
+			hash = (hash ^ static_cast<uint8_t>(c)) * 16777619U;
+		return hash;
 	}
 
 	// A function that the test bundle's library exports. The adapter has loaded it, and keeps it.
@@ -310,7 +322,7 @@ TEST_CASE("an LV2 bundle lists the plugins that GNUbase can run", "[integration]
 	std::map<std::string, plugin::Descriptor> found;
 	for (size_t i = 0; i < fixture.factory->count(); ++i)
 		found[fixture.factory->descriptor(i).id] = fixture.factory->descriptor(i);
-	REQUIRE(found.size() == 2); // without the one that requires an unknown feature
+	REQUIRE(found.size() == 3); // without the one that requires an unknown feature
 	const plugin::Descriptor& effect = found.at(g_effect);
 	CHECK(effect.format == "lv2");
 	CHECK(effect.formatId == "urn:gnubase:test:effect");
@@ -319,6 +331,8 @@ TEST_CASE("an LV2 bundle lists the plugins that GNUbase can run", "[integration]
 	CHECK(effect.version == "2.4");
 	CHECK(effect.features == std::vector<std::string>{"audio-effect", "delay"});
 	CHECK(found.at(g_synth).features == std::vector<std::string>{"instrument"});
+	CHECK(found.at(g_props).name == "Adapter Test Properties");
+	CHECK(found.at(g_props).version == "1.0");
 	CHECK(fixture.factory->create("lv2:urn:gnubase:test:demanding", fixture.host) == nullptr);
 
 	const test::TempDir empty;
@@ -383,6 +397,285 @@ TEST_CASE("an LV2 plugin's ports become audio ports, note ports and parameters",
 	plugin::NotePortInfo info;
 	REQUIRE(notes.notePortInfo(true, 0, info));
 	CHECK(info.dialects == plugin::NotePortInfo::Midi);
+}
+
+TEST_CASE(
+	"an LV2 plugin's patch: properties are parameters, set with patch:Set and read with patch:Get", "[integration]")
+{
+	Fixture fixture;
+	const auto props = fixture.create(g_props);
+	const std::map<std::string, plugin::ParamInfo> params = paramsOf(*props);
+	REQUIRE(params.size() == 9);
+	using Flags = plugin::ParamInfo::Flags;
+	const plugin::ParamInfo& rate = params.at("Rate");
+	CHECK(rate.id == 0x46C4A00DU); // FNV-1a of the property's URI: saved projects depend on it
+	CHECK(rate.minimum == 20.0);
+	CHECK(rate.maximum == 20000.0);
+	CHECK(rate.defaultValue == 440.0);
+	CHECK(rate.unit == "Hz");
+	CHECK(rate.flags == Flags::Automatable);
+	const plugin::ParamInfo& count = params.at("Count");
+	CHECK(count.id == 0xE77DCE5EU);
+	CHECK(count.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(count.stepCount == 1000);
+	CHECK(count.defaultValue == 3.0);
+	const plugin::ParamInfo& toggle = params.at("Toggle");
+	CHECK(toggle.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(toggle.stepCount == 1);
+	CHECK(toggle.defaultValue == 1.0);
+	const plugin::ParamInfo& file = params.at("File");
+	CHECK(file.id == 0xF2D4F259U);
+	CHECK(file.flags == (Flags::Automatable | Flags::File));
+	CHECK(file.minimum == 0.0);
+	CHECK(file.maximum == 4294967295.0);
+	CHECK(params.at("Set Frame").flags == (Flags::ReadOnly | Flags::Stepped));
+	CHECK(params.at("Runs").flags == (Flags::ReadOnly | Flags::Stepped));
+	// A number the plugin gives no range for has its type's range, not 0 to 1.
+	const plugin::ParamInfo& plain = params.at("Plain");
+	CHECK(plain.flags == Flags::Automatable);
+	CHECK(plain.minimum == -std::numeric_limits<float>::max());
+	CHECK(plain.maximum == std::numeric_limits<float>::max());
+	const plugin::ParamInfo& plainInt = params.at("Plain Int");
+	CHECK(plainInt.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(plainInt.minimum == -2147483648.0);
+	CHECK(plainInt.maximum == 2147483647.0);
+	CHECK(plainInt.stepCount == 4294967295U); // the whole int range fits
+	const plugin::ParamInfo& plainLong = params.at("Plain Long");
+	CHECK(plainLong.flags == (Flags::Automatable | Flags::Stepped));
+	CHECK(plainLong.minimum == -9223372036854775808.0);
+	CHECK(plainLong.maximum == 9223372036854775807.0);
+	CHECK(plainLong.stepCount == 4294967295U); // clamped: the long range doesn't fit
+
+	// Texts: a number with its unit, On/Off for a boolean, and for a file the path, with the hash of it as the value.
+	auto& extension = ext<plugin::Params>(*props);
+	std::string text;
+	double value = 0.0;
+	CHECK((extension.paramValueToText(rate.id, 440.0, text) && text == "440.0 Hz"));
+	CHECK((extension.paramTextToValue(rate.id, "880 Hz", value) && value == 880.0));
+	CHECK((extension.paramValueToText(toggle.id, 1.0, text) && text == "On"));
+	CHECK((extension.paramTextToValue(toggle.id, "off", value) && value == 0.0));
+	const std::string defaultPath = "/usr/share/sounds/gnubase-test.wav";
+	const auto defaultHash = static_cast<double>(0xC2ED1BFEU); // FNV-1a of the path
+	CHECK((extension.paramTextToValue(file.id, defaultPath, value) && value == defaultHash));
+	CHECK((extension.paramValueToText(file.id, defaultHash, text) && text == defaultPath));
+
+	// Activating asks the values with patch:Get; the answers come back as output events that aren't recorded, with the
+	// default state's values rather than lv2:default's.
+	Fixture::start(*props);
+	Block block(*props);
+	CHECK(block.process() == plugin::ProcessStatus::Continue);
+	std::map<uint32_t, plugin::Event> reported;
+	for (const plugin::Event& event : block.out)
+		reported[event.param] = event;
+	CHECK(reported.at(rate.id).value == 880.0);
+	CHECK(reported.at(rate.id).flags == plugin::Event::DontRecord);
+	CHECK(reported.at(count.id).value == 7.0);
+	CHECK(reported.at(toggle.id).value == 0.0);
+	CHECK(reported.at(file.id).value == defaultHash);
+	CHECK(reported.at(params.at("Runs").id).value == 1.0);
+	CHECK(valueOf(*props, "Rate") == 880.0);
+	CHECK(valueOf(*props, "File") == defaultHash);
+	CHECK((extension.paramValueToText(file.id, valueOf(*props, "File"), text) && text == defaultPath));
+
+	// A change goes to the plugin as a patch:Set at its frame, without splitting the block: one run() for it. An
+	// integer's value is rounded, not cut off: 2.9 reaches the plugin as 3, which it confirms.
+	CHECK(block.process({paramEvent(*props, "Rate", 1000.0, 100), paramEvent(*props, "Count", 2.9, 120),
+			  paramEvent(*props, "Toggle", 1.0, 150)}) == plugin::ProcessStatus::Continue);
+	reported.clear();
+	for (const plugin::Event& event : block.out)
+		reported[event.param] = event;
+	CHECK(reported.at(params.at("Set Frame").id).value == 150.0); // the frame of the last patch:Set
+	CHECK(reported.at(params.at("Runs").id).value == 2.0);        // one run() for the block
+	CHECK(reported.at(count.id).value == 3.0);                    // the plugin's confirmation of the rounded value
+	CHECK(valueOf(*props, "Rate") == 1000.0);
+	CHECK(valueOf(*props, "Count") == 3.0);
+	CHECK(valueOf(*props, "Toggle") == 1.0);
+
+	// A file is set through the path's text: the value is the hash of the path, and the plugin gets the path.
+	const std::string chosen = "/home/user/samples/piano.wav";
+	REQUIRE(extension.paramTextToValue(file.id, chosen, value));
+	const double chosenHash = value;
+	CHECK(block.process({paramEvent(*props, "File", chosenHash, 50)}) == plugin::ProcessStatus::Continue);
+	reported.clear();
+	for (const plugin::Event& event : block.out)
+		reported[event.param] = event;
+	CHECK(reported.at(params.at("Set Frame").id).value == 50.0);
+	CHECK(valueOf(*props, "File") == chosenHash);
+	CHECK((extension.paramValueToText(file.id, chosenHash, text) && text == chosen));
+
+	// The state holds the properties, a file as its path.
+	const std::vector<uint8_t> state = stateOf(*props);
+	const std::string stateText(state.begin(), state.end());
+	CHECK(stateText.find("urn:gnubase:test:rate") != std::string::npos);
+	CHECK(stateText.find(chosen) != std::string::npos);
+
+	// A fresh instance that loads the state gets the values back with patch:Get when it is activated.
+	const auto other = fixture.create(g_props);
+	loadState(*other, state);
+	Fixture::start(*other);
+	Block otherBlock(*other);
+	CHECK(otherBlock.process() == plugin::ProcessStatus::Continue);
+	CHECK(valueOf(*other, "Rate") == 1000.0);
+	CHECK(valueOf(*other, "Toggle") == 1.0);
+	CHECK(valueOf(*other, "File") == chosenHash);
+	CHECK((ext<plugin::Params>(*other).paramValueToText(file.id, valueOf(*other, "File"), text) && text == chosen));
+	Fixture::stop(*other);
+
+	// While the plugin doesn't process, a flush sets a property, and the next block sends it: the plugin's state
+	// then holds the flushed value.
+	const auto idle = fixture.create(g_props);
+	plugin::EventList in(2);
+	plugin::EventList none(2);
+	REQUIRE(in.push(paramEvent(*idle, "Rate", 1234.5)));
+	ext<plugin::Params>(*idle).flushParams(in, none);
+	CHECK(valueOf(*idle, "Rate") == 1234.5);
+	Fixture::start(*idle);
+	Block idleBlock(*idle);
+	idleBlock.process();
+	CHECK(valueOf(*idle, "Rate") == 1234.5);
+	const std::vector<uint8_t> idleState = stateOf(*idle);
+	const std::string idleText(idleState.begin(), idleState.end());
+	CHECK(idleText.find("1234.5") != std::string::npos); // the plugin got the flushed value
+	Fixture::stop(*idle);
+	Fixture::stop(*props);
+
+	// Property changes on the audio thread don't allocate.
+	const auto rtProps = fixture.create(g_props);
+	Fixture::start(*rtProps);
+	Block rtBlock(*rtProps);
+	rtBlock.realtime = true;
+	REQUIRE(ext<plugin::Params>(*rtProps).paramTextToValue(file.id, chosen, value));
+	const rt::ViolationHandler previous = rt::setViolationHandler(&countViolation);
+	g_violations = 0;
+	CHECK(rtBlock.process({paramEvent(*rtProps, "Rate", 500.0, 10), paramEvent(*rtProps, "File", chosenHash, 20)}) ==
+		plugin::ProcessStatus::Continue);
+	rt::setViolationHandler(previous);
+	CHECK(g_violations.load() == 0);
+	Fixture::stop(*rtProps);
+}
+
+TEST_CASE("an LV2 plugin's atom sequence is in the order of its frames, and its files stay known", "[integration]")
+{
+	Fixture fixture;
+	const auto props = fixture.create(g_props);
+	const std::map<std::string, plugin::ParamInfo> params = paramsOf(*props);
+	const plugin::ParamInfo& file = params.at("File");
+	auto& extension = ext<plugin::Params>(*props);
+
+	// Right after the activation, one block with a transport change (a loop jump), a note and a property change
+	// behind them: the patch:Gets and the waiting patch:Sets come first at frame 0, and each event after the ones
+	// with earlier frames, in the one sequence the control port carries.
+	Fixture::start(*props);
+	Block block(*props);
+	const std::vector<plugin::TransportSegment> jump{playing(0, 0, 120.0), playing(40, 96, 120.0)};
+	CHECK(block.process({note(plugin::EventType::NoteOn, 100, 60, 1.0), paramEvent(*props, "Rate", 500.0, 150)},
+			  jump) == plugin::ProcessStatus::Continue);
+	const auto& log = hooks().atomLog;
+	const size_t logged = hooks().atomLogSize;
+	REQUIRE(logged == 13); // 9 patch:Gets, 2 positions, a note, a patch:Set
+	for (size_t i = 1; i < logged; ++i)
+		CHECK(log[i].frame >= log[i - 1].frame); // the order of the frames
+	for (size_t i = 0; i < 9; ++i)
+		CHECK((log[i].kind == 3 && log[i].frame == 0)); // the patch:Gets first, at frame 0
+	CHECK((log[9].kind == 4 && log[9].frame == 0));     // the transport's start
+	CHECK((log[10].kind == 4 && log[10].frame == 40));  // the loop jump
+	CHECK((log[11].kind == 1 && log[11].frame == 100)); // the note
+	CHECK((log[12].kind == 2 && log[12].frame == 150)); // the patch:Set, after the transport's changes
+	CHECK(valueOf(*props, "Rate") == 500.0);
+
+	// A change that waits for a block doesn't overwrite a state that is loaded while no block runs: the slot's
+	// change goes with a flush, a preset comes, and the first block asks with patch:Get and sends no patch:Set.
+	Fixture::stop(*props);
+	const auto other = fixture.create(g_props);
+	Fixture::start(*other);
+	Block otherBlock(*other);
+	otherBlock.process({paramEvent(*other, "Rate", 1000.0, 10)});
+	const std::vector<uint8_t> state = stateOf(*other);
+	Fixture::stop(*other);
+	const auto idle = fixture.create(g_props);
+	plugin::EventList in(2);
+	plugin::EventList none(2);
+	REQUIRE(in.push(paramEvent(*idle, "Rate", 1234.5)));
+	ext<plugin::Params>(*idle).flushParams(in, none);
+	CHECK(valueOf(*idle, "Rate") == 1234.5);
+	loadState(*idle, state);
+	Fixture::start(*idle);
+	Block idleBlock(*idle);
+	idleBlock.process();
+	CHECK(valueOf(*idle, "Rate") == 1000.0); // the state's value won, asked with patch:Get
+	const auto& idleLog = hooks().atomLog;
+	for (size_t i = 0; i < hooks().atomLogSize; ++i)
+		CHECK(idleLog[i].kind != 2); // no patch:Set waited over the restored state
+	Fixture::stop(*idle);
+
+	// A change that waits for a block is in the state saved before any block runs, a file as its path: the slot
+	// is off, the file is set, and the project is saved without playing. The plugin loads its file in its worker,
+	// so the waiting patch:Set's work has to run at once for the one run(0) before the state is saved.
+	const auto offline = fixture.create(g_props);
+	const std::string chosen = "/home/user/samples/offline.wav";
+	double chosenHash = 0.0;
+	REQUIRE(ext<plugin::Params>(*offline).paramTextToValue(file.id, chosen, chosenHash));
+	plugin::EventList in2(2);
+	plugin::EventList none2(2);
+	REQUIRE(in2.push(paramEvent(*offline, "File", chosenHash)));
+	ext<plugin::Params>(*offline).flushParams(in2, none2);
+	const int workBefore = hooks().workRuns.load();
+	const std::vector<uint8_t> saved = stateOf(*offline); // no block ran: capture() gives the waiting value with run(0)
+	const std::string savedText(saved.begin(), saved.end());
+	CHECK(savedText.find(chosen) != std::string::npos);
+	CHECK(hooks().workRuns.load() > workBefore); // the file went through the worker, before the save
+	const auto fresh = fixture.create(g_props);
+	loadState(*fresh, saved);
+	Fixture::start(*fresh);
+	Block freshBlock(*fresh);
+	freshBlock.process();
+	CHECK(valueOf(*fresh, "File") == chosenHash); // the path came back with the patch:Get's answer
+	std::string freshText;
+	CHECK((ext<plugin::Params>(*fresh).paramValueToText(file.id, chosenHash, freshText) && freshText == chosen));
+	Fixture::stop(*fresh);
+
+	// Every path stays known while the plugin lives, however many files are set: the tenth one's hash still has
+	// its text, and a value that is no file's hash is ignored, sent to the plugin as nothing.
+	std::vector<std::pair<double, std::string>> files;
+	for (int i = 0; i < 10; ++i)
+	{
+		const std::string path = "/home/user/samples/file" + std::to_string(i) + ".wav";
+		double hash = 0.0;
+		REQUIRE(extension.paramTextToValue(file.id, path, hash));
+		files.emplace_back(hash, path);
+	}
+	for (const auto& [hash, path] : files)
+	{
+		std::string text;
+		CHECK(extension.paramValueToText(file.id, hash, text));
+		CHECK(text == path);
+	}
+	Block pathBlock(*props);
+	Fixture::start(*props);
+	CHECK(pathBlock.process({paramEvent(*props, "File", 12345.0, 60)}) == plugin::ProcessStatus::Continue);
+	for (size_t i = 0; i < hooks().atomLogSize; ++i)
+		CHECK(hooks().atomLog[i].kind != 2); // no path for that value: nothing was sent
+
+	// Paths the plugin itself reports stay known too, however many: it reports six of them, one per block — more
+	// than the four intake slots — and each is taken into the list on the main thread between the blocks.
+	constexpr int reported = 6;
+	CHECK(pathBlock.process({paramEvent(*props, "Plain Int", static_cast<double>(reported), 0)}) ==
+		plugin::ProcessStatus::Continue);
+	for (int i = 0; i < reported; ++i)
+	{
+		CHECK(pathBlock.process() == plugin::ProcessStatus::Continue);
+		std::string sink;
+		CHECK(extension.paramValueToText(file.id, 0.0, sink)); // the main thread takes the reported path in
+	}
+	for (int i = 0; i < reported; ++i)
+	{
+		const std::string path = "/home/user/samples/report" + std::to_string(i) + ".wav";
+		const auto hash = static_cast<double>(fnv1a(path));
+		std::string text;
+		CHECK(extension.paramValueToText(file.id, hash, text));
+		CHECK(text == path);
+	}
+	Fixture::stop(*props);
 }
 
 TEST_CASE("an LV2 effect gets its parameters at their frames and its side-chain", "[integration]")
@@ -842,7 +1135,7 @@ TEST_CASE("LV2 plugins are scanned and run in plugin host processes", "[integrat
 	REQUIRE(scanned.has_value());
 	const Json file = scanned.value_or(Json()).at("plugins").at(0);
 	CHECK(file.at("format") == "lv2");
-	CHECK(file.at("plugins").size() == 2);
+	CHECK(file.at("plugins").size() == 3);
 	const Result info = client.call("plugins.info", {{"plugin", g_synth}});
 	REQUIRE(info.ok());
 	CHECK(info.value.at("kind") == "instrument");
@@ -859,6 +1152,29 @@ TEST_CASE("LV2 plugins are scanned and run in plugin host processes", "[integrat
 	loadState(*remote, state);
 	CHECK(stateOf(*remote) == state);
 	Fixture::stop(*remote);
+
+	// The properties plugin through a host process: a file set through its path's text reaches the plugin as a
+	// patch:Set at its frame, and what the plugin sends comes back.
+	const auto remoteProps = engine.pluginHosts().load({g_props, GNUBASE_LV2_ADAPTERTEST, "GNUbase"}).get();
+	Fixture::start(*remoteProps);
+	Block propsBlock(*remoteProps);
+	propsBlock.process();
+	CHECK(valueOf(*remoteProps, "Rate") == 880.0); // asked with patch:Get, answered through the host process
+	const std::map<std::string, plugin::ParamInfo> remoteParams = paramsOf(*remoteProps);
+	auto& remoteExtension = ext<plugin::Params>(*remoteProps);
+	double fileValue = 0.0;
+	const std::string remotePath = "/home/user/samples/remote.wav";
+	REQUIRE(remoteExtension.paramTextToValue(remoteParams.at("File").id, remotePath, fileValue));
+	propsBlock.process({paramEvent(*remoteProps, "File", fileValue, 30)});
+	std::map<uint32_t, plugin::Event> remoteReported;
+	for (const plugin::Event& event : propsBlock.out)
+		remoteReported[event.param] = event;
+	CHECK(remoteReported.at(remoteParams.at("Set Frame").id).value == 30.0);
+	CHECK(valueOf(*remoteProps, "File") == fileValue);
+	std::string remoteText;
+	CHECK((remoteExtension.paramValueToText(remoteParams.at("File").id, fileValue, remoteText) &&
+		remoteText == remotePath));
+	Fixture::stop(*remoteProps);
 }
 
 // The acceptance of #149: installed LV2 plugins, such as x42's and Calf's, load, process, keep their state and load

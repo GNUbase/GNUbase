@@ -227,7 +227,8 @@ namespace gnubase::midi
 			// To the port's subscriber, now or through the queue.
 			void send(int port, const audio::MidiMessage& message, HostTime time)
 			{
-				const int size = messageSize(message.bytes[0]);
+				const int size =
+					message.bytes[0] == 0xf0 ? static_cast<int>(message.size) : messageSize(message.bytes[0]);
 				if (size == 0)
 					return;
 				const std::scoped_lock lock(m_mutex);

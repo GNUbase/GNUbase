@@ -7,6 +7,7 @@
 #include <lv2/atom/util.h>
 #include <lv2/core/lv2.h>
 #include <lv2/midi/midi.h>
+#include <lv2/patch/patch.h>
 #include <lv2/state/state.h>
 #include <lv2/time/time.h>
 #include <lv2/ui/ui.h>
@@ -17,6 +18,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string_view>
@@ -267,6 +269,315 @@ namespace gnubase::lv2test
 			return std::string_view(uri) == LV2_STATE__interface ? &state : nullptr;
 		}
 
+		// ---- The properties plugin: what it is sent with patch:Set it keeps, says at which frame the last one came
+		// and how often run() came, and answers patch:Get with patch:Set. Its state holds what it was sent.
+
+		struct PropValue
+		{
+			LV2_URID key = 0;
+			uint32_t type = 0;
+			uint32_t size = 0;
+			std::array<char, 4096> bytes{};
+		};
+
+		// What the plugin asks its worker to load, as a sampler its file: only the work's answer reaches the state.
+		struct ScheduledFile
+		{
+			LV2_URID key = 0;
+			uint32_t type = 0;
+			uint32_t size = 0;
+			std::array<char, 4096> bytes{};
+		};
+
+		struct Props
+		{
+			std::array<void*, 2> ports{};
+			LV2_URID_Map* map = nullptr;
+			LV2_Worker_Schedule* worker = nullptr;
+			LV2_Atom_Forge forge{};
+			LV2_URID patchSet = 0;
+			LV2_URID patchGet = 0;
+			LV2_URID patchProperty = 0;
+			LV2_URID patchValue = 0;
+			LV2_URID atomUrid = 0;
+			LV2_URID atomObject = 0;
+			LV2_URID intType = 0;
+			LV2_URID pathType = 0;
+			LV2_URID midiEvent = 0;
+			LV2_URID position = 0;
+			LV2_URID frameKey = 0;
+			LV2_URID runsKey = 0;
+			LV2_URID fileKey = 0;
+			LV2_URID plainIntKey = 0;
+			std::array<PropValue, 16> dict{};
+			int32_t frame = -1; // the frame of the last patch:Set
+			int32_t runs = 0;
+			int32_t reportNext = 0;  // paths of its own it reported, one per run()
+			int32_t reportCount = 0; // how many to report, set with Plain Int
+		};
+
+		void propSend(Props& self, LV2_URID key, uint32_t type, const void* data, uint32_t size, uint32_t frame)
+		{
+			LV2_Atom_Forge_Frame object;
+			lv2_atom_forge_frame_time(&self.forge, frame);
+			lv2_atom_forge_object(&self.forge, &object, 0, self.patchSet);
+			lv2_atom_forge_key(&self.forge, self.patchProperty);
+			lv2_atom_forge_urid(&self.forge, key);
+			lv2_atom_forge_key(&self.forge, self.patchValue);
+			lv2_atom_forge_atom(&self.forge, size, type);
+			lv2_atom_forge_write(&self.forge, data, size);
+			lv2_atom_forge_pop(&self.forge, &object);
+		}
+
+		void propSendEntry(Props& self, const PropValue& entry, uint32_t frame)
+		{
+			propSend(self, entry.key, entry.type, entry.bytes.data(), entry.size, frame);
+		}
+
+		LV2_Handle makeProps(const LV2_Descriptor* /*descriptor*/, double /*rate*/, const char* /*bundle*/,
+			const LV2_Feature* const* features)
+		{
+			auto props = std::make_unique<Props>();
+			props->map = static_cast<LV2_URID_Map*>(const_cast<void*>(featureData(features, LV2_URID__map)));
+			props->worker =
+				static_cast<LV2_Worker_Schedule*>(const_cast<void*>(featureData(features, LV2_WORKER__schedule)));
+			if (props->map == nullptr)
+				return nullptr;
+			const auto urid = [&props](const char* uri) { return props->map->map(props->map->handle, uri); };
+			lv2_atom_forge_init(&props->forge, props->map);
+			props->patchSet = urid(LV2_PATCH__Set);
+			props->patchGet = urid(LV2_PATCH__Get);
+			props->patchProperty = urid(LV2_PATCH__property);
+			props->patchValue = urid(LV2_PATCH__value);
+			props->atomUrid = urid(LV2_ATOM__URID);
+			props->atomObject = urid(LV2_ATOM__Object);
+			props->intType = urid(LV2_ATOM__Int);
+			props->pathType = urid(LV2_ATOM__Path);
+			props->midiEvent = urid(LV2_MIDI__MidiEvent);
+			props->position = urid(LV2_TIME__Position);
+			props->frameKey = urid("urn:gnubase:test:frame");
+			props->runsKey = urid("urn:gnubase:test:runs");
+			props->fileKey = urid("urn:gnubase:test:file");
+			props->plainIntKey = urid("urn:gnubase:test:plainint");
+			// The dict knows the properties, so that restore() can fill them.
+			size_t i = 0;
+			for (const char* uri : {"urn:gnubase:test:rate", "urn:gnubase:test:count", "urn:gnubase:test:toggle",
+					 "urn:gnubase:test:file", "urn:gnubase:test:frame", "urn:gnubase:test:runs",
+					 "urn:gnubase:test:plain", "urn:gnubase:test:plainint", "urn:gnubase:test:plainlong"})
+				props->dict[i++].key = urid(uri);
+			return props.release();
+		}
+
+		void runProps(LV2_Handle instance, uint32_t /*frames*/)
+		{
+			auto& self = *static_cast<Props*>(instance);
+			++self.runs;
+			g_hooks.atomLogSize = 0; // what this run's input sequence holds, for the tests to check its order
+			const auto* const in = static_cast<const LV2_Atom*>(self.ports[0]);
+			auto* const out = static_cast<LV2_Atom*>(self.ports[1]);
+			lv2_atom_forge_set_buffer(&self.forge, reinterpret_cast<uint8_t*>(out), out->size + sizeof(LV2_Atom));
+			LV2_Atom_Forge_Frame sequence;
+			lv2_atom_forge_sequence_head(&self.forge, &sequence, 0);
+			const auto* const events = reinterpret_cast<const LV2_Atom_Sequence_Body*>(
+				reinterpret_cast<const uint8_t*>(in) + sizeof(LV2_Atom));
+			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
+				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
+			{
+				// Log the event, so that the tests see the order of the sequence's frames.
+				if (g_hooks.atomLogSize < Hooks::g_maxAtomLog)
+				{
+					Hooks::AtomEvent& logged = g_hooks.atomLog[g_hooks.atomLogSize++];
+					logged.frame = event->time.frames;
+					logged.kind = 0;
+					logged.key = 0;
+					if (event->body.type == self.midiEvent)
+					{
+						logged.kind = 1;
+					}
+					else if (event->body.type == self.atomObject)
+					{
+						const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
+						if (object->body.otype == self.patchSet || object->body.otype == self.patchGet)
+						{
+							logged.kind = object->body.otype == self.patchSet ? 2 : 3;
+							const LV2_Atom* property = nullptr;
+							lv2_atom_object_get(object, self.patchProperty, &property, 0);
+							if (property != nullptr && property->type == self.atomUrid)
+							{
+								logged.key = reinterpret_cast<const LV2_Atom_URID*>(property)->body;
+							}
+						}
+						else if (object->body.otype == self.position)
+						{
+							logged.kind = 4;
+						}
+					}
+				}
+				if (event->body.type != self.atomObject)
+					continue;
+				const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
+				const auto frame = static_cast<uint32_t>(event->time.frames);
+				if (object->body.otype == self.patchSet)
+				{
+					const LV2_Atom* property = nullptr;
+					const LV2_Atom* value = nullptr;
+					lv2_atom_object_get(object, self.patchProperty, &property, self.patchValue, &value, 0);
+					if (property == nullptr || property->type != self.atomUrid || value == nullptr)
+						continue;
+					const LV2_URID key = reinterpret_cast<const LV2_Atom_URID*>(property)->body;
+					for (PropValue& each : self.dict)
+						if (each.key == key)
+						{
+							self.frame = static_cast<int32_t>(frame);
+							if (key == self.fileKey && self.worker != nullptr)
+							{
+								// A sampler loads its file in the worker: the patch:Set only reaches the state
+								// with the work's answer, so run() only asks for the work here.
+								if (value->size <= each.bytes.size())
+								{
+									ScheduledFile scheduled{};
+									scheduled.key = key;
+									scheduled.type = value->type;
+									scheduled.size = value->size;
+									std::memcpy(scheduled.bytes.data(), value + 1, value->size);
+									self.worker->schedule_work(self.worker->handle, sizeof(scheduled), &scheduled);
+								}
+							}
+							else if (value->size <= each.bytes.size())
+							{
+								each.type = value->type;
+								each.size = value->size;
+								std::memcpy(each.bytes.data(), value + 1, value->size);
+								if (key == self.plainIntKey && value->type == self.intType &&
+									value->size == sizeof(int32_t))
+								{
+									int32_t count = 0;
+									std::memcpy(&count, value + 1, sizeof(count));
+									self.reportCount = count; // report that many paths, one per run()
+									self.reportNext = 0;
+								}
+							}
+							propSend(self, key, value->type, value + 1, value->size, frame); // confirm it
+							break;
+						}
+				}
+				else if (object->body.otype == self.patchGet)
+				{
+					const LV2_Atom* property = nullptr;
+					lv2_atom_object_get(object, self.patchProperty, &property, 0);
+					const LV2_URID key = property != nullptr && property->type == self.atomUrid
+						? reinterpret_cast<const LV2_Atom_URID*>(property)->body
+						: 0;
+					if (key != 0)
+					{
+						for (const PropValue& each : self.dict)
+							if (each.key == key && each.type != 0)
+								propSendEntry(self, each, frame);
+					}
+					else
+					{
+						for (const PropValue& each : self.dict)
+							if (each.key != 0 && each.type != 0)
+								propSendEntry(self, each, frame);
+					}
+				}
+			}
+			// Say at which frame the last patch:Set came and how often run() came, at the last event's frame, so
+			// that the output sequence stays in the order of its frames.
+			int64_t lastFrame = 0;
+			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
+				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
+				lastFrame = std::max(lastFrame, event->time.frames);
+			if (self.frame >= 0)
+			{
+				const int32_t frame = self.frame;
+				propSend(self, self.frameKey, self.intType, &frame, sizeof(frame), static_cast<uint32_t>(lastFrame));
+			}
+			const int32_t runs = self.runs;
+			propSend(self, self.runsKey, self.intType, &runs, sizeof(runs), static_cast<uint32_t>(lastFrame));
+			if (self.reportNext < self.reportCount)
+			{
+				// Report a path of its own, one per run(), as a file chosen in the plugin's editor would be.
+				char path[64];
+				std::snprintf(path, sizeof(path), "/home/user/samples/report%d.wav", self.reportNext);
+				const auto length = static_cast<uint32_t>(std::strlen(path)) + 1; // a path's NUL too
+				propSend(self, self.fileKey, self.pathType, path, length, static_cast<uint32_t>(lastFrame));
+				++self.reportNext;
+			}
+			lv2_atom_forge_pop(&self.forge, &sequence);
+		}
+
+		LV2_State_Status propsSave(LV2_Handle instance, LV2_State_Store_Function store, LV2_State_Handle handle,
+			uint32_t /*flags*/, const LV2_Feature* const* /*features*/)
+		{
+			const auto& self = *static_cast<Props*>(instance);
+			for (const PropValue& each : self.dict)
+				if (each.key != 0 && each.type != 0)
+				{
+					const uint32_t flags =
+						each.type == self.pathType ? LV2_STATE_IS_POD : LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE;
+					if (store(handle, each.key, each.bytes.data(), each.size, each.type, flags) != LV2_STATE_SUCCESS)
+						return LV2_STATE_ERR_UNKNOWN;
+				}
+			return LV2_STATE_SUCCESS;
+		}
+
+		LV2_State_Status propsRestore(LV2_Handle instance, LV2_State_Retrieve_Function retrieve,
+			LV2_State_Handle handle, uint32_t /*flags*/, const LV2_Feature* const* /*features*/)
+		{
+			auto& self = *static_cast<Props*>(instance);
+			for (PropValue& each : self.dict)
+			{
+				if (each.key == 0)
+					continue;
+				size_t size = 0;
+				uint32_t type = 0;
+				uint32_t flags = 0;
+				const void* const value = retrieve(handle, each.key, &size, &type, &flags);
+				if (value != nullptr && size <= each.bytes.size())
+				{
+					each.type = type;
+					each.size = static_cast<uint32_t>(size);
+					std::memcpy(each.bytes.data(), value, size);
+				}
+			}
+			return LV2_STATE_SUCCESS;
+		}
+
+		LV2_Worker_Status propsWork(LV2_Handle instance, LV2_Worker_Respond_Function /*respond*/,
+			LV2_Worker_Respond_Handle /*respondHandle*/, uint32_t size, const void* data)
+		{
+			auto& self = *static_cast<Props*>(instance);
+			++g_hooks.workRuns;
+			if (size != sizeof(ScheduledFile))
+				return LV2_WORKER_ERR_UNKNOWN;
+			const auto& scheduled = *static_cast<const ScheduledFile*>(data);
+			for (PropValue& each : self.dict)
+				if (each.key == scheduled.key)
+				{
+					if (scheduled.size <= each.bytes.size())
+					{
+						each.type = scheduled.type;
+						each.size = scheduled.size;
+						std::memcpy(each.bytes.data(), scheduled.bytes.data(), scheduled.size);
+					}
+					break;
+				}
+			return LV2_WORKER_SUCCESS;
+		}
+
+		const void* propsExtension(const char* uri)
+		{
+			static const LV2_State_Interface state{propsSave, propsRestore};
+			static const LV2_Worker_Interface worker{propsWork, nullptr, nullptr};
+			const std::string_view which(uri);
+			if (which == LV2_STATE__interface)
+				return &state;
+			if (which == LV2_WORKER__interface)
+				return &worker;
+			return nullptr;
+		}
+
 		// ---- The editor, which opens no window and lets the test play the user.
 
 		Editor* g_editor = nullptr; // the open one
@@ -340,7 +651,7 @@ extern "C"
 	__attribute__((visibility("default"))) const LV2_Descriptor* lv2_descriptor(uint32_t index)
 	{
 		using namespace gnubase::lv2test;
-		static const std::array<LV2_Descriptor, 2> descriptors{
+		static const std::array<LV2_Descriptor, 3> descriptors{
 			{{"urn:gnubase:test:effect", makeEffect, [](LV2_Handle instance, uint32_t port, void* data)
 				 { static_cast<Effect*>(instance)->ports[port] = static_cast<float*>(data); }, nullptr, runEffect,
 				 nullptr,
@@ -350,7 +661,11 @@ extern "C"
 					{ static_cast<Synth*>(instance)->ports[port] = data; },
 					[](LV2_Handle instance) { const Exclusive call(instance); }, runSynth,
 					[](LV2_Handle instance) { const Exclusive call(instance); }, [](LV2_Handle instance)
-					{ const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); }, synthExtension}}};
+					{ const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); }, synthExtension},
+				{"urn:gnubase:test:props", makeProps, [](LV2_Handle instance, uint32_t port, void* data)
+					{ static_cast<Props*>(instance)->ports[port] = data; }, nullptr, runProps, nullptr,
+					[](LV2_Handle instance) { const std::unique_ptr<Props> props(static_cast<Props*>(instance)); },
+					propsExtension}}};
 		return index < descriptors.size() ? &descriptors[index] : nullptr;
 	}
 

@@ -2318,6 +2318,92 @@ TEST_CASE("recording.add puts overdubbed expression into the notes of the parts 
 	CHECK(f.points() == before);
 }
 
+TEST_CASE("overdubbed expression plays where it was heard on a track with a delay", "[integration]")
+{
+	// The last one holds the first note at the project's start (#2930).
+	const double ms = GENERATE(20.0, -20.0, -50.0);
+	const bool latch = GENERATE(false, true);
+	const bool slower = GENERATE(false, true);
+	INFO("delay " << ms << ", latch buffer " << latch << ", tempo change " << slower);
+	OverdubSetup f(latch);
+	const Json notes = run(f.client, "project.get").at("midiParts").at(0).at("notes");
+	run(f.client, "note.set",
+		{{"part", f.part},
+			{"notes",
+				{{{"id", notes.at(0).at("id")}, {"expressions", Json::array()}},
+					{{"id", notes.at(1).at("id")}, {"releaseLength", ticksOf(500)}}}}});
+	if (slower) // from the middle of the first note on
+	{
+		run(f.client, "project.set", {{"tempoTrackActive", true}});
+		run(f.client, "tempo.add", {{"position", ticksOf(2000)}, {"bpm", 60.0}, {"ramp", false}});
+	}
+	run(f.client, "channel.set", {{"channel", f.channel}, {"delay", ms}});
+	run(f.client, "audio.render", {{"frames", 64}});
+	const auto heardAt = [&](int64_t samples)
+	{ return (slower && samples > 2000 ? (2 * samples) - 2000 : samples) + static_cast<int64_t>(ms * 48.0); };
+
+	Json messages = Json::array();
+	std::vector<std::vector<int64_t>> released; // played on the second note's release phase, only once recorded
+	int64_t value = 3;
+	const auto send = [&](int64_t position)
+	{
+		messages.push_back(message(position, {0xB0, 1, static_cast<int>(value)}));
+		if (position >= heardAt(6000) && position < heardAt(6500))
+			released.push_back({position, 3, value});
+		value += 4; // never 64, the initial value of notes without a point at their start
+	};
+	// At the starts of blocks: a note takes the latest value of its block, also one that comes after it.
+	for (int64_t position = 128; position < heardAt(6000); position += 448)
+		send(position);
+	send(heardAt(6000) + 200);
+	send(heardAt(6500) + 200);
+	f.record(messages, 12800);
+	REQUIRE(waitFor(f.client, "recording.added").is_object());
+	const auto controls = [&f]
+	{
+		std::vector<std::vector<int64_t>> played = f.controls();
+		played.erase(
+			std::remove_if(played.begin(), played.end(), [](const auto& each) { return each[2] == 64; }), played.end());
+		std::sort(played.begin(), played.end());
+		return played;
+	};
+	std::vector<std::vector<int64_t>> heard = controls();
+	CHECK(heard.size() > 6);
+	heard.insert(heard.end(), released.begin(), released.end());
+	std::sort(heard.begin(), heard.end());
+
+	// Played back, the notes' own points alone.
+	run(f.client, "noteExpression.set", {{"track", f.track}, {"overdub", false}, {"latchBuffer", false}});
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "audio.render", {{"frames", 64}});
+	run(f.client, "midi.capture", {{"start", true}});
+	f.start = run(f.client, "audio.get").at("position").get<int64_t>();
+	run(f.client, "transport.play");
+	run(f.client, "audio.render", {{"frames", 12800}});
+	run(f.client, "transport.stop");
+	run(f.client, "audio.render", {{"frames", 64}});
+	CHECK(controls() == heard);
+}
+
+TEST_CASE("a take's end and a latch buffer's reset end the overdubbed values where a delayed track plays them",
+	"[integration]")
+{
+	OverdubSetup f(true);
+	run(f.client, "channel.set", {{"channel", f.channel}, {"delay", 20.0}}); // 960 samples
+	// The first note sounds from 1960 on, with points of its own at 1960, 2960 and 3460.
+	const bool resets = GENERATE(false, true);
+	Json points = Json::array({point("brightness", 500, 1.0)});
+	if (resets)
+		points.push_back({{"position", 3000}});
+	run(f.client, "recording.add",
+		{{"tracks",
+			{{{"track", f.track}, {"takes", {{{"position", 0}, {"length", resets ? 8000 : 3000}}}}, {"overdub", points},
+				{"latched", true}}}}});
+	CHECK(f.points().at(60) ==
+		Points{{"brightness", 0, 1000}, {"brightness", ticksOf(1500), 250}, {"pan", ticksOf(700), 250}});
+	CHECK(f.points().at(64).empty());
+}
+
 TEST_CASE("a track keeps its settings for recording note expression, which undo takes back", "[integration]")
 {
 	Setup setup;

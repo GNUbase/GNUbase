@@ -28,16 +28,20 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		// The strip limiter's look-ahead counts in the channel's latency while it is on or an automation lane could
-		// turn it on, as the graph build counts it (AudioEngine).
-		bool limiterCounts(const Project& project, const Channel& channel)
+		// The strip limiter's look-ahead counts in a channel's or a bus's latency while it is on or an automation lane
+		// could turn it on, as the graph build counts it (AudioEngine). `bus` is 0 for a channel, whose lanes are its
+		// track's; a bus's lanes name it in `bus`.
+		bool limiterCounts(const Project& project, const ChannelSections& sections, ObjectId track, ObjectId bus)
 		{
-			if (channel.sections.limiter.on)
+			if (sections.limiter.on)
 				return true;
 			const AutomationTarget target{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
 			return std::any_of(project.automation.begin(), project.automation.end(),
-				[&channel, &target](const auto& idAndLane)
-				{ return idAndLane.second.track == channel.track && idAndLane.second.target == target; });
+				[track, bus, &target](const auto& idAndLane)
+				{
+					const AutomationLane& lane = idAndLane.second;
+					return lane.target == target && (bus != 0 ? lane.bus == bus : lane.track == track);
+				});
 		}
 
 		// One row of the overview: what adds latency, of which type, by how many samples and milliseconds, and what
@@ -51,14 +55,16 @@ namespace gnubase::engine
 			return row;
 		}
 
-		Json channelLatency(const Project& project, const Channel& channel, double sampleRate,
+		// The sources on a channel or a bus: its insert slots, the strip limiter's look-ahead and its panner.
+		Json latencySources(const Project& project, const std::vector<ObjectId>& slots, const ChannelSections& sections,
+			ObjectId track, ObjectId bus, bool audio, double sampleRate,
 			const std::function<Json(ObjectId)>& slotLatency)
 		{
 			Json sources = Json::array();
 			uint64_t total = 0;
 			// The insert slots, from top to bottom, with the latency their plugin reports; a slot without a plugin
 			// made yet, without a device or inactive adds none.
-			for (const ObjectId id : channel.slots)
+			for (const ObjectId id : slots)
 			{
 				const Slot& slot = project.slots.at(id);
 				const Json reported = slotLatency ? slotLatency(id) : Json::object();
@@ -69,8 +75,7 @@ namespace gnubase::engine
 				sources.push_back(source(
 					slot.name.empty() ? slot.plugin : slot.name, "insert", latency, sampleRate, std::move(extra)));
 			}
-			const bool audio = channel.format != ChannelFormat::None;
-			if (audio && limiterCounts(project, channel))
+			if (audio && limiterCounts(project, sections, track, bus))
 			{
 				// The strip's limiter: its 1 ms look-ahead, the only strip module that adds latency.
 				const auto latency = static_cast<uint64_t>(std::lround(dsp::Limiter::g_lookaheadSeconds * sampleRate));
@@ -79,8 +84,34 @@ namespace gnubase::engine
 			}
 			if (audio) // GNUbase's panners add no latency yet
 				sources.push_back(source("Panner", "panner", 0, sampleRate));
-			return {{"channel", channel.id}, {"sources", std::move(sources)}, {"total", total},
+			return {{"sources", std::move(sources)}, {"total", total},
 				{"totalMs", 1000.0 * static_cast<double>(total) / sampleRate}};
+		}
+
+		Json channelLatency(const Project& project, const Channel& channel, double sampleRate,
+			const std::function<Json(ObjectId)>& slotLatency)
+		{
+			Json result = latencySources(project, channel.slots, channel.sections, channel.track, 0,
+				channel.format != ChannelFormat::None, sampleRate, slotLatency);
+			result["channel"] = channel.id;
+			return result;
+		}
+
+		Json busLatency(
+			const Project& project, const Bus& bus, double sampleRate, const std::function<Json(ObjectId)>& slotLatency)
+		{
+			Json result = latencySources(project, bus.slots, bus.sections, 0, bus.id, bus.format != ChannelFormat::None,
+				sampleRate, slotLatency);
+			result["channel"] = bus.id;
+			return result;
+		}
+
+		const Bus* findBus(const Project& project, ObjectId id)
+		{
+			for (const Bus& bus : project.busses)
+				if (bus.id == id)
+					return &bus;
+			return nullptr;
 		}
 	}
 
@@ -95,7 +126,8 @@ namespace gnubase::engine
 	{
 		engine.registerCommand(
 			{"channel.latency", 1,
-				"The Channel Latency Overview (reference manual pp. 498-499) of every channel, or of those given: "
+				"The Channel Latency Overview (reference manual pp. 498-499) of every channel, or of those given "
+				"(channels and busses alike): "
 				"for each, sources lists what adds latency on the channel, in the order the audio passes it: each "
 				"insert slot with its plugin's name and the latency the plugin reports in samples (latency) and "
 				"milliseconds (ms), and with lowLatency whether latency constraining switched the plugin to its "
@@ -103,7 +135,8 @@ namespace gnubase::engine
 				"both while the user setting audio.constrainLatency is on (a plugin that refuses to leave the mode "
 				"stays in it), and hasLowLatency whether the plugin has a low-latency mode at all "
 				"(the overview marks those (*), the rest (**) - reference manual p. 499); the channel strip's modules "
-				"that add latency (the limiter's look-ahead while it is on); and the panner. Each source has its "
+				"that add latency (the limiter's look-ahead while it is on); and the panner. A bus has its inserts, "
+				"its strip's limiter and its panner the same way. Each source has its "
 				"type: \"insert\", \"strip\" or \"panner\". total "
 				"and totalMs add them up. A slot whose plugin isn't made yet, with no audio device open or inactive "
 				"reports 0. MIDI and VCA channels have no sources and a total of 0. sampleRate is the project's.",
@@ -135,7 +168,8 @@ namespace gnubase::engine
 				{
 					wanted = given->get<std::vector<ObjectId>>();
 					for (const ObjectId id : wanted)
-						require(project.channels.count(id) != 0, "no channel " + std::to_string(id));
+						require(project.channels.count(id) != 0 || findBus(project, id) != nullptr,
+							"no channel or bus " + std::to_string(id));
 				}
 				else
 				{
@@ -144,8 +178,12 @@ namespace gnubase::engine
 				}
 				Json channels = Json::array();
 				for (const ObjectId id : wanted)
-					channels.push_back(
-						channelLatency(project, project.channels.at(id), project.sampleRate, model.slotLatency()));
+					if (const auto channel = project.channels.find(id); channel != project.channels.end())
+						channels.push_back(
+							channelLatency(project, channel->second, project.sampleRate, model.slotLatency()));
+					else
+						channels.push_back(
+							busLatency(project, *findBus(project, id), project.sampleRate, model.slotLatency()));
 				return Json{{"sampleRate", project.sampleRate}, {"channels", std::move(channels)}};
 			});
 	}
