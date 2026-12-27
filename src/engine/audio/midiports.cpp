@@ -591,7 +591,8 @@ namespace gnubase::engine
 		{
 			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
 				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
-				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
+				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey) ||
+				(!m_machineControlKey.empty() && key(port) == m_machineControlKey);
 			return port.present && port.info.input && (visible(port) || remote);
 		};
 		for (const auto& [key, slot] : m_outputSlots)
@@ -846,9 +847,18 @@ namespace gnubase::engine
 						static_cast<uint8_t>(message.size > 2 ? message.bytes[2] & 0x7F : 0), hash,
 						static_cast<uint8_t>(status), mackie});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
+				const bool sysex =
+					message.size >= 2 && message.bytes[0] == 0xF0 && message.bytes[message.size - 1] == 0xF7;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
-					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))
-					m_timecode.add(message);
+					(message.bytes[0] == 0xF1 || sysex) && (from == 0 ? inAll : hash == from))
+					m_timecode.add(message); // quarter frames, and MTC's full-frame SysEx, for the follower
+				if (sysex)
+				{
+					// The machine control input gets the SysEx messages of its port, for the command thread (#197).
+					if (const uint64_t machine = m_machineControlPort.load(std::memory_order_relaxed);
+						machine != 0 && hash == machine)
+						m_machineControl.tryPush(message);
+				}
 				const bool noteOn = status == 0x90 && message.size == 3 && message.bytes[2] > 0;
 				if (!noteOn && (status == 0x90 || status == 0x80))
 					held.pads.reset(message.bytes[1] & 0x7FU);
