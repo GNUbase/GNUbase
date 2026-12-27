@@ -162,8 +162,10 @@ generic control panel (reference manual pp. 982–988). Right-click Edit Instrum
 Switch to Generic Editor to open that panel directly. Opening it again raises the same window. Each panel shows the
 track and instrument names and editable parameters from `parameter.list`. Built-in instruments with factory programs
 also show their program selector. Parameter edits share the engine's undo history. Successive wheel or drag changes in
-one gesture form one undo step. Programs, presets and parameter changes update the displayed controls. A hosted panel
-that opens while a plug-in is loading fills in its controls when the engine reports the parameters.
+one gesture form one undo step. On continuous hosted parameters, the wheel and arrow keys move one hundredth of the
+range per step. Programs, presets and parameter changes update the displayed controls. A hosted panel that opens while a
+plug-in is loading fills in its controls when the engine reports the parameters. It follows numeric changes from the
+channel and the plug-in, and refreshes the list when parameter metadata, the instrument, its preset or its bank changes.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
@@ -490,6 +492,8 @@ The hosted instrument tests run the test format's plugins in the test process: I
 instrument's further outputs, activates one, which adds its return's track but no rack entry, and deactivates it again;
 the preset browser loads, saves, renames, removes and makes default a hosted instrument's user presets.
 
-The generic editor test uses both a hosted instrument track and a rack instrument. It opens the panel from the Edit
-context menu, edits a parameter, checks both Quick Controls assignments, and switches banks from the rack and the panel
-at 1024×600.
+The generic editor test uses both a hosted instrument track and a rack instrument at 1024×600. It opens the panel from
+the Edit context menu, checks the wheel increment and both Quick Controls assignments, and switches banks from the rack
+and the panel. It checks that host and plug-in parameter edits and channel level changes issue no `parameter.list`
+calls. The hosted activation test checks that deactivation silences the main and active return outputs, preserves the
+two settings banks and restores playback on both outputs when reactivated.

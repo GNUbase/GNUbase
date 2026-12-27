@@ -2394,7 +2394,7 @@ namespace gnubase::engine
 					if (m_slotPresets.adoptState)
 						m_slotPresets.adoptState(channel.id, channel.instrumentState);
 					described = toJson(channel);
-					context.emit("channel.changed", {{"channel", described}});
+					context.emit("channel.changed", {{"channel", described}, {"instrumentPresetLoaded", true}});
 				}
 				else
 				{

@@ -2026,9 +2026,20 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 		}));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-parameter-1", window).size() == 1; }));
 	CHECK(elements(app, "#instrument-title", window).at(0).at("text") == "Lead — GNUbase Test synth");
+	const auto displayedVolume = [&](double value)
+	{
+		return app.waitUntil(
+			[&] { return test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(value); });
+	};
+	const auto lists = std::make_shared<std::atomic<size_t>>(0);
+	app.engine().setCommandRanHook(
+		[lists](const std::string& command)
+		{
+			if (command == "parameter.list")
+				lists->fetch_add(1);
+		});
 	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
-	REQUIRE(app.waitUntil(
-		[&] { return test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(-24.0); }));
+	REQUIRE(displayedVolume(-24.0));
 	app.ui().wheel(window, {"#instrument-parameter-1", 0, std::nullopt}, 0.0F, 1.0F);
 	REQUIRE(app.waitUntil(
 		[&]
@@ -2036,6 +2047,27 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 			return app.call("parameter.get", {{"channel", channel}, {"target", volume}}).at("parameter").at("value") !=
 				-24.0;
 		}));
+	CHECK(std::abs(test::controlValue(app, window, "#instrument-parameter-1") + 24.0) == Catch::Approx(0.6));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.call("automation.pluginChanges",
+		{{"slot", channel}, {"parameter", 1}, {"changes", {{{"kind", "value"}, {"value", -30.0}, {"record", false}}}}});
+	REQUIRE(displayedVolume(-30.0));
+	bool levelChanged = false;
+	const ui::Subscription changed = app.appUi().binding().on("channel.changed",
+		[&](const engine::Event& event)
+		{
+			const Json& current = event.data.at("channel");
+			levelChanged = levelChanged || (current.at("id") == channel && current.at("volume") == -12.0);
+		});
+	app.call("channel.set", {{"channel", channel}, {"volume", -12.0}, {"pan", 0.2}});
+	REQUIRE(app.waitUntil([&] { return levelChanged; }));
+	CHECK(test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(-30.0));
+	// An explicit set takes over even when its value is already in the saved parameter map.
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.engine().setCommandRanHook({});
+	CHECK(lists->load() == 0);
 
 	const auto assigned = [&](int slot)
 	{ return app.call("quickControl.list", {{"track", track}}).at("quickControls").at(slot).at("target"); };
@@ -2067,8 +2099,11 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 	click(app, rackCompare);
 	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "B"; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -32.0}});
+	REQUIRE(displayedVolume(-32.0));
 	click(app, "#instrument-ab", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
+	REQUIRE(displayedVolume(-24.0));
 }
 
 TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")

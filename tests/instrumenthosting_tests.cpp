@@ -1071,6 +1071,63 @@ TEST_CASE("a return refuses a track preset with an instrument and keeps its outp
 	CHECK(song.channelOf(bass).at("instrumentOutput") == connected.at("instrumentOutput"));
 }
 
+TEST_CASE("deactivating a hosted instrument silences its outputs and preserves both settings banks", "[integration]")
+{
+	const bool rack = GENERATE(false, true);
+	CAPTURE(rack);
+	MultiOutputSong song(false, "multioutput", rack);
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const Json target = {{"type", "instrument"}, {"parameter", 1}};
+	const auto compare = [&]
+	{
+		const Json started = run(song.client, "plugin.compare", {{"slot", song.channel}});
+		const Json job = gnubase::test::waitForJob(song.client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result").at("channel").at("settingsB").get<bool>();
+	};
+	const auto setActive = [&](bool active)
+	{
+		return run(song.client, "instrument.setActive", {{"channel", song.channel}, {"active", active}})
+			.at("channel");
+	};
+	REQUIRE(compare());
+	song.mute(bass, true);
+	REQUIRE(audible(song.play()));
+	song.mute(bass, false);
+	song.mute(song.channel, true);
+	REQUIRE(audible(song.play()));
+	song.mute(song.channel, false);
+	run(song.client, "parameter.set", {{"channel", song.channel}, {"target", target}, {"value", 192.0}});
+	const Json before = song.channelOf(song.channel);
+	const Json inactive = setActive(false);
+	CHECK(inactive.at("instrumentActive") == false);
+	CHECK(inactive.at("settingsB") == true);
+	CHECK(inactive.at("instrumentParameters") == before.at("instrumentParameters"));
+	CHECK(inactive.at("otherParameters") == before.at("otherParameters"));
+	CHECK(inactive.at("instrumentState") == before.at("instrumentState"));
+	CHECK(inactive.at("otherInstrumentState") == before.at("otherInstrumentState"));
+	CHECK_FALSE(audible(song.play()));
+	CHECK(song.channelOf(bass).at("instrumentOutput").at("channel") == song.channel);
+	CHECK(setActive(true).at("instrumentActive") == true);
+	song.settle();
+	song.mute(bass, true);
+	CHECK(audible(song.play()));
+	song.mute(bass, false);
+	song.mute(song.channel, true);
+	CHECK(audible(song.play()));
+	const auto latency = [&]
+	{
+		return run(song.client, "parameter.get", {{"channel", song.channel}, {"target", target}})
+			.at("parameter")
+			.at("value");
+	};
+	CHECK(latency() == 192.0);
+	CHECK_FALSE(compare());
+	CHECK(latency() == 128.0);
+}
+
 TEST_CASE("soloing a return plays its output alone, and soloing the instrument its returns too", "[integration]")
 {
 	// Reference manual p. 466: solo mutes all other channels. The instrument's own channel is silent with a return

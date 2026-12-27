@@ -1124,7 +1124,13 @@ namespace gnubase::engine
 				project.slots.count(parameter.target.slot) != 0)
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
 			else
-				context.emit("channel.changed", {{"channel", toJson(channel)}});
+			{
+				Json changed = {{"channel", toJson(channel)}};
+				if (isHostedInstrument(channel) && (parameter.target.type == AutomationTargetType::Instrument ||
+						parameter.target.type == AutomationTargetType::Plugin))
+					changed["instrumentParameter"] = parameter.target.parameter;
+				context.emit("channel.changed", std::move(changed));
+			}
 			passOn(project, model, channel, parameter, before, newValue, parameters, context);
 			return {{"parameter", describe(project, channel, parameter, texts)}};
 		}
@@ -1728,7 +1734,8 @@ namespace gnubase::engine
 				"false (default true) the change comes from a control that can't tell when it is let go, such as a "
 				"MIDI "
 				"controller of the generic remote: a jump then ends its pass without blocking the lane. With automate "
-				"false (default true) the change isn't written as automation. Returns the parameter.",
+				"false (default true) the change isn't written as automation. For a hosted instrument parameter, "
+				"channel.changed also gives its id as instrumentParameter. Returns the parameter.",
 				objectSchema(
 					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
