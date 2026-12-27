@@ -976,6 +976,54 @@ TEST_CASE("Front Focus weights the sound field before decoding on a stereo outpu
 	CHECK(defaultRearOn < 0.7 * defaultRearOff);
 }
 
+TEST_CASE("Front Focus's sector follows its size and azimuth on a stereo output", "[integration]")
+{
+	const auto render = [](bool focus, double size, double azimuth)
+	{
+		Room room("stereo", "mono", 441.0);
+		const ObjectId group = decodedGroup(room, "4OA");
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+		setDecoder(room, group,
+			{{"decoderFrontFocus", focus}, {"decoderOffFocus", -24.0}, {"decoderSize", size},
+				{"decoderAzimuth", azimuth}});
+		run(room.client, "audio.render", {{"frames", 4000}});
+		const std::vector<double> levels = room.levels(2, 500, g_frames);
+		return levels[0] + levels[1];
+	};
+	// A 10° sector leaves a source in its middle clearly above Off-Focus at -24 dB.
+	const double smallOff = render(false, 10.0, 0.0);
+	const double smallOn = render(true, 10.0, 0.0);
+	const double smallRatio = smallOn / smallOff;
+	const double offGain = std::pow(10.0, -24.0 / 20.0);
+	INFO("small sector " << smallRatio);
+	CHECK(smallRatio > 1.5 * offGain);
+
+	// Turning the azimuth in small steps keeps the level smooth, without the sector's edge jumping between the
+	// projection's directions.
+	Room room("stereo", "mono", 480.0);
+	const ObjectId group = decodedGroup(room, "4OA");
+	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+	setDecoder(room, group,
+		{{"decoderFrontFocus", true}, {"decoderOffFocus", -24.0}, {"decoderSize", 40.0}, {"decoderAzimuth", 20.0}});
+	int64_t at = 0;
+	double previous = 0.0;
+	double largest = 0.0;
+	for (int step = 0; step <= 16; ++step)
+	{
+		if (step > 0)
+			setDecoder(room, group, {{"decoderAzimuth", 20.0 + (0.25 * static_cast<double>(step))}});
+		run(room.client, "audio.render", {{"frames", 1200}});
+		const std::vector<double> levels = room.levels(2, at + 600, 600);
+		const double level = levels[0] + levels[1];
+		if (step > 0)
+			largest = std::max(largest, std::abs(20.0 * std::log10(level / previous)));
+		previous = level;
+		at += 1200;
+	}
+	INFO("largest step " << largest);
+	CHECK(largest < 1.0);
+}
+
 TEST_CASE("the Ambisonics decoder's switches glide while playing", "[integration]")
 {
 	const auto steps = [](Room& room, int8_t output, ObjectId group, const Json& change)

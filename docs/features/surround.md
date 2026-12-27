@@ -119,9 +119,10 @@ the decoder as an insert effect, and remote control of a 360-degree video player
   5.1, stereo and mono by order, and rotation; the panner through the engine on 5.1, 7.1.4 and 3OA busses; its bypass;
   its parameters, automation without steps and gliding changes; undo, saving, linking and refused values; interleaved
   and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the Ambisonics decoder's flips,
-  gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, gliding switches and
-  listed parameters; and 25-component fourth-order Ambisonics through the strip's low cut, limiter and meter, a
-  bypassed plugin's delay, and an export imported again onto a 4OA track.
+  gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and 5.1, also with a small
+  sector and smooth azimuth steps, gliding switches and listed parameters; and 25-component fourth-order Ambisonics
+  through the strip's low cut, limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA
+  track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
   and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip.

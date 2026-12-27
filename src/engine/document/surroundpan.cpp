@@ -444,31 +444,56 @@ namespace gnubase::engine
 		const RoomPosition unit = length > 0.0 ? RoomPosition{axis.x / length, axis.y / length, axis.z / length}
 											   : RoomPosition{0.0, 1.0, 0.0};
 		const double cosine = std::cos(std::clamp(size, 0.0, 180.0) * g_pi / 180.0);
+		// An orthonormal pair around the sector's axis, to walk the circles around it.
+		const auto cross = [](RoomPosition a, RoomPosition b)
+		{ return RoomPosition{(a.y * b.z) - (a.z * b.y), (a.z * b.x) - (a.x * b.z), (a.x * b.y) - (a.y * b.x)}; };
+		const auto normalized = [](RoomPosition a)
+		{
+			const double len = std::sqrt((a.x * a.x) + (a.y * a.y) + (a.z * a.z));
+			return RoomPosition{a.x / len, a.y / len, a.z / len};
+		};
+		const RoomPosition first =
+			normalized(cross(unit, std::abs(unit.z) < 0.9 ? RoomPosition{0.0, 0.0, 1.0} : RoomPosition{1.0, 0.0, 0.0}));
+		const RoomPosition second = cross(unit, first);
+		// The sector alone: Gauss-Legendre points over its heights from cos(size) to 1, even steps around its axis.
+		// Products of the fourth order's components are polynomials of degree 8, which five points and ten steps
+		// integrate exactly.
 		constexpr std::array<double, 5> heights = {
 			-0.906179845938664, -0.538469310105683, 0.0, 0.538469310105683, 0.906179845938664};
 		constexpr std::array<double, 5> shares = {
 			0.236926885056189, 0.478628670499366, 0.568888888888889, 0.478628670499366, 0.236926885056189};
 		constexpr int steps = 10;
+		const double halfArc = (1.0 - cosine) / 2.0;
 		std::array<std::array<double, g_maxFormatSpeakers>, g_maxFormatSpeakers> sums{};
 		for (size_t h = 0; h < heights.size(); ++h)
+		{
+			const double height = (0.5 * (1.0 + cosine)) + (halfArc * heights[h]);
+			const double around = std::sqrt(std::max(0.0, 1.0 - (height * height)));
 			for (int step = 0; step < steps; ++step)
 			{
 				const double azimuth = (step + 0.5) / steps * 2.0 * g_pi;
-				const double around = std::sqrt(1.0 - (heights[h] * heights[h]));
-				const RoomPosition at{std::sin(azimuth) * around, std::cos(azimuth) * around, heights[h]};
-				const double dot = (at.x * unit.x) + (at.y * unit.y) + (at.z * unit.z);
-				const double weight = dot >= cosine ? 1.0 : offGain;
+				const double sideways = std::cos(azimuth) * around;
+				const double forward = std::sin(azimuth) * around;
+				const RoomPosition at{(sideways * first.x) + (forward * second.x) + (height * unit.x),
+					(sideways * first.y) + (forward * second.y) + (height * unit.y),
+					(sideways * first.z) + (forward * second.z) + (height * unit.z)};
 				Gains encoded{};
 				encodeDirection(at, encoded);
 				for (size_t to = 0; to < sums.size(); ++to)
 					for (size_t from = 0; from < sums.size(); ++from)
-						sums[to][from] += shares[h] / 2.0 / steps * weight *
+						sums[to][from] += shares[h] * halfArc / 2.0 / steps *
 							((2.0 * static_cast<double>(orderOf(to))) + 1.0) * encoded[to] * encoded[from];
 			}
+		}
+		// Off-Focus everywhere plus the sector raised from it to 1.
 		RotationGains gains{};
-		for (size_t to = 0; to < sums.size(); ++to)
-			for (size_t from = 0; from < sums.size(); ++from)
-				gains[to][from] = std::abs(sums[to][from]) < 1e-9 ? 0.0f : static_cast<float>(sums[to][from]);
+		const double rest = 1.0 - offGain;
+		for (size_t to = 0; to < gains.size(); ++to)
+			for (size_t from = 0; from < gains.size(); ++from)
+			{
+				const double value = (to == from ? offGain : 0.0) + (rest * sums[to][from]);
+				gains[to][from] = std::abs(value) < 1e-9 ? 0.0f : static_cast<float>(value);
+			}
 		return gains;
 	}
 }
