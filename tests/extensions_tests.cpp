@@ -357,6 +357,8 @@ TEST_CASE("an extension's editor stays open though the closing of the one before
 	song.call("history.undo", {{"steps", 2}});
 	CHECK(song.item("clips", song.clip).at("processes").empty());
 	CHECK(editors.closed == 1);
+	// Takes this closing's event, or close() below would see it and not wait for the next one.
+	REQUIRE(test::waitForEvent(song.client, "extension.editorClosed"));
 	song.call("history.redo", {{"steps", 2}});
 	song.call("extension.openEditor", {{"clip", song.clip}});
 	release.set_value();
@@ -367,6 +369,7 @@ TEST_CASE("an extension's editor stays open though the closing of the one before
 	CHECK(editors.opened == 1);
 	CHECK(editors.closed == 1);
 	song.close(song.clip);
+	song.call("project.get"); // the engine thread is done telling every listener
 	CHECK(editors.closed == 2);
 }
 
