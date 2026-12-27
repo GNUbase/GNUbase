@@ -864,7 +864,7 @@ TEST_CASE("the media rack's waveform selection handles work at any UI scale", "[
 	f.app.ui().release(std::nullopt, {"", 0, ui::Point{x + ((3 * w) / 5), y + (h / 2)}}, ui::MouseButton::Left);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	const auto [position, end] = range();
-	const int64_t tolerance = (96000 / std::max(w, 1)) * 2 + 20;
+	const int64_t tolerance = ((96000 / std::max(w, 1)) * 2) + 20;
 	CHECK(std::abs(position - 24000) <= tolerance);
 	CHECK(std::abs(end - (57600)) <= tolerance);
 }

@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <iomanip>
 #include <iterator>
@@ -397,7 +398,15 @@ namespace gnubase::ui
 		if (!m_previewing.empty())
 			m_binding.send("audition.stop");
 		if (m_waveJob != 0)
-			m_binding.send("job.cancel", {{"job", m_waveJob}});
+		{
+			try
+			{
+				m_binding.send("job.cancel", {{"job", m_waveJob}});
+			}
+			catch (const std::exception&) // NOLINT(bugprone-empty-catch): nothing to do about it while it goes
+			{
+			}
+		}
 		for (const auto& menu : {m_menu, m_tileMenu})
 			if (menu)
 			{

@@ -1399,18 +1399,18 @@ TEST_CASE("audioFile.peaks returns the columns of a file on the disk, of a loop 
 
 	Engine engine;
 	Client client(engine);
-	const auto peaks = [&](Json parameters) -> Json
+	const auto peaks = [&](const Json& parameters) -> Json
 	{
-		const Json started = run(client, "audioFile.peaks", std::move(parameters));
+		const Json started = run(client, "audioFile.peaks", parameters);
 		CHECK(started.at("job").at("kind") == "audioFile.peaks");
 		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 		INFO(job.dump());
 		REQUIRE(job.at("state") == "done");
 		return job.at("result");
 	};
-	const auto failure = [&](Json parameters) -> std::string
+	const auto failure = [&](const Json& parameters) -> std::string
 	{
-		const Json started = run(client, "audioFile.peaks", std::move(parameters));
+		const Json started = run(client, "audioFile.peaks", parameters);
 		CHECK(started.at("job").at("kind") == "audioFile.peaks");
 		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 		INFO(job.dump());
@@ -1515,9 +1515,9 @@ TEST_CASE("audioFile.peaks reads a file longer than the fine query limit over th
 
 	Engine engine;
 	Client client(engine);
-	const auto peaks = [&](Json parameters) -> Json
+	const auto peaks = [&](const Json& parameters) -> Json
 	{
-		const Json started = run(client, "audioFile.peaks", std::move(parameters));
+		const Json started = run(client, "audioFile.peaks", parameters);
 		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 		INFO(job.dump());
 		REQUIRE(job.at("state") == "done");
