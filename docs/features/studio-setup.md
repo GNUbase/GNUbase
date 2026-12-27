@@ -55,6 +55,10 @@ MCP and Lua scripts can do all it does.
     `quickControl.setGlobalRemote`, and closing the dialog stops its learning too.
   - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
     banks of assignments ([generic-remote.md](generic-remote.md)).
+  - *Mackie Control* (#194, Remote Control Devices pp. 5–8, reference manual pp. 1079–1081): the Mackie Control
+    protocol's devices with their name, MIDI Input and MIDI Output lists and Enable Auto Select, with Add Device,
+    Remove Device and Reset ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
+    `mackieControl.add`, `mackieControl.set` and `mackieControl.remove`, and Reset sends `mackieControl.reset`.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
   Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
   one, so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and
@@ -103,7 +107,8 @@ MCP and Lua scripts can do all it does.
   posts, which sends `midi.changed` with it. Until the ports are first listed, changed port settings send no
   `midi.changed`. The settings schema validator checks `additionalProperties` given as a schema, so a broken value in
   the file falls back to the default (no port settings) instead of reaching the ports.
-- **Not yet:** the reference's other remote devices (#194, [quick-controls.md](quick-controls.md)), the time display and
+- **Not yet:** the reference's other remote devices (#194, [mackie-control.md](mackie-control.md) for what the Mackie
+  Control page has and what it lacks), the time display and
   remote control devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while GNUbase is
   in the background, processing precision, the extra processing buffer and power scheme options, disk preload and the
   MIDI input and output monitors.

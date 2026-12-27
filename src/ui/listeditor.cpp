@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/listeditor.h"
+#include "ui/localization.h"
 
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/chords.h"
@@ -14,6 +15,7 @@
 #include "ui/canvas.h"
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/trackloop.h"
 #include "ui/wheel.h"
@@ -408,7 +410,7 @@ namespace gnubase::ui
 		// Select, Duplicate, the nudges and the arrow keys act on the focused list's events (app::AppUi).
 		root.SetAttribute("focuszone", "listEditor");
 		root.SetInnerRML(
-			R"(<div class="toolbar list-editor-toolbar">)"
+			R"(<div class="toolbar list-editor-toolbar" data-i18n-help="help.listEditor.toolbar">)"
 			// Solo Editor and its mode (p. 1191).
 			R"(<button id="list-solo" class="icon-only" title="Solo Editor">)"
 			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
@@ -456,6 +458,7 @@ namespace gnubase::ui
 			spacers +
 			R"(<div class="list-event-lane"><div class="part-border-lines"/><div class="project-cursor"/></div>)"
 			R"(<div class="list-value-lane"/></div></div>)");
+		localize(root, m_strings); // the toolbar's help text (#1869)
 		m_borders = std::make_unique<PartBorders>(m_binding,
 			*root.QuerySelector(".list-editor-header .part-border-flags"),
 			*root.QuerySelector(".list-cursor-row .part-border-lines"), [this](double ticks) { return snap(ticks); });
@@ -523,6 +526,8 @@ namespace gnubase::ui
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menus.push_back(menu->GetObserverPtr());
+			if (!menu->HasAttribute("help"))
+				menu->SetAttribute("help", m_strings.text("help.listEditor.menu"));
 		}
 		// The toolbar's Quantize section (p. 1247): Apply Quantize, the Quantize Presets menu, Soft Quantize On/Off and
 		// Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Warp Quantize is
@@ -1758,7 +1763,8 @@ namespace gnubase::ui
 		if (events.empty())
 			return;
 		// Controller events alone at one time have no length: a step of the quantize grid.
-		sendCopies(m_binding, m_name, "Duplicate", repeatsOf(m_project, events, to > from ? to - from : grid(), count));
+		sendCopies(m_binding, m_name, m_strings.text("undo.duplicate"),
+			repeatsOf(m_project, events, to > from ? to - from : grid(), count));
 	}
 
 	void ListEditor::setView(Json parameters)
@@ -1791,18 +1797,21 @@ namespace gnubase::ui
 		}
 		else if (!commands.empty())
 		{
-			// Every command of a gesture does the same: add, remove or set.
+			// Every command of a gesture does the same: add, remove or set. The step's name is a whole message per
+			// combination, which other languages can put in their own order: undo.addEvents and the rest (#52).
 			const std::string& command = changes.begin()->first.second;
 			const std::string verb = command.substr(command.find('.') + 1);
-			std::string description = "Change ";
+			std::string action = "change";
 			if (verb == "add")
-				description = "Add ";
+				action = "add";
 			else if (verb == "remove")
-				description = "Remove ";
+				action = "remove";
+			std::string target = "Controllers";
 			if (notes && controllers)
-				description += "events";
-			else
-				description += notes ? "notes" : "controllers";
+				target = "Events";
+			else if (notes)
+				target = "Notes";
+			const std::string description = m_strings.text(std::string("undo.") + action + target);
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
 				std::move(done));
 		}
