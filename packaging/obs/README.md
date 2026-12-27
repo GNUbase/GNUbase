@@ -21,6 +21,12 @@ package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions t
 - Every package installs the program, the plugin host and `resources/` into one folder (`/usr/lib/kuhbeat` or
   `/usr/lib64/kuhbeat`), as the program looks for both next to itself, with `/usr/bin/kuhbeat` linking to it, plus
   a desktop entry, the MIME type of `*.dawproject` files (`kuhbeat-mime.xml`, `application/x-dawproject`), which the
-  entry opens, and the program icon. The build checks that the program starts (`--version`).
+  entry opens, and the program icon. The build checks that the program starts (`--version`). On x86_64 the packages
+  also build the 32-bit plugin host, `gnubase-pluginhost-x86`, with `-DGNUBASE_BRIDGES=x86`, and install it next
+  to `gnubase-pluginhost` (#3079, [docs/features/plugin-bridges.md](../../docs/features/plugin-bridges.md)): the build
+  needs the distributions' 32-bit C and C++ libraries (`g++-multilib` on Debian and Ubuntu, `glibc-devel-32bit` and
+  `libstdc++-devel-32bit` on openSUSE, `glibc-devel.i686` and `libstdc++-devel.i686` on Fedora, `gcc-multilib` and
+  `lib32-glibc` on Arch), and the 32-bit runtime libraries are a Recommends/optdepends, not a hard dependency. The
+  build checks that the x86 host is a 32-bit program (`readelf -h`).
 
 Watching builds: `osc results home:Kuhbeat kuhbeat` and `osc remotebuildlog home:Kuhbeat kuhbeat <repository> x86_64`.

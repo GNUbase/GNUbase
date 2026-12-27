@@ -228,7 +228,7 @@
 			return selected
 		end
 
-		local function showList()
+		local function showList(added)
 			local rml = {}
 			for _, row in ipairs(window.rows) do
 				rml[#rml + 1] = '<listitem value="' .. row.value .. '"><button class="toggle bypass' ..
@@ -244,10 +244,9 @@
 				element("list").inner_rml = rml
 			end
 			-- The process just added, whose settings the panel then shows.
-			if window.selectAdded then
+			if added then
 				local last = #window.clips == 1 and window.rows[#window.rows]
-				element("list"):SetAttribute("value", last and last.value or window.selectAdded)
-				window.selectAdded = nil
+				element("list"):SetAttribute("value", last and last.value or added)
 			end
 			local shown, seen = {}, {}
 			for _, clip in ipairs(window.clips) do
@@ -340,8 +339,12 @@
 				window.cancelQuestion()
 				window.answered = nil
 			end
+			-- Taken before the project is read: an add may be done while the project from before it is on its way, which
+			-- lacks its process. The refresh that it asks for then selects it.
+			local added = window.selectAdded
+			window.selectAdded = nil
 			read()
-			showList()
+			showList(added)
 			showPanel()
 		end
 
@@ -465,7 +468,7 @@
 		local proceed
 
 		local function finish()
-			window.selectAdded = window.running.adds
+			window.selectAdded = window.running.adds or window.selectAdded
 			window.running = nil
 			queueRefresh()
 			proceed()

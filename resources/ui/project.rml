@@ -471,6 +471,8 @@
 		<menuitem command="project.addDrumTrack" data-i18n="menu.project.addDrumTrack">Add Drum Track...</menuitem>
 		<menuseparator/>
 		<menuitem command="project.colorsSetup" data-i18n="menu.project.projectColorsSetup">Project Colors Setup...</menuitem>
+		<!-- The ADM authoring window (reference manual p. 848, docs/features/object-audio.md) -->
+		<menuitem command="window.admAuthoring" data-i18n="menu.project.admAuthoring">ADM Authoring</menuitem>
 		<!-- docs/features/midi-rules.md -->
 		<menuitem command="project.inputTransformer" data-i18n="menu.project.projectInputTransformer">Project Input Transformer...</menuitem>
 		<!-- docs/features/project-rules.md -->

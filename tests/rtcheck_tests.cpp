@@ -466,13 +466,17 @@ TEST_CASE("the surround panner and the Ambisonics rotation work out their gains 
 		const ScopedRealtimeContext realtime;
 		SurroundPan settings;
 		settings.centerDistribution = settings.frontDivergence = settings.lfe = settings.sourceSize = 50.0;
-		for (const ChannelFormat format : {ChannelFormat::Surround714, ChannelFormat::Ambisonics3})
+		for (const ChannelFormat format :
+			{ChannelFormat::Surround714, ChannelFormat::Ambisonics3, ChannelFormat::Ambisonics4})
 		{
 			SurroundGains gains{};
 			surroundGains(format, 2, 0.3, settings, gains);
 			sum += gains[0][0];
 		}
 		sum += ambisonicsRotation(10.0, 20.0, 30.0)[1][1];
+		RotationGains fuma{};
+		ambisonicsFuMaGains(3, true, fuma);
+		sum += fuma[0][0];
 	}
 	CHECK(sum > 0.0f);
 	CHECK(g_violations == 0);
