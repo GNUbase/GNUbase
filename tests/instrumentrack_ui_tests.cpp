@@ -2095,17 +2095,35 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 	click(app, sixth, window);
 	REQUIRE(app.waitUntil([&] { return assigned(5) == release; }));
 
+	const auto changeBanks = [&](const std::string& kind, const std::string& selector, std::optional<ui::WindowId> at)
+	{
+		Json completed;
+		const ui::Subscription finished = app.appUi().binding().on("job.finished",
+			[&](const engine::Event& event)
+			{
+				const Json& job = event.data.at("job");
+				if (job.at("kind") == kind)
+					completed = job;
+			});
+		const Json clicked = app.ui().click(at, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		INFO(clicked.dump());
+		REQUIRE(app.waitUntil([&] { return !completed.is_null(); }));
+		INFO(completed.dump());
+		REQUIRE(completed.at("state") == "done");
+		return completed.at("result").at("channel").at("settingsB").get<bool>();
+	};
 	rightClick(app, "#instrument-title", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
-	click(app, "#instrument-copy-ab", window);
+	CHECK_FALSE(changeBanks("plugin.applyCompare", "#instrument-copy-ab", window));
 	const std::string rackCompare = row(synth) + " .instrument-ab";
-	click(app, rackCompare);
+	REQUIRE(changeBanks("plugin.compare", rackCompare, std::nullopt));
 	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "B"; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
 	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -32.0}});
 	REQUIRE(displayedVolume(-32.0));
-	click(app, "#instrument-ab", window);
+	REQUIRE_FALSE(changeBanks("plugin.compare", "#instrument-ab", window));
 	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "A"; }));
 	REQUIRE(displayedVolume(-24.0));
 }
 
