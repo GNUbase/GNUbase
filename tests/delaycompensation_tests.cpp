@@ -710,7 +710,7 @@ namespace
 			engine.setRenderPluginFactory(
 				[](const std::string& plugin, uint32_t channels, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 				{
-					if (plugin == "test:latency")
+					if (plugin == "test:latency" || plugin == "test:sidechaininstrument")
 						return testformat::createTestPlugin(plugin, host);
 					return processors::BuiltinFactory(channels).create(plugin, host);
 				});
@@ -848,7 +848,7 @@ TEST_CASE("clips on a track with a late internal input line up in playback and e
 {
 	RenderSession project;
 	Client& client = project.client;
-	const RenderSession::Track parallel = project.addTrack("Parallel");
+	project.addTrack("Parallel");
 	const RenderSession::Track clips = project.addTrack("Clips");
 	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + g_eventLength}};
 	const auto expected = project.exported(range, "before");
@@ -873,6 +873,43 @@ TEST_CASE("clips on a track with a late internal input line up in playback and e
 	checkSame(captured, left);
 	run(client, "transport.stop");
 	checkSame(project.exported(range, "late"), expected);
+}
+
+TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
+	plugin::Descriptor descriptor;
+	descriptor.id = "test:sidechaininstrument";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.sidechaininstrument";
+	descriptor.name = "GNUbase Test Side-chain Instrument";
+	descriptor.features = {"instrument"};
+	project.engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	const Json destination = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
+	const ObjectId track = destination.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = destination.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", descriptor.id}});
+	run(client, "audio.updatePlugins");
+	const Json lane =
+		run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "instrument"}, {"parameter", 1}}}})
+			.at("lane")
+			.at("id");
+	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	const Json part =
+		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 12000}}).at("part").at("id");
+	run(client, "note.add", {{"part", part}, {"position", 1400}, {"length", 900}, {"pitch", 60}, {"velocity", 0.5}});
+	run(client, "instrument.setSideChain",
+		{{"channel", channel}, {"sideChain", {{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}}}});
+	const Json range = {{"start", g_eventStart}, {"end", 3000}};
+	const auto expected = project.exported(range, "beforeLatency");
+	REQUIRE(silent(expected, 0, 800));
+	REQUIRE(!silent(expected, 800, 2600));
+	REQUIRE(silent(expected, 2600, expected.size()));
+	project.addLatency(source.channel);
+	checkSame(project.exported(range, "sideChainLatency"), expected);
 }
 
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")

@@ -5435,6 +5435,49 @@ TEST_CASE("a fader writes and releases at the position of its delayed audio", "[
 	CHECK(points[2].value == -6.0);
 }
 
+TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing again", "[integration]")
+{
+	const bool cycle = GENERATE(false, true);
+	const bool continues = GENERATE(false, true);
+	CAPTURE(cycle, continues);
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
+	const ObjectId slot =
+		idOf(run(pass.client, "plugin.insert", {{"channel", pass.channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(pass.client, slot);
+	constexpr int64_t left = 512;
+	constexpr int64_t jumpFrom = 2048;
+	const int64_t target = cycle ? left : 4096;
+	if (cycle)
+		run(pass.client, "transport.set", {{"left", left}, {"right", jumpFrom}, {"cycle", true}});
+	pass.render(1024);
+	pass.write(-3.0);
+	pass.render(jumpFrom - pass.cursor());
+	if (!cycle)
+		run(pass.client, "transport.locate", {{"position", target}});
+	pass.render(16);
+	REQUIRE(pass.cursor() == target + 16);
+
+	pass.write(-9.0);
+	CHECK(!writing(pass.client, pass.lane));
+	const auto punched = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(punched.size() == 4);
+	CHECK(punched[2].position == jumpFrom);
+	CHECK(punched[2].value == -3.0);
+	if (!continues)
+	{
+		pass.release();
+		pass.write(-15.0); // a new touch while the previous position's audio is still at the fader
+		CHECK(!writing(pass.client, pass.lane));
+	}
+	pass.render(64);
+	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
+	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
+	CHECK(std::any_of(resumed.begin(), resumed.end(),
+		[&](const Written& point) { return point.position == target && point.value == (continues ? -9.0 : -15.0); }));
+}
+
 TEST_CASE("automation write passes record parameter gestures per write mode", "[integration]")
 {
 	SECTION("touch returns to the previously set value at the punch out")
