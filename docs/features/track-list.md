@@ -414,6 +414,11 @@ controls the track list and the preview draw come from the string table ([locali
 (`trackControls.*`). `tests/tracklist_tests.cpp` audits the dialog with a saved preset, user preset names marked as user
 data and every track type in pseudo mode.
 
+The track list's rows, controls, automation rows, menus and meters take their text from the string table
+([localization.md](localization.md)): the track, version, preset, marker, chain, instrument, program, port, device and
+parameter names stay user data, and the undo step names come from `undo.*`. `tests/tracklist_tests.cpp` audits them in
+pseudo mode.
+
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility

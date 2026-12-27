@@ -227,11 +227,22 @@ namespace gnubase::ui
 		}
 
 		// The ruler time formats as the track list's drop-down list names them.
-		const widgets::Options& timeFormatOptions()
+		widgets::Options timeFormatOptions(const StringTable& strings)
 		{
-			static const widgets::Options options = {{"barsBeats", "Bars+Beats"}, {"seconds", "Seconds"},
-				{"timecode", "Timecode"}, {"samples", "Samples"}, {"userFrames", "fps (User)"}};
-			return options;
+			return {{"barsBeats", strings.text("timeFormat.barsBeats")},
+				{"seconds", strings.text("timeFormat.seconds")}, {"timecode", strings.text("timeFormat.timecode")},
+				{"samples", strings.text("timeFormat.samples")}, {"userFrames", strings.text("timeFormat.userFrames")}};
+		}
+
+		// Marks a drop-down list's options whose value matches user data, such as names, leaving fixed entries
+		// audited (docs/features/localization.md).
+		void markNamedOptions(Rml::Element& element, const std::function<bool(const std::string&)>& user)
+		{
+			if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&element))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i);
+						option != nullptr && user(option->GetAttribute<Rml::String>("value", "")))
+						option->SetAttribute("data-i18n-user", "");
 		}
 
 		// A ruler track's time offset in seconds, and a time in seconds in the track's time base.
@@ -620,7 +631,7 @@ namespace gnubase::ui
 																		  }),
 		  m_instruments(binding, [this] { showState(); }), m_stepOwner(binding.stepOwner("track list")),
 		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
-		  m_document(root.GetOwnerDocument()), m_meters(std::make_unique<TrackMeters>(meters, binding, root))
+		  m_document(root.GetOwnerDocument()), m_meters(std::make_unique<TrackMeters>(meters, binding, root, strings))
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -653,11 +664,13 @@ namespace gnubase::ui
 						rename(tracks.front());
 				}},
 			{"track.removeSelected", [this] { removeSelected(); }},
-			{"track.muteSelected", [this] { toggleSelected("mute", "Mute Tracks"); }},
-			{"track.soloSelected", [this] { toggleSelected("solo", "Solo Tracks"); }},
-			{"track.recordEnableSelected", [this] { toggleSelected("record", "Record Enable Tracks"); }},
-			{"track.monitorSelected", [this] { toggleSelected("monitor", "Monitor Tracks"); }},
-			{"track.writeSelected", [this] { toggleSelected("write", "Write Automation of Tracks"); }},
+			{"track.muteSelected", [this] { toggleSelected("mute", m_strings.text("undo.muteTracks")); }},
+			{"track.soloSelected", [this] { toggleSelected("solo", m_strings.text("undo.soloTracks")); }},
+			{"track.recordEnableSelected",
+				[this] { toggleSelected("record", m_strings.text("undo.recordEnableTracks")); }},
+			{"track.monitorSelected", [this] { toggleSelected("monitor", m_strings.text("undo.monitorTracks")); }},
+			{"track.writeSelected",
+				[this] { toggleSelected("write", m_strings.text("undo.writeAutomationOfTracks")); }},
 			{"track.duplicateSelected",
 				[this, selected]
 				{
@@ -1688,11 +1701,12 @@ namespace gnubase::ui
 				chosen = preset.key();
 			const std::string name = Rml::StringUtilities::EncodeRml(preset.key());
 			items += R"(<menuitem preset=")" + name + R"(")";
-			items += current && chosen == preset.key() ? " checked>" : ">";
-			items += name + "</menuitem>";
+			items += current && chosen == preset.key() ? " checked" : "";
+			items += R"( data-i18n-user="">)" + name + "</menuitem>";
 		}
 		if (items.empty())
-			items = R"(<menuitem disabled="">No Presets</menuitem>)";
+			items = R"(<menuitem disabled="">)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("trackList.noPresets")) + "</menuitem>";
 		if (m_presetsMenu != nullptr && m_presetsMenu->GetInnerRML() != items)
 			m_presetsMenu->SetInnerRML(items);
 		if (m_presetName != nullptr)
@@ -1778,13 +1792,14 @@ namespace gnubase::ui
 			const bool versions = hasVersions(row.type);
 			rml += R"(<listitem value=")" + std::to_string(row.id) + R"(" level=")" + std::to_string(row.level) +
 				R"(" type=")" + row.type + (versions ? R"(" class="versions")" : R"(")") +
-				R"(><span class="track-color"/><span class="track-name"/><input type="text" class="track-name-field" )"
+				R"(><span class="track-color"/><span class="track-name" data-i18n-user=""/><input type="text" class="track-name-field" )"
 				R"(data-i18n-help="help.trackList.name"/>)" +
 				// The Track Versions pop-up menu's arrow, at the right end of the name of a track with versions
 				// (reference manual p. 231). It sits in the name's own right padding, so that the name keeps the width
 				// the user chose and the controls area keeps its place.
 				(versions ? R"(<button class="track-versions-toggle icon-only" menu="track-versions-menu")"
-							R"( data-i18n-help="help.trackVersions" title="Track Versions">)"
+							R"( data-i18n-help="help.trackVersions" data-i18n-title="menu.project.trackVersions")"
+							R"( title="Track Versions">)"
 							R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						  : "") +
 				R"(<div class="track-controls" data-i18n-help="help.trackList.controls"/>)" +
@@ -1793,15 +1808,18 @@ namespace gnubase::ui
 				// (reference manual p. 1259, in-place-editor.md).
 				(row.type == "midi" || row.type == "instrument"
 						? R"(<button class="in-place-toolbar-toggle icon-only" keepselection="" )"
-						  R"(data-i18n-help="help.trackList.inPlaceToolbar" title="Show/Hide Toolbar">)"
+						  R"(data-i18n-help="help.trackList.inPlaceToolbar")"
+						  R"( data-i18n-title="trackList.inPlaceToolbar" title="Show/Hide Toolbar">)"
 						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						: "") +
 				// Show/Hide Automation in the lower left corner, and the automation tracks below (#121).
-				(automatable(row) ? R"(<button class="automation-toggle icon-only" )"
-									R"(data-i18n-help="help.trackList.showAutomation" title="Show/Hide Automation">)"
-									R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
-									R"(<div class="automation-rows"/>)"
-								  : "") +
+				(automatable(row)
+						? R"(<button class="automation-toggle icon-only" )"
+						  R"(data-i18n-help="help.trackList.showAutomation")"
+						  R"( data-i18n-title="menu.trackList.toggleAutomation" title="Show/Hide Automation">)"
+						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
+						  R"(<div class="automation-rows"/>)"
+						: "") +
 				"</listitem>";
 		}
 		finishRename(false);
@@ -2045,7 +2063,7 @@ namespace gnubase::ui
 				}
 				if (name == "timeFormat")
 				{
-					widgets::fill(*button, timeFormatOptions(), track.value("timeFormat", std::string()));
+					widgets::fill(*button, timeFormatOptions(m_strings), track.value("timeFormat", std::string()));
 					continue;
 				}
 				if (name == "timeOffset")
@@ -2085,26 +2103,29 @@ namespace gnubase::ui
 				if (markerMenu(name))
 				{
 					widgets::fill(*button, markerOptions(m_strings, markers, row.id, name), "");
+					widgets::markUserOptions(*button);
 					continue;
 				}
 				if (name == "signatureOptions")
 				{
 					// The click pattern items and Process Bars Dialog (reference manual pp. 163-164).
 					widgets::fill(*button,
-						{{"", "Options"}, {"copyClickPattern", "Copy Click Pattern to Clipboard"},
-							{"pasteClickPattern", "Paste Click Pattern to Selected Signatures"},
-							{"applyClickPattern", "Apply Click Pattern to Equal Signatures"},
-							{"resetClickPattern", "Reset Click Pattern to Default"},
+						{{"", m_strings.text("trackList.options")},
+							{"copyClickPattern", m_strings.text("trackList.copyClickPattern")},
+							{"pasteClickPattern", m_strings.text("trackList.pasteClickPattern")},
+							{"applyClickPattern", m_strings.text("trackList.applyClickPattern")},
+							{"resetClickPattern", m_strings.text("trackList.resetClickPattern")},
 							{"showClickPatterns",
-								track.value("showClickPatterns", false) ? "Hide Click Patterns"
-																		: "Show Click Patterns"},
-							{"processBars", "Process Bars Dialog"}},
+								track.value("showClickPatterns", false)
+									? m_strings.text("trackList.hideClickPatterns")
+									: m_strings.text("trackList.showClickPatterns")},
+							{"processBars", m_strings.text("trackList.processBars")}},
 						"");
 					continue;
 				}
 				if (name == "midiChannel")
 				{
-					widgets::Options channels{{"any", "Any"}};
+					widgets::Options channels{{"any", m_strings.text("trackList.anyChannel")}};
 					for (int number = 0; number < 16; ++number)
 						channels.emplace_back(std::to_string(number), std::to_string(number + 1));
 					const Json midiChannel = channel != nullptr ? channel->value("midiChannel", Json()) : Json();
@@ -2115,17 +2136,22 @@ namespace gnubase::ui
 				if (name == "output" && channel != nullptr)
 				{
 					widgets::Options choices = outputChoices(project, row.type, row.channel);
+					if (!choices.empty())
+						choices.front().second =
+							m_strings.text(row.type == "midi" ? "addTrack.notConnected" : "addTrack.noBus");
 					choices.insert(choices.end(), m_outputPorts.begin(), m_outputPorts.end());
 					const std::string port = channel->value("midiPort", std::string());
 					const std::string device = channel->value("device", std::string());
 					if (!port.empty() &&
 						std::none_of(
 							choices.begin(), choices.end(), [&](const auto& choice) { return choice.first == port; }))
-						choices.emplace_back(port, port + " (unavailable)");
+						choices.emplace_back(port, m_strings.text("trackList.outputUnavailable", {{"name", port}}));
 					for (const auto& entry : m_devices.items())
-						choices.emplace_back("device:" + entry.key(), entry.key() + " (Device)");
+						choices.emplace_back(
+							"device:" + entry.key(), m_strings.text("trackList.outputDevice", {{"name", entry.key()}}));
 					if (!device.empty() && !m_devices.contains(device))
-						choices.emplace_back("device:" + device, device + " (not installed)");
+						choices.emplace_back(
+							"device:" + device, m_strings.text("trackList.outputNotInstalled", {{"name", device}}));
 					std::string value = channel->at("output").dump();
 					if (!port.empty())
 						value = port;
@@ -2133,6 +2159,7 @@ namespace gnubase::ui
 						value = "device:" + device;
 					m_showingOutput = true;
 					widgets::fill(*button, choices, value);
+					markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "0"; });
 					// Restoring the route inside the list's own Change needs SetSelection: SetValue alone
 					// leaves the clicked option selected (as with Programs' No Program).
 					if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
@@ -2151,8 +2178,11 @@ namespace gnubase::ui
 					const std::string loaded =
 						channel != nullptr ? channel->value("instrument", std::string()) : std::string();
 					if (name == "instrument")
+					{
 						widgets::fill(*button,
 							m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded);
+						widgets::markUserOptions(*button);
+					}
 					setDisabled(*button, name == "instrument" ? frozen : loaded.empty());
 					continue;
 				}
@@ -2160,13 +2190,24 @@ namespace gnubase::ui
 				{
 					if (channel != nullptr && row.type == "instrument")
 					{
-						const auto [programs, program] = m_instruments.programs(*channel);
+						auto [programs, program] = m_instruments.programs(*channel);
+						programs.front().second = m_strings.text("instrumentPanel.noProgram");
 						widgets::fill(*button, programs, program);
+						markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "none"; });
 						setDisabled(*button, frozen);
 					}
 					else if (channel != nullptr)
 					{
-						widgets::fill(*button, midipatches::options(m_devices, *channel), midipatches::value(*channel));
+						std::vector<bool> userData;
+						widgets::Options programs = midipatches::options(m_devices, *channel, &m_strings, &userData);
+						widgets::fill(*button, programs, midipatches::value(*channel));
+						if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
+							for (int index = 0;
+								index < select->GetNumOptions() && static_cast<size_t>(index) < userData.size();
+								++index)
+								if (Rml::Element* option = select->GetOption(index);
+									option != nullptr && userData[static_cast<size_t>(index)])
+									option->SetAttribute("data-i18n-user", "");
 					}
 					continue;
 				}
@@ -2177,6 +2218,7 @@ namespace gnubase::ui
 						chains.emplace_back(
 							std::to_string(chain.at("id").get<uint64_t>()), chain.at("name").get<std::string>());
 					widgets::fill(*button, chains, std::to_string(arranger.value("chain", uint64_t{0})));
+					widgets::markUserOptions(*button);
 					continue;
 				}
 				if (name == "arrangerItem" || name == "arrangerRepeat")
@@ -2189,13 +2231,14 @@ namespace gnubase::ui
 				if (name == "chordAudition")
 				{
 					// Select Track for Auditioning: the MIDI and instrument tracks.
-					widgets::Options options = {{"0", "No Track"}};
+					widgets::Options options = {{"0", m_strings.text("trackList.noTrack")}};
 					for (const Json& each : tracks)
 						if (each.at("type") == "midi" || each.at("type") == "instrument")
 							options.emplace_back(
 								std::to_string(each.at("id").get<uint64_t>()), each.at("name").get<std::string>());
 					widgets::fill(
 						*button, options, std::to_string(project.at("chords").value("audition", uint64_t{0})));
+					markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "0"; });
 					continue;
 				}
 				bool on = false;
@@ -2592,19 +2635,24 @@ namespace gnubase::ui
 			const std::string name = target != nullptr ? target->at("name").get<std::string>() : "";
 			rml += R"(<div class="automation-row" lane=")" + std::to_string(automation[i]) +
 				R"("><button class="automation-parameter" menu="automation-parameter-menu" )"
-				R"(data-i18n-help="help.trackList.automationParameter" title="Parameter">)" +
+				R"(data-i18n-help="help.trackList.automationParameter")"
+				R"( data-i18n-title="trackList.automationParameter" title="Parameter">)"
+				R"(<span data-i18n-user="">)" +
 				Rml::StringUtilities::EncodeRml(name) +
-				R"(</button><button class="toggle automation-read" automation-control="read" )"
-				R"(data-i18n-help="help.trackList.automationRead" title="Read Automation">)"
+				R"(</span></button><button class="toggle automation-read" automation-control="read" )"
+				R"(data-i18n-help="help.trackList.automationRead" data-i18n-title="automation.read")"
+				R"( title="Read Automation">)"
 				R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
 				R"(<button class="toggle automation-write" automation-control="write" )"
-				R"(data-i18n-help="help.trackList.automationWrite" title="Write Automation">)"
+				R"(data-i18n-help="help.trackList.automationWrite" data-i18n-title="automation.write")"
+				R"( title="Write Automation">)"
 				R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 				R"(<button class="automation-append icon-only" automation-control="append" )"
-				R"(data-i18n-help="help.trackList.automationAppend" title="Append Automation Track">)"
+				R"(data-i18n-help="help.trackList.automationAppend")"
+				R"( data-i18n-title="trackList.automationAppend" title="Append Automation Track">)"
 				R"(<svg class="icon" src="../icons/general-add.svg"/></button>)"
 				R"(<span class="automation-delta" data-i18n-help="help.trackList.automationDelta" )"
-				R"(title="Deviation from the automated value"></span></div>)";
+				R"(data-i18n-title="trackList.automationDelta" title="Deviation from the automated value"></span></div>)";
 		}
 		if (rows->GetAttribute<Rml::String>("rows", "") != rml)
 		{
@@ -2642,9 +2690,12 @@ namespace gnubase::ui
 				if (shown)
 				{
 					const std::string type = json->at("target").value("type", std::string());
-					char text[32];
-					std::snprintf(text, sizeof(text), type == "volume" || type == "sendLevel" ? "%+.1f dB" : "%+.2f",
-						found->second);
+					const bool decibels = type == "volume" || type == "sendLevel";
+					char number[32];
+					std::snprintf(number, sizeof(number), decibels ? "%+.1f" : "%+.2f", found->second);
+					const std::string text = decibels
+						? m_strings.text("trackList.automationDeltaDb", {{"value", std::string(number)}})
+						: std::string(number);
 					if (delta->GetInnerRML() != text)
 						delta->SetInnerRML(text);
 				}
@@ -2800,17 +2851,22 @@ namespace gnubase::ui
 		m_parameterLane = lane;
 		// Freeze Trim (reference manual p. 889): the lane's trim curve goes into its curve, when it keeps one.
 		const bool trimmable = m_display.unaddedLane(lane) == nullptr && !json->value("trim", Json::array()).empty();
-		std::string rml = R"(<input type="text" class="automation-search" placeholder="Search"/>)"
-						  R"(<menuitem automation-function="remove">Remove Parameter</menuitem>)"
-						  R"(<menuitem automation-function="removeUnused">Remove Unused Parameters</menuitem>)"
-						  R"(<menuitem automation-function="freezeTrim")";
+		const auto encode = [](const std::string& text) { return Rml::StringUtilities::EncodeRml(text); };
+		std::string rml = R"(<input type="text" class="automation-search" placeholder=")" +
+			encode(m_strings.text("trackList.search")) + R"("/>)" + R"(<menuitem automation-function="remove">)" +
+			encode(m_strings.text("trackList.removeParameter")) +
+			R"(</menuitem><menuitem automation-function="removeUnused">)" +
+			encode(m_strings.text("trackList.removeUnusedParameters")) + "</menuitem>" +
+			R"(<menuitem automation-function="freezeTrim")";
 		if (!trimmable)
 			rml += R"( disabled="")";
-		rml += R"(>Freeze Trim</menuitem>)";
+		rml += ">" + encode(m_strings.text("automationPanel.freezeTrim")) + "</menuitem>";
 		if (json->at("target").at("type") == "plugin")
 			if (const Json* target = targetOf(*json))
-				rml += R"(<menuitem automation-function="onlyPlugin">Show Only Automation Tracks of )" +
-					Rml::StringUtilities::EncodeRml(target->at("group").get<std::string>()) + "</menuitem>";
+				rml += R"(<menuitem automation-function="onlyPlugin">)" +
+					localizedRml(
+						m_strings, "trackList.onlyPlugin", {{"name", target->at("group").get<std::string>()}}) +
+					"</menuitem>";
 		rml += "<menuseparator/>";
 		// The most recently touched parameters come first (reference manual p. 880, #123).
 		const auto track = json->at("track").get<uint64_t>();
@@ -2830,8 +2886,7 @@ namespace gnubase::ui
 			const Json& target = targets.at(index);
 			rml += R"(<menuitem class="automation-target)" +
 				std::string(target.at("target") == json->at("target") ? " checked" : "") + R"(" target-index=")" +
-				std::to_string(index) + R"(">)" + Rml::StringUtilities::EncodeRml(parameterName(target)) +
-				"</menuitem>";
+				std::to_string(index) + R"(" data-i18n-user="">)" + encode(parameterName(target)) + "</menuitem>";
 		}
 		m_parameterMenu->SetInnerRML(rml);
 	}
