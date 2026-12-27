@@ -469,6 +469,17 @@ TEST_CASE("audio events follow the root key and the transpose track with their p
 		CHECK(event.at("rootKey") == "C");
 	reject(song.client, "audioEvent.set", {{"event", song.event}, {"rootKey", "H"}});
 	reject(song.client, "audioEvent.set", {{"event", song.event}, {"globalTranspose", "sometimes"}});
+	// audioEvent.add takes Global Transpose too, as when an import creates an Independent event.
+	const ObjectId added = run(song.client, "audioEvent.add",
+		{{"track", song.audioTrack}, {"clip", song.clip}, {"position", 96000}, {"offset", 0}, {"length", 12000},
+			{"globalTranspose", "independent"}})
+							   .at("event")
+							   .at("id")
+							   .get<ObjectId>();
+	CHECK(song.eventJson(added).at("globalTranspose") == "independent");
+	reject(song.client, "audioEvent.add",
+		{{"track", song.audioTrack}, {"clip", song.clip}, {"position", 96000}, {"offset", 0}, {"length", 12000},
+			{"globalTranspose", "sometimes"}});
 }
 
 TEST_CASE("audio events get the project root key, and glue only when they follow transpose alike", "[integration]")
