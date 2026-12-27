@@ -11,11 +11,11 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   inside a folder that is scanned already is only scanned again, and a new one takes the place of those inside it.
   Without `folder` it scans all of them again (Refresh Views, p. 777). It returns a job
   ([architecture.md](../architecture.md)): a second scan of the same folders returns the one that runs. The job finds
-  the media files by their extensions, reads the length, sample rate and channels of audio files and the length and
-  first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot, among them the `._`
-  files that macOS writes on foreign drives) and files that can't be read or whose names aren't valid text (Linux allows
-  any bytes, Windows invalid UTF-16), which its result counts as `unreadable`. Files whose size and modification time
-  are the library's aren't opened again.
+  the media files by their extensions, reads the length, sample rate and channels of audio files (REX loops included)
+  and the length and first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot,
+  among them the `._` files that macOS writes on foreign drives) and files that can't be read or whose names aren't
+  valid text (Linux allows any bytes, Windows invalid UTF-16), which its result counts as `unreadable`. Files whose
+  size and modification time are the library's aren't opened again.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
 - On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
@@ -33,10 +33,13 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
 
 ## Attributes
 
-`mediaLibrary.setAttributes` gives files `category`, `subCategory`, `style`, `subStyle`, `character`, `key`, `author` and
-`comment` as text, a `rating` from 1 to 5 and a `tempo` in BPM (pp. 796-798); null or an empty text takes one away. The
-names are those that sound presets have attributes under (`instrument.savePreset`). They are kept in the library, not
-written into the files. A MIDI file shows its own first tempo until the user gives it another.
+`mediaLibrary.setAttributes` gives files `category`, `subCategory`, `style`, `subStyle`, `character`, `key`,
+`author` and `comment` as text, a `rating` from 1 to 5 and a `tempo` in BPM (pp. 796-798); null or an empty text takes
+one away. The names are those that sound presets have attributes under (`instrument.savePreset`). They are kept in the
+library, not written into the files. A MIDI file shows its own first tempo until the user gives it another. An audio
+event that `audioFile.import` makes from a file tagged as drums or effects by its `category` or `subCategory` (a word
+that starts with drum, percussion or effect, or is FX or SFX, except chromatic percussion) starts with Global
+Transpose Independent (p. 421, [transpose.md](transpose.md)).
 
 ## Search
 
@@ -66,8 +69,8 @@ types (p. 781).
 
 ## Checks
 
-`tests/medialibrary_tests.cpp`: text searches with every operator, half typed ones too; scans of new, changed, removed,
-hidden and unreadable files and names that aren't valid text, the library read again by another engine; a folder spelled
-in another case; a folder that isn't there; folders inside each other, taken out, also while they are scanned, and a
-cancelled scan (`test::HeldJob`); searches by text, folder, type and attributes with their counts and limit; attributes
-set and taken away, all or none; favorites and browsing.
+`tests/medialibrary_tests.cpp`: text searches with every operator, half typed ones too; which tags name drums or
+effects by their words; scans of new, changed, removed, hidden and unreadable files and names that aren't valid text,
+the library read again by another engine; a folder spelled in another case; a folder that isn't there; folders inside
+each other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder,
+type and attributes with their counts and limit; attributes set and taken away, all or none; favorites and browsing.
