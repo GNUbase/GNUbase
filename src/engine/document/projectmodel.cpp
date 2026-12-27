@@ -10530,13 +10530,7 @@ namespace gnubase::engine
 								continue;
 							changed = true;
 							if (instrumentSlot)
-							{
-								const auto set = setValues.find(now.id);
-								const double value = now.fromPlugin ? now.value
-									: set != setValues.end()        ? set->second
-																	: now.defaultValue;
-								values.push_back({{"parameter", now.id}, {"value", value}});
-							}
+								values.push_back({{"parameter", now.id}, {"value", now.value}});
 						}
 						if (!values.empty())
 							context.emit("instrument.parametersChanged",
