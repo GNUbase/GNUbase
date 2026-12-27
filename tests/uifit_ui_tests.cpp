@@ -4,7 +4,7 @@
 // and the lines that set strips apart from the zones.
 #include "uiapp.h"
 
-#include "engine/time/tempomap.h"
+#include "engine/plugins/hostmanager.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
