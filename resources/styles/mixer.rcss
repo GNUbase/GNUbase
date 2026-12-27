@@ -21,7 +21,7 @@
 
 .mixer-toolbar button
 {
-	margin-right: 4dp;
+	margin-right: 2dp; /* so that all of them fit the default window */
 }
 
 menu input.mixer-find-search
