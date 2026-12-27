@@ -127,11 +127,13 @@ namespace gnubase::ui
 		void showPlace();
 		void showPreview();
 		void showWave();
+		void waveJobEnded(const engine::Json& job);
 		void showSelection();
 		void showMessage(const std::string& text, bool error);
 		// Sends a command of the rack's own; a failure shows in the message line.
 		void send(const std::string& command, const engine::Json& parameters);
 		void open(const MediaItem& item);
+		void insertItems(const std::vector<MediaItem>& items);
 		std::vector<MediaItem> selected() const;
 		// The folder the File Browser's buttons work on: the one selected, or else the one it shows. Its id is empty
 		// where there is none.
@@ -168,15 +170,17 @@ namespace gnubase::ui
 		bool m_loop = false;
 		bool m_autoPlay = false;
 		bool m_waitForPlay = false; // Wait for Project Play (p. 784)
-		bool m_linkTempo = false;   // Link to Project Tempo (p. 785)
-		double m_speed = 1.0;       // Half Speed 0.5, Double Speed 2 (p. 785)
-		double m_transpose = 0.0;   // semitones (p. 784)
+		bool m_transportPlaying = false;
+		bool m_linkTempo = false; // Link to Project Tempo (p. 785)
+		double m_speed = 1.0;     // Half Speed 0.5, Double Speed 2 (p. 785)
+		double m_transpose = 0.0; // semitones (p. 784)
 		double m_level = 1.0;
 		std::optional<std::pair<int64_t, int64_t>> m_selection; // the selection range, in the file's frames
 		std::string m_waveFile;                                 // the file whose waveform shows
 		int64_t m_waveFrames = 0;                               // its frames
-		bool m_waveAsked = false;                               // a peaks query is on its way
-		int m_waveX = 0;                  // where the selection drag started, in dp from the wave's left
+		bool m_waveAsked = false;                               // a peaks job is on its way
+		uint64_t m_waveJob = 0;                                 // the audioFile.peaks job, 0 for none
+		double m_waveX = 0.0;             // where the selection drag started, in dp from the wave's left
 		int m_waveEdge = 0;               // the selection edge the drag holds: -1 left, 1 right, 0 none
 		bool m_waveDown = false;          // the mouse is down on the waveform
 		int m_savesSent = 0;              // the previewer's settings.set that aren't answered yet

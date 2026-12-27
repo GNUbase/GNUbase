@@ -12,7 +12,10 @@
 #include "ui/eventdisplay.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -708,14 +712,25 @@ TEST_CASE("the media rack's previewer draws the waveform, selects a range and pr
 			return !wave.empty() &&
 				wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "48000";
 		}));
+	const auto typeValue = [&](const char* selector, const char* value)
+	{
+		f.click(selector, 2);
+		f.app.ui().key(std::nullopt, "Mod+A");
+		f.app.ui().text(std::nullopt, value);
+		f.app.ui().key(std::nullopt, "Enter");
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
 	f.click("#media-half");
-	CHECK(nextPreview().at("speed") == 0.5);
+	const Json half = nextPreview();
+	CHECK(half.at("speed") == 0.5);
+	CHECK(half.at("keepPitch") == true); // Half Speed keeps the pitch (p. 785)
 	f.click("#media-half");
 	f.click("#media-double");
-	CHECK(nextPreview().at("speed") == 2.0);
+	const Json doubleSpeed = nextPreview();
+	CHECK(doubleSpeed.at("speed") == 2.0);
+	CHECK(doubleSpeed.at("keepPitch") == true);
 	f.click("#media-double");
-	f.click("#media-transpose");
-	f.app.ui().text(std::nullopt, "3");
+	typeValue("#media-transpose", "3");
 	CHECK(nextPreview().at("transpose") == 3.0);
 	f.app.call("mediaLibrary.setAttributes", {{"files", {f.path("Bass.wav")}}, {"attributes", {{"tempo", 90.0}}}});
 	f.click("#media-link-tempo");
@@ -736,7 +751,7 @@ TEST_CASE("the media rack's previewer draws the waveform, selects a range and pr
 	const Json untagged = f.previews().back();
 	CHECK(untagged.at("file") == f.path("Drums.wav"));
 	CHECK(untagged.at("linkTempo") == true);
-	CHECK(untagged.at("fileTempo") == f.project().at("tempo").at(0).at("bpm"));
+	CHECK(!untagged.contains("fileTempo")); // the engine uses the project tempo at the cursor
 	REQUIRE(f.wait("#media-play.checked"));
 	f.click("#media-play"); // stop the untagged preview
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
@@ -768,18 +783,183 @@ TEST_CASE("the media rack's previewer draws the waveform, selects a range and pr
 	CHECK(f.previews().size() == started); // no new audition.start: the level changed the playing one
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("level").get<double>() < 1.0);
 	f.click("#media-play");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
 
-	// Wait for Project Play (p. 784): the transport's play starts the preview, its stop ends it.
+	// Wait for Project Play (p. 784): the transport's play starts the preview, its stop ends it, when playing
+	// changes; a locate or the cycle and punch buttons leave it alone.
 	f.click("#media-wait");
 	CHECK(f.elements("#media-wait[checked]").size() == 1);
+	f.click("#media-play"); // a preview started by hand while the project stands
+	REQUIRE(f.wait("#media-play.checked"));
+	f.app.call("transport.locate", {{"position", 4800}});
+	f.app.call("transport.set", {{"returnToStart", true}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.waitUntil([&f] { return !f.elements("#media-play.checked").empty(); }));
+	f.click("#media-play"); // stop it
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
 	const size_t before = f.previews().size();
 	f.app.call("transport.play");
 	REQUIRE(f.app.waitUntil([&f, before] { return f.previews().size() > before; }));
 	CHECK(f.previews().back().at("file") == f.path("Bass.wav"));
+	REQUIRE(f.wait("#media-play.checked"));
+	f.click("#media-play"); // stopped by hand while the project plays
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+	const size_t stopped = f.previews().size();
+	f.app.call("transport.locate", {{"position", 9600}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.waitUntil([&f, stopped] { return f.previews().size() == stopped; }));
 	f.app.call("transport.stop");
 	CHECK(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
 	f.click("#media-wait");
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("waitForPlay") == false);
+	f.app.call("transport.set", {{"returnToStart", false}});
+}
+
+TEST_CASE("the media rack's waveform selection handles work at any UI scale", "[ui]")
+{
+	const double scale = GENERATE(0.75, 1.5);
+	CAPTURE(scale);
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.click(f.row("Drums.wav"));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json wave = f.elements("#media-wave");
+			return !wave.empty() &&
+				wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "96000";
+		}));
+	const double ratioBefore = f.app.main().context().GetDensityIndependentPixelRatio();
+	const double widthBefore = f.elements("#media-wave").at(0).at("box").at("width").get<double>();
+	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return std::abs(f.app.main().context().GetDensityIndependentPixelRatio() - (ratioBefore * scale)) < 0.01 &&
+				std::abs(f.elements("#media-wave").at(0).at("box").at("width").get<double>() - widthBefore) > 1.0;
+		}));
+	const Json box = f.elements("#media-wave").at(0).at("box");
+	const int x = box.at("x").get<int>();
+	const int y = box.at("y").get<int>();
+	const int w = box.at("width").get<int>();
+	const int h = box.at("height").get<int>();
+	const auto range = [&]() -> std::pair<int64_t, int64_t>
+	{
+		const size_t before = f.previews().size();
+		f.click("#media-play");
+		REQUIRE(f.app.waitUntil([&f, before] { return f.previews().size() > before; }));
+		f.click("#media-play");
+		REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+		const Json preview = f.previews().back();
+		return {preview.value("position", int64_t{0}), preview.value("end", int64_t{0})};
+	};
+	// Select the middle half; dragging its right handle to the middle keeps its left edge.
+	f.app.ui().drag(
+		std::nullopt, {"", 0, ui::Point{x + (w / 4), y + (h / 2)}}, {"", 0, ui::Point{x + ((3 * w) / 4), y + (h / 2)}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE_FALSE(f.elements("#media-selection.shown").empty());
+	f.app.ui().press(std::nullopt, {"", 0, ui::Point{x + ((3 * w) / 4), y + (h / 2)}}, ui::MouseButton::Left);
+	f.app.ui().move(std::nullopt, {"", 0, ui::Point{x + ((3 * w) / 5), y + (h / 2)}});
+	f.app.ui().release(std::nullopt, {"", 0, ui::Point{x + ((3 * w) / 5), y + (h / 2)}}, ui::MouseButton::Left);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto [position, end] = range();
+	const int64_t tolerance = (96000 / std::max(w, 1)) * 2 + 20;
+	CHECK(std::abs(position - 24000) <= tolerance);
+	CHECK(std::abs(end - (57600)) <= tolerance);
+}
+
+TEST_CASE("the media rack's waveform ends a selection drag released outside it", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	f.click(f.row("Drums.wav"));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json wave = f.elements("#media-wave");
+			return !wave.empty() &&
+				wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "96000";
+		}));
+	const Json box = f.elements("#media-wave").at(0).at("box");
+	const int x = box.at("x").get<int>();
+	const int y = box.at("y").get<int>();
+	const int w = box.at("width").get<int>();
+	const int h = box.at("height").get<int>();
+	f.app.ui().drag(std::nullopt, {"", 0, ui::Point{x + (w / 2), y + (h / 2)}}, {"", 0, ui::Point{x - 3, y + (h / 2)}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const Json shown = f.elements("#media-selection.shown").at(0).at("box");
+	f.app.ui().move(std::nullopt, {"", 0, ui::Point{x + (w / 4), y + (h / 2)}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(f.elements("#media-selection.shown").empty());
+	const Json after = f.elements("#media-selection.shown").at(0).at("box");
+	CHECK(after.at("x").get<double>() == shown.at("x").get<double>());
+	CHECK(after.at("width").get<double>() == shown.at("width").get<double>());
+}
+
+TEST_CASE("the media rack drops a waveform request for a file that is no longer selected", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	test::HeldJob held(f.app.engine(), "audioFile.peaks");
+	f.click(f.row("Drums.wav"));
+	REQUIRE(held.waitUntilHeld());
+	const uint64_t first = held.job();
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(f.row("Bass.wav"));
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Json wave = f.elements("#media-wave");
+			return !wave.empty() &&
+				wave[0].value("attributes", Json::object()).value("peakframes", std::string()) == "48000";
+		}));
+	REQUIRE(held.release());
+	CHECK(f.app.waitUntil(
+		[&f, first] { return f.app.call("job.get", {{"job", first}}).at("job").at("state") == "cancelled"; }));
+}
+
+TEST_CASE("the media rack's Loops & Samples page lists only audio, MIDI and MIDI loops", "[ui]")
+{
+	Fixture f;
+	std::ofstream(f.loops / "Quiet.trackpreset") << "preset";
+	std::ofstream(f.loops / "Verb.vstpreset") << "preset";
+	std::ofstream(f.loops / "Beat.patternbank") << "pattern";
+	std::ofstream(f.loops / "Clip.mov") << "video";
+	std::ofstream(f.loops / "Song.dawproject") << "project";
+	fs::copy_file(f.loops / "Groove.mid", f.loops / "Groove.midiloop");
+	f.addFavorite();
+	f.page("library");
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Groove.midiloop", "Snare.wav"}));
+
+	// A MIDI loop goes into the project as a MIDI file.
+	f.click(f.row("Groove.midiloop"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("midiParts").size() == 1; }));
+
+	// Other types show in the folder pages but can't be inserted or dragged yet.
+	f.page("favorites");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("button.media-tile.favorite");
+	REQUIRE(f.app.waitUntil(
+		[&f]
+		{
+			const Names all = f.rows();
+			return std::find(all.begin(), all.end(), "Verb.vstpreset") != all.end() &&
+				std::find(all.begin(), all.end(), "Clip.mov") != all.end();
+		}));
+	f.click(f.row("Clip.mov"), 2);
+	CHECK(f.message() == "This file type can't be inserted into the project yet.");
+	f.addTrack("audio");
+	const size_t before = f.project().at("midiParts").size();
+	f.drag("Verb.vstpreset", f.lanes(80, 10));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.project().at("midiParts").size() == before);
+	CHECK(f.project().at("audioEvents").empty());
+	f.click(f.row("Verb.vstpreset"), 1, ui::MouseButton::Right);
+	CHECK_FALSE(f.elements("#media-insert:disabled").empty());
 }
 
 TEST_CASE("the media rack previews a loop of slices without the previewer's tempo options", "[ui]")
@@ -800,8 +980,11 @@ TEST_CASE("the media rack previews a loop of slices without the previewer's temp
 		}));
 	f.click(f.row("Loop.rx2"));
 	f.click("#media-half");
-	f.click("#media-transpose");
+	f.click("#media-transpose", 2);
+	f.app.ui().key(std::nullopt, "Mod+A");
 	f.app.ui().text(std::nullopt, "5");
+	f.app.ui().key(std::nullopt, "Enter");
+	f.app.shell().step(std::chrono::milliseconds(0));
 	f.click("#media-link-tempo");
 	const size_t before = f.previews().size();
 	f.click("#media-play");
@@ -809,6 +992,7 @@ TEST_CASE("the media rack previews a loop of slices without the previewer's temp
 	const Json preview = f.previews().back();
 	CHECK(preview.at("file") == f.path("Loop.rx2"));
 	CHECK(!preview.contains("speed")); // the loop plays at its own tempo (p. 785)
+	CHECK(!preview.contains("keepPitch"));
 	CHECK(!preview.contains("transpose"));
 	CHECK(!preview.contains("linkTempo"));
 	CHECK(preview.at("position") == 0);
@@ -843,6 +1027,8 @@ TEST_CASE("the media rack's Presets and User Presets pages list the preset files
 	// A preset page shows the files of its media type, and the Media Types selector says which.
 	f.page("pluginPresets");
 	CHECK(f.shows({"Verb.vstpreset"}));
+	f.click(f.row("Verb.vstpreset"), 2);
+	CHECK(f.message() == "This file type can't be inserted into the project yet.");
 	f.page("patterns");
 	CHECK(f.shows({"Beat.patternbank"}));
 	f.page("stripPresets");

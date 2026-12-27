@@ -32,8 +32,8 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Click, Rml::EventId::Dblclick,
-			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mousemove, Rml::EventId::Mouseup,
-			Rml::EventId::Dragstart, Rml::EventId::Dragend, Rml::EventId::Keydown};
+			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragstart,
+			Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Keydown};
 
 		constexpr int g_shownFiles = 500;                 // rows; the message line says how many more there are
 		constexpr int64_t g_wholeFile = int64_t{1} << 48; // audition.start stops at the file's end
@@ -174,6 +174,20 @@ namespace gnubase::ui
 			return std::nullopt;
 		}
 
+		// Whether an item can be inserted into the project or dragged out of the rack (p. 769).
+		bool insertable(const MediaItem& item)
+		{
+			switch (item.kind)
+			{
+			case MediaItem::Kind::File:
+				return item.type == "audio" || item.type == "midi" || item.type == "midiloop";
+			case MediaItem::Kind::Folder:
+				return false;
+			default:
+				return true;
+			}
+		}
+
 		// Whether a file is a loop of slices (.rx2, .rex, .rcy): it plays at its own tempo, so the previewer's
 		// tempo options and selection ranges don't apply to it.
 		bool isLoopFile(const std::string& path)
@@ -239,8 +253,8 @@ namespace gnubase::ui
 			R"("/>)" + button("media-auto-play", "mediaRack.autoPlay", R"(type="toggle")") +
 			button("media-wait", "mediaRack.waitForPlay", R"(type="toggle")") +
 			button("media-link-tempo", "mediaRack.linkTempo", R"(type="toggle")") +
-			R"(<input type="number" id="media-transpose" min="-24" max="24" step="1" value="0" title=")" +
-			text("mediaRack.transpose") + R"(" placeholder=")" + text("mediaRack.transpose") + R"("/>)" +
+			R"(<valuefield id="media-transpose" min="-24" max="24" step="1" decimals="0" value="0" title=")" +
+			text("mediaRack.transpose") + R"(" unit=")" + text("mediaRack.semitones") + R"("/>)" +
 			button("media-half", "mediaRack.halfSpeed", R"(type="toggle")") +
 			button("media-double", "mediaRack.doubleSpeed", R"(type="toggle")") + "</div></div></div>";
 		element.SetInnerRML(rml);
@@ -293,13 +307,17 @@ namespace gnubase::ui
 					event.data.at("mode") == "play" ? event.data.value("file", std::string()) : std::string();
 				showPreview();
 			}));
-		// Wait for Project Play (p. 784): the transport's play and stop go with the previewer's.
+		// Wait for Project Play (p. 784): the transport's play and stop go with the previewer's, when its playing
+		// state changes, not for a locate or the cycle and punch buttons.
 		m_subscriptions.push_back(binding.on("transport.changed",
 			[this](const engine::Event& event)
 			{
-				if (!m_waitForPlay)
+				const bool playing = event.data.value("playing", false);
+				const bool changed = playing != m_transportPlaying;
+				m_transportPlaying = playing;
+				if (!m_waitForPlay || !changed)
 					return;
-				if (event.data.value("playing", false))
+				if (playing)
 				{
 					if (m_previewing.empty())
 						preview();
@@ -313,6 +331,11 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				const Json& job = event.data.at("job");
+				if (job.at("kind") == "audioFile.peaks")
+				{
+					waveJobEnded(job);
+					return;
+				}
 				if (job.at("kind") != "mediaLibrary.scan")
 					return;
 				if (job.at("state") == "failed")
@@ -373,6 +396,8 @@ namespace gnubase::ui
 	{
 		if (!m_previewing.empty())
 			m_binding.send("audition.stop");
+		if (m_waveJob != 0)
+			m_binding.send("job.cancel", {{"job", m_waveJob}});
 		for (const auto& menu : {m_menu, m_tileMenu})
 			if (menu)
 			{
@@ -392,11 +417,22 @@ namespace gnubase::ui
 		if (target == nullptr || !m_root)
 			return;
 		// The waveform's selection range (p. 785): a drag on it selects, the handles at its edges adjust it, and a
-		// range dragged away leaves none.
+		// range dragged away leaves none. RmlUi's drag events keep the mouse on the waveform when it leaves it.
 		if (Rml::Element* wave = m_wave.get(); wave != nullptr && onWave(target, wave) &&
-			(event == Rml::EventId::Mousedown || event == Rml::EventId::Mousemove || event == Rml::EventId::Mouseup))
+			(event == Rml::EventId::Mousedown || event == Rml::EventId::Mouseup || event == Rml::EventId::Drag ||
+				event == Rml::EventId::Dragstart || event == Rml::EventId::Dragend))
 		{
 			const auto x = event.GetParameter<float>("mouse_x", 0.0F);
+			const auto finish = [&]
+			{
+				m_waveDown = false;
+				if (m_selection && m_selection->second - m_selection->first < 1)
+					m_selection.reset(); // dragged both handles away: no range
+				showSelection();
+				showPreview();
+				if (m_autoPlay && m_selection)
+					preview();
+			};
 			const bool playable = [&]
 			{
 				const std::vector<MediaItem> items = selected();
@@ -408,30 +444,30 @@ namespace gnubase::ui
 				if (event.GetParameter<int>("button", 0) != 0 || !playable)
 					return;
 				m_waveDown = true;
-				m_waveX = static_cast<int>((x - wave->GetAbsoluteLeft()) / waveDpRatio());
+				m_waveX = (static_cast<double>(x) - wave->GetAbsoluteLeft()) / waveDpRatio();
 				m_waveEdge = 0;
-				if (m_selection && m_waveFrames > 0)
+				const double width = wave->GetClientWidth() / waveDpRatio();
+				if (m_selection && m_waveFrames > 0 && width > 0.0)
 				{
-					const int width = static_cast<int>(wave->GetClientWidth()) / static_cast<int>(waveDpRatio());
-					const int left = static_cast<int>(static_cast<double>(m_selection->first) *
-						static_cast<double>(width) / static_cast<double>(m_waveFrames));
-					const int right = static_cast<int>(static_cast<double>(m_selection->second) *
-						static_cast<double>(width) / static_cast<double>(m_waveFrames));
-					if (std::abs(m_waveX - left) <= 6 && std::abs(m_waveX - right) > 6)
+					const double left =
+						static_cast<double>(m_selection->first) * width / static_cast<double>(m_waveFrames);
+					const double right =
+						static_cast<double>(m_selection->second) * width / static_cast<double>(m_waveFrames);
+					if (std::abs(m_waveX - left) <= 6.0 && std::abs(m_waveX - right) > 6.0)
 						m_waveEdge = -1;
-					else if (std::abs(m_waveX - right) <= 6 && std::abs(m_waveX - left) > 6)
+					else if (std::abs(m_waveX - right) <= 6.0 && std::abs(m_waveX - left) > 6.0)
 						m_waveEdge = 1;
 				}
 				if (m_waveEdge == 0)
 					m_selection = {waveFrameAt(x), waveFrameAt(x)};
 			}
-			else if (event == Rml::EventId::Mousemove && m_waveDown && m_selection)
+			else if (event == Rml::EventId::Drag && m_waveDown && m_selection)
 			{
 				const int64_t frame = waveFrameAt(x);
 				if (m_waveEdge == 0)
 				{
 					const int64_t from =
-						waveFrameAt((static_cast<float>(m_waveX) * waveDpRatio()) + wave->GetAbsoluteLeft());
+						waveFrameAt(static_cast<float>((m_waveX * waveDpRatio()) + wave->GetAbsoluteLeft()));
 					m_selection = {std::min(from, frame), std::max(from, frame)};
 				}
 				else if (m_waveEdge < 0)
@@ -444,15 +480,9 @@ namespace gnubase::ui
 				}
 				showSelection();
 			}
-			else if (event == Rml::EventId::Mouseup && m_waveDown)
+			else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_waveDown)
 			{
-				m_waveDown = false;
-				if (m_selection && m_selection->second - m_selection->first < 1)
-					m_selection.reset(); // dragged both handles away: no range
-				showSelection();
-				showPreview();
-				if (m_autoPlay && m_selection)
-					preview();
+				finish();
 			}
 			return;
 		}
@@ -499,7 +529,7 @@ namespace gnubase::ui
 						[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }))
 					open(items.front());
 				else
-					m_actions.insert(items);
+					insertItems(items);
 			}
 		}
 		else if (event == Rml::EventId::Mousedown)
@@ -532,7 +562,7 @@ namespace gnubase::ui
 				}
 			}
 			m_dragged.erase(std::remove_if(m_dragged.begin(), m_dragged.end(),
-								[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }),
+								[](const MediaItem& item) { return !insertable(item); }),
 				m_dragged.end());
 		}
 		else if (event == Rml::EventId::Dragstart)
@@ -634,8 +664,7 @@ namespace gnubase::ui
 		}
 		else if (id == "media-insert")
 		{
-			if (const std::vector<MediaItem> items = selected(); !items.empty())
-				m_actions.insert(items);
+			insertItems(selected());
 		}
 		else if (id == "media-edit-attributes")
 		{
@@ -714,8 +743,11 @@ namespace gnubase::ui
 			m_binding.send("transport.get", Json::object(),
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
-					if (!alive.expired() && result.ok() && m_waitForPlay && result.value.value("playing", false) &&
-						m_previewing.empty())
+					if (alive.expired() || !result.ok())
+						return;
+					const bool playing = result.value.value("playing", false);
+					m_transportPlaying = playing;
+					if (m_waitForPlay && playing && m_previewing.empty())
 						preview();
 				});
 		}
@@ -883,6 +915,8 @@ namespace gnubase::ui
 			const std::string shown = !m_place.type.empty() ? m_place.type : m_type;
 			if (!shown.empty())
 				parameters["types"] = Json::array({shown});
+			else if (m_place.folder.empty())
+				parameters["types"] = Json::array({"audio", "midi", "midiloop"});
 			for (const auto& [attribute, value] : m_filters)
 				parameters["filters"].push_back({{"attribute", attribute}, {"values", Json::array({value})}});
 			ask("mediaLibrary.search", parameters, [this](const Json& found) { showSearch(found); });
@@ -1103,8 +1137,9 @@ namespace gnubase::ui
 		{
 			const MediaItem& item = m_items[i];
 			rml += R"(<listitem value=")" + std::to_string(i) + R"(" class="media-item )" + className(item) +
-				(item.scanned ? " scanned" : "") + R"(" data-i18n-user=""><span class="name">)" + encode(item.name) +
-				R"(</span><span class="detail">)" + encode(item.detail) + "</span></listitem>";
+				(item.scanned ? " scanned" : "") + (insertable(item) ? "" : " not-insertable") +
+				R"(" data-i18n-user=""><span class="name">)" + encode(item.name) + R"(</span><span class="detail">)" +
+				encode(item.detail) + "</span></listitem>";
 			if (chosen.count(item.id) != 0)
 				value += (value.empty() ? "" : ",") + std::to_string(i);
 		}
@@ -1151,6 +1186,10 @@ namespace gnubase::ui
 		const MediaItem folder = browsedFolder();
 		setAttribute(m_root->GetElementById("media-scan"), "disabled", folder.id.empty() || folder.within);
 		setAttribute(m_root->GetElementById("media-scan"), "checked", !folder.id.empty() && folder.scanned);
+		if (Rml::Element* insert = m_menu ? m_menu->GetElementById("media-insert") : nullptr)
+			setAttribute(insert, "disabled",
+				items.empty() ||
+					std::any_of(items.begin(), items.end(), [](const MediaItem& item) { return !insertable(item); }));
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)
@@ -1180,8 +1219,22 @@ namespace gnubase::ui
 	{
 		if (item.kind == MediaItem::Kind::Folder)
 			go({Page::Browser, item.id, item.id, {}});
+		else if (!insertable(item))
+			showMessage(m_strings.text("mediaRack.cannotInsert"), true);
 		else
 			m_actions.insert({item});
+	}
+
+	void MediaRack::insertItems(const std::vector<MediaItem>& items)
+	{
+		if (items.empty())
+			return;
+		if (std::any_of(items.begin(), items.end(), [](const MediaItem& item) { return !insertable(item); }))
+		{
+			showMessage(m_strings.text("mediaRack.cannotInsert"), true);
+			return;
+		}
+		m_actions.insert(items);
 	}
 
 	std::vector<MediaItem> MediaRack::selected() const
@@ -1229,14 +1282,18 @@ namespace gnubase::ui
 		if (!loop)
 		{
 			if (m_speed != 1.0)
+			{
 				parameters["speed"] = m_speed;
+				parameters["keepPitch"] = true; // Half and Double Speed keep the pitch (p. 785)
+			}
 			if (m_transpose != 0.0)
 				parameters["transpose"] = m_transpose;
 			if (m_linkTempo)
 			{
-				// Link to Project Tempo (p. 785): the file plays stretched from its own tempo to the project's.
-				// Its own tempo is the one the library attributes to it; without one, the project's, which
-				// stretches nothing.
+				// Link to Project Tempo (p. 785): the file plays stretched from its own tempo to the project's at
+				// the cursor. Its own tempo is the one the library attributes to it; without one the engine uses
+				// the project's at the cursor, which stretches nothing.
+				parameters["linkTempo"] = true;
 				double fileTempo = 0.0;
 				if (const std::vector<MediaItem> items = selected(); !items.empty())
 				{
@@ -1248,30 +1305,7 @@ namespace gnubase::ui
 							fileTempo = tempo->get<double>();
 				}
 				if (fileTempo > 0.0)
-				{
-					parameters["linkTempo"] = true;
 					parameters["fileTempo"] = fileTempo;
-				}
-				else
-				{
-					m_binding.send("project.get", Json::object(),
-						[this, alive = std::weak_ptr<bool>(m_alive), parameters = std::move(parameters)](
-							const engine::Result& result) mutable
-						{
-							if (alive.expired())
-								return;
-							if (result.ok())
-								if (const auto tempo = result.value.find("tempo"); tempo != result.value.end() &&
-									tempo->is_array() && !tempo->empty() && tempo->at(0).contains("bpm") &&
-									tempo->at(0).at("bpm").is_number())
-								{
-									parameters["linkTempo"] = true;
-									parameters["fileTempo"] = tempo->at(0).at("bpm").get<double>();
-								}
-							send("audition.start", parameters);
-						});
-					return;
-				}
 			}
 		}
 		send("audition.start", parameters);
@@ -1326,7 +1360,12 @@ namespace gnubase::ui
 		{
 			m_waveFile = file;
 			m_waveFrames = 0;
-			// An answer for the file before may still be on its way; it drops itself (file != m_waveFile).
+			// A request for the file before is no longer selected: drop it, and its answer drops itself.
+			if (m_waveJob != 0)
+			{
+				m_binding.send("job.cancel", {{"job", m_waveJob}});
+				m_waveJob = 0;
+			}
 			m_waveAsked = false;
 			m_selection.reset();
 			showSelection();
@@ -1349,22 +1388,55 @@ namespace gnubase::ui
 			{
 				if (alive.expired())
 					return;
-				m_waveAsked = false;
-				if (file != m_waveFile || !result.ok())
-					return;
-				m_waveFrames = result.value.at("frames").get<int64_t>();
-				if (Rml::Element* wave = m_wave.get())
-					wave->SetAttribute("peakframes", m_waveFrames);
-				if (auto* waveform = dynamic_cast<Waveform*>(m_wave.get()))
+				if (!result.ok())
 				{
-					std::vector<PeakColumns> columns;
-					for (const Json& channel : result.value.at("channels"))
-						columns.push_back({channel.at("min").get<std::vector<int16_t>>(),
-							channel.at("max").get<std::vector<int16_t>>()});
-					waveform->setPeaks({0.0, static_cast<double>(m_waveFrames)}, std::move(columns));
+					if (file == m_waveFile)
+						m_waveAsked = false;
+					return;
 				}
-				showSelection();
+				const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
+				if (file != m_waveFile)
+				{
+					m_binding.send("job.cancel", {{"job", job}}); // selected another file meanwhile
+					return;
+				}
+				m_waveJob = job;
+				// The job may have ended before its command's result came: job.get tells.
+				m_binding.send("job.get", {{"job", job}},
+					[this, alive, job](const engine::Result& state)
+					{
+						if (alive.expired() || !state.ok())
+							return;
+						const Json& finished = state.value.at("job");
+						if (finished.at("state") != "running" && finished.at("id").get<uint64_t>() == job)
+							waveJobEnded(finished);
+					});
 			});
+	}
+
+	void MediaRack::waveJobEnded(const Json& job)
+	{
+		if (job.at("id").get<uint64_t>() != m_waveJob)
+			return;
+		m_waveJob = 0;
+		m_waveAsked = false;
+		if (job.at("state") != "done")
+			return;
+		const Json& result = job.at("result");
+		if (!result.is_object() || result.at("file") != m_waveFile)
+			return;
+		m_waveFrames = result.at("frames").get<int64_t>();
+		if (Rml::Element* wave = m_wave.get())
+			wave->SetAttribute("peakframes", m_waveFrames);
+		if (auto* waveform = dynamic_cast<Waveform*>(m_wave.get()))
+		{
+			std::vector<PeakColumns> columns;
+			for (const Json& channel : result.at("channels"))
+				columns.push_back(
+					{channel.at("min").get<std::vector<int16_t>>(), channel.at("max").get<std::vector<int16_t>>()});
+			waveform->setPeaks({0.0, static_cast<double>(m_waveFrames)}, std::move(columns));
+		}
+		showSelection();
 	}
 
 	void MediaRack::showSelection()
