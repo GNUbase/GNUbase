@@ -780,22 +780,43 @@ TEST_CASE("the quantize panel ignores the lower zone's editor while another tab 
 				f.app.call("editor.get", {{"editor", "lower"}}).at("content") == "audioPart" &&
 				!f.elements("#lower-zone .ape-event").empty();
 		}));
+	// Keep the editor's parts when a part of the other track is selected in the project window.
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", true}});
 	f.app.call("editor.set", {{"editor", "lower"}, {"eventSelection", {f.events[1]}}});
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
 			return f.app.call("editor.get", {{"editor", "lower"}}).at("eventSelection") == Json::array({f.events[1]});
 		}));
-	// The Mixer's tab comes in front of the editor's: its selection no longer counts, the project window's does.
-	f.app.keys().run("window.lowerZoneMixer", Json::object(), f.app.main(), nullptr);
-	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
 	uint64_t part0 = 0;
 	for (const Json& part : f.display.project().at("audioParts"))
 		if (part.at("track") == f.tracks[0])
 			part0 = part.at("id").get<uint64_t>();
 	REQUIRE(part0 != 0);
 	f.display.select({part0});
+	// The panel opens while the Editor tab shows: Hitpoint Tracks and cutting positions are the editor's, track 2's.
 	f.openPanel();
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::priorityField(f.tracks[1])).size() == 1; }));
+	CHECK(f.elements(Fixture::priorityField(f.tracks[0])).empty());
+	const std::vector<int64_t> editorCuts{3100, 27100, 49100, 75100};
+	const std::vector<int64_t> projectCuts{3000, 27000, 49000, 75000};
+	REQUIRE(f.app.waitUntil([&] { return f.display.cuttingPositions() == editorCuts; }));
+
+	// The Mixer's tab comes in front of the editor's: its selection no longer counts, the project window's does,
+	// and the panel and cutting positions follow the tab.
+	f.app.keys().run("window.lowerZoneMixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::priorityField(f.tracks[0])).size() == 1; }));
+	CHECK(f.elements(Fixture::priorityField(f.tracks[1])).empty());
+	REQUIRE(f.app.waitUntil([&] { return f.display.cuttingPositions() == projectCuts; }));
+	// Going back to the Editor tab shows the editor's selection again, without an editor.changed.
+	f.app.appUi().docking().open("editor");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("editor"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::priorityField(f.tracks[1])).size() == 1; }));
+	CHECK(f.elements(Fixture::priorityField(f.tracks[0])).empty());
+	REQUIRE(f.app.waitUntil([&] { return f.display.cuttingPositions() == editorCuts; }));
+	f.app.keys().run("window.lowerZoneMixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::priorityField(f.tracks[0])).size() == 1; }));
 	CHECK(f.elements(Fixture::priorityField(f.tracks[1])).empty());
 	f.click("#quantize-apply");

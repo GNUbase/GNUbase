@@ -174,17 +174,6 @@ namespace gnubase::app
 				const QuantizeTarget target = quantizeTarget(window, zone);
 				return groovePart(target) != 0 || !target.events.empty();
 			});
-		// The panel's Hitpoint Tracks and cutting positions follow the audio part editor's selection too, as they do
-		// the project window's; only when its selection changed, not for every change of every editor.
-		m_editorSubscriptions.push_back(m_binding.on("editor.changed",
-			[this](const engine::Event&)
-			{
-				const auto selection = audioEditorSelection();
-				if (selection == m_audioEditorSelection)
-					return;
-				m_audioEditorSelection = selection;
-				refreshHitpointTracks();
-			}));
 	}
 
 	uint64_t AppUi::groovePart(const QuantizeTarget& target) const
@@ -323,6 +312,17 @@ namespace gnubase::app
 				return std::make_pair(std::string(editor), std::move(events));
 		}
 		return std::nullopt;
+	}
+
+	void AppUi::followQuantizeSelection()
+	{
+		// The panel's Hitpoint Tracks and cutting positions follow the audio part editor's selection too, as they do
+		// the project window's; only when its selection changed, not for every change of every editor.
+		const auto selection = audioEditorSelection();
+		if (selection == m_audioEditorSelection)
+			return;
+		m_audioEditorSelection = selection;
+		refreshHitpointTracks();
 	}
 
 	std::vector<uint64_t> AppUi::selectedAudioEvents() const

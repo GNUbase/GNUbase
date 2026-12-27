@@ -1152,6 +1152,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				followQuantizeSelection();
 				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());

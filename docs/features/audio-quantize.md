@@ -227,16 +227,16 @@ as a preset, so it is on every Quantize Presets menu.
 - **Hitpoint Tracks** lists the tracks of those events whose clips have hitpoints, in the project's track order, each
   with its priority in a value field (`.quantize-priority`, its `track` attribute the track's id): 0 to 5, dragged up or
   down or typed, 1 until it is changed. Slice and Create send them as `priorities`, so 0 leaves a track's hitpoints out.
-  The list follows the open audio part editor's selection (`editor.changed`, only when its audio selection changed), the
-  project window's selection (`ui::EventDisplay::onSelectionShown`) and every project update; a track keeps its priority
-  while the panel is open, also when it leaves the list and comes back, until another project is new or opened
-  (`project.reset`): track ids start at 1 again in every project. The reference manual shows the priority as up to five
-  stars, dragged left or right (p. 378); a value field is the panel's own widget for a number, and it drags vertically
-  as every value field does. Nudge Crossfade Left and Right (`#quantize-nudge-left`, `#quantize-nudge-right`, next to
-  Crossfade) send `quantize.nudgeCrossfade` with -1 and 1 ms. Open Crossfade Editor (`#quantize-crossfade-editor`) runs
-  the UI command `audio.crossfadeEditor`, which opens the crossfade editor ([fades.md](fades.md)) of the first crossfade
-  into or out of a selected audio event, as Crossfade (`audio.crossfade`) does when there is one, but never crossfades
-  events itself.
+  The list follows the open audio part editor's selection (checked every step, so that a change of the lower zone's tab
+  counts too, and refreshed only when its audio selection changed), the project window's selection
+  (`ui::EventDisplay::onSelectionShown`) and every project update; a track keeps its priority while the panel is open,
+  also when it leaves the list and comes back, until another project is new or opened (`project.reset`): track ids start
+  at 1 again in every project. The reference manual shows the priority as up to five stars, dragged left or right (p.
+  378); a value field is the panel's own widget for a number, and it drags vertically as every value field does. Nudge
+  Crossfade Left and Right (`#quantize-nudge-left`, `#quantize-nudge-right`, next to Crossfade) send
+  `quantize.nudgeCrossfade` with -1 and 1 ms. Open Crossfade Editor (`#quantize-crossfade-editor`) runs the UI command
+  `audio.crossfadeEditor`, which opens the crossfade editor ([fades.md](fades.md)) of the first crossfade into or out of
+  a selected audio event, as Crossfade (`audio.crossfade`) does when there is one, but never crossfades events itself.
 - **The sample editor's toolbar** has the quantize functions of the project window's toolbar (p. 367): Apply
   Quantize, Quantize Presets, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel (`#toolbar-quantize` in its
   window, a `ui::QuantizePanel` toolbar section). Run there, Quantize and Reset Quantize, from the toolbar, the Edit
@@ -306,6 +306,6 @@ Quantize On/Off, and going with the panel; the panel's audio sections (Hitpoint 
 Crossfade, Nudge Crossfade, Slice Reset, Create and markers Reset) following the open audio part editor's selection and
 falling back to the project window's when it has none, with every slice selected in the editor after Slice, Slice again
 after Slice Reset and after its undo, the cutting positions asked again only when the editor's audio selection changed,
-and the lower zone's editor ignored while another tab hides it. `tests/eventediting_tests.cpp` selects MIDI and audio
-parts with Group Editing, not one on another lane, by the outermost folder with Group Editing, and takes a group out
-with Ctrl and a click.
+the lower zone's editor ignored while another tab hides it, with the panel and cutting positions following the tab to
+the Mixer and back to the editor. `tests/eventediting_tests.cpp` selects MIDI and audio parts with Group Editing, not
+one on another lane, by the outermost folder with Group Editing, and takes a group out with Ctrl and a click.

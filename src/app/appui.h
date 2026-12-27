@@ -497,6 +497,9 @@ namespace gnubase::app
 		// "lower" (only while its tab shows), and those events, or nothing when no open audio part editor has selected
 		// events.
 		std::optional<std::pair<std::string, std::vector<uint64_t>>> audioEditorSelection() const;
+		// Refreshes the quantize panel's Hitpoint Tracks and cutting positions when the open audio part editor's
+		// selected events changed, also when another tab of the lower zone came to the front or went back.
+		void followQuantizeSelection();
 		// The open audio part editor's selected events, or else the project window's selected audio events and the
 		// events of its selected audio parts.
 		std::vector<uint64_t> selectedAudioEvents() const;
