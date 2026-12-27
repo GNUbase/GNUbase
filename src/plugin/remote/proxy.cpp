@@ -930,12 +930,15 @@ namespace gnubase::plugin::remote
 			return;
 		if (m_processing.load(std::memory_order_acquire))
 		{
-			// [audio] A block without frames.
+			// [main] A block without frames. This isn't the audio thread: wait for the plugin to take the events, as
+			// a save may need them in its state. A Start that didn't get through rides along, as in a block.
 			m_busy.store(true);
-			if (Binding* live = m_live.load(); live != nullptr && live->started)
-				exchange(*live, nullptr, Flush, in, &out);
-			else if (live != nullptr)
-				keep(*live, in); // the Start goes with the next block, and so do the changes
+			if (Binding* live = m_live.load(); live != nullptr)
+			{
+				const uint32_t flags = Flush | (live->started ? 0U : static_cast<uint32_t>(Start));
+				const Exchanged block = exchange(*live, nullptr, flags, in, &out, m_deadlines.job);
+				live->started = live->started || block.status != ProcessStatus::Error;
+			}
 			idle();
 			return;
 		}
@@ -1204,8 +1207,8 @@ namespace gnubase::plugin::remote
 		binding.resync.store(true, std::memory_order_release);
 	}
 
-	RemotePlugin::Exchanged RemotePlugin::exchange(
-		Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept
+	RemotePlugin::Exchanged RemotePlugin::exchange(Binding& binding, const Process* process, uint32_t flags,
+		const EventList& in, EventList* out, std::chrono::nanoseconds patient) noexcept
 	{
 		Exchanged result;
 		// A host that is gone or hangs fails its plugins at once, without waiting for a deadline per plugin.
@@ -1225,7 +1228,48 @@ namespace gnubase::plugin::remote
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
 		ipc::AudioBlock block;
-		if (!audio.beginBlock(block)) // the host still has the two blocks before: it is far behind, or hangs
+		if (patient > std::chrono::nanoseconds::zero())
+		{
+			// A call that can wait (not the audio thread's block): take the late answers still in the way of the
+			// outgoing slot, waiting for a slow host to answer them before the new block goes out.
+			const auto deadline = sentAt + patient;
+			for (;;)
+			{
+				if (audio.beginBlock(block))
+					break;
+				const auto now = std::chrono::steady_clock::now();
+				if (now >= deadline)
+				{
+					keep(binding, in);
+					missed(binding, sentAt);
+					return result;
+				}
+				const ipc::WaitResult wait = audio.waitForBlock(std::min(deadline - now, g_slice));
+				if (wait == ipc::WaitResult::PeerClosed)
+				{
+					fail(Failure::HostGone);
+					return result;
+				}
+				if (wait != ipc::WaitResult::Ready)
+				{
+					if (binding.host->exited())
+					{
+						fail(Failure::HostGone);
+						return result;
+					}
+					continue;
+				}
+				ipc::AudioBlock answer;
+				if (audio.receiveBlock(answer) != ipc::ReadStatus::Ok ||
+					static_cast<int64_t>(answer.sequence - m_sequence) > 0 || !keepLate(audio, answer))
+				{
+					fail(Failure::Protocol, true);
+					return result;
+				}
+				audio.releaseBlock();
+			}
+		}
+		else if (!audio.beginBlock(block)) // the host still has the two blocks before: it is far behind, or hangs
 		{
 			keep(binding, in);
 			missed(binding, sentAt);
@@ -1324,8 +1368,10 @@ namespace gnubase::plugin::remote
 		// The answer, until the deadline: a number of block periods, or the offline deadline.
 		const bool offline =
 			m_mode == ProcessMode::Offline || (process != nullptr && process->mode == ProcessMode::Offline);
-		const auto deadline =
-			sentAt + m_deadlines.forBlock(process != nullptr ? frames : m_maxFrames, m_sampleRate, offline);
+		const auto deadline = sentAt +
+			(patient > std::chrono::nanoseconds::zero()
+					? patient
+					: m_deadlines.forBlock(process != nullptr ? frames : m_maxFrames, m_sampleRate, offline));
 		for (;;)
 		{
 			const auto remaining =

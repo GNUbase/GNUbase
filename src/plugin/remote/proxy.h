@@ -366,8 +366,10 @@ namespace gnubase::plugin::remote
 			bool sent = false;
 			bool late = false;
 		};
-		Exchanged exchange(
-			Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept;
+		// `patient` is how long an answer may take for a call that isn't the audio thread one, such as a flush before a
+		// state is saved, which waits for late answers and the plugin to take it; zero is the audio thread's deadline.
+		Exchanged exchange(Binding& binding, const Process* process, uint32_t flags, const EventList& in,
+			EventList* out, std::chrono::nanoseconds patient = std::chrono::nanoseconds::zero()) noexcept;
 		// Waits for the answer to block `sequence` like ipc::Connection::waitForAnswer, but first takes what late
 		// answers to older blocks carry.
 		ipc::WaitResult waitForAnswer(
