@@ -1236,6 +1236,9 @@ namespace gnubase::app
 		m_keys.bind({"Mod+T", "window.tempoTrack"});
 		m_keys.add({"window.arranger", "Opens or closes the arranger editor.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleArranger(); }); }});
+		m_keys.add({"window.admAuthoring", "Opens or closes the ADM authoring window.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
@@ -3913,6 +3916,18 @@ namespace gnubase::app
 			return;
 		}
 		openWindow(m_arrangerWindow, "arranger", "Arranger", {640, 360}, "arranger-editor.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleAdmAuthoring()
+	{
+		if (m_shell.find(m_admWindow) != nullptr)
+		{
+			m_shell.close(m_admWindow);
+			m_docking.saveWindows();
+			return;
+		}
+		openWindow(m_admWindow, "admAuthoring", m_strings.text("adm.title"), {760, 420}, "adm-authoring.rml").Show();
 		m_docking.saveWindows();
 	}
 
