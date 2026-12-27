@@ -7,6 +7,7 @@
 #include "platform/audio/device.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 
 namespace gnubase::engine
@@ -50,6 +51,10 @@ namespace gnubase::engine
 		int lockedCode() const { return m_locked ? m_code : -1; }
 		static time::FrameRate rateOf(int code, time::FrameRate project) noexcept;
 
+		// Audio thread, with Auto-Detect Frame Rate Changes: the frame rate change that stopped playback, as
+		// (old code << 8) | new code, or -1 for none; any thread takes it.
+		int takeRateChange() noexcept { return m_rateChange.exchange(-1, std::memory_order_acq_rel); }
+
 		// The start or move that waits for its cue: any thread but the audio thread reads its target and answers it.
 		CuedChase& chase() { return m_chase; }
 
@@ -72,5 +77,6 @@ namespace gnubase::engine
 		// Where the timecode is at the current block's first frame, once it is known (m_known).
 		time::Samples m_target = 0;
 		CuedChase m_chase;
+		std::atomic<int> m_rateChange{-1}; // takeRateChange: a change that stopped playback, packed codes
 	};
 }

@@ -197,6 +197,35 @@ namespace gnubase::plugin::remote
 			error = "the plugin host sent invalid plugin info";
 			return false;
 		}
+		if (m_audioSource && !openIn(binding, *m_audioSource, error))
+		{
+			release(binding, false);
+			return false;
+		}
+		return true;
+	}
+
+	bool RemotePlugin::openIn(Binding& binding, const AudioSource& source, std::string& error) const
+	{
+		Writer writer;
+		write(writer, source);
+		const HostConnection::Reply reply = call(binding, Message::OpenAudioSource, writer.data(), m_deadlines.job);
+		Reader reader(reply.body);
+		if (reply.ok && reader.u8() != 0 && reader.ok())
+			return true;
+		error = "the plugin cannot open the audio: " + (reply.ok ? std::string("refused") : reply.error);
+		return false;
+	}
+
+	bool RemotePlugin::openAudioSource(const AudioSource& source)
+	{
+		rt::assertNotRealtime("RemotePlugin::openAudioSource");
+		const std::scoped_lock calls(m_callMutex);
+		const std::shared_ptr<Binding> current = binding();
+		std::string error;
+		if (!current->created || current->active || m_audioSource || !openIn(*current, source, error))
+			return false;
+		m_audioSource = source;
 		return true;
 	}
 
@@ -757,7 +786,7 @@ namespace gnubase::plugin::remote
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
 			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener,
-			LowLatency, NoteExpressions>(this, id);
+			LowLatency, NoteExpressions, RandomAccess>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
