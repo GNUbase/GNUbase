@@ -3378,7 +3378,8 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+			{
+				Json entry = {{"id", parameter.info.id}, {"name", parameter.info.name},
 					{"module", parameter.info.module}, {"unit", parameter.info.unit},
 					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
 					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
@@ -3387,8 +3388,11 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}, {"changed", parameter.changed},
-					{"set", parameter.set ? Json(*parameter.set) : Json(nullptr)}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}};
+				if (parameter.known)
+					entry["set"] = parameter.set ? Json(*parameter.set) : Json(nullptr);
+				list.push_back(std::move(entry));
+			}
 			return list;
 		}
 	}
