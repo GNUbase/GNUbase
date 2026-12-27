@@ -5,6 +5,7 @@
 #include "uiapp.h"
 
 #include "engine/plugins/hostmanager.h"
+#include "engine/time/tempomap.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -293,6 +294,45 @@ TEST_CASE("the labels and lists of the inspector show on one line, cut off ones 
 	step(app);
 	CHECK_THAT(tooltip(app, select), ContainsSubstring(name));
 	app.screenshot("uifit-inspector-" + language + (dpRatio > 1.0F ? "-150" : ""), {1000, 684});
+}
+
+TEST_CASE("zero-padded positions fit their displays (#3162)", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "infoLine", true);
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id");
+	const auto part =
+		app.call("midiPart.add", {{"track", track}, {"position", time::g_ticksPerQuarter}, {"length", 480}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	app.call("track.add", {{"type", "ruler"}});
+	REQUIRE(app.waitUntil([&] { return all(app, "#track-list textdisplay.time-offset").size() == 1; }));
+	display.select({part});
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return one(app, "#info-line textdisplay[field=start]").GetAttribute<Rml::String>("value", "") ==
+				"0001.02.01.000";
+		}));
+	for (const std::string& theme : test::themes(GNUBASE_RESOURCES_DIR))
+	{
+		setTheme(app, theme);
+		size_t positions = 0;
+		for (Rml::Element* shown : all(app, "textdisplay"))
+		{
+			const auto text = shown->GetAttribute<Rml::String>("value", "");
+			if (!shown->IsVisible(true) || std::count(text.begin(), text.end(), '.') != 3)
+				continue;
+			++positions;
+			INFO(theme << ": " << shown->GetAddress() << ", " << text);
+			CHECK(text.size() == 14);
+			CHECK(
+				static_cast<float>(Rml::ElementUtilities::GetStringWidth(shown, text)) <= shown->GetBox().GetSize().x);
+		}
+		CHECK(positions >= 6); // three on the info line, the ruler track's offset and at least two locators
+	}
 }
 
 TEST_CASE("the track list's name field shows the whole name, centred (#3166)", "[ui]")

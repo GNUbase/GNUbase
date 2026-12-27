@@ -302,7 +302,7 @@
 
 .list-cell[field=start], .list-cell[field=end], .list-cell[field=length]
 {
-	flex-basis: 64dp;
+	flex-basis: 100dp; /* a zero-padded position, 0004.03.03.003 */
 }
 
 .list-cell[field=attributes]

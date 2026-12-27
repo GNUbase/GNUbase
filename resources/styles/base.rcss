@@ -2398,6 +2398,15 @@ meter .meter-peak
 	padding: 0 2dp;
 }
 
+/* Lists of a few short words: as much of the word as there is room for, without an ellipsis in its place. */
+.track-list .track-controls select.marker-menu selectvalue, .track-list .track-controls select.midi-channel selectvalue,
+.track-list .track-controls select.signature-options selectvalue, .track-list .track-controls select.tempo-type selectvalue
+{
+	margin-right: 20dp;
+	padding-left: 2dp;
+	text-overflow: clip;
+}
+
 /* The signature track's Signature Track Options (docs/features/signature-track.md), next to Lock. */
 .track-list .track-controls select.signature-options
 {
