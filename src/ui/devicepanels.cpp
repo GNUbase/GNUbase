@@ -51,7 +51,7 @@ namespace gnubase::ui
 
 		Rml::Property dp(int value)
 		{
-			return Rml::Property(static_cast<float>(value), Rml::Unit::DP);
+			return {static_cast<float>(value), Rml::Unit::DP};
 		}
 
 		// A control of a panel (midi.devices): its name, its widget at its default and the value it has. One the

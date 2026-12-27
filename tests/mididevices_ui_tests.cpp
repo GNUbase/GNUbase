@@ -1095,8 +1095,8 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 		const Json object = objectBox(4);
 		const int targetX = stageBox().at("x").get<int>() + 200;
 		const int targetY = stageBox().at("y").get<int>() + 120;
-		const int dx = targetX - (object.at("x").get<int>() + object.at("width").get<int>() / 2);
-		const int dy = targetY - (object.at("y").get<int>() + object.at("height").get<int>() / 2);
+		const int dx = targetX - (object.at("x").get<int>() + (object.at("width").get<int>() / 2));
+		const int dy = targetY - (object.at("y").get<int>() + (object.at("height").get<int>() / 2));
 		app.ui().drag(panel, {objectOf(addedName), 0, std::nullopt}, {"", 0, ui::Point{targetX, targetY}}, {});
 		apply();
 		REQUIRE(app.waitUntil([&] { return extra().at("x") == before.at("x").get<int>() + dx; }));
@@ -1131,8 +1131,8 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	// A handle resizes the object, by where the mouse goes from the handle's centre.
 	{
 		const Json handle = box(objectOf(addedName) + " .panel-handle.se");
-		const int targetX = handle.at("x").get<int>() + handle.at("width").get<int>() / 2 + 16;
-		const int targetY = handle.at("y").get<int>() + handle.at("height").get<int>() / 2 + 16;
+		const int targetX = handle.at("x").get<int>() + (handle.at("width").get<int>() / 2) + 16;
+		const int targetY = handle.at("y").get<int>() + (handle.at("height").get<int>() / 2) + 16;
 		app.ui().drag(panel, {objectOf(addedName) + " .panel-handle.se", 0, std::nullopt},
 			{"", 0, ui::Point{targetX, targetY}}, {});
 		apply();
@@ -1213,7 +1213,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 		app.ui().click(panel,
 			{"", 0,
 				ui::Point{notes.at("x").get<int>() + notes.at("width").get<int>() - 8,
-					notes.at("y").get<int>() + notes.at("height").get<int>() / 2}},
+					notes.at("y").get<int>() + (notes.at("height").get<int>() / 2)}},
 			ui::MouseButton::Left, 1, {});
 	}
 	app.ui().key(panel, "Delete");
@@ -1226,7 +1226,7 @@ TEST_CASE("the Edit Panel window places, sizes and aligns a panel's objects", "[
 	REQUIRE(app.waitUntil([&] { return elements(app, "#panel-stage .panel-object", panel).size() == 4; }));
 	{
 		const size_t rows = elements(app, ".control-row", panel).size();
-		type("input[control=\"" + std::to_string(rows) + "\"][field=\"color\"]", "#ff0000");
+		type(R"sel(input[control=")sel" + std::to_string(rows) + R"sel("][field="color"])sel", "#ff0000");
 		apply();
 		const auto addedBackground = [&]
 		{
