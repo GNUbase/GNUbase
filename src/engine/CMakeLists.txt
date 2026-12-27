@@ -316,6 +316,7 @@ audiofile/videoinfo.cpp audiofile/videoinfo.h
 	clock.cpp clock.h
 	controllerautomation.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
+	dawproject/noteexpressions.cpp dawproject/noteexpressions.h
 	document/arranger.cpp
 	document/audiofilecommands.cpp
 	document/audiofunctions.cpp document/audiofunctions.h

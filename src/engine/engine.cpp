@@ -217,7 +217,7 @@ namespace gnubase::engine
 		m_pluginManager->onInProject([this] { return pluginsIn(m_project->project()); });
 		m_cdDrives = cd::drives;
 		registerAudioCdCommands(*this, *m_jobs, *m_project, m_cdDrives);
-		registerMediaLibraryCommands(*this, *m_jobs);
+		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
 		registerVideoSettingCommands(*this, *m_settings); // video.get, video.set (#198)
