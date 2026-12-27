@@ -491,6 +491,9 @@ Features beyond any single format go into extensions under the same mechanism. B
   instance that loads a state saved while it was on. The VST3 adapter keeps the parameter's own value for that, in the
   `.vstpreset` in a chunk of its own (`GNUl`).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches asks the running instance of the track's plugin instrument.
+- **`gnubase.random-access`** (`RandomAccess`, #185): the plugin edits an audio file as a whole and plays the edited
+  audio at the transport's position; its state is its edits then ([extensions.md](features/extensions.md)). The CLAP and
+  VST3 adapters offer it for plugins with ARA 2.
 - **Inline display** (proposed): a small display that the mixer draws in the plugin's slot, such as a compressor's curve. The plugin hands over the curves' points, as in CLAP's draft `mini-curve-display`, which maps to it, and the UI draws them in the theme's colors; the LV2 inline-display extension maps to it with a bitmap.
 - **Controller hints** (proposed): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
 - **`gnubase.builtin.tempo-map`** (`processors::HostTempoMap`, built-in plugins only): the engine's tempo map for the block, so the built-in MIDI effects find the tempo at any frame, also under ramps (#1380). A plugin in a host process can't share the engine's map; third-party MIDI effects need the map in the transport or an extension that carries it.
@@ -521,7 +524,7 @@ Features that need no extension, because the engine builds them on the core for 
 8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
 9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones have ids from `g_firstPluginExpression` on, with their names and ranges in `NoteExpressions` (#1516). Open: telling the host that they changed (`kNoteExpressionChanged`), and texts for their values.
 10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
-11. **ARA** (#185) and LV2 UIs that need direct access to the plugin instance: both work inside the host process, but ARA's document controller also needs the engine's audio sources across the IPC, which ARA's own IPC support may cover.
+11. **ARA** (decided in #185): the document controller works inside the host process, which reads the audio files itself; the engine only sees `RandomAccess`. LV2 UIs that need direct access to the plugin instance work inside the host process too.
 
 ## Implementation steps
 
@@ -532,7 +535,7 @@ Each step comes with its tests first.
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
-   `TrackInfoListener`, `LowLatency` and `NoteExpressions` follow; the extension-id coverage test checks every plugin
+   `TrackInfoListener`, `LowLatency`, `NoteExpressions` and `RandomAccess` follow; the extension-id coverage test checks every plugin
    extension except
    `MenuPopup`, which the proxy doesn't offer yet, while `HostGui` waits for editors (#69), and `HostContextMenu`,
    `HostMenuPopup` and `MenuPopup` for their way through the host process (#2741)). Tests run a built-in plugin through proxy
@@ -543,7 +546,7 @@ Each step comes with its tests first.
 7. **CLAP adapter (#67)**, then **VST3 adapter (#68)**, each with the format mapping above. **New: shared adapter helpers**: notes to MIDI 1.0, MPE and MIDI 2.0, splitting blocks at events, transport conversion, used by every adapter.
 8. **Parameters and automation (#70)**, **delay compensation (#71)**, **state and presets (#72)**, **instruments (#73)**, **side-chains (#74)**, **editors (#69)**, **MCP tools (#75)**, **crash recovery (#65)**, **IPC budget (#76)**.
 9. **More formats (#148 AU; the LV2 and FST adapters, #149 and #150, are there: [features/lv2-adapter.md](features/lv2-adapter.md), [features/fst-adapter.md](features/fst-adapter.md))** and the bridge for x86-64 plugins on Apple Silicon (#152; the others are there: [features/plugin-bridges.md](features/plugin-bridges.md)).
-10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175), ARA (#185).
+10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175).
 
 ## Alternatives considered
 

@@ -3423,7 +3423,14 @@ TEST_CASE("undoing and redoing parameter.set gives a hosted plugin the value fro
 	if (!active)
 	{
 		run(session.client, "plugin.set", {{"slot", session.slot}, {"active", false}});
-		session.settle();
+		// Values set while it is still being switched off reach the plugin only once it is.
+		REQUIRE(until(
+			[&]
+			{
+				session.settle();
+				return run(session.client, "plugin.get", {{"slot", session.slot}}).at("slot").at("status") ==
+					"inactive";
+			}));
 	}
 
 	session.set(first, 3.0);
