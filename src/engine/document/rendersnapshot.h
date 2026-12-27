@@ -638,9 +638,10 @@ namespace gnubase::engine
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
 	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
 	// MIDI tracks in unsilenced play although other channels are soloed, without what they play into being heard for
-	// it.
-	std::unique_ptr<RenderSnapshot> compile(const Project& project, uint64_t revision,
-		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {});
+	// it. liveFaders gives tracks whose faders temporarily use a live value in dB while a write waits for audio.
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {},
+		const std::map<ObjectId, double>& liveFaders = {});
 
 	// The arranger plan of a project: its arranger events and the active chain's steps in samples (arranger.cpp).
 	ArrangerPlan arrangerPlan(const Project& project);

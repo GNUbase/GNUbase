@@ -1713,8 +1713,9 @@ namespace gnubase::engine
 		}
 	}
 
-	std::unique_ptr<RenderSnapshot> compile(const Project& project, uint64_t revision, const RenderSnapshot* previous,
-		uint64_t opened, const std::set<ObjectId>& unsilenced)
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced,
+		const std::map<ObjectId, double>& liveFaders)
 	{
 		auto snapshot = std::make_unique<RenderSnapshot>();
 		snapshot->revision = revision;
@@ -1884,7 +1885,8 @@ namespace gnubase::engine
 				render.slots.push_back(
 					insertSlot(project, slot, slotIndex < channel.preFaderSlots, sideChainDestinations));
 			}
-			render.volume = volumeGain(channel.volume);
+			const auto liveFader = liveFaders.find(track.id);
+			render.volume = volumeGain(liveFader != liveFaders.end() ? liveFader->second : channel.volume);
 			render.pan = channel.pan;
 			render.stereoPanner = channel.panner;
 			render.panLeft = channel.panLeft;
@@ -2410,7 +2412,11 @@ namespace gnubase::engine
 				played.target.channel = static_cast<uint8_t>(*on);
 			// What the fader shows (automation.values): its own curve, without the VCA faders' below.
 			if (lane.target.type == AutomationTargetType::Volume)
+			{
 				snapshot->faders.emplace_back(track.channel, played);
+				if (liveFaders.count(lane.track) != 0)
+					continue; // leave the channel's own curve out before applying its VCA faders
+			}
 			if (vca)
 			{
 				vcaCurves[track.channel] = std::move(played.points);

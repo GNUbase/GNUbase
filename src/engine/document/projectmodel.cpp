@@ -6123,7 +6123,7 @@ namespace gnubase::engine
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
-		if (m_automationPasses.empty())
+		if (m_automationPasses.empty() && m_pendingFaderWrites.empty())
 			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
@@ -6831,6 +6831,7 @@ namespace gnubase::engine
 
 	void ProjectModel::endPassOfLane(Project& project, CommandContext& context, ObjectId laneId)
 	{
+		m_pendingFaderWrites.erase(laneId);
 		const auto pass = m_automationPasses.find(laneId);
 		if (pass == m_automationPasses.end())
 			return;
@@ -7684,6 +7685,7 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
+				const size_t pendingFaders = m_pendingFaderWrites.size();
 				// automation.set in a transaction changes these: a failed one puts them back.
 				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
@@ -7700,6 +7702,8 @@ namespace gnubase::engine
 					if (context.unchanged())
 					{
 						m_project = std::move(before);
+						if (pendingFaders != m_pendingFaderWrites.size())
+							publishAsSaved(); // restore a fader's reading after a cancelled or blocked write
 						keepAutomationUserSettings(engine, context, automationSettings);
 						return result;
 					}
@@ -8050,30 +8054,13 @@ namespace gnubase::engine
 	void ProjectModel::compileAndPublish()
 	{
 		m_project.cycle = m_cycle;
-		auto compiled = compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision);
 		// A fader moved while the old audio drains still controls that audio. Its recorded curve stays intact.
-		const auto useLiveFader = [&](ObjectId track, double decibels)
-		{
-			auto& channels = compiled->channels;
-			const auto channel = std::find_if(channels.begin(), channels.end(),
-				[track](const RenderChannel& rendered) { return rendered.track == track; });
-			if (channel != channels.end())
-			{
-				channel->volume = volumeGain(decibels);
-				auto& lanes = channel->automation;
-				lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [](const RenderAutomationLane& rendered)
-								{ return rendered.target.type == AutomationTargetType::Volume; }),
-					lanes.end());
-			}
-		};
+		std::map<ObjectId, double> liveFaders;
 		for (const auto& [id, pending] : m_pendingFaderWrites)
-		{
-			const auto lane = m_project.automation.find(id);
-			if (lane == m_project.automation.end())
-				continue;
-			useLiveFader(lane->second.track, pending.value);
-		}
-		m_snapshots.publish(std::move(compiled));
+			if (const auto lane = m_project.automation.find(id); lane != m_project.automation.end())
+				liveFaders.emplace(lane->second.track, pending.value);
+		m_waitsForFaderWrites = !liveFaders.empty();
+		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision, {}, liveFaders));
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto plays = [](const auto& each) { return !each.automation.empty(); };
 		m_playsAutomation = !snapshot.faders.empty() ||
@@ -10498,7 +10485,8 @@ namespace gnubase::engine
 				"fill options "
 				"(automation.set): in touch mode the parameter returns to the previously set value, in latch and "
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
-				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
+				"with a terminator point (reference manual pp. 885-887, 881). Cancels a waiting fader write on the "
+				"lane. This is the control released in touch "
 				"mode, or Write clicked while automation is written (p. 885); it also lets a lane write again that a "
 				"locate or the cycle punched out while its control was held, as the released of channel.set and "
 				"parameter.set does on the mouse button up. Passes also punch out when playback "
@@ -10833,12 +10821,9 @@ namespace gnubase::engine
 				bool wrote = writeControllerAutomation(project, context, transport);
 				wrote = flushPluginChanges(project, context, transport) || wrote;
 				wrote = endLappedPasses(project, context, transport) || wrote;
-				const size_t pending = m_pendingFaderWrites.size();
 				wrote = resumeFaderWrites(project, context, transport) || wrote;
 				if (!wrote)
 				{
-					if (pending != m_pendingFaderWrites.size())
-						publishAsSaved();    // restore a fader's reading after a blocked or cancelled write
 					context.markUnchanged(); // nothing ended: no modified project without an undo step
 					context.leaveOutOfLog(); // the engine's own run that changed nothing
 				}

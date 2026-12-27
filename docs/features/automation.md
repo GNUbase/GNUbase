@@ -162,7 +162,8 @@ moved on, it is dropped before it opens or extends a pass, so it can't erase the
 gesture's end is never dropped: a stale end still releases the lane, as of now, where the locate ended the pass, not at
 its old sample (#2541). With path latency, a fader pass keeps its last value through the jump's origin, and moves while
 the old audio drains are heard without writing until audio from the target reaches the fader, where a new touch or a
-continuing pass starts at the target with the fader's current value (#71).
+continuing pass starts at the target with the fader's current value (#71). Releasing a touch or punching out while a
+fader write waits cancels it and restores playback of the lane.
 
 - **Letting go of a control** (#2873, pp. 885, 894). `automation.release` does what `released` does without sending a
   value: its `controls` name the controls as the parameters of `channel.set`, `bus.set` and `parameter.set` do. The UI
@@ -489,7 +490,9 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   announced passes.
 - `tests/automation_tests.cpp` also checks that a fader's move and touch release land at the delayed audio's position,
   and that behind a latency plugin a locate or cycle jump keeps the previous pass's end and defers the next pass to the
-  target, with and without Continue Writing on Transport Jump and with a control touched while the old audio drains.
+  target, with and without Continue Writing on Transport Jump and with a control touched while the old audio drains. It
+  checks that releasing or punching out a waiting touch preserves the curve and restores its playback, and that static
+  and automated VCA volume still apply while the fader plays the live value.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at
