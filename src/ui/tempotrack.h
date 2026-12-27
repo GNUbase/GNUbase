@@ -86,7 +86,7 @@ namespace gnubase::ui
 	class TempoCurve final : private Rml::EventListener
 	{
 	public:
-		TempoCurve(EngineBinding& binding, Rml::Element& parent);
+		TempoCurve(EngineBinding& binding, const StringTable& strings, Rml::Element& parent);
 		~TempoCurve() override;
 		TempoCurve(const TempoCurve&) = delete;
 		TempoCurve& operator=(const TempoCurve&) = delete;
@@ -164,6 +164,7 @@ namespace gnubase::ui
 		void send(const char* command, engine::Json parameters, std::function<void()> done = {});
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_element;
 		Curve* m_line = nullptr;
 		Curve* m_fixed = nullptr;
@@ -224,7 +225,8 @@ namespace gnubase::ui
 	class TempoEditor final : private Rml::EventListener
 	{
 	public:
-		TempoEditor(engine::Engine& engine, EngineBinding& binding, Rml::ElementDocument& document);
+		TempoEditor(
+			engine::Engine& engine, EngineBinding& binding, const StringTable& strings, Rml::ElementDocument& document);
 		~TempoEditor() override;
 		TempoEditor(const TempoEditor&) = delete;
 		TempoEditor& operator=(const TempoEditor&) = delete;
@@ -250,6 +252,7 @@ namespace gnubase::ui
 
 		engine::Engine& m_engine;
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_document;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::unique_ptr<TempoCurve> m_curve;

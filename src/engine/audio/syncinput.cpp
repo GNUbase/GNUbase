@@ -12,6 +12,14 @@ namespace gnubase::engine
 		{
 			return rate.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0);
 		}
+
+		// Whether the message is MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7).
+		bool isFullFrame(const audio::MidiMessage& message) noexcept
+		{
+			return message.size >= 10 && message.bytes[0] == 0xF0 && message.bytes[1] == 0x7F &&
+				message.bytes[2] == 0x7F && message.bytes[3] == 0x01 && message.bytes[4] == 0x01 &&
+				message.bytes[9] == 0xF7;
+		}
 	}
 
 	time::FrameRate SyncFollower::rateOf(int code, time::FrameRate project) noexcept
@@ -89,13 +97,55 @@ namespace gnubase::engine
 		m_chase.takeAnswers();
 		uint32_t offset = 0;
 		bool received = false;
+		bool quarters = false; // quarter frames came in this block
+		bool full = false;     // a full frame came in this block
 		for (const audio::MidiMessage& message : timecode)
 		{
-			if (message.bytes[0] != 0xF1 || message.size < 2 || blockStart + message.offset < m_ignoreUntil)
+			const int64_t at = blockStart + message.offset;
+			if (at < m_ignoreUntil)
 				continue;
-			receive(message.bytes[1], blockStart + message.offset, projectRate);
-			offset = message.offset;
-			received = true;
+			if (message.bytes[0] == 0xF1 && message.size >= 2)
+			{
+				receive(message.bytes[1], at, projectRate);
+				offset = message.offset;
+				received = true;
+				quarters = true;
+			}
+		}
+		// MTC's full-frame SysEx (F0 7F 7F 01 01 hr mn ss ff F7), when no quarter frames came in the same block — they
+		// carry the position then, and the full frame beside them would count it twice. A full frame says where the
+		// master is now, so it ends the run — only quarter frames count towards the lock — and gives the position
+		// without locking: while playback stands, it moves the cursor there. While locked it is ignored altogether:
+		// only quarter frames move playback and keep it going, so a master that winds sends no full frames through,
+		// and one that stops is left to the drop-out.
+		if (!quarters && !m_locked)
+		{
+			for (const audio::MidiMessage& message : timecode)
+			{
+				if (!isFullFrame(message))
+					continue;
+				const int64_t at = blockStart + message.offset;
+				if (at < m_ignoreUntil)
+					continue;
+				const uint8_t hours = message.bytes[5];
+				const int code = (hours >> 5) & 3;
+				time::Timecode whole;
+				whole.hours = hours & 0x1F;
+				whole.minutes = message.bytes[6];
+				whole.seconds = message.bytes[7];
+				whole.frames = message.bytes[8];
+				// Where the master is now: the frame's first quarter frame, not the last one's of a timecode.
+				const int64_t quarter = time::toFrameNumber(whole, rateOf(code, projectRate)) * 4;
+				m_last = at;
+				m_piece = 7;
+				m_run = 0; // a full frame ends the run: only quarter frames count towards the lock
+				m_quarter = quarter;
+				m_known = true;
+				m_code = code;
+				offset = message.offset;
+				received = true;
+				full = true;
+			}
 		}
 		const time::FrameRate rate = rateOf(m_code < 0 ? 1 : m_code, projectRate);
 		const double perQuarter = sampleRate / quartersPerSecond(rate);
@@ -128,19 +178,24 @@ namespace gnubase::engine
 			return g_keep;
 		}
 		// Where the timecode is at this block's first frame: from the quarter frames that came in, or one block on
-		// from the last block's, as the timecode runs at the audio clock's speed.
+		// from the last block's, as the timecode runs at the audio clock's speed. A full frame says where the master
+		// is now, and one from a standing master doesn't run on while the block plays: its position alone is where
+		// the cursor goes (g_locate).
 		if (received)
 			m_target =
 				std::llround(((static_cast<double>(m_quarter) / quartersPerSecond(rate)) - startTime) * sampleRate) +
-				(frames - offset) + latency;
+				(full ? 0 : (frames - offset) + latency);
 		else
 			m_target += frames;
-		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it.
+		// Lock, or while locked a jump of the timecode or a drift of more than a frame, moves playback to it. A full
+		// frame while playback stands only moves the cursor: it doesn't lock.
 		time::Samples to = g_keep;
 		if (!m_locked)
 		{
 			if (m_run >= int64_t{4} * options.lockFrames && m_target >= 0)
 				to = m_target;
+			else if (full && !playing && m_target >= 0)
+				return g_locate; // the cursor goes to the full frame's position, playback doesn't start
 		}
 		else if (static_cast<double>(std::llabs(m_target - position)) > 4.0 * perQuarter)
 		{
