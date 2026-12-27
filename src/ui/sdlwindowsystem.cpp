@@ -301,6 +301,9 @@ namespace gnubase::ui
 		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 		// On Windows, mouse pointers with pictures for several scales show the one for the monitor's scale.
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
+		// The click that gives a window the keyboard focus also acts on what is under it. SDL throws it away by
+		// default.
+		SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
 		m_windowPositionsKnown = std::string(driver()) != "wayland";
@@ -1085,6 +1088,13 @@ namespace gnubase::ui
 			{
 				m_altHeldOnGaining = 0;
 				return std::nullopt;
+			}
+			// A button goes down where the event says, not where the mouse was seen last: macOS sends no motion for a
+			// click on a window that stays behind another, and a drag must not start from the old position.
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+			{
+				const Point at = pixelsOf(window, event.button.x, event.button.y);
+				target->second->ProcessMouseMove(at.x, at.y, RmlSDL::GetKeyModifierState());
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
 				m_leftHeld.insert(id);

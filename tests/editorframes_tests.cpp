@@ -253,6 +253,10 @@ TEST_CASE("an embedded editor opens in a frame window of its host process", "[in
 	CHECK(contentOf(view) == std::pair<uint32_t, uint32_t>(640, 480)); // it got a parent of its final size
 	CHECK(GetWindow(frame, GW_OWNER) == nullptr);
 	CHECK((GetWindowLongPtrW(frame, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0);
+	// The click that activates the frame also goes to what is under it (WM_LBUTTONDOWN in lParam's high word).
+	for (HWND clicked : {frame, view})
+		CHECK(SendMessageW(clicked, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(frame),
+				  MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)) == MA_ACTIVATE);
 	// Tests' frames don't show on a monitor.
 	CHECK(MonitorFromWindow(frame, MONITOR_DEFAULTTONULL) == nullptr);
 
