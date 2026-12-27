@@ -1582,9 +1582,9 @@ TEST_CASE("an LFO on a follower's gain renders the same whatever the block size"
 		const ObjectId follower = run(client, "modulator.add",
 			{{"track", track}, {"type", "envelopeFollower"},
 				{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
-								 .at("modulator")
-								 .at("id")
-								 .get<ObjectId>();
+									  .at("modulator")
+									  .at("id")
+									  .get<ObjectId>();
 		run(client, "modulator.connect",
 			{{"modulator", lfo}, {"depth", 1.0},
 				{"target", {{"type", "modulator"}, {"modulator", follower}, {"parameter", "gain"}}}});
