@@ -528,6 +528,20 @@ TEST_CASE("a window keeps drawing while its document animates", "[unit]")
 	CHECK_FALSE(ui.shell.idleTimeout().has_value());
 }
 
+TEST_CASE("following values takes a step a frame period after the last, whatever a frame's work takes", "[unit]")
+{
+	Ui ui({primary()});
+	ui.shell.open(at({100, 100, 800, 600}));
+	ui.shell.eachStep(
+		[]
+		{
+			std::this_thread::sleep_for(milliseconds(5));
+			return true;
+		});
+	ui.shell.step(milliseconds(0));
+	CHECK(ui.shell.idleTimeout().value_or(milliseconds::max()) <= ui::g_framePeriod - milliseconds(4));
+}
+
 TEST_CASE("the shell records how long the frames it drew took", "[unit]")
 {
 	Ui ui({primary()});

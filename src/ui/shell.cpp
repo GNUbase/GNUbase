@@ -595,7 +595,15 @@ namespace gnubase::ui
 			const std::function<bool()> task = m_stepTasks[i];
 			following = task() || following;
 		}
-		m_nextFrame = following ? Clock::now() + g_framePeriod : Clock::time_point::max();
+		// A period after the frame before was due, not after this one's work, which would make every frame longer by
+		// it.
+		if (!following)
+			m_nextFrame = Clock::time_point::max();
+		else if (const Clock::time_point due = now;
+			m_nextFrame > due + g_framePeriod || m_nextFrame + g_framePeriod < due)
+			m_nextFrame = due + g_framePeriod; // the first one, or one that came late: from now on
+		else if (m_nextFrame <= due)
+			m_nextFrame += g_framePeriod;
 
 		now = Clock::now();
 		m_updating = 0.0;

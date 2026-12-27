@@ -53,6 +53,10 @@ namespace gnubase::ui::widgets
 	// A part of a widget, which the themes draw by its class, e.g. a knob's pointer.
 	Rml::Element* appendPart(Rml::Element& parent, const std::string& className);
 
+	// Shows a text in an element that has no other content. A text without spaces that takes the space of the one
+	// before, such as the time during playback, is changed in place: others have RmlUi lay out the whole document.
+	void showText(Rml::Element& element, const std::string& text);
+
 	// A drop-down list's choices: each option's value and text.
 	using Options = std::vector<std::pair<std::string, std::string>>;
 

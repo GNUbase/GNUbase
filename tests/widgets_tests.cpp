@@ -14,9 +14,11 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
@@ -50,6 +52,38 @@ namespace
 	{
 		return {"", 0, ui::Point{x, y}};
 	}
+
+	// Counts the layouts of the document it is put into: RmlUi lays out a document as a whole (#3177).
+	class LayoutProbe
+	{
+	public:
+		explicit LayoutProbe(Rml::ElementDocument& document)
+		{
+			Rml::Factory::RegisterElementInstancer("layoutprobe", &m_instancer);
+			document.AppendChild(document.CreateElement("layoutprobe"))->SetProperty("display", "block");
+		}
+
+		// The layouts since the last call.
+		static int take() { return std::exchange(count(), 0); }
+
+	private:
+		static int& count()
+		{
+			static int layouts = 0;
+			return layouts;
+		}
+
+		class Counter final : public Rml::Element
+		{
+		public:
+			using Rml::Element::Element;
+
+		protected:
+			void OnLayout() override { ++count(); }
+		};
+
+		inline static Rml::ElementInstancerGeneric<Counter> m_instancer;
+	};
 
 	// The one element that the selector matches, as MCP's ui_dom shows it.
 	Json element(test::UiApp& app, const std::string& selector)
@@ -572,28 +606,97 @@ TEST_CASE("meters show the level and the peak in dB", "[ui]")
 	// -60 to 6 dB over 120 pixels: -12 dB is 87 pixels up, the peak at -6 dB 98 pixels up.
 	const Json meter = page.box("#left");
 	const int bottom = meter.at("y").get<int>() + meter.at("height").get<int>();
+	// The level is as tall as the meter, which crops what hangs out below.
 	const Json level = page.box("#left .meter-level");
-	CHECK(level.at("height").get<int>() == 87);
-	CHECK(level.at("y").get<int>() + level.at("height").get<int>() == bottom);
+	CHECK(level.at("height").get<int>() == 120);
+	CHECK(level.at("y").get<int>() == bottom - 87);
 	const Json fill = page.box("#left .meter-level .meter-fill");
 	CHECK(fill.at("height").get<int>() == 120);
 	CHECK(fill.at("y").get<int>() + fill.at("height").get<int>() == bottom);
 	CHECK(page.box("#left .meter-peak").at("y").get<int>() == bottom - 98);
 
 	// A meter without a level shows none; values arrive as attributes, e.g. once a frame from the engine.
-	CHECK(page.box("#right .meter-level").at("height").get<int>() == 0);
+	const auto up = [&page, bottom](const std::string& bar) { return bottom - page.box(bar).at("y").get<int>(); };
+	CHECK(up("#right .meter-level") == 0);
+	const LayoutProbe probe(*page.document);
 	const ui::Image silent = app.ui().screenshot(std::nullopt, at("#right"));
+	CHECK(LayoutProbe::take() > 0);
 	page.document->GetElementById("right")->SetAttribute("value", "0");
-	CHECK(app.waitUntil([&page] { return page.box("#right .meter-level").at("height").get<int>() == 109; }));
+	page.document->GetElementById("right")->SetAttribute("peak", "0");
+	CHECK(app.waitUntil([&up] { return up("#right .meter-level") == 109; }));
+	CHECK(LayoutProbe::take() == 0); // once a frame for every meter, so without laying out the document (#3177)
 	CHECK_FALSE(test::compareImages(app.ui().screenshot(std::nullopt, at("#right")), silent, {8}).equal);
 
 	// The RMS level shows over the level up to its height, and only with an rms attribute.
-	CHECK(page.box("#left .meter-rms").at("height").get<int>() == 0);
+	CHECK(up("#left .meter-rms") == 0);
 	page.document->GetElementById("left")->SetAttribute("rms", "-27");
-	CHECK(app.waitUntil([&page] { return page.box("#left .meter-rms").at("height").get<int>() == 60; }));
-	const Json rms = page.box("#left .meter-rms");
-	CHECK(rms.at("y").get<int>() + rms.at("height").get<int>() == bottom);
+	CHECK(app.waitUntil([&up] { return up("#left .meter-rms") == 60; }));
+	CHECK(up("#left .meter-rms .meter-fill") == 120);
 	CHECK(page.box("#left .meter-rms .meter-fill").at("height").get<int>() == 120);
+}
+
+TEST_CASE("a text that fits the space of the one before changes without a layout of the document", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	const LayoutProbe probe(*page.document);
+	Rml::Element* position = page.document->GetElementById("position");
+	const auto show = [&](const std::string& text)
+	{
+		position->SetAttribute("value", text);
+		return app.ui().screenshot(std::nullopt, at("#position"));
+	};
+	const ui::Image wide = show("888.8.8.888");
+	CHECK(LayoutProbe::take() > 0);
+	const ui::Image narrow = show("111.1.1.111"); // narrower where the digits' widths differ, right-aligned still
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "111.1.1.111");
+	const ui::Image back = show("888.8.8.888");
+	CHECK(LayoutProbe::take() == 0);
+	CHECK(test::compareImages(back, wide, {8}).equal);
+	CHECK_FALSE(test::compareImages(narrow, wide, {8}).equal);
+
+	// A layout puts it at the same place.
+	show("111.1.1.111");
+	page.document->GetElementById("pan")->SetProperty("margin-bottom", "1dp");
+	const ui::Image placed = app.ui().screenshot(std::nullopt, at("#position"));
+	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::compareImages(placed, narrow, {8}).equal);
+
+	// One that doesn't fit, or has spaces, which may wrap, is laid out.
+	show("88888888.8.8.888");
+	CHECK(LayoutProbe::take() > 0);
+	show("1 bar");
+	CHECK(LayoutProbe::take() > 0);
+	CHECK(element(app, "#position .textdisplay-text").at("text") == "1 bar");
+}
+
+TEST_CASE("playback moves the project cursor and the time without laying out the project window", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	Rml::ElementDocument* document = app.main().context().GetDocument("project");
+	if (document == nullptr)
+		document = app.main().context().GetFocusElement()->GetOwnerDocument();
+	REQUIRE(document != nullptr);
+	const LayoutProbe probe(*document);
+	Rml::Element* cursor = document->QuerySelector(".project-cursor");
+	REQUIRE(cursor != nullptr);
+	const auto play = [&](int blocks)
+	{
+		for (int i = 0; i < blocks; ++i)
+		{
+			const auto left = cursor->GetProperty<Rml::String>("left");
+			app.call("audio.render", {{"frames", 4800}});
+			REQUIRE(app.waitUntil([&] { return cursor->GetProperty<Rml::String>("left") != left; }));
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+	};
+	app.call("transport.play");
+	play(12);
+	const int before = LayoutProbe::take(); // what starting changes, and texts wider than all before
+	CHECK(before < 12);
+	play(12);
+	CHECK(LayoutProbe::take() <= 1);
 }
 
 namespace

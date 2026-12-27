@@ -1812,6 +1812,30 @@ TEST_CASE("the mixer's setup pane saves and recalls presets, and Reset All bring
 	CHECK(docking.sections("mixer1", "channel") == moved);
 }
 
+TEST_CASE("a mixer's hidden sections have no controls until they are shown", "[ui]")
+{
+	// Hidden elements cost every frame time too, and a strip's controls are some thousand (#3177).
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const ui::WindowId window = openMixer(app, 1);
+	const std::string shown = strip(source.channel);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, shown + " [section=sends]").size() == 1; }));
+	for (const char* section : {"pre", "inserts", "eq", "strip", "sends", "cueSends", "directRouting"})
+	{
+		CAPTURE(section);
+		CHECK(has(element(app, window, shown + " > [section=" + section + "]"), "hidden"));
+		CHECK(elements(app, window, shown + " > [section=" + section + "] *").empty());
+	}
+	CHECK(elements(app, window, shown + " *").size() < 300);
+
+	// One that the window's setup shows gets them.
+	app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	const std::string slot = shown + " [section=sends] [contextmenu=mixer-send-slot-menu]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, slot).empty(); }));
+	CHECK(elements(app, window, shown + " > [section=eq] *").empty());
+}
+
 TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner send channel.set", "[ui]")
 {
 	test::UiApp app({1200, 900});
