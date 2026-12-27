@@ -357,11 +357,13 @@ namespace gnubase::ui
 		const bool on = !sideChain.empty();
 		std::string sources;
 		for (const auto& [channel, name] : sideChainSources())
+		{
 			sources += R"(<option value=")";
-		sources += std::to_string(channel);
-		sources += R"(">)";
-		sources += encode(name);
-		sources += R"(</option>)";
+			sources += std::to_string(channel);
+			sources += R"(">)";
+			sources += encode(name);
+			sources += R"(</option>)";
+		}
 		// Every source shows as its own row (a modulator can have eight, pp. 1075-1076), with its source, level and
 		// pre-fader and one to remove it; one more adds a source.
 		std::string rows;
