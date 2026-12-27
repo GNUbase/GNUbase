@@ -21,6 +21,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -846,6 +847,8 @@ TEST_CASE("mixdown exports skip the plugin latency of their paths", "[integratio
 
 TEST_CASE("clips on a track with a late internal input line up in playback and export", "[integration]")
 {
+	const bool bus = GENERATE(false, true);
+	CAPTURE(bus);
 	RenderSession project;
 	Client& client = project.client;
 	project.addTrack("Parallel");
@@ -854,9 +857,12 @@ TEST_CASE("clips on a track with a late internal input line up in playback and e
 	const auto expected = project.exported(range, "before");
 	REQUIRE(!silent(expected, 0, expected.size()));
 
-	const ObjectId source = run(client, "track.add", {{"type", "group"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId source = (bus ? run(client, "bus.add", {{"direction", "output"}, {"format", "stereo"}}).at("bus")
+								 : run(client, "track.add", {{"type", "group"}}).at("channel"))
+								.at("id")
+								.get<ObjectId>();
 	project.addLatency(source);
-	run(client, "channel.set", {{"channel", clips.channel}, {"inputChannel", source}});
+	run(client, "channel.set", {{"channel", clips.channel}, {"input", source}});
 	run(client, "transport.play");
 	constexpr int64_t rebuildAt = 2048;
 	constexpr int64_t end = g_eventStart + g_eventLength + g_testLatency;
@@ -886,6 +892,8 @@ TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[
 	descriptor.format = "test";
 	descriptor.formatId = "org.gnubase.test.sidechaininstrument";
 	descriptor.name = "GNUbase Test Side-chain Instrument";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
 	descriptor.features = {"instrument"};
 	project.engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
 	const Json destination = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
@@ -900,7 +908,11 @@ TEST_CASE("an instrument's MIDI part plays in time with its late side-chain", "[
 	run(client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
 	const Json part =
 		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 12000}}).at("part").at("id");
-	run(client, "note.add", {{"part", part}, {"position", 1400}, {"length", 900}, {"pitch", 60}, {"velocity", 0.5}});
+	run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", gnubase::test::ticks(1400)}, {"length", gnubase::test::ticks(900)}, {"pitch", 60},
+					{"velocity", 0.5}}}}});
 	run(client, "instrument.setSideChain",
 		{{"channel", channel}, {"sideChain", {{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}}}});
 	const Json range = {{"start", g_eventStart}, {"end", 3000}};

@@ -5439,7 +5439,8 @@ TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing 
 {
 	const bool cycle = GENERATE(false, true);
 	const bool continues = GENERATE(false, true);
-	CAPTURE(cycle, continues);
+	const bool retouch = GENERATE(false, true);
+	CAPTURE(cycle, continues, retouch);
 	OfflinePass pass;
 	pass.previousCurve();
 	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
@@ -5465,13 +5466,20 @@ TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing 
 	REQUIRE(punched.size() == 4);
 	CHECK(punched[2].position == jumpFrom);
 	CHECK(punched[2].value == -3.0);
-	if (!continues)
+	if (!continues && retouch)
 	{
 		pass.release();
 		pass.write(-15.0); // a new touch while the previous position's audio is still at the fader
 		CHECK(!writing(pass.client, pass.lane));
 	}
 	pass.render(64);
+	if (!continues && !retouch)
+	{
+		pass.write(-15.0);
+		CHECK(!writing(pass.client, pass.lane));
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == punched.size());
+		return;
+	}
 	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
 	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
 	CHECK(std::any_of(resumed.begin(), resumed.end(),

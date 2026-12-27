@@ -49,6 +49,7 @@ namespace gnubase::engine::graph
 		BusSource,   // what plays into an output bus with plugin slots, before them: the bus's pre section
 		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 		ClickBus,    // the metronome's click, lined up with the device's output busses; the control room reads it
+		ClipPlayer,  // an audio track's playlist, with a separate input to its strip when it records a graph feed
 	};
 
 	const char* toString(NodeKind kind);

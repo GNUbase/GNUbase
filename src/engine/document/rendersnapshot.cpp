@@ -1702,8 +1702,8 @@ namespace gnubase::engine
 		}
 	}
 
-	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
-		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
+	std::unique_ptr<RenderSnapshot> compile(const Project& project, uint64_t revision, const RenderSnapshot* previous,
+		uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
 		auto snapshot = std::make_unique<RenderSnapshot>();
 		snapshot->revision = revision;

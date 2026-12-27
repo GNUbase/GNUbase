@@ -638,7 +638,7 @@ namespace gnubase::engine
 	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
 	// MIDI tracks in unsilenced play although other channels are soloed, without what they play into being heard for
 	// it.
-	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+	std::unique_ptr<RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {});
 
 	// The arranger plan of a project: its arranger events and the active chain's steps in samples (arranger.cpp).

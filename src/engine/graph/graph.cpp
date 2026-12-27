@@ -63,6 +63,8 @@ namespace gnubase::engine::graph
 			return "busFader";
 		case NodeKind::ClickBus:
 			return "clickBus";
+		case NodeKind::ClipPlayer:
+			return "clipPlayer";
 		}
 		return "unknown";
 	}
@@ -273,6 +275,14 @@ namespace gnubase::engine::graph
 					single.at(static_cast<size_t>(channel.busChannel)) = 0;
 					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
 				}
+			}
+			// The player and the internal feed must reach the strip at the same time. Keep the clips on a separate
+			// input so the strip can still apply the monitor gain to the internal feed alone.
+			if (channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None)
+			{
+				const int player = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::ClipPlayer, channel.id, channel.format, nullptr});
+				graph.audio.push_back({player, entry[i], 0});
 			}
 			// An audio track records what the channel or the output bus it plays from plays, after that one's fader
 			// (reference manual pp. 472-473): its node reaches the track's first node, and is processed before it.

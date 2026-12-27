@@ -304,6 +304,9 @@ namespace gnubase::engine
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
 		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
+		m_audio->setWaitsForFaderWrites([this] { return m_project->waitsForFaderWrites(); });
+		m_project->setFaderWritePosition([this](ObjectId channel, const Json& transport)
+			{ return m_audio->faderWritePosition(channel, transport); });
 		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },

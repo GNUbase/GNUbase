@@ -18,6 +18,7 @@
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/audio/warploader.h"
+#include "engine/automationstamp.h"
 #include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
@@ -202,6 +203,8 @@ namespace gnubase::engine
 		}
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
+		void setWaitsForFaderWrites(std::function<bool()> waits) { m_waitsForFaderWrites = std::move(waits); }
+		FaderWritePosition faderWritePosition(ObjectId channel, const Json& transport);
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -439,6 +442,7 @@ namespace gnubase::engine
 			}
 
 			graph::CompiledGraph graph;
+			std::map<ObjectId, uint32_t> faderDelays;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
 			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
@@ -781,8 +785,8 @@ namespace gnubase::engine
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
 		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
 		// latencies of the graph compiled from desc (#71); before it plays.
-		void delayAutomation(
-			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
+		void delayAutomation(const RenderSnapshot& snapshot, const graph::GraphDesc& desc, Program& program) const;
+		void followFaderWrites(const graph::TransportBlock& transport) noexcept;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		int attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -1246,7 +1250,15 @@ namespace gnubase::engine
 		std::function<void()> m_locateCuedHook;
 		TransportHook m_transportHook;           // setTransportHook
 		std::function<bool()> m_playsAutomation; // setPlaysAutomation
-		uint64_t m_acrossFrames = 0;             // renderAcrossNextGraph
+		std::function<bool()> m_waitsForFaderWrites;
+		struct FaderClock
+		{
+			int64_t start = -1;
+			TransportStamp end;
+		};
+		FaderClock m_faderClock; // written only as blocks run
+		rt::TripleBuffer<FaderClock> m_faderClockForWrites;
+		uint64_t m_acrossFrames = 0; // renderAcrossNextGraph
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

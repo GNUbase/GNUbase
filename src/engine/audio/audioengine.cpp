@@ -449,10 +449,13 @@ namespace gnubase::engine
 					// While it plays (rolling(), as playing() is the command thread's), the command thread announces
 					// what the automation plays, for the controls to show.
 					if (const auto now = std::chrono::steady_clock::now(); m_engine != nullptr && m_playsAutomation &&
-						m_playsAutomation() && m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
+						m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
 					{
 						valuesTaken = now;
-						m_engine->post("automation.syncValues");
+						if (m_waitsForFaderWrites && m_waitsForFaderWrites())
+							m_engine->post("automation.syncLaps");
+						if (m_playsAutomation())
+							m_engine->post("automation.syncValues");
 					}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
@@ -1288,6 +1291,7 @@ namespace gnubase::engine
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
+		std::map<ObjectId, size_t> clipPlayers;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 		{
 			const graph::NodeDesc& node = desc.nodes[n];
@@ -1297,6 +1301,8 @@ namespace gnubase::engine
 				m_sourceNodes.emplace(node.object, static_cast<int>(n)); // unless it has a source node
 			else if (node.kind == graph::NodeKind::BusFader)
 				m_busFaderNodes[node.object] = static_cast<int>(n);
+			else if (node.kind == graph::NodeKind::ClipPlayer)
+				clipPlayers[node.object] = n;
 		}
 
 		// Audio tracks play their playlists.
@@ -1317,7 +1323,8 @@ namespace gnubase::engine
 				continue;
 			auto playlist =
 				std::make_shared<const Playlist>(makePlaylist(snapshot, channel, m_treatMutedAudioLikeDeleted));
-			const int source = sourceNode(channel.id);
+			const auto player = clipPlayers.find(channel.id);
+			const int source = player != clipPlayers.end() ? static_cast<int>(player->second) : sourceNode(channel.id);
 			if (source >= 0)
 				desc.nodes[static_cast<size_t>(source)].processor =
 					std::make_shared<TrackPlayer>(playlist, channel.id, m_playback);
@@ -1425,7 +1432,7 @@ namespace gnubase::engine
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
 		program->externalSlots = std::move(external);
-		delayAutomation(snapshot, desc, program->graph);
+		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
 		program->signatures = snapshot.signatures;
 		program->arranger = snapshot.arranger;
@@ -2741,8 +2748,9 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::delayAutomation(
-		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const
+		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, Program& program) const
 	{
+		const graph::CompiledGraph& graph = program.graph;
 		std::map<ObjectId, int> slotNodes;
 		struct BusNode
 		{
@@ -2788,18 +2796,61 @@ namespace gnubase::engine
 			auto* const fader = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(faderNode)].processor.get());
 			if (strip == nullptr || fader == nullptr)
 				continue;
-			// A track plays its own material in time with the transport, whatever arrives at its input; a group,
-			// effect or output channel plays what arrives.
-			const uint32_t start = strip->hasSource() ? graph.inputLatency(source) : 0;
 			AutomationDelays delays;
-			delays.fader = graph.pathLatency(faderNode) - start;
+			delays.fader = graph.pathLatency(faderNode);
+			if (channel.type == TrackType::Instrument)
+				delays.instrument = graph.inputLatency(source);
 			delays.strip = delays.fader - fader->sectionsLatency();
-			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source) - start;
+			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source);
 			for (size_t slot = 0; slot < channel.slots.size() && slot < delays.slots.size(); ++slot)
 				if (const auto node = slotNodes.find(channel.slots[slot].id); node != slotNodes.end())
-					delays.slots.at(slot) = graph.inputLatency(node->second) - start;
+					delays.slots.at(slot) = graph.inputLatency(node->second);
 			strip->delayAutomation(delays);
+			if (delays.fader != 0)
+				program.faderDelays.emplace(channel.id, delays.fader);
 		}
+	}
+
+	void AudioEngine::followFaderWrites(const graph::TransportBlock& transport) noexcept
+	{
+		if (!transport.playing)
+			m_faderClock = {};
+		for (size_t s = 0; s < transport.segmentCount; ++s)
+		{
+			const graph::TransportSegment& segment = transport.segments[s];
+			TransportStamp& end = m_faderClock.end;
+			if (end.position != segment.position || end.locates != segment.locates || end.lap != segment.cycleLaps ||
+				end.arrangerJumps != segment.arrangerJumps)
+				m_faderClock.start = segment.position;
+			end = {true, segment.position + segment.frames, segment.cycleLaps, segment.arrangerJumps, segment.locates};
+		}
+		m_faderClockForWrites.writeBuffer() = m_faderClock;
+		m_faderClockForWrites.publish();
+	}
+
+	FaderWritePosition AudioEngine::faderWritePosition(ObjectId channel, const Json& transport)
+	{
+		if (!m_programs)
+			return {};
+		const Program* playing = m_programs->used();
+		const Program& program = playing ? *playing : m_programs->latest();
+		const auto found = program.faderDelays.find(channel);
+		if (found == program.faderDelays.end())
+			return {};
+		FaderWritePosition at;
+		at.delay = found->second;
+		m_faderClockForWrites.update();
+		const FaderClock& clock = m_faderClockForWrites.readBuffer();
+		if (clock.end.playing && clock.end.lap == transport.at("laps").get<uint64_t>() &&
+			clock.end.locates == transport.at("locates").get<uint64_t>() &&
+			clock.end.arrangerJumps == transport.at("arrangerJumps").get<uint64_t>())
+		{
+			at.start = clock.start;
+			const int64_t position = transport.at("position").get<int64_t>() - at.delay;
+			if (position >= at.start)
+				at.position = position;
+		}
+		return at;
 	}
 
 	void AudioEngine::attachStrips(
@@ -2907,6 +2958,8 @@ namespace gnubase::engine
 					state, nullptr, panning, std::nullopt, silent, StripPart::Fader, lookAhead);
 			}
 			node.processor = fader;
+			sourceStrip->mixesClips(
+				channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None);
 			for (ChannelStrip* strip : {sourceStrip.get(), fader.get()})
 				strip->meterAt(m_meterPosition, channelCount(channel.format));
 			// Only a slot with an instrument shows MIDI activity: an empty one receives MIDI that nothing plays.
@@ -3611,6 +3664,7 @@ namespace gnubase::engine
 				program.tempo, program.signatures, program.sampleRate, arranger, program.generation,
 				m_sync.following());
 		graph::TransportBlock transport = m_transport.advance(block.frames, arranger, program.generation);
+		followFaderWrites(transport);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
 		const uint64_t stops = m_transport.stoppedRequests();
@@ -5523,6 +5577,8 @@ namespace gnubase::engine
 				require(frames >= 0, "frames must not be negative");
 				const audio::DummyDevice& device = requireDummy();
 				require(!device.running(), "the audio device is running");
+				const auto laps = m_transport.laps();
+				const auto turns = m_transport.arrangerJumps();
 				render(static_cast<uint64_t>(frames));
 				if (syncTransport(&context)) // punched in or out, or stopped after a punch out
 					context.emit("transport.changed", transportStatus());
@@ -5541,6 +5597,10 @@ namespace gnubase::engine
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
+				const bool jumped = laps != m_transport.laps() || turns != m_transport.arrangerJumps();
+				if (m_waitsForFaderWrites &&
+					(m_waitsForFaderWrites() || (jumped && m_programs && !m_programs->latest().faderDelays.empty())))
+					context.call("automation.syncLaps");
 				Json result = status();
 				context.emit("audio.changed", result);
 				return result;
