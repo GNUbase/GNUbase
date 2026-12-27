@@ -646,7 +646,7 @@ namespace gnubase::engine
 				logging::warning("The machine control command doesn't apply: {}", error.what());
 			}
 		};
-		switch (const uint8_t command = byte(4))
+		switch (byte(4))
 		{
 		case 0x01: // Stop
 			call("transport.stop", Json::object());

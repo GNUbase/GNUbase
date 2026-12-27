@@ -259,10 +259,9 @@ namespace gnubase::midi
 					const uint8_t first = event.buffer[0];
 					if (slot.sysex.open()) // a SysEx is being assembled
 					{
-						if (first == 0xF0)
-							slot.sysex.abort(); // a new one begins: the incomplete one is dropped
-						else if (first >= 0x80 && first < 0xF7)
-							slot.sysex.abort(); // another status byte ends it: the event is handled as usual below
+						if (first == 0xF0 || (first >= 0x80 && first < 0xF7))
+							slot.sysex.abort(); // a new F0 begins one, another status byte ends it: the incomplete one
+												// is dropped, and the event is handled as usual below
 						// The F7 continues the SysEx; a real-time message (F8 and up) passes through and leaves it
 						// open.
 					}
