@@ -97,8 +97,9 @@ namespace gnubase::plugin::remote
 	// every parameter value, so reading one never waits for the host.
 	//
 	// Threads: the audio-thread calls are real-time safe. The main-thread calls may come from several threads but
-	// never hold a lock while they wait for the host: quick ones (value texts, flushing parameters) from the command
-	// thread, slow ones (init, activate, deactivate, states, refresh, moveTo) from a job thread, one at a time.
+	// never hold a lock while they wait for the host: quick ones (value texts) from the command thread, slow ones
+	// (init, activate, deactivate, states, refresh, moveTo, and flushParams while the plugin processes, which waits
+	// for its host up to Deadlines::job and must not be called on an audio thread) from a job thread, one at a time.
 	//
 	// What the plugin asks of the engine comes from its host as notifications on the plugin control thread: a restart
 	// request goes to the engine's plugin::Host at once, everything else waits for refresh(), which fetches what

@@ -955,12 +955,14 @@ namespace gnubase::plugin::remote
 
 	void RemotePlugin::flushParams(const EventList& in, EventList& out) noexcept
 	{
+		rt::assertNotRealtime("RemotePlugin::flushParams");
 		if (failure() != Failure::None)
 			return;
 		if (m_processing.load(std::memory_order_acquire))
 		{
-			// [main] A block without frames. This isn't the audio thread: wait for the plugin to take the events, as
-			// a save may need them in its state. A Start that didn't get through rides along, as in a block.
+			// [main, not audio] A block without frames. This isn't the audio thread: it waits for the host's late
+			// answers and for the plugin to take the events (up to Deadlines::job), as a save may need them in its
+			// state, so it must not be called on an audio thread. A Start that didn't get through rides along.
 			m_busy.store(true);
 			if (Binding* live = m_live.load(); live != nullptr)
 			{
@@ -1284,6 +1286,11 @@ namespace gnubase::plugin::remote
 					if (binding.host->exited())
 					{
 						fail(Failure::HostGone);
+						return result;
+					}
+					if (binding.host->hung())
+					{
+						fail(Failure::Deadline);
 						return result;
 					}
 					continue;
