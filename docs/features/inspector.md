@@ -526,5 +526,6 @@ wheel gesture on an equalizer band's gain and a drag of a value field are each o
 changes and undo show again, and that the sections are unavailable on MIDI and VCA tracks.
 
 The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an audio channel on a 5.1 output in Set up
-Sections, its miniature with the destination's speakers around the room and the source's handle, a speaker button
-soloing that speaker through `channel.set`, and the section unavailable on a MIDI track.
+Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
+solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
+track.

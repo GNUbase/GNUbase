@@ -1178,8 +1178,6 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                     "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
                                     "border-radius": f"{theme['radii']['small']}dp",
                                     "font-size": f"{sizes['micro']}dp"}),
-        (".mixer-channel.surround .mixer-fader panner.mixer-panner-view .panner-speaker",
-         {"font-size": f"{sizes['micro']}dp"}),
         ("panner .panner-speaker.solo", {"color": c["background"], "background-color": c["accent"],
                                          "border-color": c["accent"]}),
         ("panner .panner-speaker.muted", {"color": c["background"], "background-color": c["warning"],

@@ -327,8 +327,6 @@ namespace gnubase::ui
 			Rml::Element& strip, const MixerChannel& channel, const engine::Json& json, engine::Panner panner);
 		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
 		void changePanner(Rml::Element& view, const Rml::Event& event);
-		// A click on a panner miniature's speaker button (p. 829): solo, mute or disable that speaker.
-		void clickSpeaker(Rml::Element& button, const Rml::Event& event);
 		// The controls that the last automation.values moved.
 		void showPlaying();
 		void requestHardwarePorts();

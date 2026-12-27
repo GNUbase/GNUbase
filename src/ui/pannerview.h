@@ -45,18 +45,19 @@ namespace gnubase::ui
 		const std::optional<engine::ChannelFormat>& destination, bool ctrl, bool shift, bool alt);
 
 	// <panner>: the room from the top (view="top", the default) or from the rear (view="rear"), the destination's
-	// speaker buttons around it (none in Ambisonics) and the source's handle(s): the position handle always, and a
-	// stereo source's two sides around it. Clicking in the room places the source in a full view; in the miniature
-	// views in a mixer, the channel settings or the inspector it starts moving with the first drag, so that a double
-	// click that opens the panner's window leaves the source where it is. Dragging dispatches a Change event with pan
-	// and front (top view) or pan and height (rear view), or height (top view) and front (rear view) for a
-	// middle-button drag, and rotation for a stereo source that Orbit Center turns, plus a gesture id, which the owner
-	// sends as channel.set's pan and surround in one undo step. The movement restriction modifiers (p. 823) work
-	// while dragging: Shift scales the movement down, Ctrl/Cmd horizontal only, Ctrl/Cmd+Shift vertical only, Alt/Opt
-	// the diagonal from bottom left to top right, Alt/Opt+Shift the other one; the restriction attribute sets one
-	// without a key. Ctrl/Cmd+Alt/Opt+Shift jumps to the positioning handle and drags the source from where it is. In
-	// overview mode the handles are shown where they are even outside the room, zoomed out, with a line to where they
-	// play and a mark for each side. A double click bubbles up, for the owner to open the panner's window.
+	// speaker buttons around it (none in Ambisonics or the mixers' miniatures) and the source's handle(s): the position
+	// handle always, and a stereo source's two sides around it. On a speaker destination heights below 0 show the
+	// floor. Clicking in the room places the source in a full view; in the miniature views in a mixer, the channel
+	// settings or the inspector it starts moving with the first drag, so that a double click that opens the panner's
+	// window leaves the source where it is. Dragging dispatches a Change event with pan and front (top view) or pan and
+	// height (rear view), or height (top view) and front (rear view) for a middle-button drag, and rotation for a
+	// stereo source that Orbit Center turns, plus a gesture id, which the owner sends as channel.set's pan and surround
+	// in one undo step. The movement restriction modifiers (p. 823) work while dragging: Shift scales the movement
+	// down, Ctrl/Cmd horizontal only, Ctrl/Cmd+Shift vertical only, Alt/Opt the diagonal from bottom left to top right,
+	// Alt/Opt+Shift the other one; the restriction attribute sets one without a key. Ctrl/Cmd+Alt/Opt+Shift jumps to
+	// the positioning handle and drags the source from where it is. In overview mode the handles are shown where they
+	// are even outside the room, zoomed out, with a line to where they play and a mark for each side. A double click
+	// bubbles up, for the owner to open the panner's window.
 	class PannerView : public Rml::Element
 	{
 	public:
@@ -91,7 +92,7 @@ namespace gnubase::ui
 		Rml::Vector2<double> screenOf(double x, double y) const; // room coordinates to 0 to 1 across and down
 		void restrict(double& x, double& y, const Rml::Event& event, bool jump) const;
 		void place(double x, double y);
-		void press(const Rml::Event& event);
+		void press(Rml::Event& event);
 		void drag(const Rml::Event& event);
 		void letGo();
 		// held: the change belongs to a drag, whose gesture the view owns when gesture is 0; else it is a single

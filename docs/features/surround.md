@@ -101,34 +101,37 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **The panner's views** (`src/ui/pannerview.h`, `resources/styles/panner.rcss`, reference manual pp. 815-829). A
   `<panner>` element shows the room from the top (`view="top"`) or from the rear (`view="rear"`), the latter with the
   floor at the bottom and the top speakers at the top of a speaker format, with the destination's speaker buttons
-  around the room and the source's handle(s): the position handle always, and for a stereo channel its two sides
-  around it, sized by the height in the top view and by the distance to the rear in the rear view. The speaker buttons
-  sit in a margin around the room, with bottom and top speakers side by side and LFE outside the room; Ambisonics has
-  no speaker buttons. In a full view a click in the room places the source, while in a miniature the first Drag starts
-  moving, so that a double click opening the panner's window leaves the source where it is. Dragging, or clicking in a
-  full view, sends `channel.set`'s `pan` and `surround`'s `front` (top view) or `height` (rear view), or with the
-  middle button `height` in the top view and `front` in the rear view, as one undo step per press. While dragging,
-  Shift scales the movement down, Ctrl/Cmd restricts it to the horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to
-  the diagonal from bottom left to top right, and Alt/Opt+Shift to the other; the restriction applies to the press too
-  and to the source's previous position. The `restriction` attribute, which the panner window's buttons set, does the
-  same without a key. Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to
+  around the room in the panner window and the inspector's miniature and the source's handle(s): the position handle
+  always, and for a stereo channel its two sides around it, sized by the height in the top view and by the distance to
+  the rear in the rear view. The speaker buttons sit in a margin around the room, with bottom and top speakers side by
+  side and LFE outside the room; Ambisonics and the mixers' miniatures have no speaker buttons, and their room fills
+  the view. On a speaker destination a height below 0 shows the floor, and a middle-button drag stops there. In a full
+  view a click in the room places the source, while in a miniature the first Drag starts moving, so that a double
+  click opening the panner's window leaves the source where it is. Dragging, or clicking in a full view, sends
+  `channel.set`'s `pan` and `surround`'s `front` (top view) or `height` (rear view), or with the middle button
+  `height` in the top view and `front` in the rear view, as one undo step per press. While dragging, Shift scales the
+  movement down, Ctrl/Cmd restricts it to the horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to the diagonal from
+  bottom left to top right, and Alt/Opt+Shift to the other; the restriction applies to the press too and to the
+  source's previous position. The `restriction` attribute, which the panner window's buttons set, does the same
+  without a key. Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to
   Positioning Handle). In `overview` mode the view zooms out and shows handles outside the room with a line to where
   they play on its wall, and a mark for each side that plays elsewhere. The panner window's Orbit Center puts the
   source at the angle its knob shows around the room's center and, for a stereo source, turns its sides with it;
   Counter Shot turns it by 180 degrees, and Radius sets its distance from the center.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
-  `section="surround"` section, available where the channel has the surround panner). A double click on a miniature
-  opens the panner's window (p. 815): `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window, with the
-  top and rear views and the movement restriction, overview, extended display, orbit, counter shot and radius
+  `section="surround"` section, available where the channel has the surround panner). The mixers' and the channel
+  settings window's miniatures have no speaker buttons (p. 821); the inspector's miniature does. A double click on a
+  miniature opens the panner's window (p. 815): `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window,
+  with the top and rear views and the movement restriction, overview, extended display, orbit, counter shot and radius
   controls. The window keeps only its channel and destination, fills the views when the project was read or changed,
   and follows the automation's pan and surround values as the mixer's miniatures do.
-- **Speaker buttons** (p. 829). Around every pan area, one per destination speaker, lit by its state: click solos the
-  speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it, Alt/Opt-click disables it, and all go through
-  `channel.set`'s `speakerStates`, sending only the flag the click changes. They cannot be automated. A disabled
-  speaker is left out of the panning, so its share goes to the others at constant power without a jump; solo and mute
-  only silence the other speakers. Bypass leaves out the panner's states too, and Ambisonics has no speaker buttons and
-  ignores the states.
+- **Speaker buttons** (p. 829). Around the pan area in the panner window and the inspector's miniature, one per
+  destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
+  Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click
+  changes. They cannot be automated. A disabled speaker is left out of the panning, so its share goes to the others at
+  constant power without a jump; solo and mute only silence the other speakers. Bypass leaves out the panner's states
+  too, and Ambisonics has no speaker buttons and ignores the states.
 - **Audio Connections** offers the formats for input and output busses, and for child busses those narrower than their
   parent.
 
@@ -169,11 +172,12 @@ the decoder as an insert effect, and remote control of a 360-degree video player
 
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
   and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip; the panner's miniature on a `.surround`
-  strip, a drag in it, its speaker buttons' solo, mute and disable, Ctrl/Cmd-click soloing alone, and a double click
-  opening the panner's window without moving the source, which shows the room, its restriction buttons and the Orbit
-  Center knob, and follows the channel and the automation; the drags' movement restrictions, Shift, Jump to
-  Positioning Handle and middle-button height and front drags; the speaker buttons around the room with no overlaps,
-  within the view, with LFE outside and no buttons in Ambisonics; the rear view's floor at the bottom; and a stereo
-  source's position handle, sides and overview marks.
-- `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons, and the section
-  unavailable where the channel has no surround panner.
+  strip without speaker buttons, its room's size in a default strip on 7.1.4, a drag in it, a middle-button drag that
+  leaves the mixer unscrolled and stops at the floor, and a double click opening the panner's window without moving the
+  source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the
+  automation; the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front
+  drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
+  Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the
+  bottom, a height below the floor shown on it, and a stereo source's position handle, sides and overview marks.
+- `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
+  disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.

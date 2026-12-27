@@ -3160,22 +3160,6 @@ namespace gnubase::ui
 			whenAnswered(what, channel->id));
 	}
 
-	void Mixer::clickSpeaker(Rml::Element& button, const Rml::Event& event)
-	{
-		const MixerChannel* channel = channelOf(&button);
-		if (channel == nullptr || channel->channel == nullptr)
-			return;
-		const std::string name = attribute(button, "speaker");
-		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
-		const bool shift = event.GetParameter("shift_key", false);
-		const bool alt = event.GetParameter("alt_key", false);
-		Json speakers = speakerClickStates(
-			*channel->channel, name, destinationFormatOf(m_project, *channel->channel), ctrl, shift, alt);
-		Json parameters = {{"channel", channel->id}, {"speakerStates", std::move(speakers)}};
-		applyLinkModes(parameters);
-		m_binding.send("channel.set", std::move(parameters));
-	}
-
 	void Mixer::showButton(Rml::Element& strip, uint64_t channel, const Json& json, const std::string& control)
 	{
 		Rml::Element* button = strip.QuerySelector("button[control=" + control + "]");
@@ -5212,11 +5196,6 @@ namespace gnubase::ui
 			{
 				m_binding.send(
 					"settings.set", {{"key", "meter.position"}, {"value", attribute(*target, "meter-position")}});
-			}
-			else if (target->HasAttribute("speaker") && target->IsClassSet("panner-speaker"))
-			{
-				// A speaker button in a panner view (p. 829): solo, mute or disable that speaker.
-				clickSpeaker(*target, event);
 			}
 			else if (target->HasAttribute("panner-mode"))
 			{

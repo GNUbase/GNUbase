@@ -1319,10 +1319,6 @@
 		border-radius: 3dp;
 		font-size: 8dp;
 	}
-	.mixer-channel.surround .mixer-fader panner.mixer-panner-view .panner-speaker
-	{
-		font-size: 8dp;
-	}
 	panner .panner-speaker.solo
 	{
 		color: #151617;

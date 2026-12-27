@@ -64,14 +64,6 @@ panner .panner-speaker
 	display: block;
 }
 
-.mixer-channel.surround .mixer-fader panner.mixer-panner-view .panner-speaker
-{
-	width: 16dp;
-	height: 16dp;
-	margin: -8dp 0 0 -8dp;
-	line-height: 16dp;
-}
-
 /* The channel settings window's miniature is the same element, bigger. */
 .channel-settings panner.mixer-panner-view
 {
