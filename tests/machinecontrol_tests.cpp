@@ -96,6 +96,46 @@ namespace
 	};
 }
 
+TEST_CASE("the machine control input's MMC commands move the transport", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	const std::unique_ptr<gnubase::midi::Output> other = setup.backend->openOutput("Other");
+
+	// Play, addressed to our device id 42.
+	Setup::send(*deck, Setup::mmc(42, {0x02}));
+	CHECK(setup.wait([&] { return setup.playing(); }));
+	// Stop.
+	Setup::send(*deck, Setup::mmc(42, {0x01}));
+	CHECK(setup.wait([&] { return !setup.playing(); }));
+	// Deferred play (03) plays as well, and so does a command to all devices (127).
+	Setup::send(*deck, Setup::mmc(42, {0x03}));
+	CHECK(setup.wait([&] { return setup.playing(); }));
+	Setup::send(*deck, Setup::mmc(42, {0x01}));
+	CHECK(setup.wait([&] { return !setup.playing(); }));
+	Setup::send(*deck, Setup::mmc(127, {0x02}));
+	CHECK(setup.wait([&] { return setup.playing(); }));
+	Setup::send(*deck, Setup::mmc(42, {0x01}));
+	CHECK(setup.wait([&] { return !setup.playing(); }));
+
+	// A command for another machine, and one that comes in at another input, are ignored.
+	Setup::send(*deck, Setup::mmc(43, {0x02}));
+	Setup::send(*other, Setup::mmc(42, {0x02}));
+	run(client, "audio.render", {{"frames", 4 * 4096}});
+	CHECK(!setup.playing());
+
+	// The locate command, while stopped: 00:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6)
+	// is 480000 samples in the default project (start time 0, 48 kHz).
+	Setup::send(*deck, Setup::mmc(42, {0x44, 0x06, 0x01, 0x20, 0x00, 0x0A, 0x00, 0x00}));
+	CHECK(setup.wait([&] { return setup.position() == 480000; }));
+	CHECK(!setup.playing());
+	// A locate that isn't the target-point form (06 01) is ignored.
+	Setup::send(*deck, Setup::mmc(42, {0x44, 0x06, 0x00, 0x20, 0x00, 0x0A, 0x00, 0x00}));
+	run(client, "audio.render", {{"frames", 4 * 4096}});
+	CHECK(setup.position() == 480000);
+}
+
 TEST_CASE("the machine control input's record commands start and end recording", "[integration]")
 {
 	Setup setup;
