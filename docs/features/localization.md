@@ -297,9 +297,10 @@ mode, and checks the channel settings window's title.
   tooltips, program list, Functions menu and parameter context menu take their text from the table (`instrumentPanel.*`,
   `inserts.*` and `common.*`). Track, instrument, parameter, program and option names come from the engine and stay as
   supplied, marked `data-i18n-user` on their own elements and options. Instrument Sound Presets takes its document
-  title, heading, labels, buttons, tooltips, empty-list text and messages from the table (`instrumentPresets.*` and
-  `common.*`); preset names are user data marked option by option, hosted plugin presets included, missing sample
-  files sit in a `data-i18n-user` span, and engine errors and a failed plugin job's error in another.
+  title, heading, labels, filter options, buttons, tooltips, empty-list text and messages from the table
+  (`instrumentPresets.*` and `common.*`); preset and filter attribute values are user data marked option by option,
+  hosted plugin presets included, missing sample files sit in a `data-i18n-user` span, and engine errors and a failed
+  plugin job's error in another.
   `tests/instrumentrack_ui_tests.cpp` audits the panel, its Functions menu and the
   browser, saving, setting and clearing the default, renaming, a refused name and removing in pseudo mode.
 - **Color setup dialogs.** Project Colors Setup and the Event Colors Setup dialogs take their titles, tab names,
