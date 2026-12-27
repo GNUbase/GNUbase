@@ -1843,6 +1843,13 @@ TEST_CASE("a mixer's hidden sections have no controls until they are shown", "[u
 	const std::string slot = shown + " [section=sends] [contextmenu=mixer-send-slot-menu]";
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, slot).empty(); }));
 	CHECK(elements(app, window, shown + " > [section=eq] *").empty());
+	// So do two that show in one step after the other.
+	for (const char* section : {"pre", "eq"})
+	{
+		app.appUi().docking().setSectionHidden("mixer1", "channel", section, false);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, shown + " > [section=eq] [param]").empty(); }));
 }
 
 TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner send channel.set", "[ui]")

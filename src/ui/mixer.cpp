@@ -1514,15 +1514,20 @@ namespace gnubase::ui
 					strips != nullptr ? strips->GetNumChildren() : 0};
 			},
 			[this](const std::tuple<float, float, int>&) { fitStrips(); }));
-		// A section that Set up Window Layout shows for the first time gets its controls (fillSections).
-		m_subscriptions.push_back(m_binding.watch<bool>(
-			m_root.get(), [this] { return sectionsWait(); },
-			[this](bool wait)
+		// A section that Set up Window Layout shows for the first time gets its controls (fillSections). The watch
+		// counts, as one section may show in the step after another.
+		m_subscriptions.push_back(m_binding.watch<int>(
+			m_root.get(),
+			[this, filled = 0]() mutable
 			{
-				if (wait)
+				if (sectionsWait())
+				{
 					show();
-				return wait;
-			}));
+					++filled;
+				}
+				return filled;
+			},
+			[](int) {}));
 		// The Quick Controls section (reference manual p. 495): when Set up Window Layout shows it, the strips' slots
 		// are read.
 		m_subscriptions.push_back(m_binding.watch<int>(

@@ -59,7 +59,8 @@ namespace
 	public:
 		explicit LayoutProbe(Rml::ElementDocument& document)
 		{
-			Rml::Factory::RegisterElementInstancer("layoutprobe", &m_instancer);
+			static Rml::ElementInstancerGeneric<Counter> instancer;
+			Rml::Factory::RegisterElementInstancer("layoutprobe", &instancer);
 			document.AppendChild(document.CreateElement("layoutprobe"))->SetProperty("display", "block");
 		}
 
@@ -81,8 +82,6 @@ namespace
 		protected:
 			void OnLayout() override { ++count(); }
 		};
-
-		inline static Rml::ElementInstancerGeneric<Counter> m_instancer;
 	};
 
 	// The one element that the selector matches, as MCP's ui_dom shows it.
