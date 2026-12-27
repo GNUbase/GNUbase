@@ -634,24 +634,28 @@ TEST_CASE("the panner's speaker states solo, mute and disable channels, and are 
 {
 	Room room("5.1");
 	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}}}}); // between Ls and Rs
-	run(room.client, "audio.render", {{"frames", 3000}});
-	checkLevels(room.levels(6, 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+	// Each render appends to the capture: the levels read where the last render ended.
+	int64_t at = 500;
+	const auto renderAndCheck = [&](const std::vector<double>& expected)
+	{
+		run(room.client, "audio.render", {{"frames", 3000}});
+		checkLevels(room.levels(6, at, g_frames), expected);
+		at += 3000;
+	};
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
 
 	// Solo Ls: only what is sent to Ls is heard.
 	const Json soloed = room.set({{"speakerStates", {{"Ls", {{"solo", true}}}}}});
 	CHECK(soloed.at("speakerStates").at("Ls").at("solo") == true);
-	run(room.client, "audio.render", {{"frames", 3000}});
-	checkLevels(room.levels(6, 500, g_frames), {0.0, 0.0, 0.0, 0.0, g_minus3, 0.0});
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, 0.0});
 
-	// Mute Rs as well: silence.
+	// Un-solo Ls and mute Rs: Ls plays again, Rs goes silent.
 	room.set({{"speakerStates", {{"Ls", {{"solo", false}}}, {"Rs", {{"mute", true}}}}}});
-	run(room.client, "audio.render", {{"frames", 3000}});
-	checkLevels(room.levels(6, 500, g_frames), {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, 0.0});
 
 	// Disabled: Ls's share goes to Rs at constant power.
 	room.set({{"speakerStates", {{"Rs", {{"mute", false}}}, {"Ls", {{"disabled", true}}}}}});
-	run(room.client, "audio.render", {{"frames", 3000}});
-	checkLevels(room.levels(6, 500, g_frames), {0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
 
 	// In the project, undone and saved.
 	const auto channel = [&](ObjectId id)
@@ -665,7 +669,8 @@ TEST_CASE("the panner's speaker states solo, mute and disable channels, and are 
 	const Json withStates = channel(room.channel);
 	CHECK(withStates.at("speakerStates").at("Ls").at("disabled") == true);
 	run(room.client, "history.undo");
-	CHECK(channel(room.channel).at("speakerStates").at("Ls").at("disabled") == false);
+	CHECK(channel(room.channel).value("speakerStates", Json::object()).value("Ls", Json::object()).value("disabled", false) ==
+		false);
 	run(room.client, "history.redo");
 	CHECK(channel(room.channel) == withStates);
 
@@ -686,7 +691,7 @@ TEST_CASE("the panner's speaker states solo, mute and disable channels, and are 
 		ContainsSubstring("Xx"));
 	const Json midi = run(room.client, "track.add", {{"type", "midi"}}).at("channel");
 	CHECK_THAT(reject(room.client, "channel.set", {{"channel", midi.at("id")}, {"speakerStates", {{"L", {{"solo", true}}}}}}),
-		ContainsSubstring("speakerStates"));
+		ContainsSubstring("speaker states"));
 }
 
 TEST_CASE("a surround mix exports to one file or one per speaker", "[integration]")

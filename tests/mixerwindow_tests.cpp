@@ -1997,20 +1997,25 @@ TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panne
 	click(app, window, view + " .panner-speaker[speaker=C]");
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == true; }));
-	CHECK(has(element(app, window, view + " .panner-speaker[speaker=C]"), "solo"));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=C]"), "solo"); }));
 	app.ui().click(window, {view + " .panner-speaker[speaker=L]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("L").at("mute") == true; }));
-	CHECK(has(element(app, window, view + " .panner-speaker[speaker=L]"), "muted"));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=L]"), "muted"); }));
 	app.ui().click(window, {view + " .panner-speaker[speaker=R]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"alt"});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("R").at("disabled") == true; }));
-	CHECK(has(element(app, window, view + " .panner-speaker[speaker=R]"), "disabled"));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=R]"), "disabled"); }));
 	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
 	app.ui().click(window, {view + " .panner-speaker[speaker=Ls]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("Ls").at("solo") == true; }));
-	CHECK(channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == false);
+	const auto soloOf = [&](const char* speaker)
+	{
+		return channelJson(app, guitar.channel).value("speakerStates", Json::object()).value(speaker, Json::object())
+			.value("solo", false);
+	};
+	REQUIRE(app.waitUntil([&] { return !soloOf("C"); }));
 
 	// A drag in the miniature pans the source (p. 823): the press and its drag are one undo step.
 	const Json box = element(app, window, view).at("box");

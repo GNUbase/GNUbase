@@ -25,7 +25,8 @@ panner curve
 panner .panner-handle, panner .panner-side, panner .panner-effective
 {
 	position: absolute;
-	transform: translate(-50%, -50%);
+	width: 12dp;
+	height: 12dp;
 	border-radius: 8dp;
 	cursor: move;
 }
@@ -38,9 +39,10 @@ panner .panner-handle.hidden, panner .panner-side.hidden, panner .panner-effecti
 panner .panner-speaker
 {
 	position: absolute;
-	transform: translate(-50%, -50%);
+	min-width: 0;
 	width: 22dp;
 	height: 22dp;
+	margin: -11dp 0 0 -11dp;
 	padding: 0;
 	font-size: 8dp;
 	line-height: 22dp;
@@ -52,6 +54,7 @@ panner .panner-speaker
 .mixer-fader panner.mixer-panner-view
 {
 	display: none;
+	align-self: stretch;
 	height: 90dp;
 	margin: 2dp 4dp;
 }
@@ -65,6 +68,7 @@ panner .panner-speaker
 {
 	width: 16dp;
 	height: 16dp;
+	margin: -8dp 0 0 -8dp;
 	line-height: 16dp;
 	font-size: 7dp;
 }

@@ -238,6 +238,9 @@ namespace gnubase::ui
 			const double size = rear ? 14.0 - (4.0 * at.y) : 10.0 + (8.0 * at.z);
 			handle->SetProperty("width", std::to_string(size) + "dp");
 			handle->SetProperty("height", std::to_string(size) + "dp");
+			// Centered on the position: a negative margin of half the size, which the box and the hit test agree on.
+			handle->SetProperty("margin-left", std::to_string(-size / 2.0) + "dp");
+			handle->SetProperty("margin-top", std::to_string(-size / 2.0) + "dp");
 			handle->SetClass("hidden", false);
 			// Outside the room, where it plays on the wall: shown in overview mode with a line to it (p. 825).
 			const bool outside = overview(*this) && (std::abs(ax) > 1.0 || std::abs(ay) > 1.0);
@@ -251,6 +254,8 @@ namespace gnubase::ui
 				{
 					m_effective->SetProperty("left", std::to_string(effective.x * 100.0) + "%");
 					m_effective->SetProperty("top", std::to_string((1.0 - effective.y) * 100.0) + "%");
+					m_effective->SetProperty("margin-left", "-7dp");
+					m_effective->SetProperty("margin-top", "-7dp");
 				}
 			}
 		}
@@ -278,6 +283,9 @@ namespace gnubase::ui
 	void PannerView::press(const Rml::Event& event)
 	{
 		letGo();
+		// A press on a speaker button solos, mutes or disables it (p. 829); it doesn't move the source.
+		if (event.GetTargetElement()->HasAttribute("speaker"))
+			return;
 		m_button = event.GetParameter("button", 0);
 		const Rml::Vector2<double> at = roomAt(event);
 		m_at = {m_state.pan, rearView(*this) ? m_state.settings.height : m_state.settings.front};
@@ -449,9 +457,12 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		Rml::Element& root = *m_root.get();
+		// The channels in a local that outlives the uses of the pointer into it: the array the read returns is a
+		// temporary, and a pointer into it dies with the loop.
+		const engine::Json channels = m_project.value("channels", engine::Json::array());
 		const engine::Json* channel = nullptr;
 		if (m_channel != 0)
-			for (const engine::Json& each : m_project.value("channels", engine::Json::array()))
+			for (const engine::Json& each : channels)
 				if (each.at("id") == m_channel)
 					channel = &each;
 		const bool has = channel != nullptr && pannerOf(m_project, *channel) == engine::Panner::Surround;
@@ -586,7 +597,9 @@ namespace gnubase::ui
 			return;
 		const std::string name = attribute(button, "speaker");
 		const Json* channel = nullptr;
-		for (const Json& each : m_project.value("channels", Json::array()))
+		// The channels in a local: a pointer into the array the read returns must outlive the loop.
+		const Json channels = m_project.value("channels", Json::array());
+		for (const Json& each : channels)
 			if (each.at("id") == m_channel)
 				channel = &each;
 		if (channel == nullptr)

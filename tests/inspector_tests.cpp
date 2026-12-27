@@ -1660,6 +1660,7 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
 	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
 	const std::string section = ".inspector [sections=inspector] > [section=surround]";
 	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
 	CHECK_FALSE(hasClass(window.app, section, "unavailable"));
@@ -1677,7 +1678,7 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	// A speaker button solos the speaker (p. 829).
 	window.click(view + " .panner-speaker[speaker=C]");
 	REQUIRE(window.app.waitUntil([&] { return window.channel(audio).at("speakerStates").at("C").at("solo") == true; }));
-	CHECK(hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
 	// Without the surround panner, on a MIDI track, the section is unavailable.
 	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
 	window.list.select({midi});
