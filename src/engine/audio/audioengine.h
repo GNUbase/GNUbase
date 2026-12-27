@@ -221,6 +221,9 @@ namespace gnubase::engine
 		// opened, which sync() gives the transport.
 		TransportState transportState() const;
 		void restoreTransport(const TransportState& state) { m_restoredTransport = state; }
+		// Command thread, after the synchronization setup's settings changed (sync.set, a restart): a record that
+		// waits for the timecode to lock is off when MMC master no longer waits for it.
+		void syncSettingsChanged();
 		// Command thread: the transport's status if sync() moved it since the last call, for another project, tempo or
 		// sample rate, or its modes changed with the user settings, for the caller to announce with transport.changed;
 		// else null.
@@ -258,6 +261,7 @@ namespace gnubase::engine
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
 		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
 		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
+		std::vector<plugin::AudioPortInfo> slotSideChainInputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: the key switches of the preset the slot's plugin has loaded, asked now; empty while the slot
@@ -274,7 +278,8 @@ namespace gnubase::engine
 		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
-		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		plugins::SlotInstances::PendingSave saveSlotState(
+			ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
 		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
 		// Called on the command thread when a slot's plugin marked its state as changed.
@@ -672,6 +677,9 @@ namespace gnubase::engine
 		void stop();
 		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
+		// Command thread: throws the CommandError that refuses an MMC command the machine control output didn't
+		// take, naming the output.
+		void refuseMmcSend(const std::string& command) const;
 		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
 		time::Samples recordFrom() const;
 		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
@@ -778,7 +786,7 @@ namespace gnubase::engine
 			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
-		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
+		int attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
 		const metronome::MetronomeSettings& clickSettings(const RenderSnapshot& snapshot) const;
 		void configureClick(const RenderSnapshot& snapshot);
 		// Brings the slots' plugins in line with the snapshot and gives the slot nodes those that are ready. Instrument
@@ -1060,7 +1068,8 @@ namespace gnubase::engine
 		// The instrument the MIDI click plays on (0 for none) and its channel, as the last rebuild connected it.
 		ObjectId m_clickInstrument = 0;
 		std::shared_ptr<InstrumentChannel> m_clickChannel;
-		int m_clickNode = -1; // the metronome's graph node in the newest program
+		int m_clickNode = -1; // the metronome's node in the newest graph; the audio thread reads the click bus node of
+							  // the program that plays (ControlRoomRouting::clickNode), never this one
 		// The output ports of the installed MIDI devices that have one, by name (midi.devices), as the newest program
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;
@@ -1122,6 +1131,8 @@ namespace gnubase::engine
 		double m_transportRate = 0.0;            // 0 before the first sync
 		std::optional<TransportState> m_restoredTransport;
 		bool m_transportMoved = false; // takeTransportMove
+		// A record asked for while MMC master waits for the timecode (p. 1513): it starts when playback locks.
+		bool m_recordWhenLocked = false;
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
 		// thread only while the device is stopped, so that no block runs meanwhile.
 		bool m_linear = false;

@@ -668,7 +668,7 @@
 	{
 		background-color: #1e2022;
 	}
-	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor
+	.event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, .key-editor .project-cursor, .audio-part-editor .project-cursor
 	{
 		background-color: #f3f4f5;
 	}

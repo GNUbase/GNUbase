@@ -234,6 +234,8 @@ namespace gnubase::ui
 		// views that show no channel (#1881), and read() is when the binding handed the last of them on
 		// (EngineBinding::handed), a channel only while no answer is out, which may be older than it.
 		const engine::Json& project() const { return m_project; }
+		// Whether Automation Follows Events is on (automation.set's followsEvents).
+		bool automationFollowsEvents() const { return m_followsEvents; }
 		// Where each audio event of the project plays, in seconds, as the project window shows it: from its position
 		// in its track's time base to where its warp puts its end (playedLength), or else as long as its clip frames
 		// at its media's rate. An event in an audio part by its own span, also where the part cuts it off.
@@ -867,8 +869,9 @@ namespace gnubase::ui
 			Rml::Element* followsEventsButton = nullptr; // the Automation Mode section's (#2394)
 			Rml::Element* automationModeButton = nullptr;
 			Rml::Element* automationModeMenu = nullptr;
-			std::vector<Rml::Element*> toolButtons;  // the tool buttons and menu items
-			std::vector<Rml::Element*> stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
+			std::vector<Rml::Element*> toolButtons;       // the tool buttons and menu items
+			std::vector<Rml::Element*> stateButtons;      // the toolbar's Deactivate All buttons (button[deactivate])
+			std::vector<Rml::Element*> automationButtons; // Read and Write for All Tracks (button[automation-all])
 			Rml::Element* combineButton = nullptr;
 			Rml::Element* objectMenu = nullptr;
 			Rml::Element* lineMenu = nullptr;
@@ -1580,12 +1583,14 @@ namespace gnubase::ui
 		// and audio event shown: .independent if it is excluded from global transpose (#168, #1368, reference manual
 		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272), .stretched if it
 		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does, .grouped if it is
-		// grouped with others (#2908, p. 274).
+		// grouped with others (#2908, p. 274), and .extension if its clip has an extension (#185, p. 703), for an audio
+		// part if one of its events' has.
 		Rml::Element* m_partMarks = nullptr;
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::set<uint64_t> m_stretched;
+		std::set<uint64_t> m_extended;
 		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
 		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;

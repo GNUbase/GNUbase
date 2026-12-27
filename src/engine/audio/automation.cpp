@@ -789,7 +789,7 @@ namespace gnubase::engine
 		if (channel.format != ChannelFormat::None)
 			for (const processors::ParameterInfo& parameter : stripParameters())
 			{
-				if (isSurroundPan(parameter.id) && channel.panner != Panner::Surround)
+				if (!pannerHasParameter(channel.panner, parameter.id))
 					continue;
 				// The pre gain glides as a linear gain, like the fader's volume.
 				const auto unit = [&parameter](double value)
@@ -1319,6 +1319,21 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The decoder's fields in m_surround: its switch and gain settings, then the ones the focus matrix is built
+		// from.
+		constexpr size_t g_decoderFields =
+			static_cast<size_t>(StripParameter::DecoderFlipLeftRight - StripParameter::SurroundFront);
+		constexpr size_t g_focusFields =
+			static_cast<size_t>(StripParameter::DecoderOffFocus - StripParameter::SurroundFront);
+
+		size_t surroundField(StripParameter::Id id)
+		{
+			return static_cast<size_t>(id - StripParameter::SurroundFront);
+		}
+	}
+
 	ChannelFader::ChannelFader()
 	{
 		m_volume.set(1.0, 0);
@@ -1328,6 +1343,30 @@ namespace gnubase::engine
 		const SurroundPan defaults;
 		for (size_t i = 0; i < m_surround.size(); ++i)
 			m_surround[i].set(defaults.*g_surroundFields[i].member, 0);
+		const double offGain = std::pow(10.0, std::clamp(defaults.decoderOffFocus, -60.0, 0.0) / 20.0);
+		m_focusFrom = ambisonicsFocus(RoomPosition{0.0, 1.0, 0.0}, defaults.decoderSize, offGain);
+		m_focusTo = m_focusFrom;
+		prepare(48000.0);
+	}
+
+	void ChannelFader::prepare(double sampleRate) noexcept
+	{
+		if (sampleRate == m_sampleRate)
+			return;
+		m_sampleRate = sampleRate;
+		constexpr double pi = 3.14159265358979323846;
+		constexpr double cutoff = 80.0;
+		constexpr double q = 0.7071067811865476;
+		const double w = 2.0 * pi * cutoff / std::max(sampleRate, 1.0);
+		const double alpha = std::sin(w) / (2.0 * q);
+		const double a0 = 1.0 + alpha;
+		m_lfeB0 = static_cast<float>((1.0 - std::cos(w)) / 2.0 / a0);
+		m_lfeB1 = static_cast<float>(m_lfeB0 * 2.0);
+		m_lfeB2 = m_lfeB0;
+		m_lfeA1 = static_cast<float>(-2.0 * std::cos(w) / a0);
+		m_lfeA2 = static_cast<float>((1.0 - alpha) / a0);
+		m_lfeZ1 = 0.0f;
+		m_lfeZ2 = 0.0f;
 	}
 
 	void ChannelFader::process(const graph::ProcessContext& context, const Panning& panning, const MutedTap& muted,
@@ -1353,7 +1392,14 @@ namespace gnubase::engine
 			{
 				if (const size_t field = event.parameter - g_stripEvents - StripParameter::SurroundFront;
 					field < m_surround.size())
+				{
 					m_surround[field].set(event.parameterValue, event.ramp);
+					if (field >= g_focusFields)
+					{
+						m_focusRamp = m_focusDirty ? std::max(m_focusRamp, event.ramp) : event.ramp;
+						m_focusDirty = true;
+					}
+				}
 				continue;
 			}
 			Ramp* const ramps[] = {&m_volume, &m_pan, &m_panLeft, &m_panRight};
@@ -1383,13 +1429,49 @@ namespace gnubase::engine
 		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
 			m_audible.length != 0 || surroundGlides();
 		const bool surround = panning.panner == Panner::Surround;
+		const size_t decodeTo =
+			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
+		const size_t decodeFrom = std::min(static_cast<size_t>(std::max(context.channels, 0)), g_maxFormatSpeakers);
+		const bool decoder = panning.panner == Panner::Decoder && panning.decodeGains != nullptr && decodeTo > 0 &&
+			decodeFrom > 0 && panning.decodeGains->size() >= decodeTo * decodeFrom;
+		const auto decoderGlides = [this]() noexcept
+		{
+			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
+				[](const Ramp& ramp) { return ramp.length != 0; });
+		};
 		SurroundGains gains{};
 		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
+		// The decoder's LFE speaker and how many speakers it has besides LFE.
+		const std::vector<Speaker>& layout = speakers(panning.output);
+		size_t lfeSpeaker = g_maxFormatSpeakers;
+		size_t nonLfeSpeakers = 0;
+		if (decoder)
+		{
+			for (size_t s = 0; s < layout.size(); ++s)
+			{
+				if (layout[s] == Speaker::Lfe)
+					lfeSpeaker = s;
+				else
+					++nonLfeSpeakers;
+			}
+		}
+		// Each real spherical harmonic of ACN 0 to 24 has an axis-reflection parity: 1 odd in x, 2 in y, 4 in z.
+		static constexpr std::array<uint8_t, g_maxFormatSpeakers> parity = {
+			0, 2, 4, 1, 3, 6, 0, 5, 0, 2, 7, 2, 4, 1, 4, 1, 3, 6, 3, 6, 0, 5, 0, 5, 0};
+		// The decoder's gains and matrices, worked out again only while one of its settings moves.
+		bool decoderMoved = true;
+		std::array<float, g_maxFormatSpeakers> signs{};
+		RotationGains focusMatrix{};
+		bool focusActive = false;
+		float outputGain = 1.0f;
+		float lfeGain = 0.0f;
+		std::array<float, g_maxFormatSpeakers> focusInput{};
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
 			// The ramps' next() gives this frame's value and moves on to the next frame's.
 			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
+			const bool decoderMoves = decoder && gliding && decoderGlides();
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;
@@ -1402,6 +1484,94 @@ namespace gnubase::engine
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains);
 			moved = moves;
+			if (decoder && decoderMoved)
+			{
+				const size_t from = decodeFrom;
+				if (m_focusDirty)
+				{
+					m_focusDirty = false;
+					const double followHead = m_surround[surroundField(StripParameter::DecoderFollowHead)].target;
+					const double azimuth = m_surround[surroundField(StripParameter::DecoderAzimuth)].target;
+					const double elevation = m_surround[surroundField(StripParameter::DecoderElevation)].target;
+					const double size = m_surround[surroundField(StripParameter::DecoderSize)].target;
+					const double offFocus = m_surround[surroundField(StripParameter::DecoderOffFocus)].target;
+					if (followHead != m_focusFollowHead || azimuth != m_focusAzimuth || elevation != m_focusElevation ||
+						size != m_focusSize || offFocus != m_focusOffFocus)
+					{
+						m_focusFollowHead = followHead;
+						m_focusAzimuth = azimuth;
+						m_focusElevation = elevation;
+						m_focusSize = size;
+						m_focusOffFocus = offFocus;
+						RoomPosition axis{0.0, 1.0, 0.0};
+						if (followHead < 0.5)
+						{
+							constexpr double pi = 3.14159265358979323846;
+							const double az = azimuth * pi / 180.0;
+							const double el = elevation * pi / 180.0;
+							axis = {std::sin(az) * std::cos(el), std::cos(az) * std::cos(el), std::sin(el)};
+						}
+						const double offGain = std::pow(10.0, std::clamp(offFocus, -60.0, 0.0) / 20.0);
+						const RotationGains target = ambisonicsFocus(axis, size, offGain);
+						if (m_focusLength > 0 && m_focusDone < m_focusLength)
+						{
+							const float done = static_cast<float>(m_focusDone) / static_cast<float>(m_focusLength);
+							for (size_t to = 0; to < m_focusFrom.size(); ++to)
+								for (size_t field = 0; field < m_focusFrom[to].size(); ++field)
+									m_focusFrom[to][field] += (m_focusTo[to][field] - m_focusFrom[to][field]) * done;
+						}
+						else
+						{
+							m_focusFrom = m_focusTo;
+						}
+						m_focusTo = target;
+						m_focusLength = m_focusRamp;
+						m_focusDone = 0;
+						if (m_focusLength == 0)
+							m_focusFrom = m_focusTo;
+					}
+					m_focusRamp = 0;
+				}
+				if (m_focusLength > 0)
+					m_focusDone = std::min(m_focusDone + 1, m_focusLength);
+				const float leftRight =
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipLeftRight, 0.0, 1.0)));
+				const float frontBack =
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipFrontBack, 0.0, 1.0)));
+				const float topBottom =
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipTopBottom, 0.0, 1.0)));
+				for (size_t s = 0; s < from; ++s)
+				{
+					float sign = 1.0f;
+					if ((parity[s] & 2U) != 0)
+						sign *= leftRight;
+					if ((parity[s] & 1U) != 0)
+						sign *= frontBack;
+					if ((parity[s] & 4U) != 0)
+						sign *= topBottom;
+					signs[s] = sign;
+				}
+				const float focusAmount = static_cast<float>(std::clamp(settings.decoderFrontFocus, 0.0, 1.0));
+				focusActive = focusAmount > 0.0f;
+				if (focusActive)
+				{
+					const float done =
+						m_focusLength > 0 ? static_cast<float>(m_focusDone) / static_cast<float>(m_focusLength) : 1.0f;
+					for (size_t to = 0; to < focusMatrix.size(); ++to)
+						for (size_t field = 0; field < focusMatrix[to].size(); ++field)
+						{
+							const float weighted =
+								m_focusFrom[to][field] + ((m_focusTo[to][field] - m_focusFrom[to][field]) * done);
+							focusMatrix[to][field] =
+								(to == field ? 1.0f - focusAmount : 0.0f) + (weighted * focusAmount);
+						}
+				}
+				outputGain = static_cast<float>(std::pow(10.0, std::clamp(settings.decoderOutput, -24.0, 24.0) / 20.0));
+				lfeGain = nonLfeSpeakers > 0 ? static_cast<float>(std::clamp(settings.decoderLfe, 0.0, 100.0) / 100.0 /
+												   static_cast<double>(nonLfeSpeakers))
+											 : 0.0f;
+			}
+			decoderMoved = decoderMoves;
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)
@@ -1415,16 +1585,75 @@ namespace gnubase::engine
 				for (size_t c = 0; c < values.size(); ++c)
 					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
 			}
-			if (pannedChannels > 0)
+			if (decoder)
 			{
-				for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
-					std::memcpy(
-						pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
-				apply({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames, context.eventsIn,
-						  context.eventsOut, context.transport},
-					1.0);
+				const size_t from = decodeFrom;
+				const size_t to = decodeTo;
+				const std::vector<float>& base = *panning.decodeGains;
+				const auto faderGain = static_cast<float>(volume * audible);
+				std::array<float, g_maxFormatSpeakers> input{};
+				std::array<float, g_maxFormatSpeakers> decoded{};
+				for (uint32_t frame = i; frame < until; ++frame)
+				{
+					for (size_t s = 0; s < from; ++s)
+						input[s] = context.audio[s][frame] * signs[s];
+					const float* field = input.data();
+					if (focusActive)
+					{
+						for (size_t k = 0; k < from; ++k)
+						{
+							float sum = 0.0f;
+							for (size_t s = 0; s < from; ++s)
+								sum += focusMatrix[k][s] * input[s];
+							focusInput[k] = sum;
+						}
+						field = focusInput.data();
+					}
+					for (size_t t = 0; t < to; ++t)
+					{
+						if (t == lfeSpeaker)
+							continue;
+						float sum = 0.0f;
+						const float* row = base.data() + (t * from);
+						for (size_t s = 0; s < from; ++s)
+							sum += row[s] * field[s];
+						decoded[t] = sum;
+					}
+					if (lfeSpeaker < to)
+					{
+						float sum = 0.0f;
+						for (size_t t = 0; t < to; ++t)
+							if (t != lfeSpeaker)
+								sum += decoded[t];
+						const float filtered = (m_lfeB0 * sum) + m_lfeZ1;
+						m_lfeZ1 = (m_lfeB1 * sum) + m_lfeZ2 - (m_lfeA1 * filtered);
+						m_lfeZ2 = (m_lfeB2 * sum) - (m_lfeA2 * filtered);
+						decoded[lfeSpeaker] = filtered * lfeGain;
+					}
+					for (size_t t = 0; t < to; ++t)
+					{
+						const float value = decoded[t] * outputGain;
+						if (pannedChannels > 0 && t < static_cast<size_t>(pannedChannels))
+							pannedAudio[t][frame] = value;
+						context.audio[t][frame] = value * faderGain;
+					}
+				}
+				for (int c = static_cast<int>(to); c < context.channels; ++c)
+					std::fill(context.audio[c] + i, context.audio[c] + until, 0.0f);
 			}
-			apply(context, volume * audible);
+			else
+			{
+				if (pannedChannels > 0)
+				{
+					for (int c = 0; c < std::min(context.channels, pannedChannels); ++c)
+						std::memcpy(
+							pannedAudio[static_cast<size_t>(c)] + i, context.audio[c] + i, (until - i) * sizeof(float));
+					apply({pannedAudio.data(), std::min(context.channels, pannedChannels), context.frames,
+							  context.eventsIn, context.eventsOut, context.transport},
+						1.0);
+				}
+				apply(context, volume * audible);
+			}
 			if (muted.tap != nullptr && audible != 1.0)
 				for (uint32_t frame = i; frame < until; ++frame)
 				{
@@ -1487,8 +1716,8 @@ namespace gnubase::engine
 	ChannelStrip::ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 		Panning panning, std::optional<Monitoring> monitoring, bool silent, StripPart part, bool lookAhead,
 		std::vector<const graph::Processor*> slots, std::vector<ObjectId> slotIds)
-		: m_state(std::move(state)), m_source(std::move(source)), m_panning(panning), m_monitoring(monitoring),
-		  m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_plugins(std::move(slots)),
+		: m_state(std::move(state)), m_source(std::move(source)), m_panning(std::move(panning)),
+		  m_monitoring(monitoring), m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_plugins(std::move(slots)),
 		  m_slots(std::move(slotIds)), m_sourceEvents(graph::g_maxEventsPerBlock),
 		  m_faderEvents(graph::g_maxEventsPerBlock), m_faderOut(graph::g_maxEventsPerBlock)
 	{
@@ -1596,6 +1825,8 @@ namespace gnubase::engine
 		if (m_source)
 			m_source->prepareFor(sampleRate, maxFrames);
 		m_state->sections.prepare(sampleRate, maxFrames);
+		if (m_state->fader)
+			m_state->fader->prepare(sampleRate);
 		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 		m_sampleRate = sampleRate;
 		if (m_tap)
@@ -1730,7 +1961,7 @@ namespace gnubase::engine
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
 		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law}, m_pan(pan)
+		  m_panning{panner, StereoPanner::Balance, false, law, ChannelFormat::None, {}}, m_pan(pan)
 	{
 	}
 
@@ -1771,6 +2002,9 @@ namespace gnubase::engine
 
 	void ListenStrip::process(const graph::ProcessContext& context) noexcept
 	{
+		if (m_tap) // PFL: the channel's pre-fader tap, before its fader and pan, instead of its output
+			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
+				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
 		if (context.frames == 0)
 			return;
 		float gain = m_state->listenGain.load(std::memory_order_relaxed);

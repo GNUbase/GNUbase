@@ -151,6 +151,40 @@ TEST_CASE("a text search combines words with and, or, not, parentheses and quota
 	CHECK_FALSE(fits(") a", "b"));
 }
 
+TEST_CASE("media library tags name drums or effects by their words", "[unit]")
+{
+	struct Tag
+	{
+		const char* tag;
+		bool expected;
+	};
+	const std::vector<Tag> tags = {
+		{"Drum&Percussion", true},
+		{"Drums", true},
+		{"Drum Loops", true},
+		{"Drumkit", true},
+		{"Percussion", true},
+		{"Percussion Loops", true},
+		{"FX", true},
+		{"FX Loops", true},
+		{"FX & Ambience", true},
+		{"SFX", true},
+		{"Effects", true},
+		{"Effect Loops", true},
+		{"Drums & Bass", true},
+		{"Chromatic Percussion", false},
+		{"Chromatic Percussion Loops", false},
+		{"Bass", false},
+		{"Synth", false},
+		{"", false},
+	};
+	for (const Tag& each : tags)
+	{
+		INFO(each.tag);
+		CHECK(drumsOrEffectsTag(each.tag) == each.expected);
+	}
+}
+
 TEST_CASE("scanning a folder puts its media files into the library and keeps them", "[integration]")
 {
 	Library library;

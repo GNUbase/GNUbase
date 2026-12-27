@@ -3,7 +3,7 @@ GNUbase's changes to Rubber Band Library v4.0.0 (ext/rubberband), applied to a c
 by src/engine/CMakeLists.txt; docs/dependencies.md explains why. Text before the first diff is ignored by git apply.
 
 diff --git a/src/common/BQResampler.cpp b/src/common/BQResampler.cpp
-index 153f9cc..320f744 100644
+index 153f9cc..56dac08 100644
 --- a/src/common/BQResampler.cpp
 +++ b/src/common/BQResampler.cpp
 @@ -72,6 +72,13 @@ BQResampler::BQResampler(Parameters parameters, int channels) :
@@ -20,7 +20,22 @@ index 153f9cc..320f744 100644
      int buffer_reserve = 1000 * m_channels;
      m_state_a.phase_info.reserve(phase_reserve);
      m_state_a.buffer.reserve(buffer_reserve);
-@@ -556,7 +563,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+@@ -113,6 +120,14 @@ BQResampler::reset()
+ {
+     m_initialised = false;
+     m_fade_count = 0;
++    // GNUbase: as constructed, or the audio before the reset would
++    // still be in the buffer that the next state starts from
++    m_state_a.buffer.clear();
++    m_state_b.buffer.clear();
++    m_state_a.current_channel = 0;
++    m_state_b.current_channel = 0;
++    m_s = &m_state_a;
++    m_fade = &m_state_b;
+ }
+ 
+ BQResampler::QualityParams::QualityParams(Quality q)
+@@ -556,7 +571,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
              target_state.buffer = prev_state.buffer;
              target_state.fill = prev_state.fill;
          } else {
@@ -29,7 +44,7 @@ index 153f9cc..320f744 100644
              for (int i = 0; i < prev_state.fill; ++i) {
                  int offset = i - prev_state.centre;
                  int new_ix = offset + target_state.centre;
-@@ -575,7 +582,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
+@@ -575,7 +590,7 @@ BQResampler::state_for_ratio(BQResampler::state &target_state,
              target_state.current_phase = n_phases - 1;
          }
      } else {
@@ -38,6 +53,18 @@ index 153f9cc..320f744 100644
      }
  }
  
+diff --git a/src/faster/CompoundAudioCurve.cpp b/src/faster/CompoundAudioCurve.cpp
+index 233df51..e5416b0 100644
+--- a/src/faster/CompoundAudioCurve.cpp
++++ b/src/faster/CompoundAudioCurve.cpp
+@@ -65,6 +65,7 @@ CompoundAudioCurve::reset()
+     m_hfDerivFilter->reset();
+     m_lastHf = 0.0;
+     m_lastResult = 0.0;
++    m_risingCount = 0; // GNUbase: as constructed
+ }
+ 
+ void
 diff --git a/src/faster/PercussiveAudioCurve.cpp b/src/faster/PercussiveAudioCurve.cpp
 index ce4bedf..48ac39a 100644
 --- a/src/faster/PercussiveAudioCurve.cpp
@@ -115,7 +142,7 @@ index 52737a4..5c623c6 100644
      delete m_silentAudioCurve;
      m_silentAudioCurve = new SilentAudioCurve
 diff --git a/src/faster/StretcherChannelData.cpp b/src/faster/StretcherChannelData.cpp
-index 8d76f41..c3ff5e6 100644
+index 8d76f41..9002e38 100644
 --- a/src/faster/StretcherChannelData.cpp
 +++ b/src/faster/StretcherChannelData.cpp
 @@ -60,7 +60,9 @@ R2Stretcher::ChannelData::construct(const std::set<size_t> &sizes,
@@ -129,3 +156,54 @@ index 8d76f41..c3ff5e6 100644
      }
  
      // max possible size of the real "half" of freq data
+@@ -268,6 +270,15 @@ R2Stretcher::ChannelData::reset()
+ 
+     // Avoid dividing opening sample (which will be discarded anyway) by zero
+     windowAccumulator[0] = 1.f;
++
++    // GNUbase: the phases too, as constructed, so that what plays
++    // after a reset doesn't depend on what played before it
++    v_zero(mag, size / 2 + 1);
++    v_zero(phase, size / 2 + 1);
++    v_zero(prevPhase, size / 2 + 1);
++    v_zero(prevError, size / 2 + 1);
++    v_zero(unwrappedPhase, size / 2 + 1);
++    unityResetLow = 16000.f;
+     
+     accumulatorFill = 0;
+     prevIncrement = 0;
+diff --git a/src/finer/PhaseAdvance.h b/src/finer/PhaseAdvance.h
+index f0958d1..e72af24 100644
+--- a/src/finer/PhaseAdvance.h
++++ b/src/finer/PhaseAdvance.h
+@@ -83,7 +83,12 @@ public:
+ 
+     void reset() {
+         int ch = m_parameters.channels;
+-        v_zero_channels(m_prevPeaks, ch, m_binCount);
++        // GNUbase: as constructed, not 0
++        for (int c = 0; c < ch; ++c) {
++            for (int i = 0; i < m_binCount; ++i) {
++                m_prevPeaks[c][i] = i;
++            }
++        }
+         v_zero_channels(m_prevInPhase, ch, m_binCount);
+         v_zero_channels(m_prevOutPhase, ch, m_binCount);
+     }
+diff --git a/src/finer/R3Stretcher.h b/src/finer/R3Stretcher.h
+index 91fdb74..c1a6bd3 100644
+--- a/src/finer/R3Stretcher.h
++++ b/src/finer/R3Stretcher.h
+@@ -260,6 +260,12 @@ protected:
+             for (size_t i = 0; i < nextClassification.size(); ++i) {
+                 nextClassification[i] = BinClassifier::Classification::Residual;
+             }
++            // GNUbase: as constructed; the guidance remembers whether
++            // the last hop reset phases
++            for (size_t i = 0; i < classification.size(); ++i) {
++                classification[i] = BinClassifier::Classification::Residual;
++            }
++            guidance = Guide::Guidance();
+             inbuf->reset();
+             outbuf->reset();
+             for (auto &s : scales) {
