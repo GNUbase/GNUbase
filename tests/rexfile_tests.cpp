@@ -371,50 +371,108 @@ TEST_CASE(
 	};
 	const Json plain = {{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}};
 	CHECK(std::abs(lastSounding(plain) - frames) < 2000);
-	Json half = plain;
-	half["speed"] = 0.5;
-	CHECK(std::abs(lastSounding(half) - (frames * 2)) < 3000);
-	Json doubleSpeed = plain;
-	doubleSpeed["speed"] = 2.0;
-	CHECK(std::abs(lastSounding(doubleSpeed) - (frames / 2)) < 2000);
 
-	// Transpose shifts the pitch without changing the length: 440 Hz by an octave up is about 880 Hz.
-	const auto frequency = [&](double semitones)
+	// The frequency of what plays, with extra parameters, from a later part of the output.
+	const auto frequency = [&](const Json& extra, int64_t from = 4800, int64_t span = 38400)
 	{
 		Json parameters = plain;
-		parameters["transpose"] = semitones;
+		for (const auto& [key, value] : extra.items())
+			parameters[key] = value;
 		const int64_t at = capturedAt();
 		run(client, "audition.start", parameters);
 		run(client, "audio.render", {{"frames", 48000}});
 		run(client, "audition.stop");
-		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at + 4800}, {"frames", 38400}})
+		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at + from}, {"frames", span}})
 								.at("samples")
 								.get<std::vector<float>>();
 		size_t crossings = 0;
 		for (size_t i = 1; i < output.size(); ++i)
 			if ((output[i - 1] < 0.0f) != (output[i] < 0.0f))
 				++crossings;
-		return static_cast<double>(crossings) / 2.0 * 48000.0 / 38400.0;
+		return static_cast<double>(crossings) / 2.0 * 48000.0 / static_cast<double>(span);
 	};
-	CHECK(std::abs(frequency(0.0) - 440.0) < 30.0);
-	CHECK(std::abs(frequency(12.0) - 880.0) < 60.0);
-	CHECK(std::abs(frequency(-12.0) - 220.0) < 30.0);
+
+	// Half and Double Speed stretch the time and keep the pitch (p. 785); the tape-style speed keeps its pitch shift
+	// for Tapemachine Style.
+	const auto withPlain = [&](const Json& extra)
+	{
+		Json parameters = plain;
+		for (const auto& [key, value] : extra.items())
+			parameters[key] = value;
+		return parameters;
+	};
+	const Json half = withPlain({{"speed", 0.5}, {"keepPitch", true}});
+	const Json doubleSpeed = withPlain({{"speed", 2.0}, {"keepPitch", true}});
+	CHECK(std::abs(lastSounding(half) - (frames * 2)) < 3000);
+	CHECK(std::abs(lastSounding(doubleSpeed) - (frames / 2)) < 2000);
+	CHECK(std::abs(frequency(half) - 440.0) < 60.0);
+	CHECK(std::abs(frequency(doubleSpeed, 2400, 16000) - 440.0) < 60.0);
+	CHECK(std::abs(frequency(Json{{"speed", 0.5}}) - 220.0) < 40.0);
+	CHECK(std::abs(frequency(Json{{"speed", 2.0}}, 2400, 16000) - 880.0) < 80.0);
+
+	// Transpose shifts the pitch without changing the length: 440 Hz by an octave up is about 880 Hz.
+	CHECK(std::abs(frequency(Json{{"transpose", 0.0}}) - 440.0) < 30.0);
+	CHECK(std::abs(frequency(Json{{"transpose", 12.0}}) - 880.0) < 60.0);
+	CHECK(std::abs(frequency(Json{{"transpose", -12.0}}) - 220.0) < 30.0);
 
 	// Link to Project Tempo stretches the file from its own tempo to the project's: a file at 60 BPM in a project
-	// at 120 BPM plays twice as fast, so half as long.
+	// at 120 BPM plays twice as fast, so half as long. Without a file tempo of its own the project's tempo stretches
+	// nothing.
 	const Json linked = {
 		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}, {"fileTempo", 60.0}};
 	CHECK(std::abs(lastSounding(linked) - (frames / 2)) < 2000);
+	const Json linkedWithoutTempo = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}};
+	CHECK(std::abs(lastSounding(linkedWithoutTempo) - frames) < 2000);
 
 	// Out of range and missing values are refused.
 	CHECK_THAT(reject(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"speed", 0.1}}),
 		ContainsSubstring("speed must be"));
 	CHECK_THAT(reject(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"transpose", 30.0}}),
 		ContainsSubstring("transpose must be"));
-	CHECK_THAT(reject(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"linkTempo", true}}),
-		ContainsSubstring("fileTempo"));
 	CHECK_THAT(reject(client, "audition.start", {{"media", 999}, {"position", 0}, {"speed", 2.0}}),
 		ContainsSubstring("no media file 999"));
+}
+
+TEST_CASE("audition.start stretches a file to the project tempo at the cursor", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	const int64_t frames = 48000;
+	test::writeWav(file, {std::vector<float>(static_cast<size_t>(frames), 0.25F), 1, 48000});
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 48000}, {"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", musictime::g_ticksPerQuarter}, {"bpm", 120.0}, {"ramp", false}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 30}});
+	const auto lastSounding = [&](const Json& parameters)
+	{
+		const int64_t at = run(client, "audio.get").at("capturedFrames").get<int64_t>();
+		run(client, "audition.start", parameters);
+		run(client, "audio.render", {{"frames", 100000}});
+		run(client, "audition.stop");
+		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at}, {"frames", 100000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		int64_t last = -1;
+		for (size_t i = 0; i < output.size(); ++i)
+			if (output[i] != 0.0f)
+				last = static_cast<int64_t>(i);
+		return last;
+	};
+	const Json linked = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}, {"fileTempo", 60.0}};
+	// At the project start the tempo is 60 BPM, the file's own: nothing is stretched.
+	CHECK(std::abs(lastSounding(linked) - frames) < 2000);
+	// One quarter later, at one second, the tempo is 120 BPM: the file plays twice as fast.
+	run(client, "transport.locate", {{"position", 48000}});
+	CHECK(std::abs(lastSounding(linked) - (frames / 2)) < 2000);
+	// A file without a tempo of its own matches the project's at the cursor.
+	const Json untagged = {{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}};
+	CHECK(std::abs(lastSounding(untagged) - frames) < 2000);
 }
 
 TEST_CASE("audition.setLevel changes the level of what plays without restarting it", "[integration]")
@@ -431,7 +489,8 @@ TEST_CASE("audition.setLevel changes the level of what plays without restarting 
 	run(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"level", 1.0}});
 	run(client, "audio.render", {{"frames", 48000}});
 	CHECK(run(client, "audition.setLevel", {{"level", 0.5}}).at("mode") == "play");
-	run(client, "audio.render", {{"frames", 48000}});
+	run(client, "audio.render", {{"frames", 100}});   // the first block ramps the level
+	run(client, "audio.render", {{"frames", 47900}}); // then it plays at the new level
 	run(client, "audition.stop");
 	const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 96000}})
 							.at("samples")
@@ -443,10 +502,17 @@ TEST_CASE("audition.setLevel changes the level of what plays without restarting 
 	for (size_t i = 0; i < 48000; ++i)
 	{
 		first = std::max(first, std::abs(output[i]));
-		second = std::max(second, std::abs(output[48000 + i]));
+		if (i >= 100)
+			second = std::max(second, std::abs(output[48000 + i]));
 	}
 	CHECK(std::abs(first - 0.25F) < 1e-4);
 	CHECK(std::abs(second - 0.125F) < 1e-4);
+	// The change runs from the old level to the new one over the first block instead of jumping.
+	CHECK(output[48000] < 0.25F);
+	CHECK(output[48000] > 0.245F);
+	for (size_t i = 1; i < 100; ++i)
+		CHECK(output[48000 + i] <= output[48000 + i - 1] + 1e-6F);
+	CHECK(std::abs(output[48099] - 0.125F) < 1e-5F);
 	// Out of range, and nothing playing, are refused or do nothing.
 	CHECK_THAT(reject(client, "audition.setLevel", {{"level", 2.0}}), ContainsSubstring("level"));
 	CHECK(run(client, "audition.setLevel", {{"level", 0.5}}).at("mode") == "off");

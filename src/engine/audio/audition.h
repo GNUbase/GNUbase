@@ -174,6 +174,7 @@ namespace gnubase::engine
 		// Audio thread.
 		uint64_t m_playing = 0; // the serial of the state it plays
 		time::Samples m_position = 0;
+		float m_gain = 1.0F;   // the level it last played at, ramped to the state's level over a block
 		size_t m_scrubbed = 0; // frames of the scrub played
 		graph::EventBuffer m_eventsIn;
 		graph::EventBuffer m_eventsOut;

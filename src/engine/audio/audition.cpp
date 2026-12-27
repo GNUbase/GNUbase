@@ -208,12 +208,23 @@ namespace gnubase::engine
 
 	void Audition::setLevel(float level)
 	{
-		// A copy of the state that plays, with the new level and the serial it has: the audio thread then goes on
-		// where it is instead of starting over. Its audio pointers are re-pointed into the copy's own buffer.
-		auto state = std::make_unique<State>(m_states.latest());
-		for (size_t c = 0; c < state->audio.size(); ++c)
-			state->audio[c] = state->buffer.data() + (c * static_cast<size_t>(state->maxFrames));
+		// The state that plays, with the new level and the serial it has: the audio thread then goes on where it is
+		// instead of starting over. Its buffer is its own: the one the audio thread writes is still being played from.
+		const State& playing = m_states.latest();
+		auto state = std::make_unique<State>();
+		state->serial = playing.serial;
+		state->channels = playing.channels;
+		state->players = playing.players;
+		state->start = playing.start;
+		state->end = playing.end;
+		state->loop = playing.loop;
+		state->maxFrames = playing.maxFrames;
 		state->level = level;
+		state->sections = playing.sections;
+		state->scrub = playing.scrub;
+		state->buffer.assign(static_cast<size_t>(state->channels) * state->maxFrames, 0.0f);
+		for (int c = 0; c < state->channels; ++c)
+			state->audio.push_back(state->buffer.data() + (static_cast<size_t>(c) * state->maxFrames));
 		m_states.publish(std::move(state));
 	}
 
@@ -347,7 +358,10 @@ namespace gnubase::engine
 			m_playing = state.serial;
 			m_position = state.start;
 			m_scrubbed = 0;
+			m_gain = state.level;
 		}
+		const float fromGain = m_gain;
+		const bool ramp = fromGain != state.level;
 		const size_t channels = std::min(ports.size(), static_cast<size_t>(state.channels));
 		const auto add = [&](size_t channel, const float* audio, size_t stride, size_t count)
 		{
@@ -390,7 +404,7 @@ namespace gnubase::engine
 					{state.audio.data(), static_cast<int>(channels), count, m_eventsIn, m_eventsOut, transport});
 				// Detect Silence's preview preserves time in muted gaps. The immutable mask and buffers were
 				// allocated on the command thread; one search per block skips sections already played.
-				for (size_t s = 0; s < segmentCount && (state.sections || state.level != 1.0f); ++s)
+				for (size_t s = 0; s < segmentCount && (state.sections || state.level != 1.0f || ramp); ++s)
 				{
 					const graph::TransportSegment& segment = segments[s];
 					size_t section = 0;
@@ -407,14 +421,18 @@ namespace gnubase::engine
 								++section;
 						const bool keep = !state.sections ||
 							(section < state.sections->size() && (*state.sections)[section].first <= at);
+						const float gain = ramp ? fromGain +
+								((state.level - fromGain) * static_cast<float>(i + 1) / static_cast<float>(count))
+												: state.level;
 						for (size_t c = 0; c < channels; ++c)
-							state.audio[c][i] = keep ? state.audio[c][i] * state.level : 0.0f;
+							state.audio[c][i] = keep ? state.audio[c][i] * gain : 0.0f;
 					}
 				}
 				for (size_t c = 0; c < channels; ++c)
 					add(c, state.audio[c], 1, audible);
 			}
 			m_playback.endBlock();
+			m_gain = state.level;
 			if (m_position >= state.end)
 				m_ended.store(state.serial, std::memory_order_relaxed); // the cue thread has the command thread end it
 		}
@@ -456,6 +474,7 @@ namespace gnubase::engine
 		startParameters["properties"]["file"] = {{"type", "string"}, {"minLength", 1}};
 		startParameters["properties"]["level"] = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
 		startParameters["properties"]["speed"] = {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}};
+		startParameters["properties"]["keepPitch"] = {{"type", "boolean"}};
 		startParameters["properties"]["transpose"] = {{"type", "number"}, {"minimum", -24}, {"maximum", 24}};
 		startParameters["properties"]["linkTempo"] = {{"type", "boolean"}};
 		startParameters["properties"]["fileTempo"] = {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}};
@@ -686,27 +705,31 @@ namespace gnubase::engine
 					"position must be 0 to " + std::to_string(found->length) + " sample frames of the media file");
 				const double ratio = snapshot.sampleRate / found->sampleRate;
 				// The previewer's speed, transpose and Link to Project Tempo (reference manual pp. 784-785) play the
-				// file through a stretcher: speed stretches it tape-style, with the pitch that comes with it, and
-				// linkTempo stretches it from its own tempo to the project's, keeping the pitch. Position, end and
-				// sections stay in the file's frames and are scaled with the stretch.
+				// file through a stretcher: speed stretches it tape-style, with the pitch that comes with it, or
+				// keeping the pitch with keepPitch, and linkTempo stretches it from its own tempo to the project's
+				// at the cursor, keeping the pitch. Position, end and sections stay in the file's frames and are
+				// scaled with the stretch.
 				double slope = 1.0;
 				double semitones = 0.0;
-				if (given.contains("speed") || given.contains("transpose") || given.contains("linkTempo"))
+				if (given.contains("speed") || given.contains("transpose") || given.contains("linkTempo") ||
+					given.contains("keepPitch"))
 				{
-					require(given.contains("file"), "speed, transpose and linkTempo need a file");
-					require(
-						loop == nullptr, "a loop plays at its own tempo: speed, transpose and linkTempo don't apply");
+					require(given.contains("file"), "speed, transpose, keepPitch and linkTempo need a file");
+					require(loop == nullptr,
+						"a loop plays at its own tempo: speed, transpose, keepPitch and linkTempo don't apply");
 					const double speed = given.value("speed", 1.0);
 					require(speed >= 0.25 && speed <= 4.0, "speed must be from 0.25 to 4");
 					const double transpose = given.value("transpose", 0.0);
 					require(transpose >= -24.0 && transpose <= 24.0, "transpose must be from -24 to 24 semitones");
 					slope = 1.0 / speed;
-					semitones = (12.0 * std::log2(speed)) + transpose;
+					semitones = (given.value("keepPitch", false) ? 0.0 : 12.0 * std::log2(speed)) + transpose;
 					if (given.value("linkTempo", false))
 					{
-						require(given.contains("fileTempo"), "linkTempo needs fileTempo, the file's own tempo in BPM");
-						const double fileTempo = given.at("fileTempo").get<double>();
-						const double projectTempo = snapshot.tempo.bpmAt(0);
+						const time::Samples cursor = m_transport.position();
+						const double projectTempo =
+							snapshot.tempo.bpmAt(snapshot.tempo.toTicks(cursor, snapshot.sampleRate));
+						const double fileTempo =
+							given.contains("fileTempo") ? given.at("fileTempo").get<double>() : projectTempo;
 						require(fileTempo > 0.0 && projectTempo > 0.0, "linkTempo needs a file and project tempo");
 						slope *= fileTempo / projectTempo;
 					}
@@ -837,12 +860,13 @@ namespace gnubase::engine
 				"outside them without skipping time; an empty array mutes all audio. A file that is a loop of slices "
 				"(.rx2, .rex, .rcy) plays its slices at the loop's own tempo, where the import places them, and "
 				"position and end count the frames of that timeline; for it, speed, transpose and linkTempo don't "
-				"apply. For another file, optional speed (0.25 to 4, default 1) plays it tape-style at that speed, "
-				"pitch included (Half Speed and Double Speed Playback, reference manual p. 785), optional transpose "
-				"(-24 to 24 semitones) shifts its pitch without changing its length, and optional linkTempo with "
-				"fileTempo (the file's own tempo in BPM) stretches it to the project's tempo, keeping the pitch (Link "
-				"to Project Tempo, p. 785); position, end and sections then stay in the file's frames. Announces "
-				"audition.changed.",
+				"apply. For another file, optional speed (0.25 to 4, default 1) plays it at that speed, tape-style "
+				"with the pitch that comes with it, or keeping the pitch with keepPitch (Half and Double Speed "
+				"Playback, reference manual p. 785; the tape-style speed is Tapemachine Style), optional transpose "
+				"(-24 to 24 semitones) shifts its pitch without changing its length, and optional linkTempo stretches "
+				"it from its own tempo (fileTempo, or the project's at the cursor without one) to the project's tempo "
+				"at the cursor, keeping the pitch (Link to Project Tempo, p. 785); position, end and sections then "
+				"stay in the file's frames. Announces audition.changed.",
 				startParameters, status, false},
 			[this, source, report](CommandContext& context)
 			{
