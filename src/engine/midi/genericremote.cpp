@@ -673,8 +673,9 @@ namespace gnubase::engine::midi
 			const auto channel = project.channels.find(parameter.channel);
 			if (channel == project.channels.end())
 				return Shown{};
-			return Shown{model.controlPosition(channel->second, parameter.target).value_or(0.0),
-				midiFader(project, channel->second, parameter.target).has_value()};
+			if (const std::optional<double> midi = model.midiFaderPosition(channel->second, parameter.target))
+				return Shown{*midi, true};
+			return Shown{model.controlPosition(channel->second, parameter.target).value_or(0.0), false};
 		}
 
 		// Feedback (the Transmit flag, p. 1092): each control with transmit gets the value that its assignment shows

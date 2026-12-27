@@ -73,7 +73,7 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   `transmit` whose assignment in the current bank has a value gets it on the MIDI output port `output` (a key
   `backend/out/id`, empty for none), as the message that the control itself would send: motor faders, LED rings and
   buttons follow changes from anywhere, undo, the bank, the focused track and what the automation plays
-  (`ProjectModel::controlPosition`). Only what changed since the device last got it or sent it goes out, so a control
+  (`ProjectModel::controlPosition`, and `midiFaderPosition` for a MIDI track's volume and pan). Only what changed since the device last got it or sent it goes out, so a control
   that moves gets no echo of its own value; a stepped parameter's rounded value does go back. A channel that isn't there
   shows 0, and a control whose assignment has no value any more, e.g. in another bank, goes to 0. A 14-bit control on a
   MIDI track's volume or pan gets a value only when it stands in another of the 128 steps, so that the rounding doesn't

@@ -2310,17 +2310,21 @@ namespace gnubase::engine
 		}
 	}
 
+	std::optional<double> ProjectModel::midiFaderPosition(const Channel& channel, const Json& named) const
+	{
+		const std::optional<MidiFader> midi = midiFader(m_project, channel, named);
+		if (!midi)
+			return std::nullopt;
+		int shown = midi->of(channel);
+		// What their lanes play is in shown, as channel.set names it.
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", ObjectId{0}) == channel.id)
+				shown = played.at("shown").value(midi->key, shown);
+		return static_cast<double>(shown) / g_midiFaderMaximum;
+	}
+
 	std::optional<double> ProjectModel::controlPosition(const Channel& channel, const Json& named) const
 	{
-		// A MIDI channel's volume and pan are controllers: what their lanes play is in shown, as channel.set names it.
-		if (const std::optional<MidiFader> midi = midiFader(m_project, channel, named))
-		{
-			int shown = midi->of(channel);
-			for (const Json& played : m_announcedValues)
-				if (played.value("channel", ObjectId{0}) == channel.id)
-					shown = played.at("shown").value(midi->key, shown);
-			return static_cast<double>(shown) / g_midiFaderMaximum;
-		}
 		try
 		{
 			const ChannelParameter parameter = findParameter(m_project, channel, target(named));
