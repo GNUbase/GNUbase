@@ -106,7 +106,12 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   the control room is disabled it offers to enable it. A level's drag is heard at once and saved when it ends.
   Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to
   their defaults. A source without its cue mix or external input stays and is listed as missing. The Talk button
-  latches the talkback on a click and is momentary when held (p. 528).
+  latches the talkback on a click and is momentary when held (p. 528). A cue channel's section opens, on a right click,
+the cue mix context menu (pp. 530–532): for this cue channel or for all of them, over the channels selected in the
+mixers, it changes the cue send levels (`cue.applyToSends` `changeLevels`, with a dialog that asks for the level and
+Relative Mode, which moves the existing levels by it instead of setting them), copies the selected channels' fader
+levels to the sends and makes them pre-fader (`useMixLevels`), copies their pans (`usePanSettings`), and switches the
+sends on (`activate`), off (`deactivate`) or back to off, 0 dB and after the fader (`reset`).
 - **Control Room page** (p. 40). The Control Room tab of Audio Connections (`#connections-cues`,
   `resources/ui/audio-connections.rml`) has Enable Control Room, Open Control Room and Add Channel (External Input,
   Talkback, Phones, Monitor), and lists the control room's channels (`.connection-room[room=<type><number>]`) with their
@@ -125,16 +130,22 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   as 5.1. Ctrl-click sets the level to 0 dB and the pan to the center. A row comes and goes with its cue mix. In a
   strip of the default width a row has two lines: the switch and the name, and below them Pre, the level and the pan.
   The controls send `channel.set` `cueSends`, a drag as one undo step, with the toolbar's Abs and Q-Link. The section
-  has room for four such rows, or for eight on one line in a wide strip, and scrolls to the others.
+  has room for four such rows, or for eight on one line in a wide strip, and scrolls to the others. **Cue Sends
+Bypass** (p. 512), `channel.set` `cueSendsBypass` for the selected channels from the mixers' Functions menu, bypasses
+a channel's cue sends: while it is on, none of them plays, before or after the fader. It is document state: it undoes
+with its channel and saves with the project.
+
+- **Functions menu** (pp. 462, 512). The mixers' Functions menu has Control Room Cue Channels (p. 462): a submenu per
+  cue mix that switches its cue channel on and off (`controlRoom.setChannel` `on`) and sets its level or pan in a value
+  dialog (`controlRoom.setChannel` `level` or `pan`). It also has Cue Sends Bypass (p. 512), which sets
+  `channel.set` `cueSendsBypass` on the selected channels in one undo step.
 
 ## Not yet
 
 Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
 presets that save them (pp. 528–530), the Control Room in the right zones of the mixer and the project window (p. 520),
 its level in the transport panel, the phones as the preview channel and Exclusive Device Ports for Monitor Channels (pp.
-1624–1625), recording an external input or the talkback as a track's input (p. 522), and the cue mix context menu, which
-copies the mix's levels and pans to the cue sends of the selected channels (pp. 530–532); the Functions menu's Control
-Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue send automation.
+1624–1625), recording an external input or the talkback as a track's input (p. 522), and cue send automation.
 
 ## Checks
 
@@ -169,4 +180,12 @@ Room Cue Channels (p. 462); the channel's Cue Sends Bypass (p. 512); and cue sen
   channel, a bus or in the project window's mixer; its controls change the last one's send; another client's values,
   names, maximum volume, removal and undo show; the pan is disabled from mono to mono; at the default
   strip width a cue send takes two lines and four show.
+
+`tests/cuemixes_tests.cpp` also has `cue.applyToSends`'s functions on the given channels' cue sends, for one cue mix or
+all of them: validation, clamping, the MIDI channels left alone, undo, and Cue Sends Bypass silencing a channel's cue
+sends, before and after the fader, with the project round-trip and the MIDI channel's refusal.
+
+`tests/controlroom_ui_tests.cpp` also has the Control Room window's cue mix context menu applying its functions to the
+selected channels, its Change Cue Sends Levels dialog with Relative Mode, and the mixers' Functions menu's Control Room
+Cue Channels and Cue Sends Bypass.
   `tests/channelsettings_tests.cpp`: the section in the channel settings window.
