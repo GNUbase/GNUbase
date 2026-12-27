@@ -86,6 +86,13 @@ The player keeps the signals of the last steps. Where a parameter's audio arrive
 on a channel fed through one, the parameter gets the signal from that many frames ago (`AutomationDelays`), so that it
 moves the same audio as without the latency.
 
+The modulators run before the source node renders, so that the automation of an instrument's parameter meets the
+modulation of it in the same block, whatever the block size. Only an Envelope Follower without a side-chain source
+waits for the source, to hear what its track plays (p. 1051): it runs after it rendered, together with what it moves.
+The audio it hears is already late by the source's latency, so its targets behind the source get the signal with
+`delays.pre` less. If such a follower moves its own instrument, a delay is unavoidable: those events go to the source
+with the next block, a fixed delay of one block, which the device's block size fixes for the graph.
+
 A track frozen with its inserts has the modulated pre section and pre-fader slots in its freeze file: their parameters
 aren't modulated again.
 

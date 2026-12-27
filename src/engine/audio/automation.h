@@ -246,16 +246,24 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
-		// Audio thread, after play with the same events and after the source rendered, so that the modulators that
-		// take an audio input hear what the track plays (#187, pp. 1051, 1062): the track's modulators move the
-		// values of the parameters they are connected to. processors: those of play (ModulationPlayer::process).
-		// audio and sideChain: the node's audio after the source and its side-chain input buses. The events for
-		// the source (source) go with the next block, since the instrument's own parameters are needed before the
-		// source renders (ChannelState::modulatedSource).
-		void modulate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+		// Audio thread, after play with the same events and before the source renders: the track's modulators move
+		// the values of the parameters they are connected to, except the followers that take the track's own audio,
+		// which run in modulateLate, after the source. processors: those of play (ModulationPlayer::process).
+		// sideChain, sideChainCount: the node's side-chain input buses, which arrive with the block. The events for
+		// the source (source) go to it, which takes them in this block.
+		void modulate(const graph::TransportBlock& transport, const graph::AudioBus* sideChain, int sideChainCount,
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, graph::EventBuffer& source,
+			graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+		// Audio thread, after the source rendered, together with what a follower that takes the track's own audio
+		// (audio, audioChannels) moves: its targets behind the source get their events in this block, those on the
+		// source go to `source` with the next block, their offsets inside it. sourceEvents: the block's source
+		// events, which the late targets are moved around (the source has taken them already).
+		void modulateLate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
 			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
-			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+			const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -466,12 +474,11 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
-		// Audio thread: the modulation events for the source (the instrument's own parameters) of the last block.
-		// The modulators run after the source rendered, since their audio input is its output (#187, pp. 1051-1052),
-		// so the events they make for the source are handed to it with the next block: a fixed delay of one block,
-		// which the device's block size fixes for the graph. The modulators compute their steps over the current
-		// block's audio every g_modulationInterval frames, so nothing takes the last block's audio and the result
-		// doesn't depend on the block size.
+		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
+		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
+		// before the source and their events for it go with this block; only such a follower's come with the next
+		// one (ChannelStrip::process), a fixed delay of one block, which the device's block size fixes for the graph.
+
 		graph::EventBuffer modulatedSource{graph::g_maxEventsPerBlock};
 		// Audio thread: the automation events of the block for the plugins in the slots, from the source node to the
 		// slot nodes (SlotStrip), keyed by the slot's index in the program that plays.

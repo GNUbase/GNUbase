@@ -10,6 +10,7 @@
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/processors/drummachine.h"
+#include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -94,18 +95,19 @@ namespace
 					transport.segmentCount = 1;
 					position += frames;
 				}
-				plugins.clear();
+				graph::EventBuffer& events = targetBuffer();
+				events.clear();
 				for (const graph::ProcessEvent& event : automation)
-					plugins.add(event);
+					events.add(event);
 				automation.clear();
 				process(transport, frames);
 				for (uint32_t at = 0; at < frames; at += g_modulationInterval)
 				{
-					for (const graph::ProcessEvent& event : plugins)
+					for (const graph::ProcessEvent& event : events)
 						if (event.offset >= at && event.offset < at + g_modulationInterval)
 						{
 							CHECK(event.parameter == 3);
-							CHECK(event.key == 1); // the slot's index
+							CHECK(event.key == (plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0));
 							last = event.parameterValue;
 						}
 					result.push_back(last);
@@ -115,6 +117,19 @@ namespace
 			return result;
 		}
 
+		// The buffer of the target's route: what the strip gives the source, the fader or the plugins.
+		graph::EventBuffer& targetBuffer()
+		{
+			switch (plan.targets[0].route)
+			{
+			case ModulationRoute::Source:
+				return source;
+			case ModulationRoute::Fader:
+				return fader;
+			default:
+				return plugins;
+			}
+		}
 		void process(const graph::TransportBlock& transport, uint32_t frames, bool fresh = false)
 		{
 			ChannelAutomation played;
@@ -139,9 +154,13 @@ namespace
 				chainAudio[static_cast<size_t>(p)] = {buses[0].data() + mOffset, buses[1].data() + mOffset};
 				sideChainBuses[static_cast<size_t>(p)] = {chainAudio[static_cast<size_t>(p)].data(), 2};
 			}
-			player.process(played, fresh, transport, ownNow.data(), static_cast<int>(ownNow.size()),
-				sideChainCount > 0 ? sideChainBuses.data() : nullptr, sideChainCount, frames, g_rate, {5, 7},
+			const graph::AudioBus* buses = sideChainCount > 0 ? sideChainBuses.data() : nullptr;
+			// The pass before the source: the modulators that don't take the track's own audio.
+			player.process(played, fresh, transport, buses, sideChainCount, frames, g_rate, {5, 7},
 				{nullptr, nullptr, &processor}, delays, source, fader, plugins);
+			// The pass after the source: the followers that take the track's own audio, with what they move.
+			player.processLate(played, transport, ownNow.data(), static_cast<int>(ownNow.size()), buses, sideChainCount,
+				frames, g_rate, {5, 7}, {nullptr, nullptr, &processor}, delays, source, lateSource, fader, plugins);
 			mOffset += frames;
 		}
 
@@ -159,7 +178,7 @@ namespace
 		std::vector<double> heard(size_t blocks, uint32_t frames = 128)
 		{
 			std::vector<double> result;
-			graph::EventBuffer& events = plan.targets[0].route == ModulationRoute::Fader ? fader : plugins;
+			graph::EventBuffer& events = targetBuffer();
 			mOffset = 0;
 			for (size_t block = 0; block < blocks; ++block)
 			{
@@ -191,7 +210,7 @@ namespace
 			graph::ProcessEvent event;
 			event.type = graph::ProcessEvent::Type::Parameter;
 			event.parameter = 3;
-			event.key = plan.targets[0].route == ModulationRoute::Fader ? 0 : 1;
+			event.key = plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0;
 			event.offset = offset;
 			event.parameterValue = value;
 			event.ramp = glide;
@@ -216,6 +235,7 @@ namespace
 		double last = -1.0;
 		graph::EventBuffer automation{64};
 		graph::EventBuffer source{64};
+		graph::EventBuffer lateSource{64}; // what the late pass makes for the source, to come with the next block
 		graph::EventBuffer fader{64};
 		graph::EventBuffer plugins{64};
 	};
@@ -658,6 +678,25 @@ TEST_CASE("the signal moves the automation's value by its depth and polarity, wi
 	CHECK(rig.plugins[rig.plugins.size() - 1].offset == 70); // where the automation jumps
 }
 
+TEST_CASE("an automated instrument parameter meets an LFO's modulation of it in the same block", "[unit]")
+{
+	// The source route: an instrument's own parameter, which the source takes before it renders. The modulators run
+	// before the source, so the lane's events and the moved values meet in the same block, not one block later.
+	Rig rig(
+		ModulatorType::Lfo, {{P::Frequency, g_perStep / 4}, {P::LfoWave, lfo(LfoWaveform::Pulse)}, {P::LfoShape, 0.5}});
+	rig.plan.targets[0].route = ModulationRoute::Source;
+	rig.plan.targets[0].automated = true;
+	rig.plan.targets[0].minimum = 0.0;
+	rig.plan.targets[0].maximum = 1.0;
+	rig.plan.links[0].amount = 0.5;
+	// High for two steps, low for two: 1 for the first half of each 256-frame cycle, 0 for the second.
+	rig.automate(0, 0.2);
+	checkValues(rig.run(4), {0.7, 0.7, 0.2, 0.2});
+	// A jump of the lane at the block's start moves with the signal there, in the same block.
+	rig.automate(0, 0.6);
+	checkValues(rig.run(4), {1.0, 1.0, 0.6, 0.6});
+}
+
 TEST_CASE("a value that only the plugin knows is what the signal moves, and goes back to it", "[unit]")
 {
 	Rig rig(ModulatorType::Macro, {{P::MacroValue, 0.5}});
@@ -857,6 +896,8 @@ TEST_CASE("an envelope follower side-chained from another track moves the track'
 	Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
 	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
 	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	// The source track is monitored, so that it plays the device's sine into the side-chain.
+	run(track.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}});
 	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
 	run(track.client, "modulator.set",
 		{{"modulator", track.modulator},
@@ -876,18 +917,18 @@ TEST_CASE("an envelope follower side-chained from another track moves the track'
 	// At 0 dB the side-chain's 0.5 moves the fader half way up: -6 dB, so the sine plays at 0.25.
 	run(track.client, "modulator.set",
 		{{"modulator", track.modulator}, {"sideChain", {{{"channel", sourceChannel}, {"level", 0.0}}}}});
-	run(track.client, "audio.render", {{"frames", 48000}});
+	run(track.client, "audio.render", {{"frames", 24000}});
 	const std::vector<float> quieter =
-		run(track.client, "audio.capture", {{"channel", 0}, {"start", 49000}, {"frames", 40000}})
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 49000}, {"frames", 23000}})
 			.at("samples")
 			.get<std::vector<float>>();
 	CHECK(loudest(quieter, 0, quieter.size()) == Approx(0.25F).margin(0.01));
 
 	// Without the side-chain source, the track's own audio is the input (p. 1051): the same 0.5.
 	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", nullptr}});
-	run(track.client, "audio.render", {{"frames", 48000}});
+	run(track.client, "audio.render", {{"frames", 24000}});
 	const std::vector<float> own =
-		run(track.client, "audio.capture", {{"channel", 0}, {"start", 98000}, {"frames", 40000}})
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 73000}, {"frames", 23000}})
 			.at("samples")
 			.get<std::vector<float>>();
 	CHECK(loudest(own, 0, own.size()) == Approx(0.25F).margin(0.01));
@@ -902,7 +943,7 @@ TEST_CASE("an envelope follower hears what its own track plays: a clip, an instr
 	const gnubase::test::TempDir dir;
 	gnubase::test::Audio audio;
 	audio.channels = 1;
-	audio.samples.assign(48000, 0.25F);
+	audio.samples.assign(96000, 0.25F); // long enough for the capture after the first render too
 	gnubase::test::writeWav(dir.path() / "level.wav", audio);
 	const double top = std::pow(10.0, 6.0 / 20.0); // the fader's, whose range the depth is a part of
 
@@ -911,7 +952,7 @@ TEST_CASE("an envelope follower hears what its own track plays: a clip, an instr
 		const Json media = run(client, "media.add", {{"path", (dir.path() / "level.wav").u8string()}});
 		const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
 		run(client, "audioEvent.add",
-			{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}});
+			{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 96000}});
 	};
 	const auto follower = [](Client& client, ObjectId track, ObjectId& modulator)
 	{
@@ -1465,10 +1506,53 @@ TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
 			{"target",
 				{{"type", "instrument"},
 					{"parameter", processors::DrumMachine::padParameter(36, processors::DrumMachine::Level)}}}});
-	// The instrument's own parameters are needed before the source renders, so the modulators move them one block
-	// late, a fixed delay of the device's block size: the first block still plays at the old level.
+	// The instrument's own parameters are needed before the source renders, and the modulators run before it, so
+	// the automation and the modulation of them meet in the same block: the first block already plays moved.
 	const std::vector<float> after = render();
-	CHECK(loudest(after, 128, after.size()) < 0.1F * full);
+	CHECK(loudest(after, 0, after.size()) < 0.1F * full);
+}
+
+TEST_CASE("an LFO on an instrument's parameter renders the same whatever the block size", "[integration]")
+{
+	// The modulators run before the source, so the moved values of the instrument's parameter go to it in the
+	// same block and the samples don't depend on the device's block size.
+	const auto render = [](uint32_t blockSize)
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 0}, {"captureSeconds", 2}});
+		const Json added = run(client, "track.add", {{"type", "instrument"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		constexpr int64_t beat = 1720320;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"position", 0}, {"length", 4 * beat}, {"pitch", 60}, {"velocity", 1.0}}}}});
+		// A pulse of 1 Hz: high for the first 24000 frames, so the Level moves from 0.25 to 1 and back.
+		const ObjectId lfo = run(client, "modulator.add",
+			{{"track", track}, {"type", "lfo"},
+				{"parameters", {{"waveform", 3}, {"shape", 0.5}, {"frequency", 1.0}, {"syncMode", 0}}}})
+								 .at("modulator")
+								 .at("id")
+								 .get<ObjectId>();
+		run(client, "modulator.connect",
+			{{"modulator", lfo}, {"depth", 1.0},
+				{"target", {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}}}});
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> small = render(128);
+	const std::vector<float> large = render(2048);
+	REQUIRE(small.size() == large.size());
+	REQUIRE(loudest(small, 0, small.size()) > 0.05F);
+	CHECK(small == large);
 }
 
 namespace

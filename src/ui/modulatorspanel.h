@@ -52,11 +52,15 @@ namespace gnubase::ui
 		void requestTypes();
 		void requestPresets();
 		void show(const engine::Json& modulators);
+		// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
+		std::string slotsKey(const engine::Json& modulators) const;
 		// Whether a field inside the slots has the focus: while it does, show updates the values in place instead of
 		// rebuilding the slots, so that the field keeps the focus.
 		bool fieldFocused() const;
 		void fillTracks(const engine::Json& project);
-		void fillDestinations();
+		// Reads parameter.list of the shown track's channel, only when the track or its plugins changed (its key of
+		// slots and plugins, as the insert rack's).
+		void fillDestinations(const engine::Json& project);
 		void fillSelects(const engine::Json& modulators);
 		void updateValues(const engine::Json& modulators);
 		void updateToolbar(const engine::Json& modulators);
@@ -89,12 +93,15 @@ namespace gnubase::ui
 		uint64_t m_track = 0;                       // the shown track, pinned or followed
 		uint64_t m_followed = 0;                    // the last selected track from update
 		uint64_t m_loads = 0;                       // the project read update last filled the tracks from
+		const engine::Json* m_project = nullptr;    // the project of the last update
 		bool m_keep = false;
 		double m_maxVolume = 12.0;                           // the project's, for the side-chain level's maximum
 		std::string m_steps;                                 // the prefix of this panel's sendStep whats
 		engine::Json m_types = engine::Json::array();        // modulator.types
 		engine::Json m_modulators = engine::Json::array();   // modulator.list of m_track
 		engine::Json m_destinations = engine::Json::array(); // parameter.list of m_track's channel
+		std::string m_destinationsKey;                       // the slots and plugins it was read for
+		std::string m_slotsKey;                              // what the slots showed last
 		std::map<std::string, engine::Json> m_presets;       // modulator.presets, by type
 		std::map<uint64_t, engine::Json> m_sideChain;        // each modulator's side-chain, for off and on
 		std::vector<std::pair<uint64_t, std::string>> m_trackOptions; // the tracks with an audio channel

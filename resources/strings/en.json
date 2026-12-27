@@ -4232,7 +4232,7 @@
 	"modulators.sidechainPre": "Pre-Fader",
 	"modulators.sidechainPreTip": "The side-chain source is taken before its fader instead of after it",
 	"modulators.sidechainAdd": "Add Source",
-	"modulators.sidechainAddTip": "Adds another side-chain source; a modulator can have eight (pp. 1075-1076)",
+	"modulators.sidechainAddTip": "Adds another side-chain source; a modulator can have eight",
 	"modulators.sidechainRemove": "Remove",
 	"modulators.sidechainRemoveTip": "Removes this side-chain source",
 	"modulators.goneTarget": "Removed ({type})",

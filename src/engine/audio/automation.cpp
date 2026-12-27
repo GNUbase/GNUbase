@@ -1111,15 +1111,27 @@ namespace gnubase::engine
 		m_automation.publish(std::move(automation), blocks);
 	}
 
-	void AutomationPlayer::modulate(const graph::TransportBlock& transport, const float* const* audio,
-		int audioChannels, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
-		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
-		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
+	void AutomationPlayer::modulate(const graph::TransportBlock& transport, const graph::AudioBus* sideChain,
+		int sideChainCount, uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+		const std::vector<const graph::Processor*>& processors, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		if (automation.modulator)
-			automation.modulator->process(automation, m_fresh, transport, audio, audioChannels, sideChain,
-				sideChainCount, frames, sampleRate, slots, processors, m_delays, source, fader, plugins);
+			automation.modulator->process(automation, m_fresh, transport, sideChain, sideChainCount, frames, sampleRate,
+				slots, processors, m_delays, source, fader, plugins);
+	}
+
+	void AutomationPlayer::modulateLate(const graph::TransportBlock& transport, const float* const* audio,
+		int audioChannels, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
+		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+		const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
+	{
+		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
+		if (automation.modulator)
+			automation.modulator->processLate(automation, transport, audio, audioChannels, sideChain, sideChainCount,
+				frames, sampleRate, slots, processors, m_delays, sourceEvents, source, fader, plugins);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
@@ -1817,12 +1829,28 @@ namespace gnubase::engine
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
 			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
-		// The modulated events for the source of the last block: the instrument's own parameters are needed before
-		// the source renders, which the modulators can only hear after it, so they come one block late.
-		m_sourceEvents.merge(m_state->modulatedSource);
-		m_state->modulatedSource.clear();
+		// The events a follower hearing its own track made for the source in the last block come with this one, their
+		// offsets kept inside it, as a render's last block can be shorter than the one they are offsets of. Their key
+		// marks them as moved values, so that the late pass below moves the automation around, not them.
+		if (context.frames != 0)
+		{
+			m_sourceEvents.nextSource();
+			for (const graph::ProcessEvent& event : m_state->modulatedSource)
+			{
+				graph::ProcessEvent inside = event;
+				inside.offset = std::min(inside.offset, context.frames - 1);
+				inside.key = 0xFF;
+				m_sourceEvents.add(inside);
+			}
+			m_state->modulatedSource.clear();
+		}
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
+		// The modulators run before the source, as they always did: an LFO, a macro or a side-chained follower doesn't
+		// need the source's output, and the automation of an instrument's parameter meets the modulation of it in this
+		// block. Their events for the source go to it, which takes them in this block.
+		m_state->automation.modulate(context.transport, context.sideChain, context.sideChainCount, context.frames,
+			m_sampleRate, m_slots, m_plugins, m_sourceEvents, m_faderEvents, m_state->pluginEvents);
 
 		if (m_monitoring && context.frames > 0)
 		{
@@ -1837,17 +1865,18 @@ namespace gnubase::engine
 		else
 			for (const graph::ProcessEvent& event : m_sourceEvents)
 				context.eventsOut.add(event);
-		// The modulators run after the source rendered, so that an Envelope Follower's audio input is what its own
-		// track plays (#187, pp. 1051-1052): the audio after the source and the monitoring gain, before the pre
-		// section, so an input the track doesn't monitor isn't heard. Their events for the source go with the next
-		// block (m_state->modulatedSource, see ChannelState); those for the pre section, the inserts, the fader, the
-		// pan and the sends are used later in this block.
-		m_state->automation.modulate(context.transport, context.audio, context.channels, context.sideChain,
-			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_state->modulatedSource,
-			m_faderEvents, m_state->pluginEvents);
-		// The send controls play after the modulators too, which move the send levels with the fader's events. The
-		// source runs before every send node and direct routing switch, including when inserts separate it from the
-		// fader; a new tap chases the send controls (tapSendLevels).
+		// A follower without a side-chain source hears what its track plays (#187, pp. 1051-1052): the audio after
+		// the source and the monitoring gain, before the pre section, so an input the track doesn't monitor isn't
+		// heard. It runs here, together with what it moves: its targets behind the source get their events in this
+		// block — the audio it hears is already late by the source's latency, so they need delays.pre less — and
+		// those on the source go with the next block (m_state->modulatedSource, above), a fixed delay of one block,
+		// which the device's block size fixes for the graph.
+		m_state->automation.modulateLate(context.transport, context.audio, context.channels, context.sideChain,
+			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_sourceEvents,
+			m_state->modulatedSource, m_faderEvents, m_state->pluginEvents);
+		// The send controls play after the modulators, which move the send levels with the fader's events. The source
+		// runs before every send node and direct routing switch, including when inserts separate it from the fader;
+		// a new tap chases the send controls (tapSendLevels).
 		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
 		if (m_instrument)
 			noteMidiActivity(m_instrument->played(), context.frames);

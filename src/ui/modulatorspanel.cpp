@@ -51,6 +51,18 @@ namespace gnubase::ui
 				element.RemoveAttribute("checked");
 		}
 
+		// The object of the project's list that has the id, or null.
+		const Json* findIn(const Json& project, const char* list, const Json& id)
+		{
+			const auto objects = project.find(list);
+			if (objects == project.end() || !objects->is_array())
+				return nullptr;
+			for (const Json& object : *objects)
+				if (object.value("id", Json()) == id)
+					return &object;
+			return nullptr;
+		}
+
 		// The ancestor of the element that has the attribute, or null.
 		const Rml::Element* withAttribute(const Rml::Element* element, const char* name)
 		{
@@ -213,15 +225,18 @@ namespace gnubase::ui
 			return;
 		m_followed = track;
 		m_loads = loads;
+		m_project = &project;
 		m_maxVolume = project.value("maxVolume", 12.0);
 		fillTracks(project);
 		if (!m_keep && track != 0 && track != m_track)
 		{
 			m_track = track;
+			m_destinationsKey.clear();
 			request();
 		}
-		// The destinations are read with the project too: an effect inserted afterwards is offered as well.
-		fillDestinations();
+		// The destinations are read only when the track or its plugins change, as the insert rack does with its key
+		// of slots and plugins: parameter.list asks a plugin for the text of every parameter.
+		fillDestinations(project);
 	}
 
 	void ModulatorsPanel::fillTracks(const engine::Json& project)
@@ -257,12 +272,22 @@ namespace gnubase::ui
 		}
 	}
 
-	void ModulatorsPanel::fillDestinations()
+	void ModulatorsPanel::fillDestinations(const engine::Json& project)
 	{
 		const auto found = m_trackChannels.find(m_track);
 		if (m_track == 0 || found == m_trackChannels.end())
 			return;
 		const uint64_t channel = found->second;
+		// The key of the channel's slots and their plugins: another plugin reports other parameters, so the list is
+		// read again then, and only then.
+		std::string key = std::to_string(channel);
+		if (const Json* one = findIn(project, "channels", Json(channel)); one != nullptr)
+			for (const Json& slotId : one->value("slots", Json::array()))
+				if (const Json* slot = findIn(project, "slots", slotId); slot != nullptr)
+					key += ";" + slot->at("id").dump() + ":" + slot->at("plugin").get<std::string>();
+		if (key == m_destinationsKey)
+			return;
+		m_destinationsKey = key;
 		m_binding.sendQuietly("parameter.list", {{"channel", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& parameters)
 			{
@@ -384,7 +409,7 @@ namespace gnubase::ui
 			rows += std::to_string(numberOf(source, "level", 0.0));
 			rows += R"(" unit="dB" title=")";
 			rows += encode(m_strings.text("modulators.sidechainLevelTip"));
-			rows += R"("/>")<button type="toggle" action="sidechainPre" title=")";
+			rows += R"("/><button type="toggle" action="sidechainPre" title=")";
 			rows += encode(m_strings.text("modulators.sidechainPreTip"));
 			rows += R"(")";
 			rows += source.value("preFader", false) ? R"( checked="")" : "";
@@ -398,11 +423,13 @@ namespace gnubase::ui
 			rows += R"(</button></div>)";
 		}
 		if (sideChain.size() < 8)
+		{
 			rows += R"(<button action="sidechainAdd" title=")";
-		rows += encode(m_strings.text("modulators.sidechainAddTip"));
-		rows += R"(">)";
-		rows += encode(m_strings.text("modulators.sidechainAdd"));
-		rows += R"(</button>)";
+			rows += encode(m_strings.text("modulators.sidechainAddTip"));
+			rows += R"(">)";
+			rows += encode(m_strings.text("modulators.sidechainAdd"));
+			rows += R"(</button>)";
+		}
 		return std::string(
 				   R"(<div class="modulator-sidechain"><button type="toggle" action="sidechain" class="sidechain-toggle")") +
 			(on ? R"( checked="")" : "") + R"( title=")" + encode(m_strings.text("modulators.sidechainTip")) + R"(">)" +
@@ -514,6 +541,22 @@ namespace gnubase::ui
 		return false;
 	}
 
+	// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
+	std::string ModulatorsPanel::slotsKey(const Json& modulators) const
+	{
+		std::string key;
+		for (const Json& modulator : modulators)
+		{
+			key += std::to_string(modulator.at("id").get<uint64_t>()) + ":";
+			for (const Json& connection : modulator.at("connections"))
+				key += std::to_string(connection.at("id").get<uint64_t>()) + ",";
+			key += ";";
+			for (const Json& source : modulator.at("sideChain"))
+				key += std::to_string(source.at("channel").get<uint64_t>()) + ",";
+			key += "|";
+		}
+		return key;
+	}
 	void ModulatorsPanel::show(const Json& modulators)
 	{
 		if (!m_slots)
@@ -524,14 +567,18 @@ namespace gnubase::ui
 		for (const Json& modulator : modulators)
 			if (!modulator.at("sideChain").empty())
 				m_sideChain[modulator.at("id").get<uint64_t>()] = modulator.at("sideChain");
-		if (fieldFocused())
+		// What the slots contain: their modulators with their connections and side-chain sources. While a field has
+		// the focus the values go in place, so that the field keeps it, but a change of what they contain, as an undo
+		// that removes a modulator, a connection or a source, builds them anew.
+		const std::string key = slotsKey(modulators);
+		if (fieldFocused() && key == m_slotsKey)
 		{
-			// The values go in place, so that a change from elsewhere, an undo, shows while the field keeps the focus.
 			updateValues(modulators);
 			fillSelects(modulators);
 		}
 		else
 		{
+			m_slotsKey = key;
 			std::string rml;
 			size_t firstEmpty = 8;
 			for (size_t slot = 0; slot < 8; ++slot)
@@ -788,7 +835,9 @@ namespace gnubase::ui
 			else
 				target.RemoveAttribute("checked");
 			request();
-			fillDestinations();
+			m_destinationsKey.clear();
+			if (m_project != nullptr)
+				fillDestinations(*m_project);
 		}
 		else if (name == "track")
 		{
@@ -801,7 +850,9 @@ namespace gnubase::ui
 				if (Rml::Element* keep = m_root->QuerySelector("#modulators-keep"))
 					keep->SetAttribute("checked", "");
 				request();
-				fillDestinations();
+				m_destinationsKey.clear();
+				if (m_project != nullptr)
+					fillDestinations(*m_project);
 			}
 		}
 		else if (name == "bypassAll")

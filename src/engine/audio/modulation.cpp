@@ -171,36 +171,42 @@ namespace gnubase::engine
 			return slot == slots.end() ? -1 : static_cast<int>(slot - slots.begin());
 		}
 
-		// AutomationDelays::of for a target, a plugin's by its key. The audio the modulators take as their input is
-		// the source's output (the strip runs them after the source), so a target behind the source gets the path
-		// latency from the source node to it, and the pre section, which runs right after them in the same block,
-		// none. The source route's events go with the next block (ChannelState::modulatedSource): the instrument's
-		// own parameters are needed before the source renders, so they get a fixed delay of one block, which the
-		// device's block size fixes for the graph — not the last block's audio, which would make the result depend
-		// on the block size.
-		uint32_t delayOf(const AutomationDelays& delays, const ModulationTarget& target, int key) noexcept
+		// AutomationDelays::of for a target, a plugin's by its key. In the pass before the source, a target whose
+		// audio arrives late gets the signal of that many frames ago, the pre section included: the audio there is
+		// the source's output, which is late by the source's own latency, and delays.pre is that. In the pass after
+		// the source, the follower that moves the target hears that audio itself, so its targets behind the
+		// source need delays.pre less. The source route's events go with the next block in that pass, so no delay.
+		uint32_t delayOf(const AutomationDelays& delays, const ModulationTarget& target, int key, bool late) noexcept
 		{
+			uint32_t delay = 0;
 			switch (target.route)
 			{
 			case ModulationRoute::Fader:
 				if (target.parameter < g_stripEvents)
-					return delays.fader;
-				return isPreSection(target.parameter - g_stripEvents) ? 0 : delays.strip;
+					delay = delays.fader;
+				else
+					delay = isPreSection(target.parameter - g_stripEvents) ? delays.pre : delays.strip;
+				break;
 			case ModulationRoute::Plugin:
 			{
 				const auto slot = static_cast<size_t>(key);
-				return slot < delays.slots.size() ? delays.slots[slot] : 0;
+				delay = slot < delays.slots.size() ? delays.slots[slot] : 0;
+				break;
 			}
 			case ModulationRoute::Source:
 				return 0;
 			}
-			return 0;
+			if (!late)
+				return delay;
+			return delay > delays.pre ? delay - delays.pre : 0;
 		}
 
 		bool isFor(const graph::ProcessEvent& event, const ModulationTarget& target, int key) noexcept
 		{
-			return event.type == graph::ProcessEvent::Type::Parameter && event.parameter == target.parameter &&
-				(target.route != ModulationRoute::Plugin || event.key == key);
+			// A key of 0xFF marks an event that came with the block from the last one's late pass
+			// (ChannelStrip::process): a moved value, not the automation that a target is moved around.
+			return event.key != 0xFF && event.type == graph::ProcessEvent::Type::Parameter &&
+				event.parameter == target.parameter && (target.route != ModulationRoute::Plugin || event.key == key);
 		}
 
 		graph::ProcessEvent parameterEvent(
@@ -316,6 +322,29 @@ namespace gnubase::engine
 			if (!taken.at(s))
 				m_states.at(s) = {};
 
+		// The modulators of the pass after the source: the followers that take the track's own audio, and the
+		// modulators they move, so that those run after them too.
+		for (size_t i = 0; i < modulators; ++i)
+			m_late.at(i) =
+				plan.modulators[i].type == ModulatorType::EnvelopeFollower && plan.modulators[i].sideChainPort < 0;
+		for (bool changed = true; changed;)
+		{
+			changed = false;
+			for (const ModulationLink& link : plan.links)
+				if (link.target < 0 && m_late.at(link.modulator) && !m_late.at(link.modulated))
+				{
+					m_late.at(link.modulated) = true;
+					changed = true;
+				}
+		}
+		for (size_t t = 0; t < plan.targets.size() && t < m_targetLate.size(); ++t)
+		{
+			bool late = false;
+			for (const ModulationLink& link : plan.links)
+				if (link.target == static_cast<int>(t) && m_late.at(link.modulator))
+					late = true;
+			m_targetLate.at(t) = late;
+		}
 		const std::array<Moved, g_maxModulatorConnections> before = m_moved;
 		const size_t count = m_movedCount;
 		m_movedCount = std::min(plan.targets.size(), m_moved.size());
@@ -557,10 +586,10 @@ namespace gnubase::engine
 	}
 
 	void ModulationPlayer::run(const ModulationPlan& plan, const graph::TransportBlock& transport,
-		const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
-		uint32_t frames, double sampleRate) noexcept
+		const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate) noexcept
 	{
 		const size_t count = std::min(plan.modulators.size(), m_states.size());
+		m_blockStep = m_stepCount;
 		for (uint32_t at = 0; at < frames; at += g_modulationInterval)
 		{
 			const uint32_t length = std::min(g_modulationInterval, frames - at);
@@ -569,8 +598,11 @@ namespace gnubase::engine
 			Step& step = m_steps[m_stepCount++ % m_steps.size()];
 			step.begin = m_end;
 			step.frames = length;
+			step.position = position;
 			for (size_t i = 0; i < count; ++i)
 			{
+				if (m_late.at(i))
+					continue; // it takes the track's own audio, which the source renders after this pass
 				const PlayedModulator& played = plan.modulators[i];
 				std::array<double, g_modulatorParameters> values = played.values;
 				for (const ModulationLink& link : plan.links)
@@ -582,10 +614,10 @@ namespace gnubase::engine
 							value + (link.amount * signal(output, link.bipolar) * (link.maximum - link.minimum)),
 							link.minimum, link.maximum);
 					}
-				// The audio input of an Envelope Follower, or of a Sample & Hold with a side-chain source.
+				// The audio input of a side-chained Envelope Follower, or of a side-chained Sample & Hold.
 				const double input = played.type == ModulatorType::EnvelopeFollower ||
 						(played.type == ModulatorType::SampleHold && played.sideChainPort >= 0)
-					? inputLevel(played, audio, audioChannels, sideChain, sideChainCount, at, length)
+					? inputLevel(played, nullptr, 0, sideChain, sideChainCount, at, length)
 					: 0.0;
 				State& state = m_states.at(m_running.at(i));
 				state.output = std::clamp(
@@ -595,6 +627,43 @@ namespace gnubase::engine
 				step.outputs.at(m_running.at(i)) = state.output;
 			}
 			m_end += length;
+		}
+	}
+
+	void ModulationPlayer::runLate(const ModulationPlan& plan, const graph::TransportBlock& transport,
+		const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
+		uint32_t frames, double sampleRate) noexcept
+	{
+		const size_t count = std::min(plan.modulators.size(), m_states.size());
+		uint64_t next = m_blockStep; // the first of the block's steps, which run made
+		for (uint32_t at = 0; at < frames; at += g_modulationInterval)
+		{
+			const uint32_t length = std::min(g_modulationInterval, frames - at);
+			Step& step = m_steps[next++ % m_steps.size()];
+			for (size_t i = 0; i < count; ++i)
+			{
+				if (!m_late.at(i))
+					continue;
+				const PlayedModulator& played = plan.modulators[i];
+				std::array<double, g_modulatorParameters> values = played.values;
+				for (const ModulationLink& link : plan.links)
+					if (link.target < 0 && link.modulated == i) // a later modulator's output is the last step's
+					{
+						const double output = m_states.at(m_running.at(link.modulator)).output;
+						double& value = values.at(link.parameter);
+						value = std::clamp(
+							value + (link.amount * signal(output, link.bipolar) * (link.maximum - link.minimum)),
+							link.minimum, link.maximum);
+					}
+				// The audio input: the track's own audio, which the source rendered, or its side-chain bus.
+				const double input = inputLevel(played, audio, audioChannels, sideChain, sideChainCount, at, length);
+				State& state = m_states.at(m_running.at(i));
+				state.output = std::clamp(
+					play(played, values, state, transport, at, step.position, length, sampleRate, input), 0.0, 1.0);
+				if (step.begin == state.since)
+					state.first = state.output;
+				step.outputs.at(m_running.at(i)) = state.output;
+			}
 		}
 	}
 
@@ -704,9 +773,8 @@ namespace gnubase::engine
 	}
 
 	void ModulationPlayer::process(const ChannelAutomation& automation, bool fresh,
-		const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
-		const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
-		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+		const graph::TransportBlock& transport, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames,
+		double sampleRate, const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
 		const AutomationDelays& delays, graph::EventBuffer& source, graph::EventBuffer& fader,
 		graph::EventBuffer& plugins) noexcept
 	{
@@ -721,13 +789,48 @@ namespace gnubase::engine
 		if (plan.modulators.empty())
 			return;
 		m_out.clear();
-		run(plan, transport, audio, audioChannels, sideChain, sideChainCount, frames, sampleRate);
+		// Before the source renders: the modulators that don't take the track's own audio. The events they make for
+		// the source go to it, which takes them in this block.
+		run(plan, transport, sideChain, sideChainCount, frames, sampleRate);
+		moveTargets(plan, buffers, slots, processors, delays, frames, source, false);
+	}
+
+	void ModulationPlayer::processLate(const ChannelAutomation& automation, const graph::TransportBlock& transport,
+		const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
+		uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+		const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
+		const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
+	{
+		const ModulationPlan& plan = automation.modulation;
+		const Buffers buffers = {&fader, &source, &plugins};
+		if (plan.modulators.empty())
+		{
+			m_fresh = m_fresh && frames == 0;
+			return;
+		}
+		m_out.clear();
+		// After the source rendered: the followers that take the track's own audio, together with what they move.
+		runLate(plan, transport, audio, audioChannels, sideChain, sideChainCount, frames, sampleRate);
+		moveTargets(plan, buffers, slots, processors, delays, frames, sourceEvents, true);
+		m_fresh = m_fresh && frames == 0;
+	}
+
+	void ModulationPlayer::moveTargets(const ModulationPlan& plan, const Buffers& buffers,
+		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+		const AutomationDelays& delays, uint32_t frames, const graph::EventBuffer& sourceEvents, bool late) noexcept
+	{
 		std::array<int, g_maxModulatorConnections> keys{};
 		for (size_t t = 0; t < m_movedCount; ++t)
 		{
 			Moved& moved = m_moved.at(t);
 			const int key = slotKey(moved.target, slots);
 			keys.at(t) = key;
+			if (m_targetLate.at(t) != late)
+			{
+				keys.at(t) = -1; // not this pass's: its events stay for the other one
+				continue;
+			}
 			if (key < 0)
 				continue; // the graph that plays doesn't have the plugin (yet, or any more)
 			// The plugin has other values than the ones sent, or is another one.
@@ -737,8 +840,12 @@ namespace gnubase::engine
 			const uint64_t settings = processor != nullptr ? processor->settingsSerial() : 1;
 			moved.send = moved.send || settings != moved.settings;
 			moved.settings = settings;
-			const graph::EventBuffer& events = *buffers.at(static_cast<size_t>(moved.target.route));
-			const uint32_t delay = delayOf(delays, moved.target, key);
+			// In the late pass the source has taken its events already, so its targets are moved around the ones it
+			// got.
+			const graph::EventBuffer& events = late && moved.target.route == ModulationRoute::Source
+				? sourceEvents
+				: *buffers.at(static_cast<size_t>(moved.target.route));
+			const uint32_t delay = delayOf(delays, moved.target, key, late);
 			if (frames == 0)
 			{
 				// Nothing plays yet, but these values are what the next block's move around.
@@ -758,7 +865,6 @@ namespace gnubase::engine
 				move(plan, t, key, events, frames, delay);
 			}
 		}
-		m_fresh = m_fresh && frames == 0;
 		// By time, so that where they don't all fit no target loses all of its own.
 		std::sort(m_out.begin(), m_out.end(), [](const Out& a, const Out& b) noexcept
 			{ return std::tie(a.event.offset, a.target) < std::tie(b.event.offset, b.target); });
@@ -769,13 +875,14 @@ namespace gnubase::engine
 				[&](const graph::ProcessEvent& event)
 				{
 					for (size_t t = 0; t < m_movedCount; ++t)
-						if (static_cast<size_t>(m_moved.at(t).target.route) == route && keys.at(t) >= 0 &&
-							isFor(event, m_moved.at(t).target, keys.at(t)))
+						if (m_targetLate.at(t) == late && static_cast<size_t>(m_moved.at(t).target.route) == route &&
+							keys.at(t) >= 0 && isFor(event, m_moved.at(t).target, keys.at(t)))
 							return true;
 					return false;
 				});
 			for (const Out& out : m_out)
-				if (static_cast<size_t>(m_moved.at(out.target).target.route) == route &&
+				if (m_targetLate.at(out.target) == late &&
+					static_cast<size_t>(m_moved.at(out.target).target.route) == route &&
 					// Half of the buffer stays free for notes, as for the automation's ramps.
 					(buffer.size() >= buffer.capacity() / 2 || !buffer.add(out.event)))
 					m_moved.at(out.target).send = true;
