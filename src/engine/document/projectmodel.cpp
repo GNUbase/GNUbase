@@ -2007,6 +2007,7 @@ namespace gnubase::engine
 					changed.sample = 0;        // only the sampler plays one
 					changed.settingsB = false; // the new instrument starts with bank A
 					changed.otherParameters.reset();
+					changed.otherInstrumentState.reset();
 					changed.pads.clear(); // and only the drum machine has pads (#182)
 				}
 			}
@@ -2385,7 +2386,15 @@ namespace gnubase::engine
 				const bool instrument =
 					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
 				if (instrument)
+				{
 					channel.instrumentOutput = {};
+					if (const auto output = project.trackById.find(channel.track);
+						output != project.trackById.end() && output->second.frozen)
+					{
+						output->second.frozen.reset();
+						context.emit("track.changed", {{"track", toJson(output->second)}});
+					}
+				}
 				if (input || routes || send || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
@@ -6035,6 +6044,7 @@ namespace gnubase::engine
 					const auto set = slot->second.parameters.find(target.parameter);
 					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
 				}
+		std::optional<double> changedValue;
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -6043,10 +6053,16 @@ namespace gnubase::engine
 					for (PluginParameter& each : reported->second)
 						if (each.id == target.parameter)
 						{
+							if (each.value != value || !each.fromPlugin)
+								changedValue = value;
 							each.value = value;
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
+		if (hosted != nullptr && changedValue)
+			context.emit("instrument.parametersChanged",
+				{{"channel", owner}, {"metadata", false},
+					{"values", {{{"parameter", target.parameter}, {"value", *changedValue}}}}});
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -10451,13 +10467,13 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				context.markUnrecorded();
-				const auto same = [](const PluginParameter& a, const PluginParameter& b)
+				const auto sameMetadata = [](const PluginParameter& a, const PluginParameter& b)
 				{
 					return a.id == b.id && a.name == b.name && a.module == b.module && a.unit == b.unit &&
 						a.minimum == b.minimum && a.maximum == b.maximum && a.defaultValue == b.defaultValue &&
 						a.stepCount == b.stepCount && a.stepped == b.stepped && a.automatable == b.automatable &&
-						a.hidden == b.hidden && a.readOnly == b.readOnly && a.value == b.value &&
-						a.fromPlugin == b.fromPlugin && a.interpolates == b.interpolates;
+						a.hidden == b.hidden && a.readOnly == b.readOnly && a.file == b.file &&
+						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
 				const std::set<std::pair<ObjectId, uint32_t>> modulated = modulatedParameters(project);
@@ -10543,9 +10559,29 @@ namespace gnubase::engine
 								parameter.fromPlugin = before.fromPlugin;
 							}
 					}
-					changed = changed || old == project.pluginParameters.end() ||
+					const bool metadataChanged = old == project.pluginParameters.end() ||
 						old->second.size() != parameters.size() ||
-						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), same);
+						!std::equal(parameters.begin(), parameters.end(), old->second.begin(), sameMetadata);
+					if (instrumentSlot && metadataChanged)
+						context.emit("instrument.parametersChanged", {{"channel", id}, {"metadata", true}});
+					if (!metadataChanged)
+					{
+						Json values = Json::array();
+						for (size_t i = 0; i < parameters.size(); ++i)
+						{
+							const PluginParameter& before = old->second[i];
+							const PluginParameter& now = parameters[i];
+							if (before.value == now.value && before.fromPlugin == now.fromPlugin)
+								continue;
+							changed = true;
+							if (instrumentSlot)
+								values.push_back({{"parameter", now.id}, {"value", now.value}});
+						}
+						if (!values.empty())
+							context.emit("instrument.parametersChanged",
+								{{"channel", id}, {"metadata", false}, {"values", std::move(values)}});
+					}
+					changed = changed || metadataChanged;
 					stored = std::move(parameters);
 				}
 				if (resolvePendingDefaultQuickControls(project, context))

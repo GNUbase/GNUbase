@@ -29,7 +29,7 @@ namespace gnubase::ui
 	public:
 		InstrumentRack(EngineBinding& binding, MeterReader& meters, ProjectReads& reads, const StringTable& strings,
 			Rml::Element& element, std::function<void()> addTrack, std::function<void()> addRack,
-			std::function<void(uint64_t)> editInstrument, std::function<void(uint64_t)> selectTrack,
+			std::function<void(uint64_t, bool)> editInstrument, std::function<void(uint64_t)> selectTrack,
 			std::function<void(Rml::Element&, uint64_t)> freezeInstrument,
 			std::function<void(Rml::Element&, uint64_t)> presetInstrument);
 		~InstrumentRack() override;
@@ -79,24 +79,28 @@ namespace gnubase::ui
 		void setGlobalFocus(uint64_t track);
 		void notifyGlobalFocus();
 		void message(const std::string& text);
+		void compareJobEnded(const engine::Json& job);
 
 		EngineBinding& m_binding;
 		ProjectReads& m_reads;
 		const StringTable& m_strings;
 		std::function<void()> m_addTrack;
 		std::function<void()> m_addRack;
-		std::function<void(uint64_t)> m_editInstrument;
+		std::function<void(uint64_t, bool)> m_editInstrument;
 		std::function<void(uint64_t)> m_selectTrack;
 		std::function<void(Rml::Element&, uint64_t)> m_freezeInstrument;
 		std::function<void(Rml::Element&, uint64_t)> m_presetInstrument;
 		Rml::ObserverPtr<Rml::Element> m_view;
 		Rml::ObserverPtr<Rml::Element> m_menu;
+		Rml::ObserverPtr<Rml::Element> m_editorMenu;
 		Rml::ObserverPtr<Rml::Element> m_inputsMenu;
 		Rml::ObserverPtr<Rml::Element> m_selectorMenu;
 		Rml::ObserverPtr<Rml::Element> m_globalSettingsMenu;
 		uint64_t m_selectorFor = 0; // the channel the selector opened for
-		std::string m_sort;         // the Default collection's sorting: empty, "category" or "vendor"
-		engine::Json m_plugins;     // plugins.get: the collections and each plugin's vendor and features
+		uint64_t m_editorFor = 0;   // the channel the editor context menu opened for
+		std::set<uint64_t> m_compareJobs;
+		std::string m_sort;     // the Default collection's sorting: empty, "category" or "vendor"
+		engine::Json m_plugins; // plugins.get: the collections and each plugin's vendor and features
 		uint64_t m_inputsFor = 0;
 		std::string m_inputsShown;
 		engine::Json m_outputs =
