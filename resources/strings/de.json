@@ -181,6 +181,7 @@
 	"gridType.second": "1 Sekunde",
 	"gridType.subframe": "Subframe",
 	"gridType.twoFrames": "2 Frames",
+	"help.mixer.decoder": "Der Ambisonics-Dekoder: die Spiegelungen des Schallfelds nach links/rechts, vorn/hinten und oben/unten, die LFE- und Ausgangspegel sowie Richtung, Größe und Pegel außerhalb des Front-Fokus-Sektors, mit Folge Kopf.",
 	"language.name": "Deutsch",
 	"menu.studio.mixer": "Mixer",
 	"menu.studio.mixer2": "Mixer 2",

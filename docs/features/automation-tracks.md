@@ -293,13 +293,14 @@ it whatever they say), Open Plugin Editor, and automation of the channel strip's
   unadded automation track and renaming a selected bus while no track command takes it, Up and Down; dragging a track
   onto a bus's row, its height, and copying, pasting, deleting and moving a selection range on it.
   The clipboard: Copy, Cut and Paste of selected points, Paste taking the range or the points copied last, onto a
-  selected unadded automation track in one undo step, again onto the same one, which stays selected, also after
-  undo, onto the one pressed last, also with two selected before, and past one whose step curve doesn't
-  take them; Alt-drags of a point and from inside the box, on a step curve too, with their preview, one back to its start
-  and one refused; Escape in a copy, a move and a rectangle, also with a point gone since the press; Select All Events from both context menus and after a right
-  click elsewhere; no points selected on hidden automation tracks; Cut and Copy with a range on an automation track;
-  Alt at the event editor's controls, inside its box on a higher automation track and outside; Escape while drawing with
-  Alt and in a new range; a locked track.
+  selected unadded automation track in one undo step, again onto the same one, which stays selected, also after undo,
+  onto the one pressed last, also with two selected before, and past one whose step curve doesn't take them; Alt-drags
+  of a point and from inside the box, on a step curve too, with their preview, one back to its start and one refused;
+  Escape in a copy, a move and a rectangle, also with a point gone since the press; Select All Events from both context
+  menus and after a right click elsewhere; no points selected on hidden automation tracks; Cut and Copy with a range on
+  an automation track; Alt at the event editor's controls, inside its box on a higher automation track and outside;
+  Escape while drawing with Alt and in a new range; a locked track; a Delete of selected points refused while its track
+  is being rendered in place, which shows the #edit-refused notice.
 - `tests/automationclipboard_tests.cpp`: `automationPoint.copy`, `cut`, `paste` and `duplicate`: the replaced range and
   its edges, shapes, bends, jumps and terminators, several lanes, other parameters and ranges, step curves, musical and
   linear tracks over a tempo change, busses, targets without a lane, lanes that are gone, trim curves, Automation Follows

@@ -82,7 +82,7 @@ namespace gnubase::audio
 	};
 
 	// A MIDI 1.0 message at a frame within a block: a channel or system message of 1 to 3 bytes, or a whole SysEx
-	// (0xF0 ... 0xF7) of up to g_maxBytes bytes, which only the engine's own output makes.
+	// (0xF0 ... 0xF7) of up to g_maxBytes bytes.
 	struct MidiMessage
 	{
 		static constexpr size_t g_maxBytes = 32; // what bytes holds, a SysEx included
