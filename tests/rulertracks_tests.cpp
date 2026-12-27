@@ -144,7 +144,7 @@ TEST_CASE("a ruler track counts from its time offset while it is on", "[unit]")
 	const Json off = {{"timeBase", "musical"}, {"timeOffset", 4 * time::g_ticksPerQuarter}, {"timeOffsetOn", false}};
 	const ui::TimeContext followed = ui::rulerTrackTime(project, off);
 	CHECK(ui::formatTime(ui::TimeFormat::Seconds, 1.0, followed) == "1:00:01.000");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, followed) == "6.1.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, followed) == "0006.01.01.000");
 	CHECK(ui::formatTime(ui::TimeFormat::Samples, 1.0, followed) == "48000");
 
 	// At bar 2, two seconds at 120 BPM: the ruler shows zero there, and negative times before it.
@@ -155,8 +155,8 @@ TEST_CASE("a ruler track counts from its time offset while it is on", "[unit]")
 	CHECK(ui::formatTime(ui::TimeFormat::Timecode, 1.0, offset) == "-00:00:01:00");
 	CHECK(ui::formatTime(ui::TimeFormat::UserFrames, 2.5, offset) == "00:00:00:15");
 	CHECK(ui::formatTime(ui::TimeFormat::Samples, 3.0, offset) == "48000");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, offset) == "1.1.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, offset) == "0.1.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, offset) == "0001.01.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, offset) == "0000.01.01.000");
 	CHECK(labels(ui::TimeFormat::Seconds, offset, 1.0, 4.5) ==
 		std::vector<std::string>{"-0:00:01", "0:00:00", "0:00:01", "0:00:02"});
 	CHECK(labels(ui::TimeFormat::Samples, offset, 2.0, 3.5).front() == "0");
@@ -165,8 +165,8 @@ TEST_CASE("a ruler track counts from its time offset while it is on", "[unit]")
 	const ui::TimeContext linear =
 		ui::rulerTrackTime(project, {{"timeBase", "linear"}, {"timeOffset", 120000}, {"timeOffsetOn", true}});
 	CHECK(ui::formatTime(ui::TimeFormat::Seconds, 2.5, linear) == "0:00:00.000");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.5, linear) == "1.1.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, linear) == "0.4.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.5, linear) == "0001.01.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, linear) == "0000.04.01.000");
 }
 
 TEST_CASE("a ruler track's bar 1 starts at a time offset within a bar", "[unit]")
@@ -174,11 +174,11 @@ TEST_CASE("a ruler track's bar 1 starts at a time offset within a bar", "[unit]"
 	// Six quarters, three seconds at 120 BPM, in the middle of the second bar: the ruler's bars start there (#814).
 	const ui::TimeContext offset = ui::rulerTrackTime(ui::TimeContext(),
 		{{"timeBase", "musical"}, {"timeOffset", 6 * time::g_ticksPerQuarter}, {"timeOffsetOn", true}});
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 3.0, offset) == "1.1.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 4.5, offset) == "1.4.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 5.0, offset) == "2.1.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, offset) == "0.3.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, offset) == "-1.3.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 3.0, offset) == "0001.01.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 4.5, offset) == "0001.04.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 5.0, offset) == "0002.01.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 2.0, offset) == "0000.03.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, offset) == "-001.03.01.000");
 	CHECK(ui::parseTime(ui::TimeFormat::BarsBeats, "2.1.1.0", offset).value_or(-1.0) == Approx(5.0));
 
 	// The ruler's bar lines are there too, from the project start on, two seconds apart.

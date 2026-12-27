@@ -1481,6 +1481,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
+        # The line between a strip and the zones
+        (".docking .strip, .docking .toolbar", {"border-color": c["border"]}),
         # A movable strip's grip, and the drop indicator where a dragged strip goes
         (".docking .strip-grip", {"background-color": c["border"]}),
         (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
@@ -1551,6 +1553,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("menubar button", {"decorator": "none", "color": c["text"]}),
         ("menubar button:hover", {"decorator": skin("menu-item-hover")}),
         ("menuitem .menu-keys", {"color": c["textMuted"]}),
+        (".name-tag", {"color": c["textMuted"], "border-color": c["border"], "font-size": f"{sizes['extraSmall']}dp"}),
         ("menuitem > .menu-arrow", {"decorator": skin("dropdown-arrow")}),
     ]
     # The time display window's digits at each of its sizes (docs/features/transport-bar.md), a line twice as high.

@@ -1533,7 +1533,7 @@ TEST_CASE("a resize released outside the key editor ends without its effect", "[
 		[&]
 		{
 			return f.elements(".key-editor-info textdisplay[field=end]").at(0).at("attributes").at("value") ==
-				"1.2.3.0";
+				"0001.02.03.000";
 		}));
 	f.settle();
 	const double before = width();
@@ -2544,7 +2544,8 @@ TEST_CASE("the transpose palette and the info line edit the selected notes", "[u
 	// second's arrives, so a palette click before that would transpose only the first.
 	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-info", "multiple"); }));
 	CHECK(f.elements(".key-editor-info textdisplay[field=pitch]").at(0).at("attributes").at("value") == "C3");
-	CHECK(f.elements(".key-editor-info textdisplay[field=start]").at(0).at("attributes").at("value") == "1.1.1.0");
+	CHECK(
+		f.elements(".key-editor-info textdisplay[field=start]").at(0).at("attributes").at("value") == "0001.01.01.000");
 	CHECK(f.elements(".key-editor-info textdisplay[field=velocity]").at(0).at("attributes").at("value") == "64");
 
 	// Move Up, Move Down More (p. 1195).
@@ -2575,7 +2576,8 @@ TEST_CASE("a start typed on the info line before the part's start moves the sele
 	f.click(of(noteSelector(ids[0])));
 	f.click(of(noteSelector(ids[1])), 1, {"shift"});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".key-editor-info", "multiple"); }));
-	CHECK(f.elements(".key-editor-info textdisplay[field=start]").at(0).at("attributes").at("value") == "2.2.1.0");
+	CHECK(
+		f.elements(".key-editor-info textdisplay[field=start]").at(0).at("attributes").at("value") == "0002.02.01.000");
 	f.click(of(".key-editor-info textdisplay[field=start]"), 2);
 	f.app.ui().key(f.window, "Mod+A");
 	f.app.ui().text(f.window, "1.3.1.0");
@@ -2599,9 +2601,9 @@ TEST_CASE("the key editor's info line shows and takes the times in the editor's 
 			.at("value");
 	};
 	// At first the project's primary time format (pp. 69, 1132): bars and beats.
-	CHECK(info("start") == "1.2.1.0");
-	CHECK(info("end") == "1.3.1.0");
-	CHECK(info("length") == "0.1.0.0");
+	CHECK(info("start") == "0001.02.01.000");
+	CHECK(info("end") == "0001.03.01.000");
+	CHECK(info("length") == "0000.01.00.000");
 
 	// The editor's own format (editor.set timeFormat, p. 1132): seconds at 120 BPM, a quarter half a second.
 	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "seconds"}});

@@ -81,6 +81,7 @@ namespace gnubase::ui
 		{
 			std::string id;
 			std::string name;
+			std::string format; // as plugins.get names it; empty for an external effect
 		};
 
 		// The effects the selector offers: built-in ones processor.list marks offered, and third-party ones
@@ -93,7 +94,7 @@ namespace gnubase::ui
 				if (effect.at("instrument") == true || !effect.value("offered", true))
 					continue;
 				effects.push_back(
-					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>()});
+					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>(), "builtin"});
 			}
 			if (!plugins.is_object())
 				return effects;
@@ -114,7 +115,8 @@ namespace gnubase::ui
 				const auto in = plugin.find("collections");
 				if (in == plugin.end() || !in->is_array() || std::find(in->begin(), in->end(), active) == in->end())
 					continue;
-				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>()});
+				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>(),
+					plugin.value("format", std::string())});
 			}
 			return effects;
 		}
@@ -1025,7 +1027,7 @@ namespace gnubase::ui
 		std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
 		const size_t plugins = effects.size(); // then the external effects (#1867)
 		for (const auto& external : m_externalEffects.items())
-			effects.push_back({"external:" + external.key(), external.key()});
+			effects.push_back({"external:" + external.key(), external.key(), ""});
 		std::vector<const EffectItem*> favorites;
 		for (const Json& plugin : m_effectFavorites)
 		{
@@ -1035,11 +1037,12 @@ namespace gnubase::ui
 			if (found != effects.end())
 				favorites.push_back(&*found);
 		}
-		const auto item = [&encode](const EffectItem& effect, const char* extra)
+		const auto item = [this, &encode](const EffectItem& effect, const char* extra)
 		{
 			return R"(<menuitem )" + std::string(extra) + R"(effect=")" + encode(effect.id) + R"(" match=")" +
 				encode(text::asciiLower(effect.name)) + R"("><span data-i18n-user="">)" + encode(effect.name) +
-				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+				"</span>" + widgets::tagRml(pluginFormatName(m_strings, effect.format)) +
+				R"(<svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
 		};
 		if (!favorites.empty())
 		{

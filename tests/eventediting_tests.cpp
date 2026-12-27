@@ -838,9 +838,9 @@ TEST_CASE("an info tip shows a dragged event's new start, end and length until t
 		clock->advance(0.5);
 		move(250, 60); // a second later: from 1 to 3 seconds to 2 to 4, bar 2 to bar 3
 		f.step();
-		CHECK(dragInfo(f, "start") == "Start: 2.1.1.0");
-		CHECK(dragInfo(f, "end") == "End: 3.1.1.0");
-		CHECK(dragInfo(f, "length") == "Length: 1.0.0.0");
+		CHECK(dragInfo(f, "start") == "Start: 0002.01.01.000");
+		CHECK(dragInfo(f, "end") == "End: 0003.01.01.000");
+		CHECK(dragInfo(f, "length") == "Length: 0001.00.00.000");
 		// At the mouse, on the side of it with room: below and right of it in the upper left of the lanes, above and
 		// left of it in the lower right.
 		Rml::Element* tip = f.document.QuerySelector(".event-display .drag-info");
@@ -858,9 +858,9 @@ TEST_CASE("an info tip shows a dragged event's new start, end and length until t
 		CHECK(top() + tip->GetOffsetHeight() < 300.0F);
 		move(200, 60); // half a second later than it is: two beats
 		f.step();
-		CHECK(dragInfo(f, "start") == "Start: 1.4.1.0");
-		CHECK(dragInfo(f, "end") == "End: 2.4.1.0");
-		CHECK(dragInfo(f, "length") == "Length: 1.0.0.0");
+		CHECK(dragInfo(f, "start") == "Start: 0001.04.01.000");
+		CHECK(dragInfo(f, "end") == "End: 0002.04.01.000");
+		CHECK(dragInfo(f, "length") == "Length: 0001.00.00.000");
 
 		SECTION("the release moves it, and the tip goes")
 		{

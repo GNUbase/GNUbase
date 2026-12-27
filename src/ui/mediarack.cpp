@@ -2,6 +2,7 @@
 #include "ui/mediarack.h"
 
 #include "platform/text.h"
+#include "ui/collectionmenu.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -735,7 +736,10 @@ namespace gnubase::ui
 			if (instruments && item.id.rfind(builtin, 0) == 0)
 				item.id.erase(0, builtin.size());
 			item.name = plugin.at("name").get<std::string>();
-			item.detail = plugin.value("vendor", std::string());
+			// The format before the vendor: a plugin installed in several formats is in the list once for each (#3165).
+			const auto vendor = plugin.value("vendor", std::string());
+			item.detail = pluginFormatName(m_strings, plugin.value("format", std::string()));
+			item.detail += (item.detail.empty() || vendor.empty() ? "" : ", ") + vendor;
 			items.push_back(std::move(item));
 		}
 		std::sort(items.begin(), items.end(),

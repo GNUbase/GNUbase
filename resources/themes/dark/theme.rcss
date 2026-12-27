@@ -2163,6 +2163,10 @@
 	{
 		background-color: #1e2022;
 	}
+	.docking .strip, .docking .toolbar
+	{
+		border-color: #484c50;
+	}
 	.docking .strip-grip
 	{
 		background-color: #484c50;
@@ -2334,6 +2338,12 @@
 	menuitem .menu-keys
 	{
 		color: #b7bbc0;
+	}
+	.name-tag
+	{
+		color: #b7bbc0;
+		border-color: #484c50;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{

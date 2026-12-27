@@ -843,7 +843,7 @@ TEST_CASE("the ruler's time format menu opens from its arrow button and with a r
 	auto* markerPosition =
 		dynamic_cast<Rml::ElementFormControl*>(markersDocument->QuerySelector("#marker-rows .position input"));
 	REQUIRE(markerPosition != nullptr);
-	CHECK(markerPosition->GetValue() == "1.3.1.0");
+	CHECK(markerPosition->GetValue() == "0001.03.01.000");
 	Rml::Element* primaryTime = app.main().context().GetDocument(0)->QuerySelector("#primary-time");
 	REQUIRE(primaryTime != nullptr);
 	const size_t undoSteps = app.call("history.get").at("steps").size();

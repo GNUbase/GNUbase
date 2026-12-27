@@ -513,6 +513,7 @@
 	"nudge.linkPrimaryTimeFormat": "Mit primärem Zeitformat verknüpfen",
 	"preferences.language": "Sprache (nach einem Neustart)",
 	"preferences.linkSendPanners": "Panner-Verknüpfung für neue Spuren einschalten",
+	"plugin.builtIn": "Integriert",
 	"project.window": "Projekt",
 	"projectError.title": "Projektfehler",
 	"selection.tracks": {
@@ -1223,6 +1224,7 @@
 	"menu.transport.startMode": "Startmodus",
 	"menu.transport.startStop": "Start/Stopp",
 	"menu.transport.stop": "Stopp",
+	"menu.transport.transportPanel": "Transportfenster",
 	"menu.transport.unlockRecord": "Aufnahme entsperren",
 	"menu.transport.usePostRoll": "Post-Roll verwenden",
 	"menu.transport.usePreRoll": "Pre-Roll verwenden",

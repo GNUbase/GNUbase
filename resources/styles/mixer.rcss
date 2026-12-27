@@ -460,7 +460,10 @@ menu input.mixer-find-search
 
 .mixer-inserts .insert-panel .inspector-label
 {
+	flex: none;
 	width: 100%;
+	max-width: none;
+	margin-right: 0;
 }
 
 .mixer-quick-control

@@ -2286,7 +2286,7 @@ TEST_CASE(
 		[&app, stripWindow]
 		{
 			const Json found = elements(app, "#strip #primary-time", stripWindow);
-			return found.size() == 1 && found[0].at("text").get<std::string>() == "1.3.1.0";
+			return found.size() == 1 && found[0].at("text").get<std::string>() == "0001.03.01.000";
 		}));
 
 	// The floating bar keeps its own context menu: a right click on it opens its setup pane, with the dock items at
