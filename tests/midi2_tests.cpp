@@ -115,10 +115,11 @@ namespace
 TEST_CASE("MIDI 2.0 packets reach an input whole, beside their MIDI 1.0 translation", "[unit]")
 {
 	std::vector<std::pair<int, audio::MidiMessage>> received;
-	const auto read = [&received](const std::vector<uint32_t>& words)
+	std::array<midi::SysexInput, 16> sysex;
+	const auto read = [&received, &sysex](const std::vector<uint32_t>& words)
 	{
 		received.clear();
-		midi::readPackets(words.data(), words.size(),
+		midi::readPackets(words.data(), words.size(), sysex,
 			[&received](uint8_t group, const audio::MidiMessage& message) { received.emplace_back(group, message); });
 	};
 	// On group 3: a jitter reduction clock, a note-on, SysEx in a type 3 packet, a per-note pitch bend, a MIDI 1.0
@@ -329,4 +330,62 @@ TEST_CASE("a SysEx message becomes data packets of type 3, in chunks of six byte
 	longSysex[0] = 0xF0;
 	longSysex[31] = 0xF7;
 	CHECK(midi::sysex7Packets(sysex(longSysex), 0, words.data(), 2) == 0);
+}
+
+TEST_CASE("the SysEx7 data packets (UMP type 3) an input receives assemble into whole messages", "[unit]")
+{
+	const auto sysex = [](std::vector<uint8_t> bytes)
+	{
+		audio::MidiMessage message;
+		message.size = static_cast<uint8_t>(bytes.size());
+		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+		return message;
+	};
+	std::array<midi::SysexInput, 16> assembler;
+	std::vector<std::pair<int, audio::MidiMessage>> received;
+	const auto read = [&received, &assembler](const std::vector<uint32_t>& words)
+	{
+		received.clear();
+		midi::readPackets(words.data(), words.size(), assembler,
+			[&received](uint8_t group, const audio::MidiMessage& message) { received.emplace_back(group, message); });
+	};
+	// The packets of a whole message: MTC's full frame F0 7F 7F 01 01 20 00 00 00 F7 as a start and an end, on group 1,
+	// beside a note-on that stays a message of its own.
+	std::array<uint32_t, 16> words{};
+	const size_t packets = midi::sysex7Packets(
+		sysex({0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x00, 0x00, 0xF7}), 1, words.data(), words.size() / 2);
+	REQUIRE(packets == 2);
+	read({0x20903C00, words[0], words[1], words[2], words[3]});
+	REQUIRE(received.size() == 2);
+	CHECK(received[0].first == 0);
+	CHECK(received[0].second.bytes == std::array<uint8_t, audio::MidiMessage::g_maxBytes>{0x90, 60, 0});
+	CHECK(received[1].first == 1);
+	CHECK(received[1].second.size == 10);
+	CHECK(std::vector<uint8_t>(received[1].second.bytes.begin(), received[1].second.bytes.begin() + 10) ==
+		std::vector<uint8_t>{0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x00, 0x00, 0xF7});
+	// A complete packet in one: the device inquiry, on group 2.
+	REQUIRE(midi::sysex7Packets(sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}), 2, words.data(), words.size() / 2) == 1);
+	read({words[0], words[1]});
+	REQUIRE(received.size() == 1);
+	CHECK(received[0].first == 2);
+	CHECK(received[0].second.size == 6);
+	CHECK(std::vector<uint8_t>(received[0].second.bytes.begin(), received[0].second.bytes.begin() + 6) ==
+		std::vector<uint8_t>{0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7});
+	// A message split over three packets — start, continue, end — on group 0: type 3, status 1, 2 and 3, six data bytes
+	// in the first two packets and two in the last.
+	read({0x30161122, 0x33445566, 0x30267788, 0x99AABBCC, 0x3032DDEE, 0x00000000});
+	REQUIRE(received.size() == 1);
+	CHECK(received[0].first == 0);
+	CHECK(received[0].second.size == 16);
+	CHECK(std::vector<uint8_t>(received[0].second.bytes.begin(), received[0].second.bytes.begin() + 16) ==
+		std::vector<uint8_t>{
+			0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xF7});
+	// A continue without a start is dropped.
+	read({0x30200000, 0x11223344});
+	CHECK(received.empty());
+	// One that doesn't fit is dropped: 30 data bytes fill the message, and the next packet's byte finds no room.
+	for (int i = 0; i < 5; ++i) // a start, then four continues, six data bytes each
+		read({(i == 0 ? 0x30160000U : 0x30260000U) | 0x1122, 0x44556677});
+	read({0x30260000, 0x8899AABB}); // the sixth packet: dropped
+	CHECK(received.empty());
 }

@@ -10,9 +10,11 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -637,7 +639,7 @@ TEST_CASE("clip.statistics uses the default FLAC speaker layout without a mask t
 	CHECK(number(measured.at("channels")[3].at("truePeak")) == Approx(0.25).margin(0.002));
 }
 
-TEST_CASE("clip.statistics respects the Vorbis channel order for LFE", "[integration]")
+TEST_CASE("clip.statistics leaves the LFE channel of a Vorbis file out of the loudness", "[integration]")
 {
 	Fixture f;
 	const auto path = std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "surround-lfe.ogg";
@@ -645,8 +647,34 @@ TEST_CASE("clip.statistics respects the Vorbis channel order for LFE", "[integra
 	const auto clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
 	const Json measured = f.call("clip.statistics", {{"clip", clip}});
 	CHECK(measured.at("loudness").at("integrated").is_null());
-	CHECK(number(measured.at("channels")[5].at("truePeak")) > 0.2);
-	CHECK(number(measured.at("channels")[3].at("peak")) == Approx(0.0).margin(1e-5));
+	CHECK(number(measured.at("channels")[3].at("truePeak")) > 0.2); // L R C LFE Ls Rs, not Vorbis's order (#3117)
+	CHECK(number(measured.at("channels")[5].at("peak")) == Approx(0.0).margin(1e-5));
+}
+
+TEST_CASE("clip.statistics weights the speakers of 5.1 Ogg Vorbis and AAC files as those of a WAV file (#3117)",
+	"[integration]")
+{
+	Fixture f;
+	const std::string name = GENERATE("surround-51.ogg", "aac-surround-51.m4a");
+	CAPTURE(name);
+	const auto statistics = [&f](const std::filesystem::path& path)
+	{
+		const auto media = f.call("media.add", {{"path", path.u8string()}}).at("media").at("id");
+		const auto clip = f.call("clip.add", {{"media", media}}).at("clip").at("id");
+		return f.call("clip.statistics", {{"clip", clip}});
+	};
+	const auto source = std::filesystem::path(GNUBASE_TEST_DATA_DIR) / name;
+	const Json measured = statistics(source);
+	// The LFE channel is by far the loudest, so that it would show in the loudness.
+	CHECK(number(measured.at("channels")[3].at("peak")) > 0.38);
+
+	// The amplitudes of L R C LFE Ls Rs in a WAV file, without LFE.
+	constexpr std::array<double, 6> amplitudes{0.05, 0.1, 0.15, 0.0, 0.2, 0.25};
+	const auto wave = f.dir.path() / "speakers.wav";
+	test::writeWav(wave,
+		make(1.0, 6, [&amplitudes](int c, double t) { return sine(60.0, amplitudes.at(static_cast<size_t>(c)), t); }));
+	CHECK(number(measured.at("loudness").at("integrated")) ==
+		Approx(number(statistics(wave).at("loudness").at("integrated"))).margin(0.2));
 }
 
 TEST_CASE("clip.statistics reads FLAC speaker masks from comments", "[integration]")

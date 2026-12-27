@@ -8,6 +8,7 @@
 #include "ui/docking.h"
 #include "ui/localization.h"
 #include "ui/quantizepanel.h"
+#include "ui/stringtable.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
 #include "ui/wheel.h"
@@ -231,8 +232,9 @@ namespace gnubase::ui
 			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
 				content + "</div>";
 		};
-		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar" sections="audioPartEditorToolbar" )"
-						 R"(contextmenu="ape-toolbar-setup-)" +
+		root.SetInnerRML(
+			R"(<div class="toolbar audio-part-editor-toolbar" data-i18n-help="help.audioPartEditor.toolbar" sections="audioPartEditorToolbar" )"
+			R"(contextmenu="ape-toolbar-setup-)" +
 			m_name + R"(">)" +
 			section("solo", "Solo Editor",
 				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
@@ -266,7 +268,7 @@ namespace gnubase::ui
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
-			R"(<div class="info-line ape-info empty" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
+			R"(<div class="info-line ape-info empty" data-i18n-help="help.audioPartEditor.infoLine" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
 			m_name + R"("><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
@@ -277,6 +279,12 @@ namespace gnubase::ui
 			R"(<div class="ape-events"/><div class="ape-waveforms"/><div class="project-cursor off"/>)"
 			R"(<div class="ape-rectangle"/></div></div>)");
 		localize(root, m_strings);
+		Rml::ElementList toolbarSections;
+		root.QuerySelectorAll(toolbarSections, ".toolbar-section");
+		for (Rml::Element* toolbarSection : toolbarSections)
+			toolbarSection->SetAttribute("help",
+				m_strings.text(
+					std::string("help.audioPartEditor.") + toolbarSection->GetAttribute<Rml::String>("section", "")));
 		// The toolbar's Quantize section (p. 697): Apply Quantize, Quantize Presets, Soft Quantize, Warp Quantize
 		// and Open Quantize Panel, which ui::QuantizePanel fills, with ids of its own in this document. Apply Quantize
 		// quantizes what the editor's zone says (the editor's selected events).
@@ -1261,7 +1269,7 @@ namespace gnubase::ui
 				const uint64_t id = m_pressed->id;
 				for (const Event& each : m_events)
 					if (each.id == id && each.editable)
-						edit("Mute",
+						edit(m_strings.text("undo.mute"),
 							Json::array({{{"command", "event.set"},
 								{"parameters", {{"events", {each.id}}, {"mute", !each.mute}}}}}));
 			}
@@ -1288,7 +1296,7 @@ namespace gnubase::ui
 		if (mute)
 		{
 			if (!ids.empty())
-				edit("Mute",
+				edit(m_strings.text("undo.mute"),
 					Json::array({{{"command", "event.set"}, {"parameters", {{"events", ids}, {"mute", true}}}}}));
 		}
 		else
@@ -1995,7 +2003,8 @@ namespace gnubase::ui
 			parameters["mode"] = m_sizingMode;
 			parameters["zeroCrossing"] = zeroCrossing();
 		}
-		edit("Nudge", Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
+		edit(m_strings.text("undo.nudge"),
+			Json::array({{{"command", move ? "event.move" : "event.resize"}, {"parameters", parameters}}}));
 	}
 
 	// The ruler shares the display's seconds and width, including when a scrollbar takes room from the lanes. Only
@@ -2245,7 +2254,7 @@ namespace gnubase::ui
 					{"parameters",
 						{{"event", each->id},
 							{"volume", std::clamp(each->volume + typed - first.volume, -144.0, 6.0)}}}});
-			edit("Change volume", std::move(commands));
+			edit(m_strings.text("undo.changeVolume"), std::move(commands));
 			return;
 		}
 		std::optional<double> seconds;
@@ -2261,11 +2270,11 @@ namespace gnubase::ui
 		if (!seconds)
 			return;
 		if (field == "start")
-			edit("Move",
+			edit(m_strings.text("undo.move"),
 				Json::array({{{"command", "event.move"},
 					{"parameters", {{"events", ids}, {"delta", samples(*seconds) - samples(first.start)}}}}}));
 		else
-			edit("Resize",
+			edit(m_strings.text("undo.resize"),
 				Json::array({{{"command", "event.resize"},
 					{"parameters",
 						{{"events", ids}, {"edge", "end"}, {"delta", samples(*seconds) - samples(first.end)}}}}}));
@@ -2649,7 +2658,7 @@ namespace gnubase::ui
 			}
 			const double cut = snap(seconds);
 			if (cut > pressed->start && cut < pressed->end)
-				edit("Split",
+				edit(m_strings.text("undo.split"),
 					Json::array({{{"command", "event.split"},
 						{"parameters",
 							{{"events", ids}, {"positions", {samples(cut)}}, {"zeroCrossing", zeroCrossing()}}}}}));
@@ -2664,7 +2673,7 @@ namespace gnubase::ui
 			const auto next = std::find_if(m_events.begin(), m_events.end(),
 				[&](const Event& each) { return each.lane == pressed->lane && continues(*pressed, each); });
 			if (next != m_events.end())
-				edit("Glue",
+				edit(m_strings.text("undo.glue"),
 					Json::array({{{"command", "event.glue"}, {"parameters", {{"events", {pressed->id, next->id}}}}}}));
 			return;
 		}
@@ -2788,7 +2797,7 @@ namespace gnubase::ui
 					partEdgeAt({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
 				const int64_t delta = samples(to) - samples(m_partEdge);
 				if (delta != 0)
-					edit("Resize",
+					edit(m_strings.text("undo.resize"),
 						Json::array({{{"command", "event.resize"},
 							{"parameters",
 								{{"events", {m_draggedPart}},
@@ -2809,7 +2818,8 @@ namespace gnubase::ui
 			if (commit)
 			{
 				m_resizeCommitted = true;
-				edit("Resize", Json::array({{{"command", "event.resize"}, {"parameters", parameters}}}));
+				edit(m_strings.text("undo.resize"),
+					Json::array({{{"command", "event.resize"}, {"parameters", parameters}}}));
 			}
 			else
 			{
@@ -2880,7 +2890,7 @@ namespace gnubase::ui
 			commands.push_back({{"command", "event.move"}, {"parameters", {{"events", ids}, {"delta", samples(dt)}}}});
 		for (auto& [to, events] : lanes)
 			commands.push_back({{"command", "event.set"}, {"parameters", {{"events", events}, {"lane", to}}}});
-		edit("Move", std::move(commands));
+		edit(m_strings.text("undo.move"), std::move(commands));
 	}
 
 	// With the object selection tool, a double click on an event opens it in the sample editor.

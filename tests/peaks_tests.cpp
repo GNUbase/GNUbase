@@ -504,6 +504,14 @@ TEST_CASE("peak files round trip, and damaged ones are rejected", "[unit]")
 	damage(newer, "a newer version");
 	damage("", "empty");
 	CHECK_THROWS_AS(peaks::readPeakFile(dir.path() / "missing.gbpeaks"), peaks::PeakFileError);
+
+	// Surround peaks from before the readers gave Ogg Vorbis and AAC channels in WAVE's order (#3117).
+	peaks::writePeakFile(file, contents.source, contents.stamp, build(testSignal(6, 5000), 6, peaks::defaultLevels()));
+	CHECK(peaks::readPeakFile(file).data.channels == 6);
+	std::string older = test::readText(file);
+	REQUIRE(older[8] == 2);
+	older[8] = 1;
+	damage(older, "an older version with surround channels");
 }
 
 TEST_CASE("a peak file being read can be replaced, on Windows too", "[integration]")

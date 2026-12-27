@@ -5,6 +5,7 @@
 #include "engine/document/serialize.h"
 #include "platform/log.h"
 #include "ui/eventdisplay.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -211,7 +212,8 @@ namespace gnubase::ui
 		m_dragMoved = false;
 		m_dragDx = 0.0;
 		if (!commands.empty())
-			edit("history.transaction", {{"description", "Change fades"}, {"commands", std::move(commands)}});
+			edit("history.transaction",
+				{{"description", m_strings.text("undo.changeFades")}, {"commands", std::move(commands)}});
 		showFades();
 	}
 
@@ -398,7 +400,7 @@ namespace gnubase::ui
 					}
 				if (!commands.empty())
 					edit("history.transaction",
-						{{"description", in ? "Apply Standard Fade In" : "Apply Standard Fade Out"},
+						{{"description", m_strings.text(in ? "undo.applyStandardFadeIn" : "undo.applyStandardFadeOut")},
 							{"commands", std::move(commands)}});
 			});
 	}
