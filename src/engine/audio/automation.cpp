@@ -1482,7 +1482,8 @@ namespace gnubase::engine
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
 			if (surround && moved)
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
-					panning.bypass ? SurroundPan{} : settings, gains, panning.speakers);
+					panning.bypass ? SurroundPan{} : settings, gains,
+					panning.bypass ? SpeakerStates{} : panning.speakers);
 			moved = moves;
 			if (decoder && decoderMoved)
 			{

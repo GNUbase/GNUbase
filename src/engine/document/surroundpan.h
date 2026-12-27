@@ -46,8 +46,9 @@ namespace gnubase::engine
 	bool operator==(const SurroundPan& a, const SurroundPan& b);
 
 	// A destination speaker's state in the panner's window (reference manual p. 829): soloed, muted or disabled, as
-	// flags, one per Speaker. Not automatable. A disabled speaker gets no audio; its share is distributed to the other
-	// speakers at constant power. While any speaker is soloed, only the soloed ones play.
+	// flags, one per Speaker. Not automatable. A disabled speaker gets no audio; the panning leaves it out, so its
+	// share goes to the other speakers at constant power. While any speaker is soloed, only the soloed ones play.
+	// Ambisonics has no speakers: its states don't apply.
 	struct SpeakerStates
 	{
 		enum Flag : uint8_t
@@ -88,8 +89,8 @@ namespace gnubase::engine
 
 	// The gains of a mono (channels 1) or stereo (2) channel at pan with the settings, in the destination's channels.
 	// The power of a source over all speakers but LFE is 1 (constant power panning, p. 814) and in Ambisonics that of
-	// the omnidirectional component. The speakers' states (p. 829) mute, solo and disable destination channels, and a
-	// disabled channel's share goes to the others at constant power. Real-time safe.
+	// the omnidirectional component. The speakers' states (p. 829) mute and solo destination speakers, and a disabled
+	// speaker is left out of the panning so the others keep the power; Ambisonics ignores them. Real-time safe.
 	void surroundGains(ChannelFormat destination, int channels, double pan, const SurroundPan& settings,
 		SurroundGains& gains, const SpeakerStates& speakerStates = {}) noexcept;
 

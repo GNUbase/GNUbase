@@ -74,13 +74,16 @@ namespace gnubase::engine
 
 		// The gains of a point in the room on a speaker layout: the height shares it between the bottom and the top,
 		// then each of them between its rows from the rear to the front, and each row between its speakers from left to
-		// right.
+		// right. Disabled speakers (p. 829) are left out, so the panning distributes their share over the others at
+		// constant power.
 		void panToSpeakers(const std::vector<Speaker>& layout, const RoomPosition& at, const SurroundPan& settings,
-			Gains& gains) noexcept
+			Gains& gains, const SpeakerStates& states) noexcept
 		{
+			const auto disabled = [&states](Speaker speaker) noexcept
+			{ return (states.at(speaker) & SpeakerStates::Disabled) != 0; };
 			std::array<bool, 3> layers{};
 			for (const Speaker speaker : layout)
-				if (speaker != Speaker::Lfe)
+				if (speaker != Speaker::Lfe && !disabled(speaker))
 					layers[isTop(speaker) ? 2 : 1] = true;
 			Share height;
 			// The bottom and the top are the neighbors 0 and 1; there is nothing below.
@@ -94,7 +97,7 @@ namespace gnubase::engine
 				std::array<std::array<bool, 3>, 3> speakers{}; // by row (rear, side, front) and place in it
 				std::array<bool, 3> rows{};
 				for (const Speaker speaker : layout)
-					if (speaker != Speaker::Lfe && isTop(speaker) == top)
+					if (speaker != Speaker::Lfe && !disabled(speaker) && isTop(speaker) == top)
 					{
 						const RoomPosition position = speakerPosition(speaker);
 						speakers[place(position.y)][place(position.x)] = true;
@@ -135,7 +138,8 @@ namespace gnubase::engine
 					{
 						const Speaker speaker = layout[c];
 						const RoomPosition position = speakerPosition(speaker);
-						if (speaker != Speaker::Lfe && isTop(speaker) == top && place(position.y) == row)
+						if (speaker != Speaker::Lfe && !disabled(speaker) && isTop(speaker) == top &&
+							place(position.y) == row)
 							gains[c] = std::sqrt(layerPower * depth.power[row] * across.power[place(position.x)]);
 					}
 				}
@@ -212,52 +216,18 @@ namespace gnubase::engine
 
 	namespace
 	{
-		// The speakers' states (p. 829) on one source's gains: a muted speaker, and every speaker but the soloed ones
-		// while any is soloed, go silent; a disabled speaker's share is distributed to the speakers that still play, at
-		// constant power, in proportion to what they already get, or evenly where none of them gets anything. LFE
-		// takes no part in the power, as the panning itself doesn't.
+		// The speakers' states (p. 829) on one source's gains: a muted or disabled speaker, and every speaker but the
+		// soloed ones while any is soloed, go silent. Disabled speakers were left out of the panning already, and solo
+		// and mute only silence, so the others keep their level.
 		void applySpeakerStates(const std::vector<Speaker>& layout, const SpeakerStates& states, Gains& out) noexcept
 		{
 			const bool anySolo = states.anySolo(layout);
-			const auto audible = [&](size_t c) noexcept
+			for (size_t c = 0; c < layout.size(); ++c)
 			{
 				const uint8_t flags = states.at(layout[c]);
-				return (flags & SpeakerStates::Mute) == 0 && (flags & SpeakerStates::Disabled) == 0 &&
-					(!anySolo || (flags & SpeakerStates::Solo) != 0);
-			};
-			double disabledPower = 0.0;
-			for (size_t c = 0; c < layout.size(); ++c)
-				if (layout[c] != Speaker::Lfe && (states.at(layout[c]) & SpeakerStates::Disabled) != 0)
-					disabledPower += static_cast<double>(out[c]) * out[c];
-			double alivePower = 0.0;
-			size_t aliveCount = 0;
-			for (size_t c = 0; c < layout.size(); ++c)
-			{
-				if (!audible(c))
-				{
-					out[c] = 0.0f;
-				}
-				else if (layout[c] != Speaker::Lfe)
-				{
-					alivePower += static_cast<double>(out[c]) * out[c];
-					++aliveCount;
-				}
-			}
-			if (disabledPower <= 0.0 || aliveCount == 0)
-				return;
-			if (alivePower > 0.0)
-			{
-				const double scale = std::sqrt((alivePower + disabledPower) / alivePower);
-				for (size_t c = 0; c < layout.size(); ++c)
-					if (audible(c) && layout[c] != Speaker::Lfe)
-						out[c] = static_cast<float>(out[c] * scale);
-			}
-			else
-			{
-				const double each = std::sqrt(disabledPower / static_cast<double>(aliveCount));
-				for (size_t c = 0; c < layout.size(); ++c)
-					if (audible(c) && layout[c] != Speaker::Lfe)
-						out[c] = static_cast<float>(each);
+				if ((flags & (SpeakerStates::Mute | SpeakerStates::Disabled)) != 0 ||
+					(anySolo && (flags & SpeakerStates::Solo) == 0))
+					out[c] = 0.0;
 			}
 		}
 	}
@@ -320,18 +290,19 @@ namespace gnubase::engine
 			Gains found{};
 			if (ambisonics)
 			{
+				// Ambisonics has no speakers to solo, mute or disable: the states don't apply.
 				encode(at, found);
 				for (size_t c = 1; c < found.size(); ++c)
 					found[c] *= std::pow(1.0 - (settings.sourceSize / 100.0), static_cast<double>(orderOf(c)));
 			}
 			else
 			{
-				panToSpeakers(layout, at, settings, found);
+				panToSpeakers(layout, at, settings, found, speakerStates);
 				for (size_t c = 0; c < layout.size(); ++c)
 					if (layout[c] == Speaker::Lfe)
 						found[c] = settings.lfe / 100.0 / std::sqrt(static_cast<double>(channels));
+				applySpeakerStates(layout, speakerStates, found);
 			}
-			applySpeakerStates(layout, speakerStates, found);
 			for (size_t c = 0; c < out.size(); ++c)
 				out[c] = static_cast<float>(found[c]);
 		}
@@ -392,7 +363,7 @@ namespace gnubase::engine
 				Gains encoded{};
 				encodeDirection(at, encoded);
 				Gains panned{};
-				panToSpeakers(target, at, {}, panned);
+				panToSpeakers(target, at, {}, panned, {});
 				for (size_t t = 0; t < target.size(); ++t)
 					for (size_t s = 0; s < source.size(); ++s)
 					{

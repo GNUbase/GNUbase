@@ -411,10 +411,23 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
 	states.at(Speaker::C) = 0;
 
-	// Disabled: the share that would go to it is distributed to the others, at constant power.
+	// Disabled: left out of the panning, so at the center the power goes to L and R at -3 dB.
 	states.at(Speaker::C) = SpeakerStates::Disabled;
-	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states),
-		{{"L", 0.5}, {"R", 0.5}, {"Ls", 0.5}, {"Rs", 0.5}});
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {{"L", g_minus3}, {"R", g_minus3}});
+	// A source moving across the middle with C disabled moves smoothly from L to R, without a jump.
+	for (const double pan : {-0.01, 0.01})
+	{
+		INFO("pan " << pan);
+		const auto moving = pannedWithSpeakers(ChannelFormat::Surround51, pan, center, states);
+		REQUIRE(moving.count("L") == 1);
+		REQUIRE(moving.count("R") == 1);
+		CHECK(power(moving) == Approx(1.0).margin(1e-9));
+		CHECK(std::min(moving.at("L"), moving.at("R")) > 0.69);
+		if (pan < 0.0)
+			CHECK(moving.at("L") > moving.at("R"));
+		else
+			CHECK(moving.at("R") > moving.at("L"));
+	}
 	states.at(Speaker::C) = 0;
 
 	// A source between L and C, L disabled: C takes all the power.
@@ -424,16 +437,22 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 	CHECK(power(between) == Approx(1.0).margin(1e-9));
 	states.at(Speaker::L) = 0;
 
-	// Soloed: only the soloed speakers play, at their own gains; several may be soloed.
+	// Soloed: only the soloed speakers play, at their own gains; several may be soloed. Solo only silences, it
+	// doesn't raise the soloed speaker's gain.
 	states.at(Speaker::Ls) = SpeakerStates::Solo;
 	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states), {{"Ls", g_minus3}});
 	states.at(Speaker::Rs) = SpeakerStates::Solo;
 	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states), {{"Ls", g_minus3}, {"Rs", g_minus3}});
-	// A disabled speaker's share still goes to the soloed ones.
+	// A disabled speaker is left out of the panning, so Rs alone carries the power.
 	states.at(Speaker::Ls) = static_cast<uint8_t>(SpeakerStates::Solo | SpeakerStates::Disabled);
 	const auto soloed = pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states);
 	check(soloed, {{"Rs", 1.0}});
 	CHECK(power(soloed) == Approx(1.0).margin(1e-9));
+	// Solo and mute don't move a source that plays elsewhere onto the soloed speaker.
+	states = {};
+	states.at(Speaker::C) = SpeakerStates::Disabled;
+	states.at(Speaker::Rs) = SpeakerStates::Solo;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
 	states = {};
 
 	// LFE takes no part in the power: muting or disabling it silences it alone.
@@ -450,6 +469,13 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 	for (const Speaker speaker : speakers(ChannelFormat::Surround51))
 		states.at(speaker) = SpeakerStates::Disabled;
 	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
+
+	// Ambisonics has no speakers to solo, mute or disable: its states don't change the components.
+	states = {};
+	for (const Speaker speaker : speakers(ChannelFormat::Ambisonics1))
+		states.at(speaker) = static_cast<uint8_t>(SpeakerStates::Mute | SpeakerStates::Disabled | SpeakerStates::Solo);
+	check(pannedWithSpeakers(ChannelFormat::Ambisonics1, 0.0, center, states),
+		panned(ChannelFormat::Ambisonics1, 0.0, center));
 }
 
 TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
@@ -710,8 +736,10 @@ TEST_CASE("a mono channel is panned on a surround bus, a 3D one and an Ambisonic
 
 TEST_CASE("the surround panner's bypass plays stereo on the front speakers", "[integration]")
 {
+	// Bypass leaves out the whole panner, the speaker states too (p. 821).
 	Room room("5.1", "stereo");
-	room.set({{"pan", 0.7}, {"panBypass", true}, {"surround", {{"front", -1.0}, {"width", 0.0}, {"lfe", 100.0}}}});
+	room.set({{"pan", 0.7}, {"panBypass", true}, {"surround", {{"front", -1.0}, {"width", 0.0}, {"lfe", 100.0}}},
+		{"speakerStates", {{"L", {{"disabled", true}}}, {"Rs", {{"solo", true}}}}}});
 	run(room.client, "audio.render", {{"frames", 3000}});
 	checkLevels(room.levels(6, 500, g_frames), {1.0, 1.0, 0.0, 0.0, 0.0, 0.0});
 }
@@ -918,11 +946,20 @@ TEST_CASE(
 	run(room.client, "project.load", {{"path", file}});
 	CHECK(run(room.client, "project.get") == project);
 
-	// The states link with the pan, and are refused where there is no panner.
+	// The states link with the pan, and are refused where there is no panner. A linked channel takes only the flags
+	// given, so another's disabled C stays disabled when the channel solos L.
 	const ObjectId other = run(room.client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(room.client, "channel.set", {{"channel", other}, {"speakerStates", {{"C", {{"disabled", true}}}}}});
 	run(room.client, "linkGroup.add", {{"channels", {room.channel, other}}, {"pan", true}});
 	room.set({{"speakerStates", {{"Ls", {{"disabled", false}}}, {"C", {{"mute", true}}}}}});
 	CHECK(channel(other).at("speakerStates").at("C").at("mute") == true);
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == true);
+	room.set({{"speakerStates", {{"L", {{"solo", true}}}}}});
+	CHECK(channel(other).at("speakerStates").at("L").at("solo") == true);
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == true);
+	// With absolute, the linked channel takes the whole state.
+	room.set({{"speakerStates", {{"C", {{"disabled", false}}}}}, {"absolute", true}});
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == false);
 	CHECK_THAT(
 		reject(room.client, "channel.set", {{"channel", room.channel}, {"speakerStates", {{"Xx", {{"solo", true}}}}}}),
 		ContainsSubstring("Xx"));

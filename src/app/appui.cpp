@@ -1194,7 +1194,7 @@ namespace gnubase::app
 						drums->update(
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
 					if (m_pannerPanel)
-						m_pannerPanel->update(m_eventDisplay->project());
+						m_pannerPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
 				}
 				return follows;
 			});

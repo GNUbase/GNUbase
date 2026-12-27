@@ -3415,7 +3415,10 @@ namespace gnubase::engine
 						if (name == "sends")
 							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
 						else if (name == "speakerStates")
-							trial.sections.speakers = channel.sections.speakers;
+							trial.sections.speakers = absolute
+								? channel.sections.speakers
+								: sectionsFromJson(Json{{"speakerStates", parameters.at(key)}}, trial.sections)
+									  .speakers;
 						else
 							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}

@@ -3136,15 +3136,7 @@ namespace gnubase::ui
 		const MixerChannel* channel = channelOf(&view);
 		if (channel == nullptr || channel->channel == nullptr)
 			return;
-		Json parameters = {{"channel", channel->id}};
-		if (event.GetParameters().count("pan") != 0)
-			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
-		Json surround = Json::object();
-		for (const char* axis : {"front", "height", "rotation"})
-			if (event.GetParameters().count(axis) != 0)
-				surround[axis] = event.GetParameter<double>(axis, 0.0);
-		if (!surround.empty())
-			parameters["surround"] = std::move(surround);
+		Json parameters = pannerChangeParameters(channel->id, event);
 		applyLinkModes(parameters);
 		// A press and its drag are one undo step.
 		const std::string what = stepKey(m_stepOwner, channel->id, "panner");
@@ -3159,30 +3151,11 @@ namespace gnubase::ui
 		if (channel == nullptr || channel->channel == nullptr)
 			return;
 		const std::string name = attribute(button, "speaker");
-		const Json& states = channel->channel->value("speakerStates", Json::object());
-		const Json mine = states.value(name, Json::object());
-		bool solo = mine.value("solo", false);
-		bool mute = mine.value("mute", false);
-		bool disabled = mine.value("disabled", false);
-		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
 		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
 		const bool shift = event.GetParameter("shift_key", false);
 		const bool alt = event.GetParameter("alt_key", false);
-		if (alt)
-			disabled = !disabled;
-		else if (shift)
-			mute = !mute;
-		else
-			solo = !solo;
-		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
-		if (ctrl && !alt && !shift && solo)
-			if (const auto destination = destinationFormatOf(m_project, *channel->channel))
-				for (const engine::Speaker speaker : engine::speakers(*destination))
-				{
-					const std::string other = engine::speakerName(speaker);
-					if (other != name)
-						speakers[other] = {{"solo", false}};
-				}
+		Json speakers = speakerClickStates(
+			*channel->channel, name, destinationFormatOf(m_project, *channel->channel), ctrl, shift, alt);
 		Json parameters = {{"channel", channel->id}, {"speakerStates", std::move(speakers)}};
 		applyLinkModes(parameters);
 		m_binding.send("channel.set", std::move(parameters));
@@ -3223,6 +3196,8 @@ namespace gnubase::ui
 				showButton(*strip->second, channel.id, *json, "mute");
 			if (moved.count("eq") != 0 || moved.count("pre") != 0)
 				showEqualizer(*strip->second, channel);
+			if (channel.channel != nullptr && (moved.count("pan") != 0 || moved.count("surround") != 0))
+				showPanner(*strip->second, channel, *json, pannerOf(m_project, *json));
 			Rml::ElementList controls;
 			strip->second->QuerySelectorAll(controls, "[param]");
 			m_updating = true; // filling a drop-down list sends a change

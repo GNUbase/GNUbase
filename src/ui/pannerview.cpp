@@ -7,7 +7,9 @@
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
 
@@ -26,8 +28,8 @@ namespace gnubase::ui
 		constexpr double g_pi = 3.14159265358979323846;
 		constexpr double g_fine = 0.1; // Shift scales the drag to this share of it (p. 823)
 
-		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
-			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick};
+		constexpr std::array<Rml::EventId, 6> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
+			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick, Rml::EventId::Mousemove};
 
 		bool rearView(const Rml::Element& element)
 		{
@@ -37,6 +39,16 @@ namespace gnubase::ui
 		bool overview(const Rml::Element& element)
 		{
 			return element.HasAttribute("overview");
+		}
+
+		bool ambisonics(const engine::ChannelFormat& destination)
+		{
+			return engine::ambisonicsOrder(destination) > 0;
+		}
+
+		bool miniature(const Rml::Element& element)
+		{
+			return !element.IsClassSet("panner-view");
 		}
 
 		Curve* appendCurve(Rml::Element& parent, const char* classes)
@@ -49,10 +61,24 @@ namespace gnubase::ui
 				parent.AppendChild(Rml::Factory::InstanceElement(&parent, "curve", "curve", attributes)));
 		}
 
-		// The room's two axes this view shows: x and y (front) from the top, x and z (height) from the rear.
-		std::pair<double, double> axes(const Rml::Element& element, const engine::RoomPosition& at)
+		// The room's two axes this view shows, as -1 to 1 across and up: x and y (front) from the top, x and height
+		// from the rear. For a speaker format the rear view puts the floor (height 0) at the bottom and the top
+		// speakers (height 1) at the top; Ambisonics uses the height range -1 to 1.
+		std::pair<double, double> viewAxes(
+			const Rml::Element& element, const engine::RoomPosition& at, engine::ChannelFormat destination)
 		{
-			return rearView(element) ? std::pair{at.x, at.z} : std::pair{at.x, at.y};
+			if (!rearView(element))
+				return {at.x, at.y};
+			if (ambisonics(destination))
+				return {at.x, at.z};
+			return {at.x, (2.0 * at.z) - 1.0};
+		}
+
+		double heightOf(const Rml::Element& element, double up, engine::ChannelFormat destination)
+		{
+			if (!rearView(element) || ambisonics(destination))
+				return up;
+			return (up + 1.0) / 2.0;
 		}
 
 		std::string attribute(const Rml::Element& element, const char* name)
@@ -95,16 +121,73 @@ namespace gnubase::ui
 		return states;
 	}
 
+	engine::Json pannerChangeParameters(uint64_t channel, const Rml::Event& event)
+	{
+		Json parameters = {{"channel", channel}};
+		if (event.GetParameters().count("pan") != 0)
+			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
+		Json surround = Json::object();
+		for (const char* axis : {"front", "height", "rotation"})
+			if (event.GetParameters().count(axis) != 0)
+				surround[axis] = event.GetParameter<double>(axis, 0.0);
+		if (!surround.empty())
+			parameters["surround"] = std::move(surround);
+		return parameters;
+	}
+
+	engine::Json speakerClickStates(const engine::Json& channel, const std::string& speaker,
+		const std::optional<engine::ChannelFormat>& destination, bool ctrl, bool shift, bool alt)
+	{
+		const Json& states = channel.value("speakerStates", Json::object());
+		const Json mine = states.value(speaker, Json::object());
+		const bool solo = mine.value("solo", false);
+		const bool mute = mine.value("mute", false);
+		const bool disabled = mine.value("disabled", false);
+		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
+		Json speakers = Json::object();
+		if (alt)
+			speakers[speaker] = {{"disabled", !disabled}};
+		else if (shift)
+			speakers[speaker] = {{"mute", !mute}};
+		else if (ctrl)
+		{
+			bool anyOtherSolo = false;
+			if (destination)
+				for (const engine::Speaker each : engine::speakers(*destination))
+				{
+					const std::string other = engine::speakerName(each);
+					if (other != speaker && states.value(other, Json::object()).value("solo", false))
+						anyOtherSolo = true;
+				}
+			const bool exclusive = !(solo && !anyOtherSolo); // a click on the only soloed speaker turns it off
+			speakers[speaker] = {{"solo", exclusive}};
+			if (exclusive && destination)
+				for (const engine::Speaker each : engine::speakers(*destination))
+				{
+					const std::string other = engine::speakerName(each);
+					if (other != speaker)
+						speakers[other] = {{"solo", false}};
+				}
+		}
+		else
+			speakers[speaker] = {{"solo", !solo}};
+		return speakers;
+	}
+
 	void PannerView::listen(Rml::Event& event)
 	{
 		switch (event.GetId())
 		{
 		case Rml::EventId::Mousedown:
-			if (event.GetParameter("button", 0) == 0 || event.GetParameter("button", 0) == 1)
+			if (const int button = event.GetParameter("button", 0); button == 0 || button == 2)
 				press(event);
 			break;
 		case Rml::EventId::Drag:
-			if (m_dragging)
+			if (m_dragging && m_button == 0)
+				drag(event);
+			break;
+		case Rml::EventId::Mousemove:
+			if (m_dragging && m_button == 2)
 				drag(event);
 			break;
 		case Rml::EventId::Dragend:
@@ -122,19 +205,53 @@ namespace gnubase::ui
 		m_room = appendCurve(*this, "panner-room");
 		m_lines = appendCurve(*this, "panner-overview-lines");
 		m_handle = widgets::appendPart(*this, "panner-handle");
-		m_left = widgets::appendPart(*this, "panner-side left");
-		m_right = widgets::appendPart(*this, "panner-side right");
+		m_left = widgets::appendPart(*this, "panner-side");
+		m_left->SetClass("left", true);
+		m_right = widgets::appendPart(*this, "panner-side");
+		m_right->SetClass("right", true);
 		m_effective = widgets::appendPart(*this, "panner-effective");
+		m_effectiveLeft = widgets::appendPart(*this, "panner-effective");
+		m_effectiveLeft->SetClass("left", true);
+		m_effectiveRight = widgets::appendPart(*this, "panner-effective");
+		m_effectiveRight->SetClass("right", true);
 		for (const Rml::EventId id : g_events)
 			AddEventListener(id, &m_listener);
 	}
 
 	PannerView::~PannerView()
 	{
+		listenDocument(false);
 		for (const Rml::EventId id : g_events)
 			RemoveEventListener(id, &m_listener);
 		if (m_gesture != 0) // it went in the middle of a drag
 			EngineBinding::gestureEnded(m_gesture);
+	}
+
+	void PannerView::OnResize()
+	{
+		Rml::Element::OnResize();
+		if (m_built)
+			layout();
+	}
+
+	void PannerView::listenDocument(bool listening)
+	{
+		if (listening == m_documentListening)
+			return;
+		Rml::ElementDocument* document = GetOwnerDocument();
+		if (document == nullptr)
+			return;
+		m_documentListening = listening;
+		if (listening)
+		{
+			document->AddEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			document->AddEventListener(Rml::EventId::Mouseup, &m_listener, true);
+		}
+		else
+		{
+			document->RemoveEventListener(Rml::EventId::Mousemove, &m_listener, true);
+			document->RemoveEventListener(Rml::EventId::Mouseup, &m_listener, true);
+		}
 	}
 
 	void PannerView::show(const PannerState& state)
@@ -162,6 +279,8 @@ namespace gnubase::ui
 		for (Rml::Element* button : m_speakers)
 			RemoveChild(button);
 		m_speakers.clear();
+		if (ambisonics(m_state.destination)) // its components have no speakers to solo, mute or disable
+			return;
 		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
 		for (const engine::Speaker speaker : layout)
 		{
@@ -176,29 +295,182 @@ namespace gnubase::ui
 		}
 	}
 
+	Rml::Vector2<double> PannerView::viewPosition() const
+	{
+		const auto [u, v] = viewAxes(*this,
+			engine::RoomPosition{m_state.pan, m_state.settings.front, m_state.settings.height}, m_state.destination);
+		return {u, v};
+	}
+
+	double PannerView::overviewScale() const
+	{
+		if (!overview(*this))
+			return 1.0;
+		double extent = 1.0;
+		const auto include = [&](const engine::RoomPosition& at)
+		{
+			const auto [ax, ay] = viewAxes(*this, at, m_state.destination);
+			extent = std::max({extent, std::abs(ax), std::abs(ay)});
+		};
+		include(engine::RoomPosition{m_state.pan, m_state.settings.front, m_state.settings.height});
+		if (m_state.stereo)
+			for (int source = 0; source < 2; ++source)
+				include(engine::sourcePosition(2, source, m_state.pan, m_state.settings));
+		return 1.0 / extent;
+	}
+
 	Rml::Vector2<double> PannerView::screenOf(double x, double y) const
 	{
-		// Overview mode zooms out so that handles outside the room stay in the view (p. 825).
-		double scale = 1.0;
-		if (overview(*this))
-		{
-			double extent = 1.0;
-			const int channels = m_state.stereo ? 2 : 1;
-			for (int source = 0; source < channels; ++source)
-			{
-				const auto [ax, ay] =
-					axes(*this, engine::sourcePosition(channels, source, m_state.pan, m_state.settings));
-				extent = std::max({extent, std::abs(ax), std::abs(ay)});
-			}
-			scale = 1.0 / extent;
-		}
-		return {0.5 + (0.5 * scale * x), 0.5 + (0.5 * scale * y)};
+		const double scale = overviewScale();
+		const double centreX = (m_roomLeft + m_roomRight) / 2.0;
+		const double centreY = (m_roomTop + m_roomBottom) / 2.0;
+		const double halfW = (m_roomRight - m_roomLeft) / 2.0;
+		const double halfH = (m_roomBottom - m_roomTop) / 2.0;
+		return {centreX + (halfW * scale * x), centreY - (halfH * scale * y)};
 	}
 
 	void PannerView::layout()
 	{
 		if (m_room == nullptr || m_handle == nullptr)
 			return;
+		const bool rear = rearView(*this);
+		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
+		const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
+		if (!m_built || size.x <= 0.0F || size.y <= 0.0F)
+			return;
+		const double W = static_cast<double>(size.x);
+		const double H = static_cast<double>(size.y);
+
+		// The speaker buttons' size, from the style sheets, so that they sit around the room without covering each
+		// other or the source.
+		double button = 0.0;
+		for (Rml::Element* speaker : m_speakers)
+		{
+			const Rml::Vector2f box = speaker->GetBox().GetSize(Rml::BoxArea::Border);
+			button = std::max({button, static_cast<double>(box.x), static_cast<double>(box.y)});
+			const Rml::ComputedValues& style = speaker->GetComputedValues();
+			button = std::max({button, static_cast<double>(Rml::ResolveValue(style.width(), size.x)),
+				static_cast<double>(Rml::ResolveValue(style.height(), size.y))});
+		}
+		if (button <= 0.0)
+		{
+			const Rml::Context* context = GetContext();
+			button = 22.0 * (context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F);
+		}
+		const double gap = button * 0.15;
+		const double step = button + gap;
+		const double separation = button * 0.6; // between the buttons and the room, and the handles at the walls
+
+		// Each speaker belongs to an edge of the room, at an anchor from -1 to 1 along it.
+		enum class Edge
+		{
+			Top,
+			Bottom,
+			Left,
+			Right,
+		};
+		struct Slot
+		{
+			size_t index = 0; // in m_speakers
+			Edge edge = Edge::Top;
+			double anchor = 0.0;
+		};
+		std::vector<Slot> slots;
+		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
+		{
+			const engine::Speaker speaker = layout[i];
+			Slot slot;
+			slot.index = i;
+			if (speaker == engine::Speaker::Lfe)
+			{
+				// LFE has no place in the room: outside its bottom edge.
+				slot.edge = Edge::Bottom;
+				slot.anchor = 0.0;
+			}
+			else
+			{
+				const engine::RoomPosition at = engine::speakerPosition(speaker);
+				const auto [u, v] = viewAxes(*this, at, m_state.destination);
+				if (at.y == 0.0 && std::abs(at.x) == 1.0 && at.z == 0.0)
+				{
+					// The side speakers stay at the sides in the rear view too.
+					slot.edge = at.x < 0.0 ? Edge::Left : Edge::Right;
+					slot.anchor = 0.0;
+				}
+				else if (v >= std::abs(u))
+				{
+					slot.edge = Edge::Top;
+					slot.anchor = u;
+				}
+				else if (-v >= std::abs(u))
+				{
+					slot.edge = Edge::Bottom;
+					slot.anchor = u;
+				}
+				else
+				{
+					slot.edge = u < 0.0 ? Edge::Left : Edge::Right;
+					slot.anchor = v;
+				}
+			}
+			slots.push_back(slot);
+		}
+		const auto countOn = [&slots](Edge edge)
+		{
+			return static_cast<size_t>(
+				std::count_if(slots.begin(), slots.end(), [edge](const Slot& slot) { return slot.edge == edge; }));
+		};
+		const size_t counts[] = {countOn(Edge::Top), countOn(Edge::Bottom), countOn(Edge::Left), countOn(Edge::Right)};
+		const auto bandCount = [&](size_t count, double span)
+		{
+			if (count == 0)
+				return size_t{0};
+			const size_t perRow = std::max<size_t>(1, static_cast<size_t>(std::floor((span + gap) / step)));
+			return (count + perRow - 1) / perRow;
+		};
+		double topBand = 0.0;
+		double bottomBand = 0.0;
+		double leftBand = 0.0;
+		double rightBand = 0.0;
+		size_t rowsTop = 0;
+		size_t rowsBottom = 0;
+		size_t colsLeft = 0;
+		size_t colsRight = 0;
+		for (int pass = 0; pass < 3; ++pass)
+		{
+			rowsTop = bandCount(counts[0], W);
+			rowsBottom = bandCount(counts[1], W);
+			topBand = std::min(rowsTop * step, H * 0.35);
+			bottomBand = std::min(rowsBottom * step, H * 0.35);
+			const double openHeight = std::max(step, H - topBand - bottomBand - (2.0 * separation));
+			colsLeft = bandCount(counts[2], openHeight);
+			colsRight = bandCount(counts[3], openHeight);
+			leftBand = std::min(colsLeft * step, W * 0.35);
+			rightBand = std::min(colsRight * step, W * 0.35);
+		}
+		topBand = std::min(topBand + separation, H * 0.45);
+		bottomBand = std::min(bottomBand + separation, H * 0.45);
+		leftBand = std::min(leftBand + separation, W * 0.45);
+		rightBand = std::min(rightBand + separation, W * 0.45);
+		const double topButtons = rowsTop == 0 ? 0.0 : (topBand - separation);
+		const double bottomButtons = rowsBottom == 0 ? 0.0 : (bottomBand - separation);
+		const double leftButtons = colsLeft == 0 ? 0.0 : (leftBand - separation);
+		const double rightButtons = colsRight == 0 ? 0.0 : (rightBand - separation);
+		const auto spacingFor = [&](size_t bandCountValue, double band)
+		{
+			if (bandCountValue <= 1)
+				return 0.0;
+			return std::max(0.0, (band - button - gap) / static_cast<double>(bandCountValue - 1));
+		};
+		const double topSpacing = spacingFor(rowsTop, topButtons);
+		const double bottomSpacing = spacingFor(rowsBottom, bottomButtons);
+		const double leftSpacing = spacingFor(colsLeft, leftButtons);
+		const double rightSpacing = spacingFor(colsRight, rightButtons);
+		// The buttons around the room: the room is inside the margins, centred.
+		m_roomLeft = leftBand / W;
+		m_roomRight = 1.0 - (rightBand / W);
+		m_roomTop = topBand / H;
+		m_roomBottom = 1.0 - (bottomBand / H);
 		// The room's outline, scaled as the handles are in overview mode.
 		const Rml::Vector2<double> corner = screenOf(1.0, 1.0);
 		const Rml::Vector2<double> other = screenOf(-1.0, -1.0);
@@ -206,69 +478,195 @@ namespace gnubase::ui
 		static_cast<Curve*>(m_room)->setPoints(
 			{{other.x, other.y}, {corner.x, other.y}, {corner.x, corner.y}, {other.x, corner.y}, {other.x, other.y}});
 
-		const bool rear = rearView(*this);
-		const std::vector<engine::Speaker>& layout = engine::speakers(m_state.destination);
-		const bool ambisonics = engine::ambisonicsOrder(m_state.destination) > 0;
+		const auto percent = [](double fraction) { return std::to_string(fraction * 100.0) + "%"; };
+		const auto placeAt = [&](Rml::Element* element, double x, double y)
+		{
+			element->SetProperty("left", percent(x));
+			element->SetProperty("top", percent(y));
+		};
+		const auto mapX = [&](double anchor) { return leftBand + ((anchor + 1.0) / 2.0) * (W - leftBand - rightBand); };
+		const auto mapY = [&](double anchor) { return topBand + ((1.0 - anchor) / 2.0) * (H - topBand - bottomBand); };
 		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
 		{
-			Rml::Element* button = m_speakers[i];
+			Rml::Element* element = m_speakers[i];
 			const uint8_t flags = m_state.speakers.at(layout[i]);
-			button->SetClass("solo", (flags & engine::SpeakerStates::Solo) != 0);
-			button->SetClass("muted", (flags & engine::SpeakerStates::Mute) != 0);
-			button->SetClass("disabled", (flags & engine::SpeakerStates::Disabled) != 0);
-			Rml::Vector2<double> at;
-			if (ambisonics) // the components in a row along the bottom, they have no place in the room
-			{
-				const double last = static_cast<double>(std::max<size_t>(layout.size(), 1) - 1);
-				at = {((static_cast<double>(i) / last) * 2.0) - 1.0, -1.0};
-			}
-			else
-			{
-				const auto [ax, ay] = axes(*this, engine::speakerPosition(layout[i]));
-				at = screenOf(ax, ay);
-			}
-			button->SetProperty("left", std::to_string(at.x * 100.0) + "%");
-			button->SetProperty("top", std::to_string((1.0 - at.y) * 100.0) + "%");
+			element->SetClass("solo", (flags & engine::SpeakerStates::Solo) != 0);
+			element->SetClass("muted", (flags & engine::SpeakerStates::Mute) != 0);
+			element->SetClass("disabled", (flags & engine::SpeakerStates::Disabled) != 0);
 		}
-
-		const int channels = m_state.stereo ? 2 : 1;
-		std::vector<CurvePoint> lines;
-		bool anyOutside = false;
-		for (int source = 0; source < channels; ++source)
+		const auto placeHorizontal = [&](Edge edge, size_t rows, double spacing)
 		{
-			Rml::Element* handle = m_handle;
-			if (m_state.stereo)
-				handle = source == 0 ? m_left : m_right;
-			const engine::RoomPosition at = engine::sourcePosition(channels, source, m_state.pan, m_state.settings);
-			const auto [ax, ay] = axes(*this, at);
-			const Rml::Vector2<double> where = screenOf(ax, ay);
-			handle->SetProperty("left", std::to_string(where.x * 100.0) + "%");
-			handle->SetProperty("top", std::to_string((1.0 - where.y) * 100.0) + "%");
-			// In the top view the handle's size shows the height, in the rear view how far to the rear it is
-			// (pp. 819-820).
-			const double size = rear ? 14.0 - (4.0 * at.y) : 10.0 + (8.0 * at.z);
-			handle->SetProperty("width", std::to_string(size) + "dp");
-			handle->SetProperty("height", std::to_string(size) + "dp");
-			handle->SetClass("hidden", false);
-			// Outside the room, where it plays on the wall: shown in overview mode with a line to it (p. 825).
-			const bool outside = overview(*this) && (std::abs(ax) > 1.0 || std::abs(ay) > 1.0);
+			if (rows == 0)
+				return;
+			std::vector<Slot> edgeSlots;
+			for (const Slot& slot : slots)
+				if (slot.edge == edge)
+					edgeSlots.push_back(slot);
+			std::sort(edgeSlots.begin(), edgeSlots.end(),
+				[](const Slot& a, const Slot& b)
+				{
+					if (a.anchor != b.anchor)
+						return a.anchor < b.anchor;
+					return a.index < b.index;
+				});
+			const size_t count = edgeSlots.size();
+			const size_t perRow = (count + rows - 1) / rows;
+			for (size_t row = 0; row < rows; ++row)
+			{
+				const size_t begin = row * perRow;
+				const size_t end = std::min(count, begin + perRow);
+				if (begin >= end)
+					continue;
+				const double y = edge == Edge::Top
+					? topButtons - gap - (button / 2.0) - (static_cast<double>(row) * spacing)
+					: H - bottomButtons + gap + (button / 2.0) + (static_cast<double>(row) * spacing);
+				std::vector<double> centres;
+				for (size_t i = begin; i < end;)
+				{
+					size_t j = i + 1;
+					while (j < end && edgeSlots[j].anchor == edgeSlots[i].anchor)
+						++j;
+					const size_t group = j - i;
+					const size_t first = centres.size();
+					const double desired = mapX(edgeSlots[i].anchor);
+					for (size_t k = 0; k < group; ++k)
+						centres.push_back(
+							desired + ((static_cast<double>(k) - (static_cast<double>(group - 1) / 2.0)) * step));
+					const double shiftLeft = std::max(0.0, (button / 2.0) - centres[first]);
+					const double shiftRight = std::max(0.0, (centres.back() + (button / 2.0)) - (W - (button / 2.0)));
+					if (shiftLeft > 0.0)
+						for (size_t k = first; k < centres.size(); ++k)
+							centres[k] += shiftLeft;
+					else if (shiftRight > 0.0)
+						for (size_t k = first; k < centres.size(); ++k)
+							centres[k] -= shiftRight;
+					i = j;
+				}
+				for (size_t k = 1; k < centres.size(); ++k)
+					centres[k] = std::max(centres[k], centres[k - 1] + step);
+				if (!centres.empty() && centres.back() + (button / 2.0) > W)
+				{
+					const double overflow = centres.back() + (button / 2.0) - W;
+					for (double& centre : centres)
+						centre = std::max(button / 2.0, centre - overflow);
+				}
+				for (size_t k = 0; k < centres.size(); ++k)
+					placeAt(m_speakers[edgeSlots[begin + k].index], centres[k] / W, y / H);
+			}
+		};
+		const auto placeVertical = [&](Edge edge, size_t cols, double spacing)
+		{
+			if (cols == 0)
+				return;
+			std::vector<Slot> edgeSlots;
+			for (const Slot& slot : slots)
+				if (slot.edge == edge)
+					edgeSlots.push_back(slot);
+			std::sort(edgeSlots.begin(), edgeSlots.end(),
+				[](const Slot& a, const Slot& b)
+				{
+					if (a.anchor != b.anchor)
+						return a.anchor < b.anchor;
+					return a.index < b.index;
+				});
+			const size_t count = edgeSlots.size();
+			const size_t perColumn = (count + cols - 1) / cols;
+			const double top = topBand + (button / 2.0);
+			const double bottom = H - bottomBand - (button / 2.0);
+			for (size_t col = 0; col < cols; ++col)
+			{
+				const size_t begin = col * perColumn;
+				const size_t end = std::min(count, begin + perColumn);
+				if (begin >= end)
+					continue;
+				const double x = edge == Edge::Left
+					? leftButtons - gap - (button / 2.0) - (static_cast<double>(col) * spacing)
+					: W - rightButtons + gap + (button / 2.0) + (static_cast<double>(col) * spacing);
+				std::vector<double> centres;
+				for (size_t i = begin; i < end;)
+				{
+					size_t j = i + 1;
+					while (j < end && edgeSlots[j].anchor == edgeSlots[i].anchor)
+						++j;
+					const size_t group = j - i;
+					const size_t first = centres.size();
+					const double desired = mapY(edgeSlots[i].anchor);
+					for (size_t k = 0; k < group; ++k)
+						centres.push_back(
+							desired + ((static_cast<double>(k) - (static_cast<double>(group - 1) / 2.0)) * step));
+					const double shiftUp = std::max(0.0, top - centres[first]);
+					const double shiftDown = std::max(0.0, centres.back() - bottom);
+					if (shiftUp > 0.0)
+						for (size_t k = first; k < centres.size(); ++k)
+							centres[k] += shiftUp;
+					else if (shiftDown > 0.0)
+						for (size_t k = first; k < centres.size(); ++k)
+							centres[k] -= shiftDown;
+					i = j;
+				}
+				for (size_t k = 1; k < centres.size(); ++k)
+					centres[k] = std::max(centres[k], centres[k - 1] + step);
+				for (size_t k = 0; k < centres.size(); ++k)
+					placeAt(m_speakers[edgeSlots[begin + k].index], x / W, centres[k] / H);
+			}
+		};
+		placeHorizontal(Edge::Top, rowsTop, topSpacing);
+		placeHorizontal(Edge::Bottom, rowsBottom, bottomSpacing);
+		placeVertical(Edge::Left, colsLeft, leftSpacing);
+		placeVertical(Edge::Right, colsRight, rightSpacing);
+
+		// The position handle, always shown, and a stereo source's two sides around it.
+		const engine::RoomPosition centre{m_state.pan, m_state.settings.front, m_state.settings.height};
+		const auto [cx, cy] = viewAxes(*this, centre, m_state.destination);
+		const Rml::Vector2<double> centreAt = screenOf(cx, cy);
+		placeAt(m_handle, centreAt.x, centreAt.y);
+		const double positionSize = rear ? 14.0 - (4.0 * centre.y) : 10.0 + (8.0 * centre.z);
+		m_handle->SetProperty("width", std::to_string(positionSize) + "dp");
+		m_handle->SetProperty("height", std::to_string(positionSize) + "dp");
+		m_handle->SetClass("hidden", false);
+		std::vector<CurvePoint> lines;
+		if (m_state.stereo)
+		{
+			for (int source = 0; source < 2; ++source)
+			{
+				Rml::Element* handle = source == 0 ? m_left : m_right;
+				Rml::Element* effective = source == 0 ? m_effectiveLeft : m_effectiveRight;
+				const engine::RoomPosition at = engine::sourcePosition(2, source, m_state.pan, m_state.settings);
+				const auto [ax, ay] = viewAxes(*this, at, m_state.destination);
+				const Rml::Vector2<double> where = screenOf(ax, ay);
+				placeAt(handle, where.x, where.y);
+				const double sideSize = rear ? 14.0 - (4.0 * at.y) : 10.0 + (8.0 * at.z);
+				handle->SetProperty("width", std::to_string(sideSize) + "dp");
+				handle->SetProperty("height", std::to_string(sideSize) + "dp");
+				handle->SetClass("hidden", false);
+				const bool outside = overview(*this) && (std::abs(ax) > 1.0 || std::abs(ay) > 1.0);
+				if (outside)
+				{
+					const Rml::Vector2<double> wall = screenOf(std::clamp(ax, -1.0, 1.0), std::clamp(ay, -1.0, 1.0));
+					lines.push_back({where.x, where.y});
+					lines.push_back({wall.x, wall.y});
+					placeAt(effective, wall.x, wall.y);
+				}
+				effective->SetClass("hidden", !outside);
+			}
+			m_effective->SetClass("hidden", true);
+		}
+		else
+		{
+			m_left->SetClass("hidden", true);
+			m_right->SetClass("hidden", true);
+			m_effectiveLeft->SetClass("hidden", true);
+			m_effectiveRight->SetClass("hidden", true);
+			const bool outside = overview(*this) && (std::abs(cx) > 1.0 || std::abs(cy) > 1.0);
 			if (outside)
 			{
-				anyOutside = true;
-				const Rml::Vector2<double> effective = screenOf(std::clamp(ax, -1.0, 1.0), std::clamp(ay, -1.0, 1.0));
-				lines.push_back({where.x, where.y});
-				lines.push_back({effective.x, effective.y});
-				if (!m_state.stereo) // the position handle: where it plays, as a gray circle
-				{
-					m_effective->SetProperty("left", std::to_string(effective.x * 100.0) + "%");
-					m_effective->SetProperty("top", std::to_string((1.0 - effective.y) * 100.0) + "%");
-				}
+				const Rml::Vector2<double> wall = screenOf(std::clamp(cx, -1.0, 1.0), std::clamp(cy, -1.0, 1.0));
+				lines.push_back({centreAt.x, centreAt.y});
+				lines.push_back({wall.x, wall.y});
+				placeAt(m_effective, wall.x, wall.y);
 			}
+			m_effective->SetClass("hidden", !outside);
 		}
-		m_handle->SetClass("hidden", m_state.stereo);
-		m_left->SetClass("hidden", !m_state.stereo);
-		m_right->SetClass("hidden", !m_state.stereo);
-		m_effective->SetClass("hidden", !anyOutside || m_state.stereo);
 		if (auto* curve = static_cast<Curve*>(m_lines))
 			curve->setPoints(std::move(lines));
 	}
@@ -281,69 +679,30 @@ namespace gnubase::ui
 			std::max(static_cast<double>(size.x), 1.0);
 		const double y = static_cast<double>(event.GetParameter("mouse_y", 0.0F) - origin.y) /
 			std::max(static_cast<double>(size.y), 1.0);
-		// The room's coordinates, -1 to 1 across and from the rear (or bottom) to the front (or top); the drag
-		// clamps them to the room, whose walls the source plays on outside of it.
-		return {(2.0 * x) - 1.0, 1.0 - (2.0 * y)};
+		const double scale = overviewScale();
+		const double centreX = (m_roomLeft + m_roomRight) / 2.0;
+		const double centreY = (m_roomTop + m_roomBottom) / 2.0;
+		const double halfW = std::max((m_roomRight - m_roomLeft) / 2.0, 1e-6);
+		const double halfH = std::max((m_roomBottom - m_roomTop) / 2.0, 1e-6);
+		// The room's coordinates, -1 to 1 across and from the floor or rear to the top or front; the drag clamps
+		// them to the room, whose walls the source plays on outside of it.
+		return {((x - centreX) / halfW) / scale, ((centreY - y) / halfH) / scale};
 	}
 
-	void PannerView::press(const Rml::Event& event)
+	void PannerView::restrict(double& x, double& y, const Rml::Event& event, bool jump) const
 	{
-		letGo();
-		// A press on a speaker button solos, mutes or disables it (p. 829); it doesn't move the source.
-		if (event.GetTargetElement()->HasAttribute("speaker"))
-			return;
-		m_button = event.GetParameter("button", 0);
-		const Rml::Vector2<double> at = roomAt(event);
-		m_startMouse = at;
-		m_relative = m_button == 1;
-		m_dragging = true;
-		const bool rear = rearView(*this);
-		m_at = {m_state.pan, rear ? m_state.settings.height : m_state.settings.front};
-		m_hidden = rear ? m_state.settings.front : m_state.settings.height;
-		if (m_button == 1)
-			return;
 		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
-		if (held("ctrl_key") && held("alt_key") && held("shift_key"))
-		{
-			// Jump to Positioning Handle (p. 823): the drag moves the source from where it is, wherever the mouse is.
-			m_relative = true;
-			return;
-		}
-		// A click anywhere else places the source there (p. 823).
-		const double x = std::clamp(at.x, -1.0, 1.0);
-		const double y = std::clamp(at.y, -1.0, 1.0);
-		if (rear)
-			moveTo(x, m_state.settings.front, y, m_state.settings.rotation, 0, true);
-		else
-			moveTo(x, y, m_state.settings.height, m_state.settings.rotation, 0, true);
-		m_at = {m_state.pan, rear ? m_state.settings.height : m_state.settings.front};
-	}
-
-	void PannerView::drag(const Rml::Event& event)
-	{
-		const Rml::Vector2<double> at = roomAt(event);
-		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
-		const double rotation = m_state.settings.rotation;
-		if (m_button == 1) // a middle-button drag: the height in the top view, the front in the rear view (p. 819)
-		{
-			const double fine = held("shift_key") ? g_fine : 1.0;
-			const double along = std::clamp(m_hidden + ((at.y - m_startMouse.y) * fine), -1.0, 1.0);
-			if (rearView(*this))
-				moveTo(m_state.pan, along, m_state.settings.height, rotation, 0, true);
-			else
-				moveTo(m_state.pan, m_state.settings.front, along, rotation, 0, true);
-			return;
-		}
-		double x = m_relative ? m_at.x + (at.x - m_startMouse.x) : at.x;
-		double y = m_relative ? m_at.y + (at.y - m_startMouse.y) : at.y;
 		// The movement restriction (p. 823): a modifier key while dragging, else the view's restriction attribute.
 		auto restriction = GetAttribute<Rml::String>("restriction", "none");
-		if (held("ctrl_key") || held("meta_key"))
-			restriction = held("shift_key") ? "vertical" : "horizontal";
-		else if (held("alt_key"))
-			restriction = held("shift_key") ? "antidiagonal" : "diagonal";
-		else if (held("shift_key"))
-			restriction = "fine";
+		if (!jump)
+		{
+			if (held("ctrl_key") || held("meta_key"))
+				restriction = held("shift_key") ? "vertical" : "horizontal";
+			else if (held("alt_key"))
+				restriction = held("shift_key") ? "antidiagonal" : "diagonal";
+			else if (held("shift_key"))
+				restriction = "fine";
+		}
 		if (restriction == "horizontal")
 		{
 			y = m_at.y;
@@ -367,16 +726,83 @@ namespace gnubase::ui
 		}
 		x = std::clamp(x, -1.0, 1.0);
 		y = std::clamp(y, -1.0, 1.0);
+	}
+
+	void PannerView::place(double x, double y)
+	{
 		if (rearView(*this))
-			moveTo(x, m_state.settings.front, y, rotation, 0, true);
+			moveTo(
+				x, m_state.settings.front, heightOf(*this, y, m_state.destination), m_state.settings.rotation, 0, true);
 		else
-			moveTo(x, y, m_state.settings.height, rotation, 0, true);
+			moveTo(x, y, m_state.settings.height, m_state.settings.rotation, 0, true);
+	}
+
+	void PannerView::press(const Rml::Event& event)
+	{
+		letGo();
+		// A press on a speaker button solos, mutes or disables it (p. 829); it doesn't move the source.
+		if (event.GetTargetElement()->HasAttribute("speaker"))
+			return;
+		m_button = event.GetParameter("button", 0);
+		const Rml::Vector2<double> at = roomAt(event);
+		m_startMouse = at;
+		m_relative = m_button == 2;
+		m_jump = false;
+		m_dragging = true;
+		const bool rear = rearView(*this);
+		m_at = viewPosition();
+		m_hidden = rear ? m_state.settings.front : m_state.settings.height;
+		if (m_button == 2)
+		{
+			listenDocument(true);
+			return;
+		}
+		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
+		if ((held("ctrl_key") || held("meta_key")) && held("alt_key") && held("shift_key"))
+		{
+			// Jump to Positioning Handle (p. 823): the drag moves the source from where it is, wherever the mouse is.
+			m_jump = true;
+			m_relative = true;
+			return;
+		}
+		// A click places the source there (p. 823), with the restriction applied from where it was. In the miniature
+		// views the first Drag starts moving instead, so that a double click opening the window leaves the source.
+		if (miniature(*this))
+			return;
+		double x = at.x;
+		double y = at.y;
+		restrict(x, y, event, false);
+		place(x, y);
+		m_at = viewPosition();
+	}
+
+	void PannerView::drag(const Rml::Event& event)
+	{
+		const Rml::Vector2<double> at = roomAt(event);
+		const auto held = [&event](const char* key) { return event.GetParameter(key, false); };
+		const double rotation = m_state.settings.rotation;
+		if (m_button == 2) // a middle-button drag: the height in the top view, the front in the rear view (p. 819)
+		{
+			const double fine = held("shift_key") ? g_fine : 1.0;
+			const double along = std::clamp(m_hidden + ((at.y - m_startMouse.y) * fine), -1.0, 1.0);
+			if (rearView(*this))
+				moveTo(m_state.pan, along, m_state.settings.height, rotation, 0, true);
+			else
+				moveTo(m_state.pan, m_state.settings.front, along, rotation, 0, true);
+			return;
+		}
+		double x = m_relative ? m_at.x + (at.x - m_startMouse.x) : at.x;
+		double y = m_relative ? m_at.y + (at.y - m_startMouse.y) : at.y;
+		restrict(x, y, event, m_jump);
+		place(x, y);
 	}
 
 	void PannerView::letGo()
 	{
+		listenDocument(false);
 		m_dragging = false;
 		m_relative = false;
+		m_jump = false;
 		m_changed.clear();
 		m_externalGesture = 0;
 		if (const int gesture = std::exchange(m_gesture, 0); gesture != 0)
@@ -486,8 +912,20 @@ namespace gnubase::ui
 			  [this](const engine::Event&)
 			  {
 				  m_channel = 0;
-				  m_project = engine::Json();
+				  m_channelData = engine::Json();
+				  m_destination.reset();
+				  m_hasPanner = false;
+				  m_stale = true;
 				  fill();
+			  })),
+		  m_automation(binding.on("automation.values",
+			  [this](const engine::Event&)
+			  {
+				  if (m_channel == 0 || m_channelData.is_null())
+					  return;
+				  const std::set<std::string>& moved = m_binding.moved(m_channel);
+				  if (moved.count("pan") != 0 || moved.count("surround") != 0)
+					  fill();
 			  }))
 	{
 		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change})
@@ -506,33 +944,57 @@ namespace gnubase::ui
 	void PannerPanel::show(uint64_t channel)
 	{
 		m_channel = channel;
+		m_stale = true;
 		m_reads.read(
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (!alive.expired() && result.ok())
 				{
-					m_project = result.value;
+					takeChannel(result.value);
 					fill();
 				}
 			});
 	}
 
-	void PannerPanel::update(const engine::Json& project)
+	void PannerPanel::update(const engine::Json& project, uint64_t loads)
 	{
-		m_project = project;
+		if (!m_stale && loads == m_loads)
+			return;
+		m_stale = false;
+		m_loads = loads;
+		takeChannel(project);
 		fill();
 	}
 
-	PannerState PannerPanel::stateOf(const engine::Json& channel) const
+	void PannerPanel::takeChannel(const engine::Json& project)
+	{
+		m_channelData = engine::Json();
+		m_destination.reset();
+		m_hasPanner = false;
+		if (m_channel == 0)
+			return;
+		if (const auto channels = project.find("channels"); channels != project.end() && channels->is_array())
+			for (const engine::Json& each : *channels)
+				if (each.at("id") == m_channel)
+				{
+					m_channelData = each;
+					m_destination = destinationFormatOf(project, each);
+					m_hasPanner = pannerOf(project, each) == engine::Panner::Surround;
+					return;
+				}
+	}
+
+	PannerState PannerPanel::stateOf() const
 	{
 		PannerState state;
-		if (const auto destination = destinationFormatOf(m_project, channel))
-			state.destination = *destination;
-		state.stereo = channel.at("format").get<std::string>() == "stereo";
-		state.pan = channel.value("pan", 0.0);
+		if (m_destination)
+			state.destination = *m_destination;
+		state.stereo = m_channelData.at("format").get<std::string>() == "stereo";
+		state.pan = m_binding.playing(m_channelData, "pan").at("pan").get<double>();
 		state.settings =
-			engine::sectionsFromJson({{"surround", channel.value("surround", engine::Json::object())}}).surround;
-		state.speakers = speakerStatesOf(channel);
+			engine::sectionsFromJson({{"surround", m_binding.playing(m_channelData, "surround").at("surround")}})
+				.surround;
+		state.speakers = speakerStatesOf(m_channelData);
 		return state;
 	}
 
@@ -541,22 +1003,17 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		Rml::Element& root = *m_root.get();
-		// The channels in a local that outlives the uses of the pointer into it: the array the read returns is a
-		// temporary, and a pointer into it dies with the loop.
-		const engine::Json channels = m_project.value("channels", engine::Json::array());
-		const engine::Json* channel = nullptr;
-		if (m_channel != 0)
-			for (const engine::Json& each : channels)
-				if (each.at("id") == m_channel)
-					channel = &each;
-		const bool has = channel != nullptr && pannerOf(m_project, *channel) == engine::Panner::Surround;
-		root.SetClass("no-panner", !has);
-		if (!has || channel == nullptr)
+		root.SetClass("no-panner", !m_hasPanner);
+		if (!m_hasPanner || m_channelData.is_null())
 			return;
-		// While a change waits for the engine, what the controls show stays ahead of it.
+		// While a change waits for the engine, what the controls show stays ahead of it; update() fills again once it
+		// went out.
 		if (m_binding.sending(stepKey(m_stepOwner, m_channel, "panner")))
+		{
+			m_stale = true;
 			return;
-		const PannerState state = stateOf(*channel);
+		}
+		const PannerState state = stateOf();
 		auto* top = dynamic_cast<PannerView*>(root.QuerySelector("#panner-top"));
 		auto* rear = dynamic_cast<PannerView*>(root.QuerySelector("#panner-rear"));
 		if (top != nullptr)
@@ -669,17 +1126,9 @@ namespace gnubase::ui
 
 	void PannerPanel::changePanner(const Rml::Event& event)
 	{
-		if (m_channel == 0)
+		if (m_channel == 0 || m_channelData.is_null())
 			return;
-		Json parameters = {{"channel", m_channel}};
-		if (event.GetParameters().count("pan") != 0)
-			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
-		Json surround = Json::object();
-		for (const char* axis : {"front", "height", "rotation"})
-			if (event.GetParameters().count(axis) != 0)
-				surround[axis] = event.GetParameter<double>(axis, 0.0);
-		if (!surround.empty())
-			parameters["surround"] = std::move(surround);
+		Json parameters = pannerChangeParameters(m_channel, event);
 		// A press and its drag are one undo step.
 		const std::string what = stepKey(m_stepOwner, m_channel, "panner");
 		m_binding.sendStep(event.GetParameter("gesture", 0), what, "Pan in Surround",
@@ -692,7 +1141,7 @@ namespace gnubase::ui
 						{
 							if (!alive.expired() && result.ok())
 							{
-								m_project = result.value;
+								takeChannel(result.value);
 								fill();
 							}
 						});
@@ -701,41 +1150,13 @@ namespace gnubase::ui
 
 	void PannerPanel::clickSpeaker(Rml::Element& button, const Rml::Event& event)
 	{
-		if (m_channel == 0)
+		if (m_channel == 0 || m_channelData.is_null())
 			return;
 		const std::string name = attribute(button, "speaker");
-		const Json* channel = nullptr;
-		// The channels in a local: a pointer into the array the read returns must outlive the loop.
-		const Json channels = m_project.value("channels", Json::array());
-		for (const Json& each : channels)
-			if (each.at("id") == m_channel)
-				channel = &each;
-		if (channel == nullptr)
-			return;
-		const Json& states = channel->value("speakerStates", Json::object());
-		const Json mine = states.value(name, Json::object());
-		bool solo = mine.value("solo", false);
-		bool mute = mine.value("mute", false);
-		bool disabled = mine.value("disabled", false);
-		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
 		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
 		const bool shift = event.GetParameter("shift_key", false);
 		const bool alt = event.GetParameter("alt_key", false);
-		if (alt)
-			disabled = !disabled;
-		else if (shift)
-			mute = !mute;
-		else
-			solo = !solo;
-		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
-		if (ctrl && !alt && !shift && solo)
-			if (const auto destination = destinationFormatOf(m_project, *channel))
-				for (const engine::Speaker speaker : engine::speakers(*destination))
-				{
-					const std::string other = engine::speakerName(speaker);
-					if (other != name)
-						speakers[other] = {{"solo", false}};
-				}
+		Json speakers = speakerClickStates(m_channelData, name, m_destination, ctrl, shift, alt);
 		m_binding.send("channel.set", {{"channel", m_channel}, {"speakerStates", std::move(speakers)}});
 	}
 

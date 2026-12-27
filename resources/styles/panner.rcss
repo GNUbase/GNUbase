@@ -45,7 +45,6 @@ panner .panner-speaker
 	height: 22dp;
 	margin: -11dp 0 0 -11dp;
 	padding: 0;
-	font-size: 8dp;
 	line-height: 22dp;
 	text-align: center;
 }
@@ -71,7 +70,6 @@ panner .panner-speaker
 	height: 16dp;
 	margin: -8dp 0 0 -8dp;
 	line-height: 16dp;
-	font-size: 7dp;
 }
 
 /* The channel settings window's miniature is the same element, bigger. */

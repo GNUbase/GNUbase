@@ -4288,7 +4288,7 @@
 	"panner.overview": "Overview",
 	"panner.overviewTip": "Overview Mode: shows where the panning handles are even outside the pan area, with a line to where they play.",
 	"panner.extended": "Extended",
-	"panner.extendedTip": "Show/Hide Extended Display: shows the Rear View pan area and the additional settings.",
+	"panner.extendedTip": "Show/Hide Extended Display: shows or hides the Rear View pan area.",
 	"panner.orbit": "Orbit Center",
 	"panner.orbitTip": "Orbit Center: rotates the sound source around the center of the room.",
 	"panner.counterShot": "Counter Shot",

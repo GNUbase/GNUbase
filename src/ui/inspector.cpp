@@ -1504,22 +1504,13 @@ namespace gnubase::ui
 	{
 		if (!m_channel.is_object())
 			return;
-		Json parameters = {{"channel", m_channel.at("id")}};
+		Json parameters = pannerChangeParameters(m_channel.at("id").get<uint64_t>(), event);
 		Json shown = Json::object();
-		if (event.GetParameters().count("pan") != 0)
-		{
-			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
-			shown["pan"] = event.GetParameter<double>("pan", 0.0);
-		}
-		Json surround = Json::object();
-		for (const char* axis : {"front", "height", "rotation"})
-			if (event.GetParameters().count(axis) != 0)
-			{
-				surround[axis] = event.GetParameter<double>(axis, 0.0);
-				shown[axis] = event.GetParameter<double>(axis, 0.0);
-			}
-		if (!surround.empty())
-			parameters["surround"] = std::move(surround);
+		if (parameters.contains("pan"))
+			shown["pan"] = parameters.at("pan");
+		if (const auto surround = parameters.find("surround"); surround != parameters.end())
+			for (const auto& [axis, value] : surround->items())
+				shown[axis] = value;
 		const std::string key = stepKey(m_stepOwner, m_channel.at("id"), "panner");
 		sendControlStep(event.GetParameter<int>("gesture", 0), key, shown, "Pan in Surround",
 			Json::array({Json{{"command", "channel.set"}, {"parameters", std::move(parameters)}}}));
@@ -1530,30 +1521,11 @@ namespace gnubase::ui
 		if (!m_channel.is_object())
 			return;
 		const auto name = button.GetAttribute<Rml::String>("speaker", "");
-		const Json& states = m_channel.value("speakerStates", Json::object());
-		const Json mine = states.value(name, Json::object());
-		bool solo = mine.value("solo", false);
-		bool mute = mine.value("mute", false);
-		bool disabled = mine.value("disabled", false);
-		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
 		const bool ctrl = event.GetParameter("ctrl_key", false) || event.GetParameter("meta_key", false);
 		const bool shift = event.GetParameter("shift_key", false);
 		const bool alt = event.GetParameter("alt_key", false);
-		if (alt)
-			disabled = !disabled;
-		else if (shift)
-			mute = !mute;
-		else
-			solo = !solo;
-		Json speakers = {{name, {{"solo", solo}, {"mute", mute}, {"disabled", disabled}}}};
-		if (ctrl && !alt && !shift && solo)
-			if (const auto destination = destinationFormatOf(*m_project, m_channel))
-				for (const engine::Speaker speaker : engine::speakers(*destination))
-				{
-					const std::string other = engine::speakerName(speaker);
-					if (other != name)
-						speakers[other] = {{"solo", false}};
-				}
+		Json speakers =
+			speakerClickStates(m_channel, name, destinationFormatOf(*m_project, m_channel), ctrl, shift, alt);
 		m_binding.send(
 			"channel.set", {{"channel", m_channel.at("id")}, {"speakerStates", std::move(speakers)}}, whenRefused());
 	}
