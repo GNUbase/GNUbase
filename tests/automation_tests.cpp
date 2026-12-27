@@ -5413,6 +5413,28 @@ namespace
 	};
 }
 
+TEST_CASE("a fader writes and releases at the position of its delayed audio", "[integration]")
+{
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}});
+	run(pass.client, "channel.set",
+		{{"channel", pass.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	constexpr int64_t delay = 48; // the limiter's 1 ms look-ahead at 48 kHz
+	pass.render(1024);
+	const int64_t movedAt = pass.cursor();
+	pass.write(-3.0);
+	pass.render(512);
+	const int64_t releasedAt = pass.cursor();
+	pass.release();
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].position == movedAt - delay);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == releasedAt - delay);
+	CHECK(points[2].value == -6.0);
+}
+
 TEST_CASE("automation write passes record parameter gestures per write mode", "[integration]")
 {
 	SECTION("touch returns to the previously set value at the punch out")

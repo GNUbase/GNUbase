@@ -844,6 +844,37 @@ TEST_CASE("mixdown exports skip the plugin latency of their paths", "[integratio
 	checkSame(project.exported(with(range, {{"channels", {b.channel}}}), "latencyB"), referenceB);
 }
 
+TEST_CASE("clips on a track with a late internal input line up in playback and export", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track parallel = project.addTrack("Parallel");
+	const RenderSession::Track clips = project.addTrack("Clips");
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + g_eventLength}};
+	const auto expected = project.exported(range, "before");
+	REQUIRE(!silent(expected, 0, expected.size()));
+
+	const ObjectId source = run(client, "track.add", {{"type", "group"}}).at("channel").at("id").get<ObjectId>();
+	project.addLatency(source);
+	run(client, "channel.set", {{"channel", clips.channel}, {"inputChannel", source}});
+	run(client, "transport.play");
+	constexpr int64_t rebuildAt = 2048;
+	constexpr int64_t end = g_eventStart + g_eventLength + g_testLatency;
+	run(client, "audio.render", {{"frames", rebuildAt}});
+	// This rebuild must carry the samples already waiting on the clip path over to the new graph.
+	run(client, "track.add", {{"type", "group"}});
+	run(client, "audio.render", {{"frames", end - rebuildAt}});
+	const auto captured = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", end}})
+							  .at("samples")
+							  .get<std::vector<float>>();
+	std::vector<float> left(static_cast<size_t>(end), 0.0f);
+	for (int64_t frame = 0; frame < g_eventLength; ++frame)
+		left[static_cast<size_t>(g_eventStart + g_testLatency + frame)] = expected[static_cast<size_t>(frame * 2)];
+	checkSame(captured, left);
+	run(client, "transport.stop");
+	checkSame(project.exported(range, "late"), expected);
+}
+
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
 {
 	RenderSession project;
