@@ -401,6 +401,10 @@ TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gai
 	atRear.front = -1.0;
 
 	SpeakerStates states;
+	CHECK(speakerFromName("ACN24") == Speaker::Acn24);
+	states.at(Speaker::Acn24) = SpeakerStates::Mute;
+	CHECK(states.at(Speaker::Acn24) == SpeakerStates::Mute);
+	states = {};
 	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {{"C", 1.0}});
 
 	// Muted: the speaker goes silent, its power is not distributed.
@@ -860,8 +864,8 @@ TEST_CASE(
 			.ok());
 }
 
-TEST_CASE("the panner's speaker states solo, mute and disable channels, and are saved and undone (p. 829)",
-	"[integration]")
+TEST_CASE(
+	"the panner's speaker states solo, mute and disable channels, and are saved and undone (p. 829)", "[integration]")
 {
 	Room room("5.1");
 	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}}}}); // between Ls and Rs
@@ -900,8 +904,10 @@ TEST_CASE("the panner's speaker states solo, mute and disable channels, and are 
 	const Json withStates = channel(room.channel);
 	CHECK(withStates.at("speakerStates").at("Ls").at("disabled") == true);
 	run(room.client, "history.undo");
-	CHECK(channel(room.channel).value("speakerStates", Json::object()).value("Ls", Json::object()).value("disabled", false) ==
-		false);
+	CHECK(channel(room.channel)
+			  .value("speakerStates", Json::object())
+			  .value("Ls", Json::object())
+			  .value("disabled", false) == false);
 	run(room.client, "history.redo");
 	CHECK(channel(room.channel) == withStates);
 
@@ -918,10 +924,12 @@ TEST_CASE("the panner's speaker states solo, mute and disable channels, and are 
 	run(room.client, "linkGroup.add", {{"channels", {room.channel, other}}, {"pan", true}});
 	room.set({{"speakerStates", {{"Ls", {{"disabled", false}}}, {"C", {{"mute", true}}}}}});
 	CHECK(channel(other).at("speakerStates").at("C").at("mute") == true);
-	CHECK_THAT(reject(room.client, "channel.set", {{"channel", room.channel}, {"speakerStates", {{"Xx", {{"solo", true}}}}}}),
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", room.channel}, {"speakerStates", {{"Xx", {{"solo", true}}}}}}),
 		ContainsSubstring("Xx"));
 	const Json midi = run(room.client, "track.add", {{"type", "midi"}}).at("channel");
-	CHECK_THAT(reject(room.client, "channel.set", {{"channel", midi.at("id")}, {"speakerStates", {{"L", {{"solo", true}}}}}}),
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", midi.at("id")}, {"speakerStates", {{"L", {{"solo", true}}}}}}),
 		ContainsSubstring("speaker states"));
 }
 

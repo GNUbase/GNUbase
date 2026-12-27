@@ -104,7 +104,7 @@ namespace gnubase::engine
 	std::vector<std::string> formatNames(); // every format with audio, for schemas
 
 	// How many Speaker values there are; a channel's speaker states (#188) index by them.
-	inline constexpr size_t g_speakerCount = 32;
+	inline constexpr size_t g_speakerCount = static_cast<size_t>(Speaker::Acn24) + 1;
 
 	const std::vector<Speaker>& speakers(ChannelFormat format);
 	const char* speakerName(Speaker speaker); // "L", "LFE", "Ls" and so on
