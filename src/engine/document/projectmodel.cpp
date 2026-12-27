@@ -4587,6 +4587,7 @@ namespace gnubase::engine
 			}
 			catch (const AudioFileError&)
 			{
+				media.video = std::nullopt; // a file that can't be read has no video stream
 			}
 			require(media.sampleRate > 0.0, "sampleRate must be positive");
 			requireRange(media.channels, 1, g_maxAudioChannels, "channels");

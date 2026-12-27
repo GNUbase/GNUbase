@@ -125,16 +125,16 @@ namespace
 		list(hdrl, "strl", audioStrl);
 
 		std::vector<uint8_t> movi;
-		chunk(movi, "01wb", std::vector<uint8_t>(48000 * 4, 0)); // one second of silence
+		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(48000) * 4, 0)); // one second of silence
 		std::vector<uint8_t> moviList;
 		list(moviList, "movi", movi);
 
-		std::vector<uint8_t> riffContent;
-		putBytes(riffContent, "AVI ");
-		list(riffContent, "hdrl", hdrl);
-		riffContent.insert(riffContent.end(), moviList.begin(), moviList.end());
+		std::vector<uint8_t> aviBody;
+		putBytes(aviBody, "AVI ");
+		list(aviBody, "hdrl", hdrl);
+		aviBody.insert(aviBody.end(), moviList.begin(), moviList.end());
 		std::vector<uint8_t> out;
-		chunk(out, "RIFF", riffContent);
+		chunk(out, "RIFF", aviBody);
 		return out;
 	}
 

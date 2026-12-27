@@ -4219,7 +4219,7 @@ namespace gnubase::engine
 		{
 			const auto id = item.at("id").get<ObjectId>();
 			project.media[id] = {id, item.at("path").get<std::string>(), item.at("sampleRate").get<double>(),
-				item.at("channels").get<int>(), item.at("length").get<time::Samples>()};
+				item.at("channels").get<int>(), item.at("length").get<time::Samples>(), std::nullopt};
 			if (const Json& video = item.value("video", Json()); !video.is_null()) // files from before #198 have none
 			{
 				try
@@ -4229,6 +4229,7 @@ namespace gnubase::engine
 				catch (const std::invalid_argument&)
 				{
 					// A video stream that doesn't parse is left out, as an unknown setting is.
+					project.media[id].video.reset();
 				}
 			}
 		}

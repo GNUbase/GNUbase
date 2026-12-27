@@ -63,12 +63,6 @@ namespace
 			out.push_back(static_cast<uint8_t>((value >> (8 * i)) & 0xff));
 	}
 
-	void put16(std::vector<uint8_t>& out, uint16_t value)
-	{
-		out.push_back(static_cast<uint8_t>(value & 0xff));
-		out.push_back(static_cast<uint8_t>((value >> 8) & 0xff));
-	}
-
 	void putBytes(std::vector<uint8_t>& out, const char* text)
 	{
 		out.insert(out.end(), text, text + std::strlen(text));
@@ -151,18 +145,18 @@ namespace
 		list(hdrl, "strl", audioStrl);
 
 		std::vector<uint8_t> movi;
-		chunk(movi, "01wb", std::vector<uint8_t>(48000 * 4, 0)); // one second of silence
+		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(48000) * 4, 0)); // one second of silence
 		std::vector<uint8_t> moviList;
 		list(moviList, "movi", movi);
 
 		std::vector<uint8_t> file;
 		list(file, "hdrl", hdrl); // placeholder, rebuilt below with the RIFF wrapper
-		std::vector<uint8_t> riffContent;
-		putBytes(riffContent, "AVI ");
-		riffContent.insert(riffContent.end(), file.begin(), file.end());
-		riffContent.insert(riffContent.end(), moviList.begin(), moviList.end());
+		std::vector<uint8_t> aviBody;
+		putBytes(aviBody, "AVI ");
+		aviBody.insert(aviBody.end(), file.begin(), file.end());
+		aviBody.insert(aviBody.end(), moviList.begin(), moviList.end());
 		std::vector<uint8_t> out;
-		chunk(out, "RIFF", riffContent);
+		chunk(out, "RIFF", aviBody);
 		return out;
 	}
 
@@ -170,19 +164,12 @@ namespace
 	std::vector<uint8_t> box(const char* type, const std::vector<uint8_t>& content)
 	{
 		std::vector<uint8_t> out;
-		const uint32_t size = static_cast<uint32_t>(content.size() + 8);
+		const auto size = static_cast<uint32_t>(content.size() + 8);
+		out.reserve(static_cast<size_t>(size));
 		for (int i = 0; i < 4; ++i)
 			out.push_back(static_cast<uint8_t>((size >> (8 * (3 - i))) & 0xff));
 		putBytes(out, type);
 		out.insert(out.end(), content.begin(), content.end());
-		return out;
-	}
-
-	std::vector<uint8_t> u32box(uint32_t value)
-	{
-		std::vector<uint8_t> out(4);
-		for (int i = 0; i < 4; ++i)
-			out[i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
 		return out;
 	}
 
@@ -222,8 +209,8 @@ namespace
 		st(8, frames); // count
 		st(12, frameDuration);
 
-		std::vector<uint8_t> stbl = box("stts", stts);
-		std::vector<uint8_t> minf = box("stbl", stbl);
+		const std::vector<uint8_t> stbl = box("stts", stts);
+		const std::vector<uint8_t> minf = box("stbl", stbl);
 		std::vector<uint8_t> mdia = box("mdhd", mdhd);
 		mdia = box("hdlr", hdlr);
 		// assemble mdia properly: mdhd + hdlr + minf
@@ -237,10 +224,10 @@ namespace
 
 		std::vector<uint8_t> trakContent = box("tkhd", tkhd);
 		trakContent.insert(trakContent.end(), mdiaBox.begin(), mdiaBox.end());
-		std::vector<uint8_t> trak = box("trak", trakContent);
+		const std::vector<uint8_t> trak = box("trak", trakContent);
 
 		std::vector<uint8_t> moov = box("moov", trak);
-		std::vector<uint8_t> ftyp = box("ftyp", {'i', 's', 'o', 'm', 0, 0, 0, 0});
+		const std::vector<uint8_t> ftyp = box("ftyp", {'i', 's', 'o', 'm', 0, 0, 0, 0});
 
 		std::vector<uint8_t> out = ftyp;
 		out.insert(out.end(), moov.begin(), moov.end());
@@ -314,33 +301,36 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	writeFile(avi, makeAvi(320, 240, 1, 25, 100)); // 25 fps, 100 frames
 	const auto video = detail::readVideoStream(avi.u8string());
 	REQUIRE(video.has_value());
-	CHECK(video->width == 320);
-	CHECK(video->height == 240);
-	CHECK(video->frames == 100);
-	CHECK(video->framesPerSecond == 25.0);
+	const VideoStream& stream = video.value();
+	CHECK(stream.width == 320);
+	CHECK(stream.height == 240);
+	CHECK(stream.frames == 100);
+	CHECK(stream.framesPerSecond == 25.0);
 
 	const auto pulldown = dir.path() / "pulldown.avi";
 	writeFile(pulldown, makeAvi(1920, 1080, 1001, 30000, 5994)); // 29.97 fps
 	const auto slow = detail::readVideoStream(pulldown.u8string());
 	REQUIRE(slow.has_value());
-	CHECK(slow->width == 1920);
-	CHECK(slow->frames == 5994);
-	CHECK_THAT(slow->framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
+	const VideoStream& pull = slow.value();
+	CHECK(pull.width == 1920);
+	CHECK(pull.frames == 5994);
+	CHECK_THAT(pull.framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
 
 	const auto mp4 = dir.path() / "clip.mp4";
 	writeFile(mp4, makeMp4(1280, 720, 1000, 40, 250)); // 25 fps at a 1000 tick scale
 	const auto mp4Video = detail::readVideoStream(mp4.u8string());
 	REQUIRE(mp4Video.has_value());
-	CHECK(mp4Video->width == 1280);
-	CHECK(mp4Video->height == 720);
-	CHECK(mp4Video->frames == 250);
-	CHECK(mp4Video->framesPerSecond == 25.0);
+	const VideoStream& mp4Stream = mp4Video.value();
+	CHECK(mp4Stream.width == 1280);
+	CHECK(mp4Stream.height == 720);
+	CHECK(mp4Stream.frames == 250);
+	CHECK(mp4Stream.framesPerSecond == 25.0);
 
 	const auto mp4Pulldown = dir.path() / "pulldown.mp4";
 	writeFile(mp4Pulldown, makeMp4(640, 480, 30000, 1001, 3000)); // 29.97 fps
 	const auto mp4Slow = detail::readVideoStream(mp4Pulldown.u8string());
 	REQUIRE(mp4Slow.has_value());
-	CHECK_THAT(mp4Slow->framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
+	CHECK_THAT(mp4Slow.value().framesPerSecond, WithinAbs(30000.0 / 1001.0, 1e-9));
 
 	// A WAV file has no video stream.
 	const auto wav = dir.path() / "sound.wav";
@@ -356,7 +346,7 @@ TEST_CASE("a project has at most two video tracks, without a channel", "[unit]")
 
 	const ObjectId first = addVideoTrack(client);
 	const Json addedAll = run(client, "track.add", {{"type", "video"}});
-	const Json added = addedAll.at("track");
+	const Json& added = addedAll.at("track");
 	CHECK(idOf(added) != first);
 	CHECK(addedAll.at("channel").is_null()); // a video track has no channel
 	CHECK(added.at("channel") == 0);
@@ -407,7 +397,7 @@ TEST_CASE("video events are added, listed, moved, trimmed, locked and removed", 
 	run(client, "settings.set", {{"key", "editing.defaultTimeBase"}, {"value", "linear"}});
 	eventNames(listener); // drain the media.add's events
 	const Json added = run(client, "videoEvent.add", {{"media", media}, {"position", 48000}});
-	const Json event = added.at("event");
+	const Json& event = added.at("event");
 	const ObjectId track = event.at("track").get<ObjectId>();
 	CHECK(run(client, "project.get").at("tracks").at(0).at("type") == "video");
 	CHECK(event.at("position") == 48000); // linear track: samples

@@ -14,13 +14,7 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		void require(bool condition, const std::string& message)
-		{
-			if (!condition)
-				throw CommandError(message);
-		}
-
-		const std::string& oneOf(const std::string& value, std::initializer_list<const char*> names, const char* what)
+		std::string oneOf(const std::string& value, std::initializer_list<const char*> names, const char* what)
 		{
 			for (const char* name : names)
 				if (value == name)

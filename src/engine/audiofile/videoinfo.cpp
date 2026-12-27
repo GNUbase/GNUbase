@@ -190,11 +190,11 @@ namespace gnubase::engine::detail
 				if (type == fourcc("moov"))
 				{
 					// A movie box is read whole, unless a damaged file makes it huge.
-					constexpr uint64_t g_maxMovieBox = 64ULL * 1024 * 1024;
-					if (size - boxHeader > g_maxMovieBox)
+					constexpr uint64_t maxMovieBox = 64ULL * 1024 * 1024;
+					if (size - boxHeader > maxMovieBox)
 						return std::nullopt;
 					movie.resize(static_cast<size_t>(size - boxHeader));
-					if (!readAt(file, at + boxHeader, movie.data(), movie.size()))
+					if (!readAt(file, at + boxHeader, movie.data(), static_cast<int64_t>(movie.size())))
 						return std::nullopt;
 				}
 				at += static_cast<int64_t>(size);
@@ -283,7 +283,7 @@ namespace gnubase::engine::detail
 
 	std::optional<VideoStream> readVideoStream(const std::string& path)
 	{
-		File file = openFile(path, "rb");
+		const File file = openFile(path, "rb");
 		if (!file)
 			throw AudioFileError("can't open " + path + ": " + lastError());
 		int64_t fileSize = 0;

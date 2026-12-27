@@ -144,7 +144,7 @@ namespace gnubase::engine
 			event.track = trackId;
 			event.media = parameters.at("media").get<ObjectId>();
 			const MediaFile& media = videoMedia(project, event.media);
-			const VideoStream& video = *media.video;
+			const VideoStream& video = media.video.value();
 			event.position = parameters.contains("position")
 				? position(project, track, parameters.at("position"), "position", context)
 				: fromSamples(project, track, context.call("transport.get").at("position").get<time::Samples>());
@@ -179,7 +179,7 @@ namespace gnubase::engine
 		Json setEvent(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			VideoEvent& stored = findEvent(project, parameters.at("event").get<ObjectId>());
+			const VideoEvent& stored = findEvent(project, parameters.at("event").get<ObjectId>());
 			const bool unlockOnly =
 				parameters.size() == 2 && parameters.contains("event") && parameters.contains("lock");
 			require(unlockOnly || (!stored.lock && !trackLocked(project, stored.track)),
@@ -212,9 +212,9 @@ namespace gnubase::engine
 			{
 				const MediaFile& media = videoMedia(project, event.media);
 				const auto offset = parameters.at("offset").get<int64_t>();
-				require(offset >= 0 && offset < media.video->frames,
-					"offset must be 0 to " + std::to_string(media.video->frames - 1) + ", the frames of media file " +
-						idText(event.media));
+				require(offset >= 0 && offset < media.video.value().frames,
+					"offset must be 0 to " + std::to_string(media.video.value().frames - 1) +
+						", the frames of media file " + idText(event.media));
 				event.offset = offset;
 			}
 			if (parameters.contains("lock"))
@@ -267,12 +267,12 @@ namespace gnubase::engine
 	{
 		VideoFrame result;
 		const MediaFile& media = project.media.at(event.media);
-		const VideoStream& video = *media.video;
+		const VideoStream& video = media.video.value();
 		result.framesPerSecond = video.framesPerSecond;
 		// The video's own rate when it is one the project supports (reference manual p. 1527), else the project's.
 		result.rate = time::frameRateFor(video.framesPerSecond).value_or(project.setup.frameRate);
 		const time::Samples start = samples(project, event.position);
-		const double seconds = std::max<int64_t>(0, position - start) / project.sampleRate;
+		const double seconds = static_cast<double>(std::max<int64_t>(0, position - start)) / project.sampleRate;
 		result.frame = event.offset + time::toFrameNumber(time::toTimecode(seconds, result.rate), result.rate);
 		result.timecode = time::fromFrameNumber(result.frame, result.rate);
 		return result;
@@ -337,12 +337,12 @@ namespace gnubase::engine
 						{"offset", {{"type", "integer"}, {"minimum", 0}}}, {"lock", {{"type", "boolean"}}}},
 					{"event"}),
 				eventResult, false},
-			[this](Project& project, CommandContext& context) { return setEvent(project, context); });
+			[](Project& project, CommandContext& context) { return setEvent(project, context); });
 		add(engine,
 			{"videoEvent.remove", 1,
 				"Removes a video event. A locked event or a locked track refuses. Emits videoEvent.removed.",
 				objectSchema({{"event", idSchema}}, {"event"}), noResult, false},
-			[this](Project& project, CommandContext& context)
+			[](Project& project, CommandContext& context)
 			{
 				const ObjectId id = context.parameters().at("event").get<ObjectId>();
 				const VideoEvent& event = findEvent(project, id);
@@ -359,7 +359,7 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"events", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 					{"required", {"events"}}},
 				true},
-			[this](const Project& project, CommandContext& context) -> Json
+			[](const Project& project, CommandContext& context) -> Json
 			{
 				Json events = Json::array();
 				if (context.parameters().contains("track"))
@@ -389,7 +389,7 @@ namespace gnubase::engine
 						{{"tracks", {{"type", "array"}, {"items", idSchema}}}, {"playing", {{"type", "integer"}}}}},
 					{"required", {"tracks", "playing"}}},
 				true},
-			[this](const Project& project, CommandContext&) -> Json
+			[](const Project& project, CommandContext&) -> Json
 			{
 				Json tracks = Json::array();
 				ObjectId playing = 0;
@@ -422,7 +422,7 @@ namespace gnubase::engine
 							{"frameRate", {{"type", {"string", "null"}}}},
 							{"timecode", {{"type", {"string", "null"}}}}}}},
 				true},
-			[this](const Project& project, CommandContext& context) -> Json
+			[](const Project& project, CommandContext& context) -> Json
 			{
 				const time::Samples at = context.parameters().contains("position")
 					? context.parameters().at("position").get<time::Samples>()
@@ -449,7 +449,7 @@ namespace gnubase::engine
 				"project.changed and snap.changed.",
 				objectSchema({{"media", idSchema}}), objectSchema({{"frameRate", {{"type", "string"}}}}, {"frameRate"}),
 				false},
-			[this](Project& project, CommandContext& context) -> Json
+			[](Project& project, CommandContext& context) -> Json
 			{
 				const ObjectId mediaId = mediaForFrameRate(project, context.parameters());
 				const MediaFile& media = videoMedia(project, mediaId);

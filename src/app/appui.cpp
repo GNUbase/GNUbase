@@ -3837,7 +3837,13 @@ namespace gnubase::app
 				m_shell.setMaximized(m_videoPlayerWindow, false);
 				// The playing video's own size at the mode's scale: the media file of the lowest unmuted video track's
 				// event (reference manual p. 1530).
-				const double scale = mode == "quarter" ? 0.25 : mode == "half" ? 0.5 : mode == "double" ? 2.0 : 1.0;
+				double scale = 1.0;
+				if (mode == "quarter")
+					scale = 0.25;
+				else if (mode == "half")
+					scale = 0.5;
+				else if (mode == "double")
+					scale = 2.0;
 				m_binding.sendQuietly("project.get", engine::Json::object(),
 					[this, scale](const engine::Result& read)
 					{
