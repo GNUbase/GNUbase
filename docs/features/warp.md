@@ -135,7 +135,10 @@ stretcher next, a start pad behind what it takes, so each segment's ratio is set
 few milliseconds of where the map puts them (tested). After the file's end the reader feeds a start pad of silence, so
 that a marker nearer to the end than that, up to a second with the spectral presets' longest window, still sets its
 ratio (tested). A seek resets the stretcher, feeds the start pad from before the
-position and drops the latency. A segment of the map that plays more than 4 times or less than a quarter as long as
+position and drops the latency. The reset leaves nothing of what played before, with every preset, so the audio after a
+seek is, to the bit, what a reader that starts there plays (#3145, tested; [time-stretch.md](../time-stretch.md) has
+what Rubber Band's own reset left). Playing on to there from an earlier place differs: a phase vocoder's phases depend
+on where it started. A segment of the map that plays more than 4 times or less than a quarter as long as
 its audio (100 times or a tenth with the spectral presets), as musical mode does far from the clip's tempo or across
 beats edited that far, is beyond the stretcher's range: its clamped ratio plays the segment's audio too short or too long, so the reader starts over at the segment's
 end as after a seek, and the audio after it is back where the map puts it (tested with a quarter at 8 times its
@@ -203,7 +206,9 @@ lost).
 `tests/hitpoints_tests.cpp` checks Flatten clearing old-clip origins, Reset Slices keeping the rendered bounds,
 undo/redo, and file cleanup after transaction and render-lock rollbacks.
 
-`tests/warp_tests.cpp`: the warp reader placing clicks where a map with a ratio change puts them, also after a seek; the
+`tests/warp_tests.cpp`: the warp reader placing clicks where a map with a ratio change puts them, also after a seek; a
+seek away from the middle of busy audio playing exactly what a new reader plays from there, with every preset, shifted,
+stretched and both; the
 render test of musical mode following a fixed tempo and a tempo track change, with undo, and off again; bars and beats,
 Auto Adjust from hitpoints moving the snap point and every Manual Adjust mode with their errors; an edited beat playing
 on the project's beat; free warp markers moving clicks, moved, refused (also beyond the real-time range, 1:8 both ways),

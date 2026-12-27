@@ -95,11 +95,19 @@ Rubber Band documents its real-time mode as free of allocations, locks and block
 - **R2 onset detector.** `PercussiveAudioCurve::setFftSize` freed and allocated its buffer on every FFT size change, so a ratio automated across a window size boundary allocated each time it crossed (the drums preset at a ratio of about 0.38, for example). The patch makes it grow only, and `configure` grows it to the largest size up front.
 - **The built-in resampler** (`BQResampler`, used for pitch in both engines) replaced its buffer with a new vector on its first use and whenever its ratio changed, and reserved room for fewer phases than some ratios need. The patch reassigns the buffer in place and reserves the most phases any ratio needs.
 
+The patch also completes Rubber Band's `reset()`, which left state of the audio before it, so that a stretcher played differently after a seek than a new one (#3145):
+
+- **R3** (quality, efficient): the guidance of the last frame (the next one's band edges, phase reset range and kick) and the peaks of the last frame, which it zeroed instead of setting each bin to its own, as the constructor does.
+- **R2**: the phases and phase errors that the next chunk goes on from, the frequency below which phases still have to be reset at unity, the last chunk's samples, and the onset detector's count of rising frames. Offline, the studied audio too: a second study added to the first one's.
+- **The resampler**: the buffer, position and phase of the ratio before, which the next ratio took over.
+
+Measured in a Debug build at 48 kHz stereo, a reset now takes 0.03 to 0.3 ms instead of 0.03 to 0.13 ms, well under 1 % of the about 40 ms or more that the start pad and the first 4096 frames after it take, so locating is as fast as before. Constructing a new stretcher for each seek would take up to 46 ms and allocate everything again.
+
 What the patch leaves to the wrapper: the R2 output buffer, which only grows, and grows the first time ratio and pitch reach a new extreme. The wrapper's constructor steps through the whole real-time range once, so it reaches its largest size before playback. That is why real-time mode has a narrower range than offline mode (ratio 0.25 to 4, pitch within 24 semitones, against 0.1 to 10 and 48 semitones): the buffers stay a reasonable size. The R3 engine needs none of this.
 
 The patch should become a GNUbase fork of Rubber Band like SDL and RmlUi (and go upstream); see [dependencies.md](dependencies.md).
 
-`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
+`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. It also checks, for every preset and both modes, that a stretcher that played other audio at other ratios and pitches and was reset plays exactly what a new one plays. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
 
 ## Alignment
 

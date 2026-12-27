@@ -16,6 +16,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <pugixml.hpp>
@@ -38,6 +39,7 @@
 
 using namespace gnubase;
 using Catch::Approx;
+using Catch::Generators::from_range;
 using Catch::Matchers::ContainsSubstring;
 using engine::Json;
 using engine::ObjectId;
@@ -80,6 +82,58 @@ namespace
 					static_cast<float>(0.8 * envelope * std::sin(phase));
 			}
 		return audio;
+	}
+
+	// Audio that every part of a stretcher answers to, at 48 kHz and a peak of about 0.9: a rising tone with harmonics,
+	// a low hum, a kick four times a second and noise, different on the two sides if it is stereo.
+	test::Audio busyAudio(int channels, int64_t frames)
+	{
+		test::Audio audio;
+		audio.channels = channels;
+		uint32_t random = 1;
+		for (int64_t i = 0; i < frames; ++i)
+		{
+			const double t = static_cast<double>(i) / 48000.0;
+			const double phase = 2.0 * g_pi * ((220.0 * t) + (110.0 * t * t));
+			const double tone = std::sin(phase) + (0.5 * std::sin(3.0 * phase)) + (0.3 * std::sin(7.0 * phase));
+			const double hum = std::sin(2.0 * g_pi * 95.0 * t);
+			const double beat = std::fmod(t, 0.25);
+			const double kick = std::exp(-beat * 40.0) * std::sin(2.0 * g_pi * 70.0 * beat);
+			random = (random * 1664525U) + 1013904223U;
+			const double noise = (static_cast<double>(random >> 8U) / 8388608.0) - 1.0;
+			audio.samples.push_back(static_cast<float>((0.25 * tone) + (0.35 * kick) + (0.05 * noise)));
+			if (channels == 2)
+				audio.samples.push_back(
+					static_cast<float>((0.15 * tone) + (0.35 * kick) + (0.2 * hum) - (0.05 * noise)));
+		}
+		return audio;
+	}
+
+	// The next frames of a reader, fewer at its end, read 1000 at a time.
+	std::vector<float> readOn(engine::AudioFileReader& reader, size_t frames)
+	{
+		const auto channels = static_cast<size_t>(reader.info().channels);
+		std::vector<float> output(frames * channels);
+		size_t done = 0;
+		while (done < frames)
+		{
+			const size_t got = reader.read(output.data() + (done * channels), std::min<size_t>(1000, frames - done));
+			if (got == 0)
+				break;
+			done += got;
+		}
+		output.resize(done * channels);
+		return output;
+	}
+
+	// The largest difference between two pieces of audio of the same length.
+	float difference(const std::vector<float>& a, const std::vector<float>& b)
+	{
+		REQUIRE(a.size() == b.size());
+		float largest = 0.0F;
+		for (size_t i = 0; i < a.size(); ++i)
+			largest = std::max(largest, std::abs(a[i] - b[i]));
+		return largest;
 	}
 
 	// The centre of the energy within 50 ms of expected.
@@ -348,6 +402,48 @@ TEST_CASE("a warp reader plays clicks after a pitch point where its map puts the
 	std::vector<float> placed(12000, 0.0F);
 	placed.insert(placed.end(), after.begin(), after.end());
 	checkClicks(placed, {18000.0, 30000.0, 42000.0});
+}
+
+TEST_CASE("a warp reader plays after a seek what a new reader plays from there", "[unit][slow]")
+{
+	// #3145: the stretcher kept state from before the seek, so what played after a locate depended on what had played.
+	const std::string name = GENERATE(from_range(engine::dsp::stretchPresetNames()));
+	struct Case
+	{
+		const char* name;
+		int channels;
+		std::vector<engine::dsp::WarpPoint> map;
+		std::vector<engine::dsp::PitchPoint> pitch;
+	};
+	const std::vector<engine::dsp::WarpPoint> plain{{0.0, 0.0}, {60000.0, 60000.0}};
+	const std::vector<engine::dsp::WarpPoint> stretched{{0.0, 0.0}, {24000.0, 36000.0}, {60000.0, 60000.0}};
+	const Case each = GENERATE_COPY(Case{"pitch", 1, plain, {{0.0, 5.0}}}, Case{"stretch", 2, stretched, {}},
+		Case{"stretch and pitch", 2, stretched, {{0.0, 5.0}, {35000.0, -4.0}}});
+	CAPTURE(name, each.name, each.channels);
+	engine::dsp::StretchAlgorithm algorithm;
+	algorithm.preset = engine::dsp::stretchPresetFromString(name).value_or(engine::dsp::StretchPreset::Quality);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "busy.wav").u8string();
+	test::writeWav(file, busyAudio(each.channels, 60000));
+	const auto open = [&]
+	{
+		return std::make_unique<engine::dsp::WarpReader>(
+			engine::AudioFileReader::open(file), each.map, algorithm, each.pitch);
+	};
+	// Seek away from the middle of the audio, where every part of the stretcher is busy.
+	const auto used = open();
+	used->seek(6000);
+	REQUIRE(readOn(*used, 24000).size() == 24000 * static_cast<size_t>(each.channels));
+	for (const int64_t to : {0, 30000})
+	{
+		CAPTURE(to);
+		used->seek(to);
+		const auto fresh = open();
+		fresh->seek(to);
+		const std::vector<float> expected = readOn(*fresh, 8000);
+		REQUIRE(expected.size() == 8000 * static_cast<size_t>(each.channels));
+		CHECK(difference(readOn(*used, 8000), expected) == 0.0F);
+	}
 }
 
 TEST_CASE("a warp reader crossfades where it starts over, without a step", "[unit]")

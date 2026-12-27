@@ -479,6 +479,92 @@ TEST_CASE("stretching is deterministic in both modes", "[unit]")
 	CHECK(first == second);
 }
 
+TEST_CASE("a reset stretcher plays what a new one plays", "[unit][slow]")
+{
+	// #3145: some of the stretcher's state survived a reset, in both of Rubber Band's engines and in its resampler.
+	const std::string name = GENERATE(from_range(stretchPresetNames()));
+	CAPTURE(name);
+	const std::vector<float> tone = harmonicTone(24000);
+	std::vector<float> other = sine(95.0, 24000);
+	for (size_t i = 0; i < other.size(); i += 6000)
+		other[i] = 0.9f; // clicks: transients
+	StretchSettings settings = settingsFor(StretchMode::RealTime, 2);
+	settings.preset = stretchPresetFromString(name).value_or(StretchPreset::Quality);
+
+	SECTION("in real time, after ratio and pitch changed while it played")
+	{
+		const auto play = [&](TimeStretcher& stretcher)
+		{
+			stretcher.setRatio(1.25);
+			stretcher.setPitch(3.0, 0.0);
+			return playRealtime(stretcher, {tone, other}, 14000, 512);
+		};
+		TimeStretcher fresh(settings);
+		const Channels expected = play(fresh);
+		TimeStretcher used(settings);
+		playRealtime(used, {other, tone}, 14000, 512,
+			[](TimeStretcher& stretcher, size_t block)
+			{
+				stretcher.setRatio(block % 16 < 8 ? 1.0 : 0.8);
+				stretcher.setPitch(block % 16 < 8 ? 0.0 : -5.0, 0.0);
+			});
+		used.reset();
+		CHECK(play(used) == expected);
+	}
+
+	SECTION("in real time at unity, where the engines go back to the input's phases little by little")
+	{
+		TimeStretcher fresh(settings);
+		const Channels expected = playRealtime(fresh, {tone, other}, 14000, 512);
+		TimeStretcher used(settings);
+		playRealtime(used, {other, tone}, 14000, 512);
+		used.reset();
+		CHECK(playRealtime(used, {tone, other}, 14000, 512) == expected);
+	}
+
+	SECTION("offline")
+	{
+		settings.mode = StretchMode::Offline;
+		settings.ratio = 1.25;
+		settings.semitones = 3.0;
+		const auto play = [](TimeStretcher& stretcher, const std::vector<float>& left, const std::vector<float>& right)
+		{
+			constexpr size_t frames = 12000;
+			const size_t block = stretcher.settings().maxBlockFrames;
+			Channels output(2);
+			Channels scratch(2, std::vector<float>(block));
+			for (const bool studying : {true, false})
+				for (size_t at = 0; at < frames; at += block)
+				{
+					const std::vector<const float*> in{left.data() + at, right.data() + at};
+					const size_t count = std::min(block, frames - at);
+					const bool final = at + count == frames;
+					if (studying)
+					{
+						stretcher.study(in.data(), count, final);
+						continue;
+					}
+					stretcher.process(in.data(), count, final);
+					while (const size_t available = stretcher.available())
+					{
+						const std::vector<float*> out{scratch[0].data(), scratch[1].data()};
+						const size_t got = stretcher.retrieve(out.data(), std::min(available, block));
+						for (size_t c = 0; c < 2; ++c)
+							output[c].insert(output[c].end(), scratch[c].begin(),
+								scratch[c].begin() + static_cast<std::ptrdiff_t>(got));
+					}
+				}
+			return output;
+		};
+		TimeStretcher fresh(settings);
+		const Channels expected = play(fresh, tone, other);
+		TimeStretcher used(settings);
+		play(used, other, tone);
+		used.reset();
+		CHECK(play(used, tone, other) == expected);
+	}
+}
+
 TEST_CASE("the real-time process path neither allocates nor blocks", "[unit][slow]")
 {
 	const std::string name = GENERATE(from_range(stretchPresetNames()));
