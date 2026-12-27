@@ -1143,9 +1143,14 @@ TEST_CASE("aafFile.import refuses what it can't import", "[integration]")
 TEST_CASE("aafFile.import reads a file another implementation wrote (pyaaf2)", "[integration]")
 {
 	const test::TempDir dir;
-	// tests/data/pyaaf2-mix.aaf was written by pyaaf2, which writes the same structures as the AAF SDK: a composition
-	// with two sound tracks, an embedded and a referenced media file (a file URL with a host and %20), a gain with a
-	// volume curve, a dissolve and a 30 fps drop-frame timecode whose slot runs at 30000/1001.
+	// tests/data/pyaaf2-mix.aaf was made with pyaaf2 1.7.1 (MIT, from PyPI) by a script in a throwaway venv outside
+	// this repository -- pyaaf2 is not a dependency of the project. The script opened a new AAF file and wrote a
+	// composition with two sound tracks, "Dialog" and "Music": on Dialog, 0.5 s of filler, a clip of the "kick"
+	// mob (a wav embedded in the file, 0.4 s from 0.3 s in, with a 0.1 s fade-in) and a clip of the "snare" mob
+	// (1 s, its locator the URL file://localhost/C:/My%20Sounds/snare%20take.wav), overlapping in a 0.2 s
+	// dissolve; on Music, a 1 s clip under an audio gain with a volume curve of three points (levels 1, 1/2, 1 at
+	// shares 0, 1/2, 1 of the group); and a 30 fps drop-frame timecode slot at 30000/1001, starting 01:00:03:18.
+	// pyaaf2 writes the same structures as the AAF SDK, so the file has what real files have.
 	const fs::path file = dir.path() / "mix" / "pyaaf2-mix.aaf";
 	fs::create_directories(file.parent_path());
 	fs::copy_file(fs::path(GNUBASE_TEST_DATA_DIR) / "pyaaf2-mix.aaf", file);
