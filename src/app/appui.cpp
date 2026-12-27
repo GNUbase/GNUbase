@@ -1506,7 +1506,7 @@ namespace gnubase::app
 			}});
 		// The Modulators tab (reference manual pp. 1064-1073, docs/features/modulators.md) in the lower zone, for the
 		// selected track, unless Keep track pins one.
-		m_docking.add({"modulators", "Modulators", "project", "lower", [this](Rml::Element& element)
+		m_docking.add({"modulators", "panel.modulators", "project", "lower", [this](Rml::Element& element)
 			{
 				auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, element);
 				m_modulators = modulators;
