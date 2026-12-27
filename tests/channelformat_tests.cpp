@@ -92,7 +92,7 @@ TEST_CASE("channel formats have names, a fixed speaker order and a default per c
 			Speaker::L, Speaker::R, Speaker::C, Speaker::Lfe, Speaker::Ls, Speaker::Rs, Speaker::Sl, Speaker::Sr});
 	CHECK(speakers(ChannelFormat::Mono) == std::vector<Speaker>{Speaker::M});
 	CHECK(channelCount(ChannelFormat::None) == 0);
-	CHECK(formatNames().size() == std::size(g_formats) + 3); // and three orders of Ambisonics
+	CHECK(formatNames().size() == std::size(g_formats) + 4); // and four orders of Ambisonics
 	for (const ChannelFormat format : g_formats)
 	{
 		INFO(formatName(format));
@@ -103,6 +103,9 @@ TEST_CASE("channel formats have names, a fixed speaker order and a default per c
 	CHECK(channelCount(ChannelFormat::Surround714) == 12);
 	CHECK(formatFromName("3OA") == ChannelFormat::Ambisonics3);
 	CHECK(channelCount(ChannelFormat::Ambisonics3) == 16);
+	CHECK(formatFromName("4OA") == ChannelFormat::Ambisonics4);
+	CHECK(channelCount(ChannelFormat::Ambisonics4) == 25);
+	CHECK(ambisonicsOrder(ChannelFormat::Ambisonics4) == 4);
 	CHECK(formatFromName("5.2") == std::nullopt);
 	CHECK(defaultFormat(1) == ChannelFormat::Mono);
 	CHECK(defaultFormat(2) == ChannelFormat::Stereo);

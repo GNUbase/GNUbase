@@ -33,10 +33,12 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
 	aacreader_tests.cpp
+	aafimport_tests.cpp
 	accessibility_tests.cpp
 	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
 	adm_tests.cpp
+	adm_ui_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
 	appwindows_ui_tests.cpp
@@ -431,6 +433,9 @@ if(GNUBASE_TEST_PLUGINS)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-clap)
+	target_sources(gnubase-tests PRIVATE randomaccess_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_tests.cpp)
+	target_sources(gnubase-tests PRIVATE extensions_ui_tests.cpp)
 	# The FST adapter's tests: the FST test plugins and one that the test defines.
 	target_sources(gnubase-tests PRIVATE fst_adapter_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-fst)

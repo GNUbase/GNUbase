@@ -492,14 +492,51 @@ namespace gnubase::ui
 			std::string surroundPan;
 			std::string surroundRow;
 			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
-				if (engine::isSurroundPan(info.id) && info.id != engine::StripParameter::SurroundFront)
+				if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id) &&
+					info.id != engine::StripParameter::SurroundFront)
 				{
 					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
 					surroundRow += knob(std::string("surround.") + key, info.name.c_str(),
 						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
-					if (info.id % 3 == 2 || info.id == engine::stripParameters().back().id)
+					if (!surroundRow.empty() && info.id % 3 == 2)
 						surroundPan += row(std::exchange(surroundRow, {}));
 				}
+			if (!surroundRow.empty())
+				surroundPan += row(std::exchange(surroundRow, {}));
+			// The Ambisonics decoder's settings (pp. 858-861), shown on channels that decode an Ambisonics source to a
+			// speaker destination.
+			std::string decoderPan;
+			std::string decoderRow;
+			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
+				if (engine::isSurroundDecoder(info.id))
+				{
+					const engine::SurroundField& field =
+						engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront);
+					const std::string param = std::string("surround.") + field.key;
+					if (field.flag)
+					{
+						const std::string key = field.key;
+						const char* label = "Head";
+						if (key == "decoderFlipLeftRight")
+							label = "L/R";
+						else if (key == "decoderFlipFrontBack")
+							label = "F/B";
+						else if (key == "decoderFlipTopBottom")
+							label = "T/B";
+						else if (key == "decoderFrontFocus")
+							label = "Focus";
+						decoderRow += toggle(param, info.name.c_str(), label);
+					}
+					else
+					{
+						decoderRow += knob(param, info.name.c_str(), {info.minimum, info.maximum, info.defaultValue},
+							info.unit.c_str());
+					}
+					if (!decoderRow.empty() && (info.id - engine::StripParameter::DecoderFlipLeftRight) % 3 == 2)
+						decoderPan += row(std::exchange(decoderRow, {}));
+				}
+			if (!decoderRow.empty())
+				decoderPan += row(std::exchange(decoderRow, {}));
 			const auto reduction = [](const char* module)
 			{
 				return R"(<div class="mixer-reduction" title="Gain Reduction" module=")" + std::string(module) +
@@ -528,6 +565,7 @@ namespace gnubase::ui
 							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold, "dB") +
 							reduction("limiter"))) +
 				section("surround", "Surround Pan", hasSends ? surroundPan : std::string()) +
+				section("decoder", "Ambisonics Decoder", hasSends ? decoderPan : std::string()) +
 				section("sends", "Sends", hasSends ? sends : "");
 			if (cueSends)
 			{
@@ -3257,9 +3295,11 @@ namespace gnubase::ui
 			button->SetClass("checked", channel.frozen);
 		const engine::Panner panner = channel.channel != nullptr ? pannerOf(m_project, json) : engine::Panner::None;
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
-		strip.SetClass(
-			"no-panner", channel.channel != nullptr && json.at("format") != "none" && panner == engine::Panner::None);
+		strip.SetClass("no-panner",
+			channel.channel != nullptr && json.at("format") != "none" &&
+				(panner == engine::Panner::None || panner == engine::Panner::Decoder));
 		strip.SetClass("surround", panner == engine::Panner::Surround);
+		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
 			const Json& sends = json.at("sends");

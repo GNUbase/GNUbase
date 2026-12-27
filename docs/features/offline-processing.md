@@ -56,6 +56,9 @@ stretched audio such a position can lie between two source frames (`250.5`), so 
 
 Without a process that changes the length, the two are the same.
 
+A clip's last process can be an extension, a plug-in that edits the clip in its own editor
+([extensions.md](extensions.md)); then the commands below but the last refuse the clip.
+
 | Command | What it does | Reference |
 |---|---|---|
 | `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in frames of the clip as it plays now (default: the whole clip) and the `index` it takes in the stack (default: the end) | pp. 580-581 |

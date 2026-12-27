@@ -887,7 +887,8 @@ namespace gnubase::engine
 					{"stepCount", info.stepCount}, {"stepped", (info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
+					{"readOnly", (info.flags & plugin::ParamInfo::ReadOnly) != 0},
+					{"file", (info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
 					{"interpolated", parameter.interpolates}});
 			}
 			return list;
@@ -908,6 +909,7 @@ namespace gnubase::engine
 			parameter.automatable = item.at("automatable").get<bool>();
 			parameter.hidden = item.at("hidden").get<bool>();
 			parameter.readOnly = item.at("readOnly").get<bool>();
+			parameter.file = item.value("file", false);
 			parameter.value = item.at("value").get<double>();
 			parameter.interpolates = item.value("interpolated", false);
 			parameter.fromPlugin = true;
@@ -2213,10 +2215,10 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", {{"type", "number"}}}, {"maximum", {{"type", "number"}}},
 				{"default", {{"type", "number"}}}, {"stepCount", {{"type", "integer"}}},
 				{"stepped", {{"type", "boolean"}}}, {"automatable", {{"type", "boolean"}}},
-				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"value", {{"type", "number"}}},
-				{"interpolated", {{"type", "boolean"}}}},
+				{"hidden", {{"type", "boolean"}}}, {"readOnly", {{"type", "boolean"}}}, {"file", {{"type", "boolean"}}},
+				{"value", {{"type", "number"}}}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "name", "module", "unit", "minimum", "maximum", "default", "stepCount", "stepped", "automatable",
-				"hidden", "readOnly", "value"});
+				"hidden", "readOnly", "file", "value"});
 		addEdit(engine,
 			{"plugin.finishCompare", 1,
 				"Internal A/B settings compare job completion: stores the live plugin state the job saved in the bank "
