@@ -647,9 +647,16 @@ namespace gnubase::engine
 				const PlayedModulator& played = plan.modulators[i];
 				std::array<double, g_modulatorParameters> values = played.values;
 				for (const ModulationLink& link : plan.links)
-					if (link.target < 0 && link.modulated == i) // a later modulator's output is the last step's
+					if (link.target < 0 && link.modulated == i)
 					{
-						const double output = m_states.at(m_running.at(link.modulator)).output;
+						// As in run: a modulator that has run in this step already, one that ran before the
+						// source or one before this one here, has its output in the step; a later one's is in
+						// the step before.
+						const size_t running = m_running.at(link.modulator);
+						const Step& from = !m_late.at(link.modulator) || link.modulator < i
+							? step
+							: this->step(stepAt(step.begin - 1));
+						const double output = from.outputs.at(running);
 						double& value = values.at(link.parameter);
 						value = std::clamp(
 							value + (link.amount * signal(output, link.bipolar) * (link.maximum - link.minimum)),
