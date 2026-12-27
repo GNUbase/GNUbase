@@ -536,8 +536,8 @@ namespace gnubase::engine
 		};
 
 		// The media files that media.conform converts: the ones the media parameter names, each once, or every one
-		// that isn't missing; those at the project's sample rate are left out. A media file given that is missing is
-		// refused.
+		// that isn't missing; those at the project's sample rate, silent video files and files that a video event
+		// plays (whose picture a WAV file would lose) are left out. A media file given that is missing is refused.
 		std::vector<Conversion> conversionsOf(const Project& project, const Json& parameters)
 		{
 			// Each media file once: a second pass would convert the converted file and lose the first ratio.
@@ -546,7 +546,9 @@ namespace gnubase::engine
 			for (const ObjectId id : mediaIds(project, parameters))
 			{
 				const MediaFile& media = project.media.at(id);
-				if (media.sampleRate == project.sampleRate)
+				const bool playsVideo = std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+					[id](const auto& entry) { return entry.second.media == id; });
+				if (media.sampleRate == project.sampleRate || media.channels == 0 || playsVideo)
 					continue;
 				if (missing(media))
 				{
@@ -1620,7 +1622,9 @@ namespace gnubase::engine
 				"Conforms media files to the project's sample rate (Convert Files with New + Replace in Pool, "
 				"reference manual pp. 759-760): writes each one at another sample rate into the media folder as a "
 				"32-bit float WAV file at the project's sample rate and points the media file at it with "
-				"media.relinkResampled, as one undo step. Clip fades, warp data, hitpoints and regions, and the event "
+				"media.relinkResampled, as one undo step. Media files that a video event plays, and silent video "
+				"files, are left out, since converting them would lose the picture. Clip fades, warp data, hitpoints "
+				"and regions, and the event "
 				"offsets, lengths, fades, crossfades, snap "
 				"points and volume curves of what plays it move with the new sample frames, so events play the same "
 				"section. Slice origins and both quantize reset timings move too, in every track version. "

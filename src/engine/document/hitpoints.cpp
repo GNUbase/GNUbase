@@ -463,8 +463,8 @@ namespace gnubase::engine
 				writer->write(buffer.data(), count);
 			}
 			writer->close();
-			const MediaFile rendered{
-				project.newId(), path.u8string(), media.sampleRate, static_cast<int>(channels), outputFrames};
+			const MediaFile rendered{project.newId(), path.u8string(), media.sampleRate, static_cast<int>(channels),
+				outputFrames, std::nullopt};
 			project.media[rendered.id] = rendered;
 			context.emit("media.added", {{"media", toJson(rendered)}});
 			Clip clip;
@@ -562,7 +562,7 @@ namespace gnubase::engine
 						const Json& file = item.at("media");
 						const MediaFile rendered{project.newId(), file.at("path").get<std::string>(),
 							file.at("sampleRate").get<double>(), file.at("channels").get<int>(),
-							file.at("length").get<time::Samples>()};
+							file.at("length").get<time::Samples>(), std::nullopt};
 						project.media[rendered.id] = rendered;
 						clip.id = project.newId();
 						clip.media = rendered.id;

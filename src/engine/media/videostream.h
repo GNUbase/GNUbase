@@ -19,6 +19,8 @@ namespace gnubase::engine
 		int height = 0;
 		int64_t frames = 0;
 		double framesPerSecond = 0.0;
+		// The frame durations differ by more than rounding: no single rate fits, so video.adoptFrameRate refuses it.
+		bool variableFrameRate = false;
 	};
 
 	bool operator==(const VideoStream& a, const VideoStream& b);

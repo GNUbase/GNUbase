@@ -7,7 +7,7 @@ namespace gnubase::engine
 {
 	bool operator==(const VideoStream& a, const VideoStream& b)
 	{
-		return std::tie(a.width, a.height, a.frames, a.framesPerSecond) ==
-			std::tie(b.width, b.height, b.frames, b.framesPerSecond);
+		return std::tie(a.width, a.height, a.frames, a.framesPerSecond, a.variableFrameRate) ==
+			std::tie(b.width, b.height, b.frames, b.framesPerSecond, b.variableFrameRate);
 	}
 }

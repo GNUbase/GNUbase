@@ -144,6 +144,34 @@ namespace gnubase::engine
 			return events;
 		}
 
+		// Whether a track is muted, in itself or in a folder around it whose own mute silences the tracks inside
+		// (#2726).
+		bool mutedTrack(const Project& project, ObjectId track)
+		{
+			if (project.trackById.at(track).mute)
+				return true;
+			for (ObjectId folder = project.trackById.at(track).parent; folder != 0;)
+			{
+				const Track& around = project.trackById.at(folder);
+				if (around.mute)
+					return true;
+				folder = around.parent;
+			}
+			return false;
+		}
+
+		// The video track that plays: the lowest one that is not muted and has video events; 0 if there is none.
+		ObjectId playingTrack(const Project& project)
+		{
+			ObjectId playing = 0;
+			for (const ObjectId track : videoTracks(project))
+				if (!mutedTrack(project, track) &&
+					std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+						[track](const auto& entry) { return entry.second.track == track; }))
+					playing = track;
+			return playing;
+		}
+
 		Json addEvent(Project& project, CommandContext& context, ObjectId trackId)
 		{
 			const Json& parameters = context.parameters();
@@ -156,19 +184,6 @@ namespace gnubase::engine
 			event.position = parameters.contains("position")
 				? position(project, track, parameters.at("position"), "position", context)
 				: fromSamples(project, track, context.call("transport.get").at("position").get<time::Samples>());
-			if (parameters.contains("end"))
-			{
-				event.end = position(project, track, parameters.at("end"), "end", context);
-			}
-			else
-			{
-				// The whole video from the event's start: its frames at its own rate, in the track's time base.
-				const double seconds = static_cast<double>(video.frames) / video.framesPerSecond;
-				event.end = fromSamples(project, track,
-					samples(project, event.position) +
-						static_cast<time::Samples>(std::llround(seconds * project.sampleRate)));
-			}
-			requireRange(project, track, event);
 			if (parameters.contains("offset"))
 			{
 				const auto offset = parameters.at("offset").get<int64_t>();
@@ -177,6 +192,19 @@ namespace gnubase::engine
 						idText(event.media));
 				event.offset = offset;
 			}
+			if (parameters.contains("end"))
+			{
+				event.end = position(project, track, parameters.at("end"), "end", context);
+			}
+			else
+			{
+				// The rest of the video from the event's offset: its frames at its own rate, in the track's time base.
+				const double seconds = static_cast<double>(video.frames - event.offset) / video.framesPerSecond;
+				event.end = fromSamples(project, track,
+					samples(project, event.position) +
+						static_cast<time::Samples>(std::llround(seconds * project.sampleRate)));
+			}
+			requireRange(project, track, event);
 			event.id = project.newId();
 			project.videoEvents[event.id] = event;
 			Json result = {{"event", eventJson(project, event)}};
@@ -201,6 +229,7 @@ namespace gnubase::engine
 				{
 					event.position = time::rebase(event.position, target.timeBase, project.tempo, project.sampleRate);
 					event.end = time::rebase(event.end, target.timeBase, project.tempo, project.sampleRate);
+					keepMinimumLength(project, event); // rounding may have left it shorter than a sample
 					event.track = target.id;
 				}
 			}
@@ -261,31 +290,33 @@ namespace gnubase::engine
 
 	PlayingVideo videoAt(const Project& project, time::Samples position)
 	{
-		// The lower track plays (reference manual p. 1530): the last in track order that is not muted and has an event
-		// covering the position.
+		// The lower track plays when it has video events (reference manual p. 1530), also where it has a gap: the upper
+		// track plays only when the lower one is muted or moved.
+		const ObjectId track = playingTrack(project);
+		if (track == 0)
+			return {};
 		PlayingVideo playing;
-		for (const ObjectId track : videoTracks(project))
-		{
-			const Track& current = project.trackById.at(track);
-			if (current.mute)
-				continue;
-			for (const VideoEvent* event : eventsOf(project, track))
-				if (samples(project, event->position) <= position && position < samples(project, event->end))
-					playing = {track, event->id};
-		}
+		for (const VideoEvent* event : eventsOf(project, track))
+			if (samples(project, event->position) <= position && position < samples(project, event->end))
+				playing = {track, event->id};
 		return playing;
 	}
 
-	VideoFrame frameAt(const Project& project, const VideoEvent& event, time::Samples position)
+	std::optional<VideoFrame> frameAt(const Project& project, const VideoEvent& event, time::Samples position)
 	{
-		VideoFrame result;
 		const VideoStream& video = videoOf(project, event.media);
+		VideoFrame result;
 		result.framesPerSecond = video.framesPerSecond;
 		// The video's own rate when it is one the project supports (reference manual p. 1527), else the project's.
 		result.rate = time::frameRateFor(video.framesPerSecond).value_or(project.setup.frameRate);
 		const time::Samples start = samples(project, event.position);
 		const double seconds = static_cast<double>(std::max<int64_t>(0, position - start)) / project.sampleRate;
-		result.frame = event.offset + time::toFrameNumber(time::toTimecode(seconds, result.rate), result.rate);
+		// The frame number follows the video's own rate; the supported rate only labels it.
+		const double elapsed = seconds * video.framesPerSecond;
+		const auto frame = event.offset + static_cast<int64_t>(std::floor(elapsed + 1e-6));
+		if (frame < 0 || frame >= video.frames)
+			return std::nullopt;
+		result.frame = frame;
 		result.timecode = time::fromFrameNumber(result.frame, result.rate);
 		return result;
 	}
@@ -316,9 +347,10 @@ namespace gnubase::engine
 				"have a video stream, which media.add reads from the file's headers. position is in the track's time "
 				"base (ticks or samples; project.get reports each track's timeBase) or \"cursor\" (the default), and "
 				"end, "
-				"at least one sample after the position, defaults to the end of the whole video. offset is how many "
-				"frames into the video the event starts, 0 by default. Positions and ends are at most the longest "
-				"project's end (see audioEvent.add). A locked track refuses the event. Emits videoEvent.added.",
+				"at least one sample after the position, defaults to the end of the rest of the video from offset. "
+				"offset is how many frames into the video the event starts, 0 by default. Positions and ends are at "
+				"most the longest project's end (see audioEvent.add). A locked track refuses the event. Emits "
+				"videoEvent.added.",
 				objectSchema({{"track", idSchema}, {"media", idSchema}, {"position", positionSchema},
 								 {"end", positionSchema}, {"offset", {{"type", "integer"}, {"minimum", 0}}}},
 					{"media"}),
@@ -391,9 +423,9 @@ namespace gnubase::engine
 			{"video.list", 1,
 				"The project's video tracks in track list order from top to bottom, and playing: the lowest one that "
 				"is "
-				"not muted and has video events, which is the one whose video plays (reference manual p. 1530; mute "
-				"the "
-				"lower track to play the upper one's). 0 when the project has no video track.",
+				"not muted (in itself or in a folder around it) and has video events, which is the one whose video "
+				"plays (reference manual p. 1530; mute the lower track to play the upper one's). 0 when the project "
+				"has no video track.",
 				CommandInfo{}.parameters,
 				{{"type", "object"},
 					{"properties",
@@ -403,27 +435,21 @@ namespace gnubase::engine
 			[](const Project& project, CommandContext&) -> Json
 			{
 				Json tracks = Json::array();
-				ObjectId playing = 0;
 				for (const ObjectId track : videoTracks(project))
-				{
 					tracks.push_back(track);
-					// The lower track plays (reference manual p. 1530): the last unmuted one with events.
-					if (!project.trackById.at(track).mute &&
-						std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
-							[track](const auto& entry) { return entry.second.track == track; }))
-						playing = track;
-				}
-				return {{"tracks", std::move(tracks)}, {"playing", playing}};
+				return {{"tracks", std::move(tracks)}, {"playing", playingTrack(project)}};
 			});
 		add(engine,
 			{"video.frameAt", 1,
 				"The frame of the video that plays at a project position (position in samples, default: the cursor): "
-				"the video event covering the position on the lowest unmuted video track (video.list's playing track; "
-				"reference manual p. 1530), with the frame number in the video (the event's offset plus the frames the "
-				"position is into the event), the video's true rate in framesPerSecond, the frame rate the frames are "
-				"counted at (frameRate, by name, the video's own when it is one of the project's supported ones, "
-				"reference manual p. 1527, else the project's), and the frame's timecode label at that rate. track, "
-				"event, frame, framesPerSecond, frameRate and timecode are null when no video plays at the position.",
+				"the video event covering the position on the lowest video track that is not muted (in itself or in a "
+				"folder around it) and has video events (video.list's playing track; reference manual p. 1530), with "
+				"the frame number in the video (the event's offset plus the frames the position is into the event, "
+				"counted at the video's own framesPerSecond), the video's true rate in framesPerSecond, the frame rate "
+				"its timecode label counts at (frameRate, by name, the video's own when it is one of the project's "
+				"supported ones, reference manual p. 1527, else the project's), and the frame's timecode label. track, "
+				"event, frame, framesPerSecond, frameRate and timecode are null when no video plays at the position, "
+				"including where the playing track has no event and past the video's last frame.",
 				objectSchema({{"position", {{"type", "integer"}, {"minimum", 0}}}}),
 				{{"type", "object"},
 					{"properties",
@@ -435,18 +461,21 @@ namespace gnubase::engine
 				true},
 			[](const Project& project, CommandContext& context) -> Json
 			{
+				const Json none = {{"track", nullptr}, {"event", nullptr}, {"frame", nullptr},
+					{"framesPerSecond", nullptr}, {"frameRate", nullptr}, {"timecode", nullptr}};
 				const time::Samples at = context.parameters().contains("position")
 					? context.parameters().at("position").get<time::Samples>()
 					: context.call("transport.get").at("position").get<time::Samples>();
 				const PlayingVideo playing = videoAt(project, at);
 				if (playing.event == 0)
-					return {{"track", nullptr}, {"event", nullptr}, {"frame", nullptr}, {"framesPerSecond", nullptr},
-						{"frameRate", nullptr}, {"timecode", nullptr}};
+					return none;
 				const VideoEvent& event = project.videoEvents.at(playing.event);
-				const VideoFrame frame = frameAt(project, event, at);
-				return {{"track", playing.track}, {"event", playing.event}, {"frame", frame.frame},
-					{"framesPerSecond", frame.framesPerSecond}, {"frameRate", time::frameRateName(frame.rate)},
-					{"timecode", time::formatTimecode(frame.timecode, frame.rate)}};
+				const std::optional<VideoFrame> frame = frameAt(project, event, at);
+				if (!frame)
+					return none;
+				return {{"track", playing.track}, {"event", playing.event}, {"frame", frame->frame},
+					{"framesPerSecond", frame->framesPerSecond}, {"frameRate", time::frameRateName(frame->rate)},
+					{"timecode", time::formatTimecode(frame->timecode, frame->rate)}};
 			});
 		add(engine,
 			{"video.adoptFrameRate", 1,
@@ -463,7 +492,11 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context) -> Json
 			{
 				const ObjectId mediaId = mediaForFrameRate(project, context.parameters());
-				const double fps = videoOf(project, mediaId).framesPerSecond;
+				const VideoStream& video = videoOf(project, mediaId);
+				require(!video.variableFrameRate,
+					"media file " + idText(mediaId) +
+						" has a variable frame rate, which video.adoptFrameRate does not support");
+				const double fps = video.framesPerSecond;
 				const std::optional<time::FrameRate> rate = time::frameRateFor(fps);
 				require(rate.has_value(),
 					"the video's frame rate " + std::to_string(fps) +

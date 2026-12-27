@@ -42,7 +42,7 @@ namespace gnubase::engine
 	Json toJson(const VideoStream& video)
 	{
 		return {{"width", video.width}, {"height", video.height}, {"frames", video.frames},
-			{"framesPerSecond", video.framesPerSecond}};
+			{"framesPerSecond", video.framesPerSecond}, {"variableFrameRate", video.variableFrameRate}};
 	}
 
 	VideoStream videoStreamFromJson(const Json& json)
@@ -52,6 +52,7 @@ namespace gnubase::engine
 		video.height = json.at("height").get<int>();
 		video.frames = json.at("frames").get<int64_t>();
 		video.framesPerSecond = json.at("framesPerSecond").get<double>();
+		video.variableFrameRate = json.value("variableFrameRate", false);
 		if (video.width <= 0 || video.height <= 0 || video.frames <= 0 || video.framesPerSecond <= 0.0)
 			throw std::invalid_argument("not a video stream: " + json.dump());
 		return video;

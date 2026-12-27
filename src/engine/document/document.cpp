@@ -467,30 +467,40 @@ namespace gnubase::engine
 			time::toSamples(marker.position, project.tempo, project.sampleRate);
 	}
 
+	namespace
+	{
+		bool keepMinimumLength(const Project& project, const time::Position& position, time::Position& end)
+		{
+			const auto samples = [&project](const time::Position& at)
+			{ return time::toSamples(at, project.tempo, project.sampleRate); };
+			if (samples(end) > samples(position))
+				return false;
+			const time::Samples start = samples(position);
+			const time::Position oneSample =
+				time::rebase({time::TimeBase::Linear, start + 1}, position.base, project.tempo, project.sampleRate);
+			end = {position.base, std::max(oneSample.value, position.value + 1)};
+			// Ticks round to the nearest one, which can still be in the same sample.
+			while (samples(end) <= samples(position))
+				++end.value;
+			return true;
+		}
+	}
+
 	bool keepMinimumLength(const Project& project, Marker& marker)
 	{
-		if (hasMinimumLength(project, marker))
+		if (marker.type == MarkerType::Position)
 			return false;
-		const time::Samples start = time::toSamples(marker.position, project.tempo, project.sampleRate);
-		const time::Position end =
-			time::rebase({time::TimeBase::Linear, start + 1}, marker.position.base, project.tempo, project.sampleRate);
-		marker.end = {marker.position.base, std::max(end.value, marker.position.value + 1)};
-		// Ticks round to the nearest one, which can still be in the same sample.
-		while (!hasMinimumLength(project, marker))
-			++marker.end.value;
-		return true;
+		return keepMinimumLength(project, marker.position, marker.end);
 	}
 
 	bool keepMinimumLength(const Project& project, ArrangerEvent& event)
 	{
-		Marker marker; // a cycle marker has the same rule
-		marker.type = MarkerType::Cycle;
-		marker.position = event.position;
-		marker.end = event.end;
-		if (!keepMinimumLength(project, marker))
-			return false;
-		event.end = marker.end;
-		return true;
+		return keepMinimumLength(project, event.position, event.end);
+	}
+
+	bool keepMinimumLength(const Project& project, VideoEvent& event)
+	{
+		return keepMinimumLength(project, event.position, event.end);
 	}
 
 	const ArrangerChain* activeArrangerChain(const Project& project)

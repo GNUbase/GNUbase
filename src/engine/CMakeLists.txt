@@ -263,6 +263,7 @@ add_library(gnubase-audiofile STATIC
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
+	audiofile/moviecontainer.h
 	audiofile/moviereader.cpp
 	audiofile/moviereader.h
 	audiofile/reader.cpp

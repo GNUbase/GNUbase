@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 // Minimal AVI and MOV/MP4 files for the video header tests (#198): their container headers enough for
@@ -57,7 +58,8 @@ namespace gnubase::test
 
 	// An AVI file with a video stream of the given size, frame rate and frame count, and a PCM audio stream of one
 	// second, so that the audio reader opens it too.
-	inline std::vector<uint8_t> makeAvi(int width, int height, uint32_t scale, uint32_t rate, uint32_t frames)
+	inline std::vector<uint8_t> makeAvi(
+		int width, int height, uint32_t scale, uint32_t rate, uint32_t frames, uint32_t audioSampleRate = 48000)
 	{
 		std::vector<uint8_t> videoStrf(40, 0);
 		auto at32 = [&videoStrf](size_t offset, uint32_t value)
@@ -77,18 +79,18 @@ namespace gnubase::test
 			for (int i = 0; i < 4; ++i)
 				audioStrf[offset + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xff);
 		};
-		a32(0, 1);          // PCM
-		audioStrf[2] = 2;   // channels
-		a32(4, 48000);      // sample rate
-		a32(8, 48000 * 4);  // byte rate
-		audioStrf[12] = 4;  // block align
-		audioStrf[14] = 16; // bits
+		a32(0, 1);                   // PCM
+		audioStrf[2] = 2;            // channels
+		a32(4, audioSampleRate);     // sample rate
+		a32(8, audioSampleRate * 4); // byte rate
+		audioStrf[12] = 4;           // block align
+		audioStrf[14] = 16;          // bits
 
 		std::vector<uint8_t> videoStrl;
 		chunk(videoStrl, "strh", strh("vids", scale, rate, frames));
 		chunk(videoStrl, "strf", videoStrf);
 		std::vector<uint8_t> audioStrl;
-		chunk(audioStrl, "strh", strh("auds", 1, 48000, 48000));
+		chunk(audioStrl, "strh", strh("auds", 1, audioSampleRate, audioSampleRate));
 		chunk(audioStrl, "strf", audioStrf);
 
 		std::vector<uint8_t> hdrl;
@@ -97,7 +99,7 @@ namespace gnubase::test
 		list(hdrl, "strl", audioStrl);
 
 		std::vector<uint8_t> movi;
-		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(48000) * 4, 0)); // one second of silence
+		chunk(movi, "01wb", std::vector<uint8_t>(static_cast<size_t>(audioSampleRate) * 4, 0)); // one second of silence
 		std::vector<uint8_t> moviList;
 		list(moviList, "movi", movi);
 
@@ -123,10 +125,11 @@ namespace gnubase::test
 		return out;
 	}
 
-	// A MOV/MP4 file whose movie box has one video track: the given picture size, time scale, per-frame duration and
-	// frame count. No audio track: media.add reads it with explicit sampleRate, channels and length.
-	inline std::vector<uint8_t> makeMp4(
-		int width, int height, uint32_t timescale, uint32_t frameDuration, uint32_t frames)
+	// A MOV/MP4 file whose movie box has one video track: the given picture size, time scale and frame duration
+	// runs (count, ticks each), which give the frame count and rate. No audio track: media.add reads a file with a
+	// video stream only as a silent video file.
+	inline std::vector<uint8_t> makeMp4Runs(
+		int width, int height, uint32_t timescale, const std::vector<std::pair<uint32_t, uint32_t>>& runs)
 	{
 		std::vector<uint8_t> tkhd(84, 0);
 		auto at = [&tkhd](size_t offset, uint32_t value)
@@ -145,20 +148,26 @@ namespace gnubase::test
 				mdhd[offset + i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
 		};
 		md(12, timescale);
-		md(16, frameDuration * frames);
+		uint32_t duration = 0;
+		for (const auto& [count, delta] : runs)
+			duration += count * delta;
+		md(16, duration);
 
 		std::vector<uint8_t> hdlr(24, 0);
 		std::memcpy(hdlr.data() + 8, "vide", 4);
 
-		std::vector<uint8_t> stts(16, 0);
+		std::vector<uint8_t> stts(8 + (runs.size() * 8), 0);
 		auto st = [&stts](size_t offset, uint32_t value)
 		{
 			for (int i = 0; i < 4; ++i)
 				stts[offset + i] = static_cast<uint8_t>((value >> (8 * (3 - i))) & 0xff);
 		};
-		st(4, 1);      // one entry
-		st(8, frames); // count
-		st(12, frameDuration);
+		st(4, static_cast<uint32_t>(runs.size()));
+		for (size_t i = 0; i < runs.size(); ++i)
+		{
+			st(8 + (i * 8), runs[i].first);
+			st(12 + (i * 8), runs[i].second);
+		}
 
 		const std::vector<uint8_t> minf = box("minf", box("stbl", box("stts", stts)));
 		std::vector<uint8_t> mdiaContent = box("mdhd", mdhd);
@@ -177,6 +186,14 @@ namespace gnubase::test
 		std::vector<uint8_t> out = ftyp;
 		out.insert(out.end(), moov.begin(), moov.end());
 		return out;
+	}
+
+	// A MOV/MP4 file with one video track of equal frame durations: the given picture size, time scale, per-frame
+	// duration and frame count.
+	inline std::vector<uint8_t> makeMp4(
+		int width, int height, uint32_t timescale, uint32_t frameDuration, uint32_t frames)
+	{
+		return makeMp4Runs(width, height, timescale, {{frames, frameDuration}});
 	}
 
 	inline void writeBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes)

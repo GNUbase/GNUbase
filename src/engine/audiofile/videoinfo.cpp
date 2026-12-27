@@ -7,105 +7,20 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/audiofile/moviecontainer.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <functional>
 #include <optional>
-#include <string>
 #include <vector>
 
 namespace gnubase::engine::detail
 {
 	namespace
 	{
-		// A bounds-checked window on bytes read from a file; a read beyond it is a damaged file.
-		struct View
-		{
-			const uint8_t* data = nullptr;
-			size_t size = 0;
-
-			void need(uint64_t at, uint64_t length) const
-			{
-				if (at > size || length > size - at)
-					throw AudioFileError("a table is cut off or damaged");
-			}
-
-			uint32_t u8(size_t at) const
-			{
-				need(at, 1);
-				return data[at];
-			}
-
-			uint32_t u16(size_t at) const { return (u8(at) << 8U) | u8(at + 1); }
-
-			uint32_t u32(size_t at) const { return (u16(at) << 16U) | u16(at + 2); }
-
-			uint64_t u64(size_t at) const { return (static_cast<uint64_t>(u32(at)) << 32U) | u32(at + 4); }
-
-			View sub(uint64_t at, uint64_t length) const
-			{
-				need(at, length);
-				return {data + at, static_cast<size_t>(length)};
-			}
-		};
-
-		constexpr uint32_t fourcc(const char* id)
-		{
-			return static_cast<uint32_t>(static_cast<uint8_t>(id[0])) << 24U |
-				static_cast<uint32_t>(static_cast<uint8_t>(id[1])) << 16U |
-				static_cast<uint32_t>(static_cast<uint8_t>(id[2])) << 8U |
-				static_cast<uint32_t>(static_cast<uint8_t>(id[3]));
-		}
-
-		// Calls visit(type, payload) for each box of a box's payload.
-		template <typename Visit> void forEachBox(const View& parent, Visit&& visit)
-		{
-			size_t at = 0;
-			while (at + 8 <= parent.size)
-			{
-				uint64_t size = parent.u32(at);
-				const uint32_t type = parent.u32(at + 4);
-				size_t header = 8;
-				if (size == 1)
-				{
-					size = parent.u64(at + 8);
-					header = 16;
-				}
-				else if (size == 0)
-				{
-					size = parent.size - at;
-				}
-				if (size < header || size > parent.size - at)
-					throw AudioFileError("a box reaches beyond its parent");
-				visit(type, parent.sub(at + header, size - header));
-				at += static_cast<size_t>(size);
-			}
-		}
-
-		std::optional<View> findBox(const View& parent, uint32_t type)
-		{
-			std::optional<View> found;
-			forEachBox(parent,
-				[&found, type](uint32_t boxType, const View& payload)
-				{
-					if (boxType == type && !found)
-						found = payload;
-				});
-			return found;
-		}
-
-		uint32_t little(const uint8_t* bytes, int count)
-		{
-			uint32_t value = 0;
-			for (int i = 0; i < count; ++i)
-				value |= static_cast<uint32_t>(bytes[i]) << (8U * static_cast<uint32_t>(i));
-			return value;
-		}
-
 		// A MOV or MP4 box's numbers are big-endian.
 		uint32_t big(const uint8_t* bytes, int count)
 		{
@@ -120,8 +35,9 @@ namespace gnubase::engine::detail
 			return seekFile(file, at, SEEK_SET) && std::fread(bytes, 1, size, file) == size;
 		}
 
-		// The first video stream of a MOV or MP4 file's movie box: its track's tkhd (picture size), mdhd (time scale
-		// and duration) and stts (frame durations, whose first gives the rate). False if the box has no video track.
+		// The first video stream of a MOV or MP4 file's movie box: its track's tkhd (picture size), mdhd (time scale)
+		// and stts (frame durations, whose whole run gives the rate, and whose spread tells a variable one). False if
+		// the track has no video stream.
 		bool readVideoTrack(const View& trak, VideoStream& video)
 		{
 			const std::optional<View> mdia = findBox(trak, fourcc("mdia"));
@@ -151,14 +67,29 @@ namespace gnubase::engine::detail
 			const uint32_t entries = times->u32(4);
 			if (entries == 0)
 				return false;
-			const uint32_t firstDuration = times->u32(12);
-			if (firstDuration == 0)
-				return false;
-			video.framesPerSecond = static_cast<double>(scale) / static_cast<double>(firstDuration);
 			int64_t frames = 0;
-			for (uint32_t i = 0; i < entries && 8 + (i * 8ULL) + 8 <= times->size; ++i)
-				frames += times->u32(8 + (i * 8ULL));
+			int64_t duration = 0;
+			uint32_t shortest = 0;
+			uint32_t longest = 0;
+			for (uint32_t i = 0; i < entries && 16 + (i * 8ULL) <= times->size; ++i)
+			{
+				const uint32_t count = times->u32(8 + (i * 8ULL));
+				const uint32_t delta = times->u32(12 + (i * 8ULL));
+				if (count == 0)
+					continue;
+				if (delta == 0)
+					return false;
+				frames += count;
+				duration += static_cast<int64_t>(count) * delta;
+				shortest = shortest == 0 ? delta : std::min(shortest, delta);
+				longest = std::max(longest, delta);
+			}
+			if (frames <= 0 || duration <= 0)
+				return false;
 			video.frames = frames;
+			video.framesPerSecond = static_cast<double>(frames) * scale / static_cast<double>(duration);
+			// Durations rounded to whole ticks differ by one at most at a constant rate; more is a variable rate.
+			video.variableFrameRate = longest - shortest > 1;
 			return video.width > 0 && video.height > 0 && video.frames > 0 && video.framesPerSecond > 0.0;
 		}
 
@@ -217,70 +148,6 @@ namespace gnubase::engine::detail
 				});
 			return video;
 		}
-
-		// An AVI file's header lists (hdrl): the first stream list (strl) whose kind (strh) is "vids" gives its rate
-		// (dwRate/dwScale), frame count (dwLength) and, in its format (strf, a BITMAPINFOHEADER), the picture size.
-		std::optional<VideoStream> aviVideoStream(std::FILE* file, int64_t fileSize)
-		{
-			std::optional<VideoStream> video;
-			int streams = 0; // the stream list being read
-			int videoStream = -1;
-			uint32_t scale = 0;
-			uint32_t rate = 0;
-			uint32_t length = 0;
-			std::function<void(int64_t, int64_t, int)> chunks;
-			chunks = [&](int64_t at, int64_t end, int depth)
-			{
-				std::array<uint8_t, 12> header{};
-				while (at + 8 <= end && readAt(file, at, header.data(), 8))
-				{
-					const auto is = [&header](const char* id, size_t from = 0)
-					{ return std::memcmp(header.data() + from, id, 4) == 0; };
-					const int64_t content = at + 8;
-					const int64_t size = std::min<int64_t>(little(header.data() + 4, 4), end - content);
-					if ((is("RIFF") || is("LIST")) && size >= 4 && depth < 5)
-					{
-						if (!readAt(file, content, header.data() + 8, 4))
-							return;
-						if (is("strl", 8))
-							++streams;
-						if (!is("INFO", 8))
-							chunks(content + 4, content + size, depth + 1);
-					}
-					else if (is("strh") && size >= 36 && videoStream < 0)
-					{
-						std::array<uint8_t, 36> streamHeader{};
-						if (readAt(file, content, streamHeader.data(), streamHeader.size()) &&
-							std::memcmp(streamHeader.data(), "vids", 4) == 0)
-						{
-							videoStream = streams;
-							scale = little(streamHeader.data() + 20, 4);
-							rate = little(streamHeader.data() + 24, 4);
-							length = little(streamHeader.data() + 32, 4);
-						}
-					}
-					else if (is("strf") && streams == videoStream && size >= 12)
-					{
-						std::array<uint8_t, 12> format{};
-						if (readAt(file, content, format.data(), format.size()))
-						{
-							VideoStream stream;
-							stream.width = static_cast<int>(little(format.data() + 4, 4));
-							stream.height = static_cast<int>(little(format.data() + 8, 4));
-							if (scale != 0 && rate != 0 && length != 0 && stream.width > 0 && stream.height > 0)
-							{
-								stream.frames = length;
-								stream.framesPerSecond = static_cast<double>(rate) / static_cast<double>(scale);
-								video = stream;
-							}
-						}
-					}
-					at = content + size + (size % 2);
-				}
-			};
-			chunks(0, fileSize, 0);
-			return video;
-		}
 	}
 
 	std::optional<VideoStream> readVideoStream(const std::string& path)
@@ -300,7 +167,7 @@ namespace gnubase::engine::detail
 		try
 		{
 			if (is("RIFF", 0) && is("AVI ", 8))
-				return aviVideoStream(file.get(), fileSize);
+				return AviParser(file.get(), false).parse(fileSize).video;
 			// A MOV or MP4 file's first box says so at its type, after its size; an AAC stream starts differently.
 			if (is("ftyp", 4) || is("moov", 4) || is("mdat", 4) || is("free", 4) || is("skip", 4) || is("wide", 4))
 				return mp4VideoStream(file.get(), fileSize);
@@ -309,6 +176,10 @@ namespace gnubase::engine::detail
 		catch (const AudioFileError&)
 		{
 			return std::nullopt; // a damaged movie header reads as no video stream
+		}
+		catch (const ParseError&)
+		{
+			return std::nullopt;
 		}
 	}
 }

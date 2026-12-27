@@ -671,6 +671,7 @@ namespace gnubase::engine
 				{
 					event.position = time::rebase(event.position, base, project.tempo, project.sampleRate);
 					event.end = time::rebase(event.end, base, project.tempo, project.sampleRate);
+					keepMinimumLength(project, event); // rounding may have left it shorter than a sample
 					context.emit("videoEvent.changed", {{"event", toJson(event)}});
 				}
 		}
@@ -794,15 +795,16 @@ namespace gnubase::engine
 		if (context != nullptr && arranged)
 			context->emit("arranger.changed", arrangerJson(project));
 		for (auto& [id, event] : project.videoEvents)
-			if (event.position.base == time::TimeBase::Linear)
+		{
+			const bool linear = event.position.base == time::TimeBase::Linear;
+			if (linear)
 			{
 				event.position.value = rescale(event.position.value, factor);
 				event.end.value = rescale(event.end.value, factor);
-				if (event.end.value <= event.position.value)
-					event.end.value = event.position.value + 1;
-				if (context != nullptr)
-					context->emit("videoEvent.changed", {{"event", toJson(event)}});
 			}
+			if ((keepMinimumLength(project, event) || linear) && context != nullptr)
+				context->emit("videoEvent.changed", {{"event", toJson(event)}});
+		}
 		bool transposed = false;
 		for (TransposeEvent& event : project.transpose.events)
 			if (event.position.base == time::TimeBase::Linear)
@@ -4612,6 +4614,7 @@ namespace gnubase::engine
 				[&parameters](const char* name) { return parameters.contains(name); });
 			require(given == 0 || given == 3,
 				"give sampleRate, channels and length together, or none of them to read them from the file");
+			bool silent = false; // a video file with no audio stream
 			if (given == 3)
 			{
 				media.sampleRate = parameters.at("sampleRate").get<double>();
@@ -4629,21 +4632,41 @@ namespace gnubase::engine
 				}
 				catch (const AudioFileError& error)
 				{
-					throw CommandError(error.what());
+					// Silent picture is common in film work: a file with a video stream and no audio it can read.
+					std::optional<VideoStream> video;
+					try
+					{
+						video = detail::readVideoStream(media.path);
+					}
+					catch (const AudioFileError&)
+					{
+						video.reset();
+					}
+					if (!video)
+						throw CommandError(error.what());
+					media.sampleRate = project.sampleRate;
+					media.channels = 0;
+					media.length = 0;
+					media.video = std::move(video);
+					silent = true;
 				}
 			}
 			// The file's video stream, when it has one (#198): read from its headers even when the audio values were
 			// given, as for a file that is still being recorded; a file that can't be opened has none.
-			try
+			if (!silent)
 			{
-				media.video = detail::readVideoStream(media.path);
-			}
-			catch (const AudioFileError&)
-			{
-				media.video = std::nullopt; // a file that can't be read has no video stream
+				try
+				{
+					media.video = detail::readVideoStream(media.path);
+				}
+				catch (const AudioFileError&)
+				{
+					media.video = std::nullopt; // a file that can't be read has no video stream
+				}
 			}
 			require(media.sampleRate > 0.0, "sampleRate must be positive");
-			requireRange(media.channels, 1, g_maxAudioChannels, "channels");
+			if (!silent)
+				requireRange(media.channels, 1, g_maxAudioChannels, "channels");
 			require(media.length >= 0, "length must not be negative");
 			withinLongest(project, time::TimeBase::Linear, media.length, "length");
 			if (copy)
@@ -4728,31 +4751,6 @@ namespace gnubase::engine
 				MediaFile& media = find(project.media, id, "media file");
 				// An entry with length is skipped, not refused, if its file went or doesn't fit (any more).
 				const bool checked = entry.contains("length");
-				AudioFileInfo info;
-				try
-				{
-					info = AudioFileReader::open(path)->info();
-				}
-				catch (const AudioFileError& error)
-				{
-					if (!checked)
-						throw CommandError(error.what());
-					skipped.push_back(id);
-					continue;
-				}
-				if (checked &&
-					(info.frames <= 0 || info.sampleRate != media.sampleRate || info.channels != media.channels ||
-						info.frames != entry.at("length").get<int64_t>()))
-				{
-					skipped.push_back(id);
-					continue;
-				}
-				require(info.frames > 0, path + " has no sample frames");
-				require(info.sampleRate == media.sampleRate && info.channels == media.channels,
-					path + " has " + std::to_string(info.channels) + " channels at " +
-						std::to_string(std::llround(info.sampleRate)) + " Hz, media file " + idText(id) + " " +
-						std::to_string(media.channels) + " at " + std::to_string(std::llround(media.sampleRate)) +
-						" Hz");
 				std::optional<VideoStream> video;
 				try
 				{
@@ -4762,25 +4760,88 @@ namespace gnubase::engine
 				{
 					video = std::nullopt;
 				}
-				const bool playsVideo = std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
-					[id](const auto& entry) { return entry.second.media == id; });
-				if (playsVideo && !video)
+				std::optional<AudioFileInfo> info;
+				if (media.channels == 0)
 				{
 					if (checked)
 					{
 						skipped.push_back(id);
 						continue;
 					}
-					throw CommandError(path + " has no video stream");
+					require(video.has_value(), path + " has no video stream");
+				}
+				else
+				{
+					AudioFileInfo audioInfo;
+					try
+					{
+						audioInfo = AudioFileReader::open(path)->info();
+					}
+					catch (const AudioFileError& error)
+					{
+						if (!checked)
+							throw CommandError(error.what());
+						skipped.push_back(id);
+						continue;
+					}
+					if (checked &&
+						(audioInfo.frames <= 0 || audioInfo.sampleRate != media.sampleRate ||
+							audioInfo.channels != media.channels ||
+							audioInfo.frames != entry.at("length").get<int64_t>()))
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					require(audioInfo.frames > 0, path + " has no sample frames");
+					require(audioInfo.sampleRate == media.sampleRate && audioInfo.channels == media.channels,
+						path + " has " + std::to_string(audioInfo.channels) + " channels at " +
+							std::to_string(std::llround(audioInfo.sampleRate)) + " Hz, media file " + idText(id) + " " +
+							std::to_string(media.channels) + " at " + std::to_string(std::llround(media.sampleRate)) +
+							" Hz");
+					info = audioInfo;
+				}
+				bool playsVideo = false;
+				for (const auto& [eventId, event] : project.videoEvents)
+				{
+					if (event.media != id)
+						continue;
+					playsVideo = true;
+					if (!video)
+					{
+						if (!checked)
+							throw CommandError(path + " has no video stream");
+						playsVideo = false;
+						break;
+					}
+					if (event.offset >= video->frames)
+					{
+						if (!checked)
+							throw CommandError(path + " has " + std::to_string(video->frames) +
+								" frames, too few for video event " + idText(eventId) + " starting at frame " +
+								std::to_string(event.offset));
+						playsVideo = false;
+						break;
+					}
+				}
+				if (!playsVideo && checked &&
+					std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+						[id](const auto& entry) { return entry.second.media == id; }))
+				{
+					skipped.push_back(id);
+					continue;
 				}
 				media.path = path;
 				media.video = video;
-				// A file within media.locate's tolerance has another length than project.xml gave (#506); what played
-				// past a shorter file's end is trimmed, so that the events stay within their clips.
-				const time::Samples length = withinLongest(project, time::TimeBase::Linear, info.frames, "length");
-				if (length < media.length)
-					shortened.insert(id);
-				media.length = length;
+				if (info)
+				{
+					// A file within media.locate's tolerance has another length than project.xml gave (#506); what
+					// played past a shorter file's end is trimmed, so that the events stay within their clips.
+					const time::Samples length = withinLongest(project, time::TimeBase::Linear, info->frames, "length");
+					if (length < media.length)
+						shortened.insert(id);
+					media.sampleRate = info->sampleRate;
+					media.length = length;
+				}
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
@@ -9591,8 +9652,9 @@ namespace gnubase::engine
 
 		add(engine,
 			{"media.add", 1,
-				"Adds an audio file. Its sample rate, channel count and length in sample frames (at most 2^48) are "
-				"read from the file, or taken as given, for a file that is still being recorded. With copy, a file "
+				"Adds an audio file, or a video file with no audio stream (as the project's sample rate, 0 channels "
+				"and length 0). Its sample rate, channel count and length in sample frames (at most 2^48) are read "
+				"from the file, or taken as given, for a file that is still being recorded. With copy, a file "
 				"from outside the project folder is also copied into its media folder (see project.location), "
 				"which the project must have. The copy runs as a job, returned as job (null without one), with the "
 				"result that media.prepareArchive's job has: the media file is added at once where it is, and when the "
@@ -9619,12 +9681,15 @@ namespace gnubase::engine
 			{"media.relink", 1,
 				"Points media files at other files, such as copies, as one undo step. Each new file must be an audio "
 				"file with sample frames and the media file's sample rate and channel count; the media file takes its "
-				"length. Clip fades, warp data, hitpoints, regions and audio events that extend past a shorter file's "
+				"length. A media file a video event plays takes a new file with a video stream whose frames go past "
+				"every event's offset, and a video file without audio (0 channels) takes one with a video stream. Clip "
+				"fades, warp data, hitpoints, regions and audio events that extend past a shorter file's "
 				"end are trimmed to it or removed if they no longer fit. Events' slice origins and both quantize "
 				"reset timings are trimmed too, in every track version, so resetting stays within the file. An entry "
 				"with from applies only if the media file is still there and still points at from; one with length "
-				"only if its new file can be read, fits and has that many sample frames (not none); otherwise it is "
-				"skipped. With "
+				"only if its new file can be read, fits, has that many sample frames (not none) and, for a video "
+				"event's "
+				"media, the video frames its events need; otherwise it is skipped. With "
 				"project, every entry is skipped unless that project is still open (project.revision's project). "
 				"Returns the media files it relinked and the ones it skipped.",
 				objectSchema({{"files",

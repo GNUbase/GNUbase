@@ -2996,6 +2996,10 @@ namespace gnubase::engine
 	// keepMinimumLength does for cycle markers. Returns whether it moved it.
 	bool keepMinimumLength(const Project& project, ArrangerEvent& event);
 
+	// Moves the end of a video event that isn't at least one sample long to one sample after its position, as
+	// keepMinimumLength does for cycle markers. Returns whether it moved it.
+	bool keepMinimumLength(const Project& project, VideoEvent& event);
+
 	// The project's active arranger chain: arrangerChain, or the first chain if that is gone; none without chains.
 	const ArrangerChain* activeArrangerChain(const Project& project);
 

@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/timecode.h"
+#include "testutils/heldjob.h"
 #include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 
@@ -152,6 +153,28 @@ TEST_CASE("readVideoStream reads a video stream's header from AVI and MP4 files"
 	const auto wav = dir.path() / "sound.wav";
 	test::writeWav(wav, test::Audio{{}, 2, 48000});
 	CHECK(!detail::readVideoStream(wav.u8string()).has_value());
+}
+
+TEST_CASE("readVideoStream takes the frame rate from all frame durations and flags a variable rate", "[unit]")
+{
+	const test::TempDir dir;
+	// At a 1000 tick scale, 30 fps frames last 33 or 34 ticks: the whole run is 30 fps, not the first frame's 30.30.
+	const auto rounded = dir.path() / "rounded.mp4";
+	test::writeBytes(rounded, test::makeMp4Runs(1280, 720, 1000, {{20, 33}, {10, 34}}));
+	const auto roundedVideo = detail::readVideoStream(rounded.u8string());
+	REQUIRE(roundedVideo.has_value());
+	CHECK(roundedVideo.value_or(VideoStream{}).frames == 30);
+	CHECK_THAT(roundedVideo.value_or(VideoStream{}).framesPerSecond, WithinAbs(30.0, 1e-9));
+	CHECK(!roundedVideo.value_or(VideoStream{}).variableFrameRate);
+
+	// Frame durations 25 and 50 ticks average 30 fps too, but the rate is variable.
+	const auto variable = dir.path() / "variable.mp4";
+	test::writeBytes(variable, test::makeMp4Runs(1280, 720, 1000, {{20, 25}, {10, 50}}));
+	const auto variableVideo = detail::readVideoStream(variable.u8string());
+	REQUIRE(variableVideo.has_value());
+	CHECK(variableVideo.value_or(VideoStream{}).frames == 30);
+	CHECK_THAT(variableVideo.value_or(VideoStream{}).framesPerSecond, WithinAbs(30.0, 1e-9));
+	CHECK(variableVideo.value_or(VideoStream{}).variableFrameRate);
 }
 
 TEST_CASE("a project has at most two video tracks, without a channel", "[unit]")
@@ -386,8 +409,12 @@ TEST_CASE("the lower unmuted video track plays, and video.frameAt maps a positio
 	CHECK(frame.at("frameRate") == "25");
 	CHECK(frame.at("timecode") == "00:00:00:12");
 	CHECK(run(client, "video.frameAt", {{"position", 48000}}).at("frame") == 0);
-	// Before the lower track's event starts, the upper track's event (at 0) plays; past both events' end nothing does.
-	CHECK(run(client, "video.frameAt", {{"position", 47999}}).at("track") == upper);
+	// Before the lower track's event starts it has a gap: its track plays, so no frame does; past both events' end
+	// nothing does either.
+	const Json gap = run(client, "video.frameAt", {{"position", 47999}});
+	CHECK(gap.at("track").is_null());
+	CHECK(gap.at("event").is_null());
+	CHECK(gap.at("frame").is_null());
 	CHECK(run(client, "video.frameAt", {{"position", 48000 + 192000}}).at("event").is_null());
 	// The cursor is the default position.
 	run(client, "transport.locate", {{"position", 48000 + 48000}});
@@ -404,6 +431,87 @@ TEST_CASE("the lower unmuted video track plays, and video.frameAt maps a positio
 	CHECK(frame.at("frame") == 5 + 59);
 	CHECK(frame.at("frameRate") == "29.97");
 	CHECK(frame.at("timecode") == "00:00:02:04");
+}
+
+TEST_CASE("a video track in a muted folder does not play", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const ObjectId media = addMovie(client, avi);
+	const ObjectId upper = addVideoTrack(client);
+	const ObjectId lower = addVideoTrack(client);
+	run(client, "videoEvent.add", {{"media", media}, {"track", upper}, {"position", 0}});
+	run(client, "videoEvent.add", {{"media", media}, {"track", lower}, {"position", 0}});
+	const ObjectId outer = idOf(run(client, "track.add", {{"type", "folder"}}).at("track"));
+	const ObjectId inner = idOf(run(client, "track.add", {{"type", "folder"}}).at("track"));
+	run(client, "track.move", {{"track", inner}, {"parent", outer}, {"index", 0}});
+	run(client, "track.move", {{"track", lower}, {"parent", inner}, {"index", 0}});
+
+	CHECK(run(client, "video.list").at("playing") == lower);
+	CHECK(run(client, "video.frameAt", {{"position", 0}}).at("track") == lower);
+	// A muted folder around a video track silences it as its own Mute button would, innermost or outermost.
+	run(client, "track.set", {{"track", outer}, {"mute", true}});
+	CHECK(run(client, "video.list").at("playing") == upper);
+	CHECK(run(client, "video.frameAt", {{"position", 0}}).at("track") == upper);
+	run(client, "track.set", {{"track", outer}, {"mute", false}});
+	run(client, "track.set", {{"track", inner}, {"mute", true}});
+	CHECK(run(client, "video.list").at("playing") == upper);
+	run(client, "track.set", {{"track", inner}, {"mute", false}});
+	CHECK(run(client, "video.list").at("playing") == lower);
+	CHECK(run(client, "video.frameAt", {{"position", 0}}).at("track") == lower);
+}
+
+TEST_CASE("media.add accepts a movie with no audio stream, and frameAt uses the video's own rate", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const test::TempDir dir;
+	const auto mp4 = dir.path() / "silent.mp4";
+	test::writeBytes(mp4, test::makeMp4(640, 480, 1000, 50, 100)); // 20 fps, 100 frames, 5 s
+	const Json added = run(client, "media.add", {{"path", mp4.u8string()}}).at("media");
+	const ObjectId media = idOf(added);
+	CHECK(added.at("sampleRate") == 48000.0); // the project's
+	CHECK(added.at("channels") == 0);
+	CHECK(added.at("length") == 0);
+	CHECK(added.at("video").at("frames") == 100);
+	CHECK(added.at("video").at("framesPerSecond") == 20.0);
+
+	const ObjectId track = addVideoTrack(client);
+	const Json event = run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}}).at("event");
+	// The whole 100 frames: 5 s at 48000 Hz.
+	CHECK(event.at("endSamples") == 240000);
+
+	// One second into a 20 fps video in a 25 fps project is frame 20, labeled at the project's 25 fps.
+	Json frame = run(client, "video.frameAt", {{"position", 48000}});
+	CHECK(frame.at("frame") == 20);
+	CHECK(frame.at("framesPerSecond") == 20.0);
+	CHECK(frame.at("frameRate") == "25");
+	CHECK(frame.at("timecode") == "00:00:00:20");
+	CHECK(run(client, "video.frameAt", {{"position", 239952}}).at("frame") == 99);
+
+	// An event longer than its video returns no frame past the video's last frame.
+	run(client, "videoEvent.set", {{"event", event.at("id")}, {"end", 288000}});
+	const Json past = run(client, "video.frameAt", {{"position", 240000}});
+	CHECK(past.at("track").is_null());
+	CHECK(past.at("event").is_null());
+	CHECK(past.at("frame").is_null());
+	CHECK(past.at("framesPerSecond").is_null());
+	CHECK(past.at("frameRate").is_null());
+	CHECK(past.at("timecode").is_null());
+
+	// offset starts the event later into the video: the default end is the rest of the video from offset.
+	const Json offsetEvent =
+		run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 48000}, {"offset", 10}})
+			.at("event");
+	CHECK(offsetEvent.at("endSamples") == 48000 + (90 * 48000 / 20));
+	frame = run(client, "video.frameAt", {{"position", 48000 + 48000}});
+	CHECK(frame.at("frame") == 10 + 20);
+	// Past the video's last frame inside that event there is no frame either.
+	run(client, "videoEvent.set", {{"event", offsetEvent.at("id")}, {"end", 48000 + 300000}});
+	CHECK(run(client, "video.frameAt", {{"position", 48000 + 240000}}).at("frame").is_null());
 }
 
 TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's", "[unit]")
@@ -438,6 +546,19 @@ TEST_CASE("video.adoptFrameRate sets the project's frame rate to a video file's"
 			.at("media"));
 	CHECK_THAT(
 		reject(client, "video.adoptFrameRate", {{"media", oddMedia}}), ContainsSubstring("none of the supported"));
+
+	// A 30 fps file whose frame durations round to 33 and 34 ticks is 30 fps, not the first frame's rate.
+	const auto rounded = dir.path() / "rounded.mp4";
+	test::writeBytes(rounded, test::makeMp4Runs(640, 480, 1000, {{20, 33}, {10, 34}}));
+	const ObjectId roundedMedia = idOf(run(client, "media.add", {{"path", rounded.u8string()}}).at("media"));
+	CHECK(run(client, "video.adoptFrameRate", {{"media", roundedMedia}}).at("frameRate") == "30");
+
+	// A variable frame rate is refused even when its average is a supported one.
+	const auto variable = dir.path() / "variable.mp4";
+	test::writeBytes(variable, test::makeMp4Runs(640, 480, 1000, {{20, 25}, {10, 50}}));
+	const ObjectId variableMedia = idOf(run(client, "media.add", {{"path", variable.u8string()}}).at("media"));
+	CHECK_THAT(
+		reject(client, "video.adoptFrameRate", {{"media", variableMedia}}), ContainsSubstring("variable frame rate"));
 	eventNames(listener);
 }
 
@@ -546,6 +667,7 @@ TEST_CASE("a project with video tracks, events and media video saves and loads",
 		CHECK(events.at(0).at("track") == track);
 		CHECK(events.at(0).at("media") == media);
 		CHECK(events.at(0).at("position") == 48000);
+		CHECK(events.at(0).at("endSamples") == 48000 + ((100 - 3) * 1920));
 		CHECK(events.at(0).at("offset") == 3);
 		const Json mediaJson = mediaJsonOf(client, media);
 		REQUIRE(mediaJson.contains("video"));
@@ -553,5 +675,142 @@ TEST_CASE("a project with video tracks, events and media video saves and loads",
 		CHECK(mediaJson.at("video").at("frames") == 100);
 		// And the frame mapping still works after loading.
 		CHECK(run(client, "video.frameAt", {{"position", 48000 + 24000}}).at("frame") == 3 + 12);
+	}
+}
+
+TEST_CASE("media.relink refuses a video too short for a video event and the project still opens", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path song = dir.path() / "Song.dawproject";
+	const auto longAvi = dir.path() / "long.avi";
+	const auto shortAvi = dir.path() / "short.avi";
+	test::writeBytes(longAvi, test::makeAvi(320, 240, 1, 25, 100));
+	test::writeBytes(shortAvi, test::makeAvi(320, 240, 1, 25, 40));
+	const ObjectId media = [&]
+	{
+		Engine engine;
+		Client client(engine);
+		const ObjectId added = addMovie(client, longAvi);
+		const ObjectId track = addVideoTrack(client);
+		run(client, "videoEvent.add", {{"media", added}, {"track", track}, {"position", 0}, {"offset", 50}});
+		// Without length the too-short video is refused, and the media file keeps its old file.
+		CHECK_THAT(reject(client, "media.relink", {{"files", {{{"media", added}, {"path", shortAvi.u8string()}}}}}),
+			ContainsSubstring("frames, too few for video event"));
+		// With length, as media.locate sends it, the entry is skipped instead, as for a file without a video.
+		const Json skipped = run(client, "media.relink",
+			{{"files", {{{"media", added}, {"path", shortAvi.u8string()}, {"length", 48000}}}}});
+		CHECK(skipped.at("relinked").empty());
+		CHECK(skipped.at("skipped") == Json::array({added}));
+		run(client, "project.save", {{"path", song.u8string()}});
+		return added;
+	}();
+	CHECK(fs::exists(song));
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.load", {{"path", song.u8string()}});
+	const Json events = run(client, "videoEvent.list").at("events");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("offset") == 50);
+	const Json loaded = mediaJsonOf(client, media);
+	CHECK(fs::u8path(loaded.at("path").get<std::string>()).filename() == "long.avi");
+	CHECK(loaded.at("video").at("frames") == 100);
+	CHECK(run(client, "video.frameAt", {{"position", 48000}}).at("frame") == 50 + 25);
+}
+
+TEST_CASE("media.conform leaves out files that a video event plays", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	const fs::path folder = dir.path() / "project";
+	const fs::path song = folder / "Song.dawproject";
+	fs::create_directories(folder);
+	run(client, "project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	const auto avi = dir.path() / "movie.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100, 44100)); // 44.1 kHz audio in a 48 kHz project
+	const auto wav = dir.path() / "slow.wav";
+	test::writeWav(wav, test::Audio{std::vector<float>(44100 * 2, 0.25F), 2, 44100});
+	const ObjectId movie = idOf(run(client, "media.add", {{"path", avi.u8string()}}).at("media"));
+	const ObjectId sound = idOf(run(client, "media.add", {{"path", wav.u8string()}}).at("media"));
+	const ObjectId track = addVideoTrack(client);
+	run(client, "videoEvent.add", {{"media", movie}, {"track", track}, {"position", 0}});
+
+	const Json started = run(client, "media.conform", {{"media", {movie, sound}}}).at("job");
+	const Json finished = test::waitForJob(client, started.at("id").get<uint64_t>());
+	REQUIRE(finished.at("state") == "done");
+	const Json result = finished.at("result");
+	CHECK(result.at("media") == Json::array({sound}));
+	CHECK(result.at("changed").empty());
+	// The movie keeps its file and its picture, and its event still plays it.
+	const Json movieJson = mediaJsonOf(client, movie);
+	CHECK(movieJson.at("path") == avi.u8string());
+	CHECK(movieJson.at("sampleRate") == 44100.0);
+	CHECK(movieJson.at("video").at("frames") == 100);
+	CHECK(run(client, "video.frameAt", {{"position", 48000}}).at("frame") == 25);
+}
+
+TEST_CASE("video events in ticks stay at least one sample long through tempo, time base and sample rate changes",
+	"[integration]")
+{
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const auto savesAndLoads = [&](Client& client, const fs::path& file)
+	{
+		run(client, "project.save", {{"path", file.u8string()}});
+		Engine loadedEngine;
+		Client loaded(loadedEngine);
+		run(loaded, "project.load", {{"path", file.u8string()}});
+		return run(loaded, "videoEvent.list").at("events").size();
+	};
+	SECTION("tempo")
+	{
+		Engine engine;
+		Client client(engine);
+		const ObjectId media = addMovie(client, avi);
+		const ObjectId track = idOf(run(client, "track.add", {{"type", "video"}}).at("track")); // musical
+		const Json event =
+			run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}, {"end", 80}})
+				.at("event");
+		CHECK(event.at("endSamples") == 1);
+		run(client, "project.set", {{"tempo", 999.0}});
+		Json listed = run(client, "videoEvent.list", {{"track", track}}).at("events").at(0);
+		INFO(listed.dump());
+		CHECK(listed.at("endSamples") == listed.at("positionSamples").get<int64_t>() + 1);
+		run(client, "track.set", {{"track", track}, {"timeBase", "linear"}});
+		listed = run(client, "videoEvent.list", {{"track", track}}).at("events").at(0);
+		CHECK(listed.at("endSamples").get<int64_t>() > listed.at("positionSamples").get<int64_t>());
+		CHECK(savesAndLoads(client, dir.path() / "tempo.dawproject") == 1);
+	}
+	SECTION("time base")
+	{
+		Engine engine;
+		Client client(engine);
+		run(client, "project.set", {{"tempo", 1.0}});
+		const ObjectId media = addMovie(client, avi);
+		const ObjectId track = addVideoTrack(client);
+		run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 1}, {"end", 2}});
+		run(client, "track.set", {{"track", track}, {"timeBase", "musical"}});
+		Json listed = run(client, "videoEvent.list", {{"track", track}}).at("events").at(0);
+		INFO(listed.dump());
+		CHECK(listed.at("endSamples").get<int64_t>() > listed.at("positionSamples").get<int64_t>());
+		run(client, "track.set", {{"track", track}, {"timeBase", "linear"}});
+		listed = run(client, "videoEvent.list", {{"track", track}}).at("events").at(0);
+		CHECK(listed.at("endSamples").get<int64_t>() > listed.at("positionSamples").get<int64_t>());
+		CHECK(savesAndLoads(client, dir.path() / "timebase.dawproject") == 1);
+	}
+	SECTION("sample rate")
+	{
+		Engine engine;
+		Client client(engine);
+		const ObjectId media = addMovie(client, avi);
+		const ObjectId track = addVideoTrack(client);
+		run(client, "videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}, {"end", 1}});
+		run(client, "project.set", {{"sampleRate", 16000.0}});
+		const Json listed = run(client, "videoEvent.list", {{"track", track}}).at("events").at(0);
+		INFO(listed.dump());
+		CHECK(listed.at("endSamples") == listed.at("positionSamples").get<int64_t>() + 1);
+		CHECK(savesAndLoads(client, dir.path() / "rate.dawproject") == 1);
 	}
 }
