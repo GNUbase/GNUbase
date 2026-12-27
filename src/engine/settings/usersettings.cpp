@@ -1939,7 +1939,9 @@ namespace gnubase::engine::settings
 					"cursor while playing; mode, page (Page Scroll, the default) or stationary (Stationary Cursor); "
 					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
 					autoScrollSchema(), Json::object()},
-				{"ui.editorAutoScroll", "The key and drum editors' auto-scroll (pp. 1192, 1224), as ui.autoScroll.",
+				{"ui.editorAutoScroll",
+					"The key, drum and audio part editors' auto-scroll (pp. 316, 1192, 1224), as "
+					"ui.autoScroll.",
 					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "

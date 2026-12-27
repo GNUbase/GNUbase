@@ -430,6 +430,19 @@ namespace
 			click(of(item));
 		}
 
+		void play()
+		{
+			app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+			app.call("audio.start");
+			app.call("transport.play");
+		}
+
+		void stop()
+		{
+			app.call("transport.stop");
+			app.call("audio.stop");
+		}
+
 		size_t steps() { return app.call("history.get").at("steps").size(); }
 
 		// The commands that ran, oldest first (engine.commandLog), by name.
@@ -4444,6 +4457,146 @@ TEST_CASE("the audio part editor's zoom tool zooms to a rectangle's time, and Es
 	CHECK(f.steps() == before);
 }
 
+TEST_CASE("the project cursor lies over the audio part display, and Auto-Scroll keeps it in view", "[ui]")
+{
+	Fixture f;
+	f.open();
+	const std::string cursor = ".ape-display .project-cursor";
+	const auto shown = [&]()
+	{
+		const Json found = f.elements(".ape-ruler");
+		const Json& attributes = found.at(0).at("attributes");
+		return std::pair<double, double>{
+			std::stod(attributes.value("start", "nan")), std::stod(attributes.value("end", "nan"))};
+	};
+	const auto rulerShows = [&](double start, double end)
+	{
+		const auto [from, to] = shown();
+		return std::abs(from - start) < 0.02 && std::abs(to - end) < 0.02;
+	};
+	const auto targetAt = [&](double fraction)
+	{
+		const Json displayBox = f.box(".ape-display");
+		const Json lane = f.box(".ape-lane[lane=\"0\"]");
+		const double x = displayBox.at("x").get<double>() + (fraction * displayBox.at("width").get<double>());
+		const double y = lane.at("y").get<double>() + (lane.at("height").get<double>() / 2.0);
+		return ui::Target{"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
+	};
+	const auto number = [&](const std::string& selector, const char* side)
+	{ return f.box(selector).at(side).get<double>(); };
+	const auto cursorAt = [&](double seconds)
+	{
+		const auto [from, to] = shown();
+		const Json displayBox = f.box(".ape-display");
+		const double x =
+			displayBox.at("x").get<double>() + ((seconds - from) / (to - from) * displayBox.at("width").get<double>());
+		return !f.has(cursor, "off") && std::abs(number(cursor, "x") - x) <= 1.5;
+	};
+	const auto share = [&]()
+	{
+		const Json displayBox = f.box(".ape-display");
+		return (number(cursor, "x") - displayBox.at("x").get<double>()) / displayBox.at("width").get<double>();
+	};
+	const auto menuChecked = [&](const std::string& item)
+	{
+		return f.elements("#ape-auto-scroll-menu-window [ape-auto-scroll=" + item + "]")
+			.at(0)
+			.at("attributes")
+			.contains("checked");
+	};
+	const auto choose = [&](const std::string& item)
+	{
+		f.click(of(".ape-auto-scroll-settings"));
+		f.click(of("#ape-auto-scroll-menu-window [ape-auto-scroll=" + item + "]"));
+	};
+	REQUIRE(f.app.waitUntil([&] { return rulerShows(0.0, 2.0); }));
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(0.0); }));
+	// The project cursor lies over the display, follows the transport and stays at its time as the display zooms and
+	// scrolls, and is hidden outside the stretch shown.
+	f.app.call("transport.locate", {{"position", 3 * g_second / 2}});
+	REQUIRE(f.app.waitUntil([&] { return cursorAt(1.5); }));
+	f.app.ui().wheel(f.window, targetAt(0.5), 0.0F, -3.0F, {"ctrl"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shown().first > 0.0 && cursorAt(1.5); }));
+	f.app.ui().wheel(f.window, targetAt(0.5), 0.0F, 10.0F, {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return shown().first > 0.9 && cursorAt(1.5); }));
+	f.app.call("transport.locate", {{"position", 0}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cursor, "off"); }));
+
+	// Playback past the right edge scrolls nothing while Auto-Scroll is off.
+	const std::pair<double, double> before = shown();
+	f.app.call("transport.locate", {{"position", g_second / 10}});
+	f.play();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.call("transport.get").at("position") >= g_second / 10 &&
+				f.app.call("transport.get").at("playing") == true;
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown() == before);
+
+	// F switches the focused audio part editor's Auto-Scroll, not the project window's. Page Scroll turns the page to
+	// the cursor when it leaves the shown stretch.
+	f.click(targetAt(0.1)); // the focus is in the editor
+	f.app.call("transport.locate", {{"position", g_second / 20}});
+	f.app.ui().key(f.window, "F");
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-auto-scroll", "checked"); }));
+	CHECK_FALSE(f.app.appUi().showProject().autoScroll());
+	REQUIRE(f.app.waitUntil([&] { return shown().first < before.first - 0.05 && !f.has(cursor, "off"); }));
+
+	// The menu's Stationary Cursor keeps it in the middle, as far as the parts go.
+	choose("stationary");
+	f.app.call("transport.locate", {{"position", g_second}});
+	REQUIRE(f.app.waitUntil([&] { return shown().first > 0.1 && std::abs(share() - 0.5) < 0.02; }));
+	INFO(f.context().GetNumDocuments());
+	INFO(f.context().GetDocument(0)->GetSourceURL());
+	CHECK(menuChecked("stationary"));
+	CHECK(!menuChecked("page"));
+
+	// Suspend Auto-Scroll when Editing: a press in the part display stops it until playback does.
+	choose("suspend");
+	f.press(targetAt(0.1));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-auto-scroll", "suspended"); }));
+	const std::pair<double, double> suspended = shown();
+	f.app.call("transport.locate", {{"position", 9 * g_second / 5}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(cursor, "off"); }));
+	CHECK(shown() == suspended);
+	// A click on the button resumes it, and stopping playback clears the suspension too.
+	f.click(of(".ape-auto-scroll"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-auto-scroll", "suspended"); }));
+	CHECK(f.has(".ape-auto-scroll", "checked"));
+	f.press(targetAt(0.1));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-auto-scroll", "suspended"); }));
+	f.stop();
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-auto-scroll", "suspended"); }));
+
+	// The editor follows the setting from MCP and saves its own changes there.
+	f.app.call("settings.set",
+		{{"key", "ui.editorAutoScroll"}, {"value", {{"on", true}, {"mode", "page"}, {"suspendWhenEditing", false}}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json value = f.app.call("settings.get", {{"key", "ui.editorAutoScroll"}}).at("value");
+			return value.at("on") == true && value.at("mode") == "page" && value.at("suspendWhenEditing") == false &&
+				f.has(".ape-auto-scroll", "checked") && !f.has(".ape-auto-scroll", "suspended") &&
+				menuChecked("page") && !menuChecked("stationary") && !menuChecked("suspend");
+		}));
+	CHECK(menuChecked("page"));
+	CHECK(!menuChecked("stationary"));
+	CHECK(!menuChecked("suspend"));
+	f.click(of(".ape-auto-scroll"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json value = f.app.call("settings.get", {{"key", "ui.editorAutoScroll"}}).at("value");
+			return value.at("on") == false && value.at("mode") == "page" && value.at("suspendWhenEditing") == false;
+		}));
+}
+
 TEST_CASE("the audio part editor's toolbar and info line have setup panes of their sections", "[ui]")
 {
 	// Reference manual p. 1575.
@@ -4452,7 +4605,8 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	const ui::Docking& docking = f.app.appUi().docking();
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "audioPartEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "audioPartEditorToolbar") ==
-		std::vector<std::string>{"solo", "tools", "color", "nudge", "snap", "partBorders", "quantize", "audition"});
+		std::vector<std::string>{
+			"solo", "autoScroll", "tools", "color", "nudge", "snap", "partBorders", "quantize", "audition"});
 	CHECK(docking.sections("editorWindow", "audioPartEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "volume"});
 	const auto rightClick = [&](const std::string& selector)
@@ -4464,7 +4618,7 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	// The toolbar's pane hides Color, and its tools still work.
 	rightClick(".ape-colors");
 	REQUIRE(f.app.waitUntil([&] { return f.has("#ape-toolbar-setup-window", "open"); }));
-	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 8);
+	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 9);
 	f.click(of("#ape-toolbar-setup-window [setup-section=color]"));
 	const std::string editor = "#audio-part-editor-window ";
 	REQUIRE(f.app.waitUntil([&] { return f.has(editor + "[section=color]", "hidden"); }));
