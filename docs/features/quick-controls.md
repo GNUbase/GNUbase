@@ -127,11 +127,11 @@ Assignments are saved with the project.
   two items are disabled. A MIDI insert's or send's control panel has the same two items on a parameter's right click,
   with its MIDI effect target (`number` the MIDI slot, the sends after the 4 inserts); Select Effect and Remove Insert
   are disabled there, as they act on the inserts.
-- **Instrument panel parameters** (p. 1009). A right click on a parameter in the built-in instrument panel opens the
-  panel's `#instrument-parameter-menu` with Add "x" to Quick Controls, which assigns it to the first empty slot (nothing
-  while all 8 are taken), and Add "x" to Quick Controls Slot, whose submenu has the 8 slots, x being the parameter's
-  name; both send `quickControl.assign` with the instrument target as `parameter.list` names it. Right-clicking
-  elsewhere in the panel opens its Functions menu instead. Hosted plugin instruments' native panels are later (#73).
+- **Instrument panel parameters** (p. 1009). A right click on a parameter in a built-in or hosted instrument's generic
+  panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x" to Quick Controls Slot, where x is
+  the parameter's name. Add uses the first empty slot when there is one, and the submenu lets the user choose any of the
+  eight slots. Both send `quickControl.assign` with the instrument target as `parameter.list` names it. Right-clicking
+  elsewhere in the panel opens its Functions menu.
 - **Get Default QCs from Plug-in** (p. 1010), on the section header's context menu, sends `quickControl.loadDefaults`;
   it is disabled unless the track plays an instrument, its own or as a MIDI track the one of the channel it plays into.
 - **QC Learn Mode** (p. 1009). With Learn above the slots on (`[control=quickControls-learn]`), a click on a slot's
@@ -312,4 +312,5 @@ quick controls.
   marked as user data and the empty-slot fallback are translated in pseudo mode; and an instrument panel's parameter
   context menu adds Level and Attack to the next empty and a chosen quick control slot for an instrument track and a
   rack return, one undo step each, opens the panel's Functions menu elsewhere, assigns nothing when all 8 slots are
-  taken, and its menu text is translated in pseudo mode.
+  taken, and its menu text is translated in pseudo mode. A hosted track and hosted rack instrument also assign Volume to
+  the next empty slot and Release to a chosen slot from their generic editor.

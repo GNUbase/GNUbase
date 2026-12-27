@@ -247,7 +247,7 @@ namespace gnubase::engine
 			for (const Json& control : panel.at("controls"))
 			{
 				if (!control.contains("controller"))
-					continue; // a label
+					continue; // a label or a background
 				const auto controlName = control.at("name").get<std::string>();
 				const int min = control.value("min", 0);
 				const int max = control.value("max", 127);
@@ -284,7 +284,7 @@ namespace gnubase::engine
 		const Json& panel = named(panels, "panel", name);
 		const Json& control = named(panel.at("controls"), "control", "the panel");
 		if (!control.contains("controller"))
-			throw CommandError("a label sends nothing");
+			throw CommandError("a label or a background sends nothing");
 		const int value = parameters.at("value").get<int>();
 		const int min = control.value("min", 0);
 		const int max = control.value("max", 127);
@@ -516,7 +516,8 @@ namespace gnubase::engine
 		{
 			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
 				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
-				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey);
+				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey) ||
+				(!m_machineControlKey.empty() && key(port) == m_machineControlKey);
 			return port.present && port.info.input && (visible(port) || remote);
 		};
 		bool changed = false;
@@ -568,6 +569,19 @@ namespace gnubase::engine
 			listOnce();
 		m_genericRemoteKey = key;
 		m_genericRemotePort.store(chordPadPortHash(key), std::memory_order_relaxed);
+		followSettings();
+	}
+
+	void MidiPorts::setMackieControlInputs(const std::vector<std::string>& keys)
+	{
+		for (const std::string& key : keys)
+			if (!key.empty())
+				listOnce();
+		m_mackieControlKeys = keys;
+		for (size_t index = 0; index < m_mackieControlPorts.size(); ++index)
+			m_mackieControlPorts[index].store(
+				index < keys.size() && !keys[index].empty() ? chordPadPortHash(keys[index]) : 0,
+				std::memory_order_relaxed);
 		followSettings();
 	}
 
@@ -739,20 +753,35 @@ namespace gnubase::engine
 				const uint64_t remoteControl = m_remoteControlPort.load(std::memory_order_relaxed);
 				const uint64_t globalRemoteControl = m_globalRemoteControlPort.load(std::memory_order_relaxed);
 				const uint64_t genericRemote = m_genericRemotePort.load(std::memory_order_relaxed);
+				bool mackie = false;
+				for (const auto& port : m_mackieControlPorts)
+					if (const uint64_t mackiePort = port.load(std::memory_order_relaxed);
+						mackiePort != 0 && mackiePort == hash)
+						mackie = true;
 				const bool controlChange = status == 0xB0 && message.size == 3 &&
 					((remoteControl != 0 && hash == remoteControl) ||
 						(globalRemoteControl != 0 && hash == globalRemoteControl));
 				if (controlChange ||
 					(genericRemote != 0 && hash == genericRemote && status >= 0x80 && status < 0xF0 &&
-						message.size >= 2))
+						message.size >= 2) ||
+					(mackie && status >= 0x80 && status < 0xF0 && message.size >= 2))
 					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
 						static_cast<uint8_t>(message.bytes[1] & 0x7F),
 						static_cast<uint8_t>(message.size > 2 ? message.bytes[2] & 0x7F : 0), hash,
-						static_cast<uint8_t>(status)});
+						static_cast<uint8_t>(status), mackie});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
+				const bool sysex =
+					message.size >= 2 && message.bytes[0] == 0xF0 && message.bytes[message.size - 1] == 0xF7;
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
-					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))
-					m_timecode.add(message);
+					(message.bytes[0] == 0xF1 || sysex) && (from == 0 ? inAll : hash == from))
+					m_timecode.add(message); // quarter frames, and MTC's full-frame SysEx, for the follower
+				if (sysex)
+				{
+					// The machine control input gets the SysEx messages of its port, for the command thread (#197).
+					if (const uint64_t machine = m_machineControlPort.load(std::memory_order_relaxed);
+						machine != 0 && hash == machine)
+						m_machineControl.tryPush(message);
+				}
 				const bool noteOn = status == 0x90 && message.size == 3 && message.bytes[2] > 0;
 				if (!noteOn && (status == 0x90 || status == 0x80))
 					held.pads.reset(message.bytes[1] & 0x7FU);
@@ -1365,7 +1394,7 @@ namespace gnubase::engine
 			{"midiDevice.panelValues", 1,
 				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
 				"panel and control: the last one midiDevice.sendControl sent since the start, or the control's "
-				"default. Labels have none.",
+				"default. Labels and backgrounds have none.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["device"],
 					"properties": {"device": {"type": "string"}}})"),
 				Json::parse(R"({"type": "object", "required": ["panels"], "properties": {"panels": {"type": "object",

@@ -107,9 +107,16 @@ moved one again whenever the plugin's `settingsSerial` says so: after a state or
 instance made again after its host crashed. A processor that only reports the values a block gave it changes nothing, but
 the plugin's own change back to an earlier one, as by a mod wheel mapped to the parameter, does
 (`PluginSlot::repeatsGiven`). When a plugin has its values read again (`HostParams::rescanParams`), a modulated
-parameter is where the signal moved it, so it keeps its own value: a plugin that changes one and tells it in no other way
-isn't followed. The A/B bank that `plugin.compare` leaves, and the one `plugin.applyCompare` fills, get the own values of
-modulated and automated parameters beside the live state, as a saved project does.
+parameter keeps its own value if the value read is the one the slot last gave it and that stayed the same across the
+read: the audio thread updates the last given value in every block, so a block that runs while the rescan reads makes
+the read value differ without a plugin change. A read value that differs from both is the plugin's own change, such as
+a preset it loaded and told only by asking for a rescan, and becomes its own. Presets saved with `plugin.savePreset`,
+copied settings (`plugin.copySettings`) and FX chain presets (`channel.saveFxChainPreset`) hold the own values of
+parameters that automation or modulation moves: while the plugin saves, a block sends those values to it at its start
+(or a flush hands them over when no block runs, excluding a block meanwhile), withholds the signal's values for them
+and gives the last one it withheld, or the value from before, back afterwards, for built-in and hosted effects and
+hosted instruments alike. The A/B bank that `plugin.compare` leaves, and the one `plugin.applyCompare` fills, get the
+own values of modulated and automated parameters beside the live state, as a saved project does.
 
 As in the reference (p. 1049), modulation isn't written as automation.
 
@@ -168,3 +175,9 @@ connects and removes modulators of every type, with side-chain sources, while th
 side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset
 commands, the project sync of both, and a render of an envelope follower side-chained from another track are in
 `tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab.
+`tests/pluginpresets_tests.cpp` checks that presets, copied settings
+and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
+while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
+gives the plugin the stepped value afterwards; `tests/pluginparameters_tests.cpp` checks that a hosted plugin's values
+rescan changes a modulated parameter's own value only when the plugin changed it, and that an LFO moving a parameter
+through several rescans leaves the document's own value alone.

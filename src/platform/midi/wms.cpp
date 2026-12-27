@@ -172,7 +172,7 @@ namespace gnubase::midi
 			{
 				const HostTime time = fromTicks(timestamp);
 				const std::scoped_lock lock(m_mutex);
-				readPackets(messages, wordCount,
+				readPackets(messages, wordCount, m_sysex,
 					[this, time](uint8_t group, const audio::MidiMessage& message)
 					{
 						for (const auto& [number, input] : m_inputs)
@@ -185,6 +185,7 @@ namespace gnubase::midi
 		private:
 			std::mutex m_mutex; // guards the inputs; receivers are called with it held
 			std::map<int, std::pair<uint8_t, Receiver>> m_inputs; // group and receiver
+			std::array<SysexInput, 16> m_sysex;                   // the SysEx each group's packets assemble to
 			int m_next = 0;
 		};
 

@@ -131,6 +131,7 @@ add_executable(gnubase-tests
 	fonts_tests.cpp
 	genericremote_tests.cpp
 	graph_tests.cpp
+	mackiecontrol_tests.cpp
 	harmony_tests.cpp
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
@@ -169,6 +170,7 @@ add_executable(gnubase-tests
 	logical_tests.cpp
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
+	machinecontrol_tests.cpp
 	marker_tests.cpp
 	markers_ui_tests.cpp
 	markertrack_ui_tests.cpp
@@ -298,6 +300,7 @@ add_executable(gnubase-tests
 	syncinput_tests.cpp
 	systemcomponents_tests.cpp
 	syncsetup_ui_tests.cpp
+	sysex_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp
 	tempoaccuracy_tests.cpp
@@ -313,6 +316,7 @@ add_executable(gnubase-tests
 	timestretch_tests.cpp
 	timewarp_tests.cpp
 	timewarp_ui_tests.cpp
+	trackdelay_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
 	tracklock_tests.cpp

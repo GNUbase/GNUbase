@@ -305,6 +305,11 @@ namespace gnubase::engine
 			static_cast<double>(time::g_maxPosition) / std::max(project.sampleRate, g_lowestSampleRate));
 	}
 
+	time::Samples delaySamples(const Project& project, const Channel& channel)
+	{
+		return std::llround(channel.delay * project.sampleRate / 1000.0);
+	}
+
 	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),

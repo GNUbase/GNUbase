@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -1987,6 +1988,159 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	CHECK(disabled("#instrument-preset-remove"));
+}
+
+TEST_CASE("a hosted instrument's generic editor edits parameters and assigns track quick controls", "[ui]")
+{
+	const char* type = GENERATE("instrument", "rackInstrument");
+	test::UiApp app({1024, 600});
+	useTestInstrument(app, "synth");
+	const Json synth = app.call("track.add", {{"type", type}, {"name", "Lead"}, {"instrument", "test:synth"}});
+	const Json track = synth.at("track").at("id");
+	const Json channel = synth.at("channel").at("id");
+	const Json volume = {{"type", "instrument"}, {"parameter", 1}};
+	const Json release = {{"type", "instrument"}, {"parameter", 2}};
+	app.call("quickControl.clear", {{"track", track}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json parameters = app.call("parameter.list", {{"channel", channel}}).at("parameters");
+			return std::any_of(
+				parameters.begin(), parameters.end(), [&](const Json& item) { return item.at("target") == release; });
+		}));
+	open(app);
+	const std::string editButton = row(synth) + " .instrument-edit";
+	REQUIRE(app.waitUntil([&] { return elements(app, editButton).size() == 1; }));
+	rightClick(app, editButton);
+	const std::string generic = "#instrument-editor-menu.open #instrument-generic-editor";
+	REQUIRE(app.waitUntil([&] { return elements(app, generic).size() == 1; }));
+	click(app, generic);
+	ui::WindowId window{};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const auto found = panel(app, channel);
+			if (!found.has_value())
+				return false;
+			window = *found;
+			return true;
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-parameter-1", window).size() == 1; }));
+	CHECK(elements(app, "#instrument-title", window).at(0).at("text") == "Lead — GNUbase Test synth");
+	const auto displayedVolume = [&](double value)
+	{
+		return app.waitUntil(
+			[&] { return test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(value); });
+	};
+	const auto lists = std::make_shared<std::atomic<size_t>>(0);
+	app.engine().setCommandRanHook(
+		[lists](const std::string& command)
+		{
+			if (command == "parameter.list")
+				lists->fetch_add(1);
+		});
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.ui().wheel(window, {"#instrument-parameter-1", 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("parameter.get", {{"channel", channel}, {"target", volume}}).at("parameter").at("value") !=
+				-24.0;
+		}));
+	CHECK(std::abs(test::controlValue(app, window, "#instrument-parameter-1") + 24.0) == Catch::Approx(0.6));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.call("automation.pluginChanges",
+		{{"slot", channel}, {"parameter", 1},
+			{"changes",
+				{{{"kind", "value"}, {"value", -30.0}, {"position", 0}, {"playing", false}, {"record", false}}}}});
+	REQUIRE(displayedVolume(-30.0));
+	bool levelChanged = false;
+	const ui::Subscription changed = app.appUi().binding().on("channel.changed",
+		[&](const engine::Event& event)
+		{
+			const Json& current = event.data.at("channel");
+			levelChanged = levelChanged || (current.at("id") == channel && current.at("volume") == -12.0);
+		});
+	app.call("channel.set", {{"channel", channel}, {"volume", -12.0}, {"pan", 0.2}});
+	REQUIRE(app.waitUntil([&] { return levelChanged; }));
+	CHECK(test::controlValue(app, window, "#instrument-parameter-1") == Catch::Approx(-30.0));
+	// An explicit set takes over even when its value is already in the saved parameter map.
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -24.0}});
+	REQUIRE(displayedVolume(-24.0));
+	app.engine().setCommandRanHook({});
+	CHECK(lists->load() == 0);
+
+	const auto assigned = [&](int slot)
+	{ return app.call("quickControl.list", {{"track", track}}).at("quickControls").at(slot).at("target"); };
+	const std::string menu = "#instrument-parameter-menu.open ";
+	rightClick(app, "#instrument-parameter-1", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-add-qc", window).size() == 1; }));
+	CHECK(elements(app, menu + ".insert-menu-add-qc .qc-label", window).at(0).at("text") ==
+		"Add \"Volume\" to Quick Controls");
+	click(app, menu + ".insert-menu-add-qc", window);
+	REQUIRE(app.waitUntil([&] { return assigned(0) == volume; }));
+
+	rightClick(app, "#instrument-parameter-2", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, menu + ".insert-menu-qc-slot", window).size() == 1; }));
+	app.ui().move(window, {menu + ".insert-menu-qc-slot", 0, std::nullopt});
+	const std::string sixth = menu + "menuitem[qc-insert-slot=\"5\"]";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, sixth, window);
+			return found.size() == 1 && found.at(0).at("visible") == true;
+		}));
+	click(app, sixth, window);
+	REQUIRE(app.waitUntil([&] { return assigned(5) == release; }));
+
+	const auto changeBanks = [&](const std::string& kind, const std::string& selector, std::optional<ui::WindowId> at)
+	{
+		Json completed;
+		const ui::Subscription finished = app.appUi().binding().on("job.finished",
+			[&](const engine::Event& event)
+			{
+				const Json& job = event.data.at("job");
+				if (job.at("kind") == kind)
+					completed = job;
+			});
+		const Json clicked = app.ui().click(at, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		INFO(clicked.dump());
+		REQUIRE(app.waitUntil([&] { return !completed.is_null(); }));
+		INFO(completed.dump());
+		REQUIRE(completed.at("state") == "done");
+		return completed.at("result").at("channel").at("settingsB").get<bool>();
+	};
+	rightClick(app, "#instrument-title", window);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-settings-menu.open", window).size() == 1; }));
+	CHECK_FALSE(changeBanks("plugin.applyCompare", "#instrument-copy-ab", window));
+	const std::string rackCompare = row(synth) + " .instrument-ab";
+	REQUIRE(changeBanks("plugin.compare", rackCompare, std::nullopt));
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "B"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
+	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -32.0}});
+	REQUIRE(displayedVolume(-32.0));
+	// An engine query can deliver a metadata event before it returns. Force the nested refresh before switching back.
+	const std::optional<std::string> refreshError =
+		app.lua().run("local panel = assert(InstrumentPanels['" + std::to_string(window) + "'])\n" + R"(
+			local metadata = {name = "instrument.parametersChanged", data = {channel = panel.channel.id, metadata = true}}
+			local list = gnubase.processor.list
+			gnubase.processor.list = function()
+				gnubase.processor.list = list
+				panel.follow(metadata)
+				return list()
+			end
+			panel.follow(metadata)
+			assert(panel.hosted, "a nested refresh lost the hosted instrument connection")
+		)",
+			"overlapping hosted instrument parameter refreshes");
+	INFO(refreshError.value_or(""));
+	REQUIRE(!refreshError.has_value());
+	REQUIRE_FALSE(changeBanks("plugin.compare", "#instrument-ab", window));
+	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "A"; }));
+	REQUIRE(displayedVolume(-24.0));
 }
 
 TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")
