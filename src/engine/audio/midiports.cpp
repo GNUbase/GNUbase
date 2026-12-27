@@ -247,7 +247,7 @@ namespace gnubase::engine
 			for (const Json& control : panel.at("controls"))
 			{
 				if (!control.contains("controller"))
-					continue; // a label
+					continue; // a label or a background
 				const auto controlName = control.at("name").get<std::string>();
 				const int min = control.value("min", 0);
 				const int max = control.value("max", 127);
@@ -284,7 +284,7 @@ namespace gnubase::engine
 		const Json& panel = named(panels, "panel", name);
 		const Json& control = named(panel.at("controls"), "control", "the panel");
 		if (!control.contains("controller"))
-			throw CommandError("a label sends nothing");
+			throw CommandError("a label or a background sends nothing");
 		const int value = parameters.at("value").get<int>();
 		const int min = control.value("min", 0);
 		const int max = control.value("max", 127);
@@ -1365,7 +1365,7 @@ namespace gnubase::engine
 			{"midiDevice.panelValues", 1,
 				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
 				"panel and control: the last one midiDevice.sendControl sent since the start, or the control's "
-				"default. Labels have none.",
+				"default. Labels and backgrounds have none.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["device"],
 					"properties": {"device": {"type": "string"}}})"),
 				Json::parse(R"({"type": "object", "required": ["panels"], "properties": {"panels": {"type": "object",
