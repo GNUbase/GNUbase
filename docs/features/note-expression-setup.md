@@ -94,6 +94,7 @@ its GNUbase entry (`NoteExpressionSetup`, the channel's `noteExpression` in `src
   - The sequencer keeps such messages for the recorder (`MidiSequencer::overdubbed`), apart from the track's input,
     which they leave as assigned messages always do. The recorder hands them to `recording.add` as the track's `overdub`
     (`MidiTakeBuilder::overdub`), which finds the notes and changes them through `note.replaceExpression`.
+    The notes are compared with it where the track's delay played them (#2930, [playback.md](playback.md)).
   - MIDI sends before the modifiers don't play what is overdubbed until it is recorded, and an MPE port's expression,
     which belongs to the notes played on it, isn't overdubbed.
 

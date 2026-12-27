@@ -277,7 +277,8 @@ namespace gnubase::engine
 		// Command thread: starts loading on the slot's current plugin instance on the plugin job thread.
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
-		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		plugins::SlotInstances::PendingSave saveSlotState(
+			ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own = {});
 		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
 		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
 		// Called on the command thread when a slot's plugin marked its state as changed.

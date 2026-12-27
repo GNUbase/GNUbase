@@ -97,8 +97,9 @@ namespace gnubase::plugin::remote
 	// every parameter value, so reading one never waits for the host.
 	//
 	// Threads: the audio-thread calls are real-time safe. The main-thread calls may come from several threads but
-	// never hold a lock while they wait for the host: quick ones (value texts, flushing parameters) from the command
-	// thread, slow ones (init, activate, deactivate, states, refresh, moveTo) from a job thread, one at a time.
+	// never hold a lock while they wait for the host: quick ones (value texts) from the command thread, slow ones
+	// (init, activate, deactivate, states, refresh, moveTo, and flushParams while the plugin processes, which waits
+	// for its host up to Deadlines::job and must not be called on an audio thread) from a job thread, one at a time.
 	//
 	// What the plugin asks of the engine comes from its host as notifications on the plugin control thread: a restart
 	// request goes to the engine's plugin::Host at once, everything else waits for refresh(), which fetches what
@@ -335,7 +336,15 @@ namespace gnubase::plugin::remote
 		void idle() noexcept;   // [audio] ends a block's use of m_live
 		void awaitIdle() const; // [main] waits until the block under way, if any, has ended
 		void notified(Notification notification, uint32_t detail, uint32_t extra);
-		void applyInfo(PluginInfo info, bool keepValues);
+		// Returns whether the parameter list changed while inactive, which replaced the mirror.
+		bool applyInfo(PluginInfo info, bool keepValues);
+		// Takes over the values the plugin reported after a load or an activation: changes after `since` or still
+		// waiting stay, get a new number and go to the plugin; the rest take the reported values. `waiting` holds the
+		// unprocessed values before `applyInfo` replaced the parameter list.
+		void applyReportedValues(const std::vector<double>& values, uint64_t since,
+			const std::map<uint32_t, double>& waiting, bool replaced);
+		// The change number since when a load or an activation takes over reported values.
+		uint64_t appliedSince() const noexcept;
 		void setParams(const PluginInfo& info);
 		// Takes over the values the plugin reported, but for changes after `since`, which it may not have had yet.
 		void rescanValues(const std::vector<double>& values, uint64_t since);
@@ -364,8 +373,10 @@ namespace gnubase::plugin::remote
 			bool sent = false;
 			bool late = false;
 		};
-		Exchanged exchange(
-			Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept;
+		// `patient` is how long an answer may take for a call that isn't the audio thread one, such as a flush before a
+		// state is saved, which waits for late answers and the plugin to take it; zero is the audio thread's deadline.
+		Exchanged exchange(Binding& binding, const Process* process, uint32_t flags, const EventList& in,
+			EventList* out, std::chrono::nanoseconds patient = std::chrono::nanoseconds::zero()) noexcept;
 		// Waits for the answer to block `sequence` like ipc::Connection::waitForAnswer, but first takes what late
 		// answers to older blocks carry.
 		ipc::WaitResult waitForAnswer(
@@ -455,6 +466,12 @@ namespace gnubase::plugin::remote
 		// - The plugin may lack what is dirty or has a number above those. So a rescan leaves that alone, and a state
 		//   may lack what is dirty or above the m_processed of before its request: a reload or a move sends that again,
 		//   with the mirror's values from after the state was saved, which are never older than the state's.
+		// - A load (loadState, loadPreset) and an activation take over the values the plugin reports, except changes
+		//   after the request was made or that still wait to go to it: those are newer, stay in the mirror, get a new
+		//   number and go to the plugin with its next block or flush. So a change by a block or a flush around a load
+		//   or an activation wins over the values it reports, and those win over changes before them. A reported
+		//   value that already equals the mirror's changes nothing and keeps its number, so a move does not send it
+		//   again.
 		// - A late answer's values are as old as its block and get its number (m_sentChanges): one that changed since
 		//   stays, and the plugin's next late value replaces them (mirrorLate). That number is above the m_answered and
 		//   m_processed of before the block: a rescan or a state takes them for missing until a later block is

@@ -9,7 +9,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -877,9 +879,10 @@ namespace gnubase::testformat
 
 		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
 		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
-		// ask to be processed, which tells a test that they began, and wait for the next block with audio. A state may
-		// name a file after the values, in UTF-8, and the plugin saves the name with its own: loading such a state
-		// waits until the file is gone, for 2 minutes at most.
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. Hold 3 in a
+		// block holds that block until the host asks for the text of Hold above 3, and a state may name a file after
+		// the values, in UTF-8, and the plugin saves the name with its own: loading such a state waits until the file
+		// is gone, for 2 minutes at most, and creates a file next to it that says loading began.
 		class LateParams final : public testplugins::TestPlugin
 		{
 		public:
@@ -888,8 +891,18 @@ namespace gnubase::testformat
 			void process(const testplugins::ProcessBlock& block) override
 			{
 				TestPlugin::process(block);
+				int held = 3;
+				if (m_hold.compare_exchange_strong(held, 0))
+					waitFor(
+						[this] { return m_released.load(std::memory_order_acquire) > 3.0; }, std::chrono::minutes(2));
 				takeOver();
 				++m_blocks;
+			}
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id == 8)
+					m_released.store(value, std::memory_order_release);
+				return TestPlugin::valueToText(id, value, text, size);
 			}
 			std::vector<uint8_t> saveState() const override
 			{
@@ -908,13 +921,21 @@ namespace gnubase::testformat
 				takeOver();
 				m_gate.assign(data + m_processed.size(), data + size);
 				if (!m_gate.empty())
+				{
+					const std::filesystem::path path = std::filesystem::u8path(m_gate);
+					const std::filesystem::path entered = std::filesystem::u8path(m_gate + ".entered");
+					std::error_code error;
+					if (std::filesystem::exists(path, error))
+						std::ofstream(entered, std::ios::binary).close();
 					waitFor(
-						[path = std::filesystem::u8path(m_gate)]
+						[path]
 						{
-							std::error_code error;
-							return !std::filesystem::exists(path, error);
+							std::error_code check;
+							return !std::filesystem::exists(path, check);
 						},
 						std::chrono::minutes(2));
+					std::filesystem::remove(entered, error);
+				}
 				return true;
 			}
 			// What a rescan reads after the parameter values.
@@ -968,6 +989,7 @@ namespace gnubase::testformat
 			std::array<std::atomic<uint8_t>, 8> m_processed{};
 			std::atomic<uint32_t> m_blocks{0};
 			mutable std::atomic<int> m_hold{0};
+			mutable std::atomic<double> m_released{0.0};
 			std::string m_gate; // main thread: the file whose removal ends the loading of its state, or none
 		};
 
@@ -981,6 +1003,69 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& host)
 		{
 			return std::make_unique<LateParams>(host);
+		}
+
+		// test:reorder: parameters listed in an order that isn't by id, and a state load that changes the list to
+		// another such order. Stall (id 20) over 0 makes one block take longer than the test's offline deadline.
+		class Reorder final : public testplugins::TestPlugin
+		{
+		public:
+			Reorder() : TestPlugin(params()) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				double stall = 0.0;
+				if (paramValue(g_stallId, stall) && stall >= 1.0)
+				{
+					setParam(g_stallId, 0.0);
+					std::this_thread::sleep_for(std::chrono::milliseconds(300));
+				}
+			}
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (data == nullptr || size != 2 * sizeof(double))
+					return false;
+				double first = 0.0;
+				double second = 0.0;
+				std::memcpy(&first, data, sizeof(double));
+				std::memcpy(&second, data + sizeof(double), sizeof(double));
+				mutableParams().resize(2); // the list becomes 50, then 10
+				setParam(g_firstId, first);
+				setParam(g_secondId, second);
+				return true;
+			}
+
+		private:
+			static constexpr uint32_t g_firstId = 50;  // Value
+			static constexpr uint32_t g_secondId = 10; // Other
+			static constexpr uint32_t g_stallId = 20;  // Stall
+
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				auto param = [](uint32_t id, const char* name, double maximum)
+				{
+					testplugins::ParamInfo info;
+					info.id = id;
+					info.name = name;
+					info.maxValue = maximum;
+					return info;
+				};
+				return {param(g_firstId, "Value", 100.0), param(g_secondId, "Other", 100.0),
+					param(g_stallId, "Stall", 1.0)};
+			}
+		};
+
+		const testplugins::Descriptor& reorderDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.reorder", "GNUbase Test Reorder",
+				"Changes the order of its parameters when it loads a state", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createReorder(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<Reorder>();
 		}
 
 		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
@@ -1210,6 +1295,7 @@ namespace gnubase::testformat
 				true, false, {}, false, {true, false, false}, 48000.0},
 			Entry{"manyparams", manyParamsDescriptor, createManyParams},
 			Entry{"lateparams", lateParamsDescriptor, createLateParams},
+			Entry{"reorder", reorderDescriptor, createReorder},
 			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, false, {true, false, false}, 0.0, 300},
 			Entry{"mainloop", mainLoopDescriptor, createMainLoop},

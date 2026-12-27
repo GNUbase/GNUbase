@@ -3588,3 +3588,265 @@ TEST_CASE("a rescan that changes a parameter's default leaves an inactive plugin
 	CHECK(parameters[0].value == KnobPlugin::g_firstValue);
 	slot.destroy();
 }
+
+TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated parameter", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	Client client(engine);
+	REQUIRE(engine.pluginHosts().load({"test:rescan", "", "GNUbase"}).get() != nullptr);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 128}, {"captureSeconds", 2},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const Json slot = insert(client, channel, "test:rescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Before").is_null(); }));
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", 2}};
+	const Json command = {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}};
+	const auto choose = [&](double value)
+	{
+		run(client, "parameter.set", {{"channel", channel}, {"target", command}, {"value", value}});
+		run(client, "audio.render", {{"frames", 128}});
+	};
+	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.2}});
+	const ObjectId modulator =
+		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", target}, {"depth", 0.5}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1024}});
+	CHECK(std::abs(parameterOf(client, channel, "Before").at("value").get<double>() - 0.2) < 1e-9);
+
+	// A rescan that only reads the moved value leaves the document's own value alone.
+	choose(1.0);
+	REQUIRE(until([&] { return !parameterOf(client, channel, "After").is_null(); }));
+	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.2) < 1e-9);
+
+	// The plugin changes the parameter itself and asks for a values rescan: its value becomes the own one.
+	choose(2.0);
+	REQUIRE(until(
+		[&]
+		{
+			const Json reported = parameterOf(client, channel, "After");
+			return !reported.is_null() && std::abs(reported.at("value").get<double>() - 0.75) < 1e-9;
+		}));
+	CHECK(std::abs(parameterOf(client, channel, "After").at("value").get<double>() - 0.75) < 1e-9);
+}
+
+namespace
+{
+	// An audio effect with two parameters whose values follow the events it gets, whose main-thread read can wait for
+	// an audio block, and that asks for a values rescan when a test wants one.
+	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
+	class ModulatedRescanPlugin final : public gnubase::plugin::Plugin,
+										public gnubase::plugin::Params,
+										public gnubase::plugin::AudioPorts
+	{
+	public:
+		static constexpr uint32_t g_target = 1;
+		static constexpr uint32_t g_other = 2;
+
+		explicit ModulatedRescanPlugin(gnubase::plugin::Host& host) : m_host(host)
+		{
+			m_descriptor.id = "test:modrescan";
+			m_descriptor.format = "test";
+			m_descriptor.formatId = "org.gnubase.test.modrescan";
+			m_descriptor.name = "GNUbase Test Modulated Rescan";
+			m_descriptor.vendor = "GNUbase";
+			m_descriptor.version = "1";
+			m_descriptor.features = {"audio-effect"};
+		}
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override
+		{
+			m_hostParams = gnubase::plugin::extension<gnubase::plugin::HostParams>(m_host);
+			return true;
+		}
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			apply(process.eventsIn);
+			if (process.audioInputCount > 0 && process.audioOutputCount > 0)
+			{
+				const gnubase::plugin::AudioBuffer& input = process.audioInputs[0];
+				gnubase::plugin::AudioBuffer& output = process.audioOutputs[0];
+				output.constantMask = 0;
+				for (uint32_t c = 0; c < output.channelCount; ++c)
+				{
+					float* out = output.channels[c];
+					if (c < input.channelCount)
+						std::copy(input.channels[c], input.channels[c] + process.frames, out);
+					else
+						std::fill(out, out + process.frames, 0.0f);
+				}
+			}
+			m_blocks.fetch_add(1, std::memory_order_release);
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+		}
+		uint32_t audioPortCount(bool /*input*/) const override { return 1; }
+		bool audioPortInfo(bool input, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			if (index != 0)
+				return false;
+			info = {};
+			info.id = input ? 1 : 2;
+			info.name = input ? "In" : "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return true;
+		}
+		uint32_t paramCount() const override { return 2; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			if (index >= 2)
+				return false;
+			info = {};
+			info.id = index == 0 ? g_target : g_other;
+			info.name = index == 0 ? "Target" : "Other";
+			info.flags = gnubase::plugin::ParamInfo::Automatable;
+			info.minimum = 0.0;
+			info.maximum = 1.0;
+			return true;
+		}
+		bool paramValue(uint32_t param, double& value) const override
+		{
+			if (param == g_target)
+			{
+				value = m_values[0].load(std::memory_order_relaxed);
+				if (m_waitInRead.exchange(false, std::memory_order_acq_rel))
+				{
+					// Lets a block run between the read value and the rescan's comparison with what it was given.
+					const uint32_t blocks = m_blocks.load(std::memory_order_acquire);
+					const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+					while (m_blocks.load(std::memory_order_acquire) == blocks &&
+						std::chrono::steady_clock::now() < deadline)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}
+				return true;
+			}
+			if (param == g_other)
+			{
+				value = m_values[1].load(std::memory_order_relaxed);
+				return true;
+			}
+			return false;
+		}
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(const gnubase::plugin::EventList& in, gnubase::plugin::EventList& /*out*/) noexcept override
+		{
+			apply(in);
+		}
+
+		double value() const { return m_values[0].load(std::memory_order_relaxed); }
+		void armWaitInRead() { m_waitInRead.store(true, std::memory_order_release); }
+		void rescanValues()
+		{
+			m_values[1].store(0.5, std::memory_order_relaxed);
+			m_hostParams->rescanParams(gnubase::plugin::HostParams::Values);
+		}
+
+	private:
+		void apply(const gnubase::plugin::EventList& events) noexcept
+		{
+			for (const gnubase::plugin::Event& event : events)
+				if (event.type == gnubase::plugin::EventType::ParamValue)
+				{
+					if (event.param == g_target)
+						m_values[0].store(event.value, std::memory_order_relaxed);
+					else if (event.param == g_other)
+						m_values[1].store(event.value, std::memory_order_relaxed);
+				}
+		}
+
+		gnubase::plugin::Host& m_host;
+		gnubase::plugin::HostParams* m_hostParams = nullptr;
+		gnubase::plugin::Descriptor m_descriptor;
+		std::array<std::atomic<double>, 2> m_values{0.0, 0.0};
+		std::atomic<uint32_t> m_blocks{0};
+		mutable std::atomic<bool> m_waitInRead{false};
+	};
+}
+
+TEST_CASE("a values rescan while an LFO moves a parameter keeps the document's own value", "[integration]")
+{
+	Engine engine;
+	auto made = std::make_shared<std::atomic<ModulatedRescanPlugin*>>(nullptr);
+	engine.setRenderPluginFactory(
+		[made](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{
+			if (plugin != "test:modrescan")
+				return std::unique_ptr<gnubase::plugin::Plugin>();
+			auto instance = std::make_unique<ModulatedRescanPlugin>(host);
+			made->store(instance.get());
+			return std::unique_ptr<gnubase::plugin::Plugin>(instance.release());
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:modrescan";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.modrescan";
+	descriptor.name = "GNUbase Test Modulated Rescan";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({"test:modrescan", "", "GNUbase"}, descriptor);
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 4},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	const ObjectId track = added.at("track").at("id").get<ObjectId>();
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	const Json slot = insert(client, channel, "test:modrescan");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Target").is_null(); }));
+	ModulatedRescanPlugin* plugin = made->load();
+	REQUIRE(plugin != nullptr);
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", ModulatedRescanPlugin::g_target}};
+	run(client, "audio.start");
+	run(client, "parameter.set", {{"channel", channel}, {"target", target}, {"value", 0.2}});
+	REQUIRE(until([&] { return std::abs(plugin->value() - 0.2) < 1e-9; }));
+	const ObjectId modulator =
+		run(client, "modulator.add", {{"track", track}, {"type", "lfo"}}).at("modulator").at("id").get<ObjectId>();
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", target}, {"depth", 0.5}});
+	run(client, "transport.play");
+	REQUIRE(until([&] { return std::abs(plugin->value() - 0.2) > 1e-6; }));
+
+	// Several rescans, each with a block running while the plugin's value is read: the moved values are not the
+	// plugin's own change.
+	for (int i = 0; i < 6; ++i)
+	{
+		plugin->armWaitInRead();
+		plugin->rescanValues();
+		run(client, "transport.get"); // brings the rescan to the document
+	}
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Target").is_null(); }));
+	CHECK(std::abs(parameterOf(client, channel, "Target").at("value").get<double>() - 0.2) < 1e-9);
+	// The rescans reached the document: the unmodulated parameter took the value the plugin reported.
+	CHECK(std::abs(parameterOf(client, channel, "Other").at("value").get<double>() - 0.5) < 1e-9);
+}
