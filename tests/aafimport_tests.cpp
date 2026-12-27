@@ -1067,6 +1067,71 @@ TEST_CASE("aafFile.import places clips at their timecode with placement timecode
 		ContainsSubstring("before the project's start"));
 }
 
+TEST_CASE("aafFile.import reads pull-down from the timecode slot's edit rate, as the OMF reader does", "[integration]")
+{
+	const test::TempDir dir;
+	writeFile(dir.path() / "take.wav", 48000, 1);
+	const std::vector<uint8_t> take = fileBytes(dir.path() / "take.wav");
+
+	// A composition whose timecode slot runs at 2997/100, another way to write 29.97: its 30 fps frames run
+	// slow, and a clip ten minutes in keeps its distance from the start when placed by timecode.
+	AafFile slow;
+	const uint32_t slowMob = slow.sourceMob(1, "take", 48000.0, 48000, &take, "");
+	const uint32_t slowMix = slow.composition(2, "Mix");
+	slow.timecodeSlot(slowMix, 30 * 3600LL, 30, false, 2997, 100); // 01:00:00:00, frames at 29.97
+	const uint32_t slowTrack = slow.addSlot(slowMix, "Tour", 48000);
+	const uint32_t slowSegment = slow.sequence(slowTrack, "seq", g_dataSound, 28800000 + 48000);
+	slow.components(
+		slowSegment, {slow.filler(slowSegment, 28800000), slow.clip(slowSegment, slow.keyOf(slowMob), 0, 48000)});
+	slow.setSegment(slowTrack, slowSegment);
+	const fs::path slowFile = dir.path() / "slow.aaf";
+	slow.finish(slowFile);
+
+	// One whose timecode slot counts in samples like the sound slots, at 25 fps: no pull-down, though a test of
+	// 1000/1001 divisions reads 48000/1 as one.
+	AafFile counted;
+	const uint32_t countedMob = counted.sourceMob(1, "take", 48000.0, 48000, &take, "");
+	const uint32_t countedMix = counted.composition(2, "Mix");
+	counted.timecodeSlot(countedMix, 25 * 3600LL, 25, false, 48000, 1); // 01:00:00:00 at 25 fps
+	const uint32_t countedTrack = counted.addSlot(countedMix, "Tour", 48000);
+	const uint32_t countedSegment = counted.sequence(countedTrack, "seq", g_dataSound, 28800000 + 48000);
+	counted.components(countedSegment,
+		{counted.filler(countedSegment, 28800000), counted.clip(countedSegment, counted.keyOf(countedMob), 0, 48000)});
+	counted.setSegment(countedTrack, countedSegment);
+	const fs::path countedFile = dir.path() / "counted.aaf";
+	counted.finish(countedFile);
+
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "project.set", {{"frameRate", "29.97"}, {"startTime", 3600.0}});
+	// 2997/100 at 30 fps is pull-down: the clip ten minutes in is at 01:09:59:12, which at 29.97 is 4203.6 s from
+	// timecode zero, 603.6 s after the project's start at 48 kHz -- the same as absolute placement, which adds
+	// its 600 s to the start's 3603.6 s. Without pull-down it would read 01:10:00:00, 0.6 s too far.
+	Json result = run(client, "aafFile.import", {{"file", utf8(slowFile)}, {"placement", "timecode"}});
+	REQUIRE(result.at("events").size() == 1);
+	Json project = run(client, "project.get");
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 28972800);
+	run(client, "history.undo");
+	result = run(client, "aafFile.import", {{"file", utf8(slowFile)}, {"placement", "absolute"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 28972800);
+	run(client, "history.undo");
+
+	run(client, "project.set", {{"frameRate", "25"}, {"startTime", 3600.0}});
+	// 48000/1 at 25 fps is no pull-down: the clip ten minutes in is at 01:10:00:00, 600 s after the project's
+	// start, at 48 kHz. With pull-down it would land 0.6 s early.
+	result = run(client, "aafFile.import", {{"file", utf8(countedFile)}, {"placement", "timecode"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 28800000);
+	run(client, "history.undo");
+	result = run(client, "aafFile.import", {{"file", utf8(countedFile)}, {"placement", "absolute"}});
+	REQUIRE(result.at("events").size() == 1);
+	project = run(client, "project.get");
+	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 28800000);
+}
+
 TEST_CASE("aafFile.import reads a varying gain as the event's volume curve", "[integration]")
 {
 	const test::TempDir dir;

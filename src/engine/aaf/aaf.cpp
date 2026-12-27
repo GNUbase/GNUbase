@@ -750,7 +750,7 @@ namespace gnubase::engine::aaf
 
 			// The composition's start from a Timecode segment, or from a sequence's first one. The frames per
 			// second are the Timecode's own UInt16; whether the frames run slow (pull-down) follows from the edit
-			// rate of the timecode's slot, 30000/1001 and the like.
+			// rate of the timecode's slot, as in the OMF reader.
 			static std::optional<omf::StartTimecode> timecodeOf(const Object& segment, const Object& slot)
 			{
 				const Object* timecode = &segment;
@@ -767,11 +767,10 @@ namespace gnubase::engine::aaf
 				out.frame = timecode->integer(g_pidTimecodeStart).value_or(0);
 				out.fps = std::max(1, static_cast<int>(timecode->integer(g_pidTimecodeFps).value_or(25)));
 				out.drop = timecode->boolean(g_pidTimecodeDrop).value_or(false);
-				const auto editRate = slot.rational(g_pidTimelineSlotEditRate);
-				// Pull-down rates are whole frames per 1000/1001 of a second: 30000/1001 and the like.
-				out.pullDown = editRate && editRate->first > 0 && editRate->second > 0 &&
-					((static_cast<int64_t>(editRate->first) * 1001) %
-						(static_cast<int64_t>(editRate->second) * 1000)) == 0;
+				const double rate = slot.rate(g_pidTimelineSlotEditRate, 0.0);
+				// Pull-down, as in the OMF reader: the slot's rate runs a little below the frames per second
+				// (30000/1001, 2997/100 and the like), or the timecode is drop-frame.
+				out.pullDown = out.drop || (rate < out.fps && rate > out.fps * 0.99);
 				return out;
 			}
 
