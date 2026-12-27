@@ -738,6 +738,10 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 			Json parameters = channel;
 			parameters["channel"] = source.channel;
 			run(client, "channel.set", parameters);
+			// A connection can activate a previously unconnected side-chain port and restart its plugin.
+			for (const ObjectId plugin : {effect, instrument.channel})
+				if (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") == "loading")
+					waitForSideChainPlugin(client, plugin);
 			run(client, "transport.locate", {{"position", 0}});
 			run(client, "transport.play");
 			run(client, "audio.render", {{"frames", 9600}});
@@ -865,9 +869,7 @@ TEST_CASE("a send that leaves an instrument that goes isn't heard dry", "[integr
 	run(client, "channel.set", {{"channel", instrument.channel}, {"instrument", "test:sidechaininstrument"}});
 	run(client, "channel.set",
 		{{"channel", source.channel}, {"output", 0}, {"sends", send(1, instrument.channel, -20.0)}});
-	run(client, "audio.updatePlugins");
-	engine.pluginHosts().run([] {}).get();
-	run(client, "audio.updatePlugins");
+	waitForSideChainPlugin(client, instrument.channel);
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 4800}});
 	const auto captured = [&](int start)

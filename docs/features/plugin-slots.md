@@ -201,9 +201,9 @@ continues to follow configured connections while the plugin or a source is off. 
 GNUbase's project data (`instrumentSideChainEnabled` on an instrument channel). Moving an effect within its channel
 keeps its switch and sources. Copying an effect or moving it to another channel clears both (p. 558). Loading another
 instrument or copying its track without its connections clears the instrument's switch and sources too. With no saved
-switch, the plugin keeps its legacy port behavior until switched, and the routing query reports it on when it has a
-connection. `plugin.sideChainRouting` gives the names and count of the loaded plugin's auxiliary inputs, the switch
-state, and every configured connection as a separate row, including disabled connections.
+switch, the engine enables the ports whenever the plugin has a configured connection, even if the plugin defaults its
+side-chain ports to off. `plugin.sideChainRouting` gives the names and count of the loaded plugin's auxiliary inputs,
+the switch state, and every configured connection as a separate row, including disabled connections.
 
 Plugins with `AudioPortsActivation` switch their auxiliary input ports as well. Plugins that support switching while
 processing do so between blocks. Other plugins restart through the same retirement and activation path used to switch
@@ -795,6 +795,9 @@ no line, and the drop does nothing.
   an output and a source at unity, source and plugin switches, and how the switches survive undo, save, load and
   moves within a channel. It verifies audio at the routed level with one and four threads and in a mixdown.
   `tests/mixerwindow_tests.cpp` picks side-chain destinations in the mixer's lists.
+- `tests/pluginhost_tests.cpp` verifies automatic activation of ports that default to off, switching with a restart and
+  while processing, undo, and the constant mask a disabled side-chain receives. It checks that a refused request is
+  retried and that a switch missed by a failed host is applied after reload.
 - `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and

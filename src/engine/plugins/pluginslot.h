@@ -388,7 +388,8 @@ namespace gnubase::engine::plugins
 		bool m_sideChainOnAudioThread = false;
 		std::atomic<SideChainActivation> m_wantedSideChain{SideChainActivation::Default};
 		// Changed only on the plugin main thread while inactive or on the audio thread while processing.
-		SideChainActivation m_appliedSideChain = SideChainActivation::Default;
+		// Empty when at least one port refused the last request.
+		std::optional<SideChainActivation> m_appliedSideChain = SideChainActivation::Default;
 		std::set<uint32_t> m_wantedOutputs; // the same; see setOutputs
 		std::set<uint32_t> m_activeOutputs; // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's

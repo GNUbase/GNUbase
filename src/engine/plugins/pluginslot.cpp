@@ -167,25 +167,32 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::activateSideChain()
 	{
+		if (const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+			remote != nullptr && remote->failure() != plugin::remote::Failure::None)
+			return; // retry after the proxy reloads
 		const SideChainActivation wanted = m_wantedSideChain.load(std::memory_order_relaxed);
+		bool applied = true;
 		if (m_portActivation != nullptr && (wanted != SideChainActivation::Default || wanted != m_appliedSideChain))
 		{
 			const std::vector<plugin::AudioPortInfo> inputs = readPorts(true);
 			for (uint32_t port = 0; port < inputs.size(); ++port)
-				if ((inputs[port].flags & plugin::AudioPortInfo::Main) == 0)
-					m_portActivation->setAudioPortActive(true, port, wanted != SideChainActivation::Off);
+				if ((inputs[port].flags & plugin::AudioPortInfo::Main) == 0 &&
+					!m_portActivation->setAudioPortActive(true, port, wanted != SideChainActivation::Off))
+					applied = false;
 		}
-		m_appliedSideChain = wanted;
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
 	}
 
 	void PluginSlot::activateSideChainWhileProcessing(SideChainActivation wanted) noexcept
 	{
 		if (!m_sideChainOnAudioThread || !m_started || wanted == m_appliedSideChain)
 			return;
+		bool applied = true;
 		for (uint32_t port = 0; port < m_inputSideChain.size(); ++port)
-			if (m_inputSideChain[port] >= 0)
-				m_portActivation->setAudioPortActiveWhileProcessing(true, port, wanted != SideChainActivation::Off);
-		m_appliedSideChain = wanted;
+			if (m_inputSideChain[port] >= 0 &&
+				!m_portActivation->setAudioPortActiveWhileProcessing(true, port, wanted != SideChainActivation::Off))
+				applied = false;
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
 	}
 
 	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
@@ -1170,10 +1177,10 @@ namespace gnubase::engine::plugins
 		for (uint32_t port = 0; port < m_inputs.size(); ++port)
 		{
 			plugin::AudioBuffer& buffer = m_inputs[port];
-			buffer.constantMask = 0;
 			const int sideChain = port < m_inputSideChain.size() ? m_inputSideChain[port] : -1;
-			const graph::AudioBus* bus =
-				sideChain >= 0 && sideChain < context.sideChainCount && sideChainActivation != SideChainActivation::Off
+			const bool sideChainOff = sideChain >= 0 && sideChainActivation == SideChainActivation::Off;
+			buffer.constantMask = sideChainOff ? ~uint64_t{0} : 0;
+			const graph::AudioBus* bus = sideChain >= 0 && sideChain < context.sideChainCount && !sideChainOff
 				? &context.sideChain[sideChain]
 				: nullptr;
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)

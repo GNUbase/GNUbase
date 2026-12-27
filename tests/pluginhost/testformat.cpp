@@ -98,6 +98,40 @@ namespace gnubase::testformat
 		constexpr uint32_t g_trackChannelsId = 9; // Track Channels: what its TrackInfoListener read
 		constexpr uint32_t g_sidechainId = 10;    // Side-chain: 1 while its side-chain is active
 		constexpr uint32_t g_lowLatencyId = 11;   // Low Latency: 1 while its low-latency mode is on
+		constexpr uint32_t g_portMaskId = 12;
+		constexpr uint32_t g_refusePortId = 13;
+
+		class SideChainProbe final : public testplugins::TestPlugin
+		{
+		public:
+			SideChainProbe()
+				: TestPlugin({{g_sidechainId, "Side-chain"}, {g_portMaskId, "Constant side-chain"},
+					  {g_refusePortId, "Refuse next port switch"}})
+			{
+			}
+
+		protected:
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				testplugins::ProcessBlock sideChain = block;
+				sideChain.inputs = block.sidechain;
+				sideChain.inputChannels = block.sidechainChannels;
+				TestPlugin::render(sideChain, from, to);
+			}
+		};
+
+		const testplugins::Descriptor& sideChainProbeDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.sidechainprobe",
+				"GNUbase Side-Chain Probe", "Plays its side-chain and records port switching and the constant mask",
+				false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createSideChainProbe(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<SideChainProbe>();
+		}
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -1202,6 +1236,10 @@ namespace gnubase::testformat
 			Entry{"textstall", textStallDescriptor, createTextStall},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
+			Entry{"sidechainprobe", sideChainProbeDescriptor, createSideChainProbe, false, false, 0, 0, 0,
+				g_sidechainId, true},
+			Entry{"sidechainprobelive", sideChainProbeDescriptor, createSideChainProbe, false, true, 0, 0, 0,
+				g_sidechainId, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
@@ -1447,8 +1485,18 @@ namespace gnubase::testformat
 					const uint32_t port = m_instrument ? 0 : 1;
 					if (process.audioInputCount > port)
 					{
-						block.sidechain = process.audioInputs[port].channels;
-						block.sidechainChannels = process.audioInputs[port].channelCount;
+						const AudioBuffer& sideChain = process.audioInputs[port];
+						double active = 1.0;
+						if (m_entry.sidechainParam != 0)
+						{
+							m_core->paramValue(m_entry.sidechainParam, active);
+							m_core->setParam(g_portMaskId, (sideChain.constantMask & 3u) == 3u ? 1.0 : 0.0);
+						}
+						if (active != 0.0)
+						{
+							block.sidechain = sideChain.channels;
+							block.sidechainChannels = sideChain.channelCount;
+						}
 					}
 				}
 				block.outputs = process.audioOutputs[0].channels;
@@ -1575,6 +1623,12 @@ namespace gnubase::testformat
 			{
 				if (!m_entry.activatableWhileProcessing)
 					return false;
+				double refuse = 0.0;
+				if (m_core->paramValue(g_refusePortId, refuse) && refuse == 1.0)
+				{
+					m_core->setParam(g_refusePortId, 0.0);
+					return false;
+				}
 				if (m_entry.sidechainParam != 0)
 					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
 				return true;
