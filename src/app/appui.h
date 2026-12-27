@@ -494,7 +494,8 @@ namespace gnubase::app
 		// audio parts.
 		void quantizeAudioTracks(const std::string& command, engine::Json parameters);
 		// The open audio part editor whose selected events the quantize panel's audio sections act on, "window" or
-		// "lower", and those events, or nothing when no open audio part editor has selected events.
+		// "lower" (only while its tab shows), and those events, or nothing when no open audio part editor has selected
+		// events.
 		std::optional<std::pair<std::string, std::vector<uint64_t>>> audioEditorSelection() const;
 		// The open audio part editor's selected events, or else the project window's selected audio events and the
 		// events of its selected audio parts.
@@ -502,6 +503,9 @@ namespace gnubase::app
 		// The quantize panel's Hitpoint Tracks: [{track, name}] of the tracks of selectedAudioEvents whose clips have
 		// hitpoints, in the project's track order.
 		engine::Json hitpointTracks() const;
+		// Tells the quantize panel and the floating toolbar's quantize section the Hitpoint Tracks of the selection,
+		// which shows the cutting positions again too.
+		void refreshHitpointTracks();
 		// The MIDI menu (#133, docs/features/midi-functions.md, appmidifunctions.cpp): MIDI > Functions on what
 		// quantizeTarget gives, and the dialogs of Transpose Setup, Merge MIDI in Loop, Dissolve Part and Restrict
 		// Polyphony (resources/ui/midi-function.rml).
@@ -932,9 +936,10 @@ namespace gnubase::app
 		std::map<std::string, AudioFunctionWindow> m_audioFunctions;
 		std::weak_ptr<ui::MidiEditor> m_lowerEditor;         // the docking system owns it while it is there
 		engine::Json m_editorViews = engine::Json::object(); // the engine's, by editor
-		std::set<std::string> m_closing;                     // the editors closeEditor closes, until the engine answers
-		std::vector<uint64_t> m_followed;                    // the selection the editors last followed
-		bool m_emptyEditorTab = false; // the Editor tab in front with its view closed, in the last followSelection
+		std::optional<std::pair<std::string, std::vector<uint64_t>>> m_audioEditorSelection; // as last refreshed
+		std::set<std::string> m_closing;  // the editors closeEditor closes, until the engine answers
+		std::vector<uint64_t> m_followed; // the selection the editors last followed
+		bool m_emptyEditorTab = false;    // the Editor tab in front with its view closed, in the last followSelection
 		std::vector<ui::Subscription> m_editorSubscriptions;
 		// The key commands dialog (#161) and the user's key commands and macros, ui.keyCommands and ui.macros.
 		void addKeyCommandsDialog();

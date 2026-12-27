@@ -699,6 +699,17 @@ TEST_CASE("the quantize panel's audio sections use the audio part editor's selec
 	// The cutting positions follow the editor's selection too: the second track's hitpoints.
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.display.cuttingPositions() == std::vector<int64_t>{3100, 27100, 49100, 75100}; }));
+	// An editor.changed that leaves the audio selection as it is doesn't ask for the cutting positions again.
+	const auto cutsAsked = [&f]
+	{
+		const Json log = f.app.call("engine.commandLog").at("commands");
+		return static_cast<size_t>(std::count_if(
+			log.begin(), log.end(), [](const Json& each) { return each.at("command") == "quantize.slicePositions"; }));
+	};
+	const size_t cutsBefore = cutsAsked();
+	f.app.call("editor.set", {{"editor", "window"}, {"snap", false}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(cutsAsked() == cutsBefore);
 
 	// With nothing selected in the editor, the project window's selection counts again.
 	f.selectInEditor(Json::array().get<std::vector<uint64_t>>());
@@ -729,11 +740,70 @@ TEST_CASE("the quantize panel's audio sections use the audio part editor's selec
 	};
 	REQUIRE(f.app.waitUntil([&] { return withCrossfade(f.tracks[1]) > 0; }));
 	CHECK(withCrossfade(f.tracks[0]) == 0);
-
 	// Slice Reset puts the editor's sliced event back together, not the other track's event.
 	f.click("#quantize-slice-reset");
 	CHECK(f.positionsAre(f.tracks[1], {2000}));
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
+	// Reset took the new slices out of the editor's selection and announced it, keeping the original event
+	// selected: Slice cuts it again instead of sending the gone slices.
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 1; }));
+	f.click("#quantize-slice");
+	CHECK(f.positionsAre(f.tracks[1], {2000, 3100, 27100, 49100, 75100}));
+	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 5; }));
+
+	// Undoing the slices takes them out of the editor's selection too, and Slice cuts again.
+	f.app.call("history.undo");
+	CHECK(f.positionsAre(f.tracks[1], {2000}));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 1; }));
+	f.click("#quantize-slice");
+	CHECK(f.positionsAre(f.tracks[1], {2000, 3100, 27100, 49100, 75100}));
+	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
+}
+
+TEST_CASE("the quantize panel ignores the lower zone's editor while another tab hides it", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> parts =
+		f.app.call("event.toPart", {{"events", f.events}}).at("events").get<std::vector<uint64_t>>();
+	REQUIRE(parts.size() == 2);
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("audioParts").size() == 2; }));
+	f.display.select(parts);
+	f.app.keys().run("window.lowerZoneEditor", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.appUi().lowerZoneEditor() != nullptr &&
+				f.app.call("editor.get", {{"editor", "lower"}}).at("content") == "audioPart" &&
+				!f.elements("#lower-zone .ape-event").empty();
+		}));
+	f.app.call("editor.set", {{"editor", "lower"}, {"eventSelection", {f.events[1]}}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.app.call("editor.get", {{"editor", "lower"}}).at("eventSelection") == Json::array({f.events[1]});
+		}));
+	// The Mixer's tab comes in front of the editor's: its selection no longer counts, the project window's does.
+	f.app.keys().run("window.lowerZoneMixer", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
+	uint64_t part0 = 0;
+	for (const Json& part : f.display.project().at("audioParts"))
+		if (part.at("track") == f.tracks[0])
+			part0 = part.at("id").get<uint64_t>();
+	REQUIRE(part0 != 0);
+	f.display.select({part0});
+	f.openPanel();
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::priorityField(f.tracks[0])).size() == 1; }));
+	CHECK(f.elements(Fixture::priorityField(f.tracks[1])).empty());
+	f.click("#quantize-apply");
+	CHECK(f.positionsAre(f.tracks[0], {0}));
+	CHECK(f.positions(f.tracks[1]) == std::vector<int64_t>{2000});
+	f.click("#quantize-slice");
+	CHECK(f.positionsAre(f.tracks[0], {0, 1000, 25000, 47000, 73000}));
+	CHECK(f.positions(f.tracks[1]) == std::vector<int64_t>{2000});
 }
 
 TEST_CASE("the quantize panel creates and removes warp markers for the audio part editor's selection", "[ui]")

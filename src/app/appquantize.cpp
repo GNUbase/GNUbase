@@ -70,8 +70,8 @@ namespace gnubase::app
 							quantizeTarget(window != nullptr ? *window : m_main, nullptr),
 							gesture != 0 ? "quantize auto apply " + std::to_string(gesture) : std::string());
 					});
-				panel->showHitpointTracks(hitpointTracks());
 				m_quantizePanel = panel;
+				refreshHitpointTracks();
 				return panel;
 			}});
 		m_keys.add(
@@ -175,15 +175,15 @@ namespace gnubase::app
 				return groovePart(target) != 0 || !target.events.empty();
 			});
 		// The panel's Hitpoint Tracks and cutting positions follow the audio part editor's selection too, as they do
-		// the project window's.
+		// the project window's; only when its selection changed, not for every change of every editor.
 		m_editorSubscriptions.push_back(m_binding.on("editor.changed",
 			[this](const engine::Event&)
 			{
-				if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
-					panel->showHitpointTracks(hitpointTracks());
-				if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
-					floating && floating->quantize)
-					floating->quantize->showHitpointTracks(hitpointTracks());
+				const auto selection = audioEditorSelection();
+				if (selection == m_audioEditorSelection)
+					return;
+				m_audioEditorSelection = selection;
+				refreshHitpointTracks();
 			}));
 	}
 
@@ -270,11 +270,16 @@ namespace gnubase::app
 		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "lower" &&
 			m_docking.showing("editor"))
 			return ofEditor("lower", false);
-		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first.
+		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first, the lower zone's only
+		// while its tab shows.
 		if (zone == nullptr)
 			for (const char* editor : {"window", "lower"})
+			{
+				if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+					continue;
 				if (QuantizeTarget target = ofEditor(editor, true); !target.parts.empty() || !target.events.empty())
 					return target;
+			}
 		QuantizeTarget target;
 		for (const uint64_t part : selected("midiParts"))
 			target.parts.emplace_back(part, std::vector<uint64_t>());
@@ -305,6 +310,8 @@ namespace gnubase::app
 	{
 		for (const char* editor : {"window", "lower"})
 		{
+			if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+				continue;
 			const auto found = m_editorViews.find(editor);
 			if (found == m_editorViews.end() || !found->value("open", false) ||
 				found->value("content", std::string()) != "audioPart")
@@ -332,6 +339,15 @@ namespace gnubase::app
 				if (std::find(parts.begin(), parts.end(), event.value("part", uint64_t{0})) != parts.end())
 					events.push_back(event.at("id").get<uint64_t>());
 		return events;
+	}
+
+	void AppUi::refreshHitpointTracks()
+	{
+		const Json tracks = hitpointTracks();
+		if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
+			panel->showHitpointTracks(tracks);
+		if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock(); floating && floating->quantize)
+			floating->quantize->showHitpointTracks(tracks);
 	}
 
 	Json AppUi::hitpointTracks() const

@@ -3583,15 +3583,7 @@ namespace gnubase::app
 		m_eventDisplay->useTrackSelection(
 			[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
 		// The quantize panel lists the tracks of the selected audio events with hitpoints (#1344).
-		m_eventDisplay->onSelectionShown(
-			[this]
-			{
-				if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
-					panel->showHitpointTracks(hitpointTracks());
-				if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
-					floating && floating->quantize)
-					floating->quantize->showHitpointTracks(hitpointTracks());
-			});
+		m_eventDisplay->onSelectionShown([this] { refreshHitpointTracks(); });
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
