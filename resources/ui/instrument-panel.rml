@@ -134,18 +134,22 @@
 			else paste:SetAttribute("disabled", "") end
 		end
 		local function parameters(st)
-			st.instrument = nil
-			for _, instrument in ipairs(gnubase.processor.list().processors) do
-				if instrument.id == st.channel.instrument then st.instrument = instrument end
+			local instrumentId, previous = st.channel.instrument, st.parameters
+			local instrument
+			for _, processor in ipairs(gnubase.processor.list().processors) do
+				if processor.id == instrumentId then instrument = processor; break end
 			end
-			st.hosted = st.instrument == nil
-			if st.hosted then
-				st.instrument = {name = st.channel.instrument}
+			local hosted = instrument == nil
+			if hosted then
+				instrument = {name = instrumentId}
 				for _, plugin in ipairs(gnubase.plugins.get().plugins) do
-					if plugin.id == st.channel.instrument then st.instrument = plugin; break end
+					if plugin.id == instrumentId then instrument = plugin; break end
 				end
 			end
-			st.parameters = parameterList(st)
+			local listed = parameterList(st)
+			-- A query can dispatch another refresh before it returns. Keep that refresh's controls and instrument.
+			if previous ~= st.parameters or instrumentId ~= st.channel.instrument then return end
+			st.instrument, st.hosted, st.parameters = instrument, hosted, listed
 			st.hostedParameters = {}
 			st.parameterMenu = nil
 			local controls = {}

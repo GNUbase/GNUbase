@@ -166,6 +166,8 @@ one gesture form one undo step. On continuous hosted parameters, the wheel and a
 range per step. Programs, presets and parameter changes update the displayed controls. A hosted panel that opens while a
 plug-in is loading fills in its controls when the engine reports the parameters. It follows numeric changes from the
 channel and the plug-in, and refreshes the list when parameter metadata, the instrument, its preset or its bank changes.
+If an engine query delivers another refresh while one is already running, the panel keeps the newer controls and
+continues to use the loaded instrument's A/B commands.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
@@ -495,5 +497,7 @@ the preset browser loads, saves, renames, removes and makes default a hosted ins
 The generic editor test uses both a hosted instrument track and a rack instrument at 1024×600. It opens the panel from
 the Edit context menu, checks the wheel increment and both Quick Controls assignments, and switches banks from the rack
 and the panel. It checks that host and plug-in parameter edits and channel level changes issue no `parameter.list`
-calls. The hosted activation test checks that deactivation silences the main and active return outputs, preserves the
-two settings banks and restores playback on both outputs when reactivated.
+calls. Before switching back from the panel, it delivers a nested parameter refresh during a query and verifies the
+panel still uses the hosted instrument's compare command. The hosted activation test checks that deactivation silences
+the main and active return outputs, preserves the two settings banks and restores playback on both outputs when
+reactivated.

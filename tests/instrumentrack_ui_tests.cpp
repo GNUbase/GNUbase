@@ -2121,6 +2121,22 @@ TEST_CASE("a hosted instrument's generic editor edits parameters and assigns tra
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "B"; }));
 	app.call("parameter.set", {{"channel", channel}, {"target", volume}, {"value", -32.0}});
 	REQUIRE(displayedVolume(-32.0));
+	// An engine query can deliver a metadata event before it returns. Force the nested refresh before switching back.
+	const std::optional<std::string> refreshError =
+		app.lua().run("local panel = assert(InstrumentPanels['" + std::to_string(window) + "'])\n" + R"(
+			local metadata = {name = "instrument.parametersChanged", data = {channel = panel.channel.id, metadata = true}}
+			local list = gnubase.processor.list
+			gnubase.processor.list = function()
+				gnubase.processor.list = list
+				panel.follow(metadata)
+				return list()
+			end
+			panel.follow(metadata)
+			assert(panel.hosted, "a nested refresh lost the hosted instrument connection")
+		)",
+			"overlapping hosted instrument parameter refreshes");
+	INFO(refreshError.value_or(""));
+	REQUIRE(!refreshError.has_value());
 	REQUIRE_FALSE(changeBanks("plugin.compare", "#instrument-ab", window));
 	REQUIRE(app.waitUntil([&] { return elements(app, rackCompare).at(0).at("text") == "A"; }));
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-ab", window).at(0).at("text") == "A"; }));
