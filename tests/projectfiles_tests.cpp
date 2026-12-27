@@ -1733,7 +1733,7 @@ TEST_CASE("the windows' titles show the project's name and whether it has unsave
 					[&title](const Json& window)
 					{
 						return window.at("title") ==
-							(window.at("main").get<bool>() ? title + " - GNUbase" : "Mixer - " + title);
+							(window.at("main").get<bool>() ? title + " - Kuhbeat" : "Mixer - " + title);
 					});
 			});
 	};

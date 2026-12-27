@@ -235,9 +235,9 @@ namespace gnubase::mcp
 				{"capabilities",
 					{{"tools", {{"listChanged", false}}},
 						{"resources", {{"subscribe", false}, {"listChanged", false}}}}},
-				{"serverInfo", {{"name", "gnubase"}, {"title", "GNUbase"}, {"version", engine::version()}}},
+				{"serverInfo", {{"name", "gnubase"}, {"title", "Kuhbeat"}, {"version", engine::version()}}},
 				{"instructions",
-					"GNUbase is a digital audio workstation. Every tool runs one engine command; tools marked "
+					"Kuhbeat is a digital audio workstation. Every tool runs one engine command; tools marked "
 					"read-only "
 					"only read. engine_commands lists every command with its documentation."}};
 		}
