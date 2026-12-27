@@ -1024,7 +1024,8 @@ TEST_CASE("turning MIDI thru off releases the keys and pedals it holds", "[integ
 		run(client, "channel.set", {{"channel", setup.channel}, {"midiInput", "dummy/in/Keys"}});
 	run(client, "audio.render", {{"frames", 64}}); // the new graph
 	constexpr gnubase::HostTime second = 1000000000;
-	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x90, 60, 100}, {0xB0, 64, 127}})
+	for (const std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>{0x90, 60, 100}, {0xB0, 64, 127}})
 	{
 		gnubase::audio::MidiMessage held;
 		held.size = 3;
@@ -1063,7 +1064,8 @@ TEST_CASE("unplugging a MIDI input ends the note and the pedal held on it, also 
 	run(client, "transport.record");
 	run(client, "audio.render", {{"frames", 64}});
 	constexpr gnubase::HostTime second = 1000000000;
-	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x90, 60, 100}, {0xB0, 64, 127}})
+	for (const std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>{0x90, 60, 100}, {0xB0, 64, 127}})
 	{
 		gnubase::audio::MidiMessage held;
 		held.size = 3;
@@ -1118,7 +1120,8 @@ TEST_CASE("a jump puts the modulation and pitch bend that MIDI thru left behind 
 			played.push_back(captured.at("bytes").get<std::vector<int>>());
 		return played;
 	};
-	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0xB0, 1, 100}, {0xE0, 0, 100}})
+	for (const std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>& bytes :
+		{std::array<uint8_t, gnubase::audio::MidiMessage::g_maxBytes>{0xB0, 1, 100}, {0xE0, 0, 100}})
 	{
 		gnubase::audio::MidiMessage held;
 		held.size = 3;

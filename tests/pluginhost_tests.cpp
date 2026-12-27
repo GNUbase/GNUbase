@@ -987,7 +987,8 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
 	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
-	// missing until the host's menus cross host processes (#2741).
+	// missing until the host's menus cross host processes (#2741), and RandomAccess, as only plugins with ARA have it
+	// (randomaccess_tests.cpp).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
@@ -3671,6 +3672,56 @@ TEST_CASE("a parameter flush after a late stop reaches the plugin once its host 
 	flush(plugin, {paramEvent(g_value, 0.75)});
 	CHECK(valueOf(plugin, g_value) == 0.75);
 	CHECK(eventually([&] { return savedValue(plugin, "test:stall", g_value) == 0.75; }));
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE(
+	"a parameter flush waits for the blocks its host still has to answer before a state is saved", "[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+
+	// Two real-time blocks are sent while the host sleeps for 200 ms on the first: both miss their deadline and are
+	// still unanswered when the flush comes.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 200.0)})));
+	CHECK(silent(stalling.render(input)));
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
+	CHECK(plugin.failure() == plugin::remote::Failure::None);
+}
+
+TEST_CASE("a parameter flush starts a plugin whose Start didn't get through and waits for the state to have it",
+	"[integration]")
+{
+	plugins::HostManager::Options options = testOptions();
+	options.deadlines.realtimeMinimum = 20ms;
+	options.deadlines.realtimeMaximum = 20ms;
+	options.deadlines.hang = 10s;
+	plugins::HostManager manager(options);
+	std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:stall", "", "GNUbase"});
+	plugin::remote::RemotePlugin& plugin = *remote;
+	SlotGraph stalling(std::move(remote), plugin::ProcessMode::Realtime);
+	LocalHost host;
+	SlotGraph reference(localPlugin("test:stall", host), plugin::ProcessMode::Realtime);
+	Noise noise;
+	const std::vector<float> input = noise.block(128);
+	REQUIRE(inTime(stalling, reference, input));
+
+	// A block stalls the host for 300 ms, so the Stop and the new Start are late or don't fit: the Start doesn't get
+	// through, and the flush has to send it along for the plugin to take Value.
+	CHECK(silent(stalling.render(input, {parameter(0, g_stall, 300.0)})));
+	plugin.stopProcessing();
+	REQUIRE(plugin.startProcessing());
+	flush(plugin, {paramEvent(g_value, 0.5)});
+	CHECK(savedValue(plugin, "test:stall", g_value) == 0.5);
 	CHECK(plugin.failure() == plugin::remote::Failure::None);
 }
 

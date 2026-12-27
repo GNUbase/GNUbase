@@ -2,7 +2,8 @@
 // OMF import and export (#202): omfFile.tracks lists an OMF file's tracks for the import options, omfFile.import puts
 // the clips of its audio tracks on new audio tracks, omfFile.export writes audio tracks into an OMF file. Files are
 // read and written on the command thread, like audioFile.import's; the import is one undo step that adds media, clips,
-// tracks and events through the same commands a client would send.
+// tracks and events through the same commands a client would send. The import itself works on the exchange file model
+// (omf::File) that the AAF reader fills too, so aafFile.import shares it (#201).
 #include "engine/document/omfcommands.h"
 
 #include "engine/audio/fades.h"
@@ -67,17 +68,17 @@ namespace gnubase::engine
 			return slash == std::string::npos ? path : path.substr(slash + 1);
 		}
 
-		// Where a media file that isn't embedded is: where the OMF file says, or else next to the OMF file or in the
+		// Where a media file that isn't embedded is: where the exchange file says, or else next to it or in the
 		// folder "<its name> Media" next to it, where the export's Copy Media puts them, by the name of its path or of
 		// the media.
-		std::string locate(const omf::Media& media, const fs::path& omfFile)
+		std::string locate(const omf::Media& media, const fs::path& file)
 		{
 			std::vector<fs::path> candidates;
 			candidates.reserve((media.paths.size() * 3) + 2);
 			for (const std::string& path : media.paths)
 				candidates.push_back(fs::u8path(path));
-			const fs::path folder = omfFile.parent_path();
-			for (const fs::path& each : {folder, folder / fs::u8path(omfFile.stem().u8string() + " Media")})
+			const fs::path folder = file.parent_path();
+			for (const fs::path& each : {folder, folder / fs::u8path(file.stem().u8string() + " Media")})
 			{
 				for (const std::string& path : media.paths)
 					candidates.push_back(each / fs::u8path(fileNameOf(path)));
@@ -92,7 +93,7 @@ namespace gnubase::engine
 			for (const std::string& path : media.paths)
 				paths += " " + path;
 			throw CommandError("can't find the media file " + media.name + (paths.empty() ? "" : ":" + paths) +
-				" (nor next to the OMF file)");
+				" (nor next to the file)");
 		}
 
 		int64_t frames(double seconds, double sampleRate)
@@ -174,11 +175,14 @@ namespace gnubase::engine
 			return crossfade;
 		}
 
-		Json importFile(ProjectModel& model, Project& project, CommandContext& context, const fs::path& mediaFolder)
+		// Imports an exchange file (OMF #202, AAF #201) into the project: its audio tracks become new linear audio
+		// tracks with an event per clip. exchange is the file's model with a way to write its embedded media.
+		Json importFile(ProjectModel& model, Project& project, CommandContext& context, const fs::path& mediaFolder,
+			const ExchangeFile& exchange)
 		{
 			const Json& parameters = context.parameters();
 			const std::string path = parameters.at("file").get<std::string>();
-			const omf::File file = readFile(path);
+			const omf::File& file = exchange.model;
 			const auto position = parameters.value("position", int64_t{0});
 			require(position >= 0, "position must not be negative");
 			const std::string placement = parameters.value("placement", "position");
@@ -209,7 +213,7 @@ namespace gnubase::engine
 						chosen.push_back(i);
 			for (const size_t index : chosen)
 			{
-				require(index < file.tracks.size(), "the OMF file has no track " + std::to_string(index));
+				require(index < file.tracks.size(), "the file has no track " + std::to_string(index));
 				require(file.tracks[index].kind == "audio",
 					"track " + std::to_string(index) + " is a " + file.tracks[index].kind +
 						" track: only audio tracks are imported");
@@ -233,7 +237,11 @@ namespace gnubase::engine
 						return known->second;
 					const omf::Media& media = file.media.at(index);
 					std::string mediaPath;
-					if (!media.embedded.empty())
+					if (!media.hasEmbedded())
+					{
+						mediaPath = locate(media, fs::u8path(path));
+					}
+					else
 					{
 						require(!mediaFolder.empty(),
 							"there is no folder to write the media files of " + path + " into: save the project first");
@@ -249,17 +257,13 @@ namespace gnubase::engine
 								createFreeFile(mediaFolder, fs::u8path(fileNameOf(stem) + media.extension), taken)
 									.u8string();
 							written.push_back(mediaPath);
-							omf::copyMedia(fs::u8path(path), media, fs::u8path(mediaPath));
+							exchange.copyEmbedded(media, fs::u8path(mediaPath));
 							noteWrittenFile(fs::u8path(mediaPath));
 						}
 						catch (const std::exception& problem)
 						{
 							throw CommandError(problem.what());
 						}
-					}
-					else
-					{
-						mediaPath = locate(media, fs::u8path(path));
 					}
 					Json result = run("media.add", {{"path", mediaPath}}).at("media");
 					mediaIds.push_back(result.at("id"));
@@ -1139,6 +1143,12 @@ namespace gnubase::engine
 		}
 	}
 
+	Json importExchangeFile(ProjectModel& model, Project& project, CommandContext& context, const fs::path& mediaFolder,
+		const ExchangeFile& exchange)
+	{
+		return importFile(model, project, context, mediaFolder, exchange);
+	}
+
 	void registerOmfCommands(ProjectModel& model, Engine& engine, std::function<fs::path()> mediaFolder)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -1274,7 +1284,24 @@ namespace gnubase::engine
 					{"properties", {{"tracks", ids}, {"media", ids}, {"events", ids}, {"markers", ids}}},
 					{"required", {"tracks", "media", "events", "markers"}}},
 				false},
-			"Import OMF file", [&model, mediaFolder = std::move(mediaFolder)](Project& project, CommandContext& context)
-			{ return importFile(model, project, context, mediaFolder()); });
+			"Import OMF file",
+			[&model, mediaFolder = std::move(mediaFolder)](Project& project, CommandContext& context)
+			{
+				const std::string path = context.parameters().at("file").get<std::string>();
+				ExchangeFile exchange;
+				exchange.model = readFile(path);
+				exchange.copyEmbedded = [path](const omf::Media& media, const fs::path& target)
+				{
+					try
+					{
+						omf::copyMedia(fs::u8path(path), media, target);
+					}
+					catch (const omf::Error& error)
+					{
+						throw CommandError(error.what());
+					}
+				};
+				return importExchangeFile(model, project, context, mediaFolder(), exchange);
+			});
 	}
 }

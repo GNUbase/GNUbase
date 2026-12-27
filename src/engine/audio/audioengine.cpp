@@ -390,6 +390,8 @@ namespace gnubase::engine
 					hook();
 				auto activityTaken = std::chrono::steady_clock::now();
 				auto valuesTaken = activityTaken;
+				auto metersTaken = activityTaken;
+				Json metersPosted;
 				while (m_cueing)
 				{
 					// The audio thread changed what it plays or records, maybe on its own: the command thread syncs.
@@ -451,6 +453,18 @@ namespace gnubase::engine
 					{
 						valuesTaken = now;
 						m_engine->post("automation.syncValues");
+					}
+					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
+					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
+					if (const auto now = std::chrono::steady_clock::now();
+						m_engine != nullptr && m_controlRoom.enabled() && now - metersTaken >= g_activityInterval)
+					{
+						metersTaken = now;
+						if (m_controlRoom.meters() != metersPosted)
+						{
+							metersPosted = m_controlRoom.meters();
+							m_engine->post("controlRoom.meters");
+						}
 					}
 					m_link.poll();
 					m_sync.poll();
@@ -812,6 +826,7 @@ namespace gnubase::engine
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
+			m_sync.poll(); // as the cue thread does while the device runs: announce a lock or a frame rate change
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
 			cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
@@ -941,6 +956,7 @@ namespace gnubase::engine
 
 	void AudioEngine::placeTransport(const TransportState& state)
 	{
+		m_recordWhenLocked = false; // another project opened: a record that waited for the timecode is off
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto samples = [&snapshot](time::Ticks position)
 		{
@@ -1153,8 +1169,8 @@ namespace gnubase::engine
 				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
 				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
 				source.source = played.id;
-				channels = channelCount(played.format);
-				channels = std::max(channels, channelCount(played.panned));
+				channels =
+					played.panned == ChannelFormat::None ? channelCount(played.format) : channelCount(played.panned);
 			}
 			const auto shared = std::find_if(sources.begin(), sources.end(),
 				[&source](const RecordSource& previous) { return previous.source == source.source; });
@@ -1257,7 +1273,9 @@ namespace gnubase::engine
 		fadingSends.reserve(going.size());
 		for (const GoingSend& send : going)
 			fadingSends.push_back(send.node);
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends);
+		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
+		const bool listenPreFader = m_controlRoom.listenPreFader();
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader);
 		if (!going.empty())
 			try
 			{
@@ -1266,7 +1284,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1303,7 +1321,17 @@ namespace gnubase::engine
 			if (source >= 0)
 				desc.nodes[static_cast<size_t>(source)].processor =
 					std::make_shared<TrackPlayer>(playlist, channel.id, m_playback);
+			// Auditioning and scrubbing play the events where they are, without the track's delay (#2930).
 			m_auditionTracks[channel.track] = {channel.id, playlist};
+			if (channel.delay != 0)
+			{
+				RenderChannel placed;
+				placed.autoFades = channel.autoFades;
+				placed.audioEvents = channel.audioEvents;
+				moveAudio(placed.audioEvents, -channel.delay);
+				m_auditionTracks[channel.track].playlist =
+					std::make_shared<const Playlist>(makePlaylist(snapshot, placed, m_treatMutedAudioLikeDeleted));
+			}
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
@@ -1338,7 +1366,7 @@ namespace gnubase::engine
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
-		attachMetronome(snapshot, desc, generation);
+		const int clickBus = attachMetronome(snapshot, desc, generation);
 		std::vector<std::vector<BusLink>> hardware(snapshot.busses.size());
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
@@ -1489,8 +1517,10 @@ namespace gnubase::engine
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
-		program->controlRoom =
-			m_controlRoom.routing(snapshot, desc.centerGain, m_inputPorts, m_outputPorts, format.blockSize);
+		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
+		// name a later one's node.
+		program->controlRoom = m_controlRoom.routing(
+			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize, clickBus);
 		if (program->controlRoom)
 		{
 			program->metersMix = program->controlRoom->monitoring;
@@ -1848,7 +1878,8 @@ namespace gnubase::engine
 		return m_slots->load(slot, std::move(action));
 	}
 
-	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(ObjectId slot, plugin::StateContext context)
+	plugins::SlotInstances::PendingSave AudioEngine::saveSlotState(
+		ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		if (!m_slots)
 		{
@@ -1857,7 +1888,7 @@ namespace gnubase::engine
 			promise.set_value({});
 			return {0, std::move(result)};
 		}
-		return m_slots->saveState(slot, context);
+		return m_slots->saveState(slot, context, own);
 	}
 
 	plugins::SlotInstances::PendingStates AudioEngine::saveSlotStates(
@@ -2780,6 +2811,14 @@ namespace gnubase::engine
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = n;
+		// With listenMode pfl, the listen nodes read their channel's pre-fader tap, which the channel's fader writes
+		// here, as it does for the pre-fader sends.
+		const bool listenPreFader = m_controlRoom.listenPreFader();
+		std::set<ObjectId> listenChannels;
+		for (const graph::NodeDesc& node : desc.nodes)
+			if (node.kind == graph::NodeKind::Listen)
+				listenChannels.insert(node.object); // a channel with a listen node, listening or gliding out
+		std::map<ObjectId, std::shared_ptr<PreFaderTap>> listenTaps;
 		// A side-chain source's gain state belongs to the channel the slot is on, which any source channel's loop
 		// reaches, so every channel's state is there before the strips are attached.
 		for (const RenderChannel& channel : snapshot.channels)
@@ -2813,8 +2852,12 @@ namespace gnubase::engine
 				automation->generation = m_generation;
 				state->automation.setAutomation(std::move(automation), m_blocks);
 			}
+			std::shared_ptr<const std::vector<float>> decodeGains;
+			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
+				decodeGains =
+					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
 			const Panning panning{
-				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned,
+				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned, decodeGains,
 				channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
@@ -2943,7 +2986,7 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw},
+						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3038,6 +3081,16 @@ namespace gnubase::engine
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
 					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+			// PFL: the channel's listen node reads its pre-fader tap, like its pre-fader sends do.
+			if (listenPreFader && listenChannels.count(channel.id) != 0)
+			{
+				if (!tap)
+				{
+					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+					fader->tapPreFader(tap, m_mutePreSends);
+				}
+				listenTaps[channel.id] = tap;
+			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
@@ -3136,8 +3189,10 @@ namespace gnubase::engine
 			{
 				const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 					[&node](const RenderChannel& candidate) { return candidate.id == node.object; });
-				node.processor = std::make_shared<ListenStrip>(
-					states.at(node.object), channel != snapshot.channels.end() && channel->listen);
+				const auto tap = listenTaps.find(node.object);
+				node.processor = std::make_shared<ListenStrip>(states.at(node.object),
+					channel != snapshot.channels.end() && channel->listen,
+					tap != listenTaps.end() ? tap->second : nullptr);
 			}
 		// The strips keep their sections across graph rebuilds, and the setting reaches them here, off the audio
 		// thread (audio.eqTransition).
@@ -3226,7 +3281,9 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
+	// Returns the click bus's node in the graph: the metronome's click, delayed like the device's output busses,
+	// for the control room to read after process.
+	int AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
 	{
 		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
 		configureClick(snapshot);
@@ -3261,6 +3318,15 @@ namespace gnubase::engine
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
+		// The control room reads the click from its own bus node, which the graph lines up with the device's
+		// output busses: with latency in the project, the click is as late as the mix the performers play to.
+		graph::NodeDesc clickBus;
+		clickBus.kind = graph::NodeKind::ClickBus;
+		clickBus.format = ChannelFormat::Mono;
+		clickBus.toDevice = true;
+		const int bus = static_cast<int>(desc.nodes.size());
+		desc.nodes.push_back(std::move(clickBus));
+		desc.audio.push_back({node, bus});
 
 		// A note the MIDI click started where it no longer plays ends there, as a MIDI track's that leaves (#747).
 		const auto instrument =
@@ -3272,6 +3338,7 @@ namespace gnubase::engine
 				{m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation, nullptr, 0});
 		m_clickInstrument = channel ? settings.destination : 0;
 		m_clickChannel = channel;
+		return bus;
 	}
 
 	namespace
@@ -3314,8 +3381,9 @@ namespace gnubase::engine
 					{"stepped", (parameter.info.flags & plugin::ParamInfo::Stepped) != 0},
 					{"automatable", (parameter.info.flags & plugin::ParamInfo::Automatable) != 0},
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
-					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}});
+					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
+					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
 			return list;
 		}
 	}
@@ -3640,7 +3708,8 @@ namespace gnubase::engine
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
-					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording});
+					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording,
+					program.controlRoom->clickNode, format.sampleRate});
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program, transport.playing);
 
@@ -5631,7 +5700,14 @@ namespace gnubase::engine
 		const ArrangerState arranger = m_transport.arranger(); // a new step or repeat is announced too
 		const bool moved = !samePlace(arranger, m_announcedArranger);
 		m_announcedArranger = arranger;
-		if (!m_transport.sync())
+		const bool changed = m_transport.sync();
+		if (m_recordWhenLocked && m_transport.playing() && !m_transport.recordingNow())
+		{
+			// The timecode locked and playback started: the record the machine was asked for starts now (p. 1513).
+			m_recordWhenLocked = false;
+			sent(m_transport.record(true));
+		}
+		if (!changed)
 			return moved;
 		{
 			const std::scoped_lock lock(m_cueMutex);
@@ -5718,6 +5794,19 @@ namespace gnubase::engine
 	void AudioEngine::startPlayback(time::Samples from, time::Samples stopAt)
 	{
 		const bool starts = !m_transport.playing();
+		if (starts && m_sync.mmcMaster())
+		{
+			// MMC master (reference manual p. 1513): the machine gets a locate to where playback starts and play.
+			// While following MIDI timecode, playback then starts where the timecode locks, not on the internal
+			// clock; with the source internal it starts here as well.
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			if (!m_sync.mmcLocate(
+					m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+				!m_sync.mmcPlay())
+				refuseMmcSend("play");
+			if (m_sync.mmcPlayWaits())
+				return;
+		}
 		const HostTime at = play(from, stopAt);
 		if (starts)
 			m_link.started(at);
@@ -5749,6 +5838,9 @@ namespace gnubase::engine
 	void AudioEngine::stop()
 	{
 		const bool played = m_transport.playing();
+		m_recordWhenLocked = false; // a record that waited for the timecode is off
+		if (m_sync.mmcMaster())
+			m_sync.mmcStop(); // the machine control destination gets the stop (reference manual p. 1513)
 		sent(m_transport.stop());
 		m_link.stopped(played);
 	}
@@ -5834,6 +5926,19 @@ namespace gnubase::engine
 		m_link.startMoved(sendRecord(countInAt(m_transport.startPosition())));
 	}
 
+	void AudioEngine::refuseMmcSend(const std::string& command) const
+	{
+		throw CommandError("the machine control output " +
+			(m_sync.mmcOutput().empty() ? std::string("(none named in machineControl.output)") : m_sync.mmcOutput()) +
+			" is not connected: MMC master cannot send " + command);
+	}
+
+	void AudioEngine::syncSettingsChanged()
+	{
+		if (!m_sync.mmcPlayWaits())
+			m_recordWhenLocked = false; // MMC master no longer waits for the timecode: no record starts on a lock
+	}
+
 	void AudioEngine::record(bool on)
 	{
 		if (on && m_transport.countingIn())
@@ -5842,6 +5947,10 @@ namespace gnubase::engine
 			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
 				throw CommandError(
 					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
+		// Before anything is stopped or discarded: a record MMC master can't tell the machine about is refused, as
+		// a play is, whatever the timecode source is.
+		if (on && m_sync.mmcMaster() && !m_sync.mmcOutputConnected())
+			refuseMmcSend("record");
 		time::Samples from = -1;
 		if (on && !m_transport.playing())
 		{
@@ -5868,9 +5977,39 @@ namespace gnubase::engine
 		const bool played = m_transport.playing();
 		if (on && !played)
 		{
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			const time::Samples at = m_transport.startPosition(from); // where playback and recording start
+			if (m_sync.mmcPlayWaits())
+			{
+				// As a play that waits for the timecode: the machine gets locate, play and the record command, and
+				// recording starts where the timecode locks (p. 1513).
+				m_recordWhenLocked = true;
+				if (!m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+					!m_sync.mmcPlay() || !m_sync.mmcRecord(true))
+				{
+					m_recordWhenLocked = false;
+					refuseMmcSend("record");
+				}
+				return;
+			}
+			if (m_sync.mmcMaster())
+			{
+				// The machine gets locate and play as well, so that it starts and sends timecode back; a record it
+				// can't be told is refused, as a play is.
+				if (!m_sync.mmcLocate(at, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||
+					!m_sync.mmcPlay() || !m_sync.mmcRecord(true))
+					refuseMmcSend("record");
+			}
+			else
+			{
+				m_sync.mmcRecord(true); // nothing without MMC master
+			}
 			m_link.started(sendRecord(countIn, from)); // the peers play on through a Re-Record
 			return;
 		}
+		if (!on)
+			m_recordWhenLocked = false;
+		m_sync.mmcRecord(on);
 		sent(m_transport.record(on));
 		if (played && !m_transport.playing()) // off during a count-in
 			m_link.stopped(true);
@@ -5925,7 +6064,7 @@ namespace gnubase::engine
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
 			{"recordMode", g_recordModes.at(static_cast<size_t>(settings.recordMode))},
 			{"recordStart", g_recordStarts.at(static_cast<size_t>(settings.recordStart))},
-			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
+			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits() || m_recordWhenLocked},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
 			{"locates", m_transport.locates()},
 			{"arrangerJumps", m_transport.arrangerJumps()}, // the arranger turns while playing, counted on the same way
@@ -6352,6 +6491,11 @@ namespace gnubase::engine
 		// A start that Link's peers still hold back waits for the new position's place in the bar.
 		const HostTime at = m_transport.playing() && !m_transport.countingIn() ? linkStart(position) : 0;
 		sent(m_transport.locate(position, at));
+		if (m_sync.mmcMaster())
+		{
+			const RenderSnapshot& snapshot = m_snapshots.latest();
+			m_sync.mmcLocate(position, snapshot.sampleRate, snapshot.frameRate, snapshot.startTime);
+		}
 		m_link.startMoved(at);
 		if (m_transport.countingIn()) // again, so that it ends on the bar line where playback now starts
 			restartCountIn();
@@ -6685,8 +6829,10 @@ namespace gnubase::engine
 				const std::string setting = parameters.value("setting", "");
 				if (setting == "record")
 				{
-					// Also while it waits for where it starts, during the pre-roll: off cancels it (#583).
-					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits();
+					// Also while it waits for where it starts, during the pre-roll (#583), or for the timecode to
+					// lock while MMC master waits: off cancels it.
+					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits() ||
+						m_recordWhenLocked;
 					if (on)
 						unlocked(parameters, true);
 					// Re-Record: Record starts the recording that runs again.
@@ -6876,7 +7022,8 @@ namespace gnubase::engine
 				"After a locate the cursor is where it goes, even before the audio thread has applied it. countingIn: "
 				"the metronome counts in before a recording from stop (see transport.record); meanwhile playing is "
 				"true, and recording is whether recording starts where playback starts. recordWaiting: a recording "
-				"waits for where it starts, the end of the pre-roll or the punch in position; meanwhile "
+				"waits for where it starts, the end of the pre-roll or the punch in position, or for the incoming "
+				"timecode to lock while MMC master waits (sync.set machineControl); meanwhile "
 				"recording is false, and transport.toggle with record cancels it. laps: how often cycle playback "
 				"jumped from the right locator to the left one so far, counted on: a write pass that sees it change "
 				"has reached the right locator (reference manual p. 885). locates: how many locates were sent so far, "

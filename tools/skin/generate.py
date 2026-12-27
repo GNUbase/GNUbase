@@ -935,7 +935,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
         (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor, "
-         ".key-editor .project-cursor",
+         ".key-editor .project-cursor, .audio-part-editor .project-cursor",
          {"background-color": c["text"]}),
         # The punch points' handles in the ruler, in the record color (reference manual p. 319)
         (".event-display .punch-handle", {"background-color": c["danger"]}),

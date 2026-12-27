@@ -465,14 +465,51 @@ namespace gnubase::ui
 			std::string surroundPan;
 			std::string surroundRow;
 			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
-				if (engine::isSurroundPan(info.id) && info.id != engine::StripParameter::SurroundFront)
+				if (engine::isSurroundPan(info.id) && !engine::isSurroundDecoder(info.id) &&
+					info.id != engine::StripParameter::SurroundFront)
 				{
 					const char* key = engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront).key;
 					surroundRow += knob(std::string("surround.") + key, info.name.c_str(),
 						{info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
-					if (info.id % 3 == 2 || info.id == engine::stripParameters().back().id)
+					if (!surroundRow.empty() && info.id % 3 == 2)
 						surroundPan += row(std::exchange(surroundRow, {}));
 				}
+			if (!surroundRow.empty())
+				surroundPan += row(std::exchange(surroundRow, {}));
+			// The Ambisonics decoder's settings (pp. 858-861), shown on channels that decode an Ambisonics source to a
+			// speaker destination.
+			std::string decoderPan;
+			std::string decoderRow;
+			for (const engine::processors::ParameterInfo& info : engine::stripParameters())
+				if (engine::isSurroundDecoder(info.id))
+				{
+					const engine::SurroundField& field =
+						engine::g_surroundFields.at(info.id - engine::StripParameter::SurroundFront);
+					const std::string param = std::string("surround.") + field.key;
+					if (field.flag)
+					{
+						const std::string key = field.key;
+						const char* label = "Head";
+						if (key == "decoderFlipLeftRight")
+							label = "L/R";
+						else if (key == "decoderFlipFrontBack")
+							label = "F/B";
+						else if (key == "decoderFlipTopBottom")
+							label = "T/B";
+						else if (key == "decoderFrontFocus")
+							label = "Focus";
+						decoderRow += toggle(param, info.name.c_str(), label);
+					}
+					else
+					{
+						decoderRow += knob(param, info.name.c_str(), {info.minimum, info.maximum, info.defaultValue},
+							info.unit.c_str());
+					}
+					if (!decoderRow.empty() && (info.id - engine::StripParameter::DecoderFlipLeftRight) % 3 == 2)
+						decoderPan += row(std::exchange(decoderRow, {}));
+				}
+			if (!decoderRow.empty())
+				decoderPan += row(std::exchange(decoderRow, {}));
 			const auto reduction = [](const char* module)
 			{
 				return R"(<div class="mixer-reduction" title="Gain Reduction" module=")" + std::string(module) +
@@ -501,6 +538,7 @@ namespace gnubase::ui
 							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold, "dB") +
 							reduction("limiter"))) +
 				section("surround", "Surround Pan", hasSends ? surroundPan : std::string()) +
+				section("decoder", "Ambisonics Decoder", hasSends ? decoderPan : std::string()) +
 				section("sends", "Sends", hasSends ? sends : "");
 			if (cueSends)
 			{
@@ -659,6 +697,12 @@ namespace gnubase::ui
 			{"listen", "L"},
 		}};
 
+		// And its Read and Write for All Tracks buttons (pp. 447, 871): what they switch, their command and label.
+		constexpr std::array<std::tuple<const char*, const char*, const char*>, 2> g_automationSwitches = {{
+			{"read", "automation.readAll", "R"},
+			{"write", "automation.writeAll", "W"},
+		}};
+
 		bool held(const Rml::Event& event, const char* key)
 		{
 			return event.GetParameter<int>(key, 0) != 0;
@@ -688,6 +732,19 @@ namespace gnubase::ui
 				   }) ||
 			std::any_of(
 				tracks.begin(), tracks.end(), [&state](const Json& track) { return track.value(state, false); });
+	}
+
+	bool anyAutomation(const Json& project, const std::string& what)
+	{
+		const auto any = [&project](const char* kind, const std::string& flag)
+		{
+			const auto found = project.find(kind);
+			return found != project.end() &&
+				std::any_of(
+					found->begin(), found->end(), [&flag](const Json& each) { return each.value(flag, false); });
+		};
+		return any("automation", what) ||
+			(what == "write" && (any("tracks", "writeAutomation") || any("busses", "writeAutomation")));
 	}
 
 	bool takesNotes(const Json& project, const Json& track)
@@ -1024,6 +1081,12 @@ namespace gnubase::ui
 				rml += std::string(R"(<button class="toggle )") + state + R"(" deactivate=")" + state +
 					R"(" title="Deactivate All )" + title + R"( States">)" + label + "</button>";
 			}
+			// Activate/Deactivate Read and Write for All Tracks (reference manual pp. 447, 871).
+			for (const auto& [what, command, label] : g_automationSwitches)
+				rml += std::string(R"(<button class="toggle )") + what + R"(" automation-all=")" + what +
+					R"(" command=")" + command + R"(" onclick="gnubase.ui.command{command = ')" + command +
+					R"('}" title=")" + encode(m_strings.text(std::string("toolbar.") + what + "All")) + R"(">)" +
+					label + "</button>";
 			// The link group options (reference manual pp. 457-460), which work on the selected channels.
 			rml += R"(<button id="mixer-link-channels" link-selected="link" disabled="" )"
 				   R"(title="Link/Unlink Selected Channels">Link</button>)"
@@ -1312,26 +1375,31 @@ namespace gnubase::ui
 			m_binding.on("bus.volume.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
 		m_subscriptions.push_back(
 			m_binding.on("bus.sections.changed", [this](const engine::Event& event) { m_channelSteps.keep(event); }));
-		m_subscriptions.push_back(m_binding.on("channel.changed",
-			[this](const engine::Event& event)
+		const auto onStripChanged = [this](const engine::Event& event, const char* key, const char* list)
+		{
+			// The Channel Latency section follows what changes a channel's or a bus's latency: its slots, the strip
+			// limiter, whether it records. Nothing here changes m_project, so a reference into it is enough.
+			const Json& changed = event.data.at(key);
+			const Json* before = nullptr;
+			if (const auto items = m_project.find(list); items != m_project.end())
+				for (const Json& each : *items)
+					if (each.value("id", Json()) == changed.value("id", Json()))
+						before = &each;
+			const auto relevant = [](const Json& item)
 			{
-				// The Channel Latency section follows what changes a channel's latency: its slots, the strip
-				// limiter, whether it records. Nothing here changes m_project, so a reference into it is enough.
-				const Json& changed = event.data.at("channel");
-				const Json* before = nullptr;
-				if (const auto channels = m_project.find("channels"); channels != m_project.end())
-					for (const Json& each : *channels)
-						if (each.value("id", Json()) == changed.value("id", Json()))
-							before = &each;
-				const auto relevant = [](const Json& channel)
-				{
-					return Json{{"slots", channel.value("slots", Json::array())},
-						{"recordEnable", channel.value("recordEnable", false)},
-						{"limiter", channel.value("strip", Json::object()).value("limiter", Json::object())}};
-				};
-				if (before == nullptr || relevant(*before) != relevant(changed))
-					requestLatencies();
-			}));
+				return Json{{"slots", item.value("slots", Json::array())},
+					{"recordEnable", item.value("recordEnable", false)},
+					{"limiter", item.value("strip", Json::object()).value("limiter", Json::object())}};
+			};
+			if (before == nullptr || relevant(*before) != relevant(changed))
+				requestLatencies();
+		};
+		m_subscriptions.push_back(m_binding.on("channel.changed",
+			[onStripChanged](const engine::Event& event) { onStripChanged(event, "channel", "channels"); }));
+		m_subscriptions.push_back(m_binding.on(
+			"bus.changed", [onStripChanged](const engine::Event& event) { onStripChanged(event, "bus", "busses"); }));
+		m_subscriptions.push_back(m_binding.on("bus.sections.changed",
+			[onStripChanged](const engine::Event& event) { onStripChanged(event, "bus", "busses"); }));
 		// A slot's plugin became ready or changed its latency: the overview shows what it reports now.
 		m_subscriptions.push_back(m_binding.on("plugin.changed", [this](const engine::Event&) { requestLatencies(); }));
 		// The automation moves the faders, knobs and buttons (reference manual p. 873, #2874).
@@ -2156,6 +2224,11 @@ namespace gnubase::ui
 				continue;
 			button->SetClass("checked", anyChannelHas(m_project, state));
 		}
+		for (const auto& [what, command, label] : g_automationSwitches)
+			if (Rml::Element* button = m_root.get() != nullptr
+					? m_root.get()->QuerySelector(std::string(".mixer-toolbar button[automation-all=") + what + "]")
+					: nullptr)
+				button->SetClass("checked", anyAutomation(m_project, what));
 	}
 
 	void Mixer::showChannel(uint64_t id)
@@ -2718,8 +2791,8 @@ namespace gnubase::ui
 			}
 			rml += "</div>";
 			// The Channel Latency section (reference manual p. 498): the channel's total latency, and the button
-			// that opens the Channel Latency Overview. Only an audio channel has it.
-			if (audio)
+			// that opens the Channel Latency Overview. Only an audio channel or a bus has it.
+			if (audio || channel->bus != nullptr)
 				rml += R"(<div class="mixer-latency" section="latency" label="Channel Latency" default="hidden">)"
 					   R"(<span class="mixer-latency-value" title="Channel Latency"/>)"
 					   R"(<button class="mixer-latency-overview" latency-overview="" )"
@@ -3277,9 +3350,11 @@ namespace gnubase::ui
 			button->SetClass("checked", channel.frozen);
 		const engine::Panner panner = channel.channel != nullptr ? pannerOf(m_project, json) : engine::Panner::None;
 		strip.SetClass("combined", json.value("panner", std::string()) == "combined");
-		strip.SetClass(
-			"no-panner", channel.channel != nullptr && json.at("format") != "none" && panner == engine::Panner::None);
+		strip.SetClass("no-panner",
+			channel.channel != nullptr && json.at("format") != "none" &&
+				(panner == engine::Panner::None || panner == engine::Panner::Decoder));
 		strip.SetClass("surround", panner == engine::Panner::Surround);
+		strip.SetClass("decoder", panner == engine::Panner::Decoder);
 		showPanner(strip, channel, json, panner);
 		if (Rml::Element* link = strip.QuerySelector("[control=linkSendPanners]"))
 		{
@@ -4452,13 +4527,13 @@ namespace gnubase::ui
 	}
 
 	// The Channel Latency section and overview (#119, reference manual pp. 498-499): channel.latency for the shown
-	// channels, kept in m_latency by channel id.
+	// channels and busses, kept in m_latency by channel or bus id.
 	void Mixer::requestLatencies()
 	{
-		// The busses the mixer shows have no channel in the project, so no latency either.
 		std::vector<uint64_t> channels;
 		for (const MixerChannel& channel : m_channels)
-			if (channel.channel != nullptr && std::find(m_shown.begin(), m_shown.end(), channel.id) != m_shown.end())
+			if ((channel.channel != nullptr || channel.bus != nullptr) &&
+				std::find(m_shown.begin(), m_shown.end(), channel.id) != m_shown.end())
 				channels.push_back(channel.id);
 		if (channels.empty())
 		{

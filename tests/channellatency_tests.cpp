@@ -219,6 +219,71 @@ TEST_CASE("channel.latency reports the slots' plugins' latency, the strip's limi
 	CHECK_THAT(client.call("channel.latency", {{"channels", {999999}}}).error, ContainsSubstring("no channel"));
 }
 
+TEST_CASE("channel.latency reports a bus's inserts, limiter and panner, and what constraining does with them",
+	"[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	audioTrack(client);
+	ObjectId main = 0;
+	ObjectId input = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+	{
+		if (bus.at("parent") != 0)
+			continue;
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<ObjectId>();
+		if (bus.at("direction") == "input")
+			input = bus.at("id").get<ObjectId>();
+	}
+	REQUIRE(main != 0);
+	REQUIRE(input != 0);
+
+	// A bus without inserts or a limiter has only its panner, and no latency.
+	Json latency = latencyOf(client, main);
+	CHECK(latency.at("channel") == main);
+	CHECK(latency.at("total") == 0);
+	CHECK(latency.at("totalMs") == 0.0);
+	REQUIRE(latency.at("sources").size() == 1);
+	CHECK(sourceOf(latency, "panner").at("latency") == 0);
+
+	// An insert on the bus reports its latency.
+	const ObjectId slot = insert(client, main, "builtin:limiter");
+	waitForPlugin(client, slot, "active");
+	latency = latencyOf(client, main);
+	REQUIRE(latency.at("sources").size() == 2);
+	CHECK(sourceOf(latency, "insert").at("slot") == slot);
+	CHECK(sourceOf(latency, "insert").at("name") == "Limiter");
+	CHECK(sourceOf(latency, "insert").at("latency") == 48);
+	CHECK(sourceOf(latency, "insert").at("off") == false);
+	CHECK(latency.at("total") == 48);
+
+	// The bus's strip limiter adds its look-ahead too.
+	run(client, "bus.set", {{"bus", main}, {"strip", {{"limiter", {{"on", true}}}}}});
+	latency = latencyOf(client, main);
+	REQUIRE(latency.at("sources").size() == 3);
+	CHECK(sourceOf(latency, "strip").at("name") == "Limiter");
+	CHECK(sourceOf(latency, "strip").at("latency") == 48);
+	CHECK(latency.at("total") == 96);
+
+	// Constraining turns the main mix's insert off, as on an output channel; the strip limiter stays.
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	latency = latencyOf(client, main);
+	CHECK(sourceOf(latency, "insert").at("off") == true);
+	CHECK(sourceOf(latency, "insert").at("latency") == 0);
+	CHECK(sourceOf(latency, "strip").at("latency") == 48);
+	CHECK(latency.at("total") == 48);
+
+	// An input bus's inserts are not on a live path: constraining leaves them on.
+	const ObjectId inputSlot = insert(client, input, "builtin:limiter");
+	waitForPlugin(client, inputSlot, "active");
+	latency = latencyOf(client, input);
+	CHECK(sourceOf(latency, "insert").at("off") == false);
+	CHECK(sourceOf(latency, "insert").at("latency") == 48);
+	CHECK(latency.at("total") == 48);
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("channel.latency shows what the latency test plugin reports from its host process", "[integration]")
 {

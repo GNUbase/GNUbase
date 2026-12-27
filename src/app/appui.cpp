@@ -265,7 +265,8 @@ namespace gnubase::app
 				"editor.",
 				nullptr},
 			{"view.autoScroll",
-				"Switches the auto-scroll of the project window, or of the focused key or drum editor, on or off.",
+				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
+				"or off.",
 				"F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
@@ -522,7 +523,7 @@ namespace gnubase::app
 			{"track.removeSelected",
 				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
 				"is off.",
-				nullptr},
+				nullptr}, // Shift+Delete, everywhere (setupTrackKeys)
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			// The selected tracks' switches (reference manual pp. 1563-1564).
 			{"track.muteSelected", "Mutes the selected tracks, or unmutes them if every one is muted.", "M"},
@@ -716,7 +717,17 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
+					[this](uint64_t channel, bool generic)
+					{
+						m_shell.post(
+							[this, channel, generic]
+							{
+								if (generic)
+									openInstrumentPanel(channel);
+								else
+									editInstrument(channel);
+							});
+					},
 					[this](uint64_t track)
 					{
 						m_shell.post(
@@ -760,6 +771,7 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
+		m_keys.bind({"F11", "window.instrumentRack"});
 		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 566, 983-984): the plug-in
 		// windows are the instrument panels and the open plugin editors. Hiding minimizes the panels and hides the
 		// editors' windows; the command shows them again while it is checked.
@@ -1024,6 +1036,7 @@ namespace gnubase::app
 		addKeyCommandsDialog();
 		addSettingsWindow();
 		addWorkspaces();
+		addAutomationCommands();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1241,6 +1254,9 @@ namespace gnubase::app
 		m_keys.bind({"Mod+T", "window.tempoTrack"});
 		m_keys.add({"window.arranger", "Opens or closes the arranger editor.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleArranger(); }); }});
+		m_keys.add({"window.admAuthoring", "Opens or closes the ADM authoring window.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_shell.post([this] { toggleAdmAuthoring(); }); }});
 		m_keys.add({"window.controlRoom", "Opens or closes the Control Room window.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleControlRoom(); }); }});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
@@ -1508,6 +1524,7 @@ namespace gnubase::app
 				else
 					m_docking.open("chordPads");
 			}});
+		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -1728,6 +1745,7 @@ namespace gnubase::app
 			"start "
 			"time, length, time display, pan law and maximum volume.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("projectSetup"); }});
+		m_keys.bind({"Shift+S", "window.projectSetup"});
 		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
@@ -1748,6 +1766,14 @@ namespace gnubase::app
 				const std::optional<double> seconds =
 					ui::parseTime(ui::TimeFormat::Timecode, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
+			});
+		// For panels that measure how long a button was held, like the control room's Talk: seconds since the UI
+		// started, with fractions, where os.time counts whole seconds only.
+		m_lua.addFunction("ui.elapsedTime",
+			[](const engine::Json&)
+			{
+				auto* system = Rml::GetSystemInterface();
+				return engine::Json(system != nullptr ? system->GetElapsedTime() : 0.0);
 			});
 		m_keys.add({"window.preferences",
 			"Opens the settings window on the user's preferences, page by page, with their presets.",
@@ -2073,6 +2099,7 @@ namespace gnubase::app
 		m_keys.add({"project.addTrack", "Opens the add track dialog.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "add-track.rml", m_addTrack, below()); }});
+		m_keys.bind({"T", "project.addTrack"});
 		// Add Sampler Track (reference manual pp. 143-144): the add track dialog's Sampler page.
 		m_keys.add({"project.addSamplerTrack", "Opens the add track dialog on its Sampler page.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
@@ -2214,9 +2241,9 @@ namespace gnubase::app
 					if (bindInEditor(command.id, list))
 						m_keys.bind(
 							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
-				// F switches the focused key or drum editor's own auto-scroll (pp. 316, 1192).
+				// F switches the focused key, drum or audio part editor's own auto-scroll (pp. 316, 1192, 693-694).
 				if (std::string(command.id) == "view.autoScroll")
-					for (const char* zone : {"keyEditor", "controllerLanes"})
+					for (const char* zone : {"keyEditor", "controllerLanes", "audioPartEditor"})
 						m_keys.bind({command.keys, command.id, engine::Json::object(), zone});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
@@ -2257,6 +2284,7 @@ namespace gnubase::app
 				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
+		addExtensions();
 		addHarmonyVoices();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
 		for (const ProjectCommand& command : g_trackCommands)
@@ -2266,12 +2294,17 @@ namespace gnubase::app
 				m_keys.add({command.id, command.description,
 					[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "track-controls.rml"); }});
 			else
-				m_keys.add(
-					{command.id, command.description, [this, id = std::string(command.id)](ui::Window&, Rml::Element*)
-						{
-							if (m_trackList)
-								m_trackList->actions().at(id)();
-						}});
+				m_keys.add({command.id, command.description,
+					[this, id = std::string(command.id)](ui::Window& window, Rml::Element*)
+					{
+						if (!m_trackList)
+							return;
+						m_trackList->actions().at(id)();
+						// The question about tracks that aren't empty is in the project window, which may be behind
+						// the window the key was pressed in.
+						if (id == "track.removeSelected" && m_trackList->asksToRemove() && window.id() != m_main.id())
+							m_shell.raise(m_main.id());
+					}});
 			// The commands for selected tracks wait for a selection, Enable and Disable Group Channel for a selected
 			// folder they change.
 			const bool selected =
@@ -2318,6 +2351,25 @@ namespace gnubase::app
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}
+		// Not in the project zone: a key the user gave either works everywhere and has to replace this one.
+		m_keys.bind({"Shift+Delete", "track.removeSelected"});
+		// Not where something else is selected and deleted, such as notes, clips or pads: the user would mean that.
+		m_keys.keepDefaultKeysOut("track.removeSelected",
+			[this](const ui::Window& window, const Rml::Element* focus)
+			{
+				for (const ui::WindowId own :
+					{m_editor.window, m_sampleEditor.window, m_tempoWindow, m_arrangerWindow, m_settingsWindow})
+					if (window.id() == own)
+						return true;
+				for (const Rml::Element* element = focus; element != nullptr; element = element->GetParentNode())
+				{
+					const auto panel = element->GetAttribute<Rml::String>("panel", "");
+					if (panel == "editor" || panel == "pool" || panel == "chordPads" || panel == "sampler" ||
+						element->GetAttribute<Rml::String>("focuszone", "") == "inPlace")
+						return true;
+				}
+				return false;
+			});
 		for (const ProjectCommand& command : g_trackVersionCommands)
 		{
 			m_keys.add(
@@ -3110,7 +3162,14 @@ namespace gnubase::app
 			instances.push_back(entry.instance);
 		}
 		for (const uint64_t instance : instances)
-			m_binding.send("pluginhost.reload", {{"instance", instance}});
+			m_binding.send("pluginhost.reload", {{"instance", instance}},
+				[this, instance](const engine::Result& result)
+				{
+					// An instance that is gone, such as that of an extension's editor, has nothing left to reload.
+					if (!result.ok())
+						pluginReloaded({{"instance", instance}, {"error", result.error}},
+							result.error == "no plugin instance " + std::to_string(instance));
+				});
 	}
 
 	void AppUi::pluginReloaded(const engine::Json& recovery, bool recovered)
@@ -3446,6 +3505,7 @@ namespace gnubase::app
 		m_statusLine.reset();
 		m_workspacesMenu.reset();
 		m_recentProjectsMenu.reset();
+		m_extensionsMenu.reset();
 		m_menu.reset();
 		m_eventDisplay.reset();
 		m_transportBar.reset();
@@ -3579,6 +3639,10 @@ namespace gnubase::app
 		if (Rml::Element* recent = document.GetElementById("recent-projects-menu"))
 			m_recentProjectsMenu = std::make_unique<ui::RecentProjectsMenu>(
 				m_binding, *recent, [this](const std::string& file) { m_files.openFile(m_main, file); });
+		if (Rml::Element* extensions = document.GetElementById("extensions-menu"))
+			m_extensionsMenu = std::make_unique<ui::ExtensionsMenu>(m_binding, m_strings, *extensions,
+				[this](const std::string& plugin)
+				{ changeExtensions(m_main, processTarget(m_main, nullptr), plugin); });
 		m_markerLines = std::make_unique<ui::MarkerLines>(*m_eventDisplay, m_binding, m_projectReads);
 		m_tempoLane = std::make_unique<ui::TempoLane>(*m_eventDisplay, m_binding);
 		m_signatureLane = std::make_unique<ui::SignatureLane>(*m_eventDisplay, m_binding, m_strings);
@@ -3870,6 +3934,18 @@ namespace gnubase::app
 			return;
 		}
 		openWindow(m_arrangerWindow, "arranger", "Arranger", {640, 360}, "arranger-editor.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleAdmAuthoring()
+	{
+		if (m_shell.find(m_admWindow) != nullptr)
+		{
+			m_shell.close(m_admWindow);
+			m_docking.saveWindows();
+			return;
+		}
+		openWindow(m_admWindow, "admAuthoring", m_strings.text("adm.title"), {760, 420}, "adm-authoring.rml").Show();
 		m_docking.saveWindows();
 	}
 
@@ -5741,11 +5817,18 @@ namespace gnubase::app
 				return;
 			}
 		if (id == "view.autoScroll")
+		{
 			if (ui::KeyEditor* keys = keyEditorOf(zone); keys != nullptr && keys->hasRuler())
 			{
 				keys->toggleAutoScroll();
 				return;
 			}
+			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))
+			{
+				audio->toggleAutoScroll();
+				return;
+			}
+		}
 		// The nudge commands act on the focused audio part editor's selected events.
 		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
 			if (ui::AudioPartEditor* audio = audioPartEditorOf(zone))

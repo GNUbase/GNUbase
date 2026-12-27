@@ -64,6 +64,7 @@ namespace gnubase::engine
 				{ChannelFormat::Ambisonics1, "1OA", ambisonics(4)},
 				{ChannelFormat::Ambisonics2, "2OA", ambisonics(9)},
 				{ChannelFormat::Ambisonics3, "3OA", ambisonics(16)},
+				{ChannelFormat::Ambisonics4, "4OA", ambisonics(25)},
 			};
 			return table;
 		}
@@ -99,7 +100,8 @@ namespace gnubase::engine
 	{
 		constexpr const char* names[] = {"M", "L", "R", "C", "LFE", "Ls", "Rs", "Cs", "Sl", "Sr", "Tfl", "Tfr", "Tbl",
 			"Tbr", "Tsl", "Tsr", "ACN0", "ACN1", "ACN2", "ACN3", "ACN4", "ACN5", "ACN6", "ACN7", "ACN8", "ACN9",
-			"ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15"};
+			"ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15", "ACN16", "ACN17", "ACN18", "ACN19", "ACN20", "ACN21",
+			"ACN22", "ACN23", "ACN24"};
 		return names[static_cast<size_t>(speaker)];
 	}
 
@@ -286,7 +288,7 @@ namespace gnubase::engine
 
 	ChannelFormat pannerOutput(Panner panner, ChannelFormat destination)
 	{
-		if (panner == Panner::Surround)
+		if (panner == Panner::Surround || panner == Panner::Decoder)
 			return destination;
 		return panner == Panner::Mono ? ChannelFormat::Stereo : ChannelFormat::None;
 	}
@@ -300,12 +302,14 @@ namespace gnubase::engine
 			return Panner::Stereo;
 		if ((channel == ChannelFormat::Mono || channel == ChannelFormat::Stereo) && channelCount(destination) > 2)
 			return Panner::Surround;
+		if (ambisonicsOrder(channel) > 0 && destination != ChannelFormat::None && ambisonicsOrder(destination) == 0)
+			return Panner::Decoder;
 		return Panner::None;
 	}
 
 	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination)
 	{
 		const Panner panner = pannerFor(channel, destination);
-		return panner == Panner::Surround ? Panner::None : panner;
+		return panner == Panner::Surround || panner == Panner::Decoder ? Panner::None : panner;
 	}
 }

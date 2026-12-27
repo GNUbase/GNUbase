@@ -31,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -2579,7 +2580,18 @@ namespace
 			return options;
 		}
 
-		LateParams() : hosts(options())
+		// Deadlines that let a block the plugin holds return late after 100 ms, without the plugin failing as hung.
+		static plugins::HostManager::Options heldOptions()
+		{
+			plugins::HostManager::Options result = options();
+			result.deadlines.offline = std::chrono::milliseconds(100);
+			result.deadlines.hang = std::chrono::minutes(5);
+			return result;
+		}
+
+		LateParams() : LateParams(options()) {}
+
+		explicit LateParams(const plugins::HostManager::Options& chosen) : hosts(chosen)
 		{
 			auto created = hosts.create({"test:lateparams", "", "GNUbase"}, &host);
 			REQUIRE(created->init());
@@ -2987,6 +2999,74 @@ TEST_CASE("a rescan that read an older value doesn't replace a flushed one", "[i
 	CHECK(late.saved(1) == 12);
 }
 
+TEST_CASE("a block the host never got survives a state load that reports other values", "[integration]")
+{
+	LateParams late(LateParams::heldOptions());
+	// The plugin holds its first block until the test asks for a text of Hold, so the host's block ring fills: the
+	// third block's value never reaches the host and waits in the proxy.
+	late.block({{8, 3.0}});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path gate = dir.path() / "hold";
+	std::ofstream(gate).close();
+	const std::filesystem::path entered = dir.path() / "hold.entered";
+	std::vector<uint8_t> state(8, 0);
+	state[0] = 5;
+	const std::string name = gate.u8string();
+	state.insert(state.end(), name.begin(), name.end());
+	std::future<bool> loaded = std::async(std::launch::async, [&late, &state]
+		{ return late.remote->loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project); });
+	LateParams::waitUntil(
+		[&entered]
+		{
+			std::error_code error;
+			return std::filesystem::exists(entered, error);
+		});
+	late.block({{1, 11.0}}); // queued behind the held block
+	late.block({{1, 12.0}}); // kept in the proxy: the host's block ring is full
+	std::filesystem::remove(gate);
+	REQUIRE(loaded.get());
+	CHECK(late.value(1) == 12.0);
+
+	// Once the plugin goes on, the kept value reaches it too.
+	std::string text;
+	REQUIRE(late.remote->paramValueToText(8, 3.5, text));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	int saved = 0;
+	while ((saved = late.saved(1)) != 12 && std::chrono::steady_clock::now() < deadline)
+		late.block();
+	CHECK(saved == 12);
+	CHECK(late.value(1) == 12.0);
+}
+
+TEST_CASE("a flushed value around a state load stays in the mirror and reaches the plugin", "[integration]")
+{
+	LateParams late;
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path gate = dir.path() / "hold";
+	std::ofstream(gate).close();
+	const std::filesystem::path entered = dir.path() / "hold.entered";
+	std::vector<uint8_t> state(8, 0);
+	state[0] = 5;
+	const std::string name = gate.u8string();
+	state.insert(state.end(), name.begin(), name.end());
+	std::future<bool> loaded = std::async(std::launch::async, [&late, &state]
+		{ return late.remote->loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project); });
+	LateParams::waitUntil(
+		[&entered]
+		{
+			std::error_code error;
+			return std::filesystem::exists(entered, error);
+		});
+	std::thread flush([&late] { late.flush(1, 12.0); });
+	LateParams::waitUntil([&late] { return late.value(1) == 12.0; });
+	std::filesystem::remove(gate);
+	REQUIRE(loaded.get());
+	flush.join();
+	CHECK(late.value(1) == 12.0);
+	late.block();
+	CHECK(late.saved(1) == 12);
+}
+
 TEST_CASE("values flushed while an inactive plugin moves reach its new instance", "[integration]")
 {
 	std::map<uint32_t, double> values;
@@ -3247,5 +3327,36 @@ TEST_CASE(
 	}
 	CHECK(arrived);
 	CHECK(remote.failure() == gnubase::plugin::remote::Failure::None);
+}
+
+TEST_CASE("a state load that changes an unsorted parameter list keeps a waiting value with its own parameter",
+	"[integration]")
+{
+	plugins::HostManager hosts(LateParams::heldOptions());
+	TestHost host;
+	auto created = hosts.create({"test:reorder", "", "GNUbase"}, &host);
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(slot.activate(48000.0, 128));
+	// A block longer than the offline deadline leaves its value for parameter 50 waiting in the proxy.
+	slot.setParameters({{50, 7.0}, {20, 1.0}});
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	processBlock(slot, left, right);
+	remote.deactivate();
+	// The load changes the list to 50, then 10, and reports its own values for them.
+	std::vector<uint8_t> state(2 * sizeof(double));
+	const double reported50 = 1.0;
+	const double reported10 = 2.0;
+	std::memcpy(state.data(), &reported50, sizeof(double));
+	std::memcpy(state.data() + sizeof(double), &reported10, sizeof(double));
+	REQUIRE(remote.loadState(state.data(), state.size(), gnubase::plugin::StateContext::Project));
+	double value = 0.0;
+	REQUIRE(remote.paramValue(50, value));
+	CHECK(value == 7.0);
+	REQUIRE(remote.paramValue(10, value));
+	CHECK(value == 2.0);
 }
 #endif
