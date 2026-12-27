@@ -366,10 +366,10 @@ namespace gnubase::engine::midi
 					"channel.set", project, {{"channel", channelId}, {state, change.at("value").get<bool>()}}, context);
 				++applied;
 			}
-			catch (const CommandError&)
+			catch (const CommandError&) // NOLINT(bugprone-empty-catch): the channel doesn't have that state
 			{
-				// The channel doesn't have that state (record arm on a group or effect channel, listen on a MIDI
-				// channel): skip it, as a parameter that is gone, so that the rest of the batch still applies.
+				// Record arm on a group or effect channel, listen on a MIDI channel: skip it, as a parameter that
+				// is gone, so that the rest of the batch still applies.
 			}
 		}
 	}

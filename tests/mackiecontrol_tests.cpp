@@ -531,6 +531,7 @@ TEST_CASE("the Mackie Control echoes the fader messages back, as its servo loop 
 	Device device;
 	Client& client = *device.client;
 	std::vector<TestTrack> tracks;
+	tracks.reserve(2);
 	for (int index = 0; index < 2; ++index)
 		tracks.push_back(addTrack(client));
 	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
@@ -562,6 +563,7 @@ TEST_CASE("the Mackie Control's SELECT announces every press and follows the pro
 	Engine engine(gnubase::audio::makeBackends());
 	Client client(engine);
 	std::vector<TestTrack> tracks;
+	tracks.reserve(6);
 	for (int index = 0; index < 6; ++index)
 		tracks.push_back(addTrack(client));
 	addDevice(client);
@@ -614,6 +616,7 @@ TEST_CASE("the Mackie Control's SELECT LED follows its channel", "[integration]"
 	Device device;
 	Client& client = *device.client;
 	std::vector<TestTrack> tracks;
+	tracks.reserve(4);
 	for (int index = 0; index < 4; ++index)
 		tracks.push_back(addTrack(client));
 	addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
@@ -635,6 +638,7 @@ TEST_CASE("the Mackie Control's channel set is held when channels go away", "[in
 	Device device;
 	Client& client = *device.client;
 	std::vector<TestTrack> tracks;
+	tracks.reserve(10);
 	for (int index = 0; index < 10; ++index)
 		tracks.push_back(addTrack(client));
 	const int unit = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
@@ -667,6 +671,7 @@ TEST_CASE("a refused button on a Mackie Control strip loses none of the batch", 
 	Client client(engine);
 	run(client, "track.add", {{"type", "group"}}); // strip 0: a group channel has no record arm
 	std::vector<TestTrack> tracks;
+	tracks.reserve(10);
 	for (int index = 0; index < 10; ++index)
 		tracks.push_back(addTrack(client)); // strips 1 to 8, 11 channels in all
 	addDevice(client);
