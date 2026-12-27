@@ -1771,6 +1771,9 @@ namespace gnubase::engine
 
 	void ListenStrip::process(const graph::ProcessContext& context) noexcept
 	{
+		if (m_tap) // PFL: the channel's pre-fader tap, before its fader and pan, instead of its output
+			for (int c = 0; c < std::min(context.channels, m_tap->channels()); ++c)
+				std::memcpy(context.audio[c], m_tap->channel(c), context.frames * sizeof(float));
 		if (context.frames == 0)
 			return;
 		float gain = m_state->listenGain.load(std::memory_order_relaxed);

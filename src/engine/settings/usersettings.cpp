@@ -924,6 +924,15 @@ namespace gnubase::engine::settings
 					"added to the project by importing (audioFile.import) or recording (recording.add), its clip's "
 					"hitpoints are detected automatically, as clip.detectHitpoints does, in a job of its own.",
 					Json{{"type", "boolean"}}, true, true},
+				{"editing.automationFollowsEvents",
+					"Automation Follows Events (reference manual p. 874): the automation of moved events and parts "
+					"moves "
+					"along. automation.set's followsEvents, which sets it.",
+					Json{{"type", "boolean"}}, false},
+				{"editing.automationWriteMode",
+					"The global automation write mode (reference manual pp. 885-887): touch, latch or crossover. "
+					"automation.set's writeMode, which sets it.",
+					Json{{"type", "string"}, {"enum", {"touch", "latch", "crossover"}}}, "latch"},
 				{"editing.autoTrackColor",
 					"The color new tracks get when none is given (reference manual p. 1621): default (the default "
 					"color), previous (the color of the track above), previousPlusOne (the color after that one in "
@@ -1545,6 +1554,23 @@ namespace gnubase::engine::settings
 					"plugin.clearDefaultPreset and plugin.defaultPresets change and list them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"minLength", 1}}}},
 					Json::object()},
+				{"plugins.presetFavorites",
+					"The plugin presets marked as favorites (plugin.setPresetFavorite), by plugin id: each preset's "
+					"source (plugin or user), name, location and key identify it, and favorite is true to list it "
+					"under Favorites or false to unmark one the plugin itself reports as a favorite. plugin.presets "
+					"reports the mark in each preset's favorite flag.",
+					Json{{"type", "object"},
+						{"additionalProperties",
+							{{"type", "array"},
+								{"items",
+									{{"type", "object"}, {"additionalProperties", false},
+										{"required", Json::array({"source", "favorite"})},
+										{"properties",
+											{{"source", {{"type", "string"}, {"enum", {"plugin", "user"}}}},
+												{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
+												{"key", {{"type", "string"}}},
+												{"favorite", {{"type", "boolean"}}}}}}}}}},
+					Json::object()},
 				{"plugins.hidden",
 					"The plug-ins the plugin manager window hides from all collections (reference manual p. 1005), "
 					"by id: they stay out of the selectors (plugins.setHidden).",
@@ -1913,7 +1939,9 @@ namespace gnubase::engine::settings
 					"cursor while playing; mode, page (Page Scroll, the default) or stationary (Stationary Cursor); "
 					"suspendWhenEditing, Suspend Auto-Scroll when Editing. What it leaves out is off.",
 					autoScrollSchema(), Json::object()},
-				{"ui.editorAutoScroll", "The key and drum editors' auto-scroll (pp. 1192, 1224), as ui.autoScroll.",
+				{"ui.editorAutoScroll",
+					"The key, drum and audio part editors' auto-scroll (pp. 316, 1192, 1224), as "
+					"ui.autoScroll.",
 					autoScrollSchema(), Json::object()},
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
@@ -2206,6 +2234,11 @@ namespace gnubase::engine::settings
 					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
 					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
+				{"ui.talkHold",
+					"How long the Talk button of the Control Room window must be held down for momentary talkback, in "
+					"seconds; a shorter click latches the talkback on or off (reference manual p. 528, "
+					"docs/features/control-room.md).",
+					Json{{"type", "number"}, {"minimum", 0}}, 1.0},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",
