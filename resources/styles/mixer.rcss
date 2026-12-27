@@ -21,7 +21,7 @@
 
 .mixer-toolbar button
 {
-	margin-right: 4dp;
+	margin-right: 2dp; /* so that all of them fit the default window */
 }
 
 menu input.mixer-find-search
@@ -538,7 +538,8 @@ menu input.mixer-find-search
 	display: inline-block;
 }
 
-.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround
+.mixer-channel.surround .mixer-pan-side, .mixer-channel:not(.surround) .mixer-surround,
+.mixer-channel:not(.decoder) .mixer-decoder
 {
 	display: none;
 }

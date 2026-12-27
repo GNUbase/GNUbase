@@ -76,6 +76,7 @@ namespace gnubase::engine
 		midi::InputTransformerModules inputTransformer;
 		std::vector<LayeredInstrument> layered;
 		std::vector<Modulator> modulators;
+		AdmStructure adm;
 	};
 
 	// How a project changed, object by object. The id counter is left out on purpose: undoing an addition doesn't

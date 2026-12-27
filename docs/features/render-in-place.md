@@ -76,6 +76,11 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   up to `inserts`, or the instrument up to `source`), so the frozen track plays at the same project positions as before
   freezing. Then the track is frozen: `Track::frozen` holds the file, its sample rate, channels and length, saved in the
   project's GNUbase entry. One undo step.
+- **Active instrument outputs** freeze together with their instrument. One offline pass captures the main output and
+  every active return to separate files, from the instrument's first project sample through its notes and tail. Include
+  Inserts for Instrument Tracks applies to each of those channels. Their faders, pans, EQ, sends, mute and solo remain
+  live. Either the instrument or one of its returns can select the whole instrument for freezing or unfreezing. A native
+  project saves the individual freeze files along with their output relationships.
 - **`includeInserts: false`** (Include Inserts for Instrument Tracks off, p. 992) renders a track instrument or rack
   return at `source`: the file holds the instrument only, and `frozen.inserts` is false. The frozen track then plays its
   pre section, pre-fader slots and post-fader slots on the file, with their automation, so they stay editable and the
@@ -90,6 +95,13 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   track null-tests against the live render, sample-aligned, also with plugin latency (#71): the test renders a project
   with a frozen audio track and an instrument track, each with an insert and strip settings, and compares it with the
   live render, before freezing and after unfreezing.
+- **The track's delay** (#2930, [playback.md](playback.md)) is in the files: freeze and render in place render the
+  events where it plays them. A frozen track then plays its file without the delay and refuses another one
+  (`channel.set`), and the tracks that render in place adds have none. A range is where the events play:
+  `sourceEvents: mute` mutes, and cuts, those of each rendered track that its delay plays there, a frozen track's too,
+  but not the parts of the MIDI tracks that play a rendered instrument. A part whose notes a negative delay holds at the
+  project's start is rendered to the end of those. The mute goes by the parts, not by those notes, which keep their
+  length: of a range that starts after the project's start it can mute too little or too much of such a part.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
   whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). The track list and the inspector disable
@@ -352,3 +364,7 @@ The standalone-return freeze regressions also cover routed MIDI outputs and send
 tail, source monitor/record flags, protected input edits during a held job, cancellation without document/history
 changes or leftover files, saved-project restoration and undo/redo. The null tests with and without inserts run for both
 instrument types.
+
+`tests/instrumenthosting_tests.cpp` also freezes three active outputs of a hosted track and of a standalone rack
+instrument, with Include Inserts on and off. It checks the three files, compares frozen playback and solos with the live
+instrument, and checks return mute, save/load, unfreeze from a return and undo.

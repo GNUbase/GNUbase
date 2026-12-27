@@ -282,6 +282,7 @@ namespace gnubase::engine
 	// The project document, its commands, its undo history and its render snapshots. The commands run on the engine's
 	// command thread, the only thread that touches the document; every command that changes it records an undo step
 	// and publishes a new render snapshot for the audio thread.
+	class ExtensionEditors;
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
@@ -342,6 +343,10 @@ namespace gnubase::engine
 		// Sets the history's maximum number of undo steps from the user setting editing.maxUndoSteps (reference manual
 		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
 		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
+		// Takes the user settings editing.automationFollowsEvents and editing.automationWriteMode, which automation.get
+		// and automation.set carry too, none for one that stays; with context emits automation.changed if they changed.
+		void setAutomationUserSettings(std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode,
+			CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.
@@ -418,6 +423,8 @@ namespace gnubase::engine
 		void announceTitle(CommandContext& context);
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).
 		uint64_t openedRevision() const { return m_openedRevision; }
+		// The open editors of clips' extensions (#185), once the commands are registered.
+		ExtensionEditors& extensionEditors() { return *m_extensionEditors; }
 
 		rt::SnapshotPublisher<RenderSnapshot>& snapshots() { return m_snapshots; }
 
@@ -449,6 +456,10 @@ namespace gnubase::engine
 		void setSlotOutputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> outputs)
 		{
 			m_slotOutputs = std::move(outputs);
+		}
+		void setSlotSideChainInputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> inputs)
+		{
+			m_slotSideChainInputs = std::move(inputs);
 		}
 		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
 		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
@@ -531,6 +542,16 @@ namespace gnubase::engine
 		{
 			m_midiOutput = std::move(play);
 		}
+		// Engine wires the media library here: says whether a file's media library tag makes audio events from it start
+		// with Global Transpose Independent (drums or effects, reference manual p. 421).
+		void setMediaTagCheck(std::function<bool(const std::string& file)> tagged)
+		{
+			m_mediaTagCheck = std::move(tagged);
+		}
+		bool mediaTaggedDrumsOrEffects(const std::string& file) const
+		{
+			return m_mediaTagCheck && m_mediaTagCheck(file);
+		}
 		// False if no such port is present.
 		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message) const
 		{
@@ -588,7 +609,9 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingLoad(
 				ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)>
 				load;
-			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
+			std::function<plugins::SlotInstances::PendingSave(
+				ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)>
+				saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 			// Gives the slot's plugin the state back that it had before the last load.
@@ -965,6 +988,7 @@ namespace gnubase::engine
 		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
 		std::string m_quickControlGlobalRemoteInputKey;
 		std::function<bool(const std::string&, const audio::MidiMessage&)> m_midiOutput; // setMidiOutput
+		std::function<bool(const std::string&)> m_mediaTagCheck;                         // setMediaTagCheck
 		std::vector<std::function<void(CommandContext&)>> m_remoteFeedback;              // addRemoteFeedback
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
@@ -1007,6 +1031,10 @@ namespace gnubase::engine
 		void announceWriting(CommandContext& context);
 		// What automation.get returns and automation.changed carries.
 		Json automationSettingsJson() const;
+		// Saves followsEvents and the write mode as user settings if a command changed them from before.
+		void keepAutomationUserSettings(
+			Engine& engine, CommandContext& context, const AutomationUserSettings& before) const;
+		Json switchAllAutomation(Project& project, CommandContext& context); // automation.switchAll
 		std::vector<ObjectId> m_announcedWriting;
 		// The writing lanes' deviations from their previous curves, as automation.get's writingDeltas, which the same
 		// announcement carries.
@@ -1122,6 +1150,7 @@ namespace gnubase::engine
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
+		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotSideChainInputs;
 		struct PendingDefaultQuickControls
 		{
 			ObjectId channel = 0;
@@ -1176,5 +1205,6 @@ namespace gnubase::engine
 		std::function<bool()> m_records; // setRecords
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
+		std::unique_ptr<ExtensionEditors> m_extensionEditors; // last: it uses the project
 	};
 }

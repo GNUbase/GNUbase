@@ -158,10 +158,16 @@ and regular instrument tracks.
 Edit Instrument opens a hosted instrument's own editor for an instrument track or return whose instrument is a
 third-party plug-in, like the Inserts rack's edit button, and shows it again when Window > Hide Plug-in Windows hid it;
 if the plug-in has no editor or can't open it, and for a built-in track instrument or return, it opens a separate
-generic control panel (reference manual pp. 982–988). Opening it again raises the same window. Each panel shows the
-track and instrument names, editable parameter values and the instrument's factory programs. Parameter edits share the
-engine's undo history; successive wheel or drag changes in one gesture form one undo step. Programs and changes from
-other clients update the displayed controls.
+generic control panel (reference manual pp. 982–988). Right-click Edit Instrument on a hosted rack entry and choose
+Switch to Generic Editor to open that panel directly. Opening it again raises the same window. Each panel shows the
+track and instrument names and editable parameters from `parameter.list`. Built-in instruments with factory programs
+also show their program selector. Parameter edits share the engine's undo history. Successive wheel or drag changes in
+one gesture form one undo step. On continuous hosted parameters, the wheel and arrow keys move one hundredth of the
+range per step. Programs, presets and parameter changes update the displayed controls. A hosted panel that opens while a
+plug-in is loading fills in its controls when the engine reports the parameters. It follows numeric changes from the
+channel and the plug-in, and refreshes the list when parameter metadata, the instrument, its preset or its bank changes.
+If an engine query delivers another refresh while one is already running, the panel keeps the newer controls and
+continues to use the loaded instrument's A/B commands.
 
 Active in a rack slot or its panel activates or deactivates the loaded instrument's live source (reference manual pp.
 982, 987). Deactivation removes the source processor from the live graph, while keeping the instrument, its parameters,
@@ -191,10 +197,12 @@ values; sample references, drum pads, routing and automation are shared. Each op
 and rack follow changes from other clients.
 
 The engine commands are `instrument.setActive` (`channel`, `active`), `instrument.switchSettings` (`channel`) and
-`instrument.copySettingsToOther` (`channel`). Each returns the changed `channel` and emits `channel.changed`. They
-require a loaded built-in instrument on an instrument track or standalone return. Native project data saves
-`instrumentActive`, `settingsB` and `otherParameters`; projects without the activation flag load as active, and
-instruments without bank data use A.
+`instrument.copySettingsToOther` (`channel`) for built-in instruments. Each returns the changed `channel` and emits
+`channel.changed`. For hosted instruments, the rack and generic panel use `plugin.compare` and `plugin.applyCompare`
+with the instrument's channel as the slot. These background jobs save and restore the plug-in state and parameter
+values. Each completion reports the channel and updates the bank shown in both views. Native project data saves
+`instrumentActive`, `settingsB`, `otherParameters` and hosted instruments' `otherInstrumentState`. Projects without the
+activation flag load as active, and instruments without bank data use A.
 
 Read toggles reading the instrument's existing automation lanes in one undo step, leaves other automation targets and
 write flags unchanged and follows lane changes from other clients. The button shows its enabled state when all
@@ -213,10 +221,10 @@ sends its `parameter.set` commands in one undoable transaction; subsequent sourc
 It copies parameter values only, leaving samples, drum-pad assignments, routing and automation lanes alone. The
 clipboard lasts for the application session and can be used after the source panel closes.
 
-A right click on a parameter in the panel opens `#instrument-parameter-menu` with Add "x" to Quick Controls and Add "x"
-to Quick Controls Slot (reference manual p. 1009); they send `quickControl.assign` with the parameter's instrument
-target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md) describes. Elsewhere the
-right click opens the Functions menu.
+A right click on a built-in or hosted parameter in the generic panel opens `#instrument-parameter-menu` with Add "x" to
+Quick Controls and Add "x" to Quick Controls Slot (reference manual p. 1009). They send `quickControl.assign` with the
+parameter's instrument target to the first empty slot or the slot chosen, as [quick-controls.md](quick-controls.md)
+describes. Elsewhere the right click opens the Functions menu.
 
 Panels follow track renames and instrument replacements, and close when their track or instrument is removed or the
 project is replaced. Each panel reads the project once when opened, then follows channel, track and automation events.
@@ -227,12 +235,17 @@ subscriptions, and different instruments have independent windows and controls.
 
 Presets on a rack slot or in its generic panel opens Instrument Sound Presets in that window (reference manual pp.
 988–990). The panel Functions/context menu also offers Load Preset and Save Preset, which open the same browser. The
-browser lists the user's compatible presets by name. Save as stores the current sound under the entered name, replacing
-that name; Load applies the selected sound and closes the browser, and Cancel closes it without changing the sound.
-Saving adds no undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved
-with (reference manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text.
-Missing sample files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
-instrument/project closes the browser. The docked rack, floating rack and panel share the same library.
+browser lists the user's compatible presets by name, filters Results by a search text and the category and style
+attributes, and lists favorites first. Save as stores the current sound under the entered name, replacing that name;
+Load applies the selected sound and keeps the browser open, and Close closes it without changing the sound. Revert to
+Last Setting loads again the preset that was current when the browser opened and selects it in the Results list; it
+stays disabled when no preset is current, as for the built-in instruments, whose presets report none. Saving adds no
+undo step; loading is one undo step. Show Attribute Inspector shows the attributes the preset is saved with (reference
+manual pp. 795, 989): Category, Sub Category, Style, Sub Style, Character, Author and Comment, as text. Missing sample
+files are named after saving. An unloaded slot disables Presets. Removing the target or replacing its
+instrument/project closes the browser. The docked rack, floating rack and panel share the same library. For a hosted
+instrument the presets are the plugin's, the Favorite button marks or unmarks the chosen preset with
+`plugin.setPresetFavorite`, and Revert follows a renamed or removed preset.
 
 `instrument.savePreset` takes `channel`, `name` and optional `attributes`, an object with any of `category`,
 `subCategory`, `style`, `subStyle`, `character`, `author` and `comment` as text; empty ones are left out, and saving
@@ -442,7 +455,8 @@ changes, refuse taken, missing and invalid names and check the announcements. Th
 into new instrument tracks, rack instruments and replaced instruments in one undo step, keep a reselected instrument's
 sound, follow a rename and fall back to the instrument's defaults after removing, clearing or losing the preset file.
 The UI tests rename, set, clear and remove presets in the docked rack's browser and through the panel's Default Preset
-at 1024×600 and 1024×684, and step through the panel's factory programs with the previous and next buttons, with undo.
+at 1024×600 and 1024×684, step through the panel's factory programs with the previous and next buttons, with undo, and
+check that a built-in instrument's browser keeps Revert to Last Setting disabled, also after loading user presets.
 `tests/renderinplace_tests.cpp` checks that freeze/unfreeze refusal messages name standalone rack returns, while
 render-in-place retains its existing restriction.
 
@@ -479,3 +493,11 @@ channel id.
 The hosted instrument tests run the test format's plugins in the test process: Input Options lists a multi-output
 instrument's further outputs, activates one, which adds its return's track but no rack entry, and deactivates it again;
 the preset browser loads, saves, renames, removes and makes default a hosted instrument's user presets.
+
+The generic editor test uses both a hosted instrument track and a rack instrument at 1024×600. It opens the panel from
+the Edit context menu, checks the wheel increment and both Quick Controls assignments, and switches banks from the rack
+and the panel. It checks that host and plug-in parameter edits and channel level changes issue no `parameter.list`
+calls. Before switching back from the panel, it delivers a nested parameter refresh during a query and verifies the
+panel still uses the hosted instrument's compare command. The hosted activation test checks that deactivation silences
+the main and active return outputs, preserves the two settings banks and restores playback on both outputs when
+reactivated.

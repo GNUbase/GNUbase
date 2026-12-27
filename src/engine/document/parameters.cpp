@@ -66,11 +66,11 @@ namespace gnubase::engine
 			return found->second;
 		}
 
-		Channel& instrumentChannel(Project& project, CommandContext& context)
+		Channel& instrumentChannel(Project& project, CommandContext& context, bool allowHosted = false)
 		{
 			Channel& channel = findChannel(project, context.parameters());
 			require(hostsInstrument(project.trackById.at(channel.track).type) &&
-					processors::isInstrument(channel.instrument),
+					(processors::isInstrument(channel.instrument) || (allowHosted && isPluginId(channel.instrument))),
 				"the channel has no loaded instrument");
 			return channel;
 		}
@@ -94,7 +94,8 @@ namespace gnubase::engine
 			std::string module;             // the plugin parameter's group path, as the plugin reported it
 			std::string unit;               // the plugin parameter's unit, metadata only: its values are 0 to 1 here
 			bool pluginText = false;        // use the slot plugin's own value and text conversion
-			ObjectId pluginSlot = 0;        // the slot whose plugin converts the text, or 0 for target.slot
+			bool file = false;       // the parameter is a file: the value is the hash of its path, the text the path
+			ObjectId pluginSlot = 0; // the slot whose plugin converts the text, or 0 for target.slot
 		};
 
 		// The switch of a direct routing slot (1-8) as a parameter: a new channel's or bus's first one is on.
@@ -249,15 +250,15 @@ namespace gnubase::engine
 						each.info.stepCount = parameter.stepCount;
 						each.module = parameter.module;
 						each.pluginText = true;
+						each.file = parameter.file;
 						each.pluginSlot = channel.id;
 						parameters.push_back(std::move(each));
 					}
 			if (channel.format != ChannelFormat::None)
 			{
-				const bool surround =
-					pannerFor(channel.format, destinationFormat(project, channel)) == Panner::Surround;
+				const Panner panner = pannerFor(channel.format, destinationFormat(project, channel));
 				for (const processors::ParameterInfo& parameter : stripParameters())
-					if (surround || !isSurroundPan(parameter.id))
+					if (pannerHasParameter(panner, parameter.id))
 						parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
 				{
@@ -319,6 +320,7 @@ namespace gnubase::engine
 					each.unit = parameter.unit;
 					each.module = parameter.module;
 					each.pluginText = true;
+					each.file = parameter.file;
 					parameters.push_back(std::move(each));
 				}
 			}
@@ -706,7 +708,8 @@ namespace gnubase::engine
 			return {{"target", toJson(parameter.target)}, {"name", info.name}, {"module", parameter.module},
 				{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 				{"unit", parameter.pluginText ? parameter.unit : info.unit}, {"stepped", info.stepped},
-				{"options", info.options}, {"value", current}, {"text", displayText(parameter, current, texts)}};
+				{"stepCount", info.stepCount}, {"options", info.options}, {"file", parameter.file}, {"value", current},
+				{"text", displayText(parameter, current, texts)}};
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:
@@ -862,7 +865,7 @@ namespace gnubase::engine
 			if (isPreSection(parameter))
 				return "Pre";
 			if (isSurroundPan(parameter))
-				return "Surround Pan";
+				return isSurroundDecoder(parameter) ? "Ambisonics Decoder" : "Surround Pan";
 			return parameter < StripParameter::GateOn ? "Equalizer" : "Strip";
 		}
 
@@ -1122,9 +1125,18 @@ namespace gnubase::engine
 			setValue(project, channel, parameter, newValue);
 			if (parameter.target.type == AutomationTargetType::Plugin &&
 				project.slots.count(parameter.target.slot) != 0)
+			{
 				context.emit("plugin.changed", {{"slot", model.describeSlot(project, parameter.target.slot)}});
+			}
 			else
-				context.emit("channel.changed", {{"channel", toJson(channel)}});
+			{
+				Json changed = {{"channel", toJson(channel)}};
+				if (isHostedInstrument(channel) &&
+					(parameter.target.type == AutomationTargetType::Instrument ||
+						parameter.target.type == AutomationTargetType::Plugin))
+					changed["instrumentParameter"] = parameter.target.parameter;
+				context.emit("channel.changed", std::move(changed));
+			}
 			passOn(project, model, channel, parameter, before, newValue, parameters, context);
 			return {{"parameter", describe(project, channel, parameter, texts)}};
 		}
@@ -1664,8 +1676,8 @@ namespace gnubase::engine
 				"0/1 values, number 1-16), direct routing destination switches (directRoute, stepped 0/1, number the "
 				"slot 1-8; "
 				"setting one switches as channel.set's directRouting does), and on instrument tracks "
-				"the parameters of their built-in instrument (see "
-				"processor.list), then on channels with audio the channel strip's sections (targets of type strip: the "
+				"the parameters of their instrument (processor.list for built-in instruments), then on channels "
+				"with audio the channel strip's sections (targets of type strip: the "
 				"pre section's gain, phase and low and high cut, the equalizer's bypass and bands and the gate, "
 				"compressor and limiter, the values channel.set changes in pre, eq and strip; switches are 0 or 1, "
 				"cut slopes and the types of EQ bands 1 and 4 stepped choices), then on MIDI and instrument tracks "
@@ -1674,9 +1686,13 @@ namespace gnubase::engine
 				"plugins in its slots and those they reported (plugin.parameters), top to bottom, with targets of "
 				"type plugin that name the slot. Each has its target, as automationLane.add takes it, its name, its "
 				"module (the group path a plugin reported for the parameter, empty otherwise), minimum, maximum, "
-				"default, unit, whether it is stepped (whole numbers, or the step count's values when it has one), "
-				"options (the names of a stepped parameter's values from the minimum on, if it has any), its static "
-				"value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's own "
+				"default, unit, whether it is stepped and stepCount (0 for whole-number steps or a continuous "
+				"range, otherwise the number of equal steps between minimum and maximum), "
+				"options (the names of a stepped parameter's values from the minimum on, if it has any), whether it is "
+				"a file (its value is the hash of its path and its text the path, set through parameter.set's text), "
+				"its "
+				"static value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's "
+				"own "
 				"text (Params::paramValueToText), else generic number text. Automation overrides the static value "
 				"while it plays. MIDI channels have only mute, which silences their notes and controllers, and their "
 				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan). With "
@@ -1727,7 +1743,8 @@ namespace gnubase::engine
 				"false (default true) the change comes from a control that can't tell when it is let go, such as a "
 				"MIDI "
 				"controller of the generic remote: a jump then ends its pass without blocking the lane. With automate "
-				"false (default true) the change isn't written as automation. Returns the parameter.",
+				"false (default true) the change isn't written as automation. For a hosted instrument parameter, "
+				"channel.changed also gives its id as instrumentParameter. Returns the parameter.",
 				objectSchema(
 					{{"channel", idSchema}, {"target", targetSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
@@ -1857,7 +1874,7 @@ namespace gnubase::engine
 		const Json instrumentResultSchema = objectSchema({{"channel", {{"type", "object"}}}}, {"channel"});
 		addEdit(engine,
 			{"instrument.setActive", 1,
-				"Activates or deactivates the loaded built-in instrument's live source, keeping its parameters, "
+				"Activates or deactivates the loaded instrument's live source, keeping its parameters, "
 				"A/B banks and MIDI routing. Applies to instrument tracks and rack returns. One undo step; emits "
 				"channel.changed and returns the channel. The flag is saved in native project data.",
 				objectSchema({{"channel", idSchema}, {"active", {{"type", "boolean"}}}}, {"channel", "active"}),
@@ -1865,7 +1882,7 @@ namespace gnubase::engine
 			"Activate instrument",
 			[](Project& project, CommandContext& context)
 			{
-				Channel& channel = instrumentChannel(project, context);
+				Channel& channel = instrumentChannel(project, context, true);
 				channel.instrumentActive = context.parameters().at("active").get<bool>();
 				return instrumentResult(channel, context);
 			});
@@ -1907,8 +1924,9 @@ namespace gnubase::engine
 		const Json targetItem = objectSchema(
 			{{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
 				{"maximum", number}, {"default", number}, {"unit", text}, {"stepped", {{"type", "boolean"}}},
-				{"options", {{"type", "array"}, {"items", text}}}, {"value", number}, {"text", text}, {"group", text},
-				{"lane", idSchema}, {"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
+				{"stepCount", {{"type", "integer"}, {"minimum", 0}}}, {"options", {{"type", "array"}, {"items", text}}},
+				{"file", {{"type", "boolean"}}}, {"value", number}, {"text", text}, {"group", text}, {"lane", idSchema},
+				{"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
 				{"parameterSet", {{"type", "integer"}, {"minimum", 0}}}},
 			{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text", "group",
 				"lane", "parameterGroup", "parameterSet"});

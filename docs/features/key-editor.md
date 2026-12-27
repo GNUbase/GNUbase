@@ -209,13 +209,13 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   (p. 313).
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
   a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
-- **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes at
-  the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
+- **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes
+  at the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
   during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown
   stretch, Stationary Cursor keeps it in the middle. With Suspend Auto-Scroll when Editing, a press in the note display
-  or on a controller lane while playing suspends it until playback stops or a click on the button. `F` (`view.autoScroll`)
-  switches it in the focused editor. The key and drum editors share their state, apart from the project window's, in the
-  user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
+  or on a controller lane while playing suspends it until playback stops or a click on the button. `F`
+  (`view.autoScroll`) switches it in the focused editor. The key, drum and audio part editors share their state, apart
+  from the project window's, in the user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
 - **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
   ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
   parts' range and at least four quarters, and the notes of the other parts are grayed out (`.other-part`), without

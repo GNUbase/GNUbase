@@ -10,11 +10,14 @@ Build-Depends: debhelper-compat (= 13), cmake, ninja-build, git, pkgconf, deskto
  libasound2-dev, libdbus-1-dev, libjack-jackd2-dev, libpipewire-0.3-dev,
  libpulse-dev, libx11-dev, libxext-dev, libxrandr-dev, libxcursor-dev, libxfixes-dev, libxi-dev, libxss-dev,
  libxtst-dev, libxkbcommon-dev, libwayland-dev, wayland-protocols, libdecor-0-dev, libdrm-dev, libgbm-dev,
- libgl-dev, libgles-dev, libegl-dev, libibus-1.0-dev, libudev-dev, libfribidi-dev, libthai-dev
+ libgl-dev, libgles-dev, libegl-dev, libibus-1.0-dev, libudev-dev, libfribidi-dev, libthai-dev,
+ g++-multilib [amd64]
 
 Package: kuhbeat
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
+# The 32-bit runtime libraries that the x86 plugin host needs, as an optional package (docs/features/plugin-bridges.md).
+Recommends: libc6-i386 [amd64], lib32stdc++6 [amd64]
 Description: Open-source digital audio workstation
  Recording, editing, MIDI and mixing, with third-party plugins running in
  separate host processes.
