@@ -1186,3 +1186,47 @@ TEST_CASE("the generic remote runs commands of the user interface and selects th
 	move(2);
 	CHECK(app.waitUntil([&] { return open(app); }));
 }
+
+TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes a device", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	click(app, "#devices-mackie-control");
+	CHECK(element(app, "#page-mackie-control").at("visible") == true);
+	CHECK(app.call("mackieControl.list").at("devices").empty());
+
+	// A device is added, and its ports, name and Enable Auto Select are set; nothing reaches the engine before Apply.
+	REQUIRE(!elements(app, "#mackie-add").empty());
+	click(app, "#mackie-add");
+	CHECK(selected(app, "mackie-device") == "Mackie Control 1");
+	pick(app, "mackie-input", "dummy - Keys");
+	pick(app, "mackie-output", "dummy - Keys");
+	type(app, "#mackie-name", 0, "Main");
+	click(app, "#mackie-auto-select");
+	click(app, "#mackie-add");
+	CHECK(selected(app, "mackie-device") == "Mackie Control 2");
+	CHECK(app.call("mackieControl.list").at("devices").empty());
+
+	click(app, "#apply");
+	Json devices = app.call("mackieControl.list").at("devices");
+	REQUIRE(devices.size() == 2);
+	CHECK(devices[0].at("name") == "Main");
+	CHECK(devices[0].at("input") == "dummy/in/Keys");
+	CHECK(devices[0].at("output") == "dummy/out/Keys");
+	CHECK(devices[0].at("autoSelect") == true);
+	CHECK(devices[1].at("name") == "Mackie Control 2");
+
+	// Reset keeps the dialog open and sends the device everything again; the second device is removed, and OK saves.
+	click(app, "#mackie-reset");
+	CHECK(open(app));
+	pick(app, "mackie-device", "Mackie Control 2");
+	click(app, "#mackie-remove");
+	CHECK(test::selectOptions(app, "#mackie-device").size() == 1);
+	click(app, "#ok");
+	CHECK(closed(app));
+	devices = app.call("mackieControl.list").at("devices");
+	REQUIRE(devices.size() == 1);
+	CHECK(devices[0].at("name") == "Main");
+	CHECK(devices[0].at("input") == "dummy/in/Keys");
+	CHECK(devices[0].at("autoSelect") == true);
+}

@@ -396,6 +396,7 @@ add_library(gnubase-engine STATIC
 	document/trackvisibility.cpp document/trackvisibility.h
 	document/transpose.cpp
 	document/volumecurves.cpp document/volumecurves.h
+	document/volumescale.cpp document/volumescale.h
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
 	dsp/biquad.cpp dsp/biquad.h
@@ -441,6 +442,7 @@ add_library(gnubase-engine STATIC
 	midi/genericremote.cpp midi/genericremote.h
 	midi/harmony.cpp midi/harmony.h
 	midi/logical.cpp midi/logical.h
+	midi/mackiecontrol.cpp midi/mackiecontrol.h
 	midi/logicalcommands.cpp midi/logicalcommands.h
 	midi/midivalues.cpp midi/midivalues.h
 	midi/modifiers.cpp midi/modifiers.h
