@@ -405,6 +405,23 @@ namespace gnubase::engine
 		chase(place.position, arrangerIdentity(*chain, state), chain->generation);
 	}
 
+	void Transport::locateAlong(time::Samples time, const ArrangerPlan* chain) noexcept
+	{
+		if (chain == nullptr || time < 0)
+		{
+			locateTo(std::min(time, g_maxPosition));
+			return;
+		}
+		const ArrangerPlace place = arrangerAtChainTime(*chain, time);
+		ArrangerState state;
+		state.step = place.step;
+		state.repeat = place.repeat;
+		locateTo(place.position); // sets m_arranger.entering: the next start or advance enters the chain here
+		m_arranger = arrangerIdentity(*chain, state);
+		m_arranger.entering = true;
+		m_stateGeneration = chain->generation;
+	}
+
 	void Transport::moveAlong(time::Samples time, const ArrangerPlan* chain) noexcept
 	{
 		if (chain == nullptr)
