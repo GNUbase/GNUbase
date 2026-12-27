@@ -3,7 +3,7 @@
    Bypass All Modulators of Track, Remove All Modulators of Track and the preset name field, and the row of the track's
    8 modulator slots. An empty slot shows the modulator types as tiles; a filled one its header (bypass, name,
    Functions), its parameters, its side-chain routing if its type takes one, and its connections. The themes color
-   them; the preset name field shows with .shown. */
+   them, and the toolbar's message .error; the preset name field shows with .shown. */
 
 .modulators
 {
@@ -32,6 +32,15 @@
 .modulator-save-preset.shown
 {
 	display: flex;
+}
+
+.modulators-message
+{
+	flex-shrink: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	padding: 0 4dp;
 }
 
 .modulators-slots
@@ -123,6 +132,14 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 4dp;
+}
+
+.sidechain-source
+{
+	display: flex;
+	align-items: center;
+	gap: 4dp;
+	width: 100%;
 }
 
 .modulator-connections

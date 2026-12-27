@@ -2444,12 +2444,13 @@ namespace gnubase::engine
 			const Track& track = project.trackById.at(modulator.track);
 			RenderModulator render{modulator, {}, {}};
 			// Its side-chain sources, by their channels' indices and levels, at the port of its place among the
-			// channel's modulators, past the hosted instrument's port 0 (#187, pp. 1075-1076).
+			// channel's modulators, past the hosted instrument's side-chain inputs, which can be any below
+			// g_maxSideChainInputs (#187, pp. 1075-1076).
 			const size_t place =
 				snapshot->channels[static_cast<size_t>(trackChannel.at(modulator.track))].modulators.size();
 			render.sideChain = sideChainSources(modulator.sideChain, channelIndex);
 			for (RenderSideChainSource& source : render.sideChain)
-				source.input = static_cast<int>(place) + 1;
+				source.input = static_cast<int>(g_maxSideChainInputs) + static_cast<int>(place);
 			std::vector<ModulatorConnection>& connections = render.modulator.connections;
 			// A freeze file has what its modulators did, too.
 			const auto left = [&](const ModulatorConnection& connection)

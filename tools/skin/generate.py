@@ -1431,6 +1431,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".drum-pad-note, .drum-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         (".drum-group.selected, .drum-page-tab.selected", {"color": c["accent"]}),
         (".drum-message.error", {"color": c["danger"]}),
+        (".modulators-message.error", {"color": c["danger"]}),
         # The audio functions (docs/features/audio-functions.md): Detect Silence's sections along the event, the
         # Spectrum Analyzer's bars with the one D is measured from in the second accent, the Statistics' headings
         (".ds-display, .sa-graph", {"background-color": c["surface"]}),

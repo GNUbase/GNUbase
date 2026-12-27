@@ -623,8 +623,10 @@ namespace gnubase::engine
 				played.type = modulatorType(modulator.type).value_or(ModulatorType::Lfo);
 				played.nodes = modulator.nodes;
 				played.triggers = render.triggers;
-				// Its side-chain input's port on the channel's node, past the hosted instrument's 0.
-				played.sideChainPort = render.sideChain.empty() ? -1 : static_cast<int>(place) + 1;
+				// Its side-chain input's port on the channel's node, past the hosted instrument's side-chain inputs,
+				// which can be any below g_maxSideChainInputs.
+				played.sideChainPort =
+					render.sideChain.empty() ? -1 : static_cast<int>(g_maxSideChainInputs) + static_cast<int>(place);
 				// The types without a Sync Mode have a Note, but for Random, which has a speed.
 				played.values.at(ModulatorParameter::SyncMode) = played.type == ModulatorType::Random ? 0.0 : 1.0;
 				for (const processors::ParameterInfo& parameter :
@@ -1812,9 +1814,10 @@ namespace gnubase::engine
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
 			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
-		m_state->automation.modulate(context.transport, context.audio, context.channels, context.sideChain,
-			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_sourceEvents, m_faderEvents,
-			m_state->pluginEvents);
+		// The modulated events for the source of the last block: the instrument's own parameters are needed before
+		// the source renders, which the modulators can only hear after it, so they come one block late.
+		m_sourceEvents.merge(m_state->modulatedSource);
+		m_state->modulatedSource.clear();
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from
@@ -1834,6 +1837,14 @@ namespace gnubase::engine
 		else
 			for (const graph::ProcessEvent& event : m_sourceEvents)
 				context.eventsOut.add(event);
+		// The modulators run after the source rendered, so that an Envelope Follower's audio input is what its own
+		// track plays (#187, pp. 1051-1052): the audio after the source and the monitoring gain, before the pre
+		// section, so an input the track doesn't monitor isn't heard. Their events for the source go with the next
+		// block (m_state->modulatedSource, see ChannelState); those for the pre section, the inserts, the fader, the
+		// pan and the sends are used later in this block.
+		m_state->automation.modulate(context.transport, context.audio, context.channels, context.sideChain,
+			context.sideChainCount, context.frames, m_sampleRate, m_slots, m_plugins, m_state->modulatedSource,
+			m_faderEvents, m_state->pluginEvents);
 		if (m_instrument)
 			noteMidiActivity(m_instrument->played(), context.frames);
 		else

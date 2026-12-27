@@ -171,7 +171,13 @@ namespace gnubase::engine
 			return slot == slots.end() ? -1 : static_cast<int>(slot - slots.begin());
 		}
 
-		// AutomationDelays::of for a target, a plugin's by its key.
+		// AutomationDelays::of for a target, a plugin's by its key. The audio the modulators take as their input is
+		// the source's output (the strip runs them after the source), so a target behind the source gets the path
+		// latency from the source node to it, and the pre section, which runs right after them in the same block,
+		// none. The source route's events go with the next block (ChannelState::modulatedSource): the instrument's
+		// own parameters are needed before the source renders, so they get a fixed delay of one block, which the
+		// device's block size fixes for the graph — not the last block's audio, which would make the result depend
+		// on the block size.
 		uint32_t delayOf(const AutomationDelays& delays, const ModulationTarget& target, int key) noexcept
 		{
 			switch (target.route)
@@ -179,7 +185,7 @@ namespace gnubase::engine
 			case ModulationRoute::Fader:
 				if (target.parameter < g_stripEvents)
 					return delays.fader;
-				return isPreSection(target.parameter - g_stripEvents) ? delays.pre : delays.strip;
+				return isPreSection(target.parameter - g_stripEvents) ? 0 : delays.strip;
 			case ModulationRoute::Plugin:
 			{
 				const auto slot = static_cast<size_t>(key);

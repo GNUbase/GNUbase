@@ -49,9 +49,9 @@ The **side-chain input** of the Envelope Follower and the Sample & Hold (pp. 107
 send from a channel at a level in dB, before or after that channel's fader, summed in their order (`sideChain` of
 `modulator.set`, null or empty for off; only these two types take one, and a MIDI channel or a routing loop is
 refused). In the render graph each source is a side-chain send node into the channel's own first node, at the port of
-the modulator's place among the channel's modulators, past the hosted instrument's port 0, and the player reads it
-there (`ModulationPlayer::process`'s sideChain buses): with one, the Sample & Hold takes the side-chain signal once
-per cycle instead of its Input parameter (p. 1062).
+the modulator's place among the channel's modulators, past the hosted instrument's side-chain inputs (the ports below
+`g_maxSideChainInputs`), and the player reads it there (`ModulationPlayer::process`'s sideChain buses): with one, the
+Sample & Hold takes the side-chain signal once per cycle instead of its Input parameter (p. 1062).
 
 `syncMode` chooses `frequency` or `note`, from 4/1 to 1/32, straight, triplet and dotted. `retriggerMode` is Free, Sync
 to Project Start, where the phase is the project position's in note values, so that playback from anywhere plays the
@@ -122,10 +122,15 @@ emit `modulator.presetsChanged`.
 The Modulators tab (pp. 1064-1073) is a panel of the lower zone; `window.modulators` from the Project menu or a key
 command shows or hides it, and `window.modulatorsWindow` opens it in a window of its own. Its toolbar has Keep track
 (pins the shown track instead of following the selection), Activate Track, Bypass All Modulators of Track and Remove All
-Modulators of Track. The track's 8 slots show the types as tiles while empty; a filled one shows its bypass, name and
-Functions menu (Remove, Duplicate, Load/Save Preset, Save/Reset/Remove Default Preset), its parameters, its side-chain
-routing pane if its type takes one, and its connections with destination, depth, polarity, bypass and remove, and Add
-Connection. It follows `modulators.changed` and sends the `modulator.*` commands.
+Modulators of Track (one undo step, as one `history.transaction`). The track's 8 slots show the types as tiles while
+empty; a filled one shows its bypass, name and Functions menu (Remove, Duplicate, Load/Save Preset,
+Save/Reset/Remove Default Preset), its parameters, its side-chain routing pane if its type takes one, and its
+connections with destination, depth, polarity, bypass and remove, and Add Connection. The side-chain pane shows every
+source as its own row, with its source, level and pre-fader and one to remove it, and one to add another (eight at
+most); switching side-chaining off and on keeps them. A value field's drag, wheel turns and arrow keys are one undo
+step (`EngineBinding::sendStep`), and the destinations offered are the ones `modulator.connect` takes. A refused change
+shows in the toolbar's message and the real state comes back. It follows `modulators.changed` and sends the
+`modulator.*` commands.
 
 ## Not yet
 
@@ -142,14 +147,17 @@ Connection. It follows `modulators.changed` and sends the `modulator.*` commands
 
 ## Checks
 
-`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the envelope follower's attack,
-release, threshold, gain and side-chain input, and the side-chained sample & hold, the project sync from any position,
+`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the sample and hold waveforms
+holding a random value per cycle, the same in every render, the envelope follower's attack, release, threshold, gain
+and side-chain input, what it hears of its own track (a clip, an instrument, not an input the track doesn't monitor),
+the side-chained sample & hold, the project sync from any position,
 hold, retrigger and notes, also around a cycle jump, modulators of modulators, depth, polarity and ranges around an
 automated value, plugins that interpolate; renders of a modulated fader, which match for 1, 2 and 8 processing threads,
 send, drum pad, plugin parameter and pan, and behind latency; trigger tracks that are frozen, soloed out and muted, and
 freezes; every command with undo and redo; saving, loading, duplicating and importing. `tests/pluginstates_tests.cpp`
 saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its knob, switches its A/B settings
 and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`. `tests/rtcheck_tests.cpp` adds,
-connects and removes modulators of every type, with side-chain sources, while they play. The side-chain and preset
+connects and removes modulators of every type, with side-chain sources, while they play. A bypassed modulator's
+side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset
 commands, the project sync of both, and a render of an envelope follower side-chained from another track are in
 `tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab.

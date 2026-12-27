@@ -1991,6 +1991,10 @@
 	{
 		color: #ff8c8c;
 	}
+	.modulators-message.error
+	{
+		color: #ff8c8c;
+	}
 	.ds-display, .sa-graph
 	{
 		background-color: #000000;
