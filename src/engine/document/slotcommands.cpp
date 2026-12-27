@@ -434,10 +434,10 @@ namespace gnubase::engine
 			{
 				if (channel.format == ChannelFormat::None)
 					continue;
-				const auto add = [&](const char* type, size_t index, bool enabled)
+				const auto add = [&routes, sourceId = id](const char* type, size_t index, bool enabled)
 				{
 					routes.push_back(
-						{{"type", type}, {"input", 0}, {"channel", id}, {"index", index}, {"enabled", enabled}});
+						{{"type", type}, {"input", 0}, {"channel", sourceId}, {"index", index}, {"enabled", enabled}});
 				};
 				if (channel.output == slot)
 					add("output", 0, (channel.directRouting.actives & 1u) != 0);

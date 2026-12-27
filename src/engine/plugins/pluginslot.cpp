@@ -77,9 +77,9 @@ namespace gnubase::engine::plugins
 
 	bool PluginSlot::setSideChainEnabled(std::optional<bool> enabled)
 	{
-		const SideChainActivation wanted = !enabled.has_value() ? SideChainActivation::Default
-			: *enabled                                          ? SideChainActivation::On
-																: SideChainActivation::Off;
+		SideChainActivation wanted = SideChainActivation::Default;
+		if (enabled.has_value())
+			wanted = *enabled ? SideChainActivation::On : SideChainActivation::Off;
 		const SideChainActivation previous = m_wantedSideChain.exchange(wanted, std::memory_order_relaxed);
 		if (previous == wanted || m_portActivation == nullptr || m_sideChainOnAudioThread)
 			return false;
