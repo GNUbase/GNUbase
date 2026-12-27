@@ -88,6 +88,7 @@
 				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
 				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
 				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
+				["4OA"] = gnubase.ui.translate{id="format.ambisonics4"},
 			}
 			return labels[name] or name
 		end

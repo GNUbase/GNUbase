@@ -211,7 +211,7 @@ are always split.
 
 `Params` (plugin) and `HostParams` (host):
 
-- A parameter has a **stable 32-bit id**, flags, a name, a module path for grouping (`"Oscillators/Osc 1"`), a unit for its values (e.g. `dB`; empty for plain numbers), a range, a default and, if it is stepped, a step count. Flags: stepped, periodic, hidden, read only (meters such as gain reduction), bypass, automatable (also per note), modulatable (also per note), enum, requires process.
+- A parameter has a **stable 32-bit id**, flags, a name, a module path for grouping (`"Oscillators/Osc 1"`), a unit for its values (e.g. `dB`; empty for plain numbers), a range, a default and, if it is stepped, a step count. Flags: stepped, periodic, hidden, read only (meters such as gain reduction), bypass, automatable (also per note), modulatable (also per note), enum, requires process, and file: the parameter is a file, whose **value is the 32-bit FNV-1a hash of its path** and whose text (`paramValueToText` and `paramTextToValue`) is the path, so a file is set through a command's text (`parameter.set`'s `text`) and so through MCP and Lua, which wrap the engine commands; a file parameter is listed like the others, so that parameter.set's text reaches it.
 - **Values are plain values** in the parameter's range, as in CLAP and in GNUbase's built-in processors (dB, Hz). Formats with normalized values (VST3, FST) declare the range 0 to 1 for every parameter, stepped ones included, so the adapter never needs a non-real-time conversion while processing, and automation is stored in the format's own values (below). A stepped parameter's values are *minimum + k × (maximum − minimum) / stepCount*: a CLAP parameter from 0 to 4 has the step count 4, and so does a VST3 parameter with the step count 4, whose values are 0, 0.25, ... 1. A normalized value between two steps belongs to the step VST3 gives it, *min(stepCount, ⌊value × (stepCount + 1)⌋)*, so the VST3 adapter quantizes values, defaults and parsed texts by that rule. `paramValueToText` and `paramTextToValue` give the plugin's own texts on the main thread; for VST3 they call the edit controller.
 - **Changes from the host** are `ParamValue` events at their offset: automation (#120), the generic editor, MCP and Lua (#75). While a slot is off, so that its plugin is inactive, the engine sends them with `flushParams` as a job on the plugin job thread. An active plugin whose device is stopped gets them with its next block.
 - **Changes from the plugin** come back as output events from `process`: `ParamValue` for the value, `ParamGestureBegin` and `ParamGestureEnd` around a drag in the editor. Formats that report edits on the main thread (VST3's `beginEdit`, `performEdit`, `endEdit`, AU's parameter listeners, LV2 UIs' port writes) are turned into output events by the adapter, which calls `HostParams::requestParamFlush` when the plugin isn't processing; the engine then flushes an inactive plugin and takes the output events, which update the document but write no automation. For VST3 the adapter also passes the editor's changes on to the processor component, which a VST3 host has to do. Many VST3 plugins call the component handler from their audio thread; the adapter queues such calls (edits, restarts, the dirty flag) without blocking, asks for a main-thread callback and handles them there, as if the editor had made them. Its parameter queues for the processor are sized at activation for every parameter; changes that still don't fit wait for the next block, and a queue that is full takes a change at its last point. The other way, the controller learns the values the processor got or reported with the next main-thread callback, the latest one of each parameter, however many came.
@@ -253,7 +253,7 @@ a hung host stalls a command at most once.
   ignored.
 - **Bypass:** a plugin's own bypass parameter (VST3 `kIsBypass`, AU's bypass property, LV2's `lv2:enabled`, CLAP's bypass flag) is used for the slot's bypass switch, so the plugin fades and keeps its latency. Otherwise the engine bypasses the plugin itself, with a short crossfade to the input delayed by the plugin's latency, so bypassing never shifts timing.
 - DAWproject automation refers to parameters by id and stores values in the parameter's own range. A VST3 plugin's range is 0 to 1 for every parameter, so its automation is stored normalized, as DAWproject expects (#72).
-- **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable; `patch:` properties aren't parameters yet (#3082). A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
+- **Ids** must stay the same across versions of a plugin, because automation and saved projects use them. CLAP, VST3 and AU have such ids. LV2 control port indices don't: a new version can insert ports. The LV2 adapter uses a 32-bit FNV-1a hash of the port's `lv2:symbol`, which LV2 requires to stay stable, and of a `patch:` property's URI for those (#3082). A collision within one plugin, unlikely as it is, is resolved in port order by taking the next free id, and the state stores symbols, not ids.
 
 ## State and presets
 
@@ -491,6 +491,9 @@ Features beyond any single format go into extensions under the same mechanism. B
   instance that loads a state saved while it was on. The VST3 adapter keeps the parameter's own value for that, in the
   `.vstpreset` in a chunk of its own (`GNUl`).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches asks the running instance of the track's plugin instrument.
+- **`gnubase.random-access`** (`RandomAccess`, #185): the plugin edits an audio file as a whole and plays the edited
+  audio at the transport's position; its state is its edits then ([extensions.md](features/extensions.md)). The CLAP and
+  VST3 adapters offer it for plugins with ARA 2.
 - **Inline display** (proposed): a small display that the mixer draws in the plugin's slot, such as a compressor's curve. The plugin hands over the curves' points, as in CLAP's draft `mini-curve-display`, which maps to it, and the UI draws them in the theme's colors; the LV2 inline-display extension maps to it with a bitmap.
 - **Controller hints** (proposed): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
 - **`gnubase.builtin.tempo-map`** (`processors::HostTempoMap`, built-in plugins only): the engine's tempo map for the block, so the built-in MIDI effects find the tempo at any frame, also under ramps (#1380). A plugin in a host process can't share the engine's map; third-party MIDI effects need the map in the transport or an extension that carries it.
@@ -521,7 +524,7 @@ Features that need no extension, because the engine builds them on the core for 
 8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
 9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones have ids from `g_firstPluginExpression` on, with their names and ranges in `NoteExpressions` (#1516). Open: telling the host that they changed (`kNoteExpressionChanged`), and texts for their values.
 10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
-11. **ARA** (#185) and LV2 UIs that need direct access to the plugin instance: both work inside the host process, but ARA's document controller also needs the engine's audio sources across the IPC, which ARA's own IPC support may cover.
+11. **ARA** (decided in #185): the document controller works inside the host process, which reads the audio files itself; the engine only sees `RandomAccess`. LV2 UIs that need direct access to the plugin instance work inside the host process too.
 
 ## Implementation steps
 
@@ -532,7 +535,7 @@ Each step comes with its tests first.
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
-   `TrackInfoListener`, `LowLatency` and `NoteExpressions` follow; the extension-id coverage test checks every plugin
+   `TrackInfoListener`, `LowLatency`, `NoteExpressions` and `RandomAccess` follow; the extension-id coverage test checks every plugin
    extension except
    `MenuPopup`, which the proxy doesn't offer yet, while `HostGui` waits for editors (#69), and `HostContextMenu`,
    `HostMenuPopup` and `MenuPopup` for their way through the host process (#2741)). Tests run a built-in plugin through proxy
@@ -543,7 +546,7 @@ Each step comes with its tests first.
 7. **CLAP adapter (#67)**, then **VST3 adapter (#68)**, each with the format mapping above. **New: shared adapter helpers**: notes to MIDI 1.0, MPE and MIDI 2.0, splitting blocks at events, transport conversion, used by every adapter.
 8. **Parameters and automation (#70)**, **delay compensation (#71)**, **state and presets (#72)**, **instruments (#73)**, **side-chains (#74)**, **editors (#69)**, **MCP tools (#75)**, **crash recovery (#65)**, **IPC budget (#76)**.
 9. **More formats (#148 AU; the LV2 and FST adapters, #149 and #150, are there: [features/lv2-adapter.md](features/lv2-adapter.md), [features/fst-adapter.md](features/fst-adapter.md))** and the bridge for x86-64 plugins on Apple Silicon (#152; the others are there: [features/plugin-bridges.md](features/plugin-bridges.md)).
-10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175), ARA (#185).
+10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175).
 
 ## Alternatives considered
 

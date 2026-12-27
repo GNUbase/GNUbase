@@ -93,7 +93,8 @@ namespace gnubase::engine
 			std::string module;             // the plugin parameter's group path, as the plugin reported it
 			std::string unit;               // the plugin parameter's unit, metadata only: its values are 0 to 1 here
 			bool pluginText = false;        // use the slot plugin's own value and text conversion
-			ObjectId pluginSlot = 0;        // the slot whose plugin converts the text, or 0 for target.slot
+			bool file = false;       // the parameter is a file: the value is the hash of its path, the text the path
+			ObjectId pluginSlot = 0; // the slot whose plugin converts the text, or 0 for target.slot
 		};
 
 		// The switch of a direct routing slot (1-8) as a parameter: a new channel's or bus's first one is on.
@@ -248,15 +249,15 @@ namespace gnubase::engine
 						each.info.stepCount = parameter.stepCount;
 						each.module = parameter.module;
 						each.pluginText = true;
+						each.file = parameter.file;
 						each.pluginSlot = channel.id;
 						parameters.push_back(std::move(each));
 					}
 			if (channel.format != ChannelFormat::None)
 			{
-				const bool surround =
-					pannerFor(channel.format, destinationFormat(project, channel)) == Panner::Surround;
+				const Panner panner = pannerFor(channel.format, destinationFormat(project, channel));
 				for (const processors::ParameterInfo& parameter : stripParameters())
-					if (surround || !isSurroundPan(parameter.id))
+					if (pannerHasParameter(panner, parameter.id))
 						parameters.push_back({{AutomationTargetType::Strip, parameter.id, 0, 0, 0}, parameter});
 				for (uint8_t number = 1; number <= g_maxSends; ++number)
 				{
@@ -318,6 +319,7 @@ namespace gnubase::engine
 					each.unit = parameter.unit;
 					each.module = parameter.module;
 					each.pluginText = true;
+					each.file = parameter.file;
 					parameters.push_back(std::move(each));
 				}
 			}
@@ -705,7 +707,8 @@ namespace gnubase::engine
 			return {{"target", toJson(parameter.target)}, {"name", info.name}, {"module", parameter.module},
 				{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 				{"unit", parameter.pluginText ? parameter.unit : info.unit}, {"stepped", info.stepped},
-				{"options", info.options}, {"value", current}, {"text", displayText(parameter, current, texts)}};
+				{"options", info.options}, {"file", parameter.file}, {"value", current},
+				{"text", displayText(parameter, current, texts)}};
 		}
 
 		// The channel.set key a parameter's change passes on as, or none for the parameters a link group doesn't link:
@@ -861,7 +864,7 @@ namespace gnubase::engine
 			if (isPreSection(parameter))
 				return "Pre";
 			if (isSurroundPan(parameter))
-				return "Surround Pan";
+				return isSurroundDecoder(parameter) ? "Ambisonics Decoder" : "Surround Pan";
 			return parameter < StripParameter::GateOn ? "Equalizer" : "Strip";
 		}
 
@@ -1674,8 +1677,11 @@ namespace gnubase::engine
 				"type plugin that name the slot. Each has its target, as automationLane.add takes it, its name, its "
 				"module (the group path a plugin reported for the parameter, empty otherwise), minimum, maximum, "
 				"default, unit, whether it is stepped (whole numbers, or the step count's values when it has one), "
-				"options (the names of a stepped parameter's values from the minimum on, if it has any), its static "
-				"value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's own "
+				"options (the names of a stepped parameter's values from the minimum on, if it has any), whether it is "
+				"a "
+				"file (its value is the hash of its path and its text the path, set through parameter.set's text), its "
+				"static value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's "
+				"own "
 				"text (Params::paramValueToText), else generic number text. Automation overrides the static value "
 				"while it plays. MIDI channels have only mute, which silences their notes and controllers, and their "
 				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan). With "
@@ -1903,14 +1909,15 @@ namespace gnubase::engine
 		// and lane.
 		const Json number = {{"type", "number"}};
 		const Json text = {{"type", "string"}};
-		const Json targetItem = objectSchema(
-			{{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
-				{"maximum", number}, {"default", number}, {"unit", text}, {"stepped", {{"type", "boolean"}}},
-				{"options", {{"type", "array"}, {"items", text}}}, {"value", number}, {"text", text}, {"group", text},
-				{"lane", idSchema}, {"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
-				{"parameterSet", {{"type", "integer"}, {"minimum", 0}}}},
-			{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text", "group",
-				"lane", "parameterGroup", "parameterSet"});
+		const Json targetItem =
+			objectSchema({{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
+							 {"maximum", number}, {"default", number}, {"unit", text},
+							 {"stepped", {{"type", "boolean"}}}, {"options", {{"type", "array"}, {"items", text}}},
+							 {"file", {{"type", "boolean"}}}, {"value", number}, {"text", text}, {"group", text},
+							 {"lane", idSchema}, {"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
+							 {"parameterSet", {{"type", "integer"}, {"minimum", 0}}}},
+				{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text",
+					"group", "lane", "parameterGroup", "parameterSet"});
 		add(engine,
 			{"automationLane.targets", 1,
 				"What a track's automation lanes can automate, in the order automation tracks offer them: its "

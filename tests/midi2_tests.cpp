@@ -67,7 +67,10 @@ namespace
 		bool waitFor(const std::array<uint32_t, 2>& packet) { return waitFor(m_packets, {packet}); }
 
 		// The same for messages in a row, by their MIDI 1.0 bytes.
-		bool waitForBytes(const std::vector<std::array<uint8_t, 3>>& messages) { return waitFor(m_bytes, messages); }
+		bool waitForBytes(const std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>>& messages)
+		{
+			return waitFor(m_bytes, messages);
+		}
 
 	private:
 		template <typename T> bool waitFor(const std::vector<T>& received, const std::vector<T>& wanted)
@@ -87,7 +90,7 @@ namespace
 
 		std::mutex m_mutex; // guards the others
 		std::vector<std::array<uint32_t, 2>> m_packets;
-		std::vector<std::array<uint8_t, 3>> m_bytes;
+		std::vector<std::array<uint8_t, audio::MidiMessage::g_maxBytes>> m_bytes;
 	};
 
 	// Stands in for a backend that has the dummy backend's devices too.
@@ -125,7 +128,7 @@ TEST_CASE("MIDI 2.0 packets reach an input whole, beside their MIDI 1.0 translat
 	REQUIRE(received.size() == 7);
 	for (const auto& [group, message] : received)
 		CHECK(group == 2);
-	using Bytes = std::array<uint8_t, 3>;
+	using Bytes = std::array<uint8_t, audio::MidiMessage::g_maxBytes>;
 	using Packet = std::array<uint32_t, 2>;
 	CHECK(received[0].second.bytes == Bytes{0x91, 60, 0x09});
 	CHECK(received[0].second.packet == Packet{0x40913C00, 0x12340000}); // without its group
@@ -143,7 +146,7 @@ TEST_CASE("MIDI 2.0 packets reach an input whole, beside their MIDI 1.0 translat
 TEST_CASE("messages become packets in the protocol of their port", "[unit]")
 {
 	using Packet = std::array<uint32_t, 2>;
-	const auto message = [](std::array<uint8_t, 3> bytes, uint8_t size = 3)
+	const auto message = [](std::array<uint8_t, audio::MidiMessage::g_maxBytes> bytes, uint8_t size = 3)
 	{
 		audio::MidiMessage result;
 		result.size = size;
@@ -291,4 +294,39 @@ TEST_CASE("a MIDI backend that replaces another one is used where the user chose
 	choose(false);
 	CHECK(run(client, "midi.ports").at("windowsMidiServices") == "off");
 	CHECK(open() == std::vector<std::string>{"dummy"});
+}
+
+TEST_CASE("a SysEx message becomes data packets of type 3, in chunks of six bytes", "[unit]")
+{
+	const auto sysex = [](std::vector<uint8_t> bytes)
+	{
+		audio::MidiMessage message;
+		message.size = static_cast<uint8_t>(bytes.size());
+		std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+		return message;
+	};
+	std::array<uint32_t, 16> words{};
+	// A message that isn't a SysEx makes none.
+	CHECK(midi::sysex7Packets(sysex({0xF8, 0, 0}), 0, words.data(), words.size() / 2) == 0);
+	CHECK(midi::sysex7Packets(sysex({0x90, 60, 100}), 0, words.data(), words.size() / 2) == 0);
+	// One that doesn't end in F7 makes none.
+	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01}), 0, words.data(), words.size() / 2) == 0);
+	// One that fits in six data bytes is one complete packet: the device inquiry F0 7E 7F 06 01 F7, whose packets
+	// carry only the bytes between the F0 and the F7 (the system adds those two).
+	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}), 2, words.data(), words.size() / 2) == 1);
+	CHECK(std::vector<uint32_t>(words.begin(), words.begin() + 2) ==
+		std::vector<uint32_t>{0x32047E7F, 0x06010000}); // group 2, status 0, count 4, then 7E 7F; then 06 01
+	// A longer one is a start, continues and ends: MTC's full frame, 10 bytes, 8 of them data.
+	CHECK(midi::sysex7Packets(sysex({0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x20, 0x00, 0x00, 0x00, 0xF7}), 0, words.data(),
+			  words.size() / 2) == 2);
+	// The first packet: group 0, status 1 (start) and count 6 in its second byte, then 7F 7F; then 01 01 20 00.
+	CHECK(words[0] == 0x30167F7F);
+	CHECK(words[1] == 0x01012000);
+	CHECK(words[2] == 0x30320000); // the second: status 3 (end), count 2, then 00 00
+	CHECK(words[3] == 0x00000000);
+	// One that doesn't fit makes none: 32 bytes are 30 data bytes, five packets.
+	std::vector<uint8_t> longSysex(32, 0x7F);
+	longSysex[0] = 0xF0;
+	longSysex[31] = 0xF7;
+	CHECK(midi::sysex7Packets(sysex(longSysex), 0, words.data(), 2) == 0);
 }

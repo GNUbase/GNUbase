@@ -5,6 +5,7 @@
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/admstructure.h"
 #include "engine/document/audiofunctions.h"
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
@@ -16,6 +17,7 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/extensions.h"
 #include "engine/document/folderparts.h"
 #include "engine/document/harmonyvoices.h"
 #include "engine/document/hitpoints.h"
@@ -219,8 +221,10 @@ namespace gnubase::engine
 			Json surround = Json::object();
 			for (const processors::ParameterInfo& info : stripParameters())
 				if (isSurroundPan(info.id))
-					surround[g_surroundFields[info.id - StripParameter::SurroundFront].key] =
-						range(info.minimum, info.maximum);
+				{
+					const SurroundField& field = g_surroundFields[info.id - StripParameter::SurroundFront];
+					surround[field.key] = field.flag ? on : range(info.minimum, info.maximum);
+				}
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
 				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}),
@@ -2952,7 +2956,10 @@ namespace gnubase::engine
 			list.erase(std::find(list.begin(), list.end(), id));
 
 			std::vector<ObjectId> channels;
-			for (const ObjectId removed : subtree(project, id))
+			const std::vector<ObjectId> removedTracks = subtree(project, id);
+			if (admTracksRemoved(project, removedTracks))
+				context.emit("adm.changed", admStructureJson(project));
+			for (const ObjectId removed : removedTracks)
 			{
 				const Track& gone = project.trackById.at(removed);
 				if (gone.channel != 0)
@@ -5684,6 +5691,8 @@ namespace gnubase::engine
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 				if (current.modulators != previous.modulators)
 					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
+				if (!(current.adm == previous.adm))
+					context.emit("adm.changed", admStructureJson(project));
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -7885,6 +7894,8 @@ namespace gnubase::engine
 		m_playsAutomation = !snapshot.faders.empty() ||
 			std::any_of(snapshot.channels.begin(), snapshot.channels.end(), plays) ||
 			std::any_of(snapshot.busses.begin(), snapshot.busses.end(), plays);
+		if (m_extensionEditors)
+			m_extensionEditors->sync(m_project, m_openedRevision);
 	}
 
 	Json ProjectModel::undoOrRedo(CommandContext& context, Direction direction, Only only)
@@ -9127,7 +9138,11 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. Wider channels are converted. Automation of "
+				"sourceSize how diffuse the source is in Ambisonics. On a speaker destination an Ambisonics channel "
+				"has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, decoderFlipFrontBack, "
+				"decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, decoderOffFocus, decoderSize, "
+				"decoderFollowHead, decoderAzimuth and decoderElevation shape the decoded sound (see "
+				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -9782,6 +9797,7 @@ namespace gnubase::engine
 		registerRecordingCommands(engine, jobs);
 		registerSelectionCommands(engine);
 		registerRenderCommands(engine);
+		registerAdmCommands(*this, engine);
 		registerExportQueueCommands(*this, engine);
 		registerMixdownResultCommand(*this, engine);
 		registerPoolCommands(engine, jobs);
@@ -9805,6 +9821,8 @@ namespace gnubase::engine
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
+		registerExtensionCommands(*this, engine);
+		m_extensionEditors = std::make_unique<ExtensionEditors>(*this, engine);
 		registerBounceCommands(*this, engine);
 		registerHarmonyVoiceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
@@ -9844,8 +9862,9 @@ namespace gnubase::engine
 				"target.parameter, as parameter.list gives them, in its range; the lane goes when the plugin is "
 				"removed or moves to another channel); strip, a parameter of the channel strip's sections on tracks "
 				"with audio channels (target.parameter, as parameter.list gives them: the pre section's gain, phase "
-				"and cut filters, the equalizer, the gate, compressor and limiter and the surround panner's settings, "
-				"in their ranges; switches and stepped choices have step curves); midiEffect, a parameter of the MIDI "
+				"and cut filters, the equalizer, the gate, compressor and limiter and the surround panner's and "
+				"Ambisonics decoder's settings, in their ranges; switches and stepped choices have step curves); "
+				"midiEffect, a parameter of the MIDI "
 				"effect in one of the track's "
 				"MIDI slots on MIDI and instrument tracks (target.number, 0-3 the MIDI inserts and 4-7 the MIDI "
 				"sends, and target.parameter, an id from midiEffect.list, in its range; the lane goes when the slot "
@@ -10386,7 +10405,7 @@ namespace gnubase::engine
 				{"unit", {{"type", "string"}}}, {"minimum", numberSchema}, {"maximum", numberSchema},
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
-				{"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
+				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
@@ -10474,6 +10493,7 @@ namespace gnubase::engine
 						parameter.automatable = each.at("automatable").get<bool>();
 						parameter.hidden = each.at("hidden").get<bool>();
 						parameter.readOnly = each.at("readOnly").get<bool>();
+						parameter.file = each.value("file", false);
 						parameter.value = each.at("value").get<double>();
 						parameter.interpolates = each.value("interpolated", false);
 						// A value the host set for the slot is the one to play and send, not the plugin's state value.
