@@ -456,6 +456,10 @@ namespace gnubase::engine
 		{
 			m_slotOutputs = std::move(outputs);
 		}
+		void setSlotSideChainInputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> inputs)
+		{
+			m_slotSideChainInputs = std::move(inputs);
+		}
 		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
 		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
 		// quick controls then use its reported parameters.
@@ -604,7 +608,9 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingLoad(
 				ObjectId slot, std::function<bool(plugins::PluginSlot&)> action)>
 				load;
-			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
+			std::function<plugins::SlotInstances::PendingSave(
+				ObjectId slot, plugin::StateContext context, const std::map<uint32_t, double>& own)>
+				saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
 			// Gives the slot's plugin the state back that it had before the last load.
@@ -1143,6 +1149,7 @@ namespace gnubase::engine
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::KeySwitch>(ObjectId slot, const std::string& plugin)> m_slotKeySwitches;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
+		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotSideChainInputs;
 		struct PendingDefaultQuickControls
 		{
 			ObjectId channel = 0;

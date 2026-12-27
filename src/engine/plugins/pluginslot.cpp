@@ -33,6 +33,12 @@ namespace gnubase::engine::plugins
 				std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
 		}
 
+		// Values converted through a plugin aren't equal to the last bit.
+		bool sameValue(double one, double other) noexcept
+		{
+			return std::abs(one - other) <= 1e-6 * std::max(1.0, std::abs(other));
+		}
+
 		// A plugin's output as a node's audio; a mono output feeds every channel of the node.
 		void copyBuffer(const plugin::AudioBuffer& output, const graph::ProcessContext& context) noexcept
 		{
@@ -54,10 +60,13 @@ namespace gnubase::engine::plugins
 		  m_transport(g_maxTransportSegments)
 	{
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
+		m_portActivation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin);
+		m_sideChainOnAudioThread =
+			m_portActivation != nullptr && m_portActivation->audioPortsActivatableWhileProcessing();
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
 		m_waitingEnds.reserve(graph::g_maxEventsPerBlock);
 		captureParameters();
-		captureOutputs();
+		capturePorts();
 	}
 
 	std::vector<plugin::AudioPortInfo> PluginSlot::outputPorts() const
@@ -66,27 +75,50 @@ namespace gnubase::engine::plugins
 		return m_outputInfos;
 	}
 
-	std::vector<plugin::AudioPortInfo> PluginSlot::readOutputs() const
+	std::vector<plugin::AudioPortInfo> PluginSlot::sideChainInputs() const
 	{
-		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(false) : 0);
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_sideChainInfos;
+	}
+
+	bool PluginSlot::setSideChainEnabled(std::optional<bool> enabled)
+	{
+		SideChainActivation wanted = SideChainActivation::Default;
+		if (enabled.has_value())
+			wanted = *enabled ? SideChainActivation::On : SideChainActivation::Off;
+		const SideChainActivation previous = m_wantedSideChain.exchange(wanted, std::memory_order_relaxed);
+		if (previous == wanted || m_portActivation == nullptr || m_sideChainOnAudioThread)
+			return false;
+		const std::scoped_lock lock(m_parameterMutex);
+		return !m_sideChainInfos.empty();
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::readPorts(bool input) const
+	{
+		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(input) : 0);
 		for (uint32_t i = 0; i < infos.size(); ++i)
-			m_ports->audioPortInfo(false, i, infos[i]);
-		// The port that allocate makes the main one: the first flagged, or the first without a flag.
+			m_ports->audioPortInfo(input, i, infos[i]);
+		// The port that allocate makes the main one: the first flagged, or the first output without a flag.
 		constexpr uint32_t flag = plugin::AudioPortInfo::Main;
 		auto main = std::find_if(
 			infos.begin(), infos.end(), [](const plugin::AudioPortInfo& info) { return (info.flags & flag) != 0; });
-		if (main == infos.end())
+		if (!input && main == infos.end())
 			main = infos.begin();
 		for (auto info = infos.begin(); info != infos.end(); ++info)
 			info->flags = info == main ? info->flags | flag : info->flags & ~flag;
 		return infos;
 	}
 
-	void PluginSlot::captureOutputs()
+	void PluginSlot::capturePorts()
 	{
-		std::vector<plugin::AudioPortInfo> infos = readOutputs();
+		std::vector<plugin::AudioPortInfo> outputs = readPorts(false);
+		std::vector<plugin::AudioPortInfo> inputs = readPorts(true);
+		inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [](const plugin::AudioPortInfo& info)
+						 { return (info.flags & plugin::AudioPortInfo::Main) != 0; }),
+			inputs.end());
 		const std::scoped_lock lock(m_parameterMutex);
-		m_outputInfos = std::move(infos);
+		m_outputInfos = std::move(outputs);
+		m_sideChainInfos = std::move(inputs);
 	}
 
 	bool PluginSlot::setOutputs(const std::set<uint32_t>& outputs)
@@ -120,7 +152,7 @@ namespace gnubase::engine::plugins
 		std::set<uint32_t> active = wanted;
 		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
 		{
-			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
+			const std::vector<plugin::AudioPortInfo> infos = readPorts(false);
 			for (uint32_t port = 0; port < infos.size(); ++port)
 			{
 				const bool on = wanted.count(port) != 0;
@@ -137,6 +169,36 @@ namespace gnubase::engine::plugins
 			}
 		}
 		m_activeOutputs = std::move(active);
+	}
+
+	void PluginSlot::activateSideChain()
+	{
+		if (const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+			remote != nullptr && remote->failure() != plugin::remote::Failure::None)
+			return; // retry after the proxy reloads
+		const SideChainActivation wanted = m_wantedSideChain.load(std::memory_order_relaxed);
+		bool applied = true;
+		if (m_portActivation != nullptr && (wanted != SideChainActivation::Default || wanted != m_appliedSideChain))
+		{
+			const std::vector<plugin::AudioPortInfo> inputs = readPorts(true);
+			for (uint32_t port = 0; port < inputs.size(); ++port)
+				if ((inputs[port].flags & plugin::AudioPortInfo::Main) == 0 &&
+					!m_portActivation->setAudioPortActive(true, port, wanted != SideChainActivation::Off))
+					applied = false;
+		}
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
+	}
+
+	void PluginSlot::activateSideChainWhileProcessing(SideChainActivation wanted) noexcept
+	{
+		if (!m_sideChainOnAudioThread || !m_started || wanted == m_appliedSideChain)
+			return;
+		bool applied = true;
+		for (uint32_t port = 0; port < m_inputSideChain.size(); ++port)
+			if (m_inputSideChain[port] >= 0 &&
+				!m_portActivation->setAudioPortActiveWhileProcessing(true, port, wanted != SideChainActivation::Off))
+				applied = false;
+		m_appliedSideChain = applied ? std::optional<SideChainActivation>(wanted) : std::nullopt;
 	}
 
 	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
@@ -250,8 +312,11 @@ namespace gnubase::engine::plugins
 
 	PluginSlot::ParameterTable::ParameterTable(const std::vector<PluginParameter>& parameters)
 		: targets(std::make_unique<std::atomic<double>[]>(parameters.size())),
-		  changed(std::make_unique<std::atomic<bool>[]>(parameters.size())), openGestures(parameters.size(), 0),
-		  given(parameters.size(), std::numeric_limits<double>::quiet_NaN()), ownAt(parameters.size(), -1)
+		  changed(std::make_unique<std::atomic<bool>[]>(parameters.size())),
+		  held(std::make_unique<std::atomic<double>[]>(parameters.size())),
+		  withheld(std::make_unique<std::atomic<double>[]>(parameters.size())),
+		  heldPending(std::make_unique<std::atomic<uint8_t>[]>(parameters.size())), openGestures(parameters.size(), 0),
+		  given(std::make_unique<std::atomic<double>[]>(parameters.size())), ownAt(parameters.size(), -1)
 	{
 		ids.reserve(parameters.size());
 		index.reserve(parameters.size());
@@ -261,6 +326,10 @@ namespace gnubase::engine::plugins
 			index.emplace_back(parameters[i].info.id, static_cast<uint32_t>(i));
 			targets[i].store(0.0, std::memory_order_relaxed);
 			changed[i].store(false, std::memory_order_relaxed);
+			held[i].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
+			withheld[i].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
+			heldPending[i].store(0, std::memory_order_relaxed);
+			given[i].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
 		}
 		std::sort(index.begin(), index.end());
 	}
@@ -392,6 +461,28 @@ namespace gnubase::engine::plugins
 		rt::assertNotRealtime("PluginSlot::refreshParameters");
 		if (what == 0 || failed())
 			return false;
+		// The values the audio thread last gave each parameter, before and after reading them from the plugin. A block
+		// that runs between the reads has updated given, so the value read is not the plugin's own change.
+		uint64_t audioSerialBefore = 0;
+		std::vector<double> givenBefore;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			const uint64_t held = m_heldSerial.load(std::memory_order_acquire);
+			const ParameterTable* audioTable = nullptr;
+			for (const std::unique_ptr<ParameterTable>& candidate : m_tables)
+				if (candidate->serial == held)
+				{
+					audioTable = candidate.get();
+					break;
+				}
+			if (audioTable != nullptr)
+			{
+				audioSerialBefore = audioTable->serial;
+				givenBefore.resize(audioTable->ids.size());
+				for (size_t i = 0; i < audioTable->ids.size(); ++i)
+					givenBefore[i] = audioTable->given[i].load(std::memory_order_acquire);
+			}
+		}
 		std::vector<PluginParameter> parameters;
 		if (!readParameters(parameters))
 			return false;
@@ -399,11 +490,43 @@ namespace gnubase::engine::plugins
 		ParameterTable& table = *m_tables.back();
 		if (sameIds(parameters))
 		{
+			const uint64_t held = m_heldSerial.load(std::memory_order_acquire);
+			const ParameterTable* audioTable = nullptr;
+			for (const std::unique_ptr<ParameterTable>& candidate : m_tables)
+				if (candidate->serial == held)
+				{
+					audioTable = candidate.get();
+					break;
+				}
+			const bool sameAudio = audioTable != nullptr && audioTable->serial == audioSerialBefore;
 			for (size_t i = 0; i < parameters.size(); ++i)
+			{
 				// A value that waits for a block is what the parameter will have, not what the plugin says yet, e.g. of
 				// the state it was just made with.
 				if (table.changed[i].load(std::memory_order_acquire))
 					parameters[i].value = table.targets[i].load(std::memory_order_relaxed);
+				const double old = i < m_parameters.size() ? m_parameters[i].value : parameters[i].value;
+				bool stable = false;
+				bool have = false;
+				double given = std::numeric_limits<double>::quiet_NaN();
+				if (sameAudio)
+				{
+					if (const std::optional<uint32_t> at = audioTable->indexOf(parameters[i].info.id);
+						at && *at < givenBefore.size())
+					{
+						have = true;
+						const double before = givenBefore[*at];
+						const double after = audioTable->given[*at].load(std::memory_order_acquire);
+						const bool bothNaN = std::isnan(before) && std::isnan(after);
+						stable = bothNaN || (!std::isnan(before) && !std::isnan(after) && sameValue(before, after));
+						given = before;
+					}
+				}
+				if (have && !stable)
+					parameters[i].changed = false; // a block gave it another value while it was read
+				else
+					parameters[i].changed = !sameValue(parameters[i].value, std::isnan(given) ? old : given);
+			}
 			const std::scoped_lock parameterLock(m_parameterMutex);
 			// Not for the values it had already: it may ask again for each value it gets.
 			if (!std::equal(parameters.begin(), parameters.end(), m_parameters.begin(), m_parameters.end(),
@@ -542,11 +665,287 @@ namespace gnubase::engine::plugins
 		return true;
 	}
 
-	bool PluginSlot::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
+	bool PluginSlot::saveState(
+		std::vector<uint8_t>& data, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		rt::assertNotRealtime("PluginSlot::saveState");
-		auto* extension = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
-		return extension != nullptr && extension->saveState(data, context);
+		auto* state = m_plugin ? plugin::extension<plugin::State>(*m_plugin) : nullptr;
+		if (state == nullptr)
+			return false;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		const bool hold = params != nullptr && !own.empty() &&
+			(context == plugin::StateContext::Preset || context == plugin::StateContext::Duplicate);
+		if (!hold)
+			return state->saveState(data, context);
+
+		struct Held
+		{
+			uint32_t id = 0;
+			double own = 0.0;
+			std::optional<double> before;
+			double restore = std::numeric_limits<double>::quiet_NaN();
+		};
+		std::vector<Held> held;
+		held.reserve(own.size());
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			const ParameterTable& table = *m_tables.back();
+			for (const auto& [id, value] : own)
+				if (table.indexOf(id))
+				{
+					Held item;
+					item.id = id;
+					item.own = value;
+					held.push_back(item);
+				}
+		}
+		if (held.empty())
+			return state->saveState(data, context);
+		std::vector<std::pair<uint32_t, double>> ownValues;
+		ownValues.reserve(held.size());
+		for (Held& item : held)
+		{
+			double previous = 0.0;
+			if (params->paramValue(item.id, previous))
+				item.before = previous;
+			ownValues.emplace_back(item.id, item.own);
+		}
+
+		const auto idleLimit = [this]() -> std::chrono::steady_clock::duration
+		{
+			const auto base =
+				std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50));
+			const double rate = m_activeRate.load(std::memory_order_relaxed);
+			const uint32_t frames = m_activeFrames.load(std::memory_order_relaxed);
+			if (!m_active || rate <= 0.0 || frames == 0)
+				return base;
+			const auto block = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+				std::chrono::duration<double>(static_cast<double>(frames) / rate));
+			return std::max(base, 2 * block);
+		};
+		// Stores held values for the block to send at its start. Returns the serial that marks their delivery, or 0.
+		const auto beginHold = [this](const std::vector<std::pair<uint32_t, double>>& values, bool resetWithheld)
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			ParameterTable& table = *m_tables.back();
+			bool matched = false;
+			uint32_t added = 0;
+			for (const auto& [id, value] : values)
+				if (const std::optional<uint32_t> index = table.indexOf(id))
+				{
+					matched = true;
+					table.held[*index].store(value, std::memory_order_release);
+					if (resetWithheld)
+						table.withheld[*index].store(
+							std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
+					if (table.heldPending[*index].exchange(1, std::memory_order_acq_rel) == 0)
+						++added;
+				}
+			if (!matched)
+				return uint64_t{0};
+			if (added > 0)
+				table.heldPendingCount.fetch_add(added, std::memory_order_release);
+			const uint64_t serial = table.heldSerial.load(std::memory_order_relaxed) + 1;
+			table.heldSerial.store(serial, std::memory_order_release);
+			return serial;
+		};
+		// Whether a block sent the held values of that serial and ended, which gave them to the plugin.
+		const auto waitDelivered = [this, &idleLimit](uint64_t serial)
+		{
+			const auto limit = idleLimit();
+			uint64_t seenStarted = m_blocksStarted.load(std::memory_order_acquire);
+			uint64_t seenEnded = m_blocksEnded.load(std::memory_order_acquire);
+			auto idleSince = std::chrono::steady_clock::now();
+			for (;;)
+			{
+				{
+					const std::scoped_lock lock(m_parameterDataMutex);
+					if (m_tables.back()->heldDelivered.load(std::memory_order_acquire) >= serial)
+						return true;
+				}
+				const uint64_t started = m_blocksStarted.load(std::memory_order_acquire);
+				const uint64_t ended = m_blocksEnded.load(std::memory_order_acquire);
+				const auto now = std::chrono::steady_clock::now();
+				if (started != seenStarted || ended != seenEnded)
+				{
+					seenStarted = started;
+					seenEnded = ended;
+					idleSince = now;
+				}
+				else if (started == ended && now - idleSince >= limit)
+				{
+					return false;
+				}
+				std::this_thread::sleep_for(std::chrono::microseconds(200));
+			}
+		};
+		const auto claimPlugin = [this]
+		{
+			for (;;)
+			{
+				bool free = false;
+				if (m_pluginBusy.compare_exchange_weak(free, true, std::memory_order_acq_rel))
+					return;
+				std::this_thread::sleep_for(std::chrono::microseconds(50));
+			}
+		};
+		const auto flushValues = [params](const std::vector<std::pair<uint32_t, double>>& list)
+		{
+			for (size_t at = 0; at < list.size(); at += 512)
+			{
+				const size_t count = std::min<size_t>(512, list.size() - at);
+				plugin::EventList in(count);
+				plugin::EventList out(4);
+				for (size_t i = 0; i < count; ++i)
+				{
+					plugin::Event event;
+					event.type = plugin::EventType::ParamValue;
+					event.port = -1;
+					event.channel = -1;
+					event.key = -1;
+					event.param = list[at + i].first;
+					event.value = list[at + i].second;
+					in.push(event);
+				}
+				params->flushParams(in, out);
+			}
+		};
+		const auto clearPending = [this](const std::vector<std::pair<uint32_t, double>>& list)
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			ParameterTable& table = *m_tables.back();
+			for (const auto& [id, value] : list)
+				if (const std::optional<uint32_t> index = table.indexOf(id))
+					if (table.heldPending[*index].exchange(0, std::memory_order_acq_rel) != 0)
+						table.heldPendingCount.fetch_sub(1, std::memory_order_acq_rel);
+		};
+		// Gives the values to the plugin: through its next block when blocks run, or a flush when they don't. The
+		// flush claims the plugin so a block that starts meanwhile plays without it instead of sharing its connection.
+		const auto deliver = [&](const std::vector<std::pair<uint32_t, double>>& values, bool resetWithheld)
+		{
+			const uint64_t serial = beginHold(values, resetWithheld);
+			if (serial == 0)
+				return;
+			if (m_active && waitDelivered(serial))
+				return;
+			struct Release
+			{
+				std::atomic<bool>& busy;
+				~Release() { busy.store(false, std::memory_order_release); }
+			};
+			std::optional<Release> busy;
+			if (m_active)
+			{
+				claimPlugin();
+				busy.emplace(Release{m_pluginBusy});
+			}
+			flushValues(values);
+			clearPending(values);
+		};
+
+		deliver(ownValues, true);
+		const bool saved = state->saveState(data, context);
+
+		// Takes the last signal values withheld during the save and clears the held values, then gives the plugin its
+		// live values back as a second held set. Everything between happens while a block can't process the plugin.
+		uint64_t restoreSerial = 0;
+		std::vector<std::pair<uint32_t, double>> restoreValues;
+		if (m_active)
+			claimPlugin();
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			ParameterTable& table = *m_tables.back();
+			uint32_t added = 0;
+			for (Held& item : held)
+			{
+				const std::optional<uint32_t> index = table.indexOf(item.id);
+				if (!index)
+					continue;
+				const double withheld = table.withheld[*index].exchange(
+					std::numeric_limits<double>::quiet_NaN(), std::memory_order_acq_rel);
+				table.held[*index].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_release);
+				if (table.heldPending[*index].exchange(0, std::memory_order_acq_rel) != 0)
+					table.heldPendingCount.fetch_sub(1, std::memory_order_acq_rel);
+				double restore = std::numeric_limits<double>::quiet_NaN();
+				if (!std::isnan(withheld))
+					restore = withheld;
+				else if (item.before)
+					restore = *item.before;
+				if (std::isnan(restore))
+					continue;
+				item.restore = restore;
+				restoreValues.emplace_back(item.id, restore);
+				table.held[*index].store(restore, std::memory_order_release);
+				table.withheld[*index].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
+				if (table.heldPending[*index].exchange(1, std::memory_order_acq_rel) == 0)
+					++added;
+			}
+			if (!restoreValues.empty())
+			{
+				if (added > 0)
+					table.heldPendingCount.fetch_add(added, std::memory_order_release);
+				restoreSerial = table.heldSerial.load(std::memory_order_relaxed) + 1;
+				table.heldSerial.store(restoreSerial, std::memory_order_release);
+			}
+		}
+		if (m_active)
+			m_pluginBusy.store(false, std::memory_order_release);
+		if (!restoreValues.empty())
+		{
+			if (!m_active || !waitDelivered(restoreSerial))
+			{
+				struct Release
+				{
+					std::atomic<bool>& busy;
+					~Release() { busy.store(false, std::memory_order_release); }
+				};
+				std::optional<Release> busy;
+				if (m_active)
+				{
+					claimPlugin();
+					busy.emplace(Release{m_pluginBusy});
+				}
+				flushValues(restoreValues);
+				clearPending(restoreValues);
+			}
+		}
+
+		// Clears the restore hold and gives any newer signal value withheld meanwhile its next block.
+		if (m_active)
+			claimPlugin();
+		bool resend = false;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			ParameterTable& table = *m_tables.back();
+			for (const Held& item : held)
+			{
+				const std::optional<uint32_t> index = table.indexOf(item.id);
+				if (!index)
+					continue;
+				const double leftover = table.withheld[*index].exchange(
+					std::numeric_limits<double>::quiet_NaN(), std::memory_order_acq_rel);
+				table.held[*index].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_release);
+				if (table.heldPending[*index].exchange(0, std::memory_order_acq_rel) != 0)
+					table.heldPendingCount.fetch_sub(1, std::memory_order_acq_rel);
+				if (table.changed[*index].load(std::memory_order_acquire))
+					resend = true;
+				if (!std::isnan(leftover) && leftover != item.restore)
+				{
+					if (!table.changed[*index].load(std::memory_order_acquire))
+					{
+						table.targets[*index].store(leftover, std::memory_order_relaxed);
+						table.changed[*index].store(true, std::memory_order_release);
+					}
+					resend = true;
+				}
+			}
+			if (resend)
+				table.changes.fetch_add(1, std::memory_order_release);
+		}
+		if (m_active)
+			m_pluginBusy.store(false, std::memory_order_release);
+		settingsChanged();
+		return saved;
 	}
 
 	bool PluginSlot::hasState() const
@@ -737,7 +1136,9 @@ namespace gnubase::engine::plugins
 			return true;
 		const plugin::ProcessMode mode = m_mode.load(std::memory_order_relaxed);
 		auto* remote = dynamic_cast<plugin::remote::RemotePlugin*>(m_plugin.get());
-		if (!m_active && remote != nullptr && outputsActivated() && remote->activeFor(sampleRate, maxFrames, mode))
+		if (!m_active && remote != nullptr && outputsActivated() &&
+			m_wantedSideChain.load(std::memory_order_relaxed) == m_appliedSideChain &&
+			remote->activeFor(sampleRate, maxFrames, mode))
 		{
 			m_active = true; // its reload activated it
 		}
@@ -746,12 +1147,13 @@ namespace gnubase::engine::plugins
 			deactivate();
 			m_plugin->setProcessMode(mode);
 			activateOutputs();
+			activateSideChain();
 			m_active = m_plugin->activate(sampleRate, 1, maxFrames);
 		}
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);
-		captureOutputs();
+		capturePorts();
 		m_delay = m_active && m_latency != nullptr ? m_latency->latency() : 0;
 		m_dryLength = m_delay + maxFrames;
 		m_dry.assign(size_t{g_maxAudioChannels} * m_dryLength, 0.0f);
@@ -776,7 +1178,8 @@ namespace gnubase::engine::plugins
 	{
 		ParameterTable& table = *m_heldTable;
 		if (m_reread.exchange(false, std::memory_order_relaxed))
-			std::fill(table.given.begin(), table.given.end(), std::numeric_limits<double>::quiet_NaN());
+			for (size_t i = 0; i < table.ids.size(); ++i)
+				table.given[i].store(std::numeric_limits<double>::quiet_NaN(), std::memory_order_relaxed);
 		const uint64_t changes = table.changes.load(std::memory_order_acquire);
 		if (changes == table.seenChanges)
 			return;
@@ -788,6 +1191,11 @@ namespace gnubase::engine::plugins
 		{
 			if (room == 0)
 				return; // seenChanges stays behind: the next block looks again
+			if (!table.changed[i].load(std::memory_order_acquire))
+				continue;
+			// A held parameter waits for the save to release it: its own value is what the plugin has now.
+			if (!std::isnan(table.held[i].load(std::memory_order_acquire)))
+				continue;
 			if (!table.changed[i].exchange(false, std::memory_order_acq_rel))
 				continue;
 			plugin::Event event;
@@ -802,8 +1210,8 @@ namespace gnubase::engine::plugins
 				table.changed[i].store(true, std::memory_order_relaxed);
 				return;
 			}
-			if (!std::isnan(table.given[i]))
-				table.given[i] = event.value;
+			if (!std::isnan(table.given[i].load(std::memory_order_relaxed)))
+				table.given[i].store(event.value, std::memory_order_relaxed);
 			--room;
 		}
 		table.seenChanges = changes;
@@ -921,13 +1329,61 @@ namespace gnubase::engine::plugins
 	void PluginSlot::convertEvents(const graph::ProcessContext& context) noexcept
 	{
 		m_eventsIn.clear();
+		m_sentHeldSerial = 0;
 		addParameterChanges(); // at offset 0, before the block's own events
+		ParameterTable& table = *m_heldTable;
+		// Held values reach the plugin at the block's start, once, whatever events the block carries.
+		const uint64_t heldSerial = table.heldSerial.load(std::memory_order_acquire);
+		if (heldSerial != table.seenHeld)
+		{
+			size_t room = graph::g_maxEventsPerBlock / 2;
+			for (size_t i = 0; i < table.ids.size() && room > 0; ++i)
+			{
+				if (table.heldPending[i].load(std::memory_order_relaxed) == 0)
+					continue;
+				const double own = table.held[i].load(std::memory_order_acquire);
+				if (!std::isnan(own))
+				{
+					plugin::Event event;
+					event.type = plugin::EventType::ParamValue;
+					event.port = -1;
+					event.channel = -1;
+					event.key = -1;
+					event.param = table.ids[i];
+					event.value = own;
+					if (!m_eventsIn.push(event))
+						break;
+					table.given[i].store(own, std::memory_order_relaxed);
+					--room;
+				}
+				if (table.heldPending[i].exchange(0, std::memory_order_acq_rel) != 0)
+					table.heldPendingCount.fetch_sub(1, std::memory_order_acq_rel);
+			}
+			if (table.heldPendingCount.load(std::memory_order_acquire) == 0)
+			{
+				table.seenHeld = heldSerial;
+				m_sentHeldSerial = heldSerial;
+			}
+		}
 		for (const graph::ProcessEvent& event : context.eventsIn)
 		{
-			convertEvent(event, context.frames, m_eventsIn);
 			if (event.type == graph::ProcessEvent::Type::Parameter)
-				if (const std::optional<uint32_t> index = m_heldTable->indexOf(event.parameter))
-					m_heldTable->given[*index] = event.parameterValue;
+				if (const std::optional<uint32_t> index = table.indexOf(event.parameter))
+				{
+					const double own = table.held[*index].load(std::memory_order_acquire);
+					if (!std::isnan(own))
+					{
+						// A signal value while the plugin saves is withheld; its latest one is given back afterwards.
+						table.withheld[*index].store(event.parameterValue, std::memory_order_relaxed);
+						graph::ProcessEvent replaced = event;
+						replaced.parameterValue = own;
+						convertEvent(replaced, context.frames, m_eventsIn);
+						table.given[*index].store(own, std::memory_order_relaxed);
+						continue;
+					}
+					table.given[*index].store(event.parameterValue, std::memory_order_relaxed);
+				}
+			convertEvent(event, context.frames, m_eventsIn);
 		}
 	}
 
@@ -1088,6 +1544,27 @@ namespace gnubase::engine::plugins
 			silence(context);
 			return;
 		}
+		// The job thread holds this while it flushes parameters or changes the held ones: this block then plays
+		// without the plugin rather than sharing its connection with that call.
+		bool free = false;
+		if (!m_pluginBusy.compare_exchange_strong(free, true, std::memory_order_acq_rel))
+		{
+			silence(context);
+			return;
+		}
+		struct BusyEnd
+		{
+			std::atomic<bool>& busy;
+			~BusyEnd() { busy.store(false, std::memory_order_release); }
+		};
+		const BusyEnd busyEnd{m_pluginBusy};
+		m_blocksStarted.fetch_add(1, std::memory_order_acq_rel);
+		struct BlockEnd
+		{
+			std::atomic<uint64_t>& ended;
+			~BlockEnd() { ended.fetch_add(1, std::memory_order_release); }
+		};
+		const BlockEnd blockEnd{m_blocksEnded};
 		adoptTable(); // the block uses this one throughout, whatever the main thread publishes meanwhile
 		if (!m_started)
 			m_started = m_plugin->startProcessing();
@@ -1113,13 +1590,17 @@ namespace gnubase::engine::plugins
 
 		// The node's audio goes to the main input; a mono node feeds every channel of it. Its side-chain buses go to
 		// the plugin's side-chain inputs, in their order.
+		const SideChainActivation sideChainActivation = m_wantedSideChain.load(std::memory_order_relaxed);
+		activateSideChainWhileProcessing(sideChainActivation);
 		for (uint32_t port = 0; port < m_inputs.size(); ++port)
 		{
 			plugin::AudioBuffer& buffer = m_inputs[port];
-			buffer.constantMask = 0;
 			const int sideChain = port < m_inputSideChain.size() ? m_inputSideChain[port] : -1;
-			const graph::AudioBus* bus =
-				sideChain >= 0 && sideChain < context.sideChainCount ? &context.sideChain[sideChain] : nullptr;
+			const bool sideChainOff = sideChain >= 0 && sideChainActivation == SideChainActivation::Off;
+			buffer.constantMask = sideChainOff ? ~uint64_t{0} : 0;
+			const graph::AudioBus* bus = sideChain >= 0 && sideChain < context.sideChainCount && !sideChainOff
+				? &context.sideChain[sideChain]
+				: nullptr;
 			for (uint32_t c = 0; c < buffer.channelCount; ++c)
 			{
 				float* samples = m_inputPorts[port].channels[c];
@@ -1151,6 +1632,8 @@ namespace gnubase::engine::plugins
 			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
 			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
+		if (m_sentHeldSerial != 0)
+			m_heldTable->heldDelivered.store(m_sentHeldSerial, std::memory_order_release);
 		m_processed.store(true, std::memory_order_release);
 		m_delivering.store(false, std::memory_order_release);
 		m_steadyTime += context.frames;
@@ -1270,7 +1753,7 @@ namespace gnubase::engine::plugins
 		{ return std::abs(event.value - given) <= 1e-6 * std::max(1.0, std::abs(given)); };
 		// Any value of the block's events, but none from before the plugin's own last change: it changed back to that.
 		// ponytail: every such report looks through the block's events; an index by parameter if that ever costs much.
-		return same(m_heldTable->given[index]) ||
+		return same(m_heldTable->given[index].load(std::memory_order_relaxed)) ||
 			std::any_of(m_eventsIn.begin(), m_eventsIn.end(),
 				[&](const plugin::Event& in)
 				{
@@ -1302,8 +1785,8 @@ namespace gnubase::engine::plugins
 			if (!known && event.type != plugin::EventType::ParamValue)
 				continue;
 			const uint32_t index = found.value_or(0);
-			const bool followed =
-				known && event.type == plugin::EventType::ParamValue && !std::isnan(table.given[index]);
+			const bool followed = known && event.type == plugin::EventType::ParamValue &&
+				!std::isnan(table.given[index].load(std::memory_order_relaxed));
 			if (followed)
 			{
 				// A processor that only tells the values it got changed nothing: taken as the plugin's own value, a
@@ -1351,7 +1834,7 @@ namespace gnubase::engine::plugins
 				table.openGestures[index] = change.gesture;
 			if (followed)
 			{
-				table.given[index] = event.value;
+				table.given[index].store(event.value, std::memory_order_relaxed);
 				table.ownAt[index] = blockStart + event.offset;
 			}
 		}

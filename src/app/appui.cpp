@@ -716,7 +716,17 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
+					[this](uint64_t channel, bool generic)
+					{
+						m_shell.post(
+							[this, channel, generic]
+							{
+								if (generic)
+									openInstrumentPanel(channel);
+								else
+									editInstrument(channel);
+							});
+					},
 					[this](uint64_t track)
 					{
 						m_shell.post(
@@ -2490,6 +2500,7 @@ namespace gnubase::app
 
 		watchLockRecord();
 		followGenericRemote();
+		followMackieControl();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 	}
@@ -3763,6 +3774,10 @@ namespace gnubase::app
 					m_syncedTracks.reset();
 					m_followEvents = false;
 					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+					// The Mackie Control surfaces' SELECT LEDs follow the project window's selection (#194).
+					const std::vector<uint64_t> tracks = m_trackList->selection();
+					m_binding.send("mackieControl.select",
+						{{"track", tracks.empty() ? engine::Json(nullptr) : engine::Json(tracks.front())}});
 				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
 			m_trackList->onEditInstrument(
@@ -5047,6 +5062,16 @@ namespace gnubase::app
 				}
 			}));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
+			[this](const engine::Event& event)
+			{
+				if (m_trackList)
+					m_trackList->select({event.data.at("track").get<uint64_t>()});
+			}));
+	}
+
+	void AppUi::followMackieControl()
+	{
+		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{
 				if (m_trackList)

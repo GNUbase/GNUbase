@@ -94,31 +94,44 @@ namespace gnubase::engine::midi
 			return {{"type", "object"}, {"properties", std::move(channels)}, {"additionalProperties", false}};
 		}
 
-		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-17): each a name, the MIDI channel it
-		// sends on (1 to 16, 1 if left out) and its controls, each a name, a kind (knob, the default, fader, dataEntry
-		// or switch) and the MIDI controller it sends, with a range from min (0) to max (127) and the default value it
-		// starts at (min). A switch sends only min and max, and a label is only its name.
+		// Device panels (reference manual pp. 1115-1117, MIDI Devices pp. 10-12): each a name, the MIDI channel it
+		// sends on (1 to 16, 1 if left out), its size in dp (width and height, the general size 352 by 352 when left
+		// out) and its controls in their z-order, the first at the back. Each control a name, a kind (knob, the
+		// default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, width and height
+		// in dp, at the kind's own size when the size is left out; a control without a place is laid out in the
+		// panel's flow of controls) and, unless it is a label or a background, the MIDI
+		// controller it sends, with a range from min (0) to max (127) and the default value it starts at (min). A
+		// switch sends only min and max, a label is only its name, and a background is its name and its color
+		// (#rrggbb, the theme's when left out).
 		Json panelsSchema()
 		{
 			const Json value = {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}};
+			const Json place = {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}};
 			const Json control = {{"type", "object"},
 				{"properties",
 					{{"name", {{"type", "string"}}},
-						{"kind", {{"type", "string"}, {"enum", {"knob", "fader", "dataEntry", "switch", "label"}}}},
-						{"controller", value}, {"min", value}, {"max", value}, {"default", value}}},
+						{"kind",
+							{{"type", "string"},
+								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background"}}}},
+						{"controller", value}, {"min", value}, {"max", value}, {"default", value}, {"x", place},
+						{"y", place}, {"width", place}, {"height", place},
+						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
 				{"properties",
 					{{"name", {{"type", "string"}}},
 						{"channel", {{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
+						{"width", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
+						{"height", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096}}},
 						{"controls", {{"type", "array"}, {"items", control}}}}},
 				{"required", {"name", "controls"}}, {"additionalProperties", false}};
 			return {{"type", "array"}, {"items", panel}};
 		}
 
 		// What the schema can't say: panels and the controls of a panel have names of their own, by which
-		// midiDevice.sendControl finds them, every control but a label has a controller, a control's default lies
-		// within its range, and a switch's default is its min or its max, the only values it sends.
+		// midiDevice.sendControl finds them, every control but a label and a background has a controller, a
+		// control's default lies within its range, and a switch's default is its min or its max, the only values
+		// it sends.
 		void checkPanels(const Json& panels, const std::string& device)
 		{
 			std::set<std::string> names;
@@ -139,14 +152,17 @@ namespace gnubase::engine::midi
 								.append(" has two controls ")
 								.append(controlName));
 					const auto kind = control.value("kind", std::string("knob"));
-					if (control.contains("controller") == (kind == "label"))
-						throw CommandError(std::string(kind == "label" ? "the label " : "the control ")
+					const bool graphic = kind == "label" || kind == "background";
+					if (control.contains("controller") == graphic)
+						throw CommandError(std::string(graphic ? "the " : "the control ")
+								.append(kind)
+								.append(" ")
 								.append(controlName)
 								.append(" of ")
 								.append(name)
 								.append(" of ")
 								.append(device)
-								.append(kind == "label" ? " can't have a controller" : " needs a controller"));
+								.append(graphic ? " can't have a controller" : " needs a controller"));
 					const int min = control.value("min", 0);
 					const int max = control.value("max", 127);
 					const int start = control.value("default", min);
@@ -172,9 +188,10 @@ namespace gnubase::engine::midi
 
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
-		// <Folder name>s, its <BankAssignment channel bank>s and its <Panel name channel>s with their
-		// <Control name kind controller min max default>s, and its <ControllerName kind number name>s. Programs and
-		// banks count from 0, as in midi.devices.
+		// <Folder name>s, its <BankAssignment channel bank>s, its <Panel name channel width height>s with their
+		// <Control name kind controller min max default x y width height color>s, and its <ControllerName kind
+		// number name>s. Programs and banks count from 0, as in midi.devices; the panel's size and the controls'
+		// places count in dp from the panel's top left corner.
 		std::string writeSetup(const Json& devices)
 		{
 			pugi::xml_document document;
@@ -225,6 +242,9 @@ namespace gnubase::engine::midi
 					panelNode.append_attribute("name") = panel.at("name").get<std::string>().c_str();
 					if (panel.contains("channel"))
 						panelNode.append_attribute("channel") = panel.at("channel").get<int>();
+					for (const char* key : {"width", "height"})
+						if (panel.contains(key))
+							panelNode.append_attribute(key) = panel.at(key).get<int>();
 					for (const Json& control : panel.at("controls"))
 					{
 						pugi::xml_node controlNode = panelNode.append_child("Control");
@@ -323,12 +343,16 @@ namespace gnubase::engine::midi
 					Json panel = {{"name", panelNode.attribute("name").value()}, {"controls", Json::array()}};
 					const std::string of = " of panel " + panel.at("name").get<std::string>() + " of " + name;
 					readNumber(panel, "channel", panelNode.attribute("channel"), "the channel" + of);
+					for (const char* key : {"width", "height"})
+						readNumber(panel, key, panelNode.attribute(key), std::string("the ") + key + of);
 					for (const pugi::xml_node controlNode : panelNode.children("Control"))
 					{
 						Json control = {{"name", controlNode.attribute("name").value()}};
 						if (const pugi::xml_attribute kind = controlNode.attribute("kind"))
 							control["kind"] = kind.value();
-						for (const char* key : {"controller", "min", "max", "default"})
+						if (const pugi::xml_attribute color = controlNode.attribute("color"))
+							control["color"] = color.value();
+						for (const char* key : {"controller", "min", "max", "default", "x", "y", "width", "height"})
 							readNumber(control, key, controlNode.attribute(key),
 								std::string("the ") + key + " of control " + control.at("name").get<std::string>() +
 									of);
@@ -438,10 +462,15 @@ namespace gnubase::engine::midi
 				"channel.set midiPort takes it (backend/out/id), empty for none, kept when left out: a MIDI track that "
 				"names the device and plays to neither an instrument nor a port of its own plays there. "
 				"panels, the device panels (pp. 1115-1117), replaces them, kept when left out: each a unique name, "
-				"the MIDI channel it sends on (1 to 16, 1 if left out) and its controls, each a unique name, a kind "
-				"(knob, the default, fader, dataEntry, switch or label), the MIDI controller it sends (0 to 127), a "
-				"range from min (0) to max (127) and a default (min) within it, a switch's its min or its max; a label "
-				"is only its name and has no controller. midiDevice.sendControl sends a control's value and "
+				"the MIDI channel it sends on (1 to 16, 1 if left out), its size in dp (width and height, 352 by 352 "
+				"when left out) and its controls in their z-order, the first at the back; each a unique name, a kind "
+				"(knob, the default, fader, dataEntry, switch, label or background), where it is on the panel (x, y, "
+				"width and height in dp from its top left corner, at the kind's own size when the size is left out; "
+				"a control without a place is laid out in the panel's flow of controls), the "
+				"MIDI controller it sends (0 to 127) unless it is a label or a background, a range from min (0) to "
+				"max (127) and a default (min) within it, a switch's its min or its max; a label is only its name, "
+				"and a background is its name and its color (#rrggbb, the theme's when left out). "
+				"midiDevice.sendControl sends a control's value and "
 				"midiDevice.panelValues returns the values. "
 				"controllerNames replaces the device's names of MIDI controllers (docs/features/controller-names.md, "
 				"midiController.setName), kept when left out. "
