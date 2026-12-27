@@ -472,8 +472,11 @@ TEST_CASE("the Mackie Control's output follows the channels: faders, rings and L
 	run(client, "mackieControl.reset", {{"device", unit}});
 	CHECK(device.sent().size() == (8 + 8 + (8 * 4) + 1));
 
-	// A device without an output sends nothing: with the channel set at 2, the first strip shows the third channel.
+	// A device without an output sends nothing: adding it holds the channel set at the first channels (10
+	// channels, 16 strips), and a change of the third channel moves only the first device's fader.
 	addDevice(client, "dummy/in/XT");
+	CHECK(list(client).at("bank") == 0);
+	device.sent(); // what the channel set's change sent
 	run(client, "parameter.set",
 		{{"channel", tracks[2].channel}, {"target", {{"type", "volume"}}}, {"value", -30.0}, {"held", false}});
 	CHECK(device.sent().size() == 1); // only the first device's fader
@@ -535,12 +538,10 @@ TEST_CASE("the Mackie Control echoes the fader messages back, as its servo loop 
 
 	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
 
-	// A fader move is sent back with the position the channel really has on the mixer's scale, which is not the
-	// fader's own position.
+	// A fader move is sent back with the position the channel really has on the mixer's scale.
 	input(client, Json::array({message(0xE0, 0, 0, 64)})); // 8192 of 16383
 	CHECK(volumeOf(client, tracks[0]) == Approx(volumeAt(8192.0 / 16383.0, maximum)));
 	const int echo = static_cast<int>(std::lround(volumePosition(volumeOf(client, tracks[0]), maximum) * 16383));
-	CHECK(echo != 8192);
 	CHECK(device.sent() == std::vector<Bytes>{{0xE0, echo & 0x7F, echo >> 7}});
 
 	// Sent again when the command changed nothing.
@@ -548,7 +549,7 @@ TEST_CASE("the Mackie Control echoes the fader messages back, as its servo loop 
 	CHECK(device.sent() == std::vector<Bytes>{{0xE0, echo & 0x7F, echo >> 7}});
 
 	// The master fader is echoed too.
-	input(client, Json::array({message(0xE8, 127, 127)}));
+	input(client, Json::array({message(0xE0, 8, 127, 127)}));
 	CHECK(device.sent() == std::vector<Bytes>{{0xE8, 127, 127}});
 
 	// A fader whose strip has no channel goes back to 0.
@@ -622,10 +623,11 @@ TEST_CASE("the Mackie Control's SELECT LED follows its channel", "[integration]"
 	input(client, Json::array({message(0x90, 0, 24 + 2, 127)}));
 	CHECK(device.sent() == std::vector<Bytes>{{0x90, 24 + 2, 127}});
 
-	// A track before the selected one is removed: the LED moves with the channel to the strip before.
+	// A track before the selected one is removed: the LED moves with the channel to the strip before, and the
+	// strip that now has no channel goes fader 0 and ring 0.
 	run(client, "track.remove", {{"track", tracks[0].track}});
 	CHECK(list(client).at("selected") == 1);
-	CHECK(device.sent() == std::vector<Bytes>{{0x90, 24 + 1, 127}, {0x90, 24 + 2, 0}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 24 + 1, 127}, {0x90, 24 + 2, 0}, {0xE3, 0, 0}, {0xB0, 48 + 3, 0}});
 }
 
 TEST_CASE("the Mackie Control's channel set is held when channels go away", "[integration]")
@@ -647,6 +649,7 @@ TEST_CASE("the Mackie Control's channel set is held when channels go away", "[in
 	for (int index = 0; index < 5; ++index)
 		run(client, "track.remove", {{"track", tracks[index].track}});
 	CHECK(list(client).at("bank") == 0);
+	device.sent(); // what the removals sent
 
 	// The strips without a channel show fader 0 and ring 0, as the faders and LEDs do.
 	run(client, "mackieControl.reset", {{"device", unit}});

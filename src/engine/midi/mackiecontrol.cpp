@@ -274,7 +274,7 @@ namespace gnubase::engine::midi
 					const int leds[] = {
 						(g_noteRec + strip), (g_noteSolo + strip), (g_noteMute + strip), (g_noteSelect + strip)};
 					const bool on[] = {there && channel->second.recordEnable, there && channel->second.solo,
-						there && channel->second.mute, mackie.selected == channelId};
+						there && channel->second.mute, there && mackie.selected == channelId};
 					for (int led = 0; led < 4; ++led)
 						sendIfChanged(model, device, "led:" + std::to_string(leds[led]), on[led] ? 127 : 0, 0x90,
 							leds[led], on[led] ? 127 : 0);
