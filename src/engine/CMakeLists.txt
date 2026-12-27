@@ -257,6 +257,8 @@ if(NOT GNUBASE_ATOMIC_WITHOUT_LIBATOMIC)
 endif()
 
 add_library(gnubase-engine STATIC
+	aaf/aaf.cpp aaf/aaf.h
+	aaf/cfb.cpp aaf/cfb.h
 	analysis/analysis.cpp analysis/analysis.h
 	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
@@ -316,6 +318,7 @@ add_library(gnubase-engine STATIC
 	controllerautomation.h
 	dawproject/dawproject.cpp dawproject/dawproject.h
 	dawproject/noteexpressions.cpp dawproject/noteexpressions.h
+	document/aafcommands.cpp
 	document/admstructure.cpp document/admstructure.h
 	document/arranger.cpp
 	document/audiofilecommands.cpp
