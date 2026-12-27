@@ -1552,6 +1552,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("menubar", {"background-color": c["surface"]}),
         ("menubar button", {"decorator": "none", "color": c["text"]}),
         ("menubar button:hover", {"decorator": skin("menu-item-hover")}),
+        # The transport's locators, punch points and amounts smaller than its positions, so that all sections fit 1280 dp
+        (".transport textdisplay[time]:not([time=position])", {"font-size": f"{sizes['small']}dp"}),
         ("menuitem .menu-keys", {"color": c["textMuted"]}),
         (".name-tag", {"color": c["textMuted"], "border-color": c["border"], "font-size": f"{sizes['extraSmall']}dp"}),
         ("menuitem > .menu-arrow", {"decorator": skin("dropdown-arrow")}),

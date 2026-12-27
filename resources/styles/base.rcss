@@ -759,8 +759,8 @@ valuefield.editing .valuefield-text
 
 .docking .strip.transport > .transport-section
 {
-	margin-left: 6dp;
-	margin-right: 6dp;
+	margin-left: 4dp;
+	margin-right: 4dp;
 }
 
 .transport-section
@@ -795,8 +795,11 @@ valuefield.editing .valuefield-text
 	min-width: 24dp;
 }
 
+/* Narrow sides, so that the zero-padded locators (#3162) leave all sections room in 1280 dp too. */
 .transport textdisplay
 {
+	padding-left: 4dp;
+	padding-right: 4dp;
 	min-width: 72dp;
 }
 
