@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/channelorder.h"
 #include "engine/audiofile/file.h"
 #include "platform/files.h"
 
@@ -804,6 +805,15 @@ namespace gnubase::engine
 					comment("TRACKNUMBER", options.tags->track);
 					comment("COMMENT", options.tags->comment);
 				}
+				if (!options.channelOrder.empty())
+				{
+					detail::ChannelOrder order(options.channelOrder.size());
+					for (size_t c = 0; c < order.size(); ++c)
+						order.at(static_cast<size_t>(options.channelOrder[c])) = c;
+					const auto speakers = detail::vorbisSpeakers(options.channels);
+					if (!speakers || order != detail::waveOrder(*speakers, order.size()))
+						comment(detail::g_channelOrderComment, detail::channelOrderText(order));
+				}
 				ogg_packet identification{};
 				ogg_packet comments{};
 				ogg_packet setup{};
@@ -953,6 +963,13 @@ namespace gnubase::engine
 				rejected("Ogg Vorbis files at more than 200000 Hz");
 			if (options.oggQuality < -1 || options.oggQuality > 10)
 				throw AudioFileError("the Ogg Vorbis quality must be from -1 to 10");
+			if (std::vector<int> order = options.channelOrder; !order.empty())
+			{
+				std::sort(order.begin(), order.end());
+				for (size_t c = 0; c < order.size(); ++c)
+					if (order[c] != static_cast<int>(c) || order.size() != static_cast<size_t>(options.channels))
+						throw AudioFileError("the channel order must have every channel once");
+			}
 			break;
 		case AudioFormat::Aac:
 			rejected("AAC files");

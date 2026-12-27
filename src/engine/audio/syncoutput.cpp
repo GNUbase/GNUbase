@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -336,10 +337,16 @@ namespace gnubase::engine
 				"stop, and record on or off; play sends a locate to the cursor's position and play, and while the "
 				"timecode source is mtc it waits for the incoming timecode to start playback instead of starting on "
 				"the internal clock. input is the MIDI "
-				"input port the machine is connected to. sources: with externalSync on and timecode mtc, playback "
+				"input port the machine is connected to: the machine control commands (SysEx F0 7F <deviceId> 06 ... "
+				"F7) that come in there, addressed to deviceId or to all (127), are followed — stop, play and the "
+				"locate "
+				"move the transport, and Record Strobe (06) and Record Exit (07) start and end recording as "
+				"transport.record does (sync.machineControl). sources: with externalSync on and timecode mtc, playback "
 				"follows the MIDI "
-				"timecode (quarter frames) that comes in at mtcInput (an input key, backend/in/id, or all for all MIDI "
-				"inputs): after lockFrames frames of it in a row it plays from where the timecode is, at the project "
+				"timecode (quarter frames, and MTC's full-frame SysEx as the position at once) that comes in at "
+				"mtcInput (an input key, backend/in/id, or all for all MIDI "
+				"inputs): after lockFrames frames of quarter frames in a row it plays from where the timecode is, at "
+				"the project "
 				"setup's start time and frame rate, follows its jumps and a drift of more than a frame, and stops "
 				"after dropOutFrames frames without it; after a stop it ignores the timecode for inhibitRestart ms. "
 				"With detectFrameRateChanges a change of the timecode's frame count stops playback too, and announces "
@@ -388,6 +395,24 @@ namespace gnubase::engine
 						{"to", time::frameRateName(SyncFollower::rateOf(to, m_projectRate))}});
 				return Json::object();
 			});
+		engine.registerCommand(
+			{"sync.machineControl", 1,
+				"Applies a MIDI machine control (MMC) command that came in at the machine control input (sync.set "
+				"machineControl input): message is the SysEx's bytes, F0 to F7, addressed to the machine control "
+				"deviceId or to all (127). Stop, play and the locate move the transport, and Record Strobe (06) and "
+				"Record Exit (07) start and end recording as transport.record does (they carry no data). The engine "
+				"runs it "
+				"on its own.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+					"message": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255},
+						"maxItems": 32}}, "required": ["message"]})"),
+				Json{{"type", "object"}}, false},
+			[this](CommandContext& context)
+			{
+				context.leaveOutOfLog();
+				applyMachineControl(context);
+				return Json::object();
+			});
 	}
 
 	Json SyncOutput::status() const
@@ -407,6 +432,21 @@ namespace gnubase::engine
 			m_engine->post("sync.update");
 		if (const int change = m_follower.takeRateChange(); change >= 0 && m_engine != nullptr)
 			m_engine->post("sync.rateChange", {{"from", (change >> 8) & 0xFF}, {"to", change & 0xFF}});
+		// The machine control commands that came in at the machine control input: post them as they are, for the
+		// command thread to check and apply (sync.machineControl). Only the MMC shape, not the device id yet, which
+		// only the command thread reads.
+		audio::MidiMessage message;
+		while (m_midi != nullptr && m_midi->takeMachineControl(message))
+		{
+			if (message.size >= 6 && message.bytes[0] == 0xF0 && message.bytes[1] == 0x7F && message.bytes[3] == 0x06 &&
+				message.bytes[message.size - 1] == 0xF7 && m_engine != nullptr)
+			{
+				Json bytes = Json::array();
+				for (uint8_t i = 0; i < message.size; ++i)
+					bytes.push_back(message.bytes[i]);
+				m_engine->post("sync.machineControl", {{"message", std::move(bytes)}});
+			}
+		}
 	}
 
 	void SyncOutput::apply(const Json& setup, CommandContext* context)
@@ -446,6 +486,7 @@ namespace gnubase::engine
 		m_mmcActive = machine.at("active").get<bool>();
 		m_mmcOutput = machine.at("output").get<std::string>();
 		m_mmcDeviceId = machine.at("deviceId").get<uint8_t>();
+		m_midi->machineControlInput(machine.at("input").get<std::string>());
 		if (!m_mmcOutput.empty())
 			m_midi->outputSlot(m_mmcOutput); // keeps the port open, so the commands find it
 		m_config.publish();
@@ -498,7 +539,10 @@ namespace gnubase::engine
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
 			position, sampleRate, rate, startTime, config.followOptions);
 		m_locked.store(m_follower.lockedCode(), std::memory_order_release);
-		if (to != SyncFollower::g_keep)
+		if (to == SyncFollower::g_locate)
+			transport.locateAlong(
+				m_follower.locateTarget(), chain); // a full frame while playback stands: the cursor goes there
+		else if (to != SyncFollower::g_keep)
 			transport.chaseAlong(to, chain);
 	}
 
@@ -579,5 +623,64 @@ namespace gnubase::engine
 	bool SyncOutput::mmcRecord(bool on)
 	{
 		return mmcSend(mmcMessage(m_mmcDeviceId, {on ? uint8_t{0x06} : uint8_t{0x07}})); // Record Strobe, Record Exit
+	}
+
+	void SyncOutput::applyMachineControl(CommandContext& context) const
+	{
+		const Json& bytes = context.parameters().at("message");
+		if (bytes.size() < 6)
+			return;
+		const auto byte = [&bytes](size_t i) { return bytes.at(i).get<uint8_t>(); };
+		if (byte(0) != 0xF0 || byte(1) != 0x7F || byte(3) != 0x06 || byte(bytes.size() - 1) != 0xF7)
+			return; // not a machine control command
+		if (const uint8_t device = byte(2); device != m_mmcDeviceId && device != 0x7F)
+			return; // for another machine
+		const auto call = [&context](const char* name, const Json& parameters)
+		{
+			try
+			{
+				context.call(name, parameters);
+			}
+			catch (const CommandError& error) // a locked recording, or a start mode without its selection
+			{
+				logging::warning("The machine control command doesn't apply: {}", error.what());
+			}
+		};
+		switch (byte(4))
+		{
+		case 0x01: // Stop
+			call("transport.stop", Json::object());
+			break;
+		case 0x02: // Play
+		case 0x03: // Deferred Play
+			call("transport.play", Json::object());
+			break;
+		case 0x06: // Record Strobe: punch in — recording starts as transport.record does, playback too if it stood
+			call("transport.record", {{"record", true}});
+			break;
+		case 0x07: // Record Exit: punch out, playback goes on
+			call("transport.record", {{"record", false}});
+			break;
+		case 0x44: // Locate: 06 01 hr mn ss ff sub, the target point with its subframes in hundredths of a frame
+		{
+			if (bytes.size() < 12 || byte(5) != 0x06 || byte(6) != 0x01)
+				break;
+			const Json project = context.call("project.get");
+			const auto named = time::frameRateFromName(project.at("frameRate").get<std::string>());
+			if (!named)
+				break;
+			const int code = (byte(7) >> 5) & 3; // the frame count in the hours byte's bits 5-6
+			const time::FrameRate rate = SyncFollower::rateOf(code, *named);
+			const time::Timecode timecode{false, byte(7) & 0x1F, byte(8), byte(9), byte(10)};
+			const double seconds = time::toSeconds(timecode, rate) + (byte(11) / (100.0 * rate.framesPerSecond));
+			const double startTime = project.at("startTime").get<double>();
+			const int64_t position = std::llround((seconds - startTime) * project.at("sampleRate").get<double>());
+			if (position >= 0)
+				call("transport.locate", {{"position", position}});
+			break;
+		}
+		default:
+			break; // the others have no transport equivalent here
+		}
 	}
 }

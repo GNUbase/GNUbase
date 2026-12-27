@@ -273,7 +273,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   ([main-menu.md](main-menu.md)). Choosing one opens it through the same unsaved changes question and load path as File
   > Open and the start screen (`ui::RecentProjectsMenu`). It follows saves, opens, new projects and projects forgotten
   elsewhere.
-- **Window titles** (#2932). The main window's title is the project's name and GNUbase, `Song - GNUbase`, with `*` after
+- **Window titles** (#2932). The main window's title is the project's name and Kuhbeat, `Song - Kuhbeat`, with `*` after
   the name while the project has unsaved changes; every other window has its own title and then the project's,
   `Mixer - Song*`. `ProjectFiles` follows `project.titleChanged` and gives the shell what makes a window's title of its
   own (`Shell::setTitles`, the texts `window.mainTitle` and `window.title`), also for windows opened later. `ui_windows`

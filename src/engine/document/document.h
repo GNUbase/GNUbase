@@ -433,11 +433,12 @@ namespace gnubase::engine
 		ObjectId channel = 0;  // the channel its audio comes from
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // from before the channel's fader
+		bool enabled = true;
 
 		bool operator==(const SideChainSource& other) const
 		{
 			return input == other.input && channel == other.channel && level == other.level &&
-				preFader == other.preFader;
+				preFader == other.preFader && enabled == other.enabled;
 		}
 	};
 
@@ -519,6 +520,13 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		std::optional<bool> instrumentSideChainEnabled = std::nullopt;
+
+		void clearInstrumentSideChain()
+		{
+			instrumentSideChain.clear();
+			instrumentSideChainEnabled.reset();
+		}
 		// Rack returns without an instrument of their own: the further output of another channel's instrument they
 		// play. NOLINTNEXTLINE(readability-redundant-member-init): see above
 		InstrumentOutput instrumentOutput = {};
@@ -635,6 +643,13 @@ namespace gnubase::engine
 		// The sources of its side-chain inputs (#74), each a send from a channel, summed in this order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::vector<SideChainSource> sideChain = {};
+		std::optional<bool> sideChainEnabled = std::nullopt;
+
+		void clearSideChain()
+		{
+			sideChain.clear();
+			sideChainEnabled.reset();
+		}
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
 		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
@@ -3171,14 +3186,14 @@ namespace gnubase::engine
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
 				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive,
-				a.instrumentSideChain, a.instrumentOutput) ==
+				a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
 				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive,
-				b.instrumentSideChain, b.instrumentOutput);
+				b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -3188,9 +3203,9 @@ namespace gnubase::engine
 			a.otherState == b.otherState || (a.otherState && b.otherState && *a.otherState == *b.otherState);
 		return sameState && sameOtherState &&
 			std::tie(a.id, a.channel, a.plugin, a.name, a.bypass, a.active, a.parameters, a.splitLeft, a.splitRight,
-				a.sideChain, a.settingsB, a.otherParameters, a.otherValues) ==
+				a.sideChain, a.sideChainEnabled, a.settingsB, a.otherParameters, a.otherValues) ==
 			std::tie(b.id, b.channel, b.plugin, b.name, b.bypass, b.active, b.parameters, b.splitLeft, b.splitRight,
-				b.sideChain, b.settingsB, b.otherParameters, b.otherValues);
+				b.sideChain, b.sideChainEnabled, b.settingsB, b.otherParameters, b.otherValues);
 	}
 
 	inline bool operator==(const MediaFile& a, const MediaFile& b)

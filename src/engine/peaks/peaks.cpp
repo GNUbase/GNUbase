@@ -519,7 +519,7 @@ namespace gnubase::engine::peaks
 			values += level.values.size();
 		out.reserve(g_fixedHeader + source.size() + (data.levels.size() * g_levelEntry) + (values * 2));
 		out.putBytes(g_magic.data(), g_magic.size());
-		out.put(g_peakFileVersion, 4);
+		out.put(peakFileVersion(static_cast<uint64_t>(data.channels)), 4);
 		out.put(static_cast<uint64_t>(data.channels), 4);
 		out.putDouble(data.sampleRate);
 		out.put(data.frames, 8);
@@ -586,13 +586,14 @@ namespace gnubase::engine::peaks
 
 		if (in.getBytes(g_magic.size()) != std::string(g_magic.data(), g_magic.size()))
 			in.fail("it doesn't start with the magic bytes");
-		if (const uint64_t version = in.get(4); version != g_peakFileVersion)
-			in.fail("version " + std::to_string(version) + " isn't supported");
+		const uint64_t version = in.get(4);
 		PeakFile contents;
 		PeakData& data = contents.data;
 		const uint64_t channels = in.get(4);
 		if (channels < 1 || channels > g_maxChannels)
 			in.fail("it has " + std::to_string(channels) + " channels");
+		if (version != peakFileVersion(channels))
+			in.fail("version " + std::to_string(version) + " isn't supported");
 		data.channels = static_cast<int>(channels);
 		data.sampleRate = in.getDouble();
 		data.frames = in.get(8);
