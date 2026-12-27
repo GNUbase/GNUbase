@@ -232,6 +232,7 @@ TEST_CASE("ruler tracks show their rulers in each time format and have their con
 {
 	test::UiApp app({900, 560});
 	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	// Each format without and with an offset at bar 2, two seconds in.

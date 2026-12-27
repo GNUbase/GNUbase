@@ -1482,7 +1482,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
         # The line between a strip and the zones
-        (".docking .strip, .docking .toolbar", {"border-color": c["border"]}),
+        (".docking .strip, .docking .toolbar", {"border-color": mix(c["border"], c["textMuted"], .35)}),
         # A movable strip's grip, and the drop indicator where a dragged strip goes
         (".docking .strip-grip", {"background-color": c["border"]}),
         (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),

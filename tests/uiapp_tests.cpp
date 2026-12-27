@@ -317,6 +317,7 @@ TEST_CASE("the project window shows events and the project cursor where the engi
 {
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}}); // the overview line as the golden image has it
 	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
@@ -362,6 +363,7 @@ TEST_CASE("the project window shows events' names and MIDI parts' notes and cont
 	// contents from Smallest Track Height to Show Data (20 dp), the notes over each part's pitch range.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	const test::TempDir dir;
@@ -426,6 +428,7 @@ TEST_CASE("the project window shows MIDI parts' notes as notation with Part Data
 	// in a 20 dp and an 80 dp track.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	std::vector<uint64_t> tracks;
@@ -465,6 +468,7 @@ TEST_CASE("the project window shows a drum map's notes as percussion notation wi
 	// #1838 (reference manual p. 1237): the GM Map's score settings on a drum beat with a fill.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 30.0}});
 	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
@@ -513,6 +517,7 @@ TEST_CASE("the project window shows the notes of parts on tracks with a drum map
 	// rows in the map's order as the drum editor has them: the kick at the top, the hi-hat at the bottom.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	const Json map = app.call("project.get").at("drumMaps").at(0).at("id");
@@ -560,6 +565,7 @@ TEST_CASE("the project window draws a musical and a linear grid behind the event
 	// #412 (reference manual pp. 105, 109): an audio event from 1 to 3 seconds with its snap point at 2 seconds.
 	test::UiApp app({800, 300});
 	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	const test::TempDir dir;
@@ -606,6 +612,7 @@ TEST_CASE(
 	// keeps the selected and muted looks for colored events too.
 	test::UiApp app({800, 300});
 	ui::EventDisplay& display = app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	const test::TempDir dir;

@@ -2558,6 +2558,7 @@ TEST_CASE("a mixer channel or an added track selected deselects automation track
 						 .get<uint64_t>();
 	f.settle(pan);
 	const Json added = f.app.call("track.add", {{"type", "midi"}});
+	f.app.appUi().docking().setVisible("project", "transportBar", false); // both automation tracks above the mixer
 	const auto other = added.at("track").at("id").get<uint64_t>();
 	f.app.call("midiPart.add", {{"track", other}, {"position", 0}, {"length", 480}});
 	const auto parts = [&] { return f.app.call("project.get").at("midiParts").size(); };

@@ -552,6 +552,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	// Reference manual p. 1259: the same information the key editor's info line shows, and its value editing
 	// (p. 1140): relative to the first note, with Ctrl+Enter the same value for all.
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
 	const Json added = window.call("note.add",
@@ -4349,6 +4350,7 @@ TEST_CASE("the info line bounds typed start, end and length to the largest proje
 TEST_CASE("the info line edits the selected MIDI parts' transpose and velocity, relatively or for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
@@ -4473,6 +4475,7 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");

@@ -3264,6 +3264,13 @@ splitter.column .splitter-grip-horizontal
 	margin-right: 6dp;
 }
 
+/* Narrow sides, as zero-padded positions are long (#3162). */
+.info-line .info-field textdisplay
+{
+	padding-left: 4dp;
+	padding-right: 4dp;
+}
+
 .info-line textdisplay[field=name]
 {
 	min-width: 120dp;

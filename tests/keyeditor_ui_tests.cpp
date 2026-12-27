@@ -2344,6 +2344,7 @@ TEST_CASE("a gesture's undo step has the same name over notes of one part and of
 	// #2014: one part's edit goes as its lone note.* command, several parts' in a history.transaction, which takes the
 	// name the engine gives the lone command's step.
 	Fixture f({1200, 800}, "instrument");
+	f.app.setDpRatio(0.8F); // the info line's last field fits CI's 1024 pixels
 	const uint64_t first = f.add({{0, 60, g_quarter}}).at(0);
 	const uint64_t track = f.app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 	const uint64_t part = f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}})
@@ -4182,6 +4183,7 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 		f.app.setDpRatio(ratio);
 		f.app.appUi().showProject();
+		f.app.appUi().docking().setVisible("project", "transportBar", false); // the zones have the window's height
 		f.window = f.app.main().id();
 		f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
 		REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .controller-lane").size() == 1; }));

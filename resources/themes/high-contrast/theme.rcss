@@ -2165,7 +2165,7 @@
 	}
 	.docking .strip, .docking .toolbar
 	{
-		border-color: #ffffff;
+		border-color: #ececec;
 	}
 	.docking .strip-grip
 	{
