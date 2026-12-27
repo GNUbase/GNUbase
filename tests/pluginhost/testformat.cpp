@@ -9,7 +9,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -98,6 +100,40 @@ namespace gnubase::testformat
 		constexpr uint32_t g_trackChannelsId = 9; // Track Channels: what its TrackInfoListener read
 		constexpr uint32_t g_sidechainId = 10;    // Side-chain: 1 while its side-chain is active
 		constexpr uint32_t g_lowLatencyId = 11;   // Low Latency: 1 while its low-latency mode is on
+		constexpr uint32_t g_portMaskId = 12;
+		constexpr uint32_t g_refusePortId = 13;
+
+		class SideChainProbe final : public testplugins::TestPlugin
+		{
+		public:
+			SideChainProbe()
+				: TestPlugin({{g_sidechainId, "Side-chain"}, {g_portMaskId, "Constant side-chain"},
+					  {g_refusePortId, "Refuse next port switch"}})
+			{
+			}
+
+		protected:
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				testplugins::ProcessBlock sideChain = block;
+				sideChain.inputs = block.sidechain;
+				sideChain.inputChannels = block.sidechainChannels;
+				TestPlugin::render(sideChain, from, to);
+			}
+		};
+
+		const testplugins::Descriptor& sideChainProbeDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.sidechainprobe",
+				"GNUbase Side-Chain Probe", "Plays its side-chain and records port switching and the constant mask",
+				false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createSideChainProbe(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<SideChainProbe>();
+		}
 
 		// test:stall, only in this format: passes its input through, and setting Stall to more than 0 ms makes the
 		// plugin take that long once, on the thread that sets it. A parameter event while processing makes that block
@@ -938,9 +974,10 @@ namespace gnubase::testformat
 
 		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
 		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
-		// ask to be processed, which tells a test that they began, and wait for the next block with audio. A state may
-		// name a file after the values, in UTF-8, and the plugin saves the name with its own: loading such a state
-		// waits until the file is gone, for 2 minutes at most.
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. Hold 3 in a
+		// block holds that block until the host asks for the text of Hold above 3, and a state may name a file after
+		// the values, in UTF-8, and the plugin saves the name with its own: loading such a state waits until the file
+		// is gone, for 2 minutes at most, and creates a file next to it that says loading began.
 		class LateParams final : public testplugins::TestPlugin
 		{
 		public:
@@ -949,8 +986,18 @@ namespace gnubase::testformat
 			void process(const testplugins::ProcessBlock& block) override
 			{
 				TestPlugin::process(block);
+				int held = 3;
+				if (m_hold.compare_exchange_strong(held, 0))
+					waitFor(
+						[this] { return m_released.load(std::memory_order_acquire) > 3.0; }, std::chrono::minutes(2));
 				takeOver();
 				++m_blocks;
+			}
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id == 8)
+					m_released.store(value, std::memory_order_release);
+				return TestPlugin::valueToText(id, value, text, size);
 			}
 			std::vector<uint8_t> saveState() const override
 			{
@@ -969,13 +1016,21 @@ namespace gnubase::testformat
 				takeOver();
 				m_gate.assign(data + m_processed.size(), data + size);
 				if (!m_gate.empty())
+				{
+					const std::filesystem::path path = std::filesystem::u8path(m_gate);
+					const std::filesystem::path entered = std::filesystem::u8path(m_gate + ".entered");
+					std::error_code error;
+					if (std::filesystem::exists(path, error))
+						std::ofstream(entered, std::ios::binary).close();
 					waitFor(
-						[path = std::filesystem::u8path(m_gate)]
+						[path]
 						{
-							std::error_code error;
-							return !std::filesystem::exists(path, error);
+							std::error_code check;
+							return !std::filesystem::exists(path, check);
 						},
 						std::chrono::minutes(2));
+					std::filesystem::remove(entered, error);
+				}
 				return true;
 			}
 			// What a rescan reads after the parameter values.
@@ -1029,6 +1084,7 @@ namespace gnubase::testformat
 			std::array<std::atomic<uint8_t>, 8> m_processed{};
 			std::atomic<uint32_t> m_blocks{0};
 			mutable std::atomic<int> m_hold{0};
+			mutable std::atomic<double> m_released{0.0};
 			std::string m_gate; // main thread: the file whose removal ends the loading of its state, or none
 		};
 
@@ -1042,6 +1098,69 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& host)
 		{
 			return std::make_unique<LateParams>(host);
+		}
+
+		// test:reorder: parameters listed in an order that isn't by id, and a state load that changes the list to
+		// another such order. Stall (id 20) over 0 makes one block take longer than the test's offline deadline.
+		class Reorder final : public testplugins::TestPlugin
+		{
+		public:
+			Reorder() : TestPlugin(params()) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				double stall = 0.0;
+				if (paramValue(g_stallId, stall) && stall >= 1.0)
+				{
+					setParam(g_stallId, 0.0);
+					std::this_thread::sleep_for(std::chrono::milliseconds(300));
+				}
+			}
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (data == nullptr || size != 2 * sizeof(double))
+					return false;
+				double first = 0.0;
+				double second = 0.0;
+				std::memcpy(&first, data, sizeof(double));
+				std::memcpy(&second, data + sizeof(double), sizeof(double));
+				mutableParams().resize(2); // the list becomes 50, then 10
+				setParam(g_firstId, first);
+				setParam(g_secondId, second);
+				return true;
+			}
+
+		private:
+			static constexpr uint32_t g_firstId = 50;  // Value
+			static constexpr uint32_t g_secondId = 10; // Other
+			static constexpr uint32_t g_stallId = 20;  // Stall
+
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				auto param = [](uint32_t id, const char* name, double maximum)
+				{
+					testplugins::ParamInfo info;
+					info.id = id;
+					info.name = name;
+					info.maxValue = maximum;
+					return info;
+				};
+				return {param(g_firstId, "Value", 100.0), param(g_secondId, "Other", 100.0),
+					param(g_stallId, "Stall", 1.0)};
+			}
+		};
+
+		const testplugins::Descriptor& reorderDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.reorder", "GNUbase Test Reorder",
+				"Changes the order of its parameters when it loads a state", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createReorder(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<Reorder>();
 		}
 
 		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
@@ -1263,6 +1382,10 @@ namespace gnubase::testformat
 			Entry{"textstall", textStallDescriptor, createTextStall},
 			Entry{"sidechain", testplugins::sidechainPluginDescriptor, testplugins::sidechainCreatePlugin, false, false,
 				0, 0, 0, 0, true},
+			Entry{"sidechainprobe", sideChainProbeDescriptor, createSideChainProbe, false, false, 0, 0, 0,
+				g_sidechainId, true},
+			Entry{"sidechainprobelive", sideChainProbeDescriptor, createSideChainProbe, false, true, 0, 0, 0,
+				g_sidechainId, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
@@ -1271,6 +1394,7 @@ namespace gnubase::testformat
 				true, false, {}, false, {true, false, false}, 48000.0},
 			Entry{"manyparams", manyParamsDescriptor, createManyParams},
 			Entry{"lateparams", lateParamsDescriptor, createLateParams},
+			Entry{"reorder", reorderDescriptor, createReorder},
 			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
 				false, 0, true, false, {}, false, {true, false, false}, 0.0, 300},
 			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
@@ -1509,8 +1633,18 @@ namespace gnubase::testformat
 					const uint32_t port = m_instrument ? 0 : 1;
 					if (process.audioInputCount > port)
 					{
-						block.sidechain = process.audioInputs[port].channels;
-						block.sidechainChannels = process.audioInputs[port].channelCount;
+						const AudioBuffer& sideChain = process.audioInputs[port];
+						double active = 1.0;
+						if (m_entry.sidechainParam != 0)
+						{
+							m_core->paramValue(m_entry.sidechainParam, active);
+							m_core->setParam(g_portMaskId, (sideChain.constantMask & 3u) == 3u ? 1.0 : 0.0);
+						}
+						if (active != 0.0)
+						{
+							block.sidechain = sideChain.channels;
+							block.sidechainChannels = sideChain.channelCount;
+						}
 					}
 				}
 				block.outputs = process.audioOutputs[0].channels;
@@ -1637,6 +1771,12 @@ namespace gnubase::testformat
 			{
 				if (!m_entry.activatableWhileProcessing)
 					return false;
+				double refuse = 0.0;
+				if (m_core->paramValue(g_refusePortId, refuse) && refuse == 1.0)
+				{
+					m_core->setParam(g_refusePortId, 0.0);
+					return false;
+				}
 				if (m_entry.sidechainParam != 0)
 					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
 				return true;

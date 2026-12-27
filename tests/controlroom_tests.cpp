@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The control room (#191, reference manual pp. 520-532, docs/features/control-room.md): its monitors, phones, external
 // inputs, talkback and cue channels, rendered offline sample by sample, and its commands.
+#include "engine/audio/controlroom.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/audio/device.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +13,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -48,10 +51,12 @@ namespace
 	class Studio
 	{
 	public:
-		Studio()
+		// captureSeconds: how much of the outputs the dummy device keeps captured for audio.capture.
+		explicit Studio(double captureSeconds = 1.0)
 		{
 			run(client, "audio.setDevice",
-				{{"blockSize", g_block}, {"inputChannels", 3}, {"outputChannels", 8}, {"captureSeconds", 1},
+				{{"blockSize", g_block}, {"inputChannels", 3}, {"outputChannels", 8},
+					{"captureSeconds", captureSeconds},
 					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
 			track = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 			run(client, "channel.set", {{"channel", track}, {"monitor", true}, {"volume", -6.0}});
@@ -64,10 +69,29 @@ namespace
 		Json set(Json parameters) { return run(client, "controlRoom.set", std::move(parameters)); }
 		Json setChannel(Json parameters) { return run(client, "controlRoom.setChannel", std::move(parameters)); }
 
-		void render()
+		void render() { render(g_block); }
+
+		void render(int64_t frames)
 		{
-			run(client, "audio.render", {{"frames", g_block}});
-			end += g_block;
+			run(client, "audio.render", {{"frames", frames}});
+			end += frames;
+		}
+
+		// The device input's samples from from to to, which every output that plays an input carries.
+		static std::vector<float> sine(int64_t from, int64_t to)
+		{
+			std::vector<float> samples;
+			for (int64_t i = from; i < to; ++i)
+				samples.push_back(static_cast<float>(
+					0.5 * std::sin(2.0 * 3.14159265358979323846 * 441.0 * static_cast<double>(i) / 48000.0)));
+			return samples;
+		}
+
+		std::vector<float> capture(int output, int64_t from, int64_t to)
+		{
+			return run(client, "audio.capture", {{"channel", output - 1}, {"start", from}, {"frames", to - from}})
+				.at("samples")
+				.get<std::vector<float>>();
 		}
 
 		// Renders a block in which gains may glide, then checks the next one: each output (from 1) plays the device's
@@ -89,13 +113,7 @@ namespace
 			}
 		}
 
-		std::vector<float> capture(int output)
-		{
-			return run(
-				client, "audio.capture", {{"channel", output - 1}, {"start", end - g_block}, {"frames", g_block}})
-				.at("samples")
-				.get<std::vector<float>>();
-		}
+		std::vector<float> capture(int output) { return capture(output, end - g_block, end); }
 
 		Engine engine;
 		Client client{engine};
@@ -103,14 +121,7 @@ namespace
 		int64_t end = 0;
 
 	private:
-		std::vector<float> sine() const
-		{
-			std::vector<float> samples;
-			for (int64_t i = end - g_block; i < end; ++i)
-				samples.push_back(static_cast<float>(
-					0.5 * std::sin(2.0 * 3.14159265358979323846 * 441.0 * static_cast<double>(i) / 48000.0)));
-			return samples;
-		}
+		std::vector<float> sine() const { return sine(end - g_block, end); }
 	};
 }
 
@@ -407,4 +418,323 @@ TEST_CASE("the control room's channels and settings belong to the user and survi
 	CHECK(gnubase::test::waitForEvent(
 		client, "controlRoom.changed", [](const Json& event) { return event.at("level") == -1.0; }));
 	CHECK(run(client, "controlRoom.get").at("monitors").empty());
+}
+
+TEST_CASE("the metronome click plays on the control room channel, the phones and the cue channels", "[integration]")
+{
+	Studio studio(12.0); // the dummy device keeps 12 s captured: the test renders about 10.5 s
+	run(studio.client, "transport.set", {{"metronome", true}});
+	run(studio.client, "controlRoom.addChannel", {{"type", "external"}, {"ports", {"Input 1", "Input 2"}}});
+	run(studio.client, "cue.add", {{"format", "stereo"}, {"ports", {"Output 5", "Output 6"}}});
+	run(studio.client, "controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 7", "Output 8"}}});
+	// They all play the external input, so what they add to it is the click alone.
+	studio.set({{"source", "external1"}, {"level", 0.0}, {"click", true}, {"clickLevel", 0.0}, {"clickPan", 0.0}});
+	studio.setChannel({{"type", "phones"}, {"source", "external1"}, {"level", 0.0}, {"click", true},
+		{"clickLevel", 0.0}, {"clickPan", 0.0}});
+	studio.setChannel({{"type", "cue"}, {"number", 1}, {"source", "external1"}, {"level", 0.0}, {"click", true},
+		{"clickLevel", 0.0}, {"clickPan", 0.0}});
+	studio.render(); // the sources and the click glide in over this block
+	run(studio.client, "transport.play");
+
+	constexpr int64_t beatFrames = 24000; // a beat at 120 bpm and 48 kHz
+	// What an output carries besides the input it plays: the click.
+	const auto clickOf = [&](int output, int64_t from, int64_t to)
+	{
+		const std::vector<float> samples = studio.capture(output, from, to);
+		const std::vector<float> sine = Studio::sine(from, to);
+		std::vector<float> click;
+		click.reserve(samples.size());
+		for (size_t i = 0; i < samples.size(); ++i)
+			click.push_back(samples[i] - sine[i]);
+		return click;
+	};
+	const auto sounding = [](const std::vector<float>& click)
+	{
+		size_t count = 0;
+		for (const float sample : click)
+			count += std::abs(sample) > 1e-3 ? 1 : 0;
+		return count;
+	};
+	// Renders one beat, in which the beat's click starts, and returns the click on the given outputs.
+	const auto beat = [&](const std::vector<int>& outputs)
+	{
+		studio.render(beatFrames);
+		std::map<int, std::vector<float>> result;
+		for (const int output : outputs)
+			result[output] = clickOf(output, studio.end - beatFrames, studio.end);
+		return result;
+	};
+
+	// At 0 dB, centered: both sides of every output carry the same click.
+	const auto first = beat({3, 4, 5, 6, 7, 8});
+	REQUIRE(sounding(first.at(3)) > 100);
+	for (size_t i = 0; i < first.at(3).size(); ++i)
+		CHECK(std::abs(first.at(3)[i] - first.at(4)[i]) < 1e-5); // centered
+	for (const int output : {5, 6, 7, 8})
+	{
+		CHECK(sounding(first.at(output)) > 100);
+		for (size_t i = 0; i < first.at(3).size(); ++i)
+			CHECK(std::abs(first.at(output)[i] - first.at(3)[i]) < 1e-5); // the same click everywhere
+	}
+
+	// A graph rebuild while the click plays: the click still comes from the click bus of the graph that plays, so
+	// the next bar's first beat is the first one again, sample for sample. The rest of the bar keeps the beats
+	// aligned.
+	studio.engine.renderAcrossNextGraph(static_cast<uint64_t>(g_block));
+	run(studio.client, "track.add", {{"type", "audio"}});
+	studio.end += g_block;
+	studio.render((4 * beatFrames) - g_block);
+
+	// The bar's first beat clicks with accent 1 again every four beats, so skipping three beats compares the next
+	// capture with the first one like with like. Skips without capturing them.
+	const auto bar = [&](int beats)
+	{
+		for (int i = 0; i < beats; ++i)
+			studio.render(beatFrames);
+	};
+
+	// At -6 dB the click is at that gain.
+	studio.set({{"clickLevel", -6.0}});
+	studio.setChannel({{"type", "phones"}, {"clickLevel", -6.0}});
+	studio.setChannel({{"type", "cue"}, {"number", 1}, {"clickLevel", -6.0}});
+	bar(3); // the glide and the other beats' accents
+	const auto halved = beat({3})[3];
+	REQUIRE(halved.size() == first.at(3).size());
+	for (size_t i = 0; i < halved.size(); ++i)
+		CHECK(std::abs(halved[i] - (gain(-6.0) * first.at(3)[i])) < 1e-4);
+
+	// Panned right, only the right side carries it, at full gain where centered each side is -3 dB.
+	studio.set({{"clickLevel", 0.0}, {"clickPan", 1.0}});
+	studio.setChannel({{"type", "phones"}, {"clickLevel", 0.0}, {"clickPan", 1.0}});
+	studio.setChannel({{"type", "cue"}, {"number", 1}, {"clickLevel", 0.0}, {"clickPan", 1.0}});
+	bar(3);
+	const auto panned = beat({3, 4});
+	const double centerLeft = panGains(PanLaw::Minus3, 0.0).first;
+	CHECK(sounding(panned.at(4)) > 100);
+	REQUIRE(panned.at(3).size() == first.at(3).size());
+	for (size_t i = 0; i < panned.at(3).size(); ++i)
+	{
+		CHECK(std::abs(panned.at(3)[i]) < 1e-4); // hard right
+		CHECK(std::abs(panned.at(4)[i] - (first.at(3)[i] / centerLeft)) < 1e-4);
+	}
+
+	// Moving the pan glides its two gains over the block instead of jumping: the next bar's first beat's click
+	// starts in the block the pan glides over, from hard right to centered.
+	bar(3);
+	studio.set({{"clickPan", 0.0}});
+	studio.render(); // the block the pan glides over, in which the bar's first click starts
+	const auto glideL = clickOf(3, studio.end - g_block, studio.end);
+	const auto glideR = clickOf(4, studio.end - g_block, studio.end);
+	REQUIRE(glideL.size() == static_cast<size_t>(g_block));
+	for (size_t i = 0; i < glideL.size(); ++i)
+	{
+		const double step = static_cast<double>(i + 1) / static_cast<double>(g_block);
+		CHECK(std::abs(glideL[i] - (first.at(3)[i] * step)) < 1e-5); // left: 0 up to center
+		CHECK(std::abs(glideR[i] - (first.at(4)[i] * (1.0 + ((centerLeft - 1.0) * step)) / centerLeft)) < 1e-5);
+	}
+	studio.render(beatFrames - g_block); // the rest of the beat
+
+	// Off: nothing is added.
+	studio.set({{"click", false}});
+	studio.setChannel({{"type", "phones"}, {"click", false}});
+	studio.setChannel({{"type", "cue"}, {"number", 1}, {"click", false}});
+	bar(3);
+	const auto off = beat({3, 4, 5, 6, 7, 8});
+	for (const auto& [output, click] : off)
+		CHECK(sounding(click) == 0);
+
+	run(studio.client, "transport.stop");
+}
+
+TEST_CASE("the control room's click is as late as the mix when the project has latency", "[integration]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", g_block}, {"inputChannels", 0}, {"outputChannels", 8}, {"captureSeconds", 2}});
+	// The main mix bus with the limiter's 48 samples (1 ms) of look-ahead latency: the mix's only signal is the
+	// click, which the bus delays with everything else.
+	constexpr int64_t latency = 48;
+	ObjectId main = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<ObjectId>();
+	REQUIRE(main != 0);
+	gnubase::test::waitForPlugin(
+		client, run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:limiter"}}).at("slot").at("id"));
+	run(client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 3", "Output 4"}}});
+	run(client, "controlRoom.set",
+		{{"enabled", true}, {"listen", false}, {"source", "mix"}, {"level", 0.0}, {"click", true}, {"clickLevel", 0.0},
+			{"clickPan", 0.0}});
+	run(client, "transport.set", {{"metronome", true}});
+	int64_t end = 0;
+	const auto render = [&](int64_t frames)
+	{
+		run(client, "audio.render", {{"frames", frames}});
+		end += frames;
+	};
+	render(g_block);
+	render(g_block); // the control room glides in
+	run(client, "transport.play");
+	render(2 * static_cast<int64_t>(24000)); // two beats
+
+	const auto mix = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", end}})
+						 .at("samples")
+						 .get<std::vector<float>>();
+	const auto room = run(client, "audio.capture", {{"channel", 2}, {"start", 0}, {"frames", end}})
+						  .at("samples")
+						  .get<std::vector<float>>();
+	REQUIRE(mix.size() == room.size());
+	// What the control room adds to the mix it plays is its own click (the mix's bus carries the click too).
+	std::vector<float> ownClick(mix.size());
+	for (size_t i = 0; i < mix.size(); ++i)
+		ownClick[i] = room[i] - mix[i];
+	const auto onsetOf = [](const std::vector<float>& audio)
+	{
+		for (size_t i = 0; i < audio.size(); ++i)
+			if (std::abs(audio[i]) > 1e-3f)
+				return static_cast<int64_t>(i);
+		return static_cast<int64_t>(-1);
+	};
+	// The click on the control room channel starts where the one on the main mix's ports starts: both are as late as
+	// the insert's latency, not straight from the metronome's node.
+	const int64_t own = onsetOf(ownClick);
+	const int64_t onMix = onsetOf(mix);
+	REQUIRE(own >= 0);
+	REQUIRE(onMix >= 0);
+	CHECK(own == onMix);
+	CHECK(onMix >= (2 * g_block) + latency); // the beat's click plus the insert's latency, not just the beat's
+	run(client, "transport.stop");
+}
+
+TEST_CASE(
+	"the listen bus hears a listening channel after its fader and pan (AFL) or before them (PFL)", "[integration]")
+{
+	Studio studio;
+	run(studio.client, "channel.set", {{"channel", studio.track}, {"listen", true}, {"volume", -60.0}});
+	run(studio.client, "settings.set", {{"key", "audio.listenLevel"}, {"value", 0.0}});
+	studio.set({{"level", 0.0}}); // the control room channel plays the listen bus at 0 dB
+	studio.render(512);           // the fader glides to -60 dB over 5 ms
+	const double faded = gain(-60.0);
+
+	// AFL, the default: the channel's output after its fader, which is silent with the fader down.
+	CHECK(studio.set(Json::object()).at("listenMode") == "afl");
+	studio.plays({{1, faded}, {2, faded}, {3, faded}, {4, faded}});
+
+	// PFL: the channel's pre-fader tap, before the fader and pan.
+	studio.set({{"listenMode", "pfl"}});
+	studio.plays({{1, faded}, {2, faded}, {3, 1.0}, {4, 1.0}});
+
+	// Back to AFL, and the phones hear it too when they listen.
+	studio.set({{"listenMode", "afl"}});
+	studio.plays({{3, faded}, {4, faded}});
+	run(studio.client, "controlRoom.addChannel", {{"type", "phones"}, {"ports", {"Output 7", "Output 8"}}});
+	studio.setChannel({{"type", "phones"}, {"listen", true}, {"level", 0.0}});
+	studio.plays({{3, faded}, {7, faded}, {8, faded}});
+	studio.set({{"listenMode", "pfl"}});
+	studio.plays({{3, 1.0}, {7, 1.0}, {8, 1.0}});
+
+	// Disabled, the listen mode is AFL whatever it says: everything plays as if there were no control room, so the
+	// listening channel is heard after its fader on the main mix's own ports.
+	studio.set({{"enabled", false}});
+	studio.plays({{1, faded}, {2, faded}});
+	// Enabled again, PFL is back.
+	studio.set({{"enabled", true}});
+	studio.plays({{1, faded}, {2, faded}, {3, 1.0}, {7, 1.0}, {8, 1.0}});
+}
+
+TEST_CASE("the control room's signal meter and its sources' indicators read in meter.get", "[integration]")
+{
+	Studio studio;
+	const double mix = gain(-6.0);
+	run(studio.client, "controlRoom.addChannel", {{"type", "external"}, {"ports", {"Input 1", "Input 2"}}});
+	run(studio.client, "cue.add", {{"format", "stereo"}, {"ports", {"Output 5", "Output 6"}}});
+	run(studio.client, "channel.set",
+		{{"channel", studio.track}, {"cueSends", {{{"cue", 1}, {"on", true}, {"level", -6.0}}}}});
+
+	// Disabled, there are no meters.
+	studio.set({{"enabled", false}});
+	CHECK(run(studio.client, "meter.get").at("controlRoom").is_null());
+	studio.set({{"enabled", true}});
+
+	run(studio.client, "meter.reset", {{"meters", "controlRoom"}});
+	studio.render(9600);
+	const Json room = run(studio.client, "meter.get").at("controlRoom");
+	REQUIRE(room.at("channel").at("peak").size() == 2);
+	// The signal meter shows what the control room channel plays: the mix at its level.
+	CHECK(std::abs(room.at("channel").at("peak")[0].get<double>() - (20.0 * std::log10(0.5 * mix))) < 0.1);
+	CHECK(room.at("channel").at("peakMax")[0].get<double>() >= room.at("channel").at("peak")[0].get<double>() - 0.01);
+	// The sources' indicators: the mix, the cue mix and the external input carry signal, the others don't.
+	const Json& sources = room.at("sources");
+	REQUIRE(sources.size() == 1 + g_maxCueMixes + ControlRoomRouting::g_externals);
+	const auto peakOf = [&sources](const std::string& name)
+	{
+		for (const Json& source : sources)
+			if (source.at("source") == name)
+				return source.at("peak");
+		throw std::runtime_error("no source " + name);
+	};
+	CHECK(peakOf("mix").is_number());
+	CHECK(std::abs(peakOf("cue1").get<double>() - (20.0 * std::log10(0.5 * gain(-12.0)))) < 0.1);
+	CHECK(std::abs(peakOf("external1").get<double>() - (20.0 * std::log10(0.5))) < 0.1);
+	CHECK(peakOf("cue2").is_null());
+	CHECK(peakOf("external2").is_null());
+
+	// meter.reset "controlRoom" starts the maxima and the indicators over.
+	studio.render(9600);
+	REQUIRE(run(studio.client, "meter.get").at("controlRoom").at("channel").at("peakMax")[0].is_number());
+	run(studio.client, "meter.reset", {{"meters", "controlRoom"}});
+	studio.render(9600);
+	const Json reset = run(studio.client, "meter.get").at("controlRoom");
+	CHECK(std::abs(reset.at("channel").at("peakMax")[0].get<double>() -
+			  reset.at("channel").at("peak")[0].get<double>()) < 0.1);
+}
+
+TEST_CASE(
+	"the control room's click, listen mode and talk hold belong to the user and survive a restart", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		const Json fresh = run(client, "controlRoom.get");
+		CHECK(fresh.at("click") == false);
+		CHECK(fresh.at("clickLevel") == 0.0);
+		CHECK(fresh.at("clickPan") == 0.0);
+		CHECK(fresh.at("listenMode") == "afl");
+		CHECK(fresh.at("cues").at("1").at("click") == false);
+
+		CHECK_THAT(reject(client, "controlRoom.set", {{"clickLevel", 7.0}}), ContainsSubstring("clickLevel"));
+		CHECK_THAT(reject(client, "controlRoom.set", {{"clickPan", 2.0}}), ContainsSubstring("clickPan"));
+		CHECK_THAT(reject(client, "controlRoom.set", {{"listenMode", "middle"}}), ContainsSubstring("listenMode"));
+		run(client, "controlRoom.addChannel", {{"type", "monitor"}});
+		run(client, "controlRoom.addChannel", {{"type", "phones"}});
+		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "monitor"}, {"click", true}}),
+			ContainsSubstring("has no click"));
+		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "cue"}, {"clickLevel", 7.0}}),
+			ContainsSubstring("clickLevel"));
+		const Json room = run(client, "controlRoom.set",
+			{{"enabled", true}, {"click", true}, {"clickLevel", -3.0}, {"clickPan", 0.5}, {"listenMode", "pfl"}});
+		CHECK(room.at("click") == true);
+		CHECK(room.at("listenMode") == "pfl");
+		const Json phones = run(client, "controlRoom.setChannel",
+			{{"type", "phones"}, {"click", true}, {"clickLevel", -12.0}, {"clickPan", -1.0}});
+		CHECK(phones.at("phones")[0].at("clickPan") == -1.0);
+		run(client, "controlRoom.setChannel", {{"type", "cue"}, {"number", 3}, {"click", true}});
+		CHECK(run(client, "controlRoom.get").at("cues").at("3").at("click") == true);
+		run(client, "settings.set", {{"key", "ui.talkHold"}, {"value", 2.0}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json room = run(client, "controlRoom.get");
+	CHECK(room.at("enabled") == true);
+	CHECK(room.at("click") == true);
+	CHECK(room.at("clickLevel") == -3.0);
+	CHECK(room.at("clickPan") == 0.5);
+	CHECK(room.at("listenMode") == "pfl");
+	CHECK(room.at("phones")[0].at("click") == true);
+	CHECK(room.at("phones")[0].at("clickLevel") == -12.0);
+	CHECK(room.at("cues").at("3").at("click") == true);
+	CHECK(run(client, "settings.get", {{"key", "ui.talkHold"}}).at("value") == 2.0);
 }

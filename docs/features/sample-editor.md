@@ -58,15 +58,25 @@ event; `all` edits the existing clip and adjusts its other events, including ina
 locked audio parts refuse edits. Each edit is one undo step, restoring the original clip, media and events. Clip
 regions, hitpoints, event offsets, lengths, fades, volume points and snap points follow the changed range; empty regions
 and events disappear. Warped clips and edited definition grids are supported by version 3. Musical mode, tempo and
-surviving beat numbers stay. Grid points inside replaced audio are removed; later points move by the inserted length
-minus the removed length. Warp anchors follow the same rule in both source and target coordinates; an anchor is removed
-if either coordinate is inside replaced audio. Insert Silence moves anchors at its start with the audio to the right.
-Surviving segments outside the splice keep their stretch. A removed grid start collapses to the splice, bounded by the
-new clip end; beat edits that collide with it and warp anchors at clip endpoints disappear. Event fades map their
-played-time boundaries back to source frames, through the edit, and into the new warp, within the new fade room. Clip
-fades remain in source frames. Copy keeps the definition and warp intact and copies the source samples. Draw preserves
-timing. The internal completion commands `sampleEditor.applyProcess` and `sampleEditor.finishProcess` accept only
-engine-posted work; clients use `sampleEditor.process`.
+surviving beat numbers stay. Grid anchors (`gridStart` and edited beats) are frames of what the warp plays, not of the
+audio: in front of the edit they stay, behind it they move by the clip's change in length, and those inside replaced
+audio are removed, the grid start collapsing to the splice within the new clip end; beat edits that collide with it
+disappear. Warp markers in front of the edit stay; a marker goes at the splice, at the target where the edit's start is
+heard (`clipWarpMap` in `warp.h`), when the stretch changes there. Markers behind move by the clip's change in length in
+position and target, so every section from the next marker on keeps its stretch, and only the audio between the splice
+and that marker takes up the difference; if that would leave the real-time range, that marker is dropped and the next
+one, or the clip's end, is used, and if even the end would leave it the last section takes the difference. What plays
+in front of an edit keeps its place. Paste plays the pasted audio between markers at the splice, spanning the replaced
+audio's heard length plus the change in clip length, so every section outside the splice keeps its stretch; when that
+span would leave the clip's real-time range, it is clamped to the range limit and the last section takes the difference.
+Insert Silence adds a marker at its start, at the target where it plays now, and one at its end as many frames later in
+both, so the silence plays its own length and everything behind it moves by exactly that; every section keeps its
+stretch and an anchor at the insertion moves with the audio to its right. Warp anchors and beats inside the replaced
+audio are removed, Paste also drops anchors whose target is inside the replaced audio's heard span, and warp anchors at
+clip endpoints disappear. Event fades map their played-time boundaries back to source frames, through the edit, and into
+the new warp, within the new fade room. Clip fades remain in source frames. Copy keeps the definition and warp intact
+and copies the source samples. Draw preserves timing. The internal completion commands `sampleEditor.applyProcess` and
+`sampleEditor.finishProcess` accept only engine-posted work; clients use `sampleEditor.process`.
 
 A clip with offline processing ([offline-processing.md](offline-processing.md)) refuses these edits, except Copy, until
 `clip.makeProcessingPermanent` has made its processing permanent.
@@ -289,9 +299,14 @@ within its visible range instead of repeating cached block peaks.
 
 - `tests/sampleeditor_tests.cpp`: Process Cut, Copy, Paste, Delete and Insert Silence with definition edits and warp
   markers, musical mode on and off, surviving beat numbers, moved source and target anchors, insertion boundaries,
-  removed grid starts and empty clips; musical timing and event fades through an edited grid, source-frame clip fades,
-  warped crossfades bounded by played fade room, zero fades across project/clip sample rates (musical and unwarped
-  events), Draw preserving warped clips and edited grids, exact replacement samples and undo/redo.
+  anchors and definition grids in front of an edit staying where they play, a regular definition grid and the timing in
+  front of musical edits staying put, definition beats staying on their audio behind a Delete, audio in front of a
+  Delete staying where it plays, the last section of a Delete staying within the real-time range, Insert Silence's
+  markers at the splice and the stretch every section keeps, long Paste and Paste clamped to the real-time range, Paste
+  keeping the tempo when its section matches the audio, targets and grids moving by where the edit is heard, and empty
+  clips; musical timing and event fades through an edited grid, source-frame clip fades, warped crossfades bounded by
+  played fade room, zero fades across project/clip sample rates (musical and unwarped events), Draw preserving warped
+  clips and edited grids, exact replacement samples and undo/redo.
 - `tests/sampleeditor_tests.cpp`: Draw replacing one stereo channel with exact samples, unchanged clip regions and event
   timing, source preservation, undo/redo and invalid channel or sample count; Paste resampling and mono/stereo
   conversion in both directions, inserted lengths, unchanged surrounding audio and undo/redo.

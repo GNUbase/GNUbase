@@ -16,12 +16,14 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -147,6 +149,24 @@ namespace
 	}
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+	Json waitForSideChainPlugin(Client& client, ObjectId slot)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		for (;;)
+		{
+			Json info = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+			if (info.at("status") == "active")
+			{
+				run(client, "audio.updatePlugins");
+				return info;
+			}
+			CAPTURE(slot, info);
+			REQUIRE(info.at("status") == "loading");
+			REQUIRE(std::chrono::steady_clock::now() < deadline);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	}
+
 	// Puts an event of a constant 0.5 at the start of a track, which gets the linear time base; returns the event.
 	ObjectId addConstant(Client& client, const gnubase::test::TempDir& dir, ObjectId track, size_t frames)
 	{
@@ -611,6 +631,69 @@ TEST_CASE("loading a track preset clears the routes to the plugins it replaces",
 	CHECK(destinations(channelOf(client, source.channel)) == routed);
 }
 
+TEST_CASE("an effect's side-chain switch and sources stay only on the original channel", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Added source = addTrack(client, "group");
+	const Added host = addTrack(client, "group");
+	const Added other = addTrack(client, "audio");
+	const ObjectId effect = insert(client, host.channel, "builtin:gainPan");
+	insert(client, host.channel, "builtin:gainPan");
+	const Json sources = Json::array(
+		{{{"input", 0}, {"channel", source.channel}, {"level", 0.0}, {"preFader", false}, {"enabled", false}}});
+	run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources}, {"sideChainEnabled", false}});
+	CHECK_THAT(reject(client, "channel.set", {{"channel", host.channel}, {"output", source.channel}}),
+		ContainsSubstring("loop"));
+	const auto checkOriginal = [&](const Json& slot)
+	{
+		CHECK(slot.at("sideChain") == sources);
+		CHECK(slot.at("sideChainEnabled") == false);
+	};
+	const auto checkReset = [](const Json& slot)
+	{
+		CHECK(!slot.contains("sideChain"));
+		CHECK(!slot.contains("sideChainEnabled"));
+	};
+	checkOriginal(run(client, "plugin.move", {{"slot", effect}, {"index", 1}}).at("slot"));
+	checkReset(run(client, "plugin.copy", {{"slot", effect}, {"index", 0}}).at("slot"));
+	checkReset(run(client, "plugin.move", {{"slot", effect}, {"channel", other.channel}, {"index", 0}}).at("slot"));
+	run(client, "history.undo");
+	checkOriginal(run(client, "plugin.get", {{"slot", effect}}).at("slot"));
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "switch.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	checkOriginal(run(client, "plugin.get", {{"slot", effect}}).at("slot"));
+}
+
+TEST_CASE("side-chain routing lists separate rows for every configured route into an input", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Added source = addTrack(client, "audio");
+	const Added direct = addTrack(client, "audio");
+	const Added host = addTrack(client, "audio");
+	const ObjectId effect = insert(client, host.channel, "builtin:gainPan");
+	const Json sources = Json::array({{{"channel", source.channel}}, {{"channel", direct.channel}, {"input", 1}}});
+	run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources}, {"sideChainEnabled", false}});
+	run(client, "channel.set", {{"channel", source.channel}, {"output", effect}, {"sends", send(1, effect)}});
+	run(client, "channel.set", {{"channel", direct.channel}, {"directRouting", route(2, effect)}});
+	const Json info = run(client, "plugin.sideChainRouting", {{"slot", effect}});
+	CHECK(info.at("enabled") == false);
+	std::vector<std::pair<std::string, ObjectId>> first;
+	std::vector<std::pair<std::string, ObjectId>> second;
+	for (const Json& row : info.at("routes"))
+	{
+		auto& input = row.at("input") == 0 ? first : second;
+		input.emplace_back(row.at("type").get<std::string>(), row.at("channel").get<ObjectId>());
+	}
+	CHECK(first ==
+		Sources{{"source", source.channel}, {"output", source.channel}, {"send", source.channel},
+			{"directRoute", direct.channel}});
+	CHECK(second == Sources{{"source", direct.channel}});
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[integration]")
 {
@@ -655,6 +738,18 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 			Json parameters = channel;
 			parameters["channel"] = source.channel;
 			run(client, "channel.set", parameters);
+			// A connection can activate a previously unconnected side-chain port and restart its plugin.
+			// A plugin switched off on purpose ends up "inactive", so wait for loading to end, not for "active".
+			for (const ObjectId plugin : {effect, instrument.channel})
+			{
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+				while (run(client, "plugin.sideChainRouting", {{"slot", plugin}}).at("status") == "loading")
+				{
+					REQUIRE(std::chrono::steady_clock::now() < deadline);
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}
+			}
+			run(client, "audio.updatePlugins");
 			run(client, "transport.locate", {{"position", 0}});
 			run(client, "transport.play");
 			run(client, "audio.render", {{"frames", 9600}});
@@ -672,8 +767,33 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 				CHECK(samples == oneThread.at(name));
 		};
 		const Json noSend = Json::array({{{"send", 1}, {"destination", 0}}});
+		CHECK(waitForSideChainPlugin(client, effect).at("inputs") ==
+			Json::array({{{"input", 0}, {"name", "Side-chain In"}, {"channels", 2}}}));
+		CHECK(waitForSideChainPlugin(client, instrument.channel).at("inputs") ==
+			Json::array({{{"input", 0}, {"name", "Side-chain In"}, {"channels", 2}}}));
 		check("output into the effect", {{"output", effect}}, 0.5);
+		const Json sources = Json::array({{{"channel", source.channel}, {"level", 0.0}}});
+		run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources}});
+		check("output plus source at unity", {{"output", effect}}, 1.0);
+		Json disabled = sources;
+		disabled[0]["enabled"] = false;
+		run(client, "plugin.set", {{"slot", effect}, {"sideChain", disabled}});
+		check("disabled source leaves the output", {{"output", effect}}, 0.5);
+		run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources}});
+		run(client, "plugin.set", {{"slot", effect}, {"sideChainEnabled", false}});
+		gnubase::test::waitForPlugin(client, effect);
+		check("side-chain off with both routes", {{"output", effect}}, 0.0);
+		run(client, "history.undo");
+		gnubase::test::waitForPlugin(client, effect);
+		check("side-chain restored by undo", {{"output", effect}}, 1.0);
+		run(client, "plugin.set", {{"slot", effect}, {"sideChain", nullptr}});
 		check("output into the instrument", {{"output", instrument.channel}}, 0.5);
+		run(client, "instrument.setSideChain", {{"channel", instrument.channel}, {"sideChainEnabled", false}});
+		waitForSideChainPlugin(client, instrument.channel);
+		check("instrument side-chain off", {{"output", instrument.channel}}, 0.0);
+		run(client, "instrument.setSideChain", {{"channel", instrument.channel}, {"sideChainEnabled", true}});
+		waitForSideChainPlugin(client, instrument.channel);
+		check("instrument side-chain on", {{"output", instrument.channel}}, 0.5);
 		check("no output", {{"output", 0}}, 0.0);
 		check("send into the effect", {{"sends", send(1, effect, -20.0)}}, 0.05);
 		check("the send moves to the instrument", {{"sends", send(1, instrument.channel, -20.0)}}, 0.05);
@@ -757,9 +877,7 @@ TEST_CASE("a send that leaves an instrument that goes isn't heard dry", "[integr
 	run(client, "channel.set", {{"channel", instrument.channel}, {"instrument", "test:sidechaininstrument"}});
 	run(client, "channel.set",
 		{{"channel", source.channel}, {"output", 0}, {"sends", send(1, instrument.channel, -20.0)}});
-	run(client, "audio.updatePlugins");
-	engine.pluginHosts().run([] {}).get();
-	run(client, "audio.updatePlugins");
+	waitForSideChainPlugin(client, instrument.channel);
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 4800}});
 	const auto captured = [&](int start)

@@ -170,6 +170,7 @@ namespace gnubase::engine::plugins
 			processor->setParameters(startParameters(wanted));
 			processor->setBypass(wanted.bypass);
 			processor->setOutputs(wanted.outputs);
+			processor->setSideChainEnabled(wanted.sideChainEnabled);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
 			if (!wanted.active)
 			{
@@ -780,7 +781,8 @@ namespace gnubase::engine::plugins
 			processor->setBypass(slot.bypass);
 			// Other output ports: the plugin switches them only while inactive.
 			const bool outputs = processor->setOutputs(slot.outputs);
-			const bool restart = instance->restart->exchange(false) || outputs;
+			const bool sideChain = processor->setSideChainEnabled(slot.sideChainEnabled);
+			const bool restart = instance->restart->exchange(false) || outputs || sideChain;
 			const bool ready = status == "active" && processor->activeFor(sampleRate, maxFrames) && !restart;
 			if (slot.active && ready)
 			{
@@ -887,6 +889,14 @@ namespace gnubase::engine::plugins
 		const std::shared_ptr<PluginSlot> processor =
 			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
 		return processor ? processor->outputPorts() : std::vector<plugin::AudioPortInfo>{};
+	}
+
+	std::vector<plugin::AudioPortInfo> SlotInstances::sideChainInputs(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<PluginSlot> processor =
+			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
+		return processor ? processor->sideChainInputs() : std::vector<plugin::AudioPortInfo>{};
 	}
 
 	std::vector<plugin::RemoteControlsPage> SlotInstances::remoteControls(uint64_t slot) const
@@ -1027,7 +1037,8 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future), LoadHold(std::move(token))};
 	}
 
-	SlotInstances::PendingSave SlotInstances::saveState(uint64_t slot, plugin::StateContext context)
+	SlotInstances::PendingSave SlotInstances::saveState(
+		uint64_t slot, plugin::StateContext context, const std::map<uint32_t, double>& own)
 	{
 		auto promise = std::make_shared<std::promise<StateResult>>();
 		std::future<StateResult> future = promise->get_future();
@@ -1043,7 +1054,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, context, inactive = instance->inactive]
+				[shared, instance, promise, context, own, inactive = instance->inactive]
 				{
 					try
 					{
@@ -1053,7 +1064,7 @@ namespace gnubase::engine::plugins
 						if (processor)
 						{
 							processor->giveParameters(inactive);
-							result.ok = processor->saveState(result.data, context);
+							result.ok = processor->saveState(result.data, context, own);
 						}
 						promise->set_value(std::move(result));
 					}

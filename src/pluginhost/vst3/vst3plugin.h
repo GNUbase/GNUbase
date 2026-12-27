@@ -20,6 +20,12 @@
 #include "pluginterfaces/vst/ivstunits.h"
 #include "public.sdk/source/vst/hosting/module.h"
 
+#ifdef GNUBASE_PLUGINHOST_ARA
+#include "pluginhost/ara/aradocument.h"
+
+#include <ARA_API/ARAVST3.h>
+#endif
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -59,6 +65,9 @@ namespace gnubase::pluginhost::vst3
 	// - The controller's editor view is the Gui extension (Editor).
 	// - The parameter that the controller names as its low-latency mode is the LowLatency extension.
 	class Vst3Plugin final : public plugin::Plugin,
+#ifdef GNUBASE_PLUGINHOST_ARA
+							 public plugin::RandomAccess,
+#endif
 							 public plugin::AudioPorts,
 							 public plugin::ConfigurableAudioPorts,
 							 public plugin::AudioPortsActivation,
@@ -148,6 +157,11 @@ namespace gnubase::pluginhost::vst3
 		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
+
+#ifdef GNUBASE_PLUGINHOST_ARA
+		// RandomAccess: the component's ARA entry points
+		bool openAudioSource(const plugin::AudioSource& source) override;
+#endif
 		// MenuPopup
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
 		{
@@ -349,6 +363,11 @@ namespace gnubase::pluginhost::vst3
 		plugin::Descriptor m_descriptor;
 		plugin::Host& m_host;
 		const std::thread::id m_mainThread = std::this_thread::get_id();
+#ifdef GNUBASE_PLUGINHOST_ARA
+		vst::IPtr<ARA::IPlugInEntryPoint> m_ara; // with m_araEntry, or neither
+		vst::IPtr<ARA::IPlugInEntryPoint2> m_araEntry;
+		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
+#endif
 		plugin::HostParams* m_hostParams = nullptr;
 		plugin::HostLatency* m_hostLatency = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;

@@ -34,9 +34,10 @@
 // kHz, refuses to be above and has the number of its activations as its state; test:manyparams, with 5000 parameters
 // (ids 1 to 5000) and Stall (id 0), which holds a block until its state was saved; test:lateparams, whose state has a
 // value of its parameters 1 to 8 only once it processed a block with it, whose Hold (id 8) holds calls on its main
-// thread and whose state can name a file that holds its loading; test:toowide, whose ports have more channels than the
-// engine takes; and test:switchcrash, an instrument with further outputs (test:multioutput) that crashes when one is
-// switched while its Latency (id 1) is 1.
+// thread or a block, and whose state can name a file that holds its loading; test:reorder, whose parameters are not
+// in id order and whose state load changes that list to another such order; test:toowide, whose ports have more
+// channels than the engine takes; and test:switchcrash, an instrument with further outputs (test:multioutput) that
+// crashes when one is switched while its Latency (id 1) is 1.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

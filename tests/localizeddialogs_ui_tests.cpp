@@ -1424,8 +1424,9 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		else
 			click(app, std::nullopt, button);
 		app.shell().step(std::chrono::milliseconds(0));
-		const Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
+		Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
 		REQUIRE(opened.size() == 1);
+		dropMenuKeys(opened[0]);
 		CHECK(opened[0].at("visible") == true);
 		INFO(opened[0].dump());
 		CHECK(test::translatedTree(opened[0]));
@@ -2290,7 +2291,7 @@ TEST_CASE("the Audio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "audio-menu") == 5);
+	CHECK(auditMenu(app, "audio-menu") == 6);
 }
 
 TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")

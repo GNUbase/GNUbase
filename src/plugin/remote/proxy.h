@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -96,17 +97,18 @@ namespace gnubase::plugin::remote
 	// every parameter value, so reading one never waits for the host.
 	//
 	// Threads: the audio-thread calls are real-time safe. The main-thread calls may come from several threads but
-	// never hold a lock while they wait for the host: quick ones (value texts, flushing parameters) from the command
-	// thread, slow ones (init, activate, deactivate, states, refresh, moveTo) from a job thread, one at a time.
+	// never hold a lock while they wait for the host: quick ones (value texts) from the command thread, slow ones
+	// (init, activate, deactivate, states, refresh, moveTo, and flushParams while the plugin processes, which waits
+	// for its host up to Deadlines::job and must not be called on an audio thread) from a job thread, one at a time.
 	//
 	// What the plugin asks of the engine comes from its host as notifications on the plugin control thread: a restart
 	// request goes to the engine's plugin::Host at once, everything else waits for refresh(), which fetches what
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls, Gui, LowLatency and
-	// NoteExpressions, for the ids the remote plugin has, and TrackInfoListener for the engine. The others come with
-	// their tickets.
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls, Gui, LowLatency,
+	// NoteExpressions and RandomAccess, for the ids the remote plugin has, and TrackInfoListener for the engine. The
+	// others come with their tickets.
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -129,7 +131,8 @@ namespace gnubase::plugin::remote
 							   public Gui,
 							   public TrackInfoListener,
 							   public LowLatency,
-							   public NoteExpressions
+							   public NoteExpressions,
+							   public RandomAccess
 	{
 	public:
 		// The plugin `id` in the file `path`, to create in `host` on init(). `engineHost` is what the plugin asks of
@@ -243,6 +246,9 @@ namespace gnubase::plugin::remote
 		// NoteExpressions: asks the instance each time too.
 		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
+		// RandomAccess: a move or a reload gives the new instance the same audio.
+		bool openAudioSource(const AudioSource& source) override;
+
 		// [main] The host process the instance runs in.
 		std::shared_ptr<HostConnection> host() const;
 		const std::string& path() const { return m_path; }
@@ -325,6 +331,7 @@ namespace gnubase::plugin::remote
 		static HostConnection::Reply call(
 			Binding& binding, Message type, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 		bool create(Binding& binding, PluginInfo& info, std::string& error);
+		bool openIn(Binding& binding, const AudioSource& source, std::string& error) const;
 		bool describeIn(Binding& binding, PluginInfo& info, std::string& error) const;
 		bool activateIn(Binding& binding, PluginInfo& info, std::string& error);
 		bool applyMode(Binding& binding, std::chrono::milliseconds timeout); // under m_callMutex
@@ -350,7 +357,15 @@ namespace gnubase::plugin::remote
 		void asked(Question question);
 		void answerQuestions();
 		void answer(const Question& question, Writer& writer) const;
-		void applyInfo(PluginInfo info, bool keepValues);
+		// Returns whether the parameter list changed while inactive, which replaced the mirror.
+		bool applyInfo(PluginInfo info, bool keepValues);
+		// Takes over the values the plugin reported after a load or an activation: changes after `since` or still
+		// waiting stay, get a new number and go to the plugin; the rest take the reported values. `waiting` holds the
+		// unprocessed values before `applyInfo` replaced the parameter list.
+		void applyReportedValues(const std::vector<double>& values, uint64_t since,
+			const std::map<uint32_t, double>& waiting, bool replaced);
+		// The change number since when a load or an activation takes over reported values.
+		uint64_t appliedSince() const noexcept;
 		void setParams(const PluginInfo& info);
 		// Takes over the values the plugin reported, but for changes after `since`, which it may not have had yet.
 		void rescanValues(const std::vector<double>& values, uint64_t since);
@@ -379,8 +394,10 @@ namespace gnubase::plugin::remote
 			bool sent = false;
 			bool late = false;
 		};
-		Exchanged exchange(
-			Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept;
+		// `patient` is how long an answer may take for a call that isn't the audio thread one, such as a flush before a
+		// state is saved, which waits for late answers and the plugin to take it; zero is the audio thread's deadline.
+		Exchanged exchange(Binding& binding, const Process* process, uint32_t flags, const EventList& in,
+			EventList* out, std::chrono::nanoseconds patient = std::chrono::nanoseconds::zero()) noexcept;
 		// Waits for the answer to block `sequence` like ipc::Connection::waitForAnswer, but first takes what late
 		// answers to older blocks carry.
 		ipc::WaitResult waitForAnswer(
@@ -451,6 +468,8 @@ namespace gnubase::plugin::remote
 		// The port layouts the engine configured, the last request per port, replayed on a new instance after a move
 		// or a reload. Under m_callMutex.
 		std::vector<AudioPortRequest> m_portRequests;
+		// The audio the engine opened (openAudioSource), which every instance gets when it is created.
+		std::optional<AudioSource> m_audioSource;
 		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.
 		// Written on the main thread and, while the plugin processes, on the audio thread.
 		std::array<std::atomic<uint8_t>, size_t{2} * g_maxPorts> m_portActive{};
@@ -470,6 +489,12 @@ namespace gnubase::plugin::remote
 		// - The plugin may lack what is dirty or has a number above those. So a rescan leaves that alone, and a state
 		//   may lack what is dirty or above the m_processed of before its request: a reload or a move sends that again,
 		//   with the mirror's values from after the state was saved, which are never older than the state's.
+		// - A load (loadState, loadPreset) and an activation take over the values the plugin reports, except changes
+		//   after the request was made or that still wait to go to it: those are newer, stay in the mirror, get a new
+		//   number and go to the plugin with its next block or flush. So a change by a block or a flush around a load
+		//   or an activation wins over the values it reports, and those win over changes before them. A reported
+		//   value that already equals the mirror's changes nothing and keeps its number, so a move does not send it
+		//   again.
 		// - A late answer's values are as old as its block and get its number (m_sentChanges): one that changed since
 		//   stays, and the plugin's next late value replaces them (mirrorLate). That number is above the m_answered and
 		//   m_processed of before the block: a rescan or a state takes them for missing until a later block is
