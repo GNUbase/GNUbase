@@ -542,7 +542,7 @@ namespace gnubase::ui
 	}
 
 	// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
-	std::string ModulatorsPanel::slotsKey(const Json& modulators) const
+	std::string ModulatorsPanel::slotsKey(const Json& modulators)
 	{
 		std::string key;
 		for (const Json& modulator : modulators)

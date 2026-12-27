@@ -53,7 +53,7 @@ namespace gnubase::ui
 		void requestPresets();
 		void show(const engine::Json& modulators);
 		// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
-		std::string slotsKey(const engine::Json& modulators) const;
+		static std::string slotsKey(const engine::Json& modulators);
 		// Whether a field inside the slots has the focus: while it does, show updates the values in place instead of
 		// rebuilding the slots, so that the field keeps the focus.
 		bool fieldFocused() const;
