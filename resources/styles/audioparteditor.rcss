@@ -209,6 +209,21 @@
 	pointer-events: none;
 }
 
+/* The project cursor over the display, which code places in percent of its width. */
+.ape-display .project-cursor
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
+	pointer-events: none;
+}
+
+.ape-display .project-cursor.off
+{
+	display: none;
+}
+
 .ape-waveforms waveform
 {
 	position: absolute;

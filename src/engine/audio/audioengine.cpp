@@ -390,6 +390,8 @@ namespace gnubase::engine
 					hook();
 				auto activityTaken = std::chrono::steady_clock::now();
 				auto valuesTaken = activityTaken;
+				auto metersTaken = activityTaken;
+				Json metersPosted;
 				while (m_cueing)
 				{
 					// The audio thread changed what it plays or records, maybe on its own: the command thread syncs.
@@ -451,6 +453,18 @@ namespace gnubase::engine
 					{
 						valuesTaken = now;
 						m_engine->post("automation.syncValues");
+					}
+					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
+					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
+					if (const auto now = std::chrono::steady_clock::now();
+						m_engine != nullptr && m_controlRoom.enabled() && now - metersTaken >= g_activityInterval)
+					{
+						metersTaken = now;
+						if (m_controlRoom.meters() != metersPosted)
+						{
+							metersPosted = m_controlRoom.meters();
+							m_engine->post("controlRoom.meters");
+						}
 					}
 					m_link.poll();
 					m_sync.poll();
@@ -1257,7 +1271,9 @@ namespace gnubase::engine
 		fadingSends.reserve(going.size());
 		for (const GoingSend& send : going)
 			fadingSends.push_back(send.node);
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends);
+		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
+		const bool listenPreFader = m_controlRoom.listenPreFader();
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader);
 		if (!going.empty())
 			try
 			{
@@ -1266,7 +1282,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1338,7 +1354,7 @@ namespace gnubase::engine
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
-		attachMetronome(snapshot, desc, generation);
+		const int clickBus = attachMetronome(snapshot, desc, generation);
 		std::vector<std::vector<BusLink>> hardware(snapshot.busses.size());
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
@@ -1489,8 +1505,10 @@ namespace gnubase::engine
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
-		program->controlRoom =
-			m_controlRoom.routing(snapshot, desc.centerGain, m_inputPorts, m_outputPorts, format.blockSize);
+		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
+		// name a later one's node.
+		program->controlRoom = m_controlRoom.routing(
+			snapshot, desc.centerGain, snapshot.panLaw, m_inputPorts, m_outputPorts, format.blockSize, clickBus);
 		if (program->controlRoom)
 		{
 			program->metersMix = program->controlRoom->monitoring;
@@ -2780,6 +2798,14 @@ namespace gnubase::engine
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = n;
+		// With listenMode pfl, the listen nodes read their channel's pre-fader tap, which the channel's fader writes
+		// here, as it does for the pre-fader sends.
+		const bool listenPreFader = m_controlRoom.listenPreFader();
+		std::set<ObjectId> listenChannels;
+		for (const graph::NodeDesc& node : desc.nodes)
+			if (node.kind == graph::NodeKind::Listen)
+				listenChannels.insert(node.object); // a channel with a listen node, listening or gliding out
+		std::map<ObjectId, std::shared_ptr<PreFaderTap>> listenTaps;
 		// A side-chain source's gain state belongs to the channel the slot is on, which any source channel's loop
 		// reaches, so every channel's state is there before the strips are attached.
 		for (const RenderChannel& channel : snapshot.channels)
@@ -3037,6 +3063,16 @@ namespace gnubase::engine
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
 					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
+			// PFL: the channel's listen node reads its pre-fader tap, like its pre-fader sends do.
+			if (listenPreFader && listenChannels.count(channel.id) != 0)
+			{
+				if (!tap)
+				{
+					tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+					fader->tapPreFader(tap, m_mutePreSends);
+				}
+				listenTaps[channel.id] = tap;
+			}
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
@@ -3135,8 +3171,10 @@ namespace gnubase::engine
 			{
 				const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 					[&node](const RenderChannel& candidate) { return candidate.id == node.object; });
-				node.processor = std::make_shared<ListenStrip>(
-					states.at(node.object), channel != snapshot.channels.end() && channel->listen);
+				const auto tap = listenTaps.find(node.object);
+				node.processor = std::make_shared<ListenStrip>(states.at(node.object),
+					channel != snapshot.channels.end() && channel->listen,
+					tap != listenTaps.end() ? tap->second : nullptr);
 			}
 		// The strips keep their sections across graph rebuilds, and the setting reaches them here, off the audio
 		// thread (audio.eqTransition).
@@ -3225,7 +3263,9 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
+	// Returns the click bus's node in the graph: the metronome's click, delayed like the device's output busses,
+	// for the control room to read after process.
+	int AudioEngine::attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation)
 	{
 		// Always there, so the metronome switch (transport.set metronome) clicks without a rebuild.
 		configureClick(snapshot);
@@ -3260,6 +3300,15 @@ namespace gnubase::engine
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
+		// The control room reads the click from its own bus node, which the graph lines up with the device's
+		// output busses: with latency in the project, the click is as late as the mix the performers play to.
+		graph::NodeDesc clickBus;
+		clickBus.kind = graph::NodeKind::ClickBus;
+		clickBus.format = ChannelFormat::Mono;
+		clickBus.toDevice = true;
+		const int bus = static_cast<int>(desc.nodes.size());
+		desc.nodes.push_back(std::move(clickBus));
+		desc.audio.push_back({node, bus});
 
 		// A note the MIDI click started where it no longer plays ends there, as a MIDI track's that leaves (#747).
 		const auto instrument =
@@ -3271,6 +3320,7 @@ namespace gnubase::engine
 				{m_clickInstrument, 0, m_clickChannel, nullptr, nullptr, m_metronome, 0, generation, nullptr, 0});
 		m_clickInstrument = channel ? settings.destination : 0;
 		m_clickChannel = channel;
+		return bus;
 	}
 
 	namespace
@@ -3639,7 +3689,8 @@ namespace gnubase::engine
 		if (program.controlRoom)
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
-					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording});
+					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording,
+					program.controlRoom->clickNode, format.sampleRate});
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program, transport.playing);
 

@@ -48,6 +48,7 @@ namespace gnubase::engine::graph
 		DirectRoute, // the switch of one of a channel's automated direct routing destinations (identity: the slot)
 		BusSource,   // what plays into an output bus with plugin slots, before them: the bus's pre section
 		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
+		ClickBus,    // the metronome's click, lined up with the device's output busses; the control room reads it
 	};
 
 	const char* toString(NodeKind kind);
@@ -67,7 +68,8 @@ namespace gnubase::engine::graph
 		ChannelFormat output = ChannelFormat::None;
 		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
 		// An output bus that plays on the device: no parent bus, no parent channel (#71). With plugin slots, each of
-		// its nodes, from its source node to its own (#2911).
+		// its nodes, from its source node to its own (#2911). Also the click bus: lined up with them, so what reads
+		// it after process hears the click as late as the device's outputs.
 		bool toDevice = false;
 		// A top-level input bus's entry node, into whose buffer the device's input is written before it processes.
 		bool deviceInput = false;
@@ -179,11 +181,13 @@ namespace gnubase::engine::graph
 	// node its channel's sequencer runs in and sends events to that instrument's first node. Then a meter node per VCA
 	// fader with channels, in the main mix's format (stereo without one), which receives their outputs. While channels
 	// listen, a listen node per listening channel receives its output after the fader, and a listen bus in the main
-	// mix's format comes last and receives the listen nodes. fading: channels that stopped listening and still glide
+	// mix's format comes last and receives the listen nodes. With listenPreFader (the control room's listenMode pfl),
+	// a listen node instead follows its channel's node by an event connection, in the channel's format, and reads the
+	// channel's pre-fader tap. fading: channels that stopped listening and still glide
 	// out, which keep their listen node. fadingSends: sends that went or moved to another destination and still glide
 	// out (AudioEngine), each with a node after its channel's other send nodes.
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
-		const std::vector<FadingSend>& fadingSends = {});
+		const std::vector<FadingSend>& fadingSends = {}, bool listenPreFader = false);
 
 	// The order in which nodes are processed: every node after the nodes it receives audio or events from, and
 	// otherwise by index, so the order depends only on the graph and not on the order of its connections. Throws
