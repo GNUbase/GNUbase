@@ -146,9 +146,13 @@ namespace gnubase::ui
 		// p. 829: click solos (Ctrl/Cmd-click solos this one alone), Shift-click mutes, Alt/Opt-click disables.
 		Json speakers = Json::object();
 		if (alt)
+		{
 			speakers[speaker] = {{"disabled", !disabled}};
+		}
 		else if (shift)
+		{
 			speakers[speaker] = {{"mute", !mute}};
+		}
 		else if (ctrl)
 		{
 			bool anyOtherSolo = false;
@@ -159,7 +163,7 @@ namespace gnubase::ui
 					if (other != speaker && states.value(other, Json::object()).value("solo", false))
 						anyOtherSolo = true;
 				}
-			const bool exclusive = !(solo && !anyOtherSolo); // a click on the only soloed speaker turns it off
+			const bool exclusive = !solo || anyOtherSolo; // a click on the only soloed speaker turns it off
 			speakers[speaker] = {{"solo", exclusive}};
 			if (exclusive && destination)
 				for (const engine::Speaker each : engine::speakers(*destination))
@@ -170,7 +174,9 @@ namespace gnubase::ui
 				}
 		}
 		else
+		{
 			speakers[speaker] = {{"solo", !solo}};
+		}
 		return speakers;
 	}
 
@@ -338,8 +344,8 @@ namespace gnubase::ui
 		const Rml::Vector2f size = GetBox().GetSize(Rml::BoxArea::Content);
 		if (!m_built || size.x <= 0.0F || size.y <= 0.0F)
 			return;
-		const double W = static_cast<double>(size.x);
-		const double H = static_cast<double>(size.y);
+		const auto width = static_cast<double>(size.x);
+		const auto height = static_cast<double>(size.y);
 
 		// The speaker buttons' size, from the style sheets, so that they sit around the room without covering each
 		// other or the source.
@@ -362,7 +368,7 @@ namespace gnubase::ui
 		const double separation = button * 0.6; // between the buttons and the room, and the handles at the walls
 
 		// Each speaker belongs to an edge of the room, at an anchor from -1 to 1 along it.
-		enum class Edge
+		enum class Edge : std::uint8_t
 		{
 			Top,
 			Bottom,
@@ -438,20 +444,20 @@ namespace gnubase::ui
 		size_t colsRight = 0;
 		for (int pass = 0; pass < 3; ++pass)
 		{
-			rowsTop = bandCount(counts[0], W);
-			rowsBottom = bandCount(counts[1], W);
-			topBand = std::min(rowsTop * step, H * 0.35);
-			bottomBand = std::min(rowsBottom * step, H * 0.35);
-			const double openHeight = std::max(step, H - topBand - bottomBand - (2.0 * separation));
+			rowsTop = bandCount(counts[0], width);
+			rowsBottom = bandCount(counts[1], width);
+			topBand = std::min(static_cast<double>(rowsTop) * step, height * 0.35);
+			bottomBand = std::min(static_cast<double>(rowsBottom) * step, height * 0.35);
+			const double openHeight = std::max(step, height - topBand - bottomBand - (2.0 * separation));
 			colsLeft = bandCount(counts[2], openHeight);
 			colsRight = bandCount(counts[3], openHeight);
-			leftBand = std::min(colsLeft * step, W * 0.35);
-			rightBand = std::min(colsRight * step, W * 0.35);
+			leftBand = std::min(static_cast<double>(colsLeft) * step, width * 0.35);
+			rightBand = std::min(static_cast<double>(colsRight) * step, width * 0.35);
 		}
-		topBand = std::min(topBand + separation, H * 0.45);
-		bottomBand = std::min(bottomBand + separation, H * 0.45);
-		leftBand = std::min(leftBand + separation, W * 0.45);
-		rightBand = std::min(rightBand + separation, W * 0.45);
+		topBand = std::min(topBand + separation, height * 0.45);
+		bottomBand = std::min(bottomBand + separation, height * 0.45);
+		leftBand = std::min(leftBand + separation, width * 0.45);
+		rightBand = std::min(rightBand + separation, width * 0.45);
 		const double topButtons = rowsTop == 0 ? 0.0 : (topBand - separation);
 		const double bottomButtons = rowsBottom == 0 ? 0.0 : (bottomBand - separation);
 		const double leftButtons = colsLeft == 0 ? 0.0 : (leftBand - separation);
@@ -467,10 +473,10 @@ namespace gnubase::ui
 		const double leftSpacing = spacingFor(colsLeft, leftButtons);
 		const double rightSpacing = spacingFor(colsRight, rightButtons);
 		// The buttons around the room: the room is inside the margins, centred.
-		m_roomLeft = leftBand / W;
-		m_roomRight = 1.0 - (rightBand / W);
-		m_roomTop = topBand / H;
-		m_roomBottom = 1.0 - (bottomBand / H);
+		m_roomLeft = leftBand / width;
+		m_roomRight = 1.0 - (rightBand / width);
+		m_roomTop = topBand / height;
+		m_roomBottom = 1.0 - (bottomBand / height);
 		// The room's outline, scaled as the handles are in overview mode.
 		const Rml::Vector2<double> corner = screenOf(1.0, 1.0);
 		const Rml::Vector2<double> other = screenOf(-1.0, -1.0);
@@ -484,8 +490,10 @@ namespace gnubase::ui
 			element->SetProperty("left", percent(x));
 			element->SetProperty("top", percent(y));
 		};
-		const auto mapX = [&](double anchor) { return leftBand + ((anchor + 1.0) / 2.0) * (W - leftBand - rightBand); };
-		const auto mapY = [&](double anchor) { return topBand + ((1.0 - anchor) / 2.0) * (H - topBand - bottomBand); };
+		const auto mapX = [&](double anchor)
+		{ return leftBand + (((anchor + 1.0) / 2.0) * (width - leftBand - rightBand)); };
+		const auto mapY = [&](double anchor)
+		{ return topBand + (((1.0 - anchor) / 2.0) * (height - topBand - bottomBand)); };
 		for (size_t i = 0; i < m_speakers.size() && i < layout.size(); ++i)
 		{
 			Rml::Element* element = m_speakers[i];
@@ -519,7 +527,7 @@ namespace gnubase::ui
 					continue;
 				const double y = edge == Edge::Top
 					? topButtons - gap - (button / 2.0) - (static_cast<double>(row) * spacing)
-					: H - bottomButtons + gap + (button / 2.0) + (static_cast<double>(row) * spacing);
+					: height - bottomButtons + gap + (button / 2.0) + (static_cast<double>(row) * spacing);
 				std::vector<double> centres;
 				for (size_t i = begin; i < end;)
 				{
@@ -533,7 +541,8 @@ namespace gnubase::ui
 						centres.push_back(
 							desired + ((static_cast<double>(k) - (static_cast<double>(group - 1) / 2.0)) * step));
 					const double shiftLeft = std::max(0.0, (button / 2.0) - centres[first]);
-					const double shiftRight = std::max(0.0, (centres.back() + (button / 2.0)) - (W - (button / 2.0)));
+					const double shiftRight =
+						std::max(0.0, (centres.back() + (button / 2.0)) - (width - (button / 2.0)));
 					if (shiftLeft > 0.0)
 						for (size_t k = first; k < centres.size(); ++k)
 							centres[k] += shiftLeft;
@@ -544,14 +553,14 @@ namespace gnubase::ui
 				}
 				for (size_t k = 1; k < centres.size(); ++k)
 					centres[k] = std::max(centres[k], centres[k - 1] + step);
-				if (!centres.empty() && centres.back() + (button / 2.0) > W)
+				if (!centres.empty() && centres.back() + (button / 2.0) > width)
 				{
-					const double overflow = centres.back() + (button / 2.0) - W;
+					const double overflow = centres.back() + (button / 2.0) - width;
 					for (double& centre : centres)
 						centre = std::max(button / 2.0, centre - overflow);
 				}
 				for (size_t k = 0; k < centres.size(); ++k)
-					placeAt(m_speakers[edgeSlots[begin + k].index], centres[k] / W, y / H);
+					placeAt(m_speakers[edgeSlots[begin + k].index], centres[k] / width, y / height);
 			}
 		};
 		const auto placeVertical = [&](Edge edge, size_t cols, double spacing)
@@ -572,7 +581,7 @@ namespace gnubase::ui
 			const size_t count = edgeSlots.size();
 			const size_t perColumn = (count + cols - 1) / cols;
 			const double top = topBand + (button / 2.0);
-			const double bottom = H - bottomBand - (button / 2.0);
+			const double bottom = height - bottomBand - (button / 2.0);
 			for (size_t col = 0; col < cols; ++col)
 			{
 				const size_t begin = col * perColumn;
@@ -581,7 +590,7 @@ namespace gnubase::ui
 					continue;
 				const double x = edge == Edge::Left
 					? leftButtons - gap - (button / 2.0) - (static_cast<double>(col) * spacing)
-					: W - rightButtons + gap + (button / 2.0) + (static_cast<double>(col) * spacing);
+					: width - rightButtons + gap + (button / 2.0) + (static_cast<double>(col) * spacing);
 				std::vector<double> centres;
 				for (size_t i = begin; i < end;)
 				{
@@ -607,7 +616,7 @@ namespace gnubase::ui
 				for (size_t k = 1; k < centres.size(); ++k)
 					centres[k] = std::max(centres[k], centres[k - 1] + step);
 				for (size_t k = 0; k < centres.size(); ++k)
-					placeAt(m_speakers[edgeSlots[begin + k].index], x / W, centres[k] / H);
+					placeAt(m_speakers[edgeSlots[begin + k].index], x / width, centres[k] / height);
 			}
 		};
 		placeHorizontal(Edge::Top, rowsTop, topSpacing);

@@ -77,8 +77,10 @@ namespace gnubase::ui
 		// Change with the new pan and front.
 		void radius(double share, int gesture = 0);
 
-	private:
+	protected:
 		void OnResize() override;
+
+	private:
 		void listen(Rml::Event& event);
 		void listenDocument(bool listening);       // the middle button's drag follows the mouse in the whole document
 		void rebuild();                            // the speaker buttons, for the destination's layout
