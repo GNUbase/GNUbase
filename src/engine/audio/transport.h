@@ -299,6 +299,9 @@ namespace gnubase::engine
 		void chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept;
 		// The same to a time along the chain that plays (arrangerAtChainTime), or to a position without one.
 		void chaseAlong(time::Samples time, const ArrangerPlan* chain) noexcept;
+		// Audio thread, before advance: like chaseAlong, but playback stays stopped — only the cursor goes there
+		// (external sync: MTC's full frame while the master stands still).
+		void locateAlong(time::Samples time, const ArrangerPlan* chain) noexcept;
 		// Audio thread, before advance: playback goes on elsewhere (Ableton Link), and unlike after chase it is still
 		// the same playback: where it started, its end, the pre-roll and the record start it waits for stay. time as
 		// for chaseAlong.

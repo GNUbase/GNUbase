@@ -2,6 +2,7 @@
 #include "ui/automationpanel.h"
 
 #include "ui/localization.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ElementDocument.h>

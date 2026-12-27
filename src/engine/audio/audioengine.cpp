@@ -420,6 +420,9 @@ namespace gnubase::engine
 						if (!remote.messages.is_null())
 							m_engine->post(
 								"genericRemote.remoteInput", {{"events", std::move(remote.messages)}, {"time", time}});
+						if (!remote.mackie.is_null())
+							m_engine->post(
+								"mackieControl.remoteInput", {{"events", std::move(remote.mackie)}, {"time", time}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
@@ -730,11 +733,19 @@ namespace gnubase::engine
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
 		{
-			if (event.status == 0xB0)
-				events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
-					{"value", event.value}, {"port", event.port}});
-			events.messages.push_back({{"status", event.status}, {"channel", event.channel},
-				{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			if (event.mackie)
+			{
+				events.mackie.push_back({{"status", event.status}, {"channel", event.channel},
+					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			}
+			else
+			{
+				if (event.status == 0xB0)
+					events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
+						{"value", event.value}, {"port", event.port}});
+				events.messages.push_back({{"status", event.status}, {"channel", event.channel},
+					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			}
 		}
 		return events;
 	}
@@ -5543,6 +5554,8 @@ namespace gnubase::engine
 				}
 				if (!remote.messages.is_null())
 					context.call("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
+				if (!remote.mackie.is_null())
+					context.call("mackieControl.remoteInput", {{"events", std::move(remote.mackie)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
