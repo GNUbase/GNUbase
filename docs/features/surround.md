@@ -104,12 +104,15 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   speaker buttons around it and the source's handle(s): one for a mono channel, its two sides around the position for a
   stereo one, sized by the height in the top view and by the distance to the rear in the rear view. Dragging the handle,
   or clicking in the room, places the source there, as one undo step per press, and sends `channel.set`'s `pan` and
-  `surround`'s `front` (top view) or `height` (rear view, or a middle-button drag in the top view). While dragging,
-  Shift scales the movement down, Ctrl/Cmd restricts it to the horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to a
-  diagonal, and the `restriction` attribute, which the panner window's buttons set, does the same without a key. In
-  `overview` mode the view zooms out and shows handles outside the room with a line to where they play on its wall. The
-  panner window's Orbit Center puts the source at the angle its knob shows around the room's center, Counter Shot turns
-  it by 180 degrees, and Radius scales its distance from the center.
+  `surround`'s `front` (top view) or `height` (rear view, or a middle-button drag that changes `height` in the top view
+  and `front` in the rear view). While dragging, Shift scales the movement down, Ctrl/Cmd restricts it to the
+  horizontal, Ctrl/Cmd+Shift to the vertical, Alt/Opt to the diagonal from bottom left to top right, and Alt/Opt+Shift
+  to the other; the `restriction` attribute, which the panner window's buttons set, does the same without a key.
+  Ctrl/Cmd+Alt/Opt+Shift drags the source from its current position wherever the mouse is (Jump to Positioning Handle).
+  In `overview` mode the view zooms out and shows handles outside the room with a line to where they play on its wall.
+  The panner window's Orbit Center puts the source at the angle its knob shows around the room's center and, for a
+  stereo source, turns its sides with it; Counter Shot turns it by 180 degrees, and Radius sets its distance from the
+  center.
 - **Miniature views** (p. 820). At the top of a `.surround` strip's fader section in the mixers and the channel settings
   window (`panner.mixer-panner-view`), and in the inspector's Surround Pan section (`panner.inspector-panner`, the
   `section="surround"` section, available where the channel has the surround panner). A double click on a miniature
@@ -146,8 +149,13 @@ automatic decoder and the decoder as an insert effect, and remote control of a 3
   smooth azimuth steps, gliding switches and listed parameters; and 25-component fourth-order Ambisonics through the
   strip's low cut, limiter and meter, a bypassed plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
+- `tests/mixerfunctions_tests.cpp`, `tests/mixersnapshots_tests.cpp`, `tests/channelsettings_tests.cpp` and
+  `tests/renderinplace_tests.cpp`: speaker states reset with the mixer channels, recalled with the pan in mixer
+  snapshots, left alone by pasted channel settings, and kept by render in place where the file lacks the pan.
 
 - `tests/mixerwindow_tests.cpp`: the panner's knobs and the Surround Pan section on a strip that moves between a stereo
   and a 5.1 output, and the Ambisonics Decoder section on an Ambisonics strip; the panner's miniature on a `.surround`
   strip, a drag in it, its speaker buttons' solo, mute and disable, and a double click opening the panner's window,
-  which shows the room and follows the channel.
+  which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel.
+- `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons, and the section
+  unavailable where the channel has no surround panner.

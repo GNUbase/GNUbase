@@ -335,7 +335,6 @@ namespace gnubase::engine
 		}
 	}
 
-
 	std::vector<float> ambisonicsGains(ChannelFormat from, ChannelFormat to)
 	{
 		const std::vector<Speaker>& source = speakers(from);

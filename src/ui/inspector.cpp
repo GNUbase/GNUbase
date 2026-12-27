@@ -2,6 +2,7 @@
 #include "ui/inspector.h"
 
 #include "engine/document/document.h"
+#include "engine/document/serialize.h"
 #include "engine/midi/modifiers.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
@@ -9,8 +10,6 @@
 #include "ui/channelstrip.h"
 #include "ui/cursors.h"
 #include "ui/insertrack.h"
-#include "engine/document/serialize.h"
-
 #include "ui/midipatches.h"
 #include "ui/pannerview.h"
 #include "ui/signaturetrack.h"
@@ -844,8 +843,8 @@ namespace gnubase::ui
 		: m_binding(binding), m_strings(strings), m_stepOwner(binding.stepOwner("inspector")),
 		  m_names(binding, [this] { m_stale = true; }), m_root(root.GetObserverPtr()), m_arrangerDrop(g_arrangerDrop),
 		  m_editChannel(std::move(editChannel)), m_setupArticulations(std::move(setupArticulations)),
-		  m_openPanner(std::move(openPanner)),
-		  m_openInputTransformer(std::move(openInputTransformer)), m_openArranger(std::move(openArranger)),
+		  m_openPanner(std::move(openPanner)), m_openInputTransformer(std::move(openInputTransformer)),
+		  m_openArranger(std::move(openArranger)),
 		  // Another project replaces the edits in progress: the ids they were for may be the new project's too.
 		  m_reset(binding.on("project.reset",
 			  [this](const engine::Event&)
@@ -987,9 +986,8 @@ namespace gnubase::ui
 		if (Rml::Element* section = root.QuerySelector("[section=surround]"))
 			// The Surround Pan section (reference manual p. 820): the panner's miniature view, where the channel has
 			// the surround panner. A double click on it opens the panner's window (p. 815).
-			section->SetInnerRML(
-				R"(<button class="section-header">Surround Pan</button><div class="section-body">)"
-				R"(<panner class="inspector-panner"/></div>)");
+			section->SetInnerRML(R"(<button class="section-header">Surround Pan</button><div class="section-body">)"
+								 R"(<panner class="inspector-panner"/></div>)");
 		if (Rml::Element* section = root.QuerySelector("[section=sends]"))
 		{
 			std::string rml = R"(<button class="section-header">Sends</button><div class="section-body">)";
@@ -1489,6 +1487,8 @@ namespace gnubase::ui
 		auto* view = dynamic_cast<PannerView*>(m_root->QuerySelector("panner.inspector-panner"));
 		if (view == nullptr || pannerOf(*m_project, m_channel) != engine::Panner::Surround)
 			return;
+		if (m_binding.sending(stepKey(m_stepOwner, m_channel.at("id"), "panner")))
+			return; // the view stays ahead of the engine while a change waits
 		PannerState state;
 		if (const auto destination = destinationFormatOf(*m_project, m_channel))
 			state.destination = *destination;
@@ -1512,7 +1512,7 @@ namespace gnubase::ui
 			shown["pan"] = event.GetParameter<double>("pan", 0.0);
 		}
 		Json surround = Json::object();
-		for (const char* axis : {"front", "height"})
+		for (const char* axis : {"front", "height", "rotation"})
 			if (event.GetParameters().count(axis) != 0)
 			{
 				surround[axis] = event.GetParameter<double>(axis, 0.0);
@@ -1554,8 +1554,8 @@ namespace gnubase::ui
 					if (other != name)
 						speakers[other] = {{"solo", false}};
 				}
-		m_binding.send("channel.set",
-			{{"channel", m_channel.at("id")}, {"speakerStates", std::move(speakers)}}, whenRefused());
+		m_binding.send(
+			"channel.set", {{"channel", m_channel.at("id")}, {"speakerStates", std::move(speakers)}}, whenRefused());
 	}
 
 	void Inspector::update(const std::vector<uint64_t>& tracks, const Json& project, uint64_t loads, uint64_t read)
@@ -2019,8 +2019,8 @@ namespace gnubase::ui
 		available("[section=strip]", audio);
 		available("[section=inserts]", audio);
 		available("[section=sends]", audio);
-		available("[section=surround]",
-			channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
+		available(
+			"[section=surround]", channel != nullptr && pannerOf(*m_project, m_channel) == engine::Panner::Surround);
 		const bool noteTrack = channel != nullptr && (type == "midi" || type == "instrument");
 		available("[section=modifiers]", noteTrack);
 		available("[section=midiInserts]", noteTrack);

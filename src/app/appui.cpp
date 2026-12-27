@@ -16,8 +16,8 @@
 #include "ui/listeditor.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
-#include "ui/poolpanel.h"
 #include "ui/pannerview.h"
+#include "ui/poolpanel.h"
 #include "ui/timeformat.h"
 #include "ui/widgets.h"
 
@@ -4394,7 +4394,7 @@ namespace gnubase::app
 				throw std::runtime_error("cannot load the panner window from " + file.u8string());
 			}
 			document->Show();
-			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_strings, m_projectReads, *root);
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
 		}
 		else if (!m_hidden)
 			m_shell.raise(m_pannerWindow);

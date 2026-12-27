@@ -62,8 +62,7 @@ namespace gnubase::ui
 			std::function<void(uint64_t track)> editChannel = {},
 			std::function<void(uint64_t track)> setupArticulations = {},
 			std::function<void(uint64_t track, bool project)> openInputTransformer = {},
-			std::function<void()> openArranger = {},
-			std::function<void(uint64_t channel)> openPanner = {});
+			std::function<void()> openArranger = {}, std::function<void(uint64_t channel)> openPanner = {});
 		~Inspector() override;
 		Inspector(const Inspector&) = delete;
 		Inspector& operator=(const Inspector&) = delete;

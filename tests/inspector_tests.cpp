@@ -1694,9 +1694,9 @@ TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and
 	Window window;
 	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
 	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
-							.at("bus")
-							.at("id")
-							.get<uint64_t>();
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
 	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
 	window.list.select({audio});

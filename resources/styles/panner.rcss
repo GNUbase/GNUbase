@@ -28,6 +28,7 @@ panner .panner-handle, panner .panner-side, panner .panner-effective
 	width: 12dp;
 	height: 12dp;
 	border-radius: 8dp;
+	transform: translate(-50%, -50%);
 	cursor: move;
 }
 

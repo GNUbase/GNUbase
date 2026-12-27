@@ -5,7 +5,6 @@
 #include "engine/document/surroundpan.h"
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
-#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
@@ -40,12 +39,13 @@ namespace gnubase::ui
 	// <panner>: the room from the top (view="top", the default) or from the rear (view="rear"), the speaker buttons
 	// around it and the source's handle(s). Dragging a handle, or clicking in the room, moves the source and
 	// dispatches a Change event with pan and front (top view) or pan and height (rear view), or height (top view)
-	// and front (rear view) for a middle-button drag, plus a gesture id, which the owner sends as channel.set's pan
-	// and surround in one undo step. The movement restriction modifiers (p. 823) work while dragging: Shift scales
-	// the movement down, Ctrl/Cmd horizontal only, Ctrl/Cmd+Shift vertical only, Alt/Opt the diagonal from bottom
-	// left to top right, Alt/Opt+Shift the other one; the restriction attribute sets one without a key. In overview
-	// mode the handles are shown where they are even outside the room, zoomed out, with a line to where they play.
-	// A double click bubbles up, for the owner to open the panner's window.
+	// and front (rear view) for a middle-button drag, and rotation for a stereo source that Orbit Center turns, plus
+	// a gesture id, which the owner sends as channel.set's pan and surround in one undo step. The movement
+	// restriction modifiers (p. 823) work while dragging: Shift scales the movement down, Ctrl/Cmd horizontal only,
+	// Ctrl/Cmd+Shift vertical only, Alt/Opt the diagonal from bottom left to top right, Alt/Opt+Shift the other one;
+	// the restriction attribute sets one without a key. In overview mode the handles are shown where they are even
+	// outside the room, zoomed out, with a line to where they play. A double click bubbles up, for the owner to open
+	// the panner's window.
 	class PannerView : public Rml::Element
 	{
 	public:
@@ -56,33 +56,41 @@ namespace gnubase::ui
 		void show(const PannerState& state);
 
 		// Orbit Center (p. 826): puts the source at the angle degrees from the front, at the distance it is from
-		// the center now, and dispatches Change with the new pan and front. Counter Shot is 180 degrees.
-		void orbit(double degrees);
-		void counterShot() { orbit(angle() + 180.0); }
+		// the center now, and dispatches Change with the new pan, front and, for a stereo source, rotation. Counter
+		// Shot is 180 degrees.
+		void orbit(double degrees, int gesture = 0);
+		void counterShot();
 		// The source's angle from the front in degrees, 0 at the front, positive to the right.
 		double angle() const;
-		// Radius (p. 826): the share of the distance from the center the source keeps, 0 to 1, and dispatches
+		// Radius (p. 826): sets the distance of the source from the center to share, 0 to 1, and dispatches
 		// Change with the new pan and front.
-		void radius(double share);
+		void radius(double share, int gesture = 0);
 
 	private:
 		void listen(Rml::Event& event);
-		void rebuild();                          // the speaker buttons, for the destination's layout
-		void layout();                           // positions the buttons and handles
-		Rml::Vector2<double> roomAt(const Rml::Event& event); // the mouse in the room's coordinates
-		Rml::Vector2<double> screenOf(double x, double y) const;   // room coordinates to 0 to 1 across and down
+		void rebuild();                                          // the speaker buttons, for the destination's layout
+		void layout();                                           // positions the buttons and handles
+		Rml::Vector2<double> roomAt(const Rml::Event& event);    // the mouse in the room's coordinates
+		Rml::Vector2<double> screenOf(double x, double y) const; // room coordinates to 0 to 1 across and down
 		void press(const Rml::Event& event);
 		void drag(const Rml::Event& event);
 		void letGo();
-		void moveTo(double pan, double front, double height);
-		void dispatch();
+		// held: the change belongs to a drag, whose gesture the view owns when gesture is 0; else it is a single
+		// action or a control's gesture, which the control owns.
+		void moveTo(double pan, double front, double height, double rotation, int gesture, bool held);
+		void dispatch(int gesture);
 
 		PannerState m_state;
+		bool m_built = false; // rebuild() has made the destination's speaker buttons
 		bool m_dragging = false;
-		int m_button = 0; // 0 left, 1 middle: which button drags
-		Rml::Vector2<double> m_at{}; // the room coordinates the source was at when the drag started
-		std::map<std::string, double> m_changed; // the values this gesture changed, by "pan", "front" or "height"
+		int m_button = 0;            // 0 left, 1 middle: which button drags
+		bool m_relative = false;     // move by the mouse's delta from the press, as Jump to Positioning Handle does
+		Rml::Vector2<double> m_at{}; // the source's displayed coordinates when the drag started
+		Rml::Vector2<double> m_startMouse{}; // the mouse's room coordinates when the drag started
+		double m_hidden = 0.0; // what a middle-button drag changes: height in the top view, front in the rear view
+		std::map<std::string, double> m_changed; // the values this gesture changed, by their channel.set keys
 		int m_gesture = 0;
+		int m_externalGesture = 0;           // the gesture of an Orbit Center or Radius control that moves the source
 		Rml::Element* m_room = nullptr;      // the room's outline, a <curve>
 		Rml::Element* m_lines = nullptr;     // overview lines, a <curve>
 		Rml::Element* m_handle = nullptr;    // the position handle
@@ -102,7 +110,7 @@ namespace gnubase::ui
 	class PannerPanel final : private Rml::EventListener
 	{
 	public:
-		PannerPanel(EngineBinding& binding, const StringTable& strings, ProjectReads& reads, Rml::Element& root);
+		PannerPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& root);
 		~PannerPanel() override;
 		PannerPanel(const PannerPanel&) = delete;
 		PannerPanel& operator=(const PannerPanel&) = delete;
@@ -123,7 +131,6 @@ namespace gnubase::ui
 		void setRestriction(const std::string& restriction);
 
 		EngineBinding& m_binding;
-		const StringTable& m_strings;
 		ProjectReads& m_reads;
 		std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;

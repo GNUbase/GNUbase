@@ -2027,24 +2027,28 @@ TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panne
 
 	// The speaker buttons (p. 829): click solos, Shift-click mutes, Alt/Opt-click disables.
 	click(app, window, view + " .panner-speaker[speaker=C]");
-	REQUIRE(app.waitUntil(
-		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == true; }));
+	REQUIRE(
+		app.waitUntil([&] { return channelJson(app, guitar.channel).at("speakerStates").at("C").at("solo") == true; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=C]"), "solo"); }));
-	app.ui().click(window, {view + " .panner-speaker[speaker=L]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
-	REQUIRE(app.waitUntil(
-		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("L").at("mute") == true; }));
+	app.ui().click(
+		window, {view + " .panner-speaker[speaker=L]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"shift"});
+	REQUIRE(
+		app.waitUntil([&] { return channelJson(app, guitar.channel).at("speakerStates").at("L").at("mute") == true; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=L]"), "muted"); }));
 	app.ui().click(window, {view + " .panner-speaker[speaker=R]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"alt"});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("R").at("disabled") == true; }));
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, view + " .panner-speaker[speaker=R]"), "disabled"); }));
 	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
-	app.ui().click(window, {view + " .panner-speaker[speaker=Ls]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+	app.ui().click(
+		window, {view + " .panner-speaker[speaker=Ls]", 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	REQUIRE(app.waitUntil(
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("Ls").at("solo") == true; }));
 	const auto soloOf = [&](const char* speaker)
 	{
-		return channelJson(app, guitar.channel).value("speakerStates", Json::object()).value(speaker, Json::object())
+		return channelJson(app, guitar.channel)
+			.value("speakerStates", Json::object())
+			.value(speaker, Json::object())
 			.value("solo", false);
 	};
 	REQUIRE(app.waitUntil([&] { return !soloOf("C"); }));
@@ -2076,16 +2080,37 @@ TEST_CASE("the panner's miniature in a strip, its speaker buttons, and the panne
 		[&] { return channelJson(app, guitar.channel).at("speakerStates").at("Rs").at("solo") == true; }));
 	click(app, pannerWindow, ".panner-restriction[restriction=horizontal]");
 	REQUIRE(app.waitUntil(
-		[&] { return element(app, pannerWindow, "#panner-top").at("attributes").value("restriction", std::string()) == "horizontal"; }));
+		[&]
+		{
+			return element(app, pannerWindow, "#panner-top").at("attributes").value("restriction", std::string()) ==
+				"horizontal";
+		}));
+	CHECK(
+		element(app, pannerWindow, ".panner-restriction[restriction=horizontal]").at("attributes").contains("checked"));
+	CHECK(!element(app, pannerWindow, ".panner-restriction[restriction=none]").at("attributes").contains("checked"));
+	// Extended shows and hides the rear view; Overview shows the views' handles outside the room (p. 825).
+	click(app, pannerWindow, "[control=extended]");
+	REQUIRE(app.waitUntil([&] { return !element(app, pannerWindow, "#panner-rear").at("visible").get<bool>(); }));
+	click(app, pannerWindow, "[control=extended]");
+	REQUIRE(app.waitUntil([&] { return element(app, pannerWindow, "#panner-rear").at("visible").get<bool>(); }));
+	click(app, pannerWindow, "[control=overview]");
+	REQUIRE(
+		app.waitUntil([&] { return element(app, pannerWindow, "#panner-top").at("attributes").contains("overview"); }));
+	click(app, pannerWindow, "[control=overview]");
+	REQUIRE(app.waitUntil(
+		[&] { return !element(app, pannerWindow, "#panner-top").at("attributes").contains("overview"); }));
 	// The window follows the channel: a pan change from the engine moves the handle (the Orbit knob shows the angle).
 	app.call("channel.set", {{"channel", guitar.channel}, {"pan", -1.0}, {"surround", {{"front", 0.0}}}});
-	REQUIRE(app.waitUntil([&]
+	REQUIRE(app.waitUntil(
+		[&]
 		{
 			return element(app, pannerWindow, "#panner-orbit").at("attributes").value("value", std::string()) == "-90";
 		}));
+	CHECK(element(app, pannerWindow, "#panner-radius").at("attributes").value("value", std::string()) == "100");
 	// Counter Shot turns the source by 180 degrees (p. 826).
 	click(app, pannerWindow, "#panner-counter-shot");
-	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("pan").get<double>() == Approx(1.0).margin(0.01); }));
+	REQUIRE(app.waitUntil(
+		[&] { return channelJson(app, guitar.channel).at("pan").get<double>() == Approx(1.0).margin(0.01); }));
 }
 
 TEST_CASE("a stereo channel's pan control menu chooses the balance or combined panner", "[ui]")

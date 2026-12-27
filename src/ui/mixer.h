@@ -323,8 +323,8 @@ namespace gnubase::ui
 		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
 		// A strip's panner miniature (the room from the top, reference manual pp. 815-820), where the strip's channel
 		// has the surround panner.
-		void showPanner(Rml::Element& strip, const MixerChannel& channel, const engine::Json& json,
-			engine::Panner panner);
+		void showPanner(
+			Rml::Element& strip, const MixerChannel& channel, const engine::Json& json, engine::Panner panner);
 		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
 		void changePanner(Rml::Element& view, const Rml::Event& event);
 		// A click on a panner miniature's speaker button (p. 829): solo, mute or disable that speaker.

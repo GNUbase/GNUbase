@@ -3118,13 +3118,15 @@ namespace gnubase::ui
 		auto* view = dynamic_cast<PannerView*>(strip.QuerySelector("panner"));
 		if (view == nullptr || channel.channel == nullptr || panner != engine::Panner::Surround)
 			return;
+		if (m_binding.sending(stepKey(m_stepOwner, channel.id, "panner")))
+			return; // the view stays ahead of the engine while a change waits
 		PannerState state;
 		if (const auto destination = destinationFormatOf(m_project, json))
 			state.destination = *destination;
 		state.stereo = json.at("format").get<std::string>() == "stereo";
 		state.pan = m_binding.playing(json, "pan").at("pan").get<double>();
-		state.settings = engine::sectionsFromJson({{"surround", m_binding.playing(json, "surround").at("surround")}})
-							 .surround;
+		state.settings =
+			engine::sectionsFromJson({{"surround", m_binding.playing(json, "surround").at("surround")}}).surround;
 		state.speakers = speakerStatesOf(json);
 		view->show(state);
 	}
@@ -3138,7 +3140,7 @@ namespace gnubase::ui
 		if (event.GetParameters().count("pan") != 0)
 			parameters["pan"] = event.GetParameter<double>("pan", 0.0);
 		Json surround = Json::object();
-		for (const char* axis : {"front", "height"})
+		for (const char* axis : {"front", "height", "rotation"})
 			if (event.GetParameters().count(axis) != 0)
 				surround[axis] = event.GetParameter<double>(axis, 0.0);
 		if (!surround.empty())

@@ -218,8 +218,8 @@ namespace gnubase::app
 		// document can't be loaded. channelSettings is the first window's mixer while it is open, or null;
 		// channelSettingsWindows are the open windows, the first one first.
 		ui::Mixer* openChannelSettings(uint64_t track);
-	// The panner's window for a channel (reference manual p. 815), opened by a double click on a panner miniature.
-	ui::PannerPanel* openPanner(uint64_t channel);
+		// The panner's window for a channel (reference manual p. 815), opened by a double click on a panner miniature.
+		ui::PannerPanel* openPanner(uint64_t channel);
 		ui::Mixer* channelSettings()
 		{
 			return m_shell.find(m_channelSettings.window) != nullptr ? m_channelSettings.mixer.get() : nullptr;

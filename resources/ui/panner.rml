@@ -96,14 +96,14 @@
 				<button type="toggle" class="toggle text panner-restriction" restriction="diagonal" data-i18n="panner.diagonal" data-i18n-title="panner.diagonalTip">/</button>
 				<button type="toggle" class="toggle text panner-restriction" restriction="antidiagonal" data-i18n="panner.antidiagonal" data-i18n-title="panner.antidiagonalTip">\\</button>
 				<button type="toggle" class="toggle text" control="overview" data-i18n="panner.overview" data-i18n-title="panner.overviewTip">Overview</button>
-				<button type="toggle" class="toggle text checked" control="extended" data-i18n="panner.extended" data-i18n-title="panner.extendedTip">Extended</button>
+				<button type="toggle" class="toggle text" control="extended" checked="checked" data-i18n="panner.extended" data-i18n-title="panner.extendedTip">Extended</button>
 			</div>
 			<div class="panner-row">
 				<span class="label" data-i18n="panner.orbit"/>
-				<knob id="panner-orbit" title="Orbit Center" min="-180" max="180" default="0" step="1" unit="°" decimals="0"/>
+				<knob id="panner-orbit" min="-180" max="180" default="0" step="1" unit="°" decimals="0" data-i18n-title="panner.orbitTip"/>
 				<button id="panner-counter-shot" class="text" data-i18n="panner.counterShot" data-i18n-title="panner.counterShotTip">Counter Shot</button>
 				<span class="label" data-i18n="panner.radius"/>
-				<knob id="panner-radius" title="Radius" min="0" max="100" default="100" step="1" unit="%" decimals="0"/>
+				<knob id="panner-radius" min="0" max="100" default="100" step="1" unit="%" decimals="0" data-i18n-title="panner.radiusTip"/>
 			</div>
 		</div>
 	</div>
