@@ -44,7 +44,8 @@ TEST_CASE("a document's Lua event handler draws what it changed in the step the 
 TEST_CASE("a document may rebuild a control within the event that the control sends", "[ui]")
 {
 	// The list's onchange sends a command, whose event the document's handler gets before the command returns: it
-	// builds a new list while RmlUi still goes on with the old one, which therefore stays alive until the next update.
+	// builds a new list while RmlUi still goes on with the old one, which is kept until the next update. Who looks at
+	// the old list through an observer pointer, as the settings window's search does, sees that it is gone at once.
 	test::UiApp app;
 	Rml::ElementDocument& document = app.show("lua-list.rml");
 	const auto text = [&document](const char* id) { return document.GetElementById(id)->GetInnerRML(); };
@@ -55,8 +56,9 @@ TEST_CASE("a document may rebuild a control within the event that the control se
 	list->SetValue("b");
 	CHECK(text("built") != "1");
 	CHECK(document.GetElementById("list") != list);
-	CHECK(before.get() == list);
+	CHECK(before.get() == nullptr);
+	const Rml::ObserverPtr<Rml::Element> kept = list->GetObserverPtr();
 	CHECK(list->GetOwnerDocument() == nullptr);
 	app.main().context().Update();
-	CHECK(before.get() == nullptr);
+	CHECK(kept.get() == nullptr);
 }
