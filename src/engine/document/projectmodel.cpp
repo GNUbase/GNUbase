@@ -4215,19 +4215,27 @@ namespace gnubase::engine
 				{
 					CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
 					if (action == "changeLevels")
+					{
 						send.level = relative ? std::clamp(send.level + level, g_minChannelVolume, project.maxVolume)
 											  : std::clamp(level, g_minChannelVolume, project.maxVolume);
+					}
 					else if (action == "useMixLevels") // the fader's level, pre-fader, so the mix doesn't move it
 					{
 						send.level = std::clamp(channel.volume, g_minChannelVolume, project.maxVolume);
 						send.preFader = true;
 					}
 					else if (action == "usePanSettings")
+					{
 						send.pan = std::clamp(channel.pan, -1.0, 1.0);
+					}
 					else if (action == "activate")
+					{
 						send.on = true;
+					}
 					else if (action == "deactivate")
+					{
 						send.on = false;
+					}
 					else // reset
 					{
 						send.on = false;

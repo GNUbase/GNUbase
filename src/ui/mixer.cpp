@@ -2177,7 +2177,7 @@ namespace gnubase::ui
 		if (Rml::Element* found = m_root->QuerySelector("#mixer-cue-value"))
 			return found;
 		Rml::ElementDocument* document = m_root->GetOwnerDocument();
-		Rml::ElementPtr holder = document->CreateElement("div");
+		const Rml::ElementPtr holder = document->CreateElement("div");
 		holder->SetInnerRML(
 			R"(<div id="mixer-cue-value" class="hidden"><div id="mixer-cue-value-box" class="panel">)"
 			R"(<div class="panel-header" id="mixer-cue-value-title"></div>)"
