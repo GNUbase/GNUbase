@@ -871,7 +871,7 @@ TEST_CASE("processes next to inserted silence keep their source part when the si
 		silenceGone(f);
 		test::Audio expected = audio;
 		for (size_t i = 100; i < 200; ++i)
-			expected.samples.at(i) *= static_cast<float>(1.0 - static_cast<double>(i - 100 + 1) / 100.0);
+			expected.samples.at(i) *= static_cast<float>(1.0 - (static_cast<double>(i - 100 + 1) / 100.0));
 		if (staysInFront)
 			insertFrames(expected, 200, 150);
 		REQUIRE(f.played().frames() == expected.frames());
@@ -947,12 +947,12 @@ TEST_CASE("an envelope point inside inserted silence stays in the silence", "[in
 		for (size_t frame = 0; frame < expected.frames(); ++frame)
 			for (int c = 0; c < expected.channels; ++c)
 				expected.samples.at((frame * static_cast<size_t>(expected.channels)) + static_cast<size_t>(c)) *=
-					frame < 275 ? static_cast<float>(1.0 - static_cast<double>(frame) / 275.0) : 0.0F;
+					frame < 275 ? static_cast<float>(1.0 - (static_cast<double>(frame) / 275.0)) : 0.0F;
 		REQUIRE(f.played().frames() == expected.frames());
 		CHECK(near(f.played(), expected, 1e-6F));
 		// Frame 100 is halfway along the 275-frame ramp, not along a 350-frame one.
 		CHECK(f.played().samples.at(100) ==
-			Catch::Approx(static_cast<double>(audio.samples.at(100)) * (1.0 - 100.0 / 275.0)).margin(1e-6));
+			Catch::Approx(static_cast<double>(audio.samples.at(100)) * (1.0 - (100.0 / 275.0))).margin(1e-6));
 
 		const std::string file = (f.dir.path() / "envelope.dawproject").u8string();
 		f.call("project.save", {{"path", file}});
@@ -993,7 +993,7 @@ TEST_CASE("an envelope point inside inserted silence stays in the silence", "[in
 		for (size_t frame = 0; frame < expected.frames(); ++frame)
 			for (int c = 0; c < expected.channels; ++c)
 				expected.samples.at((frame * static_cast<size_t>(expected.channels)) + static_cast<size_t>(c)) *=
-					frame < 275 ? static_cast<float>(1.0 - static_cast<double>(frame) / 275.0) : 0.0F;
+					frame < 275 ? static_cast<float>(1.0 - (static_cast<double>(frame) / 275.0)) : 0.0F;
 		REQUIRE(f.played().frames() == expected.frames());
 		CHECK(near(f.played(), expected, 1e-6F));
 	}
