@@ -1126,7 +1126,8 @@ namespace gnubase::engine
 			else
 			{
 				Json changed = {{"channel", toJson(channel)}};
-				if (isHostedInstrument(channel) && (parameter.target.type == AutomationTargetType::Instrument ||
+				if (isHostedInstrument(channel) &&
+					(parameter.target.type == AutomationTargetType::Instrument ||
 						parameter.target.type == AutomationTargetType::Plugin))
 					changed["instrumentParameter"] = parameter.target.parameter;
 				context.emit("channel.changed", std::move(changed));

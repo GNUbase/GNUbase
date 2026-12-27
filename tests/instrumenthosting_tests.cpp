@@ -1088,10 +1088,7 @@ TEST_CASE("deactivating a hosted instrument silences its outputs and preserves b
 		return job.at("result").at("channel").at("settingsB").get<bool>();
 	};
 	const auto setActive = [&](bool active)
-	{
-		return run(song.client, "instrument.setActive", {{"channel", song.channel}, {"active", active}})
-			.at("channel");
-	};
+	{ return run(song.client, "instrument.setActive", {{"channel", song.channel}, {"active", active}}).at("channel"); };
 	REQUIRE(compare());
 	song.mute(bass, true);
 	REQUIRE(audible(song.play()));

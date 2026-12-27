@@ -10533,8 +10533,8 @@ namespace gnubase::engine
 							{
 								const auto set = setValues.find(now.id);
 								const double value = now.fromPlugin ? now.value
-									: set != setValues.end()         ? set->second
-									                                  : now.defaultValue;
+									: set != setValues.end()        ? set->second
+																	: now.defaultValue;
 								values.push_back({{"parameter", now.id}, {"value", value}});
 							}
 						}
