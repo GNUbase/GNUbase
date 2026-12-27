@@ -6081,7 +6081,6 @@ namespace gnubase::engine
 				{{"channel", owner}, {"metadata", false},
 					{"values", {{{"parameter", target.parameter}, {"value", *changedValue}}}}});
 		bool wrote = false;
-		bool wrotePoint = false;
 		for (const Json& change : changes)
 		{
 			// A change the plugin marked DontRecord, e.g. a mapped controller or a value its processor reported,
@@ -6122,13 +6121,13 @@ namespace gnubase::engine
 			write.held = change.value("gesture", uint64_t{0}) != 0;
 			write.before = before;
 			write.announce = false;
-			wrotePoint = writeAutomationPoint(
-							 project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
-				wrotePoint;
+			wrote = writeAutomationPoint(
+						project, context, laneOwner, target, change.at("value").get<double>(), transport, write) ||
+				wrote;
 		}
-		if (const AutomationLane* lane = wrotePoint ? laneOf(project, laneOwner, target) : nullptr)
+		if (const AutomationLane* lane = wrote ? laneOf(project, laneOwner, target) : nullptr)
 			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
-		return wrote || wrotePoint;
+		return wrote;
 	}
 
 	bool ProjectModel::flushPluginChanges(Project& project, CommandContext& context, const Json& transport)

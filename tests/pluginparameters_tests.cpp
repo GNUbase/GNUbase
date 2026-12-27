@@ -2081,7 +2081,7 @@ namespace
 			ran.clear();
 		}
 
-		void turn(uint32_t param, uint32_t blocks)
+		void turn(uint32_t param, uint32_t blocks) const
 		{
 			setup.plugin->turn(param, blocks);
 			REQUIRE(until([&] { return setup.plugin->turned(); }));
