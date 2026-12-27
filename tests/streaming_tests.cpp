@@ -60,6 +60,9 @@ namespace
 		// Reads set opens, which another reader can wait for.
 		void openWhenRead(std::atomic<bool>* opens) { m_opens = opens; }
 
+		// The first frame any read asked for so far, -1 before the first read.
+		gnubase::time::Samples lowestRead() const { return m_lowestRead.load(); }
+
 		// True if two threads read at once.
 		bool overlapped() const { return m_overlapped.load(); }
 
@@ -67,6 +70,8 @@ namespace
 		{
 			if (++m_reading > 1)
 				m_overlapped.store(true);
+			if (const auto lowest = m_lowestRead.load(); lowest < 0 || m_position < lowest)
+				m_lowestRead.store(m_position);
 			if (m_opens != nullptr)
 				m_opens->store(true);
 			const auto deadline = std::chrono::steady_clock::now() + 10s;
@@ -104,6 +109,7 @@ namespace
 		const std::atomic<bool>* m_waitFor = nullptr;
 		std::atomic<bool>* m_opens = nullptr;
 		std::atomic<bool> m_waitedOut{false};
+		std::atomic<gnubase::time::Samples> m_lowestRead{-1};
 		std::atomic<int> m_reading{0};
 		std::atomic<bool> m_overlapped{false};
 	};
@@ -382,6 +388,21 @@ TEST_CASE("after seeking, the stream continues at the new position", "[integrati
 	CHECK(wrong.foreign == 0);
 	CHECK(wrong.silent <= stream->dropouts());
 	CHECK(stream->dropouts() == 0);
+}
+
+TEST_CASE("a stream opened at a frame reads nothing from before it", "[integration]")
+{
+	// #3145: a disk thread could read the file's beginning before the seek that followed opening the stream, or not,
+	// by chance; a stretcher that kept something of it played differently then.
+	DiskStreamer streamer;
+	auto reader = std::make_unique<SignalReader>(2, 48000.0, 100000);
+	const SignalReader& file = *reader; // the stream keeps it
+	const auto stream = streamer.open(std::move(reader), 48000.0, {}, 70000);
+	REQUIRE(waitUntilReady(*stream));
+	CHECK(file.lowestRead() == 70000);
+	const Mismatches wrong = compare(play(*stream, 5000, 128, false), 2, 70000);
+	CHECK(wrong.foreign == 0);
+	CHECK(wrong.silent == 0);
 }
 
 TEST_CASE("seeking during playback never plays audio from before the seek", "[integration]")
