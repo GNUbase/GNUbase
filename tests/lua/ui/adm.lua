@@ -124,6 +124,83 @@ test.case("the ADM authoring window adds, renames and removes objects and the be
 	test.equal(admWindow(), nil)
 end)
 
+test.case("a focused ADM name and object ID field follow an undo elsewhere", function()
+	test.cleanup(close)
+	gnubase.track.add{type = "audio", name = "Voice"}
+	ui.command{command = "window.admAuthoring"}
+	local window = openedWindow()
+	test.ok(window)
+	ui.wait{window = window, selector = "#adm-rows"}
+	ui.click{window = window, selector = "#adm-add-objects"}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 1), 1)
+	local object = gnubase.adm.get().objects[1]
+	local nameField = "#adm-obj-" .. object.id .. " .adm-name"
+	local idField = "#adm-obj-" .. object.id .. " .adm-object-id"
+
+	-- A name changed by another client while its field has the focus but wasn't edited: the undo reaches the field,
+	-- and leaving it doesn't put the old name back.
+	gnubase.adm.set{object = object.id, name = "Dialogue"}
+	local steps = #gnubase.history.get().steps
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = nameField}.elements[1].value
+	end, "Dialogue"), "Dialogue")
+	ui.click{window = window, selector = nameField}
+	gnubase.history.undo()
+	test.equal(settled(function() return gnubase.adm.get().objects[1].name end, "Object 1"), "Object 1")
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = nameField}.elements[1].value
+	end, "Object 1"), "Object 1")
+	ui.click{window = window, selector = "#adm-count"}
+	step()
+	test.equal(gnubase.adm.get().objects[1].name, "Object 1")
+	test.equal(#gnubase.history.get().steps, steps)
+
+	-- The same for its Object ID field.
+	gnubase.adm.set{object = object.id, objectId = 7}
+	steps = #gnubase.history.get().steps
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = idField}.elements[1].value
+	end, "7"), "7")
+	ui.click{window = window, selector = idField}
+	gnubase.history.undo()
+	test.equal(settled(function() return gnubase.adm.get().objects[1].objectId end, 1), 1)
+	test.equal(settled(function()
+		return ui.dom{window = window, selector = idField}.elements[1].value
+	end, "1"), "1")
+	ui.click{window = window, selector = "#adm-count"}
+	step()
+	test.equal(gnubase.adm.get().objects[1].objectId, 1)
+	test.equal(#gnubase.history.get().steps, steps)
+end)
+
+test.case("the ADM authoring window's Source Track lists follow track moves and undos", function()
+	test.cleanup(close)
+	local first = gnubase.track.add{type = "audio", name = "First"}.track.id
+	local second = gnubase.track.add{type = "audio", name = "Second"}.track.id
+	ui.command{command = "window.admAuthoring"}
+	local window = openedWindow()
+	test.ok(window)
+	ui.wait{window = window, selector = "#adm-rows"}
+	ui.click{window = window, selector = "#adm-add-objects"}
+	test.equal(settled(function() return #gnubase.adm.get().objects end, 1), 1)
+	local object = gnubase.adm.get().objects[1]
+	local list = "#adm-obj-" .. object.id .. " .adm-track"
+	local function trackOrder()
+		local options = ui.dom{window = window, selector = list}.elements[1].options
+		local values = {}
+		for index = 2, #options do values[#values + 1] = tostring(options[index].value) end
+		return table.concat(values, ",")
+	end
+	test.equal(settled(trackOrder, first .. "," .. second), first .. "," .. second)
+	local moved = second .. "," .. first
+	gnubase.track.move{track = second, parent = 0, index = 0}
+	test.equal(settled(trackOrder, moved), moved)
+	gnubase.history.undo()
+	test.equal(settled(trackOrder, first .. "," .. second), first .. "," .. second)
+	gnubase.history.redo()
+	test.equal(settled(trackOrder, moved), moved)
+end)
+
 test.case("the ADM authoring window sets an object ID of two digits only on Enter", function()
 	test.cleanup(close)
 	gnubase.track.add{type = "audio", name = "Voice"}

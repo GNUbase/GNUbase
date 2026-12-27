@@ -256,6 +256,8 @@
 			if key ~= editor.listKey then
 				editor.listKey = key
 				editor.trackKeys = {}
+				editor.nameBaseline = {}
+				editor.objectIdBaseline = {}
 				local rows = {}
 				for _, object in ipairs(structure.objects) do
 					local selected = editor.selected[object.id] and " selected" or ""
@@ -268,14 +270,15 @@
 						'</span>' ..
 						'<input class="adm-name" type="text" value="' .. escape(object.name) ..
 						'" onchange="AdmAuthoring.setName(' .. object.id .. ', event)" onblur="AdmAuthoring.setName(' ..
-						object.id .. ', event)"/>' ..
+						object.id .. ', event)" onfocus="AdmAuthoring.focusName(' .. object.id .. ', event)"/>' ..
 						'<select class="adm-track" onchange="AdmAuthoring.setTrack(' .. object.id .. ', event)">' ..
 						options(trackValuesFor[object.id], trackNames, track, true) .. '</select>' ..
 						'<select class="adm-group" onchange="AdmAuthoring.setGroup(' .. object.id .. ', event)">' ..
 						options(groupValues, groupNames, group, true) .. '</select>' ..
 						'<input class="adm-object-id" type="text" value="' .. escape(tostring(object.objectId)) ..
 						'" onchange="AdmAuthoring.setObjectId(' .. object.id ..
-						', event)" onblur="AdmAuthoring.setObjectId(' .. object.id .. ', event)"/>' ..
+						', event)" onblur="AdmAuthoring.setObjectId(' .. object.id .. ', event)" onfocus="AdmAuthoring.focusObjectId(' ..
+						object.id .. ', event)"/>' ..
 						'</div>'
 				end
 				document:GetElementById("adm-rows").inner_rml = table.concat(rows)
@@ -291,8 +294,18 @@
 				if row ~= nil then
 					row:SetClass("selected", editor.selected[object.id] == true)
 					local name = row:QuerySelector(".adm-name")
-					if name ~= nil and name ~= focus and name:GetAttribute("value") ~= object.name then
-						name:SetAttribute("value", object.name)
+					if name ~= nil then
+						local shown = tostring(name:GetAttribute("value") or "")
+						local baseline = editor.nameBaseline[object.id]
+						local editing = name == focus and baseline ~= nil and shown ~= baseline
+						if not editing and shown ~= object.name then
+							name:SetAttribute("value", object.name)
+						end
+						if name == focus and baseline ~= nil and not editing then
+							editor.nameBaseline[object.id] = object.name
+						elseif name ~= focus then
+							editor.nameBaseline[object.id] = nil
+						end
 					end
 					local track = object.track ~= 0 and tostring(object.track) or "0"
 					if editor.trackKeys[object.id] ~= trackKeyFor[object.id] then
@@ -307,9 +320,19 @@
 						selectValue(row, "adm-group", groupValues, object.group or "")
 					end
 					local objectId = row:QuerySelector(".adm-object-id")
-					if objectId ~= nil and objectId ~= focus and
-						objectId:GetAttribute("value") ~= tostring(object.objectId) then
-						objectId:SetAttribute("value", tostring(object.objectId))
+					if objectId ~= nil then
+						local shown = tostring(objectId:GetAttribute("value") or "")
+						local current = tostring(object.objectId)
+						local baseline = editor.objectIdBaseline[object.id]
+						local editing = objectId == focus and baseline ~= nil and shown ~= baseline
+						if not editing and shown ~= current then
+							objectId:SetAttribute("value", current)
+						end
+						if objectId == focus and baseline ~= nil and not editing then
+							editor.objectIdBaseline[object.id] = current
+						elseif objectId ~= focus then
+							editor.objectIdBaseline[object.id] = nil
+						end
 					end
 				end
 			end
@@ -377,18 +400,33 @@
 			editor.showSelected()
 		end
 
+		function editor.focusName(id, event)
+			editor.nameBaseline[id] = tostring(event.target_element:GetAttribute("value") or "")
+		end
+
+		function editor.focusObjectId(id, event)
+			editor.objectIdBaseline[id] = tostring(event.target_element:GetAttribute("value") or "")
+		end
+
 		-- A text field changes on Enter, or when it loses the focus; changes as it is typed leave the engine alone.
+		-- A field that wasn't edited gives way to a change from elsewhere, such as an undo.
 		function editor.setName(id, event)
 			local enter = event.type == "change" and event.parameters.linebreak
 			if event.type == "change" and not enter then return end
 			local object = objectById(id)
-			if object == nil then return end
 			local element = event.target_element
+			local baseline = editor.nameBaseline[id]
+			if event.type == "blur" then editor.nameBaseline[id] = nil end
+			if object == nil then return end
 			local name = tostring(element:GetAttribute("value") or "")
-			if name ~= object.name then
-				if not apply("set", {object = id, name = name}) then
-					element:SetAttribute("value", object.name)
+			if baseline == nil or name ~= baseline then
+				if name ~= object.name then
+					if not apply("set", {object = id, name = name}) then
+						element:SetAttribute("value", object.name)
+					end
 				end
+			elseif name ~= object.name then
+				element:SetAttribute("value", object.name)
 			end
 			if enter then element:Blur() end
 		end
@@ -409,15 +447,22 @@
 			local enter = event.type == "change" and event.parameters.linebreak
 			if event.type == "change" and not enter then return end
 			local object = objectById(id)
-			if object == nil then return end
 			local element = event.target_element
-			local objectId = math.tointeger(tonumber(element:GetAttribute("value") or ""))
-			if objectId == nil then
-				element:SetAttribute("value", tostring(object.objectId))
-			elseif objectId ~= object.objectId then
-				if not apply("set", {object = id, objectId = objectId}) then
+			local baseline = editor.objectIdBaseline[id]
+			if event.type == "blur" then editor.objectIdBaseline[id] = nil end
+			if object == nil then return end
+			local text = tostring(element:GetAttribute("value") or "")
+			local objectId = math.tointeger(tonumber(text))
+			if baseline == nil or text ~= baseline then
+				if objectId == nil then
 					element:SetAttribute("value", tostring(object.objectId))
+				elseif objectId ~= object.objectId then
+					if not apply("set", {object = id, objectId = objectId}) then
+						element:SetAttribute("value", tostring(object.objectId))
+					end
 				end
+			elseif text ~= tostring(object.objectId) then
+				element:SetAttribute("value", tostring(object.objectId))
 			end
 			if enter then element:Blur() end
 		end
@@ -460,7 +505,8 @@
 		end
 
 		local function follow(event)
-			if event.name == "project.reset" or event.name == "track.added" or event.name == "track.removed" then
+			if event.name == "project.reset" or event.name == "track.added" or event.name == "track.removed" or
+				event.name == "track.moved" or event.name == "track.reordered" then
 				editor.tracks = nil
 			elseif event.name == "track.changed" and editor.tracks ~= nil and type(event.data) == "table" and
 				type(event.data.track) == "table" then
@@ -484,6 +530,8 @@
 			editor.anchor = nil
 			editor.listKey = nil
 			editor.trackKeys = {}
+			editor.nameBaseline = {}
+			editor.objectIdBaseline = {}
 			editor.groupKey = nil
 			editor.tracks = nil
 			if not editor.subscribed then
@@ -492,6 +540,8 @@
 				gnubase.on("project.reset", follow)
 				gnubase.on("track.added", follow)
 				gnubase.on("track.removed", follow)
+				gnubase.on("track.moved", follow)
+				gnubase.on("track.reordered", follow)
 				gnubase.on("track.changed", follow)
 			end
 			message("")
