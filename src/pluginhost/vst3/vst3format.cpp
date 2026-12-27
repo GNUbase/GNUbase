@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/vst3/vst3format.h"
 
+#include "plugin/extensions.h"
+
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3ns.h"
 #include "pluginhost/vst3/vst3plugin.h"
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "public.sdk/source/vst/hosting/module.h"
+
+#ifdef GNUBASE_PLUGINHOST_ARA
+#include <ARA_API/ARAVST3.h>
+#endif
 
 #ifdef _WIN32
 #include "platform/winutf8.h"
@@ -65,7 +71,8 @@ namespace gnubase::pluginhost
 				const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
 				factory.setHostContext(static_cast<vst::Vst::IHostApplication*>(&m_application));
 				const std::string factoryVendor = factory.info().vendor();
-				for (const VST3::Hosting::ClassInfo& info : factory.classInfos())
+				const VST3::Hosting::PluginFactory::ClassInfos classes = factory.classInfos();
+				for (const VST3::Hosting::ClassInfo& info : classes)
 				{
 					if (info.category() != kVstAudioEffectClass)
 						continue;
@@ -77,6 +84,12 @@ namespace gnubase::pluginhost
 					descriptor.vendor = info.vendor().empty() ? factoryVendor : info.vendor();
 					descriptor.version = info.version();
 					descriptor.features = features(info.subCategories());
+#ifdef GNUBASE_PLUGINHOST_ARA
+					// A plugin with ARA has a second class of the same name for it.
+					if (std::any_of(classes.begin(), classes.end(), [&info](const VST3::Hosting::ClassInfo& other)
+							{ return other.category() == kARAMainFactoryClass && other.name() == info.name(); }))
+						descriptor.features.emplace_back(plugin::g_randomAccessFeature);
+#endif
 					m_descriptors.push_back(std::move(descriptor));
 					m_classIds.push_back(info.ID());
 				}
