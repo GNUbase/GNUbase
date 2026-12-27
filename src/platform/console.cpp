@@ -30,6 +30,7 @@ namespace gnubase::platform
 			if (descriptor < 0)
 				return nullptr;
 			const intptr_t handle = _get_osfhandle(descriptor);
+			// NOLINTNEXTLINE(performance-no-int-to-ptr): the C runtime gives the handle as an integer
 			return handle == -1 || handle == -2 ? nullptr : reinterpret_cast<HANDLE>(handle);
 		}
 
@@ -55,9 +56,7 @@ namespace gnubase::platform
 			const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
 			if (kernel == nullptr)
 				return;
-			// Through void*, as GCC and Clang warn of a cast between function types.
-			const auto allocate =
-				reinterpret_cast<Allocate>(reinterpret_cast<void*>(GetProcAddress(kernel, "AllocConsoleWithOptions")));
+			const auto allocate = reinterpret_cast<Allocate>(GetProcAddress(kernel, "AllocConsoleWithOptions"));
 			int result = 0; // ALLOC_CONSOLE_RESULT_NO_CONSOLE
 			// Without options it is ALLOC_CONSOLE_MODE_DEFAULT: as whoever started the process asked for.
 			if (allocate == nullptr || FAILED(allocate(nullptr, &result)) || result == 0)

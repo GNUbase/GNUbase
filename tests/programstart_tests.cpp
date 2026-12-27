@@ -182,13 +182,14 @@ TEST_CASE("the executable has the program icon in the sizes Windows shows", "[in
 		LoadLibraryExW(wide(GNUBASE_APP).c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
 	REQUIRE(program != nullptr);
 	// The first icon group, which Windows Explorer shows and SDL gives its windows.
-	const HRSRC found = FindResourceW(program, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(14)); // RT_GROUP_ICON
+	HRSRC found = FindResourceW(program, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(14)); // RT_GROUP_ICON
 	REQUIRE(found != nullptr);
 	const auto* data = static_cast<const uint8_t*>(LockResource(LoadResource(program, found)));
 	REQUIRE(data != nullptr);
 	uint16_t count = 0;
 	std::memcpy(&count, data + 4, sizeof(count));
 	std::vector<int> widths;
+	widths.reserve(count);
 	for (size_t i = 0; i < count; ++i) // 14 bytes for each picture, after the 6 of the header
 		widths.push_back(data[6 + (i * 14)] == 0 ? 256 : data[6 + (i * 14)]);
 	CHECK(widths == std::vector<int>{16, 20, 24, 32, 40, 48, 64, 128, 256});
