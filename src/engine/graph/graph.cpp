@@ -61,12 +61,14 @@ namespace gnubase::engine::graph
 			return "busSource";
 		case NodeKind::BusFader:
 			return "busFader";
+		case NodeKind::ClickBus:
+			return "clickBus";
 		}
 		return "unknown";
 	}
 
-	GraphDesc describe(
-		const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading, const std::vector<FadingSend>& fadingSends)
+	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading,
+		const std::vector<FadingSend>& fadingSends, bool listenPreFader)
 	{
 		GraphDesc graph;
 		for (const RenderBus& bus : snapshot.busses)
@@ -501,13 +503,19 @@ namespace gnubase::engine::graph
 			for (size_t i = 0; i < snapshot.channels.size(); ++i)
 			{
 				const RenderChannel& channel = snapshot.channels[i];
-				if (!listens(channel) || outputNode[i] < 0)
+				// AFL: the channel's output, after its fader, pan and post-fader slots. PFL: its pre-fader tap, which
+				// the channel's node writes for the nodes that follow it by an event connection, as a pre-fader send.
+				const bool post = !listenPreFader;
+				if (!listens(channel) || (post && outputNode[i] < 0))
 					continue;
-				const ChannelFormat output = channel.panned;
+				const ChannelFormat output =
+					post && channel.panned != ChannelFormat::None ? channel.panned : channel.format;
 				nodes.push_back(static_cast<int>(graph.nodes.size()));
-				graph.nodes.push_back(
-					{NodeKind::Listen, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr});
-				graph.audio.push_back({outputNode[i], nodes.back()});
+				graph.nodes.push_back({NodeKind::Listen, channel.id, output, nullptr});
+				if (post)
+					graph.audio.push_back({outputNode[i], nodes.back()});
+				else
+					graph.events.push_back({firstChannel + static_cast<int>(i), nodes.back()});
 			}
 			const int listen = static_cast<int>(graph.nodes.size());
 			graph.nodes.push_back({NodeKind::ListenBus, 0, mainMix->format, nullptr});
