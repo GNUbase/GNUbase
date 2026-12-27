@@ -849,6 +849,7 @@ TEST_CASE("the media rack's waveform selection handles work at any UI scale", "[
 		const size_t before = f.previews().size();
 		f.click("#media-play");
 		REQUIRE(f.app.waitUntil([&f, before] { return f.previews().size() > before; }));
+		REQUIRE(f.wait("#media-play.checked"));
 		f.click("#media-play");
 		REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
 		const Json preview = f.previews().back();
