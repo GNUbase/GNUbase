@@ -839,7 +839,7 @@ namespace gnubase::engine
 		void pan(RenderSend settings, Panning panning, std::shared_ptr<PreFaderTap> positions)
 		{
 			m_settings = settings;
-			m_panning = panning;
+			m_panning = std::move(panning);
 			m_positions = settings.linkPan ? std::move(positions) : nullptr;
 		}
 		void process(const graph::ProcessContext& context) noexcept override;

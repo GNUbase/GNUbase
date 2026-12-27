@@ -1716,8 +1716,8 @@ namespace gnubase::engine
 	ChannelStrip::ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 		Panning panning, std::optional<Monitoring> monitoring, bool silent, StripPart part, bool lookAhead,
 		std::vector<const graph::Processor*> slots, std::vector<ObjectId> slotIds)
-		: m_state(std::move(state)), m_source(std::move(source)), m_panning(panning), m_monitoring(monitoring),
-		  m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_plugins(std::move(slots)),
+		: m_state(std::move(state)), m_source(std::move(source)), m_panning(std::move(panning)),
+		  m_monitoring(monitoring), m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_plugins(std::move(slots)),
 		  m_slots(std::move(slotIds)), m_sourceEvents(graph::g_maxEventsPerBlock),
 		  m_faderEvents(graph::g_maxEventsPerBlock), m_faderOut(graph::g_maxEventsPerBlock)
 	{
