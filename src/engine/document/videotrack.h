@@ -10,8 +10,8 @@
 // Video tracks and their video events (#198, reference manual pp. 166, 1526-1542): a project has at most two video
 // tracks (TrackType::Video, no channel), and each holds video events (project.videoEvents) that play the video of a
 // pool media file. Decoding the pictures needs a codec library GNUbase doesn't have yet, so the engine models the
-// videos and maps project positions to their frames (video.frameAt), and the UI shows the video player window;
-// docs/features/video.md describes it all. videotrack.cpp has the commands, videoEvent.* and video.*.
+// videos and maps project positions to their frames (video.frameAt); the UI's video player window comes with the UI
+// part. docs/features/video.md describes it all. videotrack.cpp has the commands, videoEvent.* and video.*.
 namespace gnubase::engine
 {
 	class CommandContext;
