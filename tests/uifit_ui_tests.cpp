@@ -260,13 +260,13 @@ TEST_CASE("the labels and lists of the inspector show on one line, cut off ones 
 		const std::string selector = ".track-list listitem[value=\"" + each.dump() + "\"] .track-name";
 		REQUIRE(app.waitUntil([&] { return all(app, selector).size() == 1; }));
 		step(app);
-		app.ui().click(std::nullopt, {selector, 0, ui::Point{2, 2}}, ui::MouseButton::Left, 1, {});
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		for (const char* section : {"modifiers", "quickControls"})
 			app.appUi().docking().setSectionHidden("project", "inspector", section, false);
 		step(app);
 		openSections(app);
-		for (const char* selector2 : {".inspector .inspector-row .inspector-label", ".inspector select selectvalue"})
-			for (Rml::Element* label : all(app, selector2))
+		for (const char* texts : {".inspector .inspector-row .inspector-label", ".inspector select selectvalue"})
+			for (Rml::Element* label : all(app, texts))
 			{
 				if (!label->IsVisible(true) || label->GetTagName() == "textdisplay")
 					continue;
@@ -312,7 +312,7 @@ TEST_CASE("the track list's name field shows the whole name, centred (#3166)", "
 			const std::string row = ".track-list listitem[value=\"" + id + "\"]";
 			REQUIRE(app.waitUntil([&] { return all(app, row).size() == 1; }));
 			step(app);
-			app.ui().click(std::nullopt, {row + " .track-name", 0, ui::Point{4, 8}}, ui::MouseButton::Left, 2, {});
+			app.ui().click(std::nullopt, {row + " .track-name", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
 			step(app);
 			Rml::Element& field = one(app, row + " .track-name-field");
 			REQUIRE(field.IsVisible(true));
@@ -406,7 +406,7 @@ TEST_CASE("the plugin selectors show each plugin's format (#3165)", "[ui]")
 	const std::string name = ".track-list listitem[value=\"" + track + "\"] .track-name";
 	REQUIRE(app.waitUntil([&] { return all(app, name).size() == 1; }));
 	step(app);
-	app.ui().click(std::nullopt, {name, 0, ui::Point{2, 2}}, ui::MouseButton::Left, 1, {});
+	app.ui().click(std::nullopt, {name, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	const auto textOf = [&app](const std::string& select, const std::string& value) -> std::string
 	{
 		for (const Json& option : test::selectOptions(app, select))
