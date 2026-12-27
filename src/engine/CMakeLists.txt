@@ -189,10 +189,10 @@ target_link_libraries(gnubase-r8brain PUBLIC Threads::Threads)
 # Rubber Band Library for time-stretching and pitch-shifting (docs/time-stretch.md): its single-file build, configured
 # the same on every platform (built-in FFT and resampler, no threads, no timing), so every platform runs the same code.
 # Third-party code, without GNUbase's warnings and clang-tidy checks; only dsp/timestretch.cpp includes it.
-# GNUbase's changes, which make real-time mode allocate nothing when the ratio or pitch changes, are one patch:
-# ext/patches/rubberband.patch. Git applies it to a copy of the sources in the build folder whenever the patch or a
-# file it changes is new. ponytail: carry the changes in a GNUbase fork like SDL and RmlUi (or upstream), then build
-# ext/rubberband directly and drop this.
+# GNUbase's changes, which make real-time mode allocate nothing when the ratio or pitch changes and a reset complete,
+# are one patch: ext/patches/rubberband.patch. Git applies it to a copy of the sources in the build folder whenever the
+# patch or a file it changes is new. ponytail: carry the changes in a GNUbase fork like SDL and RmlUi (or upstream),
+# then build ext/rubberband directly and drop this.
 find_package(Git REQUIRED)
 set(rubberband ${PROJECT_SOURCE_DIR}/ext/rubberband)
 set(rubberbandPatch ${PROJECT_SOURCE_DIR}/ext/patches/rubberband.patch)
@@ -259,6 +259,7 @@ endif()
 # Audio files, apart from the rest of the engine for the plugin host, whose random-access plugins read them too
 # (docs/features/extensions.md).
 add_library(gnubase-audiofile STATIC
+	audiofile/aacchannels.cpp audiofile/aacchannels.h
 	audiofile/aacreader.cpp
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
@@ -446,6 +447,7 @@ add_library(gnubase-engine STATIC
 	midi/midivalues.cpp midi/midivalues.h
 	midi/modifiers.cpp midi/modifiers.h
 	midi/mpeinput.cpp midi/mpeinput.h
+	midi/mpeoutput.cpp midi/mpeoutput.h
 	midi/noteclipboard.cpp midi/noteclipboard.h
 	midi/padvoices.h
 	midi/patterns.cpp midi/patterns.h
