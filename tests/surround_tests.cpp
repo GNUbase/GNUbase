@@ -995,8 +995,9 @@ TEST_CASE("the Ambisonics decoder's switches glide while playing", "[integration
 				most = std::max(most, static_cast<double>(std::abs(samples[i] - samples[i - 1])));
 		}
 		INFO("peak " << peak << " step " << most);
+		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
 		CHECK(peak > 0.1);
-		CHECK(most < peak * (2.0 * g_pi * 1000.0 / 48000.0) + (peak * 0.02) + 0.01);
+		CHECK(most < steepest + (peak * 0.02) + 0.01);
 	};
 	{
 		Room room("5.1", "mono", 1000.0);

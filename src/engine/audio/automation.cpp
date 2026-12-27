@@ -1446,11 +1446,15 @@ namespace gnubase::engine
 		size_t lfeSpeaker = g_maxFormatSpeakers;
 		size_t nonLfeSpeakers = 0;
 		if (decoder)
+		{
 			for (size_t s = 0; s < layout.size(); ++s)
+			{
 				if (layout[s] == Speaker::Lfe)
 					lfeSpeaker = s;
 				else
 					++nonLfeSpeakers;
+			}
+		}
 		// Each real spherical harmonic of ACN 0 to 24 has an axis-reflection parity: 1 odd in x, 2 in y, 4 in z.
 		static constexpr std::array<uint8_t, g_maxFormatSpeakers> parity = {
 			0, 2, 4, 1, 3, 6, 0, 5, 0, 2, 7, 2, 4, 1, 4, 1, 3, 6, 3, 6, 0, 5, 0, 5, 0};
@@ -1517,7 +1521,9 @@ namespace gnubase::engine
 									m_focusFrom[to][field] += (m_focusTo[to][field] - m_focusFrom[to][field]) * done;
 						}
 						else
+						{
 							m_focusFrom = m_focusTo;
+						}
 						m_focusTo = target;
 						m_focusLength = m_focusRamp;
 						m_focusDone = 0;
@@ -1529,11 +1535,11 @@ namespace gnubase::engine
 				if (m_focusLength > 0)
 					m_focusDone = std::min(m_focusDone + 1, m_focusLength);
 				const float leftRight =
-					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipLeftRight, 0.0, 1.0));
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipLeftRight, 0.0, 1.0)));
 				const float frontBack =
-					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipFrontBack, 0.0, 1.0));
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipFrontBack, 0.0, 1.0)));
 				const float topBottom =
-					static_cast<float>(1.0 - 2.0 * std::clamp(settings.decoderFlipTopBottom, 0.0, 1.0));
+					static_cast<float>(1.0 - (2.0 * std::clamp(settings.decoderFlipTopBottom, 0.0, 1.0)));
 				for (size_t s = 0; s < from; ++s)
 				{
 					float sign = 1.0f;
