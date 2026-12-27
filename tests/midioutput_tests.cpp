@@ -1395,6 +1395,39 @@ TEST_CASE("a MIDI device's panel sends its controls to the device's output port"
 	label[0]["controls"][3]["controller"] = 1;
 	CHECK_THAT(refused(label), ContainsSubstring("can't have a controller"));
 
+	// A panel's size and its controls' places in dp, in their z-order, and a background with its color go with
+	// them; what doesn't fit is refused.
+	Json placed = panels;
+	placed[0]["width"] = 352;
+	placed[0]["height"] = 200;
+	placed[0]["controls"][0]["x"] = 8;
+	placed[0]["controls"][0]["y"] = 12;
+	placed[0]["controls"][0]["width"] = 48;
+	placed[0]["controls"][0]["height"] = 64;
+	Json withBack = Json::array();
+	withBack.push_back({{"name", "Back"}, {"kind", "background"}, {"x", 0}, {"y", 0}, {"width", 352}, {"height", 200},
+		{"color", "#204060"}});
+	for (const Json& control : placed[0]["controls"])
+		withBack.push_back(control);
+	placed[0]["controls"] = std::move(withBack);
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", placed}});
+	CHECK(run(client, "settings.get", {{"key", "midi.devices"}}).at("value").at("Rack").at("panels") == placed);
+	CHECK_THAT(send("Back", 1).error, ContainsSubstring("sends nothing"));
+	CHECK(values() == Json{{"Cutoff", 100}, {"Resonance", 60}, {"Hold", 0}, {"Attack", 9}}); // no background
+	Json wrongWidth = placed;
+	wrongWidth[0]["width"] = 0;
+	CHECK_THAT(refused(wrongWidth), ContainsSubstring("width"));
+	Json wrongPlace = placed;
+	wrongPlace[0]["controls"][1]["x"] = -1;
+	CHECK_THAT(refused(wrongPlace), ContainsSubstring("x"));
+	Json wrongColor = placed;
+	wrongColor[0]["controls"][0]["color"] = "blue";
+	CHECK_THAT(refused(wrongColor), ContainsSubstring("must match"));
+	Json background = placed;
+	background[0]["controls"][0]["controller"] = 7;
+	CHECK_THAT(refused(background), ContainsSubstring("can't have a controller"));
+	run(client, "midiDevice.set", {{"name", "Rack"}, {"banks", Json::array()}, {"panels", panels}});
+
 	// A control whose range no longer has the value it was sent is at its default again.
 	Json narrower = panels;
 	narrower[0]["controls"][0]["max"] = 90;
