@@ -343,11 +343,18 @@ namespace gnubase::engine::processors
 		const std::vector<Builtin>& registry()
 		{
 			static const std::vector<Builtin> builtins = {
+				{{"ambisonicsConverter", "Ambisonics Converter",
+					 "Converts an Ambisonics channel between FuMa and AmbiX (reference manual p. 869). It takes "
+					 "channels with 4, 9 or 16 audio channels for the first to third orders; the fourth order, "
+					 "which has no FuMa channels, and other channel counts pass unchanged.",
+					 false,
+					 {choice(AmbisonicsConverter::Direction, "Direction", {"FuMa to AmbiX", "AmbiX to FuMa"}, 0.0)}},
+					make<AmbisonicsConverter>()},
 				{{"ambisonicsRotator", "Ambisonics Rotator",
 					 "Turns the sound field of an Ambisonics channel as it is heard with the head turned by yaw (to "
-					 "the right), pitch (up) and roll (to the right shoulder). It takes every channel with 4, 9 or 16 "
-					 "audio channels for Ambisonics, so it also turns quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and "
-					 "7.0.2; those with other numbers pass unchanged.",
+					 "the right), pitch (up) and roll (to the right shoulder). It takes every channel with 4, 9, 16 "
+					 "or 25 audio channels for Ambisonics, so it also turns quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 "
+					 "and 7.0.2; those with other numbers pass unchanged.",
 					 false,
 					 {number(AmbisonicsRotator::Yaw, "Yaw", -180.0, 180.0, 0.0, "°"),
 						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),

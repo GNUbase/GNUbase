@@ -48,8 +48,9 @@ namespace gnubase::engine
 		return colon != std::string::npos && colon != 0 && colon + 1 < id.size();
 	}
 
-	// The most audio channels a media file can have: 9.1.6 surround. Busses and channels have a ChannelFormat.
-	inline constexpr int g_maxAudioChannels = 16;
+	// The most audio channels a media file can have: fourth-order Ambisonics'. Busses and channels have a
+	// ChannelFormat.
+	inline constexpr int g_maxAudioChannels = static_cast<int>(g_maxFormatSpeakers);
 
 	// A channel has at most this many plugin slots (reference manual p. 544).
 	inline constexpr size_t g_maxSlots = 16;
