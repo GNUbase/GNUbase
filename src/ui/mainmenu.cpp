@@ -253,7 +253,7 @@ namespace gnubase::ui
 
 	std::vector<SystemMenuBar::Menu> MainMenu::systemMenus() const
 	{
-		std::vector<SystemMenuBar::Menu> menus{{g_applicationMenu, "GNUbase"}};
+		std::vector<SystemMenuBar::Menu> menus{{g_applicationMenu, "Kuhbeat"}};
 		Rml::ElementList titles;
 		if (Rml::Element* document = m_document.get())
 			document->QuerySelectorAll(titles, "menubar [menu]");

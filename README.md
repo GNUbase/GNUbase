@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="art/splash/loadingbanner.png" alt="GNUbase" width="100%">
+  <img src="art/splash/loadingbanner.png" alt="Kuhbeat" width="100%">
 </p>
 
 <p align="center">
@@ -11,20 +11,22 @@
   <a href="https://github.com/GNUbase/GNUbase/milestones"><img alt="Status: early development" src="https://img.shields.io/badge/status-early_development-ffe066?style=flat-square"></a>
 </p>
 
-# GNUbase
+# Kuhbeat
 
-GNUbase is a free and open-source digital audio workstation for Windows, macOS and Linux. The goal is a complete professional environment for recording, editing, MIDI and mixing, with features and workflow that closely follow an established commercial DAW, built from scratch in C++.
+Kuhbeat is a free and open-source digital audio workstation for Windows, macOS and Linux. The goal is a complete professional environment for recording, editing, MIDI and mixing, with features and workflow that closely follow an established commercial DAW, built from scratch in C++.
 
 > [!NOTE]
-> GNUbase is in early development. The foundation is in place: the build and CI on all platforms, real-time primitives, the time model, logging and crash reports, and the engine's command API. It can't play or record audio yet. The roadmap lives in the [milestones](https://github.com/GNUbase/GNUbase/milestones) and [issues](https://github.com/GNUbase/GNUbase/issues).
+> Kuhbeat was called GNUbase until now. The repository, the programs and the code keep the old name for the time being and are renamed later.
+>
+> Kuhbeat is in early development. The foundation is in place: the build and CI on all platforms, real-time primitives, the time model, logging and crash reports, and the engine's command API. It can't play or record audio yet. The roadmap lives in the [milestones](https://github.com/GNUbase/GNUbase/milestones) and [issues](https://github.com/GNUbase/GNUbase/issues).
 
 ## Goals
 
-- **Crash-safe plugin hosting:** plugins run in separate host processes, so a crashing plugin never takes GNUbase down. 32-bit and Intel-only plugins work through bridges.
+- **Crash-safe plugin hosting:** plugins run in separate host processes, so a crashing plugin never takes Kuhbeat down. 32-bit and Intel-only plugins work through bridges.
 - **Plugin formats:** VST3, CLAP, AU (macOS), LV2 (Linux) and VST2-compatible plugins via FST.
 - **Audio drivers:** ASIO and WASAPI on Windows, CoreAudio on macOS, PipeWire and JACK on Linux.
 - **Open project format:** projects are stored as [DAWproject](https://github.com/bitwig/dawproject) files.
-- **Scriptable:** automate GNUbase with Lua.
+- **Scriptable:** automate Kuhbeat with Lua.
 - **AI-ready:** a built-in MCP server lets AI agents drive and test everything, from the engine to the user interface.
 - **Native 64-bit** on x86-64 and ARM64.
 
@@ -98,4 +100,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLAUDE.md](CLAUDE.md) first: they h
 
 ## License
 
-GNUbase is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). Third-party components and their licenses are listed in [docs/third-party.md](docs/third-party.md).
+Kuhbeat is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). Third-party components and their licenses are listed in [docs/third-party.md](docs/third-party.md).

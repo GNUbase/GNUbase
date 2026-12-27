@@ -40,9 +40,9 @@ namespace gnubase::app
 		void askSafeMode(Options& options)
 		{
 			logging::info("Safe start mode");
-			const std::string title = "GNUbase Safe Start Mode";
+			const std::string title = "Kuhbeat Safe Start Mode";
 			if (ui::SdlWindowSystem::ask(title,
-					"Deactivate all third-party plug-ins for this run? Only GNUbase's own processors are available "
+					"Deactivate all third-party plug-ins for this run? Only Kuhbeat's own processors are available "
 					"then.",
 					{"Keep Plug-ins", "Deactivate Plug-ins"}) == 1)
 				options.noThirdPartyPlugins = true;

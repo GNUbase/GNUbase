@@ -31,6 +31,18 @@ keeps one place and one rule for the files an unsaved project makes. Converting 
 play the compressed file until then and make saving a long conversion; a temporary folder of their own would be a second
 such place, with recordings left out.
 
+Surround Ogg Vorbis and AAC files come in the order of the [channel formats](channel-formats.md), which is WAVE's: a 5.1
+file is L R C LFE Ls Rs, though it is stored as L C R Ls Rs LFE in Ogg Vorbis ([Vorbis I, section
+4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)) and mostly as C L R Ls Rs LFE in AAC (the channel
+configurations of ISO/IEC 14496-3; [aac-import.md](aac-import.md) has the others). `AudioFileReader` reorders them
+(#3117, `src/engine/audiofile/channelorder.h`), so everything that reads a file gets the same order: the import and its
+split files, playback of a file used where it is, waveforms, previews and statistics. Channels keep the order of the
+file if one has no known speaker or two have the same, or if there are more than eight. The 6.1 layout of Ogg Vorbis
+becomes WAVE's, L R C LFE Cs Sl Sr, for which there is no channel format. WAV files converted by an import before #3117
+keep the codec's order: import the file again. So do the WAV files that offline processing, sample editor edits and the
+like made before #3117 of an Ogg Vorbis or AAC file used where it is, until they are rendered again. The other formats'
+channels, such as those of an AIFF file with a layout of its own, come as they are stored.
+
 The options of the reference's Import Options dialog:
 
 - **copy** copies files from outside the project folder into its media folder (`Audio` next to the project file) as one
@@ -263,7 +275,9 @@ copies with one job, puts the first file on a given track and the others on new 
 files that aren't split with `track`, and rejects what it can't do, removing converted files when a later file fails.
 `tests/movieaudio_tests.cpp` reads small MOV, MP4 and AVI files with PCM in several formats bit for bit, also after a
 seek, and with MP3 and AAC, also trimmed by an edit list, refuses damaged files and other codecs, and imports them into
-the media folder; `tests/audiocd_ui_tests.cpp` runs the two menu items for them. `tests/rexfile_tests.cpp` reads the
+the media folder; `tests/audiocd_ui_tests.cpp` runs the two menu items for them. 5.1 Ogg Vorbis, M4A and ADTS files with
+a level of its own on each speaker play each one on its speaker of a 5.1 bus, and split into files named after them (#3117).
+`tests/rexfile_tests.cpp` reads the
 sample files of the REX library and imports two loops one after another on a linear and a musical track at another tempo
 than theirs: the parts' places and lengths and each slice's event, undone in one step; muted slices, a loop into the
 pool only, and one that `convert` and `splitChannels` leave as it is.

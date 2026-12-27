@@ -259,6 +259,7 @@ endif()
 # Audio files, apart from the rest of the engine for the plugin host, whose random-access plugins read them too
 # (docs/features/extensions.md).
 add_library(gnubase-audiofile STATIC
+	audiofile/aacchannels.cpp audiofile/aacchannels.h
 	audiofile/aacreader.cpp
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
@@ -447,6 +448,7 @@ add_library(gnubase-engine STATIC
 	midi/midivalues.cpp midi/midivalues.h
 	midi/modifiers.cpp midi/modifiers.h
 	midi/mpeinput.cpp midi/mpeinput.h
+	midi/mpeoutput.cpp midi/mpeoutput.h
 	midi/noteclipboard.cpp midi/noteclipboard.h
 	midi/padvoices.h
 	midi/patterns.cpp midi/patterns.h

@@ -1100,6 +1100,7 @@ namespace gnubase::engine
 		{
 			const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(target.part.u8string());
 			WriteOptions options = writeOptions(format, target.channels);
+			options.channelOrder = target.order;
 			if (format.ixml)
 			{
 				IxmlInfo info = *format.ixml;
