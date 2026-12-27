@@ -4774,7 +4774,7 @@ namespace gnubase::engine
 					throw CommandError(path + " has no video stream");
 				}
 				media.path = path;
-				media.video = std::move(video);
+				media.video = video;
 				// A file within media.locate's tolerance has another length than project.xml gave (#506); what played
 				// past a shorter file's end is trimmed, so that the events stay within their clips.
 				const time::Samples length = withinLongest(project, time::TimeBase::Linear, info.frames, "length");
