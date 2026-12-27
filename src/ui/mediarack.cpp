@@ -565,7 +565,7 @@ namespace gnubase::ui
 			for (const MediaItem& favorite : m_favorites)
 				if (favorite.id == folder)
 				{
-					goLater({Page::Library, folder, favorite.name});
+					goLater({Page::Library, folder, favorite.name, {}});
 					break;
 				}
 		}
@@ -581,11 +581,11 @@ namespace gnubase::ui
 		{
 			// The folder around the one shown is the engine's to know: mediaLibrary.browse named it.
 			const auto parent = m_root->GetAttribute<Rml::String>("parent", "");
-			go({Page::Browser, parent, parent.empty() ? m_strings.text("mediaRack.browser") : parent});
+			go({Page::Browser, parent, parent.empty() ? m_strings.text("mediaRack.browser") : parent, {}});
 		}
 		else if (id == "media-results")
 		{
-			go({Page::Library, {}, m_strings.text("mediaRack.library")});
+			go({Page::Library, {}, m_strings.text("mediaRack.library"), {}});
 		}
 		else if (id == "media-search-reset")
 		{
@@ -654,7 +654,7 @@ namespace gnubase::ui
 			m_search = event.GetParameter<Rml::String>("value", "");
 			// From the pages without rows of their own, the search is for the library's files.
 			if (!m_search.empty() && (m_place.page == Page::Home || m_place.page == Page::Favorites))
-				go({Page::Library, {}, m_strings.text("mediaRack.library")});
+				go({Page::Library, {}, m_strings.text("mediaRack.library"), {}});
 			else
 				refresh();
 		}
@@ -1168,7 +1168,7 @@ namespace gnubase::ui
 	void MediaRack::open(const MediaItem& item)
 	{
 		if (item.kind == MediaItem::Kind::Folder)
-			go({Page::Browser, item.id, item.id});
+			go({Page::Browser, item.id, item.id, {}});
 		else
 			m_actions.insert({item});
 	}

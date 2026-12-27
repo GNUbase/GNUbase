@@ -764,9 +764,10 @@ namespace gnubase::engine
 						for (size_t j = i + 1; j < loop->slices.size(); ++j)
 							if (!loop->slices[j].muted)
 							{
-								entry.end = std::min(entry.end,
+								const auto next = static_cast<time::Samples>(
 									std::llround(static_cast<double>(loop->slices[j].position) * secondsPerTick *
 										snapshot.sampleRate));
+								entry.end = std::min(entry.end, next);
 								break;
 							}
 						if (entry.end <= entry.start)
