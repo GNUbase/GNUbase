@@ -174,21 +174,24 @@
 				setSnapshot(document, "")
 			end
 			local list = deviceOf(document).snapshots or {}
-			local options, found = {}, false
+			local options = {'<option value="0">' .. escape(gnubase.ui.translate{id="devicePanel.noSnapshot"}) ..
+				"</option>"}
+			local selection = 1
 			for i, each in ipairs(list) do
-				found = found or each.name == snapshot
-				options[i] = '<option value="' .. i .. '"' .. (each.name == snapshot and " selected" or "") ..
-					' data-i18n-user="">' .. escape(each.name) .. "</option>"
+				options[i + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(each.name) .. "</option>"
+				if each.name == snapshot then
+					selection = i + 1
+				end
 			end
-			if not found then
+			if selection == 1 then
 				setSnapshot(document, "")
 			end
-			table.insert(options, 1, '<option value="0"' .. (found and "" or " selected") .. ">" ..
-				escape(gnubase.ui.translate{id="devicePanel.noSnapshot"}) .. "</option>")
-			local select = document:GetElementById("device-snapshots")
+			local select = Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots"))
 			filling = true
-			Element.As.ElementFormControlSelect(select):RemoveAll() -- inner_rml adds to a list's options
+			select:RemoveAll() -- inner_rml adds to a list's options
 			select.inner_rml = table.concat(options)
+			-- This takes the options into the list now. In the next update, its change event would recall the snapshot.
+			select.selection = selection
 			filling = false
 		end
 

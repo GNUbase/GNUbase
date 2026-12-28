@@ -1730,7 +1730,8 @@ TEST_CASE("a device panel's list of snapshots shows the one whose values the dev
 					Json::array({{{"path", ""},
 						{"parameters",
 							{{{"name", "Level"}, {"controller", 7}},
-								{{"name", "Double"}, {"sysex", "M"}, {"values", {{"Data", "x*2"}}}}}}}})},
+								{{"name", "Double"}, {"sysex", "M"}, {"values", {{"Data", "x*2"}}}},
+								{{"name", "Hidden"}, {"controller", 8}}}}}})},
 				{"panels",
 					Json::array({{{"name", "Main"},
 						{"controls",
@@ -1812,6 +1813,19 @@ TEST_CASE("a device panel's list of snapshots shows the one whose values the dev
 	choose(app, "#device-snapshots", 1, panel);
 	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 20; }));
 	CHECK(shows("Two", 3));
+
+	// Listed again, as one was stored or the devices changed, the snapshot shown isn't recalled again: a parameter
+	// without a control keeps its value.
+	set("Hidden", 5);
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(shows("Snapshot 1", 4));
+	set("Hidden", 6);
+	app.call("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Elsewhere"}});
+	REQUIRE(shows("Snapshot 1", 5));
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(value("Rack", "Hidden") == 6);
+	CHECK(shows("Snapshot 1", 5));
 
 	// Another device's snapshot of the name isn't recalled yet.
 	app.appUi().openDevicePanel("Second");
