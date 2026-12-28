@@ -2266,6 +2266,28 @@ meter .meter-peak
 	height: 18dp;
 }
 
+/* The mark of a track with an extension (docs/features/extensions.md) before its name, in the name's left padding, so
+   that the controls keep their place. */
+.track-list .track-extension
+{
+	display: none;
+}
+
+.track-list listitem.extended .track-extension
+{
+	display: block;
+	flex: 0 0 auto;
+	width: 12dp;
+	height: 12dp;
+	margin-right: -12dp;
+}
+
+.track-list listitem.extended .track-name
+{
+	box-sizing: border-box;
+	padding-left: 14dp;
+}
+
 .track-list .track-name-field,
 .track-list listitem.renaming .track-name
 {
@@ -4170,6 +4192,50 @@ listview.history
 .history .history-separator
 {
 	height: 2dp;
+}
+
+/* The Extension panel (ui/extensionpanel.h): a toolbar, and the area that the plug-in's editor, a window of its host
+   process, covers. */
+.extension-panel
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.extension-toolbar
+{
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	padding: 2dp 6dp;
+}
+
+.extension-toolbar .extension-name
+{
+	flex: 1 1 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.extension-toolbar button
+{
+	margin-left: 4dp;
+}
+
+.extension-area
+{
+	flex: 1 1 0;
+	overflow: hidden;
+}
+
+.extension-message
+{
+	padding: 8dp;
 }
 
 /* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the

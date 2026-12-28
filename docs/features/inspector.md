@@ -25,6 +25,7 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
     textdisplay[field=pitch]  a note's pitch as a name (an in-place editor's notes, below)
     valuefield[field=volume]  audio events, in dB; .unavailable for parts
     button[field=invertPhase]                               audio events, checked while their phase is inverted
+    select[field=extension]                                 audio events' extension (extensions.md)
     button[field=mute], button[field=lock]                  toggle buttons
     valuefield[field=transpose]                             MIDI parts, -127 to 127; audio events, -24 to 24
     valuefield[field=velocity]                              MIDI parts, -127 to 127; .unavailable for others
@@ -245,7 +246,8 @@ no editor is displayed in the lower zone.
   linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Lock on audio, instrument, MIDI, group and effect tracks
   protects the track's events from editing (`track.set` `lock`, [track-lock.md](track-lock.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
   opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
-  [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
+  [in-place-editor.md](in-place-editor.md)). Extension on audio tracks is Select Extension
+  (pp. 706-707, [extensions.md](extensions.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
   Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
   Unfreeze Channel Options dialog while it is frozen, and is checked while the track is frozen
   ([render-in-place.md](render-in-place.md)). ASIO Latency Compensation on MIDI and instrument tracks switches

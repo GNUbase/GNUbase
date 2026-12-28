@@ -298,6 +298,12 @@ namespace gnubase::ui
 		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
 		// by the app, which also brings an open sample editor window to the front.
 		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
+		// Called with the events that a drag moved or copied to other tracks, once it is done, if some came from a
+		// track with an extension that their new track doesn't have (#185, reference manual p. 707).
+		void onLeftExtension(std::function<void(std::vector<uint64_t>)> listener)
+		{
+			m_leftExtension = std::move(listener);
+		}
 		// Called with the pressed event and the element under the mouse when a drag of events ends outside the
 		// display, e.g. by the app, which loads an audio event dropped on the sampler panel (reference manual p.
 		// 710). The events move only if it returns false.
@@ -1044,7 +1050,8 @@ namespace gnubase::ui
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
-		void edit(const std::string& command, engine::Json parameters, bool selectResult = false);
+		void edit(const std::string& command, engine::Json parameters, bool selectResult = false,
+			std::function<void(const engine::Json& result)> done = {});
 		// Reports the failure of a Close Gaps or Bounce Selection job once, and selects the events a bounce made.
 		void finishSliceJob(const engine::Json& job);
 
@@ -1558,6 +1565,7 @@ namespace gnubase::ui
 		std::function<void()> m_addTrack;                               // onAddTrack
 		std::function<void(const std::vector<uint64_t>&)> m_openEditor; // onOpenEditor
 		std::function<void(uint64_t)> m_openSampleEditor;               // onOpenSampleEditor
+		std::function<void(std::vector<uint64_t>)> m_leftExtension;     // onLeftExtension
 		std::function<void(const std::string&)> m_importFailed;         // onImportFailed
 		// The imports whose job runs, until they finish or fail, with the tracks their import added (Import::added).
 		std::map<uint64_t, std::shared_ptr<std::vector<uint64_t>>> m_importJobs;

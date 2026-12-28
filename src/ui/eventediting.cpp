@@ -509,7 +509,8 @@ namespace gnubase::ui
 			m_refusal->SetAttribute("text", error);
 	}
 
-	void EventDisplay::edit(const std::string& command, Json parameters, bool selectResult)
+	void EventDisplay::edit(const std::string& command, Json parameters, bool selectResult,
+		std::function<void(const engine::Json& result)> done)
 	{
 		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events
 		// on hidden tracks, which can't be selected.
@@ -520,7 +521,8 @@ namespace gnubase::ui
 				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
 			parameters["wholeGroups"] = true;
 		m_binding.send(command, std::move(parameters),
-			[this, selectResult, slices = command == "event.closeGaps" || command == "event.bounce",
+			[this, selectResult, done = std::move(done),
+				slices = command == "event.closeGaps" || command == "event.bounce",
 				alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -545,6 +547,8 @@ namespace gnubase::ui
 				{
 					select(result.value.at("events").get<std::vector<uint64_t>>());
 				}
+				if (result.ok() && done)
+					done(result.value);
 			});
 	}
 
@@ -2339,7 +2343,29 @@ namespace gnubase::ui
 				shift["events"].push_back(event);
 				shift["tracks"].push_back(track);
 			}
-		edit(command, std::move(shift), copy);
+		std::map<uint64_t, Json> extensions;
+		for (const Json& track : m_project.at("tracks"))
+			extensions[track.at("id").get<uint64_t>()] = track.at("extension");
+		const auto& audio = m_project.at("audioEvents");
+		const bool leaves = std::any_of(audio.begin(), audio.end(),
+			[&](const Json& event)
+			{
+				const Json& extension = extensions[event.at("track").get<uint64_t>()];
+				return !extension.is_null() && event.value("part", uint64_t{0}) == 0 &&
+					std::any_of(byTrack.begin(), byTrack.end(),
+						[&](const auto& onto)
+						{
+							return std::find(onto.second.begin(), onto.second.end(), event.at("id").get<uint64_t>()) !=
+								onto.second.end() &&
+								extensions[onto.first] != extension;
+						});
+			});
+		edit(command, std::move(shift), copy,
+			[this, leaves](const Json& result)
+			{
+				if (leaves && m_leftExtension)
+					m_leftExtension(result.at("events").get<std::vector<uint64_t>>());
+			});
 	}
 
 	void EventDisplay::doubleClick(Rml::Event& event)

@@ -74,6 +74,10 @@ add_library(gnubase-ui STATIC
 	eventvolume.cpp
 	eventwaveforms.cpp
 	eventwaveforms.h
+	extensionchoices.cpp
+	extensionchoices.h
+	extensionpanel.cpp
+	extensionpanel.h
 	extensionsmenu.cpp
 	extensionsmenu.h
 	fadewidgets.cpp

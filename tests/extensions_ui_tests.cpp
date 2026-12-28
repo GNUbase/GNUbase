@@ -2,13 +2,19 @@
 // Audio > Extensions (#185, docs/features/extensions.md) in the app's UI, driven with ui::Automation as MCP's UI tools
 // drive it, with the ARA test plugin. tests/extensions_tests.cpp checks the commands themselves.
 #include "engine/plugins/hostmanager.h"
+#include "engine/time/tempomap.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -26,86 +32,176 @@
 using namespace gnubase;
 using engine::Json;
 
+namespace
+{
+	// The project window with a clip that two events on an audio track play, and the ARA test plugin.
+	struct Window
+	{
+		Window()
+		{
+			app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+			app.engine().pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+			test::Audio audio;
+			audio.samples.assign(48000, 0.5F);
+			test::writeWav(dir.path() / "take.wav", audio);
+			track = addTrack();
+			const Json media = app.call("media.add", {{"path", (dir.path() / "take.wav").u8string()}}).at("media");
+			clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id").get<uint64_t>();
+			for (const int64_t position : {int64_t{0}, 4 * time::g_ticksPerQuarter}) // in bars 1 and 2, both in view
+				events.push_back(addEvent(track, position));
+			REQUIRE(app.waitUntil([&] { return display.audioEventSpans().size() == 2; }));
+		}
+
+		uint64_t addTrack() { return app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>(); }
+
+		uint64_t addEvent(uint64_t onto, int64_t position)
+		{
+			return app
+				.call("audioEvent.add",
+					{{"track", onto}, {"clip", clip}, {"position", position}, {"offset", 0}, {"length", 48000}})
+				.at("event")
+				.at("id")
+				.get<uint64_t>();
+		}
+
+		void scan()
+		{
+			const std::filesystem::path plugins = std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap";
+			app.call("plugins.scan",
+				{{"paths",
+					 Json::array({(plugins / "gnubase-test-ara.clap").u8string(),
+						 (plugins / "gnubase-test-gain.clap").u8string()})},
+					{"timeout", 60000}});
+			REQUIRE(app.waitUntil([&] { return elements("#extensions-menu menuitem[extension]").size() == 1; }));
+			const Json item = elements("#extensions-menu menuitem[extension]").at(0);
+			plugin = item.at("attributes").at("extension").get<std::string>();
+		}
+
+		Json elements(const std::string& selector) { return app.ui().dom(std::nullopt, selector, 0).at("elements"); }
+
+		bool visible(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}
+
+		bool enabled(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && !found.at(0).at("attributes").contains("disabled");
+		}
+
+		// The info line without the fields that would leave the Extension field no room in this window.
+		void showInfoLine()
+		{
+			ui::Docking& docking = app.appUi().docking();
+			docking.setVisible("project", "infoLine", true);
+			for (const char* field : {"start", "end", "length", "volume", "invertPhase", "mute", "lock"})
+				docking.setSectionHidden("project", "infoLine", field, true);
+		}
+
+		void click(const std::string& selector)
+		{
+			INFO(selector);
+			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Chooses an option of a drop-down list.
+		void pick(const std::string& list, const std::string& value)
+		{
+			const auto optionAt = [&]
+			{
+				const Json options = test::selectOptions(app, list);
+				for (size_t i = 0; i < options.size(); ++i)
+					if (options.at(i).at("value") == value)
+						return static_cast<int>(i);
+				return -1;
+			};
+			REQUIRE(app.waitUntil([&] { return visible(list) && optionAt() >= 0; }));
+			const int index = optionAt();
+			click(list);
+			Rml::Element* option = nullptr;
+			Rml::Context& context = app.main().context();
+			for (int i = 0; i < context.GetNumDocuments(); ++i)
+				if (auto* select =
+						dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(list)))
+					option = select->GetOption(index);
+			REQUIRE(option != nullptr);
+			app.shell().step(std::chrono::milliseconds(0));
+			const Rml::Vector2f at = option->GetAbsoluteOffset(Rml::BoxArea::Border) +
+				(option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
+			app.ui().click(std::nullopt,
+				{"", 0, ui::Point{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y))}},
+				ui::MouseButton::Left, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		Json item(const char* kind, uint64_t id)
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at(kind))
+				if (each.at("id") == id)
+					return each;
+			FAIL("no item " << id << " in " << kind);
+		}
+
+		Json processesOf(uint64_t event)
+		{
+			return item("clips", item("audioEvents", event).at("clip").get<uint64_t>()).at("processes");
+		}
+
+		// What an element says, empty without any.
+		std::string text(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return found.empty() ? std::string() : found.at(0).value("text", std::string());
+		}
+
+		bool marked(uint64_t event)
+		{
+			return !elements(".part-mark.extension[part='" + std::to_string(event) + "']").empty();
+		}
+
+		size_t steps() { return app.call("history.get").at("steps").size(); }
+
+		test::TempDir dir;
+		test::UiApp app{{1000, 680}};
+		ui::EventDisplay& display = app.appUi().showProject();
+		uint64_t track = 0;
+		uint64_t clip = 0;
+		std::vector<uint64_t> events;
+		std::string plugin;
+	};
+}
+
 TEST_CASE("Audio > Extensions gives the selected events an extension of their own and opens its editor", "[ui]")
 {
-	const test::TempDir dir;
-	test::UiApp app({1000, 680});
-	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	app.engine().pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
-	ui::EventDisplay& display = app.appUi().showProject();
-	const auto elements = [&](const std::string& selector)
-	{ return app.ui().dom(std::nullopt, selector, 0).at("elements"); };
-	const auto visible = [&](const std::string& selector)
-	{
-		const Json found = elements(selector);
-		return !found.empty() && found.at(0).at("visible") == true;
-	};
-	const auto enabled = [&](const std::string& selector)
-	{
-		const Json found = elements(selector);
-		return !found.empty() && !found.at(0).at("attributes").contains("disabled");
-	};
-	const auto click = [&](const std::string& selector)
-	{
-		INFO(selector);
-		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
-		app.shell().step(std::chrono::milliseconds(0));
-	};
+	Window window;
+	test::UiApp& app = window.app;
+	const std::vector<uint64_t>& events = window.events;
+	const auto enabled = [&](const std::string& selector) { return window.enabled(selector); };
+	const auto marked = [&](uint64_t event) { return window.marked(event); };
+	const auto steps = [&] { return window.steps(); };
+	const auto processesOf = [&](uint64_t event) { return window.processesOf(event).size(); };
 	// Clicks an item of the submenu.
 	const auto choose = [&](const std::string& item)
 	{
 		const std::string selector = "#extensions-menu menuitem" + item;
 		REQUIRE(app.waitUntil([&] { return enabled(selector); }));
-		click("#menu-bar button[menu=audio-menu]");
+		window.click("#menu-bar button[menu=audio-menu]");
 		app.ui().move(std::nullopt, {"#extensions-submenu", 0, std::nullopt});
-		REQUIRE(app.waitUntil([&] { return visible(selector); }));
-		click(selector);
+		REQUIRE(app.waitUntil([&] { return window.visible(selector); }));
+		window.click(selector);
 	};
-	const auto processesOf = [&](uint64_t event)
-	{
-		const Json project = app.call("project.get");
-		Json clip;
-		for (const Json& each : project.at("audioEvents"))
-			if (each.at("id") == event)
-				clip = each.at("clip");
-		for (const Json& each : project.at("clips"))
-			if (each.at("id") == clip)
-				return each.at("processes").size();
-		FAIL("no clip");
-	};
-	const auto marked = [&](uint64_t event)
-	{ return !elements(".part-mark.extension[part='" + std::to_string(event) + "']").empty(); };
-
-	// Two events play one clip.
-	test::Audio audio;
-	audio.samples.assign(9600, 0.5F);
-	test::writeWav(dir.path() / "take.wav", audio);
-	const auto track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
-	const Json media = app.call("media.add", {{"path", (dir.path() / "take.wav").u8string()}}).at("media");
-	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
-	std::vector<uint64_t> events;
-	for (const int64_t position : {0, 48000})
-		events.push_back(
-			app.call("audioEvent.add",
-				   {{"track", track}, {"clip", clip}, {"position", position}, {"offset", 0}, {"length", 9600}})
-				.at("event")
-				.at("id")
-				.get<uint64_t>());
-	REQUIRE(app.waitUntil([&] { return display.audioEventSpans().size() == 2; }));
 
 	// The menu lists the plugins with ARA once a scan found them.
-	CHECK(elements("#extensions-menu menuitem[extension]").empty());
-	const std::filesystem::path plugins = std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap";
-	app.call("plugins.scan",
-		{{"paths",
-			 Json::array(
-				 {(plugins / "gnubase-test-ara.clap").u8string(), (plugins / "gnubase-test-gain.clap").u8string()})},
-			{"timeout", 60000}});
-	REQUIRE(app.waitUntil([&] { return elements("#extensions-menu menuitem[extension]").size() == 1; }));
+	CHECK(window.elements("#extensions-menu menuitem[extension]").empty());
+	window.scan();
+	CHECK(window.elements("#event-extensions-menu menuitem[extension]").size() == 1); // the event's context menu too
 
-	const auto steps = [&] { return app.call("history.get").at("steps").size(); };
 	const size_t before = steps();
-	display.select({events[0]});
+	window.display.select({events[0]});
 	REQUIRE(app.waitUntil([&] { return !enabled("#extensions-menu menuitem[command='audio.removeExtension']"); }));
 	choose("[extension]");
 	// Its editor opens, in which the test plugin makes an edit at once: a second undo step.
@@ -121,10 +217,134 @@ TEST_CASE("Audio > Extensions gives the selected events an extension of their ow
 
 	// Both events, one after the other.
 	const size_t removed = steps();
-	display.select(events);
+	window.display.select(events);
 	choose("[extension]");
 	REQUIRE(app.waitUntil([&] { return steps() == removed + 3; })); // and the edit in the first one's editor
 	REQUIRE(app.waitUntil([&] { return marked(events[0]) && marked(events[1]); }));
 	choose("[command='audio.makeExtensionPermanent']");
 	REQUIRE(app.waitUntil([&] { return !marked(events[0]) && !marked(events[1]); }));
+}
+
+TEST_CASE("the Extension panel shows the selected event's editor, in the lower zone or a window", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	CHECK(!app.appUi().docking().showing("extension"));
+
+	// The info line's Extension field gives the event the extension.
+	window.showInfoLine();
+	window.display.select({window.events[0]});
+	const std::string field = "#info-line select[field=extension]";
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "No Extension"; }));
+	const size_t before = window.steps();
+	window.pick(field, window.plugin);
+	REQUIRE(app.waitUntil([&] { return window.steps() == before + 2; })); // and the test plugin's edit as it shows
+	CHECK(app.appUi().docking().showing("extension"));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "GNUbase Test ARA"; }));
+	CHECK(window.text(".extension-name") == "GNUbase Test ARA");
+	CHECK(window.text(".extension-toolbar button[control=addEvent]") == "Add Event");
+	const std::string separate = ".extension-toolbar button[control=separateWindow]";
+#ifdef _WIN32
+	// The editor covers the panel's area, and moves into a window of its own and back.
+	REQUIRE(app.waitUntil([&] { return window.enabled(separate); }));
+	REQUIRE(app.waitUntil([&] { return window.text(".extension-message").empty(); }));
+	window.click(separate);
+	REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Lower Zone"; }));
+	CHECK(window.text(".extension-message") == "The editor is open in a window of its own.");
+	window.click(separate);
+	REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Separate Window"; }));
+#else
+	// No editor can be in the panel on this system.
+	REQUIRE(app.waitUntil(
+		[&] { return window.text(".extension-message") == "The editor is open in a window of its own."; }));
+	CHECK(!window.enabled(separate));
+#endif
+	CHECK(window.steps() == before + 2); // showing it elsewhere doesn't show it anew
+
+	// Add Event gives the extension to the events clicked, Remove Event takes it away.
+	const std::string add = ".extension-toolbar button[control=addEvent]";
+	const std::string remove = ".extension-toolbar button[control=removeEvent]";
+	window.click(add);
+	window.display.select({window.events[1]});
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[1]); }));
+	window.click(remove);
+	CHECK(!window.elements(add).at(0).at("attributes").contains("checked"));
+	// Its editor's edit first, which a job makes.
+	REQUIRE(app.waitUntil([&] { return window.steps() == before + 4; }));
+	window.display.select({window.events[0]});
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
+	CHECK(window.marked(window.events[1]));
+	window.click(remove);
+
+	// Make Extension Permanent in the info line.
+	window.display.select({window.events[1]});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "GNUbase Test ARA"; }));
+	window.pick(field, "permanent");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[1]); }));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "No Extension"; }));
+}
+
+TEST_CASE(
+	"the inspector's Select Extension is for all events of an audio track, and a drag away asks to bounce", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	app.appUi().docking().setVisible("project", "left", true);
+	const uint64_t other = window.addTrack();
+	const auto row = [](uint64_t track) { return "#track-list listitem[value='" + std::to_string(track) + "']"; };
+	REQUIRE(app.waitUntil([&] { return !window.elements(row(other)).empty(); }));
+	window.click(row(window.track) + " .track-name");
+	const std::string list = ".inspector select[control=extension]";
+	window.pick(list, window.plugin);
+	REQUIRE(app.waitUntil([&] { return window.marked(window.events[0]) && window.marked(window.events[1]); }));
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, list) == "GNUbase Test ARA"; }));
+	CHECK(window.visible(row(window.track) + " .track-extension"));
+	CHECK(!window.visible(row(other) + " .track-extension"));
+	// The track is selected, so the panel opens the editor of its first event.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json processes = window.processesOf(window.events[0]);
+			return processes.size() == 1 && processes.at(0).at("settings").at("state") != "";
+		}));
+
+	// Not for one of its events.
+	window.showInfoLine();
+	window.display.select({window.events[0]});
+	REQUIRE(app.waitUntil(
+		[&] { return test::selectedOption(app, "#info-line select[field=extension]") == "GNUbase Test ARA"; }));
+	CHECK(!window.enabled("#info-line select[field=extension]"));
+
+	// Dragged to the track without it, the events keep the edits or lose them, as the user says.
+	const auto dragAway = [&](uint64_t event)
+	{
+		// Left of the mark in the event's upper right corner, half a track down.
+		const Json mark = window.elements(".part-mark.extension[part='" + std::to_string(event) + "']").at(0).at("box");
+		const auto middle = [&](uint64_t track)
+		{
+			const Json box = window.elements(row(track)).at(0).at("box");
+			return box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+		};
+		const int x = mark.at("x").get<int>() - 30;
+		app.ui().drag(
+			std::nullopt, {"", 0, ui::Point{x, middle(window.track)}}, {"", 0, ui::Point{x, middle(other)}}, {});
+		REQUIRE(app.waitUntil([&] { return window.visible("#bounce-extension-dialog"); }));
+		CHECK(window.item("audioEvents", event).at("track") == other);
+		CHECK(window.visible("#bounce-extension-dialog .message"));
+	};
+	dragAway(window.events[0]);
+	window.click("#bounce-extension-dialog button[result=yes]");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
+	CHECK(window.processesOf(window.events[0]).empty());
+	CHECK(window.processesOf(window.events[1]).size() == 1);
+	dragAway(window.events[1]);
+	window.click("#bounce-extension-dialog button[result=no]");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[1]); }));
+
+	window.click(row(window.track) + " .track-name");
+	window.pick(list, "");
+	REQUIRE(app.waitUntil([&] { return window.item("tracks", window.track).at("extension").is_null(); }));
+	REQUIRE(app.waitUntil([&] { return !window.visible(row(window.track) + " .track-extension"); }));
 }
