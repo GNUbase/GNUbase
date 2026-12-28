@@ -1790,6 +1790,7 @@ namespace gnubase::engine
 						drum.output = 0;
 					feed->expressionInputs = {};
 					feed->expressesMidi = feed->overdubsExpression = feed->latchesExpression = false;
+					feed->expressionBypass = source.expressionBypass || to.expressionBypass;
 					feed->delay += to.delay;
 					layerFeeds[layer.track] = std::move(feed);
 				}
@@ -2664,6 +2665,7 @@ namespace gnubase::engine
 				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
 			std::move(mute, feed->automation.end(), std::back_inserter(layer.automation));
 			feed->automation.erase(mute, feed->automation.end());
+			feed->liveInput = snapshot->channels[static_cast<size_t>(layer.layerOf)].liveInput; // renderChordTrack's
 			layer.layerFeed = feed;
 		}
 		// Where the notes of a track's parts start, sorted. A frozen track's, and those of a MIDI track that solo

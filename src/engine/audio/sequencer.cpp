@@ -837,6 +837,14 @@ namespace gnubase::engine
 				m_feeder->m_expandsParameters = false; // this one does as it ends
 				m_feeder->m_feeds = true;
 				m_feeder->setChase(m_chaseSetting);
+				// It gets the source's map with every sequence, so its slotsSerial stays the one of the source's
+				// sequencer, whose sound slot it takes (takeSlot).
+				if (const MidiSequencer* const source = sequence->layerSource.get(); source != nullptr)
+				{
+					m_feeder->m_mapId = source->m_mapId;
+					m_feeder->m_mapSlots = source->m_mapSlots;
+					m_feeder->m_slotsSerial = source->m_slotsSerial;
+				}
 				if (m_sampleRate > 0.0)
 					m_feeder->prepareFor(m_sampleRate, m_maxFrames);
 			}
@@ -944,6 +952,7 @@ namespace gnubase::engine
 		m_layerPlayed = {};
 		m_layerDirect = {};
 		m_layerFed = {};
+		m_fedPedals = {};
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -1312,8 +1321,13 @@ namespace gnubase::engine
 			m_newest = std::max(m_newest, running.serial);
 		// Without effects, the track's own events went to the output: they were the inserts' output.
 		if (!m_effects)
+		{
 			for (uint16_t index = 0; index < g_notes; ++index)
 				m_insertsHeld[index] = sounds(index) || m_inputHeld[index];
+			for (size_t key = 0; key < g_notes; ++key)
+				if (m_layerFed.to[key] != g_notes && !m_fedEnded[key])
+					m_insertsHeld[m_layerFed.to[key]] = true;
+		}
 		const bool insertsGo = insertCount != m_insertCount ||
 			!std::equal(inserts.begin(), inserts.begin() + static_cast<std::ptrdiff_t>(insertCount), m_inserts.begin());
 		if (insertsGo)
@@ -1321,7 +1335,7 @@ namespace gnubase::engine
 		std::array<bool, midi::g_effectSlots> sendsGo{};
 		for (size_t slot = 0; slot < sends.size(); ++slot)
 			sendsGo[slot] = m_sends[slot] != 0 && m_sends[slot] != sends[slot];
-		// The notes stay where they are in m_sounding and m_inputHeld: their note-offs follow as usual.
+		// The notes stay where they are in m_sounding, m_inputHeld and m_layerFed: their note-offs follow as usual.
 		for (uint16_t index = 0; index < g_notes; ++index)
 		{
 			bool goes = insertsGo && m_insertsHeld[index];
@@ -1396,6 +1410,9 @@ namespace gnubase::engine
 			return true;
 		for (size_t slot = 0; slot < m_sendHeld.size(); ++slot)
 			if (!m_sendElsewhere[slot] && m_sendHeld[slot][index])
+				return true;
+		for (size_t key = 0; m_layerFed.any && key < g_notes; ++key)
+			if (m_layerFed.to[key] == index && !m_fedEnded[key])
 				return true;
 		return false;
 	}
@@ -2746,11 +2763,15 @@ namespace gnubase::engine
 			releaseLayer(m_layerFed, out); // the one that goes can't end them
 			m_fedBy = sequence.feeder.get();
 			m_fedMuted = false;
+			m_fedPedals = {};
 		}
 		if (!sequence.feeder)
 			return;
 		const graph::TransportBlock& transport = context.transport;
 		MidiSequencer& feeder = *sequence.feeder;
+		if (!feeder.m_tookSlot && m_layerSource != nullptr)
+			feeder.takeSlot(*m_layerSource);
+		TransportJumps jumps = feeder.m_jumps; // as the last block left them
 		feeder.m_input.clear();
 		if (m_layerSource != nullptr)
 			feeder.m_input.merge(m_layerSource->m_input);
@@ -2764,35 +2785,75 @@ namespace gnubase::engine
 			for (; next != m_feedOut.end() && next->offset < offset; ++next)
 			{
 				const bool starts = next->type == graph::ProcessEvent::Type::NoteOn;
-				if (!starts || !m_fedMuted)
-					passEvent(sequence.layer, *next, m_layerFed, out, &sequence.modifiers,
-						starts ? midi::noteSeed(0, ++m_random) : 0);
+				const int control = controlIndex(*next);
+				const bool pedal = control >= 0 && control < static_cast<int>(m_fedPedals[0].size());
+				if (pedal && (graph::endsNotes(*next) || passesChannel(sequence.layer, next->channel)))
+					m_fedPedals.at(next->channel & 15U).at(static_cast<size_t>(control)) = next->value;
+				if (m_fedMuted && (starts || pedal))
+					continue;
+				if (starts)
+					m_fedEnded.reset(static_cast<size_t>(graph::noteKey(*next)));
+				passEvent(sequence.layer, *next, m_layerFed, out, &sequence.modifiers,
+					starts ? midi::noteSeed(0, ++m_random) : 0);
 			}
 		};
-		// Where the source's mute lane mutes, the notes end, and none start until it lets them.
+		// Where the source's mute lane mutes, the notes end, and none start until it lets them. The pedals go up, and
+		// where it unmutes down again to where the source left them meanwhile.
 		const std::vector<RenderAutomationPoint>& lane = sequence.feedMute;
 		const auto muteAt = [&](uint32_t offset, int64_t position)
 		{
 			passUntil(offset);
-			const bool muted = automationValue(lane, position) >= 0.5;
-			if (muted && !m_fedMuted)
-				releaseLayerNotes(m_layerFed, offset, out);
+			const bool muted = !lane.empty() && automationValue(lane, position) >= 0.5;
+			if (muted == m_fedMuted)
+				return;
 			m_fedMuted = muted;
+			if (muted)
+				releaseLayerNotes(m_layerFed, offset, out);
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (size_t control = 0; control < m_fedPedals.at(channel).size(); ++control)
+					if (const uint32_t value = m_fedPedals.at(channel).at(control); midi::controllerToMidi1(value) != 0)
+					{
+						graph::ProcessEvent event = controlAtRest(control, channel, offset);
+						if (!muted)
+							event.value = value;
+						passEvent(sequence.layer, event, m_layerFed, out);
+					}
 		};
-		if (lane.empty())
-			m_fedMuted = false;
-		else if (!transport.playing)
+		// A jump and a stop put the pedals to rest where the events arrive (ControlReset), but those that the source's
+		// input holds: unmuting presses none that was down before it.
+		const auto restPedals = [this]
+		{
+			const ControlBits live = m_layerSource != nullptr ? m_layerSource->liveControls()->held() : ControlBits{};
+			for (size_t channel = 0; channel < m_fedPedals.size(); ++channel)
+				for (size_t control = 0; control < m_fedPedals.at(channel).size(); ++control)
+					if ((live.at(control) & (1U << channel)) == 0)
+						m_fedPedals.at(channel).at(control) = 0;
+		};
+		if (!transport.playing)
+		{
+			const bool stops = jumps.playing();
+			if (stops)
+				m_fedEnded.set(); // the instrument ends what sounds
+			const bool moved = jumps.stopped(transport.position);
+			if ((stops || moved) && !keepsControls())
+				restPedals();
 			muteAt(0, transport.position);
+		}
 		else
+		{
 			for (size_t s = 0; s < transport.segmentCount; ++s)
 			{
 				const graph::TransportSegment& segment = transport.segments[s];
+				passUntil(segment.offset);
+				if (jumps.plays(segment) && (m_fedMuted || !keepsControls()))
+					restPedals();
 				muteAt(segment.offset, segment.position);
 				for (auto point = std::upper_bound(lane.begin(), lane.end(), segment.position,
 						 [](int64_t position, const RenderAutomationPoint& each) { return position < each.position; });
 					point != lane.end() && point->position < segment.position + segment.frames; ++point)
 					muteAt(segment.offset + static_cast<uint32_t>(point->position - segment.position), point->position);
 			}
+		}
 		passUntil(std::numeric_limits<uint32_t>::max());
 	}
 

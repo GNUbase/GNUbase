@@ -58,9 +58,12 @@ mute lane on the source, the layer gets the source's parts, modifiers and insert
 layer alone, so that its own delay applies too. What the inserts play, at their samples, passes the filter and then the
 modifiers of the layer's own channel as it comes (`MidiSequencer::takeFeed`), whose random position and length don't
 apply there. The layer remembers where each note went, as for live input, which then goes through the same inserts. When
-such an insert comes or goes, the notes that it played end. A mute lane that mutes ends the layers' notes there and lets
-none start until it stops. The source's MIDI sends don't play the layers. A modulator that notes trigger follows the
-notes from before the inserts.
+such an insert comes or goes, the notes that it played end. The feeder starts in the sound slot that a remote trigger
+selected in the source (`MidiSequencer::takeSlot`), and moves what is played in as the source's Live Input does. The
+notes play without their expression if the source or the layer bypasses it. A mute lane that mutes ends the layers'
+notes there, releases the pedals and lets no note start until it stops, where the pedals go down again as the source
+left them. The source's MIDI sends don't play the layers. A modulator that notes trigger follows the notes from before
+the inserts.
 
 A note whose velocity varies (velocity variance) passes the layer's velocity range and the modifiers of its own channel
 with the velocity it is drawn on each pass (`RenderNote::playsOn`).
@@ -123,6 +126,10 @@ that a layer plays, at least one.
 - `layered.split` and the copies in the DAWproject part of the file don't have what the source's MIDI inserts,
   articulation map and automation lanes do.
 - A modulator on the source that moves a parameter of its MIDI inserts doesn't move it for the layers.
+- With an insert or a mute lane on the source (`RenderChannel::layerFeed`), the length compression of the layer's own
+  channel doesn't apply, nor does a note's expression after its note-off, while it fades.
+- A pedal that an automation lane of the source holds, rather than its parts or its input, stays down where its mute
+  lane mutes.
 
 ## Checks
 
@@ -132,7 +139,8 @@ moving, replacing and removing layers, each one undo step and undone and redone;
 `layered.split`; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
 sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads; live input through the filters, its
 note-offs and pedals after a filter change, with the source muted and a layer removed; the source's inserts on its
-parts and its input, also with a layer's delay, a filter change and an insert that goes while a note is held; key
-switches; varied velocities; the source's automation lanes; bit-identical renders through inserts; duplicating, presets
-and archives. `tests/rtcheck_tests.cpp` adds, filters, moves and removes layers while they play and get live input, also through an insert and a mute lane.
+parts and its input, also with a layer's delay, a filter change, an insert that goes while a note is held and one that
+comes on the layer's own channel; rendering in place and freezing a layer through them; Live Input and the sound slot
+that a remote trigger selected; key switches; varied velocities; the source's automation lanes, and pedals held over
+its mute; bit-identical renders through inserts; duplicating, presets and archives. `tests/rtcheck_tests.cpp` adds, filters, moves and removes layers while they play and get live input, also through an insert and a mute lane.
 `tests/layered_ui_tests.cpp` makes and edits one in the inspector.

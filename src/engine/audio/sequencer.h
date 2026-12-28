@@ -444,6 +444,7 @@ namespace gnubase::engine
 					m_sounding[kept++] = m_sounding[i];
 			m_soundingCount = kept;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 		}
 
@@ -457,6 +458,7 @@ namespace gnubase::engine
 			if (instrument == m_instrument)
 				return;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 			m_instrument = instrument;
 		}
@@ -567,8 +569,9 @@ namespace gnubase::engine
 		static void releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept;
 		static void releaseLayerNotes(LayerHolds& holds, uint32_t offset, graph::EventBuffer& to) noexcept;
 		// Runs MidiSequence::feeder on what is played into the source and adds what it plays to out, through the
-		// layer's filter and modifiers and the source's mute lane. After the layer's own events, whose key switches
-		// come first at a sample.
+		// layer's filter and modifiers and the source's mute lane, which releases the pedals as it mutes and presses
+		// them again as it unmutes, as a MIDI track's strip does (ChannelStrip::muteMidi). After the layer's own
+		// events, whose key switches come first at a sample.
 		void takeFeed(
 			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
@@ -586,9 +589,10 @@ namespace gnubase::engine
 		// one before, then its own on events.
 		bool triggerSlot(
 			const MidiSequence& sequence, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept;
-		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre): takes the
-		// sound slot that the track's sequencer's remote triggers selected, which its own triggers select from then on.
-		// It is made anew whenever such sends start to play, after triggers that it didn't get.
+		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre) and of a
+		// layer's feeder: takes the sound slot that the remote triggers of the track's or the source's sequencer
+		// selected, which its own triggers select from then on. It is made anew whenever such sends or a feed start to
+		// play, after triggers that it didn't get.
 		void takeSlot(const MidiSequencer& track) noexcept;
 		// again sends the off and on events of the slot that is selected, as for a new one.
 		void selectSlot(const ArticulationMap& map, int slot, uint8_t channel, uint32_t offset, graph::EventBuffer& out,
@@ -679,7 +683,11 @@ namespace gnubase::engine
 		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
 		LayerHolds m_layerPlayed;
 		LayerHolds m_layerDirect;
-		LayerHolds m_layerFed;                   // what m_fedBy played that went on here
+		LayerHolds m_layerFed; // what m_fedBy played that went on here
+		// The keys in m_layerFed whose notes the instrument ended, at a stop or as it went, before their note-offs.
+		std::bitset<g_notes> m_fedEnded;
+		// The pedals' values as m_fedBy left them, by MIDI channel and index in ControlBits, also while the lane mutes.
+		std::array<std::array<uint32_t, 3>, 16> m_fedPedals{};
 		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
 		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
 		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
@@ -719,7 +727,7 @@ namespace gnubase::engine
 		uint64_t m_injectedMpeSetup = 0;
 		int8_t m_inputSlotTrack = -1;   // the MidiSequence::inputChannel they belong to
 		uint8_t m_inputSlotTrigger = 0; // the channel of the trigger that selected the slot
-		bool m_tookSlot = false;        // a sequencer for sends before the modifiers: takeSlot ran
+		bool m_tookSlot = false;        // a sequencer for sends before the modifiers or a feeder: takeSlot ran
 		// The add-on slots its input's remote triggers turned on and nothing turned off yet, by index, with the
 		// channel their on events went to (#1667) and that of their trigger (#1718). ponytail: at most 16 at once, one
 		// per group as a rule; one more sends no off events.
