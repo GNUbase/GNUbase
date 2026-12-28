@@ -678,6 +678,12 @@ TEST_CASE("Audio Connections sets up, connects, measures and removes external ef
 				return run(...)
 			end
 		end
+		local settingsGet = gnubase.settings.get
+		midiDeviceReads = 0
+		gnubase.settings.get = function(parameters, ...)
+			if parameters and parameters.key == "midi.devices" then midiDeviceReads = midiDeviceReads + 1 end
+			return settingsGet(parameters, ...)
+		end
 	)lua",
 				"count the page's commands")
 			.has_value());
@@ -689,9 +695,11 @@ TEST_CASE("Audio Connections sets up, connects, measures and removes external ef
 	settle(app);
 	CHECK(shows("sendGain", dragged));
 	CHECK(!app.lua().run("assert(externalCalls.set == 1, externalCalls.set)", "one command per drag").has_value());
+	CHECK(!app.lua().run("assert(midiDeviceReads == 0, midiDeviceReads)", "no MIDI device reads").has_value());
 	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 0.0}});
 	REQUIRE(app.waitUntil([&] { return shows("sendGain", "0.00 dB"); }));
 	CHECK(!app.lua().run("assert(externalCalls.get == 0, externalCalls.get)", "no project reads").has_value());
+	CHECK(!app.lua().run("assert(midiDeviceReads == 0, midiDeviceReads)", "no MIDI device reads").has_value());
 	click(app, "#connections-inputs");
 	settle(app);
 	REQUIRE(!app.lua().run("externalCalls.get, externalCalls.ports = 0, 0", "count again").has_value());
@@ -786,10 +794,38 @@ TEST_CASE(
 	choose(app, device, "Rack");
 	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Rack"; }));
 	settle(app);
+	// Another client's new device appears in the selector.
+	app.call("midiDevice.install", {{"name", "Desk"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = test::selectOptions(app, device);
+			return std::any_of(
+				list.begin(), list.end(), [](const Json& option) { return option.at("value") == "Desk"; });
+		}));
+	app.call("midiDevice.remove", {{"name", "Desk"}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json list = test::selectOptions(app, device);
+			return std::none_of(
+				list.begin(), list.end(), [](const Json& option) { return option.at("value") == "Desk"; });
+		}));
 
-	// Measure Delay opens the associated MIDI device's window.
+	// Measure Delay opens the associated MIDI device's window, unless that device isn't installed.
 	app.call("externalEffect.set", {{"name", "Tank"}, {"sendPorts", {"Output 3"}}, {"returnPorts", {"Input 3"}}});
 	app.call("audio.start");
+	settle(app);
+	const auto message = [&app] { return elements(app, "#connections-message")[0].value("text", std::string()); };
+	app.call("midiDevice.remove", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Rack (not installed)"; }));
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return message().empty(); }));
+	settle(app);
+	CHECK(app.shell().find(app.appUi().devicePanelWindow()) == nullptr);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Rack"; }));
 	settle(app);
 	click(app, row + " .external-measure");
 	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));

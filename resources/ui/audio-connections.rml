@@ -314,10 +314,14 @@
 			end
 		end
 
+		local function loadDevices()
+			dialog.devices = gnubase.settings.get{key = "midi.devices"}.value or {}
+		end
+
 		-- The External Effects page's own part, without reading the project: the effects, their values and favorites.
 		local function showExternal()
 			dialog.external = gnubase.externalEffect.list()
-			dialog.devices = gnubase.settings.get{key = "midi.devices"}.value or {}
+			if not dialog.devices then loadDevices() end
 			local html = table.concat(externalRows())
 			if html ~= dialog.externalHtml then
 				dialog.document:GetElementById("connection-busses").inner_rml = html
@@ -514,6 +518,7 @@
 
 		function dialog.show(direction)
 			dialog.direction = direction
+			if direction == "external" then dialog.devices = nil end
 			dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
 			dialog.preset = ""
 			dialog.queueRefresh()
@@ -873,7 +878,7 @@
 
 		function dialog.load(document)
 			dialog.document = document
-			dialog.externalHtml, dialog.favoritesHtml, dialog.measuring = nil, nil, nil
+			dialog.externalHtml, dialog.favoritesHtml, dialog.measuring, dialog.devices = nil, nil, nil, nil
 			for _, command in ipairs(gnubase.engine.commands().commands) do
 				if command.name == "controlRoom.addChannel" then
 					dialog.formats = command.parameters.properties.format.enum
@@ -898,9 +903,11 @@
 					return
 				elseif event.name == "settings.changed" then
 					local values = event.data.values or {}
+					local devices = values["midi.devices"]
+					if devices ~= nil then dialog.devices = devices end
 					if values["audio.busPresets"] == nil then
 						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
-							values["audio.externalEffectFavorites"] ~= nil or values["midi.devices"] ~= nil) then
+							values["audio.externalEffectFavorites"] ~= nil or devices ~= nil) then
 							dialog.queueRefresh(true)
 						end
 						return
