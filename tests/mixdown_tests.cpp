@@ -3792,7 +3792,7 @@ TEST_CASE("a file whose opening hangs fails an export as a read that hangs does 
 	FaultyDisk disk(project.engine, "ramp.wav", FaultyDisk::Fault::OpenHangs);
 	SECTION("one that waits too long")
 	{
-		project.engine.setOfflineStreamWait(std::chrono::seconds(2));
+		project.engine.setOfflineStreamWait(std::chrono::seconds(5)); // the other file is read by then
 		const std::string error = reject(client, "mixdown.export", project.range("mix"));
 		CHECK_THAT(error, ContainsSubstring(g_stallError));
 		CHECK_THAT(error, ContainsSubstring("ramp.wav"));
