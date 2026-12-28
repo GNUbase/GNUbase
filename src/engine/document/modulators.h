@@ -36,6 +36,7 @@ namespace gnubase::engine
 		Macro,
 		Crossfader,
 		SampleHold,
+		EnvelopeFollower,
 	};
 
 	// The parameters' ids: those that several types have, then each type's own.
@@ -74,6 +75,10 @@ namespace gnubase::engine
 			CrossfaderInput1 = 9,
 			CrossfaderInput2 = 10,
 			SampleHoldInput = 8,
+			EnvelopeAttack = 8,     // ms
+			EnvelopeRelease = 9,    // ms
+			EnvelopeThreshold = 10, // dB
+			EnvelopeGain = 11,
 		};
 	};
 
