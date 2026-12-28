@@ -333,6 +333,8 @@ namespace gnubase::engine
 				return "transpose";
 			case TrackType::Chord:
 				return "chord";
+			case TrackType::Video:
+				return "video";
 			case TrackType::Group:
 				return "group";
 			case TrackType::Effect:
@@ -393,6 +395,9 @@ namespace gnubase::engine
 					break;
 				case TrackType::Marker:
 					empty = !has(project.markers, id);
+					break;
+				case TrackType::Video:
+					empty = !has(project.videoEvents, id);
 					break;
 				case TrackType::Folder:
 					empty = track.children.empty();
@@ -694,7 +699,8 @@ namespace gnubase::engine
 
 		bool hasEvents(TrackType type)
 		{
-			return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi;
+			return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi ||
+				type == TrackType::Video;
 		}
 
 		// The audio parts that hold a locked event, which the rules neither delete, move nor shorten: a part goes and

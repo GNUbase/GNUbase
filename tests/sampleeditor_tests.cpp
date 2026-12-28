@@ -837,6 +837,9 @@ TEST_CASE("sample editor Draw preserves warped clips and edited grids", "[integr
 		const Json clip = objectWithId(after.at("clips"), f.clip);
 		Json expectedClip = objectWithId(before.at("clips"), f.clip);
 		expectedClip["media"] = clip.at("media");
+		expectedClip["sourceMedia"] = clip.at("sourceMedia");
+		expectedClip["processes"] = clip.at("processes");
+		CHECK(clip.at("processes").size() == 1);
 		CHECK(clip == expectedClip);
 		expected.samples.at(2000) = -0.5F;
 		expected.samples.at(2001) = 0.25F;
@@ -1416,7 +1419,8 @@ TEST_CASE("a saved project leaves out the files that sample editor edits replace
 	const test::Audio edited = eventAudio(f);
 	f.call("project.save");
 
-	// The file has the clip's audio and the spare one: neither the original nor the two edits in between.
+	// The file has the clip's source, the rendering the edits make and the spare one: none of the renderings in
+	// between.
 	const auto savedAudio = [&song]
 	{
 		size_t files = 0;
@@ -1424,10 +1428,10 @@ TEST_CASE("a saved project leaves out the files that sample editor edits replace
 			files += name.rfind("audio/", 0) == 0 ? 1 : 0;
 		return files;
 	};
-	CHECK(savedAudio() == 2);
+	CHECK(savedAudio() == 3);
 	const Json gnubase = Json::parse(readZip(song).at("gnubase.json"));
-	CHECK(gnubase.at("media").size() == 2);
-	CHECK(gnubase.at("project").at("media").size() == 2);
+	CHECK(gnubase.at("media").size() == 3);
+	CHECK(gnubase.at("project").at("media").size() == 3);
 
 	// The session keeps them all, so undo brings back what was there, and saving then keeps that again.
 	CHECK(f.call("project.get").at("media") == before.at("media"));
@@ -1442,10 +1446,10 @@ TEST_CASE("a saved project leaves out the files that sample editor edits replace
 	f.call("history.redo");
 	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
 	f.call("project.save");
-	CHECK(savedAudio() == 2);
+	CHECK(savedAudio() == 3);
 
 	f.call("project.load", {{"path", song}});
-	CHECK(f.call("project.get").at("media").size() == 2);
+	CHECK(f.call("project.get").at("media").size() == 3);
 	CHECK(test::compareAudio(eventAudio(f), edited, 0.0F).equal);
 }
 

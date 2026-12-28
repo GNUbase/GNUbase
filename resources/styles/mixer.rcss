@@ -273,9 +273,10 @@ menu input.mixer-find-search
 
 /* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
    on one line, and scrolls to the others. */
+/* Room for the Bypass row and four cue sends, or for eight of them on one line in a wide strip. */
 .mixer-cue-sends
 {
-	max-height: 192dp;
+	max-height: 220dp;
 	overflow-y: auto;
 }
 
@@ -449,7 +450,7 @@ menu input.mixer-find-search
 	width: 16dp;
 }
 
-.mixer-inserts .insert-panel .insert-presets
+.mixer-inserts .insert-panel .insert-presets, .mixer-inserts .insert-panel .insert-measure
 {
 	flex: 1 1 100%;
 	min-width: 0;

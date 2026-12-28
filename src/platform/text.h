@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 // Text helpers for the engine and the UI, which keep text in UTF-8.
 namespace gnubase::text
@@ -37,7 +38,7 @@ namespace gnubase::text
 
 	// The length of the UTF-8 sequence at text[at], or 0 where it isn't valid UTF-8: cut short, overlong, a surrogate
 	// or above U+10FFFF.
-	inline size_t utf8Length(const std::string& text, size_t at)
+	inline size_t utf8Length(std::string_view text, size_t at = 0) noexcept
 	{
 		const auto byte = [&text](size_t i) { return static_cast<uint8_t>(text[i]); };
 		const uint8_t first = byte(at);
@@ -77,7 +78,7 @@ namespace gnubase::text
 
 	// Whether text is valid UTF-8, which text from outside, such as a file's name or content, needn't be. JSON takes
 	// nothing else.
-	inline bool isUtf8(const std::string& text)
+	inline bool isUtf8(std::string_view text) noexcept
 	{
 		for (size_t at = 0; at < text.size();)
 		{

@@ -1476,7 +1476,8 @@ TEST_CASE("render in place keeps the surround panner where the file lacks it (#1
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
 	run(project.client, "channel.set",
-		{{"channel", mono.channel}, {"output", bus}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 25.0}}}});
+		{{"channel", mono.channel}, {"output", bus}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 25.0}}},
+			{"speakerStates", {{"C", {{"solo", true}}}}}});
 	const Session::Track other = project.addTrack("Other", 1); // a mixdown needs several
 	run(project.client, "channel.set", {{"channel", other.channel}, {"output", bus}});
 	const Json lane = run(project.client, "automationLane.add",
@@ -1493,7 +1494,8 @@ TEST_CASE("render in place keeps the surround panner where the file lacks it (#1
 		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"tail", 0}},
 		[&](uint64_t)
 		{
-			const Json set = {{"channel", mono.channel}, {"surround", {{"front", -0.5}}}};
+			const Json set = {{"channel", mono.channel}, {"surround", {{"front", -0.5}}},
+				{"speakerStates", {{"C", {{"solo", false}}}, {"L", {{"mute", true}}}}}};
 			const Json point = {{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}}}}};
 			if (rendered)
 			{
@@ -1517,6 +1519,8 @@ TEST_CASE("render in place keeps the surround panner where the file lacks it (#1
 			CHECK(channel.at("pan") == (rendered ? 0.0 : -0.5));
 			CHECK(channel.at("surround").at("front") == (rendered ? 1.0 : -0.5));
 			CHECK(channel.at("surround").at("lfe") == (rendered ? 0.0 : 25.0));
+			CHECK(channel.at("speakerStates") ==
+				(rendered ? Json::object() : Json{{"L", {{"disabled", false}, {"mute", true}, {"solo", false}}}}));
 		}
 }
 

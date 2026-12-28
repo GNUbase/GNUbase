@@ -264,12 +264,14 @@ add_library(gnubase-audiofile STATIC
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
+	audiofile/moviecontainer.h
 	audiofile/moviereader.cpp
 	audiofile/moviereader.h
 	audiofile/reader.cpp
 	audiofile/resampler.cpp audiofile/resampler.h
 	audiofile/rexfile.cpp
 	audiofile/rexfile.h
+	audiofile/videoinfo.cpp audiofile/videoinfo.h
 	audiofile/writer.cpp)
 target_include_directories(gnubase-audiofile PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(gnubase-audiofile PUBLIC gnubase-platform PRIVATE gnubase-decoders gnubase-faad2 gnubase-lame
@@ -396,6 +398,8 @@ add_library(gnubase-engine STATIC
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
 	document/transpose.cpp
+	document/videotrack.cpp
+	document/videotrack.h
 	document/volumecurves.cpp document/volumecurves.h
 	document/volumescale.cpp document/volumescale.h
 	document/warp.cpp document/warp.h
@@ -423,6 +427,8 @@ add_library(gnubase-engine STATIC
 	media/diskspace.cpp media/diskspace.h
 	media/medialibrary.cpp media/medialibrary.h
 	media/png.cpp media/png.h
+	media/video.cpp media/video.h
+	media/videostream.cpp media/videostream.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h

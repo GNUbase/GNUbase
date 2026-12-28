@@ -32,6 +32,7 @@
 namespace gnubase::engine
 {
 	class AudioEngine;
+	class AudioFileReader;
 	class Jobs;
 	struct MeterFrame;
 	class ProjectModel;
@@ -353,6 +354,12 @@ namespace gnubase::engine
 		// For tests: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again, 30 s unless set, 20 rounds at most before it fails (AudioEngine::setOfflineSampleWait). Any thread.
 		void setOfflineSampleWait(std::chrono::milliseconds wait);
+		// For tests: how long an offline render waits before each block for the disk streams before it fails, 30 s
+		// unless set (AudioEngine::setOfflineStreamWait). Any thread.
+		void setOfflineStreamWait(std::chrono::milliseconds wait);
+		// For tests: opens the audio files that tracks, auditions and exports stream with open instead of
+		// AudioFileReader::open, e.g. as a disk that doesn't answer; call it while no command runs.
+		void setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open);
 		// For tests: calls hook on a job's thread after each job.progress the job sends, outside every lock, e.g. to
 		// hold the job there until the test ran what must come before the job goes on (tests/testutils/heldjob.h).
 		// Events and commands go on meanwhile, unlike in a Listener that blocks; job.cancel, project.load and

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/moviereader.h"
+#include "engine/audiofile/moviecontainer.h"
 
 #include <dr_mp3.h>
 
@@ -237,103 +238,6 @@ namespace gnubase::engine::detail
 			time::Samples m_first = 0; // of the blocks' frames, the audio's first
 			time::Samples m_position = 0;
 		};
-
-		uint32_t little(const uint8_t* bytes, int count)
-		{
-			uint32_t value = 0;
-			for (int i = 0; i < count; ++i)
-				value |= static_cast<uint32_t>(bytes[i]) << (8U * static_cast<uint32_t>(i));
-			return value;
-		}
-
-		// An AVI file: RIFF chunks of an ID, a size and the content, in lists. The header list (hdrl) has a list (strl)
-		// for each stream, with its kind (strh) and format (strf); the movie lists (movi) have the streams' data in
-		// chunks named after the stream's number, such as 01wb for the second stream's audio. A file of more than 1 GB
-		// has further RIFF lists (AVIX) with movie lists after the first.
-		class AviParser
-		{
-		public:
-			explicit AviParser(std::FILE* file) : m_file(file) {}
-
-			MovieAudio parse(int64_t fileSize)
-			{
-				chunks(0, fileSize, 0);
-				if (m_stream < 0)
-					throw AudioFileError("no audio");
-				return std::move(m_audio);
-			}
-
-		private:
-			bool readAt(int64_t at, uint8_t* bytes, size_t size)
-			{
-				return seekFile(m_file, at, SEEK_SET) && std::fread(bytes, 1, size, m_file) == size;
-			}
-
-			void chunks(int64_t at, int64_t end, int depth)
-			{
-				std::array<uint8_t, 12> header{};
-				while (at + 8 <= end && readAt(at, header.data(), 8))
-				{
-					const auto is = [&header](const char* id, size_t from = 0)
-					{ return std::memcmp(header.data() + from, id, 4) == 0; };
-					const int64_t content = at + 8;
-					// A recording that was cut off: what there is of it.
-					const int64_t size = std::min<int64_t>(little(header.data() + 4, 4), end - content);
-					if ((is("RIFF") || is("LIST")) && size >= 4 && depth < 5)
-					{
-						if (!readAt(content, header.data() + 8, 4))
-							return;
-						if (is("strl", 8))
-							++m_streams;
-						if (!is("INFO", 8))
-							chunks(content + 4, content + size, depth + 1);
-					}
-					else if (is("strh") && m_stream < 0 && size >= 4)
-					{
-						std::array<uint8_t, 4> kind{};
-						if (readAt(content, kind.data(), kind.size()) && std::memcmp(kind.data(), "auds", 4) == 0)
-							m_stream = m_streams;
-					}
-					else if (is("strf") && m_stream == m_streams)
-					{
-						format(content, size);
-					}
-					else if (m_stream >= 0 && header[0] == '0' + (m_stream / 10) &&
-						header[1] == '0' + (m_stream % 10) && header[2] == 'w' && header[3] == 'b' && size > 0)
-					{
-						m_audio.pieces.push_back({static_cast<uint64_t>(content), static_cast<uint64_t>(size)});
-					}
-					at = content + size + (size % 2);
-				}
-			}
-
-			// A WAVEFORMATEX, or with the tag 0xfffe a WAVEFORMATEXTENSIBLE.
-			void format(int64_t at, int64_t size)
-			{
-				std::array<uint8_t, 40> bytes{};
-				if (size < 16 || !readAt(at, bytes.data(), static_cast<size_t>(std::min<int64_t>(size, 40))))
-					throw AudioFileError("the audio format is cut off");
-				uint32_t tag = little(bytes.data(), 2);
-				if (tag == 0xfffe && size >= 40)
-				{
-					m_audio.channelMask = little(bytes.data() + 20, 4);
-					tag = little(bytes.data() + 24, 2);
-				}
-				if (tag != 1 && tag != 3 && tag != 0x55)
-					throw AudioFileError("its audio (format " + std::to_string(tag) + ") is neither PCM nor MP3");
-				m_audio.mp3 = tag == 0x55;
-				m_audio.floating = tag == 3;
-				m_audio.channels = static_cast<int>(little(bytes.data() + 2, 2));
-				m_audio.sampleRate = little(bytes.data() + 4, 4);
-				m_audio.bits = static_cast<int>(little(bytes.data() + 14, 2));
-				m_audio.isUnsigned = m_audio.bits == 8;
-			}
-
-			std::FILE* m_file;
-			int m_streams = -1; // the number of the stream whose list is read
-			int m_stream = -1;  // the first audio stream
-			MovieAudio m_audio;
-		};
 	}
 
 	int64_t framesOf(const Span& span, double sampleRate, int64_t limit)
@@ -357,17 +261,19 @@ namespace gnubase::engine::detail
 
 	std::unique_ptr<AudioFileReader> openAviReader(File file, const std::string& path)
 	{
-		MovieAudio audio;
+		AviStreams streams;
 		try
 		{
 			if (!seekFile(file.get(), 0, SEEK_END))
 				throw AudioFileError(lastError());
-			audio = AviParser(file.get()).parse(tellFile(file.get()));
+			streams = AviParser(file.get()).parse(tellFile(file.get()));
 		}
 		catch (const AudioFileError& error)
 		{
 			throw AudioFileError("can't read " + path + ": " + error.what());
 		}
-		return openMovieAudio(std::move(file), path, audio);
+		if (streams.audio.pieces.empty())
+			throw AudioFileError("can't read " + path + ": no audio");
+		return openMovieAudio(std::move(file), path, streams.audio);
 	}
 }
