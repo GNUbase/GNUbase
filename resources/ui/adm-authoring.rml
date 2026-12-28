@@ -498,27 +498,14 @@
 		end
 
 		-- Export ADM File (reference manual pp. 850, 1547): the file chosen, then the saved object structure exported.
-		function editor.exportChosen(event)
-			local problem = event.parameters.error
-			if problem ~= nil and tostring(problem) ~= "" then
-				message(problem)
-				return
-			end
-			local path = tostring(event.target_element:GetAttribute("value") or "")
+		-- A failed job shows in the project window's render progress.
+		function editor.exportChosen()
+			local document = editor.document
+			if document == nil then return end
+			local path = tostring(document:GetAttribute("file") or "")
 			if path == "" then return end
 			local ok, result = pcall(function() return gnubase.adm.export{path = path, structure = true} end)
 			message(ok and "" or result)
-			if not ok then return end
-			editor.exportJob = result.job.id
-			editor.exportFinished(gnubase.job.get{job = editor.exportJob}.job) -- a short export can be done already
-		end
-
-		function editor.exportFinished(job)
-			if job == nil or editor.exportJob == nil or job.id ~= editor.exportJob or job.state == "running" then
-				return
-			end
-			editor.exportJob = nil
-			if job.state ~= "done" then message(job.error or "") end
 		end
 
 		function editor.createFromTracks()
@@ -534,10 +521,6 @@
 		end
 
 		local function follow(event)
-			if event.name == "job.finished" then
-				editor.exportFinished(event.data.job)
-				return
-			end
 			if event.name == "project.reset" or event.name == "track.added" or event.name == "track.removed" or
 				event.name == "track.moved" or event.name == "track.reordered" then
 				editor.tracks = nil
@@ -567,7 +550,6 @@
 			editor.objectIdBaseline = {}
 			editor.groupKey = nil
 			editor.tracks = nil
-			editor.exportJob = nil
 			if not editor.subscribed then
 				editor.subscribed = true
 				gnubase.on("adm.changed", follow)
@@ -577,15 +559,15 @@
 				gnubase.on("track.moved", follow)
 				gnubase.on("track.reordered", follow)
 				gnubase.on("track.changed", follow)
-				gnubase.on("job.finished", follow)
 			end
 			message("")
 			editor.refresh()
 		end
 	</script>
 </head>
-<body class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)" onunload="AdmAuthoring.document = nil"
-	onadmexportchosen="AdmAuthoring.exportChosen(event)" data-i18n-document-title="adm.title">
+<body id="adm-authoring" class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)"
+	onunload="AdmAuthoring.document = nil" onadmexportchosen="AdmAuthoring.exportChosen()"
+	data-i18n-document-title="adm.title">
 	<div id="toolbar" class="toolbar">
 		<span data-i18n="adm.format">Format</span>
 		<span id="adm-format" data-i18n="adm.formatDolbyAtmos">Dolby Atmos</span>

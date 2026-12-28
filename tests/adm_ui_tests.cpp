@@ -101,7 +101,12 @@ TEST_CASE("the ADM authoring window sets source tracks, object groups and object
 	test::UiApp app({800, 500});
 	app.appUi().showProject();
 	const auto track = [&app](const std::string& name)
-	{ return app.call("track.add", {{"type", "audio"}, {"name", name}}).at("track").at("id").get<uint64_t>(); };
+	{
+		return app.call("track.add", {{"type", "audio"}, {"name", name}, {"channels", 1}})
+			.at("track")
+			.at("id")
+			.get<uint64_t>();
+	};
 	const uint64_t dialogue = track("Dialogue");
 	const uint64_t music = track("Music");
 	const uint64_t other = track("Other");

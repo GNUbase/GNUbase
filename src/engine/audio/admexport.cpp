@@ -35,7 +35,6 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		constexpr size_t g_maxObjects = 128; // reference manual p. 837
 		constexpr int g_blocksPerSecond = 100;
 
 		// The bed formats of the reference's renderer (p. 839).
@@ -274,11 +273,12 @@ namespace gnubase::engine
 		scene.frames = end - start;
 		std::set<ObjectId> inBed;
 		std::map<int, std::string> inputs; // the renderer input and the item that uses it
-		const auto useInputs = [&inputs](const std::string& name, int objectId, int count)
+		const auto useInputs = [&inputs, structure](const std::string& name, int objectId, int count)
 		{
 			require(objectId >= 1 && objectId + count - 1 <= 128,
-				name + " needs " + std::to_string(count) + " renderer inputs from object ID " +
-					std::to_string(objectId) + ", beyond 128");
+				structure ? name + " needs " + std::to_string(count) + " renderer inputs from object ID " +
+						std::to_string(objectId) + ", beyond 128"
+						  : "the bed and objects need more than the renderer's 128 inputs");
 			for (int input = objectId; input < objectId + count; ++input)
 			{
 				const auto used = inputs.find(input);
@@ -341,8 +341,6 @@ namespace gnubase::engine
 				scene.objects.push_back(
 					{count == 1 ? name : name + (source == 0 ? " L" : " R"), objectId + source, {}});
 		}
-		require(scene.objects.size() <= g_maxObjects, "a file has at most 128 objects");
-
 		// The bed as it plays, and the objects after their faders but before their panners, whose settings are
 		// metadata.
 		const auto folder = std::make_shared<RenderFolder>();
@@ -412,7 +410,10 @@ namespace gnubase::engine
 				"one "
 				"file channel per speaker. objects are up to 128 mono objects: each entry's channel (an audio, "
 				"instrument, group or effect channel; a stereo one makes two objects) is written after its fader and "
-				"before its panner, with name, its track's by default. Where the channel's surround panner puts it "
+				"before its panner, with name, its track's by default. The bed and objects share the renderer's 128 "
+				"inputs: the bed takes one per speaker and each object one per channel, so a ten-channel bed leaves "
+				"118 "
+				"objects (reference manual p. 838), and more is refused. Where the channel's surround panner puts it "
 				"(pan "
 				"and channel.set's surround front, height, width and rotation, with their automation in steps of 10 "
 				"ms) "
@@ -423,10 +424,12 @@ namespace gnubase::engine
 				"With structure true, no bed or objects are given: the bed and the objects of the ADM object "
 				"structure saved with the project are exported, from their source tracks and names. Each item's "
 				"objectId is the renderer input of its first channel: the bed takes one input per speaker of its "
-				"format and a stereo source two, the inputs after its object ID. The bed's channels come first in the "
-				"file, then the objects by object ID, and each audio object's ID is 0x1000 plus its renderer input. "
-				"An item without a source track, or whose renderer inputs pass 128 or overlap another item's, is "
-				"refused. "
+				"format and a stereo source two, the inputs after its object ID. The bed and objects together pass 128 "
+				"renderer inputs the same way. The bed's channels come first in the file, then the objects by object "
+				"ID, "
+				"and each audio object's ID is 0x1000 plus its renderer input. An item without a source track, or "
+				"whose "
+				"renderer inputs pass 128 or overlap another item's, is refused. "
 				"Refused where mixdown.export is. Returns a cancellable job immediately, whose result has the file's "
 				"absolute path, frames, channels and number of objects.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["path"], "properties": {

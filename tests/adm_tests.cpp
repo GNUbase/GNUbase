@@ -593,7 +593,7 @@ TEST_CASE("ADM objects come from selected tracks, groups and names, and the stru
 	REQUIRE(structure.at("objects").size() == 3);
 	CHECK(structure.at("objects").at(1) ==
 		Json{{"id", structure.at("objects").at(1).at("id")}, {"bed", false}, {"name", "Drums"}, {"track", drums},
-			{"group", ""}, {"objectId", 2}});
+			{"group", ""}, {"objectId", 3}});
 	CHECK(structure.at("objects").at(2).at("name") == "Bass");
 	CHECK(structure.at("objects").at(2).at("track") == bass);
 	const ObjectId drumsObject = structure.at("objects").at(1).at("id").get<ObjectId>();
@@ -628,7 +628,7 @@ TEST_CASE("ADM objects come from selected tracks, groups and names, and the stru
 	structure = f.call("adm.remove", {{"objects", {bassObject, loose}}});
 	CHECK(structure.at("objects").size() == 2);
 	structure = f.call("adm.addObjects");
-	CHECK(structure.at("objects").at(2).at("objectId") == 3); // the lowest free ID
+	CHECK(structure.at("objects").at(2).at("objectId") == 5); // the lowest free ID after the other items' inputs
 
 	// Undo takes back the addition and the removal, redo makes them again.
 	run(client, "history.undo");
@@ -718,4 +718,107 @@ TEST_CASE("a loaded ADM structure drops what can't be used", "[unit]")
 	CHECK((loaded.adm.objects.at(2).objectId >= 1 && loaded.adm.objects.at(2).objectId <= 128));
 	CHECK(loaded.adm.objects.at(2).objectId != loaded.adm.objects.at(0).objectId);
 	CHECK(!warnings.empty());
+}
+
+TEST_CASE("automatic ADM object IDs leave room for each item's renderer inputs", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	// The manual's example (pp. 843-844): a 7.1.2 group bed, four mono dialogue tracks and a stereo track, with no
+	// object ID set by hand.
+	const Json bedTrack = run(client, "track.add", {{"type", "group"}, {"name", "Bed 7.1.2"}, {"format", "7.1.2"}});
+	run(client, "channel.set", {{"channel", bedTrack.at("channel").at("id")}, {"output", session.room}});
+	std::vector<ObjectId> sources;
+	for (int i = 1; i <= 4; ++i)
+	{
+		const Json track =
+			run(client, "track.add", {{"type", "audio"}, {"name", "DIA " + std::to_string(i)}, {"channels", 1}});
+		run(client, "channel.set", {{"channel", track.at("channel").at("id")}, {"output", session.room}});
+		sources.push_back(track.at("track").at("id").get<ObjectId>());
+	}
+	const Json stereo = run(client, "track.add", {{"type", "audio"}, {"name", "Wide"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", stereo.at("channel").at("id")}, {"output", session.room}});
+	sources.push_back(stereo.at("track").at("id").get<ObjectId>());
+
+	Json structure = run(client, "adm.addBed", {{"name", "Main Bed"}});
+	const ObjectId bed = structure.at("objects").at(0).at("id").get<ObjectId>();
+	CHECK(structure.at("objects").at(0).at("objectId") == 1);
+	structure = run(client, "adm.set", {{"object", bed}, {"track", bedTrack.at("track").at("id")}});
+	CHECK(structure.at("objects").at(0).at("objectId") == 1); // the 7.1.2 bed takes inputs 1 to 10
+	structure = run(client, "adm.createFromTracks", {{"tracks", sources}});
+	REQUIRE(structure.at("objects").size() == 6);
+	for (size_t i = 1; i <= 4; ++i)
+		CHECK(structure.at("objects").at(i).at("objectId") == static_cast<int>(10 + i));
+	CHECK(structure.at("objects").at(5).at("objectId") == 15); // the stereo object takes 15 and 16
+
+	const fs::path path = session.dir.path() / "automatic.wav";
+	const Json job =
+		run(client, "adm.export", {{"path", path.u8string()}, {"structure", true}, {"start", 0}, {"end", 100}})
+			.at("job");
+	const Json done = gnubase::test::waitForJob(client, job.at("id").get<uint64_t>());
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("channels") == 16);
+	CHECK(done.at("result").at("objects") == 6);
+
+	// A structure with two stereo sources gives them inputs 1 to 2 and 3 to 4.
+	Structure f;
+	const auto track = [&f](const std::string& name)
+	{
+		return f.call("track.add", {{"type", "audio"}, {"name", name}, {"channels", 2}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const Json created = f.call("adm.createFromTracks", {{"tracks", {track("Left"), track("Right")}}});
+	CHECK(created.at("objects").at(0).at("objectId") == 1);
+	CHECK(created.at("objects").at(1).at("objectId") == 3);
+}
+
+TEST_CASE("adm.set moves an ADM object's ID when a wider source no longer fits", "[integration]")
+{
+	Structure f;
+	const auto track = [&f](const std::string& name, int channels)
+	{
+		return f.call("track.add", {{"type", "audio"}, {"name", name}, {"channels", channels}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const ObjectId mono = track("Mono", 1);
+	const ObjectId stereo = track("Stereo", 2);
+	const ObjectId otherStereo = track("Other", 2);
+	Json structure = f.call("adm.addObjects", {{"count", 2}});
+	const ObjectId first = structure.at("objects").at(0).at("id").get<ObjectId>();
+	const ObjectId second = structure.at("objects").at(1).at("id").get<ObjectId>();
+	structure = f.call("adm.set", {{"object", first}, {"track", mono}});
+	CHECK(Structure::find(structure, first).at("objectId") == 1);
+	structure = f.call("adm.set", {{"object", second}, {"track", stereo}});
+	CHECK(Structure::find(structure, second).at("objectId") == 2); // inputs 2 and 3 fit
+	// Widening the first no longer fits over the second at 2: it moves to the first free pair, inputs 4 and 5.
+	structure = f.call("adm.set", {{"object", first}, {"track", otherStereo}});
+	CHECK(Structure::find(structure, first).at("objectId") == 4);
+	CHECK(Structure::find(structure, second).at("objectId") == 2);
+}
+
+TEST_CASE("adm.export limits the bed and objects together to 128 renderer inputs", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	Json objects = Json::array();
+	for (int i = 0; i < 62; ++i)
+	{
+		const ObjectId channel =
+			run(client, "track.add", {{"type", "audio"}, {"name", "Object " + std::to_string(i)}, {"channels", 2}})
+				.at("channel")
+				.at("id")
+				.get<ObjectId>();
+		objects.push_back({{"channel", channel}});
+	}
+	const fs::path path = session.dir.path() / "too-many.wav";
+	const std::string message = reject(
+		client, {{"path", path.u8string()}, {"bed", session.bed}, {"objects", objects}, {"start", 0}, {"end", 100}});
+	CHECK_THAT(message, ContainsSubstring("128"));
+	CHECK(message.find("object ID 129") == std::string::npos);
+	CHECK(!fs::exists(path));
 }
