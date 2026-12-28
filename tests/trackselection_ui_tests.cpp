@@ -402,6 +402,14 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	app.call("track.move", {{"track", inside.track}, {"parent", folder.track}, {"index", 0}});
 	project.settle(); // the list has as many rows as before
 	project.list.setFolded(folder.track, true);
+	// Until the list knows that the track is inside, and has the engine's answer, which would fold the folder again.
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const std::vector<uint64_t>& lanes = project.display.laneTracks();
+			return std::find(lanes.begin(), lanes.end(), inside.track) == lanes.end();
+		}));
+	project.settle();
 	project.list.selectAdded({inside.track});
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(!project.list.folded(folder.track));
