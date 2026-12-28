@@ -1960,7 +1960,8 @@ namespace gnubase::app
 					{"inspectorPatch", parameters.value("inspectorPatch", false)},
 					{"inspectorVolumePan", parameters.value("inspectorVolumePan", false)},
 					{"automation", parameters.value("automation", false)},
-					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)}};
+					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)},
+					{"delay", parameters.value("delay", false)}};
 				if (parameters.value("locatorRange", false))
 				{
 					const auto left = static_cast<int64_t>(parameters.at("left").get<double>());

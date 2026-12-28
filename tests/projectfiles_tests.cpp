@@ -4635,6 +4635,26 @@ TEST_CASE(
 	CHECK(!shown(app, "#project-error-dialog"));
 }
 
+TEST_CASE("an export that plays a missing file as silence says so", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const Json media =
+		app.call("media.add",
+			   {{"path", utf8(dir.path() / "gone.wav")}, {"sampleRate", 48000.0}, {"channels", 2}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	app.call("mixdown.export", {{"folder", utf8(dir.path())}, {"name", "mix"}, {"start", 0}, {"end", 4800}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#project-error-dialog"); }));
+	CHECK(errorMessage(app) ==
+		"These audio files are missing, so the rendered audio has silence in their place: gone.wav.");
+	CHECK(fs::exists(dir.path() / "mix.wav"));
+}
+
 TEST_CASE("a backup that couldn't read a folder in the Mixdown folder counts it as a folder", "[ui]")
 {
 	test::UiApp app({900, 640});

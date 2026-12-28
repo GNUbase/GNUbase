@@ -987,6 +987,7 @@
 	"preferences.defaults": "Standardwerte",
 	"preferences.doubleClickOpensEditor": "Doppelklick öffnet Editor",
 	"preferences.exportAutomation": "Automation exportieren",
+	"preferences.exportDelay": "Verzögerung exportieren",
 	"preferences.exportInspectorPatch": "Inspector-Patch exportieren",
 	"preferences.exportInspectorVolumePan": "Inspector-Lautstärke/Pan exportieren",
 	"preferences.exportInserts": "Inserts exportieren",

@@ -15,6 +15,7 @@
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/pseudolocale.h"
 #include "ui/rmlui.h"
 #include "ui/themes.h"
 #include "ui/tracklist.h"
@@ -4696,4 +4697,186 @@ TEST_CASE("the MIDI tracks' Output Group and Channel Width sets the width of the
 	CHECK(again.value("#output-width") == "142");
 	again.ok();
 	CHECK(tracks.app.call("settings.get", {{"key", "ui.trackWidths"}}).at("value").at("output") == 142);
+}
+
+TEST_CASE("the track list has no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	const Json controls = {{"audio",
+							   Json::array({"mute", "solo", "record", "monitor", "read", "write", "trim", "timeBase",
+								   "lock", "volume", "pan", "channelConfiguration", "latencyCompensation"})},
+		{"instrument",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
+				"program", "editInstrument", "instrument", "editInPlace", "latencyCompensation"})},
+		{"midi",
+			Json::array({"mute", "solo", "record", "monitor", "read", "write", "timeBase", "lock", "volume", "pan",
+				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"})},
+		{"folder", Json::array({"mute", "solo", "read", "write", "timeBase", "lock", "volume", "pan", "groupEditing"})},
+		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
+		{"marker",
+			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
+				"markerZoom"})},
+		{"ruler", Json::array({"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"})},
+		{"chord", Json::array({"chordRecord", "chordMute", "chordAudition", "showScales", "timeBase"})},
+		{"transpose", Json::array({"transposeMute", "keepInOctave", "transposeLock", "timeBase"})},
+		{"arranger",
+			Json::array(
+				{"arrangerChain", "arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor", "timeBase"})},
+		{"signature", Json::array({"signatureLock", "signatureOptions"})}};
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto add = [&app](const Json& parameters) { return app.call("track.add", parameters); };
+	const Json audioAdded = add({{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t audio = audioAdded.at("track").at("id").get<uint64_t>();
+	const uint64_t audioChannel = audioAdded.at("channel").at("id").get<uint64_t>();
+	const uint64_t instrument = add({{"type", "instrument"}, {"name", "Keys"}, {"instrument", "testSynth"}})
+									.at("track")
+									.at("id")
+									.get<uint64_t>();
+	const Json midiAdded = add({{"type", "midi"}, {"name", "Bass"}});
+	const uint64_t midi = midiAdded.at("track").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", midiAdded.at("channel").at("id")}, {"midiPort", "ghost/out/X"}});
+	app.call("channel.set", {{"channel", midiAdded.at("channel").at("id")}, {"device", "Gone"}});
+	const Json otherMidi = add({{"type", "midi"}, {"name", "Jack"}});
+	const uint64_t secondMidi = otherMidi.at("track").at("id").get<uint64_t>();
+	app.call("channel.set", {{"channel", otherMidi.at("channel").at("id")}, {"device", "Rack"}});
+	app.call("channel.set", {{"channel", otherMidi.at("channel").at("id")}, {"program", 3}});
+	add({{"type", "folder"}, {"name", "Group"}, {"groupChannel", true}});
+	add({{"type", "tempo"}});
+	const uint64_t marker = add({{"type", "marker"}}).at("track").at("id").get<uint64_t>();
+	app.call("marker.add", {{"track", marker}, {"position", 0}, {"name", "Intro"}});
+	const uint64_t ruler = add({{"type", "ruler"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t signature = add({{"type", "signature"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t chord = add({{"type", "chord"}}).at("track").at("id").get<uint64_t>();
+	add({{"type", "transpose"}});
+	const uint64_t arranger = add({{"type", "arranger"}}).at("track").at("id").get<uint64_t>();
+	app.call("arranger.add", {{"position", 0}, {"end", 4 * g_quarter}});
+	app.call("arranger.addChain", {{"name", "Short"}});
+	app.call("trackVersion.add", {{"tracks", Json::array({audio})}});
+	const Json slot =
+		app.call("plugin.insert", {{"channel", audioChannel}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	app.call(
+		"automationLane.add", {{"track", audio}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#track-list listitem").size() == 12; }));
+	app.appUi().trackList()->select({audio});
+	app.keys().run("track.toggleAutomationSelected", Json::object(), app.main(), nullptr);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto selectOptions = [&app](const std::string& selector)
+	{
+		const Json found = elements(app, selector);
+		return found.empty() ? Json::array() : found.at(0).value("options", Json::array());
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !elements(app, row(audio) + " .automation-row").empty() &&
+				selectOptions(row(instrument) + " select[control=program]").size() == 3 &&
+				selectOptions(row(signature) + " select[control=signatureOptions]").size() == 7 &&
+				selectOptions(row(ruler) + " select[control=timeFormat]").size() == 5 &&
+				selectOptions(row(marker) + " select[control=markerLocate]").size() == 2 &&
+				selectOptions(row(chord) + " select[control=chordAudition]").size() >= 2 &&
+				selectOptions(row(arranger) + " select[control=arrangerChain]").size() >= 2 &&
+				selectOptions(row(midi) + " select[control=output]").size() >= 4;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto audit = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit("#track-list");
+
+	// The options with names beside fixed entries: the names are user data, the fixed entries translated.
+	const auto option = [&app](const std::string& selector, const std::string& value) -> Json
+	{
+		const Json found = elements(app, selector);
+		if (found.empty())
+			return {};
+		for (const Json& each : found.at(0).value("options", Json::array()))
+			if (each.at("value") == value)
+				return each;
+		return {};
+	};
+	const std::string output = row(midi) + " select[control=output]";
+	CHECK(option(output, "0").value("text", std::string()) == ui::pseudoLocalize("Not Connected"));
+	CHECK(option(output, "ghost/out/X").value("userData", false));
+	CHECK(option(output, "device:Rack").value("userData", false));
+	CHECK(option(output, "device:Gone").value("userData", false));
+	CHECK(option(output, "device:Rack").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputDevice", {{"name", "Rack"}}));
+	CHECK(option(output, "device:Gone").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputNotInstalled", {{"name", "Gone"}}));
+	CHECK(option(output, "ghost/out/X").value("text", std::string()) ==
+		app.appUi().strings().text("trackList.outputUnavailable", {{"name", "ghost/out/X"}}));
+	CHECK(test::selectedOption(app, row(instrument) + " select[control=program]") == ui::pseudoLocalize("No Program"));
+	CHECK(test::selectedOption(app, row(secondMidi) + " select[control=program]") ==
+		app.appUi().strings().text("midiDevices.program", {{"program", "4"}}));
+	CHECK(test::selectedOption(app, row(signature) + " select[control=signatureOptions]") ==
+		ui::pseudoLocalize("Options"));
+
+	// The Switch Presets menu without and with a user preset.
+	const auto click = [&app](const std::string& selector)
+	{
+		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	click("#switch-track-presets");
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#track-presets-menu menuitem[disabled]").empty(); }));
+	audit("#track-presets-menu");
+	CHECK(elements(app, "#track-presets-menu menuitem[disabled]").at(0).value("text", std::string()) ==
+		ui::pseudoLocalize("No Presets"));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("settings.set", {{"key", "ui.trackControlPresets"}, {"value", {{"Mine", Json::object()}}}});
+	app.shell().step(std::chrono::milliseconds(0));
+	click("#switch-track-presets");
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#track-presets-menu menuitem[preset=Mine]").empty(); }));
+	audit("#track-presets-menu");
+	CHECK(elements(app, "#track-presets-menu menuitem[preset=Mine]").at(0).at("attributes").contains("data-i18n-user"));
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The automation parameter selector, with its user parameter name and the plugin's group in its own span.
+	click(row(audio) + " .automation-parameter");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, "#automation-parameter-menu");
+			return !found.empty() && found.at(0).at("visible").get<bool>();
+		}));
+	audit("#automation-parameter-menu");
+	const Json search = elements(app, "#automation-parameter-menu .automation-search");
+	REQUIRE(search.size() == 1);
+	CHECK(search.at(0).at("attributes").value("placeholder", std::string()) == ui::pseudoLocalize("Search"));
+	CHECK(!elements(app, "#automation-parameter-menu menuitem[automation-function=onlyPlugin]").empty());
+	app.ui().key(std::nullopt, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// The undo steps the track list names itself.
+	const auto lastAction = [&app]
+	{
+		const Json history = app.call("history.get");
+		return history.at("steps").at(history.at("position").get<size_t>() - 1).at("action").get<std::string>();
+	};
+	for (const auto& [action, text] :
+		{std::pair{"track.muteSelected", "Mute Tracks"}, std::pair{"track.soloSelected", "Solo Tracks"},
+			std::pair{"track.recordEnableSelected", "Record Enable Tracks"},
+			std::pair{"track.monitorSelected", "Monitor Tracks"},
+			std::pair{"track.writeSelected", "Write Automation of Tracks"}})
+	{
+		INFO(action);
+		const int64_t before = app.call("history.get").at("position").get<int64_t>();
+		app.keys().run(action, Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return app.call("history.get").at("position").get<int64_t>() == before + 1; }));
+		CHECK(lastAction() == ui::pseudoLocalize(text));
+	}
 }

@@ -2959,6 +2959,14 @@ namespace gnubase::engine
 	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
 	time::Samples delaySamples(const Project& project, const Channel& channel);
 
+	// The tick that plays delay samples after another one, or before it if delay is negative: at any tempo the same
+	// time later. It can lie before the project's start, where nothing plays.
+	time::Ticks delayedTicks(const Project& project, time::Ticks tick, time::Samples delay);
+
+	// By how many samples a delay moves a note that starts at a tick: not to before the project's start, where the
+	// note plays with its whole length.
+	time::Samples noteDelay(const Project& project, time::Ticks start, time::Samples delay);
+
 	// The project's video tracks (#198), in track list order from top to bottom.
 	std::vector<ObjectId> videoTracks(const Project& project);
 

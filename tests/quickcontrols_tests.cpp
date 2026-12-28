@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -1472,6 +1473,39 @@ TEST_CASE("one movement of the quick controls' remote control is one undo step",
 	const Json revision = run(client, "project.revision");
 	send(20000.0, 100, 1);
 	CHECK(run(client, "project.revision") == revision);
+}
+
+TEST_CASE("pick-up of the quick controls' remote control waits for what the automation plays", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const TestTrack track = addTrack(client, "audio");
+	assign(client, track.track, 0, Json{{"type", "pan"}});
+	run(client, "quickControl.setRemote",
+		{{"pickup", true},
+			{"controls",
+				Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr,
+					nullptr, nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", track.track}});
+	const Json lane =
+		run(client, "automationLane.add", {{"track", track.track}, {"target", {{"type", "pan"}}}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")}, {"points", {{{"position", 0}, {"value", 0.5}, {"shape", "step"}}}}});
+	const auto move = [&](const std::vector<int>& values)
+	{
+		Json events = Json::array();
+		for (const int value : values)
+			events.push_back({{"channel", 0}, {"controller", 7}, {"value", value}});
+		run(client, "quickControl.remoteInput", {{"events", events}});
+		return run(client, "parameter.get", {{"channel", track.channel}, {"target", {{"type", "pan"}}}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	// The played value is at 95 of 127, the static one at 64.
+	CHECK(move({0, 90}) == 0.0);
+	CHECK(std::abs(move({97, 98, 100}) - ((100.0 / 127.0 * 2.0) - 1.0)) < 1e-9);
 }
 
 TEST_CASE("quickControl.remoteInput ignores events from a port other than the remote control input", "[unit]")

@@ -165,13 +165,20 @@ namespace gnubase::ui
 				select->SetValue(value);
 		}
 
+		void markUserOptions(Rml::Element* element, const std::function<bool(const std::string&)>& user)
+		{
+			if (element == nullptr)
+				return;
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(element))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i); option != nullptr &&
+						!option->HasAttribute("data-i18n-user") && user(option->GetAttribute<Rml::String>("value", "")))
+						option->SetAttribute("data-i18n-user", "");
+		}
+
 		void markUserOptions(Rml::Element& element)
 		{
-			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&element))
-				for (int i = 0; i < list->GetNumOptions(); ++i)
-					if (Rml::Element* option = list->GetOption(i);
-						option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
-						option->SetAttribute("data-i18n-user", "");
+			markUserOptions(&element, [](const std::string& value) { return !value.empty(); });
 		}
 	}
 

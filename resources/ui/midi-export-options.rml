@@ -74,6 +74,7 @@
 			{"midi-export-markers", "midi.exportMarkers"},
 			{"midi-export-type0", "midi.exportType0"},
 			{"midi-export-locator-range", "midi.exportLocatorRange"},
+			{"midi-export-delay", "midi.exportDelay"},
 		}
 
 		function dialog.load(document)
@@ -103,6 +104,7 @@
 				automation = checked(document, "midi-export-automation"),
 				inserts = checked(document, "midi-export-inserts"),
 				sends = checked(document, "midi-export-sends"),
+				delay = checked(document, "midi-export-delay"),
 				left = transport.left,
 				right = transport.right,
 			}
@@ -149,6 +151,10 @@
 		<div class="row">
 			<label for="midi-export-locator-range" data-i18n="preferences.exportLocatorRange">Export Locator Range</label>
 			<input type="checkbox" id="midi-export-locator-range"/>
+		</div>
+		<div class="row">
+			<label for="midi-export-delay" data-i18n="preferences.exportDelay">Export includes Delay</label>
+			<input type="checkbox" id="midi-export-delay"/>
 		</div>
 		<div class="row">
 			<div id="midi-export-message"/>

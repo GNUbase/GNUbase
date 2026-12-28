@@ -60,6 +60,7 @@ namespace gnubase::engine
 			{
 				throw std::logic_error("no job to run " + name);
 			}
+			void missingFile(const std::string& /*path*/) override {}
 		};
 
 		plugins::PluginRef pluginOf(Engine& engine, const Json& settings)
