@@ -158,21 +158,24 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   `midiDevice.set` refuses a control whose parameter isn't there.
 - **Snapshots** (pp. 21–22). `midiDevice.storeSnapshot` keeps the values that the parameters, and the controls with a
   controller of their own, have now, or with `node` only those of the parameters in and below a node (a channel's
-  snapshot), as one of the device's `snapshots`; `midiDevice.recallSnapshot` sets and sends them. The reference decides
+  snapshot), as one of the device's `snapshots`; `midiDevice.recallSnapshot` sets and sends them. A value that has left
+  its range since is left out, and when a formula fails, nothing is sent and every old value stays. The reference decides
   once, when a device is made, whether it can have snapshots; GNUbase's always can. The panel window's first row lists
   them: choosing one recalls it, the plus button stores one with the name typed or a numbered one, the minus button
-  removes the one chosen. After a control moved it shows No Snapshot.
+  removes the one chosen. After a control moved, here or elsewhere, it shows No Snapshot, as it does when recalling
+  fails.
 - **The Device Structure window** (pp. 7–8, 28–32): the panel window's Edit Device opens it
   (`resources/ui/midi-device-structure.rml`, the Lua function `gnubase.ui.openDeviceStructure{device}`). Its tree has
   the nodes with their parameters, and beside it are the properties of the one selected. Add Subnode and Add Parameter
-  add to the node selected, Remove removes the selection (a node with what is below it; parameters that others share
-  stay with them), and Move takes a parameter to another node, where the reference drags it. Create SysEx gives the
+  add to the node selected, Remove, or Delete or Backspace in the tree, removes the selection (a node with what is below
+  it; parameters that others share stay with them), and Move takes a parameter to another node, where the reference drags it. Create SysEx gives the
   parameter a new message, whose bytes are typed as hexadecimal numbers and whose values are rows below them; Message
   shows what the parameter sends since the last Apply, or why it can't. Unlike in the reference, a message can be
   edited later, for every parameter that sends it; Apply drops messages that none sends. Create Multiple makes the
   selection once for each value of a variable's range: nodes that share the parameters, each with its value of the
-  variable (or its MIDI channel, for the variable `channel`), or parameters in whose formulas the value replaces the
-  variable. Panels' controls and snapshots follow nodes and parameters that are renamed or moved here. Like the Edit
+  variable (or its MIDI channel, for the variable `channel`), but without the subnodes, which only the first keeps, or
+  parameters in whose formulas the value replaces the variable. Panels' controls and snapshots follow nodes and
+  parameters that are renamed or moved here, and snapshots lose the values of those removed. Like the Edit
   Panel window, whose rows assign a parameter to a control (Parameter), it works on a copy until Apply.
 
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
@@ -195,8 +198,9 @@ and undo.
   parameters and Roland's checksum to the device's output, values over several bytes and several in one, everything
   that `midiDevice.set` refuses, controls with one parameter moving together, snapshots stored, replaced and recalled,
   and Export Setup writing all of it. `tests/mididevices_ui_tests.cpp`: the Device Structure window building nodes and
-  SysEx parameters with Create Multiple, assigning one to a control, the snapshots' row, and renames that controls and
-  snapshots follow.
+  SysEx parameters with Create Multiple, assigning one to a control, the snapshots' row (also with moves elsewhere,
+  recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters renamed,
+  moved and removed, which controls and snapshots follow.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's

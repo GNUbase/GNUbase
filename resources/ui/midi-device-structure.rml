@@ -377,12 +377,19 @@
 		end
 
 		local function showChoices(document, parameter, owner)
-			local options = {'<option value="controller">' .. escape(translate("panelEditor.controller")) .. "</option>"}
+			-- inner_rml adds to a list's options.
+			local function fill(id, options)
+				local select = document:GetElementById(id)
+				Element.As.ElementFormControlSelect(select):RemoveAll()
+				select.inner_rml = table.concat(options)
+			end
+			local options = {'<option value="controller"' .. (parameter.sysex == nil and " selected" or "") .. ">" ..
+				escape(translate("panelEditor.controller")) .. "</option>"}
 			for i, message in ipairs(root.messages) do
 				options[#options + 1] = '<option value="' .. i .. '"' .. (message == parameter.sysex and " selected" or "") ..
 					' data-i18n-user="">' .. escape(message.name) .. "</option>"
 			end
-			document:GetElementById("transmission").inner_rml = table.concat(options)
+			fill("transmission", options)
 			-- Where the parameter can go: the nodes with parameters of their own, by their place in the tree.
 			options = {}
 			for i, row in ipairs(rows) do
@@ -391,7 +398,7 @@
 						' data-i18n-user="">' .. escape(row.node.name) .. "</option>"
 				end
 			end
-			document:GetElementById("parameter-node").inner_rml = table.concat(options)
+			fill("parameter-node", options)
 		end
 
 		-- The message that the parameter sends at the value it has, as the setting has it: what Apply wrote last.
@@ -568,12 +575,23 @@
 						heirs[original] = each
 						each.parameters = original.parameters
 						for _, own in ipairs(each.parameters) do
-							own.savedNode, own.saved = each, each.saved and own.saved
+							if own.savedNode == original then -- not one moved there since
+								own.savedNode, own.saved = each, each.saved and own.saved
+							end
 						end
 					end
 				end
 			end)
 			showTree(document, parent)
+		end
+
+		-- Delete and Backspace in the tree remove what is selected (MIDI Devices p. 7).
+		function DeviceStructure.key(document, event)
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			if pressed == keys.DELETE or pressed == keys.BACK then
+				event:StopPropagation()
+				DeviceStructure.remove(document)
+			end
 		end
 
 		-- Create Multiple (MIDI Devices pp. 29-32): the selection once for each value of the variable. Nodes share the
@@ -762,7 +780,7 @@
 			-- A shared parameter is also in the nodes that share it.
 			eachNode(function(node, path)
 				for _, parameter in ipairs(node.sameAs and node.saved and node.sameAs.parameters or {}) do
-					if parameter.saved ~= nil then
+					if parameter.saved ~= nil and parameter.savedNode == node.sameAs then
 						places[node.saved .. "\n" .. parameter.saved] = {path, parameter.name}
 					end
 				end
@@ -797,9 +815,11 @@
 				local parameters = {}
 				for path, values in pairs(snapshot.parameters or {}) do
 					for name, value in pairs(values) do
-						local place = places[path .. "\n" .. name] or {path, name}
-						parameters[place[1]] = parameters[place[1]] or {}
-						parameters[place[1]][place[2]] = value
+						local place = places[path .. "\n" .. name]
+						if place then -- else the parameter is gone, and another may have its name now
+							parameters[place[1]] = parameters[place[1]] or {}
+							parameters[place[1]][place[2]] = value
+						end
 					end
 				end
 				snapshot.parameters = parameters
@@ -823,6 +843,7 @@
 			if not ok then
 				local own = type(result) == "table" and result.problem
 				report(document, "device-structure-message", own or tostring(result), not own)
+				showProperties(document) -- clean took the removed rows out
 				return
 			end
 			report(document, "device-structure-message", "")
@@ -847,7 +868,7 @@
 		<div class="dialog-titlebar" data-i18n="deviceStructure.title">Device Structure</div>
 		<div class="columns">
 			<listview id="device-tree" title="Device Structure" data-i18n-title="deviceStructure.title"
-				onchange="DeviceStructure.select(document)"/>
+				onchange="DeviceStructure.select(document)" onkeydown="DeviceStructure.key(document, event)"/>
 			<div id="device-properties">
 				<div id="node-properties">
 					<div class="row">

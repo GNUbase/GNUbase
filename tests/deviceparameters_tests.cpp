@@ -335,6 +335,33 @@ TEST_CASE(
 	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Other"}}),
 		ContainsSubstring("no snapshot Other"));
 
+	// Values that left their range are neither sent nor kept: the parameter and the control keep what they have.
+	Json narrow = tutorialNodes();
+	narrow[4]["parameters"][0]["max"] = 90;
+	Json narrowPanel = panel;
+	narrowPanel["controls"][3]["max"] = 25;
+	rack.set({{"nodes", narrow}, {"panels", {narrowPanel}}});
+	rack.run("midiDevice.sendControl", move("Knob", 50));
+	rack.run("midiDevice.sendControl", move("Cutoff", 5));
+	rack.take(2);
+	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	CHECK(rack.take(4).size() == 4); // the SysEx parameters only
+	CHECK(values().at("Knob") == 50);
+	CHECK(values().at("Cutoff") == 5);
+
+	// A formula that fails keeps all of the snapshot's values out, also those before it.
+	Json failing = tutorialNodes();
+	failing[4]["parameters"].push_back({{"name", "Bad"}, {"sysex", "DataSet1"}, {"values", {{"DevID", "Missing"}}}});
+	rack.set({{"nodes", failing}, {"panels", {panel}}});
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Bad"}});
+	rack.run("midiDevice.sendControl", move("Knob", 51));
+	rack.take(1);
+	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Bad"}}),
+		ContainsSubstring("names Missing"));
+	CHECK(rack.take(0).empty());
+	CHECK(values().at("Knob") == 51);
+	rack.set({{"nodes", tutorialNodes()}, {"panels", {panel}}, {"snapshots", device.at("snapshots")}});
+
 	// A control's parameter has to be there, and the control has no controller or range of its own.
 	CHECK_THAT(rack.refused({{"nodes", Json::array()}}), ContainsSubstring("Knob of Main is assigned to"));
 	Json both = panel;

@@ -211,27 +211,40 @@ namespace gnubase::engine
 		const Json controls = snapshot.value("controls", Json::object());
 		Json keptParameters = m_parameterValues.value(name, Json::object());
 		Json keptControls = m_panelValues.value(name, Json::object());
-		keptParameters.merge_patch(parameters);
-		keptControls.merge_patch(controls);
-		// In the device's order, of what it still has: a value that no longer fits is left out.
+		// In the device's order, of what it still has: a value that no longer fits is left out, and the old one stays.
 		std::vector<std::vector<uint8_t>> messages;
 		for (const Json& node : device.value("nodes", Json::array()))
 		{
 			const auto path = node.at("path").get<std::string>();
 			const Json restored = parameters.value(path, Json::object());
-			const Json values = nodeValues(device, path, keptParameters);
+			std::vector<std::pair<const Json*, int>> sent;
 			for (const Json& parameter : midi::deviceParameters(device, path))
-				if (const auto value = restored.find(parameter.at("name").get<std::string>());
-					value != restored.end() && inRange(parameter, value->get<int>()))
-					messages.push_back(midi::parameterMessage(device, path, parameter, value->get<int>(), values));
+			{
+				const auto parameterName = parameter.at("name").get<std::string>();
+				const auto value = restored.find(parameterName);
+				if (value == restored.end() || !inRange(parameter, value->get<int>()))
+					continue;
+				keptParameters[path][parameterName] = *value;
+				sent.emplace_back(&parameter, value->get<int>());
+			}
+			// Once all are there, as a formula may name another parameter.
+			const Json values = nodeValues(device, path, keptParameters);
+			for (const auto& [parameter, value] : sent)
+				messages.push_back(midi::parameterMessage(device, path, *parameter, value, values));
 		}
 		for (const Json& panel : device.value("panels", Json::array()))
 		{
-			const Json restored = controls.value(panel.at("name").get<std::string>(), Json::object());
+			const auto panelName = panel.at("name").get<std::string>();
+			const Json restored = controls.value(panelName, Json::object());
 			for (const Json& control : panel.at("controls"))
-				if (const auto value = restored.find(control.at("name").get<std::string>());
-					value != restored.end() && control.contains("controller") && canSend(control, value->get<int>()))
-					messages.push_back(controllerMessage(panel, control, value->get<int>()));
+			{
+				const auto controlName = control.at("name").get<std::string>();
+				const auto value = restored.find(controlName);
+				if (value == restored.end() || !control.contains("controller") || !canSend(control, value->get<int>()))
+					continue;
+				keptControls[panelName][controlName] = *value;
+				messages.push_back(controllerMessage(panel, control, value->get<int>()));
+			}
 		}
 		m_parameterValues[name] = std::move(keptParameters);
 		m_panelValues[name] = std::move(keptControls);
@@ -367,8 +380,10 @@ namespace gnubase::engine
 				"Recalls a snapshot of a MIDI device (midiDevice.storeSnapshot; the separate document MIDI Devices, "
 				"p. 22): its parameters and controls get the snapshot's values and send them all to the device's "
 				"output, in the device's order; the event midiDevice.controlChanged follows for each control that "
-				"changes. Values of what the device no longer has, or whose range they left, are left out. sent is "
-				"false, and nothing goes out, for a device without an output.",
+				"changes. Values of what the device no longer has, or whose range they left, are left out: a parameter "
+				"or control keeps the value it has then. sent is false, and nothing goes out, for a device without an "
+				"output. Fails, and neither sends nor keeps any of the values, if a parameter's formula fails as with "
+				"midiDevice.setParameter.",
 				snapshotSchema, sentSchema, false},
 			[this, announce](CommandContext& context)
 			{
