@@ -1,118 +1,23 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The OMF Export Options dialog (docs/features/omf.md, reference manual pp. 1551-1553): app::AppUi opens it with the UI
-     command file.exportOmf. Its Lua lists the audio tracks, all checked, and on OK hands omfFile.export's options to
-     gnubase.ui.exportOmf, which asks for the file and exports; a refused export shows in the project error dialog. -->
+     command file.exportOmf. exchange-export.lua lists the tracks and hands omfFile.export's options to
+     gnubase.ui.exportOmf. -->
 <rml>
 <head>
 	<title>OMF Export Options</title>
 	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script src="exchange-export.lua"/>
 	<script>
-		OmfExport = {}
-		local dialog = OmfExport
-
-		local function escape(text)
-			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
-		end
-
-		local function element(id)
-			return dialog.document:GetElementById(id)
-		end
-
-		local function checked(id)
-			return element(id):HasAttribute("checked")
-		end
-
-		local function value(id)
-			local result = element(id):GetAttribute("value")
-			return result ~= nil and tostring(result) or ""
-		end
-
-		local function enable(id, on)
-			if on then
-				element(id):RemoveAttribute("disabled")
-			else
-				element(id):SetAttribute("disabled", "")
+		OmfExport = createExchangeExport("omf-export", gnubase.ui.exportOmf, function(options)
+			options.version = tonumber(OmfExport.value("-version")) == 1 and 1 or 2
+			options.clipVolume = OmfExport.checked("-volume")
+			options.fades = OmfExport.checked("-fades")
+			options.clipNames = OmfExport.checked("-names")
+		end, function()
+			for _, id in ipairs{"-volume", "-fades", "-names"} do
+				OmfExport.enable(id, OmfExport.value("-version") ~= "1")
 			end
-		end
-
-		function dialog.load(document)
-			dialog.document, dialog.tracks = document, {}
-			local rows = {}
-			for _, track in ipairs(gnubase.project.get().tracks) do
-				if track.type == "audio" then
-					dialog.tracks[#dialog.tracks + 1] = track.id
-					rows[#rows + 1] = '<div class="exchange-track"><input type="checkbox" id="omf-export-track-' ..
-						track.id .. '" checked=""/><span class="exchange-name" data-i18n-user="">' .. escape(track.name) ..
-						"</span></div>"
-				end
-			end
-			element("omf-export-tracks").inner_rml = table.concat(rows)
-			dialog.update()
-		end
-
-		function dialog.selectAll()
-			for _, id in ipairs(dialog.tracks) do
-				element("omf-export-track-" .. id):SetAttribute("checked", "")
-			end
-		end
-
-		-- What only applies with another option is disabled without it.
-		function dialog.update()
-			if dialog.document == nil then
-				return -- the selects change while the document loads
-			end
-			local second = value("omf-export-version") ~= "1"
-			enable("omf-export-volume", second)
-			enable("omf-export-fades", second)
-			enable("omf-export-names", second)
-			enable("omf-export-handles", checked("omf-export-consolidate"))
-			enable("omf-export-copy", value("omf-export-media") == "references")
-			enable("omf-export-folder", value("omf-export-path") == "folder")
-			enable("omf-export-browse", value("omf-export-path") == "folder")
-		end
-
-		function dialog.ok()
-			local options = {
-				tracks = {},
-				version = tonumber(value("omf-export-version")) == 1 and 1 or 2,
-				embedMedia = value("omf-export-media") == "embedded",
-				copyMedia = checked("omf-export-copy"),
-				consolidate = checked("omf-export-consolidate"),
-				clipVolume = checked("omf-export-volume"),
-				fades = checked("omf-export-fades"),
-				clipNames = checked("omf-export-names"),
-				quantizeToFrames = checked("omf-export-quantize"),
-				sampleSize = math.tointeger(tonumber(value("omf-export-sample-size"))),
-			}
-			for _, id in ipairs(dialog.tracks) do
-				if checked("omf-export-track-" .. id) then
-					options.tracks[#options.tracks + 1] = id
-				end
-			end
-			local handles = tonumber(value("omf-export-handles"))
-			local problem
-			if #options.tracks == 0 then
-				problem = "exchange.errorTracks"
-			elseif options.consolidate and (handles == nil or handles < 0) then
-				problem = "exchange.errorHandles"
-			elseif value("omf-export-path") == "folder" and value("omf-export-folder") == "" then
-				problem = "exchange.errorFolder"
-			end
-			if problem then
-				element("omf-export-message").inner_rml = escape(gnubase.ui.translate{id=problem})
-				return
-			end
-			options.handleLength = options.consolidate and handles or nil
-			if value("omf-export-path") == "folder" then
-				options.mediaFolder = value("omf-export-folder")
-			end
-			if checked("omf-export-locators") then
-				local transport = gnubase.transport.get()
-				options.range = {start = transport.left, ["end"] = transport.right}
-			end
-			gnubase.ui.exportOmf(options)
-			dialog.document:Close()
-		end
+		end)
 	</script>
 </head>
 <body data-i18n-help="help.dialog.omfExport" onshow="OmfExport.load(document)" data-i18n-document-title="omf.exportTitle">
@@ -170,7 +75,7 @@
 		<div class="row">
 			<label class="field" for="omf-export-folder" data-i18n="exchange.mediaPath"/>
 			<input type="text" class="text" id="omf-export-folder"/>
-			<button id="omf-export-browse" onclick="gnubase.ui.chooseMediaFolder{}" data-i18n="start.browse"/>
+			<button id="omf-export-browse" onclick="OmfExport.browse()" data-i18n="start.browse"/>
 		</div>
 		<div class="row">
 			<label class="field" for="omf-export-version" data-i18n="omf.version"/>

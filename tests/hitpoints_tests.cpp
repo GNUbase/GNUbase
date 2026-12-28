@@ -6,6 +6,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
+#include "testutils/singing.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -1432,6 +1433,37 @@ TEST_CASE("Close Gaps time stretches only the selected slice audio and preserves
 	CHECK(f.call("project.get") == before);
 	f.call("history.redo");
 	CHECK(f.call("project.get") == after);
+}
+
+TEST_CASE("Close Gaps time stretches a slice with its pitch edits", "[integration]")
+{
+	Fixture f;
+	test::Audio tone;
+	tone.samples = test::sing({{69.0, 4.0}});
+	test::writeWav(f.file, tone);
+	f.call("project.save", {{"path", (f.dir.path() / "stretch.dawproject").u8string()}});
+	f.call("clip.setPitchSegments",
+		{{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 192000}, {"pitch", 69}, {"shift", 7}}}}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}, {"length", 24000}});
+	const auto second =
+		f.call("audioEvent.add",
+			 {{"track", f.track}, {"clip", f.clip}, {"position", 144000}, {"offset", 168000}, {"length", 24000}})
+			.at("event")
+			.at("id");
+	f.stretch(Json::array({f.event, second}));
+	const Json events = f.call("project.get").at("audioEvents");
+	const auto stretched =
+		std::find_if(events.begin(), events.end(), [&](const Json& event) { return event.at("id") == f.event; });
+	REQUIRE(stretched != events.end());
+	CHECK(stretched->at("length") == 48000);
+	const Json clip = stretched->at("clip");
+	CHECK(clip != f.clip);
+	const Json job = f.waitForJob(f.call("clip.estimatePitch", {{"clip", clip}}));
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result").at("channels")[0].at("pitch").get<double>() ==
+		Catch::Approx(440.0 * std::exp2(7.0 / 12.0)).margin(3));
+	// The new audio has the edits in it, so they don't play twice.
+	CHECK(f.call("clip.getPitchSegments", {{"clip", clip}}).at("segments").empty());
 }
 
 TEST_CASE("Close Gaps time stretch follows musical warping and rolls back failed pairs", "[integration]")

@@ -1254,3 +1254,111 @@ TEST_CASE("File > Export > OMF exports the chosen tracks with the dialog's optio
 	click(app, "#omf-import-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return !open("#omf-import-dialog"); }));
 }
+
+TEST_CASE("File > Export > AAF and File > Import > AAF go through their options dialogs", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const auto answer = [&app](const std::filesystem::path& file)
+	{
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+	};
+	const auto open = [&app](const std::string& dialog) { return elements(app, dialog).size() == 1; };
+	const auto text = [&app](const std::string& element)
+	{ return elements(app, element).at(0).value("text", std::string()); };
+
+	const std::string kick = writeAudio(dir.path() / "kick.wav", 48000);
+	const Json track = app.call("track.add", {{"type", "audio"}, {"name", "Tour"}, {"timeBase", "linear"}});
+	const Json media = app.call("media.add", {{"path", kick}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const auto event = [&](int64_t position)
+	{
+		return app.call("audioEvent.add",
+			{{"track", track.at("track").at("id")}, {"clip", clip}, {"position", position}, {"offset", 0},
+				{"length", 24000}});
+	};
+	event(48000);
+	app.call("audioEvent.set", {{"event", event(96000).at("event").at("id")}, {"mute", true}});
+
+	CHECK(elements(app, "#file-menu menuitem[command=\"file.exportAaf\"]").size() == 1);
+	CHECK(elements(app, "#file-menu menuitem[command=\"file.importAaf\"]").size() == 1);
+	app.keys().run("file.exportAaf", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-export-dialog .exchange-track").size() == 1; }));
+	CHECK(disabled(app, "#aaf-export-handles"));
+	CHECK(disabled(app, "#aaf-export-copy"));
+	click(app, "#aaf-export-muted");
+	click(app, "#aaf-export-ok");
+	answer(dir.path() / "song"); // gets the extension
+	const std::filesystem::path file = dir.path() / "song.aaf";
+	REQUIRE(app.waitUntil([&] { return std::filesystem::exists(file) && app.appUi().binding().waiting() == 0; }));
+	CHECK(!open("#aaf-export-dialog"));
+
+	// Into the open project at the cursor, with the muted event, which was exported without volume.
+	const auto choose = [&](const std::filesystem::path& chosen, const std::string& button)
+	{
+		app.keys().run("file.importAaf", Json::object(), app.main(), nullptr);
+		answer(chosen);
+		REQUIRE(app.waitUntil([&] { return open("#import-new-project-dialog"); }));
+		click(app, button);
+	};
+	app.call("transport.locate", {{"position", 12000}});
+	choose(file, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	CHECK(checked(app, "#aaf-import-track-0"));
+	CHECK(checked(app, "#aaf-import-timecode"));
+	CHECK(disabled(app, "#aaf-import-markers")); // no video events
+	CHECK(text("#aaf-import-info") == "Starts at 00:00:00:00, 25 fps. Media files: 1, 1 of them in the AAF file.");
+	click(app, "#aaf-import-cursor");
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+	Json project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 4);
+	CHECK(project.at("audioEvents")[2].at("position") == 60000);
+	CHECK(project.at("audioEvents")[3].at("position") == 108000);
+	CHECK(project.at("audioEvents")[3].at("volume") == -144.0);
+
+	// A file that starts at 01:00:00:00 into a project that starts an hour later: at Relative Position the events are
+	// as far from the project's start as from the file's, at Absolute Position they would lie before it.
+	const std::filesystem::path hour = dir.path() / "hour.aaf";
+	app.call("project.set", {{"startTime", 3600.0}});
+	app.call("aafFile.export", {{"file", hour.u8string()}, {"tracks", Json::array({track.at("track").at("id")})}});
+	app.call("project.set", {{"startTime", 7200.0}});
+	choose(hour, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	CHECK(text("#aaf-import-info").find("Starts at 01:00:00:00") == 0);
+	click(app, "#aaf-import-relative");
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+	project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 5);
+	CHECK(project.at("audioEvents")[4].at("position") == 48000);
+	choose(hour, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil(
+		[&] { return text("#aaf-import-message").find("before the project's start") != std::string::npos; }));
+	click(app, "#aaf-import-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+
+	// Into a new project, after the question about the unsaved changes, there is no position to choose.
+	choose(file, "#import-new-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#discard-changes").size() == 1; }));
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	CHECK(disabled(app, "#aaf-import-cursor"));
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+	project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 2);
+	CHECK(project.at("audioEvents")[0].at("position") == 48000);
+
+	// A file that isn't one says so in the dialog.
+	choose(kick, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return open("#aaf-import-dialog"); }));
+	REQUIRE(app.waitUntil([&] { return disabled(app, "#aaf-import-ok"); }));
+	CHECK(text("#aaf-import-message").find("is not an AAF file") != std::string::npos);
+	click(app, "#aaf-import-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+}

@@ -6,7 +6,7 @@ tracks of OMF 1.0 and 2.0 files.
 
 ## In the project window
 
-- **File > Import > OMF...** (`file.importOmf`, `src/app/appomf.cpp`) asks for the file, then whether to create a new
+- **File > Import > OMF...** (`file.importOmf`, `src/app/appexchange.cpp`) asks for the file, then whether to create a new
   project for it (`resources/ui/import-new-project.rml`; Yes asks about unsaved changes first), then opens the OMF Import
   Options dialog (`resources/ui/omf-import.rml`): the file's tracks with a check box, their type and their name, Select
   All Tracks, Import All Media Files, Import Clip Gain as Automation, and Import at Timecode Position or at Absolute
@@ -15,6 +15,9 @@ tracks of OMF 1.0 and 2.0 files.
 - **File > Export > OMF...** (`file.exportOmf`) opens the OMF Export Options dialog (`resources/ui/omf-export.rml`) with
   the audio tracks, all checked, and the options below, then asks for the file (`.omf` is added to a name without an
   extension) and sends `omfFile.export`. A failed export shows in the project error dialog.
+
+The Lua of the options dialogs is in `resources/ui/exchange-import.lua` and `exchange-export.lua`, which the AAF ones
+share.
 
 ## Commands
 
@@ -99,6 +102,9 @@ time, or at the range's start, rounded to a frame.
   crossfade's transition and fades fit the overlap that is then left, and without one it is a cut.
 
 Not exported: warping. Warped clips are written as if they played unwarped.
+
+`collectExport` finds the tracks' clips and the media files for `aafFile.export` too ([aaf.md](aaf.md)), into the model
+in `src/engine/omf/exchangeexport.h`; `writeOmf` makes an OMF file of it.
 
 ## Reading and writing the file
 

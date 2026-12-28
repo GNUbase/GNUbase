@@ -519,7 +519,8 @@ namespace gnubase::engine
 			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
 				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
 				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey) ||
-				(!m_machineControlKey.empty() && key(port) == m_machineControlKey) ||
+				(!m_machineCommandKey.empty() && key(port) == m_machineCommandKey) ||
+				(!m_machineResponseKey.empty() && key(port) == m_machineResponseKey) ||
 				among(m_mackieControlKeys, key(port)) || among(m_controllerSurfaceKeys, key(port));
 			return port.present && port.info.input && (visible(port) || remote);
 		};
@@ -794,11 +795,13 @@ namespace gnubase::engine
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					(message.bytes[0] == 0xF1 || sysex) && (from == 0 ? inAll : hash == from))
 					m_timecode.add(message); // quarter frames, and MTC's full-frame SysEx, for the follower
-				if (sysex)
+				// MIDI machine control (F0 7F <device> <06 or 07> ... F7), for the command thread (#197).
+				if (sysex && message.size >= 6 && message.bytes[1] == 0x7F &&
+					(message.bytes[3] == 0x06 || message.bytes[3] == 0x07))
 				{
-					// The machine control input gets the SysEx messages of its port, for the command thread (#197).
-					if (const uint64_t machine = m_machineControlPort.load(std::memory_order_relaxed);
-						machine != 0 && hash == machine)
+					const std::atomic<uint64_t>& from =
+						message.bytes[3] == 0x06 ? m_machineCommandPort : m_machineResponsePort;
+					if (const uint64_t machine = from.load(std::memory_order_relaxed); machine != 0 && hash == machine)
 						m_machineControl.tryPush(message);
 				}
 				const bool noteOn = status == 0x90 && message.size == 3 && message.bytes[2] > 0;

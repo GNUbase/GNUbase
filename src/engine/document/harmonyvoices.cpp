@@ -276,6 +276,7 @@ namespace gnubase::engine
 				clip.media = media.id;
 				clip.sourceMedia = 0; // the voice's file has the clip's processing in it
 				clip.processes.clear();
+				clip.pitchSegments.clear(); // of the notes before the voice moved them
 				for (ClipRegion& region : clip.regions)
 					region.id = project.newId();
 				project.clips[clip.id] = clip;

@@ -1,0 +1,202 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The MMC Master Panel (Studio > More Options, docs/features/sync.md, reference manual p. 1512), in a window of its
+     own: the UI command window.mmcMaster opens it. It arms the machine's tracks (sync.setMachine) and, while Online,
+     controls its transport (sync.machineCommand) and shows its timecode (sync.machineChanged). -->
+<rml>
+<head>
+	<title>MMC Master Panel</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			display: flex;
+			flex-direction: column;
+		}
+
+		#mmc-panel
+		{
+			display: flex;
+			flex: 1;
+			min-height: 0;
+			padding: 6dp;
+		}
+
+		#mmc-tracks
+		{
+			display: flex;
+			flex-shrink: 0;
+			max-width: 260dp;
+			overflow-x: auto;
+		}
+
+		.mmc-column
+		{
+			display: flex;
+			flex-direction: column;
+			flex-shrink: 0;
+			margin-right: 4dp;
+		}
+
+		.mmc-column button
+		{
+			min-width: 30dp;
+			margin-bottom: 2dp;
+		}
+
+		#mmc-machine
+		{
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-width: 0;
+		}
+
+		.mmc-line
+		{
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			margin-bottom: 4dp;
+		}
+
+		#mmc-transport
+		{
+			justify-content: flex-start;
+		}
+
+		#mmc-transport button
+		{
+			margin-right: 2dp;
+		}
+
+		#mmc-message
+		{
+			flex-shrink: 0;
+			padding: 0 8dp 4dp 8dp;
+		}
+	</style>
+	<script>
+		MmcMaster = MmcMaster or {}
+		local panel = MmcMaster
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id, arguments)
+			return escape(gnubase.ui.translate{id = id, arguments = arguments})
+		end
+
+		-- The buttons follow the engine's machine: the tracks it has armed, and the transport only while Online.
+		local function show(machine)
+			local document = panel.document
+			if document == nil then return end
+			panel.machine = machine
+			local armed = {}
+			for _, track in ipairs(machine.armed) do armed[track] = true end
+			for _, button in ipairs(document:GetElementById("mmc-tracks"):QuerySelectorAll("button")) do
+				button:SetClass("checked", armed[button:GetAttribute("track")] == true)
+			end
+			document:GetElementById("mmc-online"):SetClass("checked", machine.online)
+			for _, button in ipairs(document:GetElementById("mmc-transport"):QuerySelectorAll("button")) do
+				if machine.online then button:RemoveAttribute("disabled") else button:SetAttribute("disabled", "") end
+			end
+			document:GetElementById("mmc-time").inner_rml = escape(machine.timecode or "--:--:--:--")
+			document:GetElementById("mmc-status").inner_rml =
+				translate(machine.connected and "mmcMaster.connected" or "mmcMaster.offline")
+		end
+
+		-- A button for each of the machine's audio tracks, four to a column, and for the video recorders' others.
+		local function setup(settings)
+			local document = panel.document
+			if document == nil then return end
+			local control = settings.machineControl
+			local id = control.deviceId == 127 and translate("mmcMaster.all") or tostring(control.deviceId)
+			document:GetElementById("mmc-id").inner_rml = translate("mmcMaster.deviceId", {id = id})
+			if panel.tracks == control.tracks then return end
+			panel.tracks = control.tracks
+			local rows = {}
+			local function button(track, title)
+				rows[#rows + 1] = '<button class="toggle record" track="' .. track .. '" id="mmc-arm-' .. track ..
+					'" title="' .. title .. '" onclick="MmcMaster.arm(element)" data-i18n-user="">' .. track .. '</button>'
+			end
+			for track = 1, control.tracks do
+				if track % 4 == 1 then rows[#rows + 1] = '<div class="mmc-column">' end
+				button(tostring(track), translate("mmcMaster.armTrack", {track = tostring(track)}))
+				if track % 4 == 0 or track == control.tracks then rows[#rows + 1] = "</div>" end
+			end
+			rows[#rows + 1] = '<div class="mmc-column">'
+			for _, track in ipairs{"A1", "A2", "TC", "VD"} do button(track, translate("mmcMaster.arm" .. track)) end
+			rows[#rows + 1] = "</div>"
+			document:GetElementById("mmc-tracks").inner_rml = table.concat(rows)
+		end
+
+		-- What the engine refuses, such as a machine that isn't connected, shows below; the buttons stay as they are.
+		local function apply(command, parameters)
+			local ok, result = pcall(gnubase.sync[command], parameters)
+			if panel.document == nil then return end
+			panel.document:GetElementById("mmc-message").inner_rml =
+				ok and "" or '<span data-i18n-user="">' .. escape(result) .. "</span>"
+		end
+
+		function panel.arm(element)
+			local track, armed, found = element:GetAttribute("track"), {}, false
+			for _, each in ipairs(panel.machine.armed) do
+				if each == track then found = true else armed[#armed + 1] = each end
+			end
+			if not found then armed[#armed + 1] = track end
+			apply("setMachine", {armed = armed})
+		end
+
+		function panel.online()
+			apply("setMachine", {online = not panel.machine.online})
+		end
+
+		function panel.command(name)
+			apply("machineCommand", {command = name})
+		end
+
+		function panel.load(document)
+			panel.document = document
+			panel.tracks = nil
+			if not panel.subscribed then
+				panel.subscribed = true
+				gnubase.on("sync.machineChanged", function(event) show(event.data) end)
+				gnubase.on("sync.changed", function(event)
+					setup(event.data)
+					if panel.document ~= nil then show(gnubase.sync.machine()) end
+				end)
+			end
+			setup(gnubase.sync.get())
+			show(gnubase.sync.machine())
+		end
+	</script>
+</head>
+<body class="panel-window" data-i18n-help="help.dialog.mmcMaster" data-i18n-document-title="mmcMaster.title" onload="MmcMaster.load(document)" onunload="MmcMaster.document = nil">
+	<div id="mmc-panel">
+		<div id="mmc-tracks"/>
+		<div id="mmc-machine">
+			<div class="mmc-line">
+				<div id="mmc-time" class="display" data-i18n-title="mmcMaster.time"/>
+				<div id="mmc-status"/>
+			</div>
+			<div class="mmc-line">
+				<button id="mmc-online" data-i18n="mmcMaster.online" data-i18n-title="mmcMaster.onlineTip" onclick="MmcMaster.online()"/>
+				<div id="mmc-id"/>
+			</div>
+			<div id="mmc-transport" class="mmc-line">
+				<button id="mmc-rewind" class="icon-only" data-i18n-title="transport.rewind" onclick="MmcMaster.command('rewind')"><svg class="icon" src="../icons/transport-rewind.svg"/></button>
+				<button id="mmc-forward" class="icon-only" data-i18n-title="transport.forward" onclick="MmcMaster.command('fastForward')"><svg class="icon" src="../icons/transport-forward.svg"/></button>
+				<button id="mmc-stop" class="icon-only" data-i18n-title="transport.stop" onclick="MmcMaster.command('stop')"><svg class="icon" src="../icons/transport-stop.svg"/></button>
+				<button id="mmc-play" class="icon-only" data-i18n-title="transport.start" onclick="MmcMaster.command('play')"><svg class="icon" src="../icons/transport-play.svg"/></button>
+				<button id="mmc-record" class="icon-only" data-i18n-title="transport.record" onclick="MmcMaster.command('record')"><svg class="icon" src="../icons/transport-record.svg"/></button>
+			</div>
+		</div>
+	</div>
+	<div id="mmc-message"/>
+</body>
+</rml>

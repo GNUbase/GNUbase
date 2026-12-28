@@ -9,6 +9,7 @@ add_library(gnubase-testutils STATIC
 	testutils/moviefiles.h
 	testutils/pseudoaudit.h
 	testutils/schemaguards.h
+	testutils/singing.h
 	testutils/slowframe.h
 	testutils/stopandjoin.h
 	testutils/tempfolder.cpp testutils/tempfolder.h
@@ -171,6 +172,7 @@ add_executable(gnubase-tests
 	locators_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
+	ltc_tests.cpp
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	machinecontrol_tests.cpp
@@ -246,6 +248,8 @@ add_executable(gnubase-tests
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	pitchsegments_tests.cpp
+	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
 	plugin_api_tests.cpp
 	pointers_ui_tests.cpp
@@ -256,6 +260,7 @@ add_executable(gnubase-tests
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp
+	programstart_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
 	projectfolder_tests.cpp

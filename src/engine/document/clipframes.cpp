@@ -60,6 +60,14 @@ namespace gnubase::engine
 										 return false;
 									 }),
 				clip.hitpoints.end());
+			for (ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				segment.start = move.edge(segment.start);
+				segment.end = move.edge(segment.end);
+			}
+			clip.pitchSegments.erase(std::remove_if(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+										 [](const ClipPitchSegment& segment) { return segment.start >= segment.end; }),
+				clip.pitchSegments.end());
 			clip.fadeIn.length = move.edge(clip.fadeIn.length);
 			clip.fadeOut.length = length - move.edge(oldLength - clip.fadeOut.length);
 			if (clip.snapPoint.has_value())

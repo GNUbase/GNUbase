@@ -178,6 +178,10 @@ namespace gnubase::app
 		// the engine API.
 		void toggleAdmAuthoring();
 		ui::WindowId admAuthoringWindow() const { return m_admWindow; }
+		// Opens the MMC Master Panel (#197, resources/ui/mmc-master.rml, docs/features/sync.md), or closes it if it is
+		// open: the UI command window.mmcMaster. Its script follows the machine through the engine API.
+		void toggleMmcMaster();
+		ui::WindowId mmcMasterWindow() const { return m_mmcMasterWindow; }
 		// Opens the Control Room window (#191, resources/ui/control-room.rml, docs/features/control-room.md), or closes
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
@@ -517,8 +521,9 @@ namespace gnubase::app
 		// quantizeTarget gives, and the dialogs of Transpose Setup, Merge MIDI in Loop, Dissolve Part and Restrict
 		// Polyphony (resources/ui/midi-function.rml).
 		void addMidiFunctions();
-		// File > Import > OMF and File > Export > OMF (#202, docs/features/omf.md, appomf.cpp).
-		void addOmf();
+		// File > Import and File > Export of AAF files (#201, docs/features/aaf.md) and OMF files (#202,
+		// docs/features/omf.md, appexchange.cpp).
+		void addExchangeFiles();
 		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
@@ -559,6 +564,7 @@ namespace gnubase::app
 		// commands in the main window and, with Enable Auto Select, select the track of a control that moved. Runs the
 		// controller surfaces' commands (controllerSurface.uiCommand, docs/features/controller-surfaces.md) too.
 		void followGenericRemote();
+		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and mackieControl.uiCommand
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
 		// the channel's track in the project window. The other way round, the track list's onSelected sends
 		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
@@ -756,6 +762,7 @@ namespace gnubase::app
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
 		ui::WindowId m_admWindow = 0;
+		ui::WindowId m_mmcMasterWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document

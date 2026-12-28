@@ -23,6 +23,7 @@
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
+#include "engine/midi/mackiecontrol.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/sampler.h"
@@ -167,6 +168,11 @@ namespace gnubase::engine
 		void setControllerSurfaceInputs(const std::vector<std::string>& keys)
 		{
 			m_midi.setControllerSurfaceInputs(keys);
+		}
+		// Command thread: when the cue thread posts mackieControl.refresh for those devices' displays.
+		void setRemoteDisplay(midi::RemoteDisplay display)
+		{
+			m_remoteDisplay.store(display, std::memory_order_relaxed);
 		}
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
@@ -972,6 +978,8 @@ namespace gnubase::engine
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
 		std::atomic<uint32_t> m_outputLatency{0};
+		// The same for its input latency, for following linear timecode, which came in that long ago.
+		std::atomic<uint32_t> m_inputLatency{0};
 		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
 		// Written by the command thread, read by the audio thread.
 		std::atomic<int64_t> m_midiLatency{0};
@@ -1215,6 +1223,7 @@ namespace gnubase::engine
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
 		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block

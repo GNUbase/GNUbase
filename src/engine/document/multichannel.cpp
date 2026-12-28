@@ -10,6 +10,7 @@
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -486,6 +487,8 @@ namespace gnubase::engine
 							require(event.part == 0, "the tracks' events must not be in audio parts");
 							require(!warped(project.clips.at(event.clip)),
 								"the tracks' events must not be warped: in musical mode or with warp markers");
+							require(!playsPitchEdits(project.clips.at(event.clip), event),
+								"the tracks' events must not have pitch edits: flatten them first");
 							auto& events = positions[{
 								event.lane, time::toSamples(event.position, project.tempo, project.sampleRate)}];
 							events.resize(count);
@@ -659,8 +662,9 @@ namespace gnubase::engine
 				"(default stereo), each made of as many tracks as it has channels, in the order of the track list, "
 				"below them. tracks are the tracks to merge; without them, every mono audio track that isn't frozen. "
 				"They must fill the format evenly, each group on one level of the track list, with events outside "
-				"audio parts and not warped (musical mode or warp markers). A new track is a copy of the topmost "
-				"track of its group with its channel settings and automation, its pan centered, named after it without "
+				"audio parts, not warped (musical mode or warp markers) and without pitch edits "
+				"(clip.detectPitch). A new track is a copy of the topmost track of its group with its channel settings "
+				"and automation, its pan centered, named after it without "
 				"the first channel's suffix (\"Vox_L\" or "
 				"\"Vox (L)\" becomes \"Vox\"), or with the format added (\"Vox (stereo)\"). Events of the group at "
 				"the same position on the same lane become one event of a WAV file in Merge with a channel each, as "

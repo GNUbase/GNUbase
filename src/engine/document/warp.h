@@ -115,6 +115,10 @@ namespace gnubase::engine
 	// edited beat.
 	std::vector<dsp::WarpPoint> warpMap(const Project& project, const AudioEvent& event);
 
+	// The warp map an audio event plays by when its audio goes through the stretcher: its clip's warp's, or without one
+	// its frames as they are, from its offset on (global transposition, #1368, and pitch edits, #183).
+	std::vector<dsp::WarpPoint> playedMap(const Project& project, const AudioEvent& event);
+
 	// What sizing an audio event with time stretch goes by (#2872): how long it would play without its clip's stretch,
 	// in ticks for a clip in musical mode, else in project samples, and the stretches its clip can have within the
 	// real-time stretcher's range, which the warp markers and the tempo stretch in too. A clip that is beyond the range
