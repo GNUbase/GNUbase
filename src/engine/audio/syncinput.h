@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audio/cuedchase.h"
+#include "engine/audio/ltcreader.h"
 #include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 #include "platform/audio/device.h"
@@ -21,9 +22,9 @@ namespace gnubase::engine
 		bool detectRateChanges = false; // a frame rate change of the incoming timecode stops playback
 	};
 
-	// Follows incoming MIDI timecode (the quarter frames, and MTC's full-frame SysEx as the position at once): where
-	// the transport has to play so that it runs with the timecode, and when it has to stop. Audio thread; it
-	// allocates nothing.
+	// Follows incoming timecode, MIDI timecode (the quarter frames, and MTC's full-frame SysEx as the position at once)
+	// or linear timecode: where the transport has to play so that it runs with the timecode, and when it has to stop.
+	// Audio thread; it allocates nothing.
 	class SyncFollower
 	{
 	public:
@@ -47,6 +48,14 @@ namespace gnubase::engine
 			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
 			const FollowOptions& options) noexcept;
 
+		// The same for linear timecode (LTC): samples is the block of the audio input it comes in at, null for none.
+		// They come at deviceRate, which can be another than the project's sampleRate. What the input's first sample
+		// carries sounded inputLatency frames before the block starts. LTC has no full frames, so this never returns
+		// g_locate.
+		time::Samples followLtc(const float* samples, double deviceRate, int64_t blockStart, uint32_t frames,
+			uint32_t inputLatency, uint32_t latency, bool playing, time::Samples position, double sampleRate,
+			time::FrameRate projectRate, double startTime, const FollowOptions& options) noexcept;
+
 		// Audio thread, with follow() having returned g_locate: where the cursor goes.
 		time::Samples locateTarget() const noexcept { return m_target; }
 
@@ -69,7 +78,16 @@ namespace gnubase::engine
 	private:
 		// A quarter frame at device frame at, which continues the run, or starts one with piece 0.
 		void receive(uint8_t data, int64_t at, time::FrameRate projectRate) noexcept;
+		// A frame of linear timecode that ended at device frame at: four quarter frames, which continue the run or
+		// start one.
+		void receiveFrame(const time::Timecode& timecode, int code, int64_t at, time::FrameRate projectRate) noexcept;
+		// What follow returns once the block's timecode is in: received says that some was, full that it was a full
+		// frame, and ahead how far the timecode has gone on from there when the block's first frame is heard.
+		time::Samples chaseTimecode(bool received, bool full, int64_t ahead, int64_t blockStart, uint32_t frames,
+			bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate, double startTime,
+			const FollowOptions& options) noexcept;
 
+		LtcReader m_ltc;
 		std::array<uint8_t, 8> m_nibbles{}; // the pieces of the timecode that comes in
 		int m_piece = -1;                   // the last piece in the run, -1 for none
 		int64_t m_run = 0;                  // quarter frames in a row with known timecode

@@ -2505,6 +2505,8 @@ namespace gnubase::app
 		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
 		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+		m_keys.add({"window.mmcMaster", "Opens or closes the MMC Master Panel, which controls an external machine.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleMmcMaster(); }); }});
 
 		// Ableton Link (#1853): the Transport menu's switches show what is on.
 		m_linkChanged.emplace(
@@ -4009,6 +4011,16 @@ namespace gnubase::app
 			return;
 		}
 		openWindow(m_admWindow, "admAuthoring", m_strings.text("adm.title"), {760, 420}, "adm-authoring.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleMmcMaster()
+	{
+		if (m_shell.find(m_mmcMasterWindow) != nullptr)
+			m_shell.close(m_mmcMasterWindow);
+		else
+			openWindow(m_mmcMasterWindow, "mmcMaster", m_strings.text("mmcMaster.title"), {380, 130}, "mmc-master.rml")
+				.Show();
 		m_docking.saveWindows();
 	}
 

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace gnubase::engine
 {
@@ -48,7 +49,7 @@ namespace gnubase::engine
 			publish(to + m_horizon);
 		}
 		const bool cued = m_answer.sequence >= m_pendingSequence && m_answer.position == m_target;
-		if (cued && to >= m_target && to - m_target <= frames)
+		if (cued && 2 * std::abs(to - m_target) <= static_cast<time::Samples>(frames)) // the block nearest to it
 		{
 			clear();
 			return m_target;

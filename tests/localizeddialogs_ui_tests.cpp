@@ -1053,15 +1053,23 @@ TEST_CASE("the recording and click dialogs have no untranslated text in pseudo m
 	click(app, setup, "#metronome-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
 
-	// The Project Synchronization Setup, on both tabs.
+	// The Project Synchronization Setup, on its three tabs, and the MMC Master Panel.
 	run(app, "window.syncSetup");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "sync-setup"); }));
 	const ui::WindowId syncSetup = shownDocument(app, "sync-setup").first;
 	audit(app, "sync-setup", "#sync-setup");
-	click(app, syncSetup, "#sync-destinations-tab");
-	audit(app, "sync-setup", "#sync-setup");
+	for (const char* tab : {"#sync-destinations-tab", "#sync-machine-tab"})
+	{
+		click(app, syncSetup, tab);
+		audit(app, "sync-setup", "#sync-setup");
+	}
 	click(app, syncSetup, "#sync-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "sync-setup"); }));
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "mmc-master"); }));
+	audit(app, "mmc-master", "#mmc-panel");
+	run(app, "window.mmcMaster");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "mmc-master"); }));
 }
 
 TEST_CASE("the start screen and the Windows dialog have no untranslated text in pseudo mode", "[ui]")

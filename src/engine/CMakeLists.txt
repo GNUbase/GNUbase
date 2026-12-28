@@ -303,6 +303,7 @@ add_library(gnubase-engine STATIC
 	audio/heardagain.h
 	audio/linksession.cpp audio/linksession.h
 	audio/linksync.cpp audio/linksync.h
+	audio/ltcreader.cpp audio/ltcreader.h
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
 	audio/midiports.cpp audio/midiports.h
