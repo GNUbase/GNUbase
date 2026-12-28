@@ -50,7 +50,8 @@ namespace gnubase::engine
 		constexpr auto g_valuesInterval = std::chrono::milliseconds(40);    // between two automation.syncValues runs
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
-		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
+		constexpr auto g_startWait = std::chrono::seconds(2); // for the streams before playback starts or locates
+		constexpr const char* g_gaveUpReading = "the render gave up waiting for audio files to be read: ";
 		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
@@ -792,6 +793,86 @@ namespace gnubase::engine
 		m_openFile = std::move(open);
 	}
 
+	bool AudioEngine::waitForDisk(std::function<void()> work)
+	{
+		std::packaged_task<void()> task(std::move(work));
+		std::future<void> done = task.get_future();
+		std::thread(std::move(task)).detach();
+		const auto deadline = std::chrono::steady_clock::now() + m_offlineStreamWait.load();
+		// If this throws, the job's private engine goes: a read stuck on the same disk mustn't hold it either.
+		m_playback.abandonReads(true);
+		while (done.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+		{
+			m_renderJob->checkCancelled();
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+		}
+		m_playback.abandonReads(false);
+		done.get();
+		return true;
+	}
+
+	void AudioEngine::openInRenderJob(Playback::OpenFile open)
+	{
+		m_playback.setOpenFile(
+			[this, open = std::move(open)](const std::string& path)
+			{
+				// Shared with the thread, which may still be opening the file when the job is over.
+				// ponytail: an MP3 file is decoded to count its frames, so one of many hours could take longer than
+				// the wait on a slow machine; wait on while the reader makes progress if that ever happens.
+				const auto reader = std::make_shared<std::unique_ptr<AudioFileReader>>();
+				if (!waitForDisk([open, path, reader] { *reader = open(path); }))
+					throw CommandError(std::string(g_gaveUpReading) + path);
+				return std::move(*reader);
+			});
+	}
+
+	void AudioEngine::findMissingFiles()
+	{
+		// Of a disk that hangs only what is known by then: a file on it that the render plays fails it when it is
+		// opened, and one that it doesn't play is no reason to.
+		struct Missing
+		{
+			std::mutex mutex;
+			std::set<std::string> files;
+		};
+		const auto missing = std::make_shared<Missing>();
+		waitForDisk(
+			[missing, files = m_playback.files()]
+			{
+				for (const std::string& file : files)
+					if (std::error_code error; !std::filesystem::is_regular_file(std::filesystem::u8path(file), error))
+					{
+						const std::scoped_lock lock(missing->mutex);
+						missing->files.insert(file);
+					}
+			});
+		const std::scoped_lock lock(missing->mutex);
+		m_missingFiles = missing->files;
+	}
+
+	void AudioEngine::requirePlayed()
+	{
+		std::set<std::string> files = m_playback.takeSilenced();
+		files.merge(m_audition.takeSilenced());
+		std::string unread;
+		for (const std::string& file : files)
+		{
+			// audio.render, which goes on where the last one ended, asks only now whether the file is missing.
+			std::error_code error;
+			const bool missing = m_renderJob != nullptr
+				? m_missingFiles.count(file) != 0
+				: !std::filesystem::is_regular_file(std::filesystem::u8path(file), error);
+			if (!missing)
+				unread += (unread.empty() ? "" : ", ") + file;
+			else if (m_renderJob != nullptr)
+				m_renderJob->missingFile(file);
+		}
+		if (!unread.empty())
+			throw CommandError(
+				"the render couldn't read audio files, so it would have silence in their place: " + unread);
+	}
+
 	void AudioEngine::render(uint64_t frames, const std::function<void(uint32_t)>& rendered)
 	{
 		// Block by block, each after its streams are positioned and buffered: the same output every time. Between
@@ -881,9 +962,11 @@ namespace gnubase::engine
 					files += (files.empty() ? "" : ", ") + file;
 				if (files.empty()) // it answered just now
 					continue;
-				throw CommandError("the render gave up waiting for audio files to be read: " + files);
+				throw CommandError(g_gaveUpReading + files);
 			}
 		};
+		m_playback.takeSilenced(); // what played as silence before this render is no failure of it
+		m_audition.takeSilenced();
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
@@ -918,6 +1001,7 @@ namespace gnubase::engine
 			}
 			done += block;
 			postAuditionEnd(); // runs when the render is done
+			requirePlayed();
 			if (rendered)
 				rendered(block);
 		}
@@ -5750,7 +5834,9 @@ namespace gnubase::engine
 				"Offline mode: processes the given number of frames as fast as possible, then returns. Only the dummy "
 				"device, and only while it is stopped. First it waits for the samplers' samples to be read, logging a "
 				"warning that names the files every 30 s, and fails naming them after 10 minutes. Before each block it "
-				"waits up to 30 s for the audio files it plays to be read, and fails naming those that weren't.",
+				"waits up to 30 s for the audio files it plays to be read, and fails naming those that weren't. It "
+				"fails too when a file that is there can't be opened or read, or ends before the length its header "
+				"gives; one that is missing plays as silence.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["frames"],
 					"properties": {"frames": {"type": "integer"}}})"),
 				statusSchema(), false},

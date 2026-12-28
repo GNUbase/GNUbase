@@ -108,6 +108,7 @@ namespace gnubase::engine
 		void cue(time::Samples window, bool reading);
 		bool waitUntilBuffered(std::chrono::milliseconds timeout) { return m_playback.waitUntilBuffered(timeout); }
 		std::set<std::string> unbuffered() const { return m_playback.unbuffered(); }
+		std::set<std::string> takeSilenced() { return m_playback.takeSilenced(); }
 		void setOpenFile(Playback::OpenFile open) { m_playback.setOpenFile(std::move(open)); }
 
 		// Audio thread: adds what it plays in this block to the device outputs, channel by channel to the ports
