@@ -1203,16 +1203,30 @@ namespace gnubase::engine
 
 	Json toJson(const OfflineProcess& process)
 	{
-		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass},
-			{"start", frameJson(process.start)}, {"end", frameJson(process.end)},
+		Json result = {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass},
+			{"start", frameJson(process.start.frame)}, {"end", frameJson(process.end.frame)},
 			{"settings", Json::parse(process.settings)}};
+		for (const auto& [name, position] :
+			{std::pair{"startSilence", &process.start}, std::pair{"endSilence", &process.end}})
+			if (position->silence != 0)
+				result[name] = {{"process", position->silence}, {"offset", frameJson(position->offset)}};
+		return result;
 	}
 
 	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples sourceLength)
 	{
-		return {json.value("id", ObjectId{0}), json.at("type").get<std::string>(), json.value("bypass", false),
-			json.value("start", 0.0), json.value("end", static_cast<double>(sourceLength)),
+		OfflineProcess process{json.value("id", ObjectId{0}), json.at("type").get<std::string>(),
+			json.value("bypass", false), {json.value("start", 0.0), 0, 0.0},
+			{json.value("end", static_cast<double>(sourceLength)), 0, 0.0},
 			json.value("settings", Json::object()).dump()};
+		for (const auto& [name, position] :
+			{std::pair{"startSilence", &process.start}, std::pair{"endSilence", &process.end}})
+			if (const auto found = json.find(name); found != json.end() && found->is_object())
+			{
+				position->silence = found->value("process", ObjectId{0});
+				position->offset = found->value("offset", 0.0);
+			}
+		return process;
 	}
 
 	Json toJson(const Project& project, const Clip& clip)
@@ -1236,13 +1250,20 @@ namespace gnubase::engine
 		Json processes = Json::array();
 		if (const auto source = project.media.find(clip.sourceMedia); source != project.media.end())
 		{
-			const OfflineFrames frames(clip.processes, source->second.length);
-			OfflineFrames before({}, source->second.length);
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			const OfflineFrames frames(clip.processes, source->second.length, source->second.sampleRate, &media);
+			OfflineFrames before({}, source->second.length, source->second.sampleRate, &media);
+			const auto clipFrame = [&](const OfflinePosition& position)
+			{
+				if (const std::optional<double> at = frames.resolve(position))
+					return std::clamp<time::Samples>(std::llround(*at), 0, frames.length);
+				return std::clamp<time::Samples>(std::llround(position.frame), 0, frames.length);
+			};
 			for (const OfflineProcess& process : clip.processes)
 			{
 				Json json = toJson(process);
-				json["clipStart"] = std::llround(frames.fromSource(process.start));
-				json["clipEnd"] = std::llround(frames.fromSource(process.end));
+				json["clipStart"] = clipFrame(process.start);
+				json["clipEnd"] = clipFrame(process.end);
 				const OfflineFrames::Change section = before.section(process);
 				json["inputLength"] = section.end - section.start;
 				json["outputLength"] = section.length;
@@ -3791,15 +3812,33 @@ namespace gnubase::engine
 					warn("offline process " + read.type + " was dropped: unknown type");
 					continue;
 				}
-				if (read.start < 0.0 || read.start >= read.end || read.end > static_cast<double>(sourceLength))
+				const bool insertion = read.type == "insertSilence";
+				const auto within = [sourceLength](const OfflinePosition& position)
+				{
+					return position.frame >= 0.0 && position.frame <= static_cast<double>(sourceLength) &&
+						position.offset >= 0.0;
+				};
+				const auto ordered = [insertion](const OfflinePosition& start, const OfflinePosition& end)
+				{
+					if (start.frame > end.frame)
+						return false;
+					if (start.frame < end.frame)
+						return true;
+					if (start.silence == 0 && end.silence == 0)
+						return insertion;
+					if (start.silence == end.silence)
+						return insertion ? start.offset <= end.offset : start.offset < end.offset;
+					return start.silence != 0;
+				};
+				if (!within(read.start) || !within(read.end) || !ordered(read.start, read.end))
 				{
 					warn("offline process " + read.type + " was dropped: its section is not within the clip");
 					continue;
 				}
 				try
 				{
-					read.settings =
-						normalizedOfflineSettings(read.type, read.settings, source->second.channels, sourceLength);
+					read.settings = normalizedOfflineSettings(
+						read.type, read.settings, source->second.channels, sourceLength, &project);
 				}
 				catch (const std::exception& error)
 				{
@@ -3810,7 +3849,8 @@ namespace gnubase::engine
 			}
 			if (clip.processes.empty())
 				return;
-			if (!OfflineFrames(clip.processes, sourceLength).fits(length))
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			if (!OfflineFrames(clip.processes, sourceLength, source->second.sampleRate, &media).fits(length))
 			{
 				clip.processes.clear();
 				warn("offline processing was dropped: with its source media file " + std::to_string(source->first) +

@@ -5060,8 +5060,12 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id && clip.sourceMedia != id,
+			{
+				const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+				require(clip.media != id && clip.sourceMedia != id &&
+						std::find(pasted.begin(), pasted.end(), id) == pasted.end(),
 					"media file " + idText(id) + " is used by clip " + idText(clipId));
+			}
 			for (const auto& [eventId, event] : project.videoEvents)
 				require(event.media != id, "media file " + idText(id) + " is used by video event " + idText(eventId));
 			project.media.erase(id);

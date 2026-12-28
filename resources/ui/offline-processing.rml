@@ -130,8 +130,13 @@
 	<script src="audio-process-forms.lua"/>
 	<script>
 		-- Auto Apply and the processes copied stay while GNUbase runs.
+		local resetHooked = OfflineProcessing and OfflineProcessing.resetHooked
 		OfflineProcessing = {autoApply = not OfflineProcessing or OfflineProcessing.autoApply,
-			copied = OfflineProcessing and OfflineProcessing.copied or {}}
+			copied = OfflineProcessing and OfflineProcessing.copied or {}, resetHooked = resetHooked}
+		if not OfflineProcessing.resetHooked then
+			OfflineProcessing.resetHooked = true
+			gnubase.on("project.reset", function() OfflineProcessing.copied = {} end)
+		end
 		local window = OfflineProcessing
 		local forms = AudioProcessForms
 		local text, escape, enable = forms.text, forms.escape, forms.enable
@@ -139,6 +144,12 @@
 		local names = {}
 		for _, process in ipairs(forms.processes) do names[process] = text("audioProcess." .. process) end
 		names.envelope = forms.text("audioProcess.envelope") -- which only the engine's commands add for now
+		names.cut = text("menu.edit.cut")
+		names.delete = text("menu.edit.delete")
+		names.insertSilence = text("menu.edit.insertSilence")
+		names.paste = text("menu.edit.paste")
+		names.draw = text("toolbar.draw")
+		for _, process in ipairs({"cut", "delete", "insertSilence", "paste"}) do forms.movesAudio[process] = true end
 		local bypassTip = escape(forms.text("offlineProcessing.bypassTip"))
 		local bypassText = escape(forms.text("inserts.bypassShort"))
 		local rangeTip = escape(forms.text("offlineProcessing.rangeTip"))
@@ -672,7 +683,8 @@
 				local process = row.process
 				local settings = copy(process.settings)
 				if settings.points then
-					local scale = process.inputLength / (process["end"] - process.start)
+					local span = process["end"] - process.start
+					local scale = span ~= 0 and process.inputLength / span or 1
 					settings.points = {}
 					for index, point in ipairs(process.settings.points) do
 						settings.points[index] = copy(point)
