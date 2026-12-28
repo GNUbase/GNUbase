@@ -203,7 +203,9 @@ it, which may be older than it, leaves that selection as it is.
 - **Link Project and Lower Zone Editor Cursors** (p. 89): the lower zone's audio part editor has the button
   `.ape-link-cursors` (the editor window has none) and the Edit command `edit.linkProjectCursors`, without a default
   key. Turning it on shows the project window's stretch in the editor, and a zoom or scroll in either then moves the
-  other's view, as far as the editor's parts go; the ruler's time format stays the editor's own. It adds no undo step.
+  other's view, as far as the editor's parts go; the project window's view stays where the user put it when the editor
+  shows another part, or a part is moved or lengthened, and the editor takes the project window's stretch instead. The
+  ruler's time format stays the editor's own. It adds no undo step.
 - **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
@@ -424,7 +426,9 @@ vertical zoom) and zoom presets. The waveforms follow a change of the window's s
   editor following and saving `ui.editorAutoScroll`.
 - `tests/audioparteditor_ui_tests.cpp`: Link Project and Lower Zone Editor Cursors in the lower zone's audio part
   editor, the project window's stretch shown in it, a zoom and a scroll in either moving the other, and no button in the
-  editor window.
+  editor window; and with the link on, selecting another part and moving and lengthening the shown part leave the
+  project window's start and visible length alone while the editor shows the project window's stretch as far as its part
+  allows.
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.

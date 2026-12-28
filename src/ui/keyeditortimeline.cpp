@@ -248,12 +248,13 @@ namespace gnubase::ui
 		followCursor();
 	}
 
-	void KeyEditor::setLinkCursors(
-		std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed)
+	void KeyEditor::setLinkCursors(std::function<bool()> on, std::function<void()> toggle,
+		std::function<void()> changed, std::function<void()> shown)
 	{
 		m_linkOn = std::move(on);
 		m_linkToggle = std::move(toggle);
 		m_viewChanged = std::move(changed);
+		m_shown = std::move(shown);
 		showLinkCursors();
 	}
 

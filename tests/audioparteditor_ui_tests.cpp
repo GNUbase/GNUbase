@@ -4715,3 +4715,79 @@ TEST_CASE("Link Project and Lower Zone Editor Cursors links the project window a
 		}));
 	CHECK(f.steps() == history);
 }
+
+TEST_CASE(
+	"a linked lower audio part editor leaves the project window's view alone when it shows or changes a part", "[ui]")
+{
+	// Reference manual p. 89: the project window is where the user works, so selecting another part in it, or moving
+	// or lengthening the part the editor shows, leaves the project window's view where it is. The editor takes the
+	// project window's stretch as far as its part allows.
+	Fixture f;
+	f.addOtherPart();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	const auto lower = [&](const std::string& selector)
+	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
+	const auto shown = [&]()
+	{
+		const Json found = lower(".ape-ruler");
+		if (found.empty())
+			return std::pair<double, double>{-1.0, -1.0};
+		const Json& attributes = found.at(0).at("attributes");
+		return std::pair<double, double>{
+			std::stod(attributes.value("start", "nan")), std::stod(attributes.value("end", "nan"))};
+	};
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = lower(".ape-display");
+			return found.size() == 1 && found.at(0).at("box").at("width").get<double>() > 0.0;
+		}));
+	REQUIRE(f.app.waitUntil([&] { return lower(".ape-link-cursors").size() == 1; }));
+	const auto editorShows = [&](double from, double to)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				const auto [start, end] = shown();
+				return std::abs(start - from) < 0.02 && std::abs(end - to) < 0.02;
+			});
+	};
+	// The project window shows 12 seconds: much more than any part's.
+	f.display.zoomTo(0.0, 12.0);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::pair<double, double> project{f.display.view().start, f.display.visibleLength()};
+	REQUIRE(std::abs(project.first) < 1e-3);
+	REQUIRE(std::abs(project.second - 12.0) < 1e-3);
+	const auto projectStays = [&]()
+	{
+		const std::pair<double, double> now{f.display.view().start, f.display.visibleLength()};
+		return std::abs(now.first - project.first) < 1e-3 && std::abs(now.second - project.second) < 1e-3;
+	};
+	REQUIRE(editorShows(0.0, 2.0));
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-link-cursors"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = lower(".ape-link-cursors");
+			const Json names = found.at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), "checked") != names.end();
+		}));
+	REQUIRE(editorShows(0.0, 2.0));
+	REQUIRE(projectStays());
+
+	// Selecting another part shows it, without the project window zooming in to it.
+	f.display.select({f.other});
+	REQUIRE(editorShows(3.0, 3.5));
+	REQUIRE(projectStays());
+
+	// Moving the part in the project window leaves the project window where it is.
+	f.app.call("event.move", {{"events", {f.other}}, {"delta", -3 * g_second}});
+	REQUIRE(editorShows(0.0, 0.5));
+	REQUIRE(projectStays());
+
+	// Lengthening it past the project window's stretch still shows the project window's stretch.
+	f.app.call("event.resize", {{"events", {f.other}}, {"edge", "end"}, {"delta", 20 * g_second}});
+	REQUIRE(editorShows(0.0, 12.0));
+	REQUIRE(projectStays());
+}

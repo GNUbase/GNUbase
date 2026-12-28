@@ -210,8 +210,10 @@ namespace gnubase::ui
 		// project window's lie over.
 		bool hasRuler() const { return m_ruler != nullptr; }
 		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
-		// switches it and changed runs when the editor's zoom or scroll moved the stretch shown.
-		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed);
+		// switches it, changed runs when the editor's zoom or scroll moved the stretch shown, and shown runs after
+		// show() so that the project window's stretch can be applied to the parts shown.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed,
+			std::function<void()> shown);
 		void showLinkCursors();
 		// The ticks the note display shows across, and setting them to the project window's as it changes.
 		std::pair<int64_t, int64_t> shownTicks() const { return {m_from, m_to}; }
@@ -620,6 +622,7 @@ namespace gnubase::ui
 		std::function<bool()> m_linkOn;
 		std::function<void()> m_linkToggle;
 		std::function<void()> m_viewChanged;
+		std::function<void()> m_shown;
 		bool m_linking = false; // applying the project window's range: don't report it back
 		std::unique_ptr<EditorRuler> m_ruler;
 		std::unique_ptr<PartBorders> m_borders;

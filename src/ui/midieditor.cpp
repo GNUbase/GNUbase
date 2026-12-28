@@ -465,7 +465,7 @@ namespace gnubase::ui
 			m_audio =
 				std::make_unique<AudioPartEditor>(m_binding, m_strings, *added, m_name, m_commandRunner, m_openSample);
 			m_audio->setPlaybackPosition(m_playbackPosition);
-			m_audio->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged);
+			m_audio->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged, m_linkShown);
 		}
 		else
 		{
@@ -474,7 +474,7 @@ namespace gnubase::ui
 			m_keys = std::make_unique<KeyEditor>(m_binding, m_strings, *added, m_name, shown == "drum");
 			m_keys->setDrumMapSetup(m_drumMapSetup);
 			m_keys->setPlaybackPosition(m_playbackPosition);
-			m_keys->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged);
+			m_keys->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged, m_linkShown);
 		}
 	}
 
@@ -487,17 +487,18 @@ namespace gnubase::ui
 			m_audio->setPlaybackPosition(m_playbackPosition);
 	}
 
-	void MidiEditor::setLinkCursors(
-		std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed)
+	void MidiEditor::setLinkCursors(std::function<bool()> on, std::function<void()> toggle,
+		std::function<void()> changed, std::function<void()> shown)
 	{
 		m_linkOn = std::move(on);
 		m_linkToggle = std::move(toggle);
 		m_linkChanged = std::move(changed);
+		m_linkShown = std::move(shown);
 		refreshLinkCursors();
 		if (m_keys)
-			m_keys->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged);
+			m_keys->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged, m_linkShown);
 		if (m_audio)
-			m_audio->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged);
+			m_audio->setLinkCursors(m_linkOn, m_linkToggle, m_linkChanged, m_linkShown);
 	}
 
 	void MidiEditor::refreshLinkCursors()

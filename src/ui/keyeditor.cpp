@@ -1149,20 +1149,21 @@ namespace gnubase::ui
 			m_baseFrom = m_range->first;
 			m_baseTo = std::max(m_range->second, m_baseFrom + 1);
 		}
-		const std::pair<int64_t, int64_t> beforeView{m_from, m_to};
 		fitView(); // the horizontal zoom on top of the base range
 		if (m_borders)
 			m_borders->show(m_project, m_view, bordersShown());
 		showRuler();
 		showAutoScroll();
 		showLinkCursors();
-		if (beforeView != std::pair<int64_t, int64_t>{m_from, m_to} && !m_linking && m_viewChanged)
-			m_viewChanged();
 		updateOrder();
 		updateMarkers();
 		render();
 		showLanes();
 		placeCursor(); // again: the lanes have the project's tempo now, which the cursor's place depends on
+		// The project window is where the user works: showing another part, or a part moved or lengthened, doesn't
+		// move its view. It takes the project window's stretch instead, as far as the parts allow.
+		if (m_shown && !m_parts.empty())
+			m_shown();
 	}
 
 	std::vector<std::pair<uint64_t, uint64_t>> KeyEditor::viewSelection() const

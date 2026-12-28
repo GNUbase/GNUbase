@@ -222,8 +222,10 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   editor), the key and drum editor's `.key-link-cursors` button and the Edit command `edit.linkProjectCursors`, without
   a default key, link the editor's zoom and visible stretch with the project window's event display. Turning it on shows
   the project window's stretch; a zoom or scroll in either view then moves the other's, as far as the editor's parts go.
-  The ruler's time format stays the editor's own. With Independent Track Loop on the button is disabled and the link
-  turns off (pp. 89, 1192). It adds no undo step.
+  The project window's view stays where the user put it when the editor shows another part, or a part is moved or
+  lengthened or gets border room: the editor takes the project window's stretch instead, as far as its parts allow. The
+  ruler's time format stays the editor's own. With Independent Track Loop on the button is disabled and the link turns
+  off (pp. 89, 1192). It adds no undo step.
 - **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
   ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
   parts' range and at least four quarters, and the notes of the other parts are grayed out (`.other-part`), without
@@ -556,4 +558,6 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
 
 - `tests/midieditorkeys_ui_tests.cpp`: Link Project and Lower Zone Editor Cursors in the lower zone's key and drum
   editors, linking the project window's and the editor's stretch through zoom and scroll in either, the Edit command,
-  Independent Track Loop turning it off and disabling it, and no button in the editor window.
+  Independent Track Loop turning it off and disabling it, and no button in the editor window; and with the link on,
+  selecting another part and moving and lengthening the shown part leave the project window's start and visible length
+  alone while the editor shows the project window's stretch as far as its part allows.

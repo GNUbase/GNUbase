@@ -669,6 +669,10 @@ namespace gnubase::ui
 			m_root->GetOwnerDocument()->UpdateDocument();
 		}
 		render();
+		// The project window is where the user works: showing another part, or a part moved or lengthened, doesn't
+		// move its view. It takes the project window's stretch instead, as far as the parts allow.
+		if (m_shown && !m_parts.empty())
+			m_shown();
 	}
 
 	void AudioPartEditor::setRange()
@@ -896,12 +900,13 @@ namespace gnubase::ui
 		m_linking = linking;
 	}
 
-	void AudioPartEditor::setLinkCursors(
-		std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed)
+	void AudioPartEditor::setLinkCursors(std::function<bool()> on, std::function<void()> toggle,
+		std::function<void()> changed, std::function<void()> shown)
 	{
 		m_linkOn = std::move(on);
 		m_linkToggle = std::move(toggle);
 		m_viewChanged = std::move(changed);
+		m_shown = std::move(shown);
 		showLinkCursors();
 	}
 

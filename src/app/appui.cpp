@@ -1398,7 +1398,7 @@ namespace gnubase::app
 					{
 						m_lowerEditor = shown;
 						shown->setLinkCursors([this] { return m_linkCursors; }, [this] { toggleLinkCursors(); },
-							[this] { lowerViewChanged(); });
+							[this] { lowerViewChanged(); }, [this] { followLinkedCursors(); });
 					}
 					return std::shared_ptr<void>(shown);
 				};
@@ -4945,8 +4945,6 @@ namespace gnubase::app
 				m_emptyEditorTab = false; // so that the tab shows the selection again, even if it opened in between
 			if (m_linkCursors && !linksCursors(view))
 				setLinkCursors(false);
-			else if (m_linkCursors)
-				m_shell.post([this] { followLinkedCursors(); });
 			return;
 		}
 		const bool shown = m_editor.window != 0 && m_shell.find(m_editor.window) != nullptr;
