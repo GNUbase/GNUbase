@@ -1550,3 +1550,468 @@ TEST_CASE("a panel wider than the inspector's Device Panel section scrolls the s
 	CHECK(controls->GetScrollWidth() > controls->GetClientWidth());
 	CHECK(controls->GetScrollWidth() >= static_cast<float>(area.at("width").get<int>()));
 }
+
+TEST_CASE(
+	"the Device Structure window builds a device's nodes and SysEx parameters, which a panel's control takes", "[ui]")
+{
+	// The separate document MIDI Devices, pp. 7-11 and 28-32: subnodes made at once share their parameters and have a
+	// variable each, a SysEx message's values get formulas, and a control is assigned to a parameter.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, "#edit-device", panel).size() == 1; }));
+	click(app, "#edit-device", 1, panel);
+	const auto items = [&] { return elements(app, "#device-tree listitem", panel).size(); };
+	REQUIRE(app.waitUntil([&] { return items() == 1; })); // the device itself
+
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto press = [&](const std::string& selector) { click(app, selector, 1, panel); };
+	const auto text = [&](const std::string& selector)
+	{ return elements(app, selector, panel)[0].value("text", std::string()); };
+	const auto message = [&] { return text("#device-structure-message"); };
+	const auto item = [](int row) { return "#device-tree listitem[value=\"" + std::to_string(row) + "\"]"; };
+	const auto rack = [&] { return devices(app).at("Rack"); };
+	const auto apply = [&] { press("#device-structure-apply"); };
+
+	// The device's own variable, and a node that Create Multiple makes two of, each with its value of Part.
+	press("#add-variable");
+	type(".variable [field=name]", "DevID");
+	type(".variable [field=value]", "3");
+	press("#add-node");
+	REQUIRE(app.waitUntil([&] { return items() == 2; }));
+	type("#node-name", "Scale");
+	type("#multiple-variable", "Part");
+	type("#multiple-from", "1");
+	type("#multiple-to", "2");
+	press("#add-multiple");
+	REQUIRE(app.waitUntil([&] { return items() == 3; }));
+	CHECK(attribute(app, "#node-name", "value", panel) == "Scale 1");
+
+	// A parameter of the first is in both. Its message's address comes from Part, its data is x.
+	press("#add-parameter");
+	REQUIRE(app.waitUntil([&] { return items() == 5; }));
+	type("#parameter-name", "Tune");
+	press("#create-sysex");
+	type("#message-name", "Set");
+	type("#message-bytes", "f0 41 10 0 0 F7");
+	type(".message-value [field=byte]", "4");
+	press("#add-value");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".message-value", panel).size() == 2; }));
+	// The fields line up with their column headers.
+	const auto left = [&](const std::string& selector, size_t i)
+	{ return elements(app, selector, panel).at(i).at("box").at("x").get<int>(); };
+	for (size_t column = 0; column < 5; ++column)
+		CHECK(left(".message-head span", column) == left(".message-value[row=\"2\"] input.text", column));
+	type(".message-value[row=\"2\"] [field=name]", "Address");
+	type(".message-value[row=\"2\"] [field=byte]", "3");
+	type(".formula[row=\"2\"] [field=formula]", "Part+");
+	apply();
+	REQUIRE(app.waitUntil([&] { return message().find("can't be read") != std::string::npos; }));
+	CHECK(!rack().contains("nodes"));
+	type(".formula[row=\"2\"] [field=formula]", "Part+15");
+	apply();
+	REQUIRE(app.waitUntil([&] { return rack().contains("nodes"); }));
+	CHECK(message().empty());
+	const Json parameter = {{"name", "Tune"}, {"min", 0}, {"max", 127}, {"default", 0}, {"sysex", "Set"},
+		{"values", {{"Data", "x"}, {"Address", "Part+15"}}}};
+	CHECK(rack().at("nodes") ==
+		Json{{{"path", ""}, {"variables", {{"DevID", 3}}}},
+			{{"path", "Scale 1"}, {"variables", {{"Part", 1}}}, {"parameters", {parameter}}},
+			{{"path", "Scale 2"}, {"variables", {{"Part", 2}}}, {"sameAs", "Scale 1"}}});
+	CHECK(rack().at("sysexMessages")[0].at("bytes") == Json({0xF0, 0x41, 0x10, 0, 0, 0xF7}));
+	// The message that the parameter sends, also as the second node's.
+	CHECK(text("#parameter-message") == "F0 41 10 10 00 F7");
+	press(item(5));
+	CHECK(app.waitUntil([&] { return text("#parameter-message") == "F0 41 10 11 00 F7"; }));
+
+	// A copy of the parameter for each value of index, which replaces the variable in the formulas.
+	type(".formula[row=\"1\"] [field=formula]", "x*index");
+	type("#multiple-variable", "index");
+	type("#multiple-from", "0");
+	type("#multiple-to", "1");
+	press("#add-multiple");
+	REQUIRE(app.waitUntil([&] { return items() == 7; }));
+	apply();
+	REQUIRE(app.waitUntil([&] { return rack().at("nodes")[1].at("parameters").size() == 2; }));
+	CHECK(rack().at("nodes")[1].at("parameters")[0].at("name") == "Tune 0");
+	CHECK(rack().at("nodes")[1].at("parameters")[1].at("values").at("Data") == "x*1");
+	press("#device-structure-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-structure", panel).empty(); }));
+
+	// The Edit Panel window assigns a control to a parameter, in place of its controller and range.
+	click(app, "#new-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor", panel).empty(); }));
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 1; }));
+	choose(app, "select.control-parameter", 4, panel); // Scale 2's Tune 1
+	REQUIRE(app.waitUntil([&] { return elements(app, "select.control-parameter.assigned", panel).size() == 1; }));
+	click(app, "#panel-editor-apply", 1, panel);
+	const auto control = [&]
+	{
+		const Json controls = rack().at("panels")[0].at("controls");
+		return controls.empty() ? Json() : controls[0];
+	};
+	REQUIRE(app.waitUntil([&] { return control().is_object(); }));
+	CHECK(control().at("node") == "Scale 2");
+	CHECK(control().at("parameter") == "Tune 1");
+	CHECK(!control().contains("controller"));
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+
+	// Its knob moves the parameter, whose snapshots the window stores, recalls and removes.
+	const auto value = [&]
+	{ return app.call("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("Scale 2").at("Tune 1"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
+	click(app, "#device-controls knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return value() == 1; }));
+	type("#snapshot-name", "One");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return rack().contains("snapshots"); }));
+	CHECK(rack().at("snapshots")[0].at("name") == "One");
+	app.call(
+		"midiDevice.setParameter", {{"device", "Rack"}, {"node", "Scale 2"}, {"parameter", "Tune 1"}, {"value", 90}});
+	REQUIRE(app.waitUntil([&] { return text("#device-controls .device-value") == "90"; }));
+	click(app, "#device-controls knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return value() == 91; }));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value() == 1; }));
+	CHECK(app.waitUntil([&] { return text("#device-controls .device-value") == "1"; }));
+
+	// Renamed, the parameter keeps its control and its snapshot; one that a control has can't go.
+	click(app, "#edit-device", 1, panel);
+	REQUIRE(app.waitUntil([&] { return items() == 7; }));
+	press(item(5)); // Scale 2
+	type("#node-name", "Part 2");
+	press(item(7)); // its Tune 1
+	type("#parameter-name", "Detune");
+	apply();
+	REQUIRE(app.waitUntil([&] { return control().at("parameter") == "Detune"; }));
+	CHECK(control().at("node") == "Part 2");
+	CHECK(rack().at("snapshots")[0].at("parameters").at("Part 2").at("Detune") == 1);
+	press("#remove-item");
+	REQUIRE(app.waitUntil([&] { return items() == 5; }));
+	apply();
+	REQUIRE(app.waitUntil([&] { return message().find("is assigned to") != std::string::npos; }));
+	CHECK(rack().at("nodes")[1].at("parameters").size() == 2);
+	press("#device-structure-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-structure", panel).empty(); }));
+	click(app, "#remove-snapshot", 1, panel);
+	CHECK(app.waitUntil([&] { return !rack().contains("snapshots"); }));
+}
+
+TEST_CASE("a device panel's list of snapshots shows the one whose values the device has", "[ui]")
+{
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	// Double refuses more than 63, as its message has seven bits for twice the value.
+	const auto snapshot = [](const std::string& name, const Json& values)
+	{ return Json{{"name", name}, {"parameters", {{"", values}}}}; };
+	const auto install = [&](const std::string& name, const Json& snapshots)
+	{
+		app.call("midiDevice.install", {{"name", name}});
+		app.call("midiDevice.set",
+			{{"name", name}, {"banks", Json::array()},
+				{"sysexMessages",
+					Json::array({{{"name", "M"}, {"bytes", {0xF0, 1, 0, 0xF7}},
+						{"values", Json::array({{{"name", "Data"}, {"byte", 2}}})}}})},
+				{"nodes",
+					Json::array({{{"path", ""},
+						{"parameters",
+							{{{"name", "Level"}, {"controller", 7}},
+								{{"name", "Double"}, {"sysex", "M"}, {"values", {{"Data", "x*2"}}}},
+								{{"name", "Hidden"}, {"controller", 8}}}}}})},
+				{"panels",
+					Json::array({{{"name", "Main"},
+						{"controls",
+							{{{"name", "Level"}, {"node", ""}, {"parameter", "Level"}},
+								{{"name", "Double"}, {"node", ""}, {"parameter", "Double"}}}}}})},
+				{"snapshots", snapshots}});
+	};
+	install("Rack",
+		{snapshot("One", {{"Level", 10}}), snapshot("Two", {{"Level", 20}}), snapshot("Broken", {{"Double", 64}})});
+	install("Second", Json::array({snapshot("Two", {{"Level", 30}})}));
+	app.appUi().openDevicePanel("Rack");
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	const auto options = [&] { return test::selectOptions(app, "#device-snapshots", panel); };
+	const auto shows = [&](const std::string& name, size_t count)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				const Json list = options();
+				return list.size() == count &&
+					std::all_of(list.begin(), list.end(), [&](const Json& option)
+						{ return option.at("selected").get<bool>() == (option.at("text") == name); });
+			});
+	};
+	const auto canRemove = [&]
+	{ return !elements(app, "#remove-snapshot", panel).at(0).at("attributes").contains("disabled"); };
+	const auto value = [&](const std::string& device, const std::string& parameter)
+	{ return app.call("midiDevice.parameterValues", {{"device", device}}).at("nodes").at("").at(parameter); };
+	const auto set = [&](const std::string& parameter, int to)
+	{ app.call("midiDevice.setParameter", {{"device", "Rack"}, {"parameter", parameter}, {"value", to}}); };
+	const auto text = [&](const std::string& selector)
+	{ return elements(app, selector, panel).at(0).value("text", std::string()); };
+	REQUIRE(shows("No Snapshot", 4));
+	CHECK(!canRemove());
+
+	// Moves here and elsewhere leave it, and it can be recalled again. The list keeps its four options.
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 10; }));
+	CHECK(shows("One", 4));
+	CHECK(canRemove());
+	click(app, "#device-controls knob[control=\"1\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 12; }));
+	CHECK(shows("No Snapshot", 4));
+	CHECK(!canRemove());
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 10; }));
+	CHECK(shows("One", 4));
+	set("Level", 50);
+	CHECK(shows("No Snapshot", 4));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 10; }));
+	CHECK(shows("One", 4));
+
+	// A move that the formula refuses shows the engine's value again.
+	set("Double", 63);
+	REQUIRE(app.waitUntil([&] { return text(".device-value[control=\"2\"]") == "63"; }));
+	click(app, "#device-controls knob[control=\"2\"]", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return text("#device-panel-message").find("outside") != std::string::npos; }));
+	CHECK(text(".device-value[control=\"2\"]") == "63");
+	CHECK(attribute(app, "#device-controls knob[control=\"2\"]", "value", panel) == "63");
+	CHECK(value("Rack", "Double") == 63);
+
+	// So does the list when recalling fails. One that was recalled goes, without anything in between.
+	choose(app, "#device-snapshots", 3, panel);
+	CHECK(value("Rack", "Level") == 20); // the arrow key came by Two
+	REQUIRE(app.waitUntil([&] { return text("#device-panel-message").find("outside") != std::string::npos; }));
+	CHECK(shows("No Snapshot", 4));
+	CHECK(!canRemove());
+	CHECK(value("Rack", "Double") == 63);
+	choose(app, "#device-snapshots", 1, panel);
+	CHECK(shows("One", 4));
+	click(app, "#remove-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return devices(app).at("Rack").at("snapshots").size() == 2; }));
+	CHECK(devices(app).at("Rack").at("snapshots")[0].at("name") == "Two");
+	CHECK(shows("No Snapshot", 3));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value("Rack", "Level") == 20; }));
+	CHECK(shows("Two", 3));
+
+	// Listed again, as one was stored or the devices changed, the snapshot shown isn't recalled again: a parameter
+	// without a control keeps its value.
+	set("Hidden", 5);
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(shows("Snapshot 1", 4));
+	set("Hidden", 6);
+	app.call("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Elsewhere"}});
+	REQUIRE(shows("Snapshot 1", 5));
+	for (int i = 0; i < 10; ++i)
+		app.shell().step(std::chrono::milliseconds(0));
+	CHECK(value("Rack", "Hidden") == 6);
+	CHECK(shows("Snapshot 1", 5));
+
+	// Another device's snapshot of the name isn't recalled yet.
+	app.appUi().openDevicePanel("Second");
+	CHECK(shows("No Snapshot", 2));
+	CHECK(!canRemove());
+	choose(app, "#device-snapshots", 1, panel);
+	CHECK(app.waitUntil([&] { return value("Second", "Level") == 30; }));
+	CHECK(shows("Two", 2));
+}
+
+namespace
+{
+	// The device "Rack" in the Device Structure window. Its tree: Rack, Vol, Pan, A, C, D, B, C, D, E, F, as B shares
+	// A's parameters. Knobs have B's C and A's D, and the snapshot One has a value of each parameter.
+	struct StructureWindow
+	{
+		StructureWindow()
+		{
+			app.setDpRatio(1.0F);
+			app.call("midiDevice.install", {{"name", "Rack"}});
+			const auto controller = [](const std::string& name, int number)
+			{ return Json{{"name", name}, {"controller", number}}; };
+			app.call("midiDevice.set",
+				{{"name", "Rack"}, {"banks", Json::array()},
+					{"sysexMessages",
+						Json::array({{{"name", "M"}, {"bytes", {0xF0, 1, 0, 0, 0, 0xF7}},
+							{"values",
+								{{{"name", "Data"}, {"byte", 2}}, {{"name", "Address"}, {"byte", 3}},
+									{{"name", "Extra"}, {"byte", 4}}}}}})},
+					{"nodes",
+						{{{"path", ""}, {"parameters", {controller("Vol", 7), controller("Pan", 10)}}},
+							{{"path", "A"}, {"variables", {{"P", 1}, {"Q", 2}}},
+								{"parameters",
+									{{{"name", "C"}, {"sysex", "M"},
+										 {"values", {{"Data", "x"}, {"Address", "1"}, {"Extra", "2"}}}},
+										controller("D", 5)}}},
+							{{"path", "B"}, {"sameAs", "A"}}, {{"path", "E"}}, {{"path", "F"}}}},
+					{"panels",
+						Json::array({{{"name", "Main"},
+							{"controls",
+								{{{"name", "K1"}, {"node", "B"}, {"parameter", "C"}},
+									{{"name", "K2"}, {"node", "A"}, {"parameter", "D"}}}}}})},
+					{"snapshots",
+						Json::array({{{"name", "One"},
+							{"parameters",
+								{{"", {{"Vol", 7}, {"Pan", 8}}}, {"A", {{"C", 1}, {"D", 2}}},
+									{"B", {{"C", 3}, {"D", 4}}}}}}})}});
+			app.appUi().openDevicePanel("Rack");
+			panel = app.appUi().devicePanelWindow();
+			REQUIRE(app.waitUntil([&] { return elements(app, "#edit-device", panel).size() == 1; }));
+			press("#edit-device");
+			REQUIRE(shows(11));
+		}
+
+		void press(const std::string& selector) { click(app, selector, 1, panel); }
+		void select(int row) { press("#device-tree listitem[value=\"" + std::to_string(row) + "\"]"); }
+		void type(const std::string& selector, const std::string& text)
+		{
+			press(selector);
+			app.ui().key(panel, "Mod+A");
+			app.ui().text(panel, text);
+		}
+		// Whether the tree gets to so many rows.
+		bool shows(size_t count)
+		{
+			return app.waitUntil([&] { return elements(app, "#device-tree listitem", panel).size() == count; });
+		}
+		std::string message()
+		{
+			return elements(app, "#device-structure-message", panel).at(0).value("text", std::string());
+		}
+		// The texts of a list's options, the selected one in brackets.
+		std::vector<std::string> options(const std::string& selector)
+		{
+			std::vector<std::string> texts;
+			for (const Json& option : test::selectOptions(app, selector, panel))
+			{
+				const auto text = option.at("text").get<std::string>();
+				texts.push_back(option.at("selected").get<bool>() ? "[" + text + "]" : text);
+			}
+			return texts;
+		}
+		Json rack() { return devices(app).at("Rack"); }
+		Json control(size_t index) { return rack().at("panels")[0].at("controls")[index]; }
+		Json snapshot() { return rack().at("snapshots")[0].at("parameters"); }
+
+		test::UiApp app{{1000, 780}};
+		ui::WindowId panel{};
+	};
+}
+
+TEST_CASE("the Device Structure window's lists and rows follow what is selected and removed", "[ui]")
+{
+	StructureWindow window;
+	using Options = std::vector<std::string>;
+	// The lists have each option once, however many parameters were selected.
+	for (int round = 0; round < 2; ++round)
+	{
+		window.select(5); // C
+		CHECK(window.options("#transmission") == Options{"Controller", "[M]"});
+		CHECK(window.options("#parameter-node") == Options{"Rack", "[A]", "E", "F"});
+		window.select(6); // D
+		CHECK(window.options("#transmission") == Options{"[Controller]", "M"});
+		CHECK(window.options("#parameter-node") == Options{"Rack", "[A]", "E", "F"});
+	}
+
+	// An Apply that is refused after a row was removed: the rows left keep their own fields.
+	window.select(5);
+	window.press(".message-value[row=\"1\"] button"); // Data
+	window.type(".formula[row=\"2\"] [field=formula]", "1+");
+	window.press("#device-structure-apply");
+	REQUIRE(window.app.waitUntil([&] { return window.message().find("can't be read") != std::string::npos; }));
+	CHECK(elements(window.app, ".message-value", window.panel).size() == 2);
+	window.type(".formula[row=\"1\"] [field=formula]", "5");
+	window.press("#device-structure-apply");
+	REQUIRE(window.app.waitUntil([&] { return window.message().empty(); }));
+	const Json values = window.rack().at("sysexMessages")[0].at("values");
+	REQUIRE(values.size() == 2);
+	CHECK(values[0].at("name") == "Address");
+	CHECK(values[0].at("byte") == 3);
+	CHECK(values[1].at("name") == "Extra");
+	CHECK(values[1].at("byte") == 4);
+	CHECK(window.rack().at("nodes")[1].at("parameters")[0].at("values") == Json{{"Address", "5"}, {"Extra", "2"}});
+
+	// So do a node's variables.
+	window.select(4);                            // A
+	window.press(".variable[row=\"1\"] button"); // P
+	window.type(".variable[row=\"2\"] [field=name]", "2nd");
+	window.press("#device-structure-apply");
+	REQUIRE(window.app.waitUntil([&] { return !window.message().empty(); }));
+	window.type(".variable [field=name]", "R");
+	window.press("#device-structure-apply");
+	REQUIRE(window.app.waitUntil([&] { return window.message().empty(); }));
+	CHECK(window.rack().at("nodes")[1].at("variables") == Json{{"R", 2}});
+}
+
+TEST_CASE("controls and snapshots follow what the Device Structure window moves and removes", "[ui]")
+{
+	StructureWindow window;
+	const auto apply = [&](const auto& done)
+	{
+		window.press("#device-structure-apply");
+		REQUIRE(window.app.waitUntil(done));
+		CHECK(window.message().empty());
+	};
+
+	// Delete and Backspace in the tree remove the selection. A parameter that gets a removed one's name keeps its own
+	// values.
+	window.select(2); // Vol
+	window.app.ui().key(window.panel, "Delete");
+	REQUIRE(window.shows(10));
+	window.select(10); // F
+	window.app.ui().key(window.panel, "Backspace");
+	REQUIRE(window.shows(9));
+	window.select(2); // Pan
+	window.type("#parameter-name", "Vol");
+	// In a text field the keys edit the text.
+	window.app.ui().text(window.panel, "x");
+	window.app.ui().key(window.panel, "Backspace");
+	apply([&] { return window.rack().at("nodes")[0].at("parameters").size() == 1; });
+	CHECK(window.rack().at("nodes")[0].at("parameters")[0].at("controller") == 10);
+	CHECK(window.rack().at("nodes").size() == 4);
+	CHECK(window.snapshot().at("") == Json{{"Vol", 8}});
+
+	// Moved from A to E, D is no longer in B, which shares A's.
+	window.select(5); // A's D
+	choose(window.app, "#parameter-node", 1, window.panel);
+	window.press("#move-parameter");
+	REQUIRE(window.shows(8));
+	apply([&] { return window.control(1).at("node") == "E"; });
+	CHECK(window.control(1).at("parameter") == "D");
+	CHECK(window.rack().at("nodes")[1].at("parameters").size() == 1);
+	CHECK(window.rack().at("nodes")[3].at("parameters")[0].at("name") == "D");
+	CHECK(window.snapshot() == Json{{"", {{"Vol", 8}}}, {"A", {{"C", 1}}}, {"B", {{"C", 3}}}, {"E", {{"D", 2}}}});
+
+	// B takes over the parameters that it shared with A.
+	window.select(3); // A
+	window.press("#remove-item");
+	REQUIRE(window.shows(6));
+	apply([&] { return window.rack().at("nodes").size() == 3; });
+	const Json node = window.rack().at("nodes")[1];
+	CHECK(node.at("path") == "B");
+	CHECK(!node.contains("sameAs"));
+	REQUIRE(node.at("parameters").size() == 1);
+	CHECK(node.at("parameters")[0].at("name") == "C");
+	CHECK(window.control(0).at("node") == "B");
+	CHECK(window.control(0).at("parameter") == "C");
+	CHECK(window.snapshot() == Json{{"", {{"Vol", 8}}}, {"B", {{"C", 3}}}, {"E", {{"D", 2}}}});
+}

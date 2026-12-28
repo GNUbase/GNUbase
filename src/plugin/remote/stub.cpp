@@ -66,6 +66,7 @@ namespace gnubase::plugin::remote
 
 	std::vector<PluginNotification> PluginStub::idle()
 	{
+		const std::shared_ptr<void> context = editorContext();
 		if (m_callback.exchange(false, std::memory_order_acq_rel) && m_plugin)
 			m_plugin->onMainThread();
 		serveTimers();
@@ -162,6 +163,7 @@ namespace gnubase::plugin::remote
 		if (!gui.guiCreate(api, floating))
 			return false;
 		m_framed = false;
+		m_scale = 1.0;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
@@ -194,6 +196,20 @@ namespace gnubase::plugin::remote
 		return true;
 	}
 
+	bool PluginStub::scaleEditor(Gui& gui, double scale)
+	{
+		m_scale = scale;
+		const double whole = m_frame ? scale * m_frame->scale() : scale;
+		const bool taken = gui.guiSetScale(whole);
+		if (!m_frame || m_framed || !m_frame->setScales(taken))
+			return taken;
+		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
+		// is made again as the frame is. If that fails, it can't be shown.
+		gui.guiDestroy();
+		const std::shared_ptr<void> context = editorContext();
+		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(whole);
+	}
+
 	void PluginStub::fitFrame(const Gui& gui)
 	{
 		uint32_t width = 0;
@@ -224,6 +240,19 @@ namespace gnubase::plugin::remote
 	{
 		m_frame->hide();
 		guiClosed(false); // the engine then destroys the editor
+	}
+
+	void PluginStub::frameScaled(double scale)
+	{
+		auto* gui = gnubase::plugin::extension<Gui>(*m_plugin);
+		if (gui == nullptr || !m_framed)
+			return;
+		static_cast<void>(gui->guiSetScale(m_scale * scale));
+		// Also for an editor that keeps its size: the frame's borders have another one now.
+		uint32_t width = 0;
+		uint32_t height = 0;
+		if (gui->guiSize(width, height))
+			static_cast<void>(guiRequestResize(width, height));
 	}
 
 	// ---- The host's menus ----
@@ -619,7 +648,7 @@ namespace gnubase::plugin::remote
 				error = gui == nullptr ? "the plugin has no editor" : "invalid scale";
 				return false;
 			}
-			reply.u8(gui->guiSetScale(scale) ? 1 : 0);
+			reply.u8(scaleEditor(*gui, scale) ? 1 : 0);
 			return true;
 		}
 		case Message::GuiSize:

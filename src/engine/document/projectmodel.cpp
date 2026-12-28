@@ -6401,7 +6401,7 @@ namespace gnubase::engine
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
-		if (m_automationPasses.empty())
+		if (m_automationPasses.empty() && m_pendingFaderWrites.empty())
 			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
@@ -6486,6 +6486,23 @@ namespace gnubase::engine
 		AutomationLane* lane = laneOf(project, trackId, target);
 		if (lane == nullptr)
 			return;
+		Json transport;
+		FaderWritePosition at;
+		if (write == nullptr && target.type == AutomationTargetType::Volume)
+		{
+			transport = context.call("transport.get");
+			at = faderWritePosition(project, trackId, transport);
+			if (at.delay != 0)
+				endLappedPasses(project, context, transport, lane->id);
+		}
+		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
+		if (const auto pending = m_pendingFaderWrites.find(lane->id); pending != m_pendingFaderWrites.end())
+		{
+			if (mode == AutomationWriteMode::Touch || !pending->second.resume)
+				m_pendingFaderWrites.erase(pending);
+			else
+				pending->second.write.held = false;
+		}
 		const auto pass = m_automationPasses.find(lane->id);
 		if (pass == m_automationPasses.end())
 			return;
@@ -6495,11 +6512,18 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 			if (mode == AutomationWriteMode::Touch)
-				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
+			{
+				if (transport.is_null())
+					transport = context.call("transport.get");
+				if (at.position >= 0)
+					transport["position"] = at.position;
+				punchOutLane(project, context, *lane, pass->second, transport, false, write);
+			}
 			else
+			{
 				pass->second.held = false;
+			}
 		}
 		else if (pass->second.blocked)
 		{
@@ -6510,6 +6534,73 @@ namespace gnubase::engine
 	bool ProjectModel::isStaleStamp(const TransportStamp& stamp, const Json& transport)
 	{
 		return stamp.locates < transport.value("locates", uint64_t{0});
+	}
+
+	FaderWritePosition ProjectModel::faderWritePosition(
+		const Project& project, ObjectId owner, const Json& transport) const
+	{
+		if (!m_faderWritePosition)
+			return {};
+		const auto track = project.trackById.find(owner);
+		return m_faderWritePosition(track != project.trackById.end() ? track->second.channel : owner, transport);
+	}
+
+	void ProjectModel::deferFaderWrite(
+		ObjectId lane, double value, const Json& transport, const AutomationWrite& write, bool resume)
+	{
+		PendingFaderWrite& pending = m_pendingFaderWrites[lane];
+		pending.stamp = {true, -1, transport.at("laps").get<uint64_t>(), transport.at("arrangerJumps").get<uint64_t>(),
+			transport.at("locates").get<uint64_t>()};
+		pending.write = write;
+		pending.value = value;
+		pending.resume = resume;
+		m_waitsForFaderWrites = true;
+	}
+
+	bool ProjectModel::resumeFaderWrites(Project& project, CommandContext& context, const Json& transport)
+	{
+		bool wrote = false;
+		for (auto it = m_pendingFaderWrites.begin(); it != m_pendingFaderWrites.end();)
+		{
+			PendingFaderWrite& pending = it->second;
+			const auto lane = project.automation.find(it->first);
+			const bool playing = transport.at("playing").get<bool>();
+			const bool sameRun = playing && !isStaleStamp(pending.stamp, transport) &&
+				pending.stamp.lap == transport.at("laps").get<uint64_t>() &&
+				pending.stamp.arrangerJumps == transport.at("arrangerJumps").get<uint64_t>();
+			if (sameRun && lane != project.automation.end())
+			{
+				const ObjectId owner = lane->second.bus != 0 ? lane->second.bus : lane->second.track;
+				const FaderWritePosition at = faderWritePosition(project, owner, transport);
+				if (at.delay != 0 && at.position < 0)
+				{
+					++it;
+					continue;
+				}
+				if (pending.resume)
+				{
+					pending.stamp.position = at.delay != 0 ? at.start : transport.at("position").get<int64_t>();
+					pending.write.stamp = pending.stamp;
+					wrote = writeAutomationPoint(project, context, owner, lane->second.target, pending.value, transport,
+								pending.write) ||
+						wrote;
+				}
+			}
+			it = m_pendingFaderWrites.erase(it);
+		}
+		m_waitsForFaderWrites = !m_pendingFaderWrites.empty();
+		return wrote;
+	}
+
+	void ProjectModel::punchOutJumpedFader(Project& project, CommandContext& context, AutomationLane& lane,
+		const Json& where, const Json& destination, bool resumes)
+	{
+		AutomationPass& pass = m_automationPasses.at(lane.id);
+		const bool held = pass.held;
+		const double last = pass.lastValue;
+		punchOutLane(project, context, lane, pass, where, held && resumes, nullptr, true);
+		if (held && resumes)
+			deferFaderWrite(lane.id, last, destination, {}, true);
 	}
 
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -6546,9 +6637,27 @@ namespace gnubase::engine
 		}
 		if (lane == nullptr || !(lane->write || writesAll) || lane->suspendWrite)
 			return false;
-		const int64_t at = stamp != nullptr && stamp->position >= 0
-			? time::rebase({time::TimeBase::Linear, stamp->position}, track.timeBase, project.tempo, project.sampleRate)
-				  .value
+		FaderWritePosition fader;
+		if (playing && stamp == nullptr && target.type == AutomationTargetType::Volume)
+		{
+			fader = faderWritePosition(project, trackId, transport);
+			if (fader.delay != 0)
+			{
+				endLappedPasses(project, context, transport, lane->id);
+				if (fader.position < 0)
+				{
+					const auto pass = m_automationPasses.find(lane->id);
+					const bool blocked = pass != m_automationPasses.end() && pass->second.blocked;
+					deferFaderWrite(lane->id, value, transport, write, !blocked);
+					return false;
+				}
+				if (!m_pendingFaderWrites.empty())
+					resumeFaderWrites(project, context, transport);
+			}
+		}
+		const int64_t sample = stamp != nullptr ? stamp->position : fader.position;
+		const int64_t at = sample >= 0
+			? time::rebase({time::TimeBase::Linear, sample}, track.timeBase, project.tempo, project.sampleRate).value
 			: cursorInBase(project, track, transport);
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
@@ -6681,7 +6790,10 @@ namespace gnubase::engine
 			context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 		{
-			punchOutLane(project, context, *lane, pass, transport);
+			Json where = transport;
+			if (fader.position >= 0)
+				where["position"] = fader.position;
+			punchOutLane(project, context, *lane, pass, where);
 		}
 		else if (stamp != nullptr && stamp->playing && !transport.at("playing").get<bool>())
 		{
@@ -6693,7 +6805,7 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
-		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write)
+		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write, bool keepLast)
 	{
 		if (!pass.active)
 			return;
@@ -6790,10 +6902,10 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
-		// held.
+		// On/off switches like the mute always latch (p. 887). A held control or delayed fader jumping away also
+		// keeps its last value through the punch out, so the end of the audio already on its way keeps that value.
 		const AutomationWriteMode mode =
-			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
+			held || keepLast ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)
@@ -6970,7 +7082,7 @@ namespace gnubase::engine
 	}
 
 	std::vector<ObjectId> ProjectModel::punchOutPasses(
-		Project& project, CommandContext& context, const Json& transport, bool held)
+		Project& project, CommandContext& context, const Json& transport, bool held, const Json* destination)
 	{
 		std::vector<ObjectId> running;
 		for (const auto& [id, pass] : m_automationPasses)
@@ -6985,14 +7097,20 @@ namespace gnubase::engine
 			// The pass ends keeping the last value, without the fill options, only where its own control is still
 			// held, and playback jumped with Continue Writing on Transport Jump.
 			const bool passHeld = m_automationPasses.at(id).held;
-			punchOutLane(
-				project, context, project.automation.at(id), m_automationPasses.at(id), transport, held && passHeld);
+			AutomationLane& lane = project.automation.at(id);
+			const ObjectId owner = lane.bus != 0 ? lane.bus : lane.track;
+			if (destination != nullptr && lane.target.type == AutomationTargetType::Volume &&
+				faderWritePosition(project, owner, *destination).delay != 0)
+				punchOutJumpedFader(project, context, lane, transport, *destination, held);
+			else
+				punchOutLane(project, context, lane, m_automationPasses.at(id), transport, held && passHeld);
 		}
 		return running;
 	}
 
 	void ProjectModel::endPassOfLane(Project& project, CommandContext& context, ObjectId laneId)
 	{
+		m_pendingFaderWrites.erase(laneId);
 		const auto pass = m_automationPasses.find(laneId);
 		if (pass == m_automationPasses.end())
 			return;
@@ -7458,10 +7576,17 @@ namespace gnubase::engine
 		// may still wait on the audio thread: write them before the passes punch out, so the take keeps them and they
 		// join the pass this command ends (#70).
 		const Project old = m_project;
+		const bool hadPending = !m_pendingFaderWrites.empty();
+		m_pendingFaderWrites.clear();
+		m_waitsForFaderWrites = false;
 		bool wrote = writeControllerAutomation(m_project, context, before);
 		wrote = flushPluginChanges(m_project, context, before) || wrote;
 		if (m_automationPasses.empty())
-			return; // nothing ran, and a write always starts a pass
+		{
+			if (hadPending)
+				publishAsSaved();
+			return;
+		}
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
 		// cursor went (the start position with returnToStart, the locate's target; reference manual p. 885). The
 		// points join this transport command's undo step.
@@ -7484,7 +7609,9 @@ namespace gnubase::engine
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
 					held[id] = pass.held;
-			ended = punchOutPasses(m_project, context, where, continues && !context.parameters().contains("by"));
+			const bool forwardOrRewind = context.parameters().contains("by");
+			ended = punchOutPasses(
+				m_project, context, where, continues && !forwardOrRewind, forwardOrRewind ? nullptr : &transport);
 			if (!continues)
 				for (const auto& [id, passHeld] : held)
 					if (passHeld)
@@ -7495,6 +7622,10 @@ namespace gnubase::engine
 			record("Punch out automation write", old, std::nullopt, context);
 			publish();
 		}
+		else if (hadPending)
+		{
+			publishAsSaved();
+		}
 		announceWriting(context);
 	}
 
@@ -7503,6 +7634,10 @@ namespace gnubase::engine
 		// A lane removed while its pass ran (automationLane.remove, track.remove) takes its pass with it.
 		for (auto pass = m_automationPasses.begin(); pass != m_automationPasses.end();)
 			pass = m_project.automation.count(pass->first) != 0 ? std::next(pass) : m_automationPasses.erase(pass);
+		for (auto pending = m_pendingFaderWrites.begin(); pending != m_pendingFaderWrites.end();)
+			pending = m_project.automation.count(pending->first) != 0 ? std::next(pending)
+																	  : m_pendingFaderWrites.erase(pending);
+		m_waitsForFaderWrites = !m_pendingFaderWrites.empty();
 		std::vector<ObjectId> writing;
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
@@ -7525,13 +7660,13 @@ namespace gnubase::engine
 		return deltas;
 	}
 
-	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport)
+	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport, ObjectId only)
 	{
 		// A pass whose lane saw the cycle lap or the arranger turn since its last write punches out where playback was,
 		// and a held control blocks the lane until it is released, as the lane's next write would (p. 894).
 		std::vector<ObjectId> lapped;
 		for (const auto& [id, pass] : m_automationPasses)
-			if (pass.active &&
+			if ((only == 0 || id == only) && pass.active &&
 				(pass.lap != transport.at("laps").get<uint64_t>() ||
 					pass.arrangerJumps != transport.at("arrangerJumps").get<uint64_t>()))
 				lapped.push_back(id);
@@ -7539,7 +7674,14 @@ namespace gnubase::engine
 		{
 			AutomationPass& pass = m_automationPasses.at(id);
 			const bool held = pass.held;
-			punchOutLane(project, context, project.automation.at(id), pass, transport, false);
+			AutomationLane& lane = project.automation.at(id);
+			const ObjectId owner = lane.bus != 0 ? lane.bus : lane.track;
+			if (lane.target.type == AutomationTargetType::Volume &&
+				faderWritePosition(project, owner, transport).delay != 0)
+				punchOutJumpedFader(
+					project, context, lane, transport, transport, project.automationSettings.continueOnTransportJump);
+			else
+				punchOutLane(project, context, lane, pass, transport, false);
 			if (!project.automationSettings.continueOnTransportJump && held)
 				m_automationPasses[id].blocked = true;
 		}
@@ -7822,6 +7964,7 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
+				const size_t pendingFaders = m_pendingFaderWrites.size();
 				// automation.set in a transaction changes these: a failed one puts them back.
 				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
@@ -7838,6 +7981,8 @@ namespace gnubase::engine
 					if (context.unchanged())
 					{
 						m_project = std::move(before);
+						if (pendingFaders != m_pendingFaderWrites.size())
+							publishAsSaved(); // restore a fader's reading after a cancelled or blocked write
 						keepAutomationUserSettings(engine, context, automationSettings);
 						return result;
 					}
@@ -8188,7 +8333,13 @@ namespace gnubase::engine
 	void ProjectModel::compileAndPublish()
 	{
 		m_project.cycle = m_cycle;
-		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
+		// A fader moved while the old audio drains still controls that audio. Its recorded curve stays intact.
+		std::map<ObjectId, double> liveFaders;
+		for (const auto& [id, pending] : m_pendingFaderWrites)
+			if (const auto lane = m_project.automation.find(id); lane != m_project.automation.end())
+				liveFaders.emplace(lane->second.track, pending.value);
+		m_waitsForFaderWrites = !liveFaders.empty();
+		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision, {}, liveFaders));
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto plays = [](const auto& each) { return !each.automation.empty(); };
 		m_playsAutomation = !snapshot.faders.empty() ||
@@ -8250,6 +8401,8 @@ namespace gnubase::engine
 
 		const std::string timeFormat = m_project.setup.timeFormat;
 		m_automationPasses.clear(); // a write pass belongs to the points it wrote, which undo and redo move
+		m_pendingFaderWrites.clear();
+		m_waitsForFaderWrites = false;
 		announceWriting(context);
 		// Only what announceWarpedEvents reads: a copy of the whole project made undo slow in large projects (#1266).
 		Project before;
@@ -10663,7 +10816,8 @@ namespace gnubase::engine
 				"fill options "
 				"(automation.set): in touch mode the parameter returns to the previously set value, in latch and "
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
-				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
+				"with a terminator point (reference manual pp. 885-887, 881). Cancels a waiting fader write on the "
+				"lane. This is the control released in touch "
 				"mode, or Write clicked while automation is written (p. 885); it also lets a lane write again that a "
 				"locate or the cycle punched out while its control was held, as the released of channel.set and "
 				"parameter.set does on the mouse button up. Passes also punch out when playback "
@@ -11006,7 +11160,8 @@ namespace gnubase::engine
 				"was, and blocks the lane of one whose control is still held until it is released, as the lane's next "
 				"write would. Until then automation.get's writingLanes, the event automation.writing and the W buttons "
 				"showed the lane as writing. The engine posts this command itself when the audio thread played a lap "
-				"or turn, so clients need not call it. One undo step, and none when no pass ended.",
+				"or turn, or when a delayed fader is waiting to start a new pass. One undo step when a pass ends or "
+				"a delayed write starts, and none otherwise.",
 				objectSchema({}), noResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -11015,6 +11170,7 @@ namespace gnubase::engine
 				bool wrote = writeControllerAutomation(project, context, transport);
 				wrote = flushPluginChanges(project, context, transport) || wrote;
 				wrote = endLappedPasses(project, context, transport) || wrote;
+				wrote = resumeFaderWrites(project, context, transport) || wrote;
 				if (!wrote)
 				{
 					context.markUnchanged(); // nothing ended: no modified project without an undo step

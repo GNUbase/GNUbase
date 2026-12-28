@@ -18,6 +18,7 @@
 #include "engine/audio/syncoutput.h"
 #include "engine/audio/transport.h"
 #include "engine/audio/warploader.h"
+#include "engine/automationstamp.h"
 #include "engine/controllerautomation.h"
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
@@ -210,6 +211,8 @@ namespace gnubase::engine
 		}
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
+		void setWaitsForFaderWrites(std::function<bool()> waits) { m_waitsForFaderWrites = std::move(waits); }
+		FaderWritePosition faderWritePosition(ObjectId channel, const Json& transport);
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -294,7 +297,7 @@ namespace gnubase::engine
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
 		// job thread.
-		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
+		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, std::optional<double> scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
@@ -400,10 +403,11 @@ namespace gnubase::engine
 			std::shared_ptr<metronome::Metronome> departedClick;    // or the MIDI click
 			std::vector<std::shared_ptr<MidiSequencer>> staying;    // the MIDI tracks still routed to the instrument
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
-			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
+			// The notes that arrived from the staying tracks, in their order (InstrumentChannel::PassedNotes).
 			std::vector<InstrumentChannel::PassedNotes> passed;
 			std::shared_ptr<SoundTap> departedSound;              // or a drum sound that played there and goes
 			std::vector<std::shared_ptr<SoundTap>> stayingSounds; // the drum sounds still playing there
+			InstrumentChannel::PassedNotes delivered = nullptr;   // notes delivered by the departing MIDI route
 		};
 
 		// What the audio thread runs: the graph and its links to the device, and the releases to do before its first
@@ -455,6 +459,7 @@ namespace gnubase::engine
 			}
 
 			graph::CompiledGraph graph;
+			std::map<ObjectId, uint32_t> faderDelays;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
 			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
@@ -540,6 +545,8 @@ namespace gnubase::engine
 			uint64_t generation = 0;                 // the first program that has it
 			std::shared_ptr<SoundTap> departedSound; // or the drum sound of source's channel that left it
 			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
+			InstrumentChannel::PassedNotes delivered =
+				nullptr; // shared with the last graph that has the departing route
 		};
 
 		// One of an export's renders: mixdownWork's parameters, what its files' results name their range with, and what
@@ -787,7 +794,7 @@ namespace gnubase::engine
 		void postSampleUpdate();
 		void postWarpUpdate();
 		// The releases for a new program: those pending that the audio thread hasn't done yet.
-		std::vector<Release> releases();
+		std::vector<Release> releases(const graph::CompiledGraph& graph);
 		// A send's node that glides out of the destination the send left: its gain slot (ChannelState::sends).
 		struct GoingSend
 		{
@@ -803,8 +810,8 @@ namespace gnubase::engine
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
 		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
 		// latencies of the graph compiled from desc (#71); before it plays.
-		void delayAutomation(
-			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
+		void delayAutomation(const RenderSnapshot& snapshot, const graph::GraphDesc& desc, Program& program) const;
+		void followFaderWrites(const graph::TransportBlock& transport) noexcept;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		int attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -1277,7 +1284,15 @@ namespace gnubase::engine
 		std::function<void()> m_locateCuedHook;
 		TransportHook m_transportHook;           // setTransportHook
 		std::function<bool()> m_playsAutomation; // setPlaysAutomation
-		uint64_t m_acrossFrames = 0;             // renderAcrossNextGraph
+		std::function<bool()> m_waitsForFaderWrites;
+		struct FaderClock
+		{
+			int64_t start = -1;
+			TransportStamp end;
+		};
+		FaderClock m_faderClock; // written only as blocks run
+		rt::TripleBuffer<FaderClock> m_faderClockForWrites;
+		uint64_t m_acrossFrames = 0; // renderAcrossNextGraph
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

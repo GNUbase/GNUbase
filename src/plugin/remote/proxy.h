@@ -41,7 +41,7 @@ namespace gnubase::plugin::remote
 		std::chrono::milliseconds query{std::chrono::seconds(2)};
 		// Slow main-thread calls, which run as jobs (engine::plugins::HostManager): create, activate, deactivate,
 		// states, rescans, destroy, and the editor calls in which plugins build their editor: guiIsApiSupported,
-		// guiCreate, guiSetParent.
+		// guiCreate, guiSetScale, guiSetParent, guiShow.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
 		// How long a command waits for the states of all plugins together, such as project.save, whatever the plugin
 		// job thread does first. Those that come later are too late for it.

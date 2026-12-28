@@ -255,7 +255,7 @@ TEST_CASE("the time displays follow the project's frame rate, start time and bar
 	// Positions count from the start time and bar offset; lengths don't.
 	CHECK(ui::formatTime(ui::TimeFormat::Timecode, 0.5, context) == "01:00:00:15");
 	CHECK(ui::formatTime(ui::TimeFormat::Seconds, 1.5, context) == "1:00:01.500");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "0.1.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "0000.01.01.000");
 	CHECK(ui::formatTime(ui::TimeFormat::Samples, 1.0, context) == "48000");
 	CHECK(ui::formatLength(ui::TimeFormat::Timecode, 10.0, 11.0, context) == "00:00:01:00");
 	CHECK(ui::parseTime(ui::TimeFormat::Timecode, "01:00:01:00", context) == 1.0);

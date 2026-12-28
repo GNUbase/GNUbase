@@ -2601,20 +2601,22 @@ namespace gnubase::engine
 	template <typename Departed> void InstrumentChannel::release(const Departed& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed,
+		const PassedNotes& delivered) noexcept
 	{
 		// Whether a staying track holds the note here.
 		const auto stays = [this, &staying, &passed](uint16_t index) noexcept
 		{
 			for (size_t i = 0; i < staying.size(); ++i)
-				if (staying[i]->playsOn() == m_serial && staying[i]->holds(index) &&
-					(i >= passed.size() || !passed[i] || (*passed[i])[index]))
+				if (staying[i]->playsOn() == m_serial &&
+					(i < passed.size() && passed[i] ? passed[i]->held[index] : staying[i]->holds(index)))
 					return true;
 			return false;
 		};
 		for (uint16_t index = 0; index < MidiSequencer::g_notes; ++index)
 		{
-			if (!departed.holds(index) || m_sequencer->holds(index) || stays(index) ||
+			const bool held = delivered ? delivered->held[index] : departed.holds(index);
+			if (!held || m_sequencer->holds(index) || stays(index) ||
 				std::any_of(stayingSounds.begin(), stayingSounds.end(),
 					[index](const std::shared_ptr<SoundTap>& sound) { return sound->holds(index); }))
 				continue;
@@ -2681,9 +2683,9 @@ namespace gnubase::engine
 	void InstrumentChannel::releaseNotesOf(MidiSequencer& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
-		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const PassedNotes& delivered) noexcept
 	{
-		release(departed, staying, stayingSends, stayingSounds, passed);
+		release(departed, staying, stayingSends, stayingSounds, passed, delivered);
 		departed.forget();
 	}
 
@@ -3049,8 +3051,21 @@ namespace gnubase::engine
 		m_sends.publish(std::move(next), blocks);
 	}
 
-	void InstrumentChannel::followHolds(const graph::TransportBlock& transport) noexcept
+	namespace
 	{
+		// The graph delivered the whole block before the instrument processes it. End the notes it held before
+		// this block, so a live note delivered after the stop begins still belongs to its route.
+		void endPreviousRoutedNotes(const graph::ProcessContext& context) noexcept
+		{
+			if (context.routedMidiNotes != nullptr)
+				for (graph::RoutedMidiNotes* notes : *context.routedMidiNotes)
+					notes->held &= notes->started;
+		}
+	}
+
+	void InstrumentChannel::followHolds(const graph::ProcessContext& context) noexcept
+	{
+		const graph::TransportBlock& transport = context.transport;
 		const std::vector<std::shared_ptr<MidiSendTap>>& sends = m_sends.acquire(transport.generation).taps;
 		// Where ControlReset puts the controls back to rest, no source holds a pedal any more but MIDI input.
 		const auto rest = [this, &sends]() noexcept
@@ -3066,6 +3081,7 @@ namespace gnubase::engine
 			const bool stops = m_jumps.playing();
 			if (stops) // every note ends
 			{
+				endPreviousRoutedNotes(context);
 				m_others.notes.fill(false);
 				for (const std::shared_ptr<MidiSendTap>& send : sends)
 					send->held().notes.fill(false);
@@ -3112,6 +3128,7 @@ namespace gnubase::engine
 		m_events.clear();
 		if (std::exchange(m_resetMidi, false))
 		{
+			endPreviousRoutedNotes(context);
 			for (size_t note = 0; note < m_held.size(); ++note)
 				if (m_held[note])
 					m_events.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, static_cast<uint16_t>(note), 0));
@@ -3149,7 +3166,7 @@ namespace gnubase::engine
 			m_events.removeIf(elsewhere);
 		}
 
-		followHolds(context.transport);
+		followHolds(context);
 
 		// At a stop every note ends, also those whose source can't end them any more.
 		if (m_playing && !context.transport.playing)
