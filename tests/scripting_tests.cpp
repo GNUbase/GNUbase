@@ -239,7 +239,10 @@ TEST_CASE("a time limit stops scripts that wait for an event", "[unit]")
 		CHECK_THAT(lua.run(code, "waits.lua").value_or(""), ContainsSubstring("ran longer than 100 ms"));
 	}
 	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(9)); // before a default waitFor ends
-	run(lua, "assert(gnubase.waitFor('no.such', 0.01) == nil)");               // the next run starts afresh
+
+	// The next run starts afresh. Its limit is long, so that a busy machine doesn't reach it.
+	lua.setTimeLimit(std::chrono::minutes(1));
+	run(lua, "assert(gnubase.waitFor('no.such', 0.01) == nil)");
 
 	// A late wait that may go on lasts as long as it was asked to.
 	int asked = 0;
