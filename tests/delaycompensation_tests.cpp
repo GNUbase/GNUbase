@@ -1028,6 +1028,62 @@ TEST_CASE("rerouting a MIDI track ends notes whose note-offs are still in the de
 	CHECK(notes() == std::vector<int>{0x80});
 }
 
+TEST_CASE("a late instrument forgets routed notes at its stop and keeps notes played afterwards", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	const auto instrument = project.addSideChainInstrument(source.channel);
+	const auto route = [&]
+	{
+		const auto channel = run(client, "track.add", {{"type", "midi"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", instrument.channel}});
+		return channel;
+	};
+	const ObjectId staying = route();
+	const ObjectId leaving = route();
+	project.addLatency(source.channel);
+
+	const auto press = [&](ObjectId channel, int64_t frame, int pitch)
+	{
+		run(client, "midi.inject",
+			{{"channel", channel}, {"messages", {{{"position", frame}, {"bytes", {0x90, pitch, 100}}}}}});
+	};
+	const auto notes = [&]
+	{
+		std::vector<std::pair<int, int>> messages;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == instrument.channel && (bytes.at(0) == 0x90 || bytes.at(0) == 0x80))
+				messages.emplace_back(bytes.at(0), bytes.at(1));
+		std::sort(messages.begin(), messages.end());
+		return messages;
+	};
+	using Notes = std::vector<std::pair<int, int>>;
+	run(client, "midi.capture", {{"start", true}});
+	press(staying, 0, 64);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 128}});
+	REQUIRE(notes() == Notes{{0x90, 64}});
+
+	run(client, "transport.stop");
+	press(staying, 128, 67); // reaches the instrument in its first stopped block
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(notes().empty()); // the instrument is still playing the old block
+	run(client, "audio.render", {{"frames", 64}});
+	REQUIRE(notes() == Notes{{0x80, 64}, {0x90, 67}});
+
+	press(leaving, 256, 64);
+	press(leaving, 256, 67);
+	run(client, "audio.render", {{"frames", 128}});
+	REQUIRE(notes() == Notes{{0x90, 64}, {0x90, 67}});
+	run(client, "channel.set", {{"channel", leaving}, {"output", 0}});
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(notes() == Notes{{0x80, 64}}); // 67 is still held by the staying track
+}
+
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
 {
 	RenderSession project;
