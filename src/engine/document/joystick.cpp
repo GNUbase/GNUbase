@@ -127,14 +127,13 @@ namespace gnubase::engine
 		{
 			if (a.size() != b.size())
 				return false;
-			for (const auto& [id, lane] : a)
-			{
-				const auto found = b.find(id);
-				if (found == b.end() || !sameProperties(lane, found->second) || lane.points != found->second.points ||
-					lane.trim != found->second.trim)
-					return false;
-			}
-			return true;
+			return std::all_of(a.begin(), a.end(),
+				[&b](const auto& entry)
+				{
+					const auto found = b.find(entry.first);
+					return found != b.end() && sameProperties(entry.second, found->second) &&
+						entry.second.points == found->second.points && entry.second.trim == found->second.trim;
+				});
 		}
 	}
 

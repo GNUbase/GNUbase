@@ -49,7 +49,7 @@ namespace
 		for (const Json& each : project.at("channels"))
 			if (each.at("id") == id)
 				return each;
-		return Json();
+		return {};
 	}
 
 	// An audio track that plays into a 5.1 output bus, so that it has the surround panner.

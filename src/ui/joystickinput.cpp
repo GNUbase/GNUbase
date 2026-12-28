@@ -83,7 +83,7 @@ namespace gnubase::ui
 		// Joysticks that went away close, releasing what they held.
 		for (auto it = m_devices.begin(); it != m_devices.end();)
 		{
-			Device& device = **it;
+			const Device& device = **it;
 			if (present.count(device.instance) != 0 && SDL_JoystickConnected(device.handle))
 			{
 				++it;
@@ -126,6 +126,7 @@ namespace gnubase::ui
 		if (listed != nullptr)
 			SDL_free(listed);
 		std::vector<JoystickDeviceInfo> devices;
+		devices.reserve(m_devices.size());
 		for (const std::unique_ptr<Device>& device : m_devices)
 			devices.push_back({device->id, device->name});
 		if (!sameDevices(devices, m_reported))
