@@ -214,8 +214,8 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   the grid type: with Use Snap from Drum Map each sound's row has the lines of its own snap, while the controller lanes
   show the quantize grid's.
 - **Ruler, project cursor, Auto-Scroll and part borders**: the key editor's ([key-editor.md](key-editor.md)), with the
-  ruler over the note display beside the drum sound list. Auto-Scroll and Show Part Borders are shared with the key
-  editor.
+  ruler over the note display beside the drum sound list. Auto-Scroll, Show Part Borders and Link Project and Lower Zone
+  Editor Cursors are shared with the key editor.
 - **Show Note Length** (p. 1227) shows the notes as boxes of their length, which the object selection tool and the
   drumstick resize at their ends as in the key editor (p. 1242); in its middle the drumstick still deletes the note.
 - **Toolbox and context menu** (p. 65): the key editor's `#key-editor-toolbox` ([key-editor.md](key-editor.md)) with the

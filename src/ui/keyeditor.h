@@ -209,6 +209,13 @@ namespace gnubase::ui
 		// Whether the editor has the ruler, the project cursor and Auto-Scroll: not the in-place editor, which the
 		// project window's lie over.
 		bool hasRuler() const { return m_ruler != nullptr; }
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): on tells whether it is on, toggle
+		// switches it and changed runs when the editor's zoom or scroll moved the stretch shown.
+		void setLinkCursors(std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed);
+		void showLinkCursors();
+		// The ticks the note display shows across, and setting them to the project window's as it changes.
+		std::pair<int64_t, int64_t> shownTicks() const { return {m_from, m_to}; }
+		void setLinkedRange(int64_t from, int64_t to);
 
 	private:
 		struct Note
@@ -610,6 +617,10 @@ namespace gnubase::ui
 		bool m_inPlace = false;
 		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll
 		bool m_autoScrollSuspended = false;
+		std::function<bool()> m_linkOn;
+		std::function<void()> m_linkToggle;
+		std::function<void()> m_viewChanged;
+		bool m_linking = false; // applying the project window's range: don't report it back
 		std::unique_ptr<EditorRuler> m_ruler;
 		std::unique_ptr<PartBorders> m_borders;
 		TimeContext m_time;       // the project's, read once per show

@@ -248,6 +248,30 @@ namespace gnubase::ui
 		followCursor();
 	}
 
+	void KeyEditor::setLinkCursors(
+		std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed)
+	{
+		m_linkOn = std::move(on);
+		m_linkToggle = std::move(toggle);
+		m_viewChanged = std::move(changed);
+		showLinkCursors();
+	}
+
+	void KeyEditor::showLinkCursors()
+	{
+		Rml::Element* button = m_root ? m_root->QuerySelector(".key-link-cursors") : nullptr;
+		if (button == nullptr)
+			return;
+		const bool on = m_linkOn && m_linkOn();
+		setClass(button, "checked", on);
+		// Not while the independent track loop is on (reference manual pp. 89, 1192).
+		const bool blocked = m_view.value("trackLoop", false);
+		if (blocked)
+			button->SetAttribute("disabled", "");
+		else
+			button->RemoveAttribute("disabled");
+	}
+
 	void KeyEditor::showAutoScroll()
 	{
 		if (!m_ruler || !m_root)

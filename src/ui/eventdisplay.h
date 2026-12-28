@@ -194,6 +194,8 @@ namespace gnubase::ui
 		// Scrolling: the seconds at the left edge, the dp scrolled down.
 		void scrollTo(double start);
 		void scrollVertically(double top);
+		// Shows length seconds from start, as the linked lower zone editor's view does (reference manual p. 89).
+		void setLinkedRange(double start, double length);
 
 		// The lanes, which the track list (ui/tracklist.h) shows beside them: a lane per track that isn't hidden, in
 		// the project's order. Heights are per track, before vertical zoom; lane tops count from the top of the first

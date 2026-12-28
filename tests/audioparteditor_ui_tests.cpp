@@ -4643,3 +4643,75 @@ TEST_CASE("the audio part editor's toolbar and info line have setup panes of the
 	f.click(of("#ape-info-setup-window [setup-reset]"));
 	REQUIRE(f.app.waitUntil([&] { return !f.has(editor + ".info-field[section=length]", "hidden"); }));
 }
+
+TEST_CASE("Link Project and Lower Zone Editor Cursors links the project window and the lower audio part editor", "[ui]")
+{
+	// Reference manual p. 89.
+	Fixture f;
+	f.open();
+	CHECK(f.elements(".ape-link-cursors").empty()); // not in the editor window
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", {f.part}}});
+	const auto lower = [&](const std::string& selector)
+	{ return f.app.ui().dom(std::nullopt, "#lower-zone " + selector, 0).at("elements"); };
+	const auto shown = [&]()
+	{
+		const Json found = lower(".ape-ruler");
+		if (found.empty())
+			return std::pair<double, double>{-1.0, -1.0};
+		const Json& attributes = found.at(0).at("attributes");
+		return std::pair<double, double>{
+			std::stod(attributes.value("start", "nan")), std::stod(attributes.value("end", "nan"))};
+	};
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = lower(".ape-display");
+			return found.size() == 1 && found.at(0).at("box").at("width").get<double>() > 0.0;
+		}));
+	REQUIRE(f.app.waitUntil([&] { return lower(".ape-link-cursors").size() == 1; }));
+
+	// The project window shows 0.5 to 1.5 seconds.
+	const size_t history = f.steps();
+	f.display.zoomTo(0.5, 1.5);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.ui().click(std::nullopt, of("#lower-zone .ape-link-cursors"), ui::MouseButton::Left, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto found = lower(".ape-link-cursors");
+			const Json names = found.at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), "checked") != names.end();
+		}));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = shown();
+			return std::abs(from - 0.5) < 0.02 && std::abs(to - 1.5) < 0.02;
+		}));
+
+	// Zooming the lower editor moves the project window to the same stretch.
+	ui::Window& window = f.app.main();
+	Rml::Element* zone = window.context().GetDocument(0)->QuerySelector("#lower-zone .audio-part-editor");
+	REQUIRE(zone != nullptr);
+	f.app.keys().run("zoom.in", Json::object(), window, zone);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = shown();
+			return std::abs(f.display.view().start - from) < 0.02 &&
+				std::abs(f.display.view().start + f.display.visibleLength() - to) < 0.02;
+		}));
+
+	// Scrolling the project window moves the lower editor the same way.
+	f.display.scrollTo(0.2);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const auto [from, to] = shown();
+			return std::abs(from - 0.2) < 0.02 && std::abs(to - (0.2 + f.display.visibleLength())) < 0.02;
+		}));
+	CHECK(f.steps() == history);
+}

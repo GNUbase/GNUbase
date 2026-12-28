@@ -241,10 +241,15 @@ namespace gnubase::ui
 				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
 				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
 			section("autoScroll", "Auto-Scroll",
-				R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll">)"
-				R"(Auto-Scroll</button>)"
-				R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings">)"
-				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+				(m_name == "lower" ? std::string(R"(<button class="ape-link-cursors icon-only" ape-link-cursors="" )"
+												 R"(command="edit.linkProjectCursors" )"
+												 R"(title="Link Project and Lower Zone Editor Cursors">)"
+												 R"(<svg class="icon" src="../icons/general-link.svg"/></button>)")
+								   : std::string()) +
+					R"(<button class="ape-auto-scroll" ape-auto-scroll="on" command="view.autoScroll" title="Auto-Scroll">)"
+					R"(Auto-Scroll</button>)"
+					R"(<button class="ape-auto-scroll-settings icon-only" title="Select Auto-Scroll Settings">)"
+					R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
 			section("tools", "Tool Buttons", tools) +
 			section("color", "Color",
 				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)") +
@@ -876,7 +881,36 @@ namespace gnubase::ui
 		if (!m_zoom.showRange(at, fraction, length))
 			return false;
 		placeRange();
+		if (!m_linking && m_viewChanged)
+			m_viewChanged();
 		return true;
+	}
+
+	void AudioPartEditor::setLinkedRange(double start, double length)
+	{
+		if (!(length > 0.0))
+			return;
+		const bool linking = m_linking;
+		m_linking = true;
+		showRange(start, 0.0, length);
+		m_linking = linking;
+	}
+
+	void AudioPartEditor::setLinkCursors(
+		std::function<bool()> on, std::function<void()> toggle, std::function<void()> changed)
+	{
+		m_linkOn = std::move(on);
+		m_linkToggle = std::move(toggle);
+		m_viewChanged = std::move(changed);
+		showLinkCursors();
+	}
+
+	void AudioPartEditor::showLinkCursors()
+	{
+		Rml::Element* button = m_root ? m_root->QuerySelector(".ape-link-cursors") : nullptr;
+		if (button == nullptr)
+			return;
+		setClass(button, "checked", m_linkOn && m_linkOn());
 	}
 
 	// A zoom: one step of the zoom history, which scrolling isn't (as the project window's, p. 101).
@@ -1043,6 +1077,7 @@ namespace gnubase::ui
 		renderNudge();
 		renderSolo();
 		showAutoScroll();
+		showLinkCursors();
 		renderColors();
 		resizeAgain();
 		renderResize();
@@ -2383,6 +2418,11 @@ namespace gnubase::ui
 			{
 				m_auditionLoop = !m_auditionLoop;
 				setClass(loop, "checked", m_auditionLoop);
+			}
+			if (withAttribute(event.GetTargetElement(), "ape-link-cursors", m_root.get()) != nullptr)
+			{
+				if (m_linkToggle)
+					m_linkToggle();
 			}
 			if (event.GetCurrentElement() == m_nudgeMenu.get())
 				nudgeSetting(*event.GetTargetElement());

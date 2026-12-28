@@ -57,6 +57,7 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
     button.ape-auto-scroll          Auto-Scroll; .checked while on, .suspended while editing suspends it
     button.ape-auto-scroll-settings the arrow beside it, opening #ape-auto-scroll-menu-window or -lower with
                                     menuitem[auto-scroll=page|stationary|suspend]
+    button.ape-link-cursors         Link Project and Lower Zone Editor Cursors; .checked while on (lower zone only)
   .toolbar.ape-nudge-buttons        .hidden until the points show them; button.ape-nudge[ape-nudge]
   .info-line.ape-info               the first selected event: textdisplay[field=start|end|length|volume]; .empty
                                     without, .multiple with several selected
@@ -199,6 +200,10 @@ it, which may be older than it, leaves that selection as it is.
   until playback stops or a click on the button. `F` (`view.autoScroll`) switches it in the focused editor. The key,
   drum and audio part editors share their state, apart from the project window's, in the user setting
   `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
+- **Link Project and Lower Zone Editor Cursors** (p. 89): the lower zone's audio part editor has the button
+  `.ape-link-cursors` (the editor window has none) and the Edit command `edit.linkProjectCursors`, without a default
+  key. Turning it on shows the project window's stretch in the editor, and a zoom or scroll in either then moves the
+  other's view, as far as the editor's parts go; the ruler's time format stays the editor's own. It adds no undo step.
 - **Solo Editor** (p. 693): the toolbar's Solo Editor button and Solo Editor Mode menu are the view's `soloEditor`
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
@@ -305,13 +310,12 @@ it, which may be older than it, leaves that selection as it is.
 ## Not yet
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
-change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on), Link
-Project and Lower Zone Editor Cursors; the Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp
-tools; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's selected events (it
-opens the crossfade of the project window's selection instead); the toolbar's context menu and the part display's
-context menu (the manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool
-Standard Mode off; the editor has no vertical zoom) and zoom presets. The waveforms follow a change of the window's
-size, not yet one of the lower zone's.
+change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on); the
+Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; the independent track loop; the
+quantize panel's Open Crossfade Editor acting on the editor's selected events (it opens the crossfade of the project
+window's selection instead); the toolbar's context menu and the part display's context menu (the manual describes
+neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no
+vertical zoom) and zoom presets. The waveforms follow a change of the window's size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -418,6 +422,9 @@ size, not yet one of the lower zone's.
   focus in the editor (not the project window's), Stationary Cursor, Suspend Auto-Scroll when Editing with a press in
   the display, a click on the button resuming it and stopping playback clearing it, the menu checked states, and the
   editor following and saving `ui.editorAutoScroll`.
+- `tests/audioparteditor_ui_tests.cpp`: Link Project and Lower Zone Editor Cursors in the lower zone's audio part
+  editor, the project window's stretch shown in it, a zoom and a scroll in either moving the other, and no button in the
+  editor window.
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.

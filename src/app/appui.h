@@ -415,6 +415,12 @@ namespace gnubase::app
 		void addEditors();
 		// Shows or closes the editor window or the lower zone's editor as the engine's view says.
 		void followEditor(const engine::Json& view);
+		// Link Project and Lower Zone Editor Cursors (reference manual p. 89): switches it, and keeps the lower zone
+		// editor's stretch shown and the project window's in step.
+		void toggleLinkCursors();
+		void setLinkCursors(bool on);
+		void followLinkedCursors();
+		void lowerViewChanged();
 		// Opens parts in the editor (window or lower) for the user, with that content if one is given: the lower
 		// zone's brings its Editor tab forward and takes the keyboard focus (p. 100), and an editor window that is
 		// open already comes to the front (#2962).
@@ -958,6 +964,8 @@ namespace gnubase::app
 		std::map<std::string, AudioFunctionWindow> m_audioFunctions;
 		std::weak_ptr<ui::MidiEditor> m_lowerEditor;         // the docking system owns it while it is there
 		engine::Json m_editorViews = engine::Json::object(); // the engine's, by editor
+		bool m_linkCursors = false;                          // Link Project and Lower Zone Editor Cursors
+		bool m_linkingCursors = false;                       // a sync one way, so that it doesn't come back
 		std::optional<std::pair<std::string, std::vector<uint64_t>>> m_audioEditorSelection; // as last refreshed
 		std::set<std::string> m_closing;  // the editors closeEditor closes, until the engine answers
 		std::vector<uint64_t> m_followed; // the selection the editors last followed
