@@ -19,7 +19,7 @@ Rules:
 
 ## Patched until forked
 
-Rubber Band Library needs changes for real-time safety and for a complete reset (see [time-stretch.md](time-stretch.md#real-time-safety)), but has no GNUbase fork yet. Until it has, the submodule points at the official repository, and the changes are one patch file that the build applies.
+Rubber Band Library needs changes for real-time safety, for a complete reset and for very short audio (see [time-stretch.md](time-stretch.md#real-time-safety)), but has no GNUbase fork yet. Until it has, the submodule points at the official repository, and the changes are one patch file that the build applies.
 
 | Submodule | Upstream | Pinned at | Patch |
 |---|---|---|---|
