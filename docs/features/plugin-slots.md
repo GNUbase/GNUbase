@@ -374,6 +374,9 @@ state, and `plugin.finishApplyCompare` stores it and the active parameter values
 Apply plugin settings to A and B. A value set before the plugin changed it itself is replaced by the plugin's current
 one. The active bank stays; a slot without banks gets both, with A active.
 
+Below its parameters, a loaded slot's control panel has their modulation connections, and a parameter's context menu
+assigns it to a modulator ([modulators.md](modulators.md)).
+
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
 Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
 labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,

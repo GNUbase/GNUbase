@@ -107,7 +107,7 @@ namespace
 						if (event.offset >= at && event.offset < at + g_modulationInterval)
 						{
 							CHECK(event.parameter == 3);
-							CHECK(event.key == (plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0));
+							CHECK(event.key == (route() == ModulationRoute::Plugin ? 1 : 0));
 							last = event.parameterValue;
 						}
 					result.push_back(last);
@@ -117,10 +117,13 @@ namespace
 			return result;
 		}
 
+		// The target's route, a plugin's once a test took the target away.
+		ModulationRoute route() const { return plan.targets.empty() ? ModulationRoute::Plugin : plan.targets[0].route; }
+
 		// The buffer of the target's route: what the strip gives the source, the fader or the plugins.
 		graph::EventBuffer& targetBuffer()
 		{
-			switch (plan.targets[0].route)
+			switch (route())
 			{
 			case ModulationRoute::Source:
 				return source;
@@ -1171,6 +1174,13 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 	step("modulator.remove", {{"modulator", track.modulator}});
 	CHECK(states.back().at(0).at("connections").size() == 1); // the one to its frequency went along
 	step("modulator.disconnect", {{"connection", connections.at(0).at("id")}});
+	// Assign to Modulator > Add Modulator (p. 1072): a new one with its connection, in one step.
+	const Json assigned = step("modulator.add",
+		{{"track", track.track}, {"type", "random"},
+			{"connections", Json::array({{{"target", {{"type", "pan"}}}, {"depth", 0.5}}})}});
+	CHECK(assigned.at("modulator") == states.back().back());
+	CHECK(states.back().back().at("connections").at(0).at("target") == Json{{"type", "pan"}});
+	CHECK(states.back().back().at("connections").at(0).at("depth") == 0.5);
 	step("modulator.remove", {{"track", track.track}});
 	CHECK(states.back().empty());
 	CHECK(announced == static_cast<int>(states.size()) - 1);

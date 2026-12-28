@@ -31,6 +31,27 @@
 					id="inserts.addQuickControlSlot", arguments={name=marker}}, name)
 			end
 		end
+		-- Assign to Modulator: <track name> (reference manual p. 1072): a new modulator of a type, or one of the track's.
+		local function fillModulators(document, st)
+			document:QuerySelector("#instrument-parameter-menu .assign-modulator-label").inner_rml = withName(
+				gnubase.ui.translate{id="modulators.assignTo", arguments={name="\x1f"}}, st.name)
+			local add, existing = {}, {}
+			local modulators = gnubase.modulator.list{track = st.track}.modulators
+			for _, each in ipairs(gnubase.modulator.types().types) do
+				add[#add + 1] = '<menuitem assign-type="' .. escape(each.id) ..
+					'" onclick="InstrumentPanels.assignModulator(document, element)">' .. escape(each.name) .. "</menuitem>"
+			end
+			for slot, each in ipairs(modulators) do
+				existing[#existing + 1] = '<menuitem assign-modulator="' .. each.id ..
+					'" onclick="InstrumentPanels.assignModulator(document, element)">' .. withName(gnubase.ui.translate{
+						id="modulators.slotName", arguments={number=tostring(slot), name="\x1f"}}, each.name) .. "</menuitem>"
+			end
+			for id, items in pairs({add = #modulators < 8 and add or {}, existing = existing}) do
+				local item = document:QuerySelector("#instrument-parameter-menu .assign-modulator-" .. id)
+				if #items > 0 then item:RemoveAttribute("disabled") else item:SetAttribute("disabled", "") end
+				item:QuerySelector("menu").inner_rml = table.concat(items)
+			end
+		end
 		local function fillQuickControlSlots(document, count)
 			local items = {}
 			for slot = 0, count - 1 do
@@ -230,10 +251,24 @@
 				if each.target.parameter == id then
 					st.parameterMenu = each
 					fillParameterMenu(document, each)
+					fillModulators(document, st)
 					return
 				end
 			end
 			st.parameterMenu = nil
+		end
+		function panels.assignModulator(document, element)
+			local st = state(document)
+			if not st or st.parameterMenu == nil then return end
+			local target = st.parameterMenu.target
+			local new = element:GetAttribute("assign-type")
+			if new then
+				call(st, gnubase.modulator.add,
+					{track = st.track, type = new, connections = {{target = target, depth = 1}}})
+			else
+				call(st, gnubase.modulator.connect,
+					{modulator = tonumber(element:GetAttribute("assign-modulator")), target = target, depth = 1})
+			end
 		end
 		function panels.assignQuickControl(document, slot)
 			local st = state(document)
@@ -454,12 +489,17 @@
 			onclick="InstrumentPanels.step(document, 1)">&gt;</button>
 	</div>
 	<div id="instrument-parameters"/>
+	<div id="instrument-modulation"/>
 	<p id="instrument-message" data-i18n-user=""/>
 	<menu id="instrument-parameter-menu">
 		<menuitem class="insert-menu-add-qc" onclick="InstrumentPanels.assignQuickControl(document, -1)">
 			<span class="qc-label"/></menuitem>
 		<menuitem class="insert-menu-qc-slot" submenu="qc-slot"><span class="qc-label"/>
 			<menu id="instrument-parameter-slots"/></menuitem>
+		<menuitem class="assign-modulator" submenu="modulator"><span class="assign-modulator-label"/><menu>
+			<menuitem class="assign-modulator-add" submenu="types"><span data-i18n="modulators.addModulator"/><menu/></menuitem>
+			<menuitem class="assign-modulator-existing" submenu="modulators"><span data-i18n="modulators.modulator"/><menu/></menuitem>
+		</menu></menuitem>
 	</menu>
 	<menu id="instrument-settings-menu">
 		<menuitem id="instrument-preset-menu-load" data-i18n="instrumentPanel.loadPreset"

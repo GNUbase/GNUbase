@@ -1259,6 +1259,8 @@ namespace gnubase::ui
 			R"(<menuitem panner-mode="balance" checked="">)" + encode(m_strings.text("mixer.pannerBalance")) +
 				R"(</menuitem><menuitem panner-mode="combined">)" + encode(m_strings.text("mixer.pannerCombined")) +
 				"</menuitem>");
+		// Of the other controls that modulators move: only their item (reference manual p. 1072).
+		menus.emplace_back(R"(<menu id="mixer-parameter-menu">)", "");
 		menus.emplace_back(R"(<menu id="mixer-meter-menu">)", g_meterItems);
 		// The Quick Controls section header's menu (reference manual pp. 495-496, 1012-1013).
 		menus.emplace_back(R"(<menu id="mixer-quickcontrols-menu">)",
@@ -1278,8 +1280,11 @@ namespace gnubase::ui
 			menu->AddEventListener(Rml::EventId::Click, this);
 			menu->AddEventListener(Rml::EventId::Change, this);
 			m_menus.push_back(menu->GetObserverPtr());
-			if (menu->GetId() == "mixer-meter-menu")
+			const std::string menuId = menu->GetId();
+			if (menuId == "mixer-meter-menu")
 				m_meterMenu = menu->GetObserverPtr();
+			if (menuId == "mixer-parameter-menu" || menuId == "mixer-panner-menu" || menuId == "mixer-send-slot-menu")
+				m_modulatorMenus[menuId] = std::make_unique<ModulatorMenu>(m_binding, m_strings, *menu);
 		}
 		m_docking.arrangeSections(*m_menus.back().get()); // the setup pane, once the docking window knows the set
 		for (const Rml::EventId id : g_rootEvents)
@@ -1526,6 +1531,7 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestHardwarePorts(); }));
 		m_insertRack = std::make_unique<InsertRack>(
 			m_binding, m_strings, root, "mixer", m_stepOwner, [this] { requestProject(); });
+		m_insertRack->setModulatorActions(m_actions.modulators);
 		if (!settings)
 		{
 			requestView();
@@ -1537,7 +1543,8 @@ namespace gnubase::ui
 
 	Mixer::~Mixer()
 	{
-		leaveNotes(); // e.g. its window closing with F3
+		leaveNotes();             // e.g. its window closing with F3
+		m_modulatorMenus.clear(); // before the menus they are in
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_linkDialog.get()))
 		{
 			// Nothing changes the group any more: the dialog goes too.
@@ -2862,6 +2869,14 @@ namespace gnubase::ui
 			strip->QuerySelectorAll(directControls, ".mixer-direct-routing [param], .mixer-direct-routing .mixer-row");
 			for (Rml::Element* control : directControls)
 				control->SetAttribute("contextmenu", "mixer-direct-routing-menu");
+			Rml::ElementList modulated;
+			if (channel->channel != nullptr && audio)
+				strip->QuerySelectorAll(modulated, "[param], fader");
+			for (Rml::Element* control : modulated)
+				if (!control->HasAttribute("contextmenu") &&
+					!modulationTarget(control->GetTagName() == "fader" ? "volume" : attribute(*control, "param"))
+						.is_null())
+					control->SetAttribute("contextmenu", "mixer-parameter-menu");
 			m_stripOf[channel->id] = strip;
 		}
 		m_docking.arrangeSections(scrolled);
@@ -3681,6 +3696,26 @@ namespace gnubase::ui
 			if (Rml::Element* item = pannerMenu->GetChild(i); item->HasAttribute("panner-mode"))
 				setChecked(*item, attribute(*item, "panner-mode") == current);
 		m_pannerSource = control.GetObserverPtr();
+	}
+
+	void Mixer::openInsertPanel(uint64_t slot)
+	{
+		m_insertRack->openPanel(slot);
+	}
+
+	void Mixer::showModulatorMenu(Rml::Element& pressed)
+	{
+		const Rml::Element* owner = pressed.HasAttribute("contextmenu") ? &pressed : pressed.Closest("[contextmenu]");
+		if (owner == nullptr)
+			return;
+		const auto shown = m_modulatorMenus.find(attribute(*owner, "contextmenu"));
+		if (shown == m_modulatorMenus.end())
+			return;
+		const std::string param = owner->GetTagName() == "fader" ? "volume" : attribute(*owner, "param");
+		const MixerChannel* channel = channelOf(&pressed);
+		const bool audio =
+			channel != nullptr && channel->channel != nullptr && channel->channel->at("format") != "none";
+		shown->second->show(audio ? channel->track : 0, audio ? channel->name : std::string(), modulationTarget(param));
 	}
 
 	const MixerChannel* Mixer::channelOf(Rml::Element* element) const
@@ -5379,6 +5414,8 @@ namespace gnubase::ui
 			if (button == 1)
 				if (Rml::Element* pan = closest(target, "mixer-pan", m_root.get()))
 					showPannerMenu(*pan);
+			if (button == 1)
+				showModulatorMenu(*target);
 			if (Rml::Element* control = target->GetTagName() == "select" ? target : target->Closest("select");
 				button == 0 && control != nullptr &&
 				(attribute(*control, "param") == "input" || attribute(*control, "param") == "output"))

@@ -178,6 +178,7 @@ namespace gnubase::ui
 																		   [this](const engine::Event&)
 																		   {
 																			   m_openPanels.clear();
+																			   m_modulation.clear();
 																			   m_openEditors.clear();
 																			   m_editorJobs.clear();
 																			   m_effectMenuChannel = 0;
@@ -266,6 +267,8 @@ namespace gnubase::ui
 				else if (menu->GetId() == m_chainMenuId)
 					m_chainMenu = menu->GetObserverPtr();
 			}
+			if (m_insertMenu)
+				m_modulatorMenu = std::make_unique<ModulatorMenu>(m_binding, m_strings, *m_insertMenu.get());
 		}
 		root.AddEventListener(Rml::EventId::Click, this);
 		root.AddEventListener(Rml::EventId::Mousedown, this);
@@ -301,6 +304,7 @@ namespace gnubase::ui
 
 	InsertRack::~InsertRack()
 	{
+		m_modulatorMenu.reset(); // before the menu it is in
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_presetDialog.get()))
 		{
 			dialog->RemoveEventListener(g_dialogCloseEvent, this);
@@ -468,7 +472,27 @@ namespace gnubase::ui
 			rml += field;
 			rml += "</div>";
 		}
-		return rml;
+		return rml + R"(<div class="insert-modulation"></div>)";
+	}
+
+	void InsertRack::showModulation(Rml::Element& panel, uint64_t channel, uint64_t slot)
+	{
+		const uint64_t track = trackOfChannel(channel); // a bus has none, so no modulators
+		Rml::Element* place = panel.QuerySelector(".insert-modulation");
+		if (track == 0 || place == nullptr || m_openPanels.count(slot) == 0)
+		{
+			m_modulation.erase(slot);
+			return;
+		}
+		// The rack may show another slot's effect in the same panel now: one view per element.
+		for (auto other = m_modulation.begin(); other != m_modulation.end();)
+			other = other->first != slot && (other->second->element() == nullptr || other->second->element() == place)
+				? m_modulation.erase(other)
+				: std::next(other);
+		std::unique_ptr<ModulationConnections>& shown = m_modulation[slot];
+		if (shown == nullptr || shown->element() != place)
+			shown = std::make_unique<ModulationConnections>(m_binding, m_strings, *place, m_modulatorActions, track,
+				channel, Json{{"type", "plugin"}, {"slot", slot}}, shown != nullptr && shown->isOpen());
 	}
 
 	std::string InsertRack::panelKey(
@@ -771,7 +795,10 @@ namespace gnubase::ui
 					}
 			}
 			if (loaded)
+			{
 				showParameters(*panel, name, channelId, *slot, parameters, read);
+				showModulation(*panel, channelId, slot->at("id").get<uint64_t>());
+			}
 		}
 		showDivider(container, preFaderSlots);
 		// The Inserts section header's menu (pp. 478, 570-571), in the inspector and in a mixer strip.
@@ -1560,6 +1587,12 @@ namespace gnubase::ui
 			}
 		label(".insert-menu-add-qc", "inserts.addQuickControl");
 		label(".insert-menu-qc-slot", "inserts.addQuickControlSlot");
+		if (m_modulatorMenu != nullptr)
+		{
+			const Json* track = findIn(m_project, "tracks", m_menuTrack);
+			m_modulatorMenu->show(track != nullptr ? m_menuTrack : 0,
+				track != nullptr ? track->at("name").get<std::string>() : std::string(), m_menuParameter);
+		}
 	}
 
 	void InsertRack::setParameterMenu(uint64_t track, const Json& target, const std::string& name)
@@ -1829,6 +1862,8 @@ namespace gnubase::ui
 					}
 					togglePanel(id);
 					setClass(*box, "open", m_openPanels.count(id) != 0);
+					if (Rml::Element* panel = box->QuerySelector(".insert-panel"))
+						showModulation(*panel, channelId, id);
 				}
 				break;
 			}
@@ -1854,6 +1889,13 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void InsertRack::openPanel(uint64_t slot)
+	{
+		if (m_openPanels.count(slot) == 0)
+			togglePanel(slot);
+		showAgain();
 	}
 
 	void InsertRack::togglePanel(uint64_t slot)
