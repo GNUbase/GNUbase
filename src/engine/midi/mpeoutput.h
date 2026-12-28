@@ -51,9 +51,10 @@ namespace gnubase::engine::midi
 		// How many member channels the zone with this manager channel has, 0 if there is no such zone.
 		int membersOf(uint8_t manager) const noexcept
 		{
-			if (manager == g_upperManager)
-				return mode == Mode::Both ? upperChannels : (mode == Mode::Upper ? channels : 0);
-			return mode == Mode::Lower || mode == Mode::Both ? channels : 0;
+			if (manager == g_upperManager && mode == Mode::Both)
+				return upperChannels;
+			const Mode only = manager == g_upperManager ? Mode::Upper : Mode::Lower;
+			return mode == only || mode == Mode::Both ? channels : 0;
 		}
 		// Its member channels, 0-15, from the one next to the manager channel on.
 		static uint8_t memberChannel(uint8_t manager, int index) noexcept

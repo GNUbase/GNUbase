@@ -768,7 +768,7 @@ TEST_CASE("one track's control reset leaves what another track holds in an MPE z
 		run(song.client, "transport.locate", {{"position", 12000}}); // between them
 		song.render(4096);
 		const Lines lines = song.take();
-		for (const std::string& rest : {"cc64=0", "cc66=0", "cc69=0", "bend 8192"})
+		for (const std::string& rest : Lines{"cc64=0", "cc66=0", "cc69=0", "bend 8192"})
 		{
 			INFO(rest);
 			CHECK(count(lines, "1 " + rest) == 1);
