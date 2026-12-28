@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/document.h"
 
+#include "engine/document/offlineprocessing.h"
 #include "engine/midi/drummaps.h"
 #include "engine/processors/builtin.h"
 
@@ -89,6 +90,8 @@ namespace gnubase::engine
 		{
 			superseded.erase(clip.media);
 			superseded.erase(clip.sourceMedia);
+			for (const ObjectId paste : offlineMediaIds(clip.processes))
+				superseded.erase(paste);
 		}
 		return superseded;
 	}
@@ -310,6 +313,26 @@ namespace gnubase::engine
 		return std::llround(channel.delay * project.sampleRate / 1000.0);
 	}
 
+	std::vector<ObjectId> videoTracks(const Project& project)
+	{
+		std::vector<ObjectId> tracks;
+		const std::function<void(const std::vector<ObjectId>&)> walk = [&](const std::vector<ObjectId>& list)
+		{
+			for (const ObjectId id : list)
+			{
+				const auto found = project.trackById.find(id);
+				if (found == project.trackById.end())
+					continue;
+				if (found->second.type == TrackType::Video)
+					tracks.push_back(id);
+				if (found->second.type == TrackType::Folder)
+					walk(found->second.children);
+			}
+		};
+		walk(project.tracks);
+		return tracks;
+	}
+
 	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
@@ -447,30 +470,40 @@ namespace gnubase::engine
 			time::toSamples(marker.position, project.tempo, project.sampleRate);
 	}
 
+	namespace
+	{
+		bool keepMinimumLength(const Project& project, const time::Position& position, time::Position& end)
+		{
+			const auto samples = [&project](const time::Position& at)
+			{ return time::toSamples(at, project.tempo, project.sampleRate); };
+			if (samples(end) > samples(position))
+				return false;
+			const time::Samples start = samples(position);
+			const time::Position oneSample =
+				time::rebase({time::TimeBase::Linear, start + 1}, position.base, project.tempo, project.sampleRate);
+			end = {position.base, std::max(oneSample.value, position.value + 1)};
+			// Ticks round to the nearest one, which can still be in the same sample.
+			while (samples(end) <= samples(position))
+				++end.value;
+			return true;
+		}
+	}
+
 	bool keepMinimumLength(const Project& project, Marker& marker)
 	{
-		if (hasMinimumLength(project, marker))
+		if (marker.type == MarkerType::Position)
 			return false;
-		const time::Samples start = time::toSamples(marker.position, project.tempo, project.sampleRate);
-		const time::Position end =
-			time::rebase({time::TimeBase::Linear, start + 1}, marker.position.base, project.tempo, project.sampleRate);
-		marker.end = {marker.position.base, std::max(end.value, marker.position.value + 1)};
-		// Ticks round to the nearest one, which can still be in the same sample.
-		while (!hasMinimumLength(project, marker))
-			++marker.end.value;
-		return true;
+		return keepMinimumLength(project, marker.position, marker.end);
 	}
 
 	bool keepMinimumLength(const Project& project, ArrangerEvent& event)
 	{
-		Marker marker; // a cycle marker has the same rule
-		marker.type = MarkerType::Cycle;
-		marker.position = event.position;
-		marker.end = event.end;
-		if (!keepMinimumLength(project, marker))
-			return false;
-		event.end = marker.end;
-		return true;
+		return keepMinimumLength(project, event.position, event.end);
+	}
+
+	bool keepMinimumLength(const Project& project, VideoEvent& event)
+	{
+		return keepMinimumLength(project, event.position, event.end);
 	}
 
 	const ArrangerChain* activeArrangerChain(const Project& project)

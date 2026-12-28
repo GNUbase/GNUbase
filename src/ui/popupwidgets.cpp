@@ -2,6 +2,7 @@
 // The widgets that pop up (ui/widgets.h): menus and context menus, tooltips and dialogs.
 #include "ui/widgets.h"
 
+#include "ui/elementinfo.h"
 #include "ui/keycommands.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
@@ -701,11 +702,38 @@ namespace gnubase::ui
 			return id.empty() ? nullptr : dynamic_cast<Menu*>(button.GetOwnerDocument()->GetElementById(id));
 		}
 
+		// The text of an element that its style sheet cuts off with an ellipsis where it doesn't fit (text-overflow),
+		// or a drop-down list's selected text that is; empty while all of it shows.
+		std::string cutText(Rml::Element& element)
+		{
+			if (rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&element) != nullptr)
+			{
+				for (int i = 0; i < element.GetNumChildren(true); ++i)
+					if (Rml::Element* part = element.GetChild(i); part->GetTagName() == "selectvalue")
+						return cutText(*part);
+				return {};
+			}
+			if (element.GetComputedValues().text_overflow() == Rml::Style::TextOverflow::Clip ||
+				element.GetScrollWidth() <= element.GetClientWidth())
+				return {};
+			return elementText(element);
+		}
+
+		// The element whose tooltip shows with the mouse over the element: the nearest one with a title or a cut off
+		// text. A drop-down list stands for its selected text.
+		Rml::Element* tippedAt(Rml::Element* element)
+		{
+			while (element != nullptr && !element->HasAttribute("title") &&
+				(element->GetTagName() == "selectvalue" || cutText(*element).empty()))
+				element = element->GetParentNode();
+			return element;
+		}
+
 		// A document's tooltip: the title attribute of the element under the mouse, or of its nearest ancestor with
-		// one, with the keys of the command it runs appended (#2798), shown under the mouse once the mouse has rested
-		// there; the state class .shown while it's shown. After the title of a widget with a number comes its value
-		// (widgets::NumberWidget), kept up to date, and while the user changes that, by mouse or keyboard, the tooltip
-		// shows wherever the mouse is.
+		// one, and a text that doesn't fit its element (#3169, #3170), with the keys of the command it runs appended
+		// (#2798), shown under the mouse once the mouse has rested there; the state class .shown while it's shown.
+		// After the title of a widget with a number comes its value (widgets::NumberWidget), kept up to date, and while
+		// the user changes that, by mouse or keyboard, the tooltip shows wherever the mouse is.
 		class Tooltip final : public Rml::Element
 		{
 		public:
@@ -720,7 +748,7 @@ namespace gnubase::ui
 				m_mouse = at;
 				if (m_changing) // a drag keeps its widget's value
 					return;
-				Rml::Element* titled = closestWith(element, "title");
+				Rml::Element* titled = tippedAt(element);
 				if (titled == m_titled.get())
 					return;
 				// The element whose tooltip shows was rendered anew under the mouse with the same title: the tooltip
@@ -921,10 +949,14 @@ namespace gnubase::ui
 				m_shownTitle = m_keys != nullptr ? m_keys->tooltipText(titled, m_baseTitle) : m_baseTitle;
 			}
 
-			Rml::String textOf(const Rml::Element& titled) const
+			Rml::String textOf(Rml::Element& titled) const
 			{
-				const std::string readout = readoutOf(&titled);
-				return readout.empty() ? m_shownTitle : m_shownTitle + ": " + readout;
+				std::string shown = readoutOf(&titled);
+				if (shown.empty())
+					shown = cutText(titled);
+				if (shown.empty() || m_shownTitle.find(shown) != std::string::npos)
+					return m_shownTitle;
+				return m_shownTitle.empty() ? shown : m_shownTitle + ": " + shown;
 			}
 
 			// What the mouse is over now, if it's in this tooltip's document, for its tooltip.
@@ -935,7 +967,7 @@ namespace gnubase::ui
 					return;
 				// Not an element without :hover (one whose Mouseover a listener stopped): OnUpdate would drop it and
 				// look again, update after update.
-				if (const Rml::Element* titled = closestWith(hovered, "title");
+				if (const Rml::Element* titled = tippedAt(hovered);
 					titled != nullptr && !titled->IsPseudoClassSet("hover"))
 					return;
 				hover(hovered, m_mouse);

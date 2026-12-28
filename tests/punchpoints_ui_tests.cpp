@@ -67,15 +67,15 @@ namespace
 	void checkFields(test::UiApp& app, std::optional<ui::WindowId> window)
 	{
 		app.call("transport.set", {{"lockPunchToLocators", true}, {"left", 48000}, {"right", 96000}});
-		REQUIRE(app.waitUntil([&] { return shows(app, "#left-locator", window) == "1.3.1.0"; }));
+		REQUIRE(app.waitUntil([&] { return shows(app, "#left-locator", window) == "0001.03.01.000"; }));
 		CHECK(!visible(app, "#punch-in-position", window));
 		CHECK(!visible(app, "#punch-out-position", window));
 
 		click(app, "#lock-punch", window);
 		REQUIRE(app.waitUntil([&] { return visible(app, "#punch-in-position", window); }));
 		CHECK(app.call("transport.get").at("lockPunchToLocators") == false);
-		CHECK(shows(app, "#punch-in-position", window) == "1.3.1.0");
-		CHECK(shows(app, "#punch-out-position", window) == "2.1.1.0");
+		CHECK(shows(app, "#punch-in-position", window) == "0001.03.01.000");
+		CHECK(shows(app, "#punch-out-position", window) == "0002.01.01.000");
 
 		type(app, "#punch-in-position", "3.1.1.0", window);
 		REQUIRE(app.waitUntil([&] { return position(app, "punchInPosition") == 192000; }));
@@ -87,7 +87,7 @@ namespace
 		// The wheel moves a position by a beat, as the locators'. From a position the display follows, so that the
 		// controls have it when the wheel turns.
 		app.call("transport.set", {{"punchInPosition", 96000}});
-		REQUIRE(app.waitUntil([&] { return shows(app, "#punch-in-position", window) == "2.1.1.0"; }));
+		REQUIRE(app.waitUntil([&] { return shows(app, "#punch-in-position", window) == "0002.01.01.000"; }));
 		app.ui().wheel(window, at("#punch-in-position"), 0.0F, -1.0F, {});
 		REQUIRE(app.waitUntil([&] { return position(app, "punchInPosition") == 120000; }));
 

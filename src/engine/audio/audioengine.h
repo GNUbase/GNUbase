@@ -180,6 +180,11 @@ namespace gnubase::engine
 		// Any thread: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again (30 s), 20 rounds at most before it fails.
 		void setOfflineSampleWait(std::chrono::milliseconds wait) { m_offlineSampleWait = wait; }
+		// Any thread: how long an offline render waits before each block for the disk streams before it fails (30 s).
+		void setOfflineStreamWait(std::chrono::milliseconds wait) { m_offlineStreamWait = wait; }
+		// For tests: opens the files that tracks, auditions and private renders stream with open instead of
+		// AudioFileReader::open. Call it while no command runs.
+		void setOpenFile(Playback::OpenFile open);
 		// Any thread: calls hook on the cue thread that a device start starts, when the thread first runs, before
 		// anything else it does (Engine::setCueStartHook). The thread gets a copy: a new hook applies from the next
 		// start on.
@@ -1275,6 +1280,8 @@ namespace gnubase::engine
 
 		// A round of an offline render's wait for the samplers' samples (setOfflineSampleWait).
 		std::atomic<std::chrono::milliseconds> m_offlineSampleWait{std::chrono::seconds(30)};
+		std::atomic<std::chrono::milliseconds> m_offlineStreamWait{std::chrono::seconds(30)}; // setOfflineStreamWait
+		Playback::OpenFile m_openFile = &AudioFileReader::open;                               // for private renders
 
 		// Reads the samplers' samples (#1122). Last, so that it stops first: it posts audio.updateSamples.
 		std::atomic<bool> m_updatingSamples{false}; // an audio.updateSamples it posted hasn't started yet

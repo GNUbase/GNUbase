@@ -515,7 +515,7 @@ TEST_CASE(
 	CHECK(f.processes(other) == 2);
 }
 
-TEST_CASE("the sample editor processes its range, and edits the clip again once the processing is permanent", "[ui]")
+TEST_CASE("the sample editor processes its range and adds its edits as processes", "[ui]")
 {
 	Fixture f;
 	f.app.call("sampleEditor.open", {{"event", f.event}});
@@ -552,13 +552,11 @@ TEST_CASE("the sample editor processes its range, and edits the clip again once 
 	f.waitClosed();
 	checkReversed(f.played(f.clip), 6000, 7000);
 
+	// The edit joins the clip's process stack, after the process already there.
 	const Json cut = {{"event", f.event}, {"operation", "cut"}, {"start", 6000}, {"end", 7000}};
-	engine::Client client(f.app.engine());
-	CHECK(!client.call("sampleEditor.process", cut).ok());
-	choose("audio.makeProcessingPermanent");
-	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 0; }));
 	const auto job = f.app.call("sampleEditor.process", cut).at("job").at("id").get<uint64_t>();
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("job.get", {{"job", job}}).at("job").at("state") == "done"; }));
+	CHECK(f.processes(f.clip) == 2);
 	CHECK(f.played(f.clip).frames() == g_frames - 1000);
 }
 

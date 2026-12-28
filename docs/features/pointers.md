@@ -9,6 +9,7 @@ tool in [tools.md](tools.md).
 | --- | --- | --- |
 | Splitters in a row (zones, track list) | `ew-resize`, the OS's left-right double arrow | |
 | Splitters in a column (lower zone), the MIDI inserts' divider, the history's separator | `ns-resize` | |
+| The lower edges of tracks and automation tracks in the track list, which a press drags | `ns-resize` | p. 217 |
 | Text fields (`input.text`, `input.password`, `textarea`) | `text`, the I-beam | |
 | The locators' handles in the project window's ruler | `ew-resize` | p. 314 |
 | The locator range in the ruler, which a drag moves | `pointer`, a hand | p. 315 |

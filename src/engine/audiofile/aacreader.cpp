@@ -3,6 +3,7 @@
 
 #include "engine/audiofile/aacchannels.h"
 #include "engine/audiofile/channelorder.h"
+#include "engine/audiofile/moviecontainer.h"
 #include "engine/audiofile/moviereader.h"
 
 #include <neaacdec.h>
@@ -14,7 +15,6 @@
 #include <cstring>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,21 +27,6 @@ namespace gnubase::engine::detail
 {
 	namespace
 	{
-		// Something the file's structure doesn't allow, in words for "can't read <path>: ...".
-		class ParseError : public std::runtime_error
-		{
-		public:
-			using std::runtime_error::runtime_error;
-		};
-
-		constexpr uint32_t fourcc(const char (&text)[5])
-		{
-			return (static_cast<uint32_t>(static_cast<uint8_t>(text[0])) << 24U) |
-				(static_cast<uint32_t>(static_cast<uint8_t>(text[1])) << 16U) |
-				(static_cast<uint32_t>(static_cast<uint8_t>(text[2])) << 8U) |
-				static_cast<uint32_t>(static_cast<uint8_t>(text[3]));
-		}
-
 		// The movie box and what it holds is read into memory, a few kilobytes for a song. More than this is not an
 		// audio file.
 		constexpr uint64_t g_maxMovieBytes = 256ULL << 20U;
@@ -58,87 +43,6 @@ namespace gnubase::engine::detail
 		constexpr size_t g_sbrPrerollUnits = 32;
 		// SBR's decoder delays its output by 481 frames of the core, two output frames each.
 		constexpr int64_t g_sbrDelayFrames = 962;
-
-		// A bounds-checked window on bytes read from a file; a read beyond it is a damaged file.
-		struct View
-		{
-			const uint8_t* data = nullptr;
-			size_t size = 0;
-
-			void need(uint64_t at, uint64_t length) const
-			{
-				if (at > size || length > size - at)
-					throw ParseError("a table is cut off or damaged");
-			}
-
-			uint32_t u8(size_t at) const
-			{
-				need(at, 1);
-				return data[at];
-			}
-
-			uint32_t u16(size_t at) const { return (u8(at) << 8U) | u8(at + 1); }
-
-			uint32_t u32(size_t at) const { return (u16(at) << 16U) | u16(at + 2); }
-
-			uint64_t u64(size_t at) const { return (static_cast<uint64_t>(u32(at)) << 32U) | u32(at + 4); }
-
-			View sub(uint64_t at, uint64_t length) const
-			{
-				need(at, length);
-				return {data + at, static_cast<size_t>(length)};
-			}
-
-			View from(size_t at) const
-			{
-				need(at, 0);
-				return {data + at, size - at};
-			}
-		};
-
-		// Calls visit(type, payload) for each box of a box's payload.
-		template <typename Visit> void forEachBox(const View& parent, Visit&& visit)
-		{
-			size_t at = 0;
-			while (at + 8 <= parent.size)
-			{
-				uint64_t size = parent.u32(at);
-				const uint32_t type = parent.u32(at + 4);
-				size_t header = 8;
-				if (size == 1)
-				{
-					size = parent.u64(at + 8);
-					header = 16;
-				}
-				else if (size == 0)
-				{
-					size = parent.size - at;
-				}
-				if (size < header || size > parent.size - at)
-					throw ParseError("a box reaches beyond its parent");
-				visit(type, parent.sub(at + header, size - header));
-				at += static_cast<size_t>(size);
-			}
-		}
-
-		std::optional<View> findBox(const View& parent, uint32_t type)
-		{
-			std::optional<View> found;
-			forEachBox(parent,
-				[&found, type](uint32_t boxType, const View& payload)
-				{
-					if (boxType == type && !found)
-						found = payload;
-				});
-			return found;
-		}
-
-		View requireBox(const View& parent, uint32_t type, const char* what)
-		{
-			if (const std::optional<View> found = findBox(parent, type))
-				return *found;
-			throw ParseError(std::string("no ") + what);
-		}
 
 		// One block of AAC: its bytes in the file. For an ADTS stream with the frame header, which FAAD2 reads.
 		struct Unit

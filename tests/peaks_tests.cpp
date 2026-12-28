@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Waveform overviews (#83): peak levels, peak files, the background cache and media.peaks.
+// Waveform overviews (#83): peak levels, peak files, the background cache and media.peaks, and audioFile.peaks
+// for a file on the disk, as the media rack's previewer draws it (#196).
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
+#include "engine/audiofile/rexfile.h"
 #include "engine/engine.h"
 #include "engine/peaks/peakcache.h"
 #include "engine/peaks/peaks.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1392,4 +1396,170 @@ TEST_CASE("the waveform of a one-hour file is answered in milliseconds once its 
 	WARN("the slowest view of a one-hour file, " << slowestView.frames << " frames from " << slowestView.start
 												 << ", took " << slowest.count() << " us");
 	CHECK(slowest < std::chrono::milliseconds(100));
+}
+
+TEST_CASE("audioFile.peaks returns the columns of a file on the disk, of a loop of slices too", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	const std::vector<float> samples = testSignal(2, 100000, 29);
+	writeAudio(file, samples, 2);
+
+	Engine engine;
+	Client client(engine);
+	const auto peaks = [&](const Json& parameters) -> Json
+	{
+		const Json started = run(client, "audioFile.peaks", parameters);
+		CHECK(started.at("job").at("kind") == "audioFile.peaks");
+		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	};
+	const auto failure = [&](const Json& parameters) -> std::string
+	{
+		const Json started = run(client, "audioFile.peaks", parameters);
+		CHECK(started.at("job").at("kind") == "audioFile.peaks");
+		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "failed");
+		return job.at("error").get<std::string>();
+	};
+	const Json result = peaks({{"file", file.u8string()}, {"pixels", 50}});
+	CHECK(result.at("file") == file.u8string());
+	CHECK(result.at("status") == "ready");
+	CHECK(result.at("frames") == 100000);
+	CHECK(result.at("sampleRate") == 48000.0);
+	CHECK(result.at("available") == 100000);
+	REQUIRE(result.at("channels").size() == 2);
+	const peaks::Columns expected =
+		peaks::columns(build(samples, 2, {uint32_t{1}}), 0, 100000, 50); // sample resolution
+	for (size_t channel = 0; channel < 2; ++channel)
+	{
+		const Json& columns = result.at("channels").at(channel);
+		CHECK(columns.at("channel") == channel);
+		REQUIRE(columns.at("min").size() == 50);
+		for (size_t i = 0; i < 50; ++i)
+		{
+			CHECK(columns.at("min").at(i) == expected.min[(channel * 50) + i]);
+			CHECK(columns.at("max").at(i) == expected.max[(channel * 50) + i]);
+		}
+	}
+
+	// A span and some channels.
+	const Json part = peaks(
+		{{"file", file.u8string()}, {"start", 1000}, {"frames", 2560}, {"pixels", 10}, {"channels", Json::array({1})}});
+	CHECK(part.at("channels").size() == 1);
+	CHECK(part.at("channels").at(0).at("channel") == 1);
+	CHECK(part.at("channels").at(0).at("min").size() == 10);
+
+	// A loop of slices: its decoded slices, one after another, as the import writes them.
+	const std::string loopFile =
+		(std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "../../ext/velociloops/tests/data" / "120Stereo.rx2")
+			.lexically_normal()
+			.u8string();
+	const RexLoop loop = readRexFile(loopFile);
+	const Json loopPeaks = peaks({{"file", loopFile}, {"pixels", 20}, {"channels", Json::array({0})}});
+	CHECK(loopPeaks.at("frames") == static_cast<int64_t>(loop.samples.size() / 2));
+	CHECK(loopPeaks.at("sampleRate") == 44100.0);
+	const peaks::Columns loopExpected = peaks::columns(
+		build(loop.samples, loop.channels, {uint32_t{1}}, loop.sampleRate), 0, loop.samples.size() / 2, 20, {0});
+	REQUIRE(loopPeaks.at("channels").size() == 1);
+	for (size_t i = 0; i < 20; ++i)
+	{
+		CHECK(loopPeaks.at("channels").at(0).at("min").at(i) == loopExpected.min[i]);
+		CHECK(loopPeaks.at("channels").at(0).at("max").at(i) == loopExpected.max[i]);
+	}
+	// A span of a loop of slices.
+	const auto loopFrames = static_cast<int64_t>(loop.samples.size() / 2);
+	const Json loopPart =
+		peaks({{"file", loopFile}, {"start", 5000}, {"frames", 10000}, {"pixels", 10}, {"channels", Json::array({0})}});
+	CHECK(loopPart.at("available") == 10000);
+	const peaks::Columns loopPartExpected =
+		peaks::columns(build(loop.samples, loop.channels, {uint32_t{1}}, loop.sampleRate), 5000, 10000, 10, {0});
+	for (size_t i = 0; i < 10; ++i)
+	{
+		CHECK(loopPart.at("channels").at(0).at("min").at(i) == loopPartExpected.min[i]);
+		CHECK(loopPart.at("channels").at(0).at("max").at(i) == loopPartExpected.max[i]);
+	}
+	// Past the end, nothing is available, of a loop too.
+	const Json past = peaks({{"file", file.u8string()}, {"start", 200000}, {"pixels", 10}});
+	CHECK(past.at("available") == 0);
+	const Json loopPast =
+		peaks({{"file", loopFile}, {"start", loopFrames + 100}, {"pixels", 10}, {"channels", Json::array({0})}});
+	CHECK(loopPast.at("available") == 0);
+	CHECK(loopPast.at("channels").at(0).at("min") == Json::array({0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+
+	// Refused: a missing file, bad pixels, too many values, a channel the file doesn't have.
+	CHECK_THAT(
+		failure({{"file", (dir.path() / "gone.wav").u8string()}, {"pixels", 10}}), ContainsSubstring("gone.wav"));
+	CHECK_THAT(
+		client.call("audioFile.peaks", {{"file", file.u8string()}, {"pixels", 0}}).error, ContainsSubstring("pixels"));
+	CHECK_THAT(client.call("audioFile.peaks", {{"file", file.u8string()}, {"pixels", 70000}}).error,
+		ContainsSubstring("pixels"));
+	CHECK_THAT(failure({{"file", file.u8string()}, {"pixels", 50}, {"channels", Json::array({9})}}),
+		ContainsSubstring("no channel 9"));
+}
+
+TEST_CASE("audioFile.peaks reads a file longer than the fine query limit over the span asked for", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "long.wav";
+	const int64_t frames = (int64_t{1} << 24) + 1000000;
+	const int64_t marker = int64_t{244} * 65536; // where the signal changes, before the old 16777216-frame cap
+	WriteOptions options;
+	options.sampleRate = 48000.0;
+	options.channels = 1;
+	options.sampleFormat = SampleFormat::Int16;
+	const auto writer = AudioFileWriter::create(file.u8string(), options);
+	std::vector<float> chunk(65536);
+	for (int64_t at = 0; at < frames; at += static_cast<int64_t>(chunk.size()))
+	{
+		const auto count = static_cast<size_t>(std::min<int64_t>(static_cast<int64_t>(chunk.size()), frames - at));
+		std::fill(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(count), at < marker ? 0.25F : -0.5F);
+		writer->write(chunk.data(), count);
+	}
+	writer->close();
+
+	Engine engine;
+	Client client(engine);
+	const auto peaks = [&](const Json& parameters) -> Json
+	{
+		const Json started = run(client, "audioFile.peaks", parameters);
+		const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	};
+	// The columns span the whole file: the late part after the old cap is at the end of the width, and the frames
+	// past the old cap are answered for themselves.
+	const Json whole = peaks({{"file", file.u8string()}, {"pixels", 100}});
+	CHECK(whole.at("frames") == frames);
+	CHECK(whole.at("available") == frames);
+	const Json& columns = whole.at("channels").at(0);
+	REQUIRE(columns.at("min").size() == 100);
+	CHECK(columns.at("min").at(92).get<int>() < 0);
+	CHECK(columns.at("max").at(92).get<int>() < 0);
+	const int64_t late = (int64_t{1} << 24) + 100000;
+	const Json tail = peaks({{"file", file.u8string()}, {"start", late}, {"frames", 1000}, {"pixels", 10}});
+	CHECK(tail.at("available") == 1000);
+	REQUIRE(tail.at("channels").at(0).at("min").size() == 10);
+	CHECK(tail.at("channels").at(0).at("min").at(5).get<int>() < 0);
+}
+
+TEST_CASE("an audioFile.peaks job stops when it is cancelled", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	writeAudio(file, testSignal(1, 100000, 3), 1);
+
+	Engine engine;
+	Client client(engine);
+	test::HeldJob held(engine, "audioFile.peaks");
+	const Json started = run(client, "audioFile.peaks", {{"file", file.u8string()}, {"pixels", 50}});
+	REQUIRE(held.waitUntilHeld());
+	run(client, "job.cancel", {{"job", held.job()}});
+	REQUIRE(held.release());
+	const Json job = test::waitForJob(client, held.job());
+	CHECK(job.at("state") == "cancelled");
 }

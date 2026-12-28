@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -608,4 +609,205 @@ TEST_CASE("child routing choices follow parent edges and qualify destinations", 
 	project = run("project.get", Json::object());
 	const auto feedback = ui::outputChoices(project, "group", group.get<uint64_t>());
 	CHECK(owns(feedback, sub) == feedback.end());
+}
+
+TEST_CASE("Audio Connections sets up, connects, measures and removes external effects", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice", {{"inputChannels", 4}, {"outputChannels", 4}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	const auto effects = [&app] { return app.call("externalEffect.list").at("effects"); };
+
+	click(app, "#connections-add-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	CHECK(elements(app, "#add-bus-title")[0].at("text") == "Add External Effect");
+	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
+	REQUIRE(document.size() == 1);
+	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware effect") != std::string::npos);
+	click(app, "#bus-create"); // it needs a name
+	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
+	type(app, "#bus-name", "Tank & <spring>");
+	choose(app, "#bus-format", "mono");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return effects().size() == 1; }));
+	CHECK(effects()[0].at("name") == "Tank & <spring>");
+	CHECK(effects()[0].at("sendPorts") == Json::array({""}));
+	CHECK(effects()[0].at("returnPorts") == Json({"", ""}));
+
+	const std::string row = ".connection-external[value=external1]";
+	REQUIRE(app.waitUntil([&] { return elements(app, row).size() == 1; }));
+	settle(app);
+	CHECK(elements(app, row + " .external-name")[0].at("text") == "Tank & <spring>");
+	// Sends play on outputs, returns come from inputs.
+	choose(app, row + " .bus-port[side=sendPorts][speaker='1']", "Output 3");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("sendPorts") == Json::array({"Output 3"}); }));
+	settle(app);
+	choose(app, row + " .bus-port[side=returnPorts][speaker='2']", "Input 4");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("returnPorts") == Json({"", "Input 4"}); }));
+	settle(app);
+
+	// The value fields, also when another client changes them.
+	const auto field = [&row](const char* name) { return row + " valuefield[field=" + name + "]"; };
+	app.ui().click(std::nullopt, {field("delay"), 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "2.5");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("delay") == 2.5; }));
+	const auto shows = [&](const char* name, const std::string& text)
+	{ return elements(app, field(name) + " .valuefield-text")[0].at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("delay", "2.50 ms"); }));
+	CHECK(elements(app, "#connections-message")[0].value("text", "").empty()); // nothing was refused
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"returnGain", -6.0}});
+	REQUIRE(app.waitUntil([&] { return shows("returnGain", "-6.00 dB"); }));
+	settle(app);
+
+	// A drag sends its last value once, as each command writes the settings file, and neither it nor another client's
+	// change reads the project. The other pages leave them alone.
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		externalCalls = {}
+		for _, command in ipairs({{"project", "get"}, {"externalEffect", "set"}, {"audio", "ports"}}) do
+			local group, name = gnubase[command[1]], command[2]
+			local run = group[name]
+			externalCalls[name] = 0
+			group[name] = function(...)
+				externalCalls[name] = externalCalls[name] + 1
+				return run(...)
+			end
+		end
+	)lua",
+				"count the page's commands")
+			.has_value());
+	app.ui().drag(std::nullopt, {field("sendGain"), 0, std::nullopt}, {"#connections-external", 0, std::nullopt});
+	const std::string dragged = elements(app, field("sendGain") + " .valuefield-text")[0].at("text").get<std::string>();
+	CHECK(std::stod(dragged) > 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return std::abs(effects()[0].at("sendGain").get<double>() - std::stod(dragged)) < 0.01; }));
+	settle(app);
+	CHECK(shows("sendGain", dragged));
+	CHECK(!app.lua().run("assert(externalCalls.set == 1, externalCalls.set)", "one command per drag").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 0.0}});
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "0.00 dB"); }));
+	CHECK(!app.lua().run("assert(externalCalls.get == 0, externalCalls.get)", "no project reads").has_value());
+	click(app, "#connections-inputs");
+	settle(app);
+	REQUIRE(!app.lua().run("externalCalls.get, externalCalls.ports = 0, 0", "count again").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 1.0}});
+	settle(app);
+	CHECK(!app.lua()
+			.run("assert(externalCalls.get == 0 and externalCalls.ports == 0)", "no refresh of another page")
+			.has_value());
+	click(app, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "1.00 dB"); }));
+	settle(app);
+
+	// Measure Delay says why it failed: at once, and at the end of its job, as nothing comes back here.
+	const auto message = [&app] { return elements(app, "#connections-message")[0].value("text", std::string()); };
+	click(app, row + " .external-measure");
+	CHECK(message().find("isn't running") != std::string::npos);
+	app.call("audio.start");
+	settle(app);
+	click(app, row + " .external-measure");
+	CHECK(message() == "Measuring the delay of Tank & <spring>...");
+	REQUIRE(app.waitUntil([&] { return message().find("no signal came back") != std::string::npos; }));
+	app.call("audio.stop");
+	settle(app);
+	// The loopback brings the click back, without a delay of its own, and nothing is left to tell.
+	app.call("audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100}, {"outputLatency", 156},
+			{"loopback", true}});
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"returnPorts", {"", "Input 3"}}});
+	app.call("audio.start");
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("delay") == 0.0 && shows("delay", "0.00 ms"); }));
+	REQUIRE(app.waitUntil([&] { return message().empty(); }));
+	app.call("audio.stop");
+	settle(app);
+
+	// Backspace in a value field leaves the effect alone, on its row it removes it.
+	click(app, field("sendGain"));
+	app.ui().key(std::nullopt, "Backspace");
+	settle(app);
+	CHECK(effects().size() == 1);
+	click(app, row + " .external-name");
+	app.ui().key(std::nullopt, "Backspace");
+	REQUIRE(app.waitUntil([&] { return elements(app, row).empty(); }));
+	CHECK(effects().empty());
+}
+
+TEST_CASE("Audio Connections keeps external effects as favorites and recalls them", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	const auto listed = [&app](const char* list) { return app.call("externalEffect.list").at(list); };
+	app.call("externalEffect.add", {{"name", "Multi 100%"}, {"delay", 4.0}});
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	const auto choice = [&](const std::string& item)
+	{
+		click(app, "#connections-favorites");
+		REQUIRE(app.waitUntil([&] { return elements(app, "#connections-favorites-menu.open").size() == 1; }));
+		click(app, item);
+		settle(app);
+	};
+	choice("#external-favorite-add"); // nothing is selected
+	CHECK(listed("favorites").empty());
+	CHECK(!elements(app, "#connections-message")[0].at("text").get<std::string>().empty());
+	click(app, "[external='Multi 100%'] .external-name");
+	choice("#external-favorite-add");
+	REQUIRE(listed("favorites").size() == 1);
+	CHECK(listed("favorites")[0].at("name") == "Multi 100%");
+
+	// Recalling it sets it up again.
+	click(app, "[external='Multi 100%'] .bus-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").size() == 1; }));
+	REQUIRE(elements(app, ".external-favorite").size() == 1);
+	CHECK(elements(app, ".external-favorite")[0].at("text") == "Multi 100%");
+	choice(".external-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").size() == 2; }));
+	CHECK(listed("effects")[0].at("delay") == 4.0);
+
+	click(app, "#connections-favorites");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#connections-favorites-menu.open").size() == 1; }));
+	app.ui().move(std::nullopt, {"#external-favorites-remove", 0, std::nullopt});
+	click(app, ".external-favorite-remove");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".external-favorite").empty(); }));
+	CHECK(listed("favorites").empty());
+	CHECK(listed("effects").size() == 2);
+}
+
+TEST_CASE("Audio Connections shows an external effect the project misses and connects it", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	const Json channel = app.call("track.add", {{"type", "audio"}}).at("channel").at("id");
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "external:Plate"}});
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external.missing").size() == 1; }));
+	settle(app);
+	CHECK(elements(app, ".missing .external-name")[0].at("text") == "Plate (Missing)");
+	app.ui().click(std::nullopt, {".missing .external-name", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#connections-connect-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	CHECK(elements(app, "#bus-name")[0].at("value") == "Plate");
+	CHECK(elements(app, "#bus-name")[0].at("attributes").contains("disabled"));
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external:not(.missing)").size() == 1; }));
+	CHECK(elements(app, ".connection-external.missing").empty());
+	CHECK(app.call("externalEffect.list").at("missing").empty());
+
+	// A missing one goes with the last slot that uses it.
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external.missing").size() == 1; }));
+	app.call("plugin.remove", {{"slot", app.call("plugin.list", {{"channel", channel}}).at("slots")[0].at("id")}});
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-external").empty(); }));
 }

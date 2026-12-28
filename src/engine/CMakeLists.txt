@@ -264,12 +264,14 @@ add_library(gnubase-audiofile STATIC
 	audiofile/audiofile.h
 	audiofile/diskstream.cpp audiofile/diskstream.h
 	audiofile/file.cpp audiofile/file.h
+	audiofile/moviecontainer.h
 	audiofile/moviereader.cpp
 	audiofile/moviereader.h
 	audiofile/reader.cpp
 	audiofile/resampler.cpp audiofile/resampler.h
 	audiofile/rexfile.cpp
 	audiofile/rexfile.h
+	audiofile/videoinfo.cpp audiofile/videoinfo.h
 	audiofile/writer.cpp)
 target_include_directories(gnubase-audiofile PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(gnubase-audiofile PUBLIC gnubase-platform PRIVATE gnubase-decoders gnubase-faad2 gnubase-lame
@@ -304,6 +306,7 @@ add_library(gnubase-engine STATIC
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
 	audio/midiports.cpp audio/midiports.h
+	audio/midiportsdevices.cpp
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
 	audio/mixdown.h
@@ -362,6 +365,7 @@ add_library(gnubase-engine STATIC
 	document/linkgroups.cpp document/linkgroups.h
 	document/markers.cpp
 	document/midiedits.cpp
+	document/midifader.h
 	document/midifilecommands.cpp
 	document/mixdownresult.cpp document/mixdownresult.h
 	document/mixerfunctions.cpp document/mixerfunctions.h
@@ -395,6 +399,8 @@ add_library(gnubase-engine STATIC
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
 	document/transpose.cpp
+	document/videotrack.cpp
+	document/videotrack.h
 	document/volumecurves.cpp document/volumecurves.h
 	document/volumescale.cpp document/volumescale.h
 	document/warp.cpp document/warp.h
@@ -421,6 +427,8 @@ add_library(gnubase-engine STATIC
 	media/diskspace.cpp media/diskspace.h
 	media/medialibrary.cpp media/medialibrary.h
 	media/png.cpp media/png.h
+	media/video.cpp media/video.h
+	media/videostream.cpp media/videostream.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h
@@ -431,6 +439,7 @@ add_library(gnubase-engine STATIC
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
+	midi/deviceparameters.cpp midi/deviceparameters.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/drumscore.cpp midi/drumscore.h

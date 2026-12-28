@@ -1,22 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/plugins/hostmanager.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "plugin/remote/hostconnection.h"
+#include "plugin/remote/proxy.h"
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3format.h"
+#include "testutils/testutils.h"
 #include "vst3adapter/adaptertest.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
+
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
 
 // CMake passes the full path; the fallback only serves tools that compile this file on its own.
 #ifndef GNUBASE_VST3_ADAPTERTEST
@@ -25,6 +35,7 @@
 
 using namespace gnubase;
 using namespace gnubase::tests::vst3adapter;
+using namespace std::chrono_literals;
 
 namespace
 {
@@ -246,6 +257,100 @@ namespace
 		int32_t popupX = 0;
 		int32_t popupY = 0;
 	};
+
+	// The engine's side of a hosted plugin's menus, called on the host manager's job thread. The next popup's id is
+	// `popup`; while `held` is set, reading GNUbase's entries doesn't return.
+	class EngineMenus final : public plugin::Host, public plugin::HostContextMenu, public plugin::HostMenuPopup
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override
+		{
+			return plugin::provide<plugin::HostContextMenu, plugin::HostMenuPopup>(this, id);
+		}
+
+		bool populateHostContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override
+		{
+			++populated;
+			waiting = true;
+			while (held)
+				std::this_thread::sleep_for(1ms);
+			waiting = false;
+			return m_menu.populateHostContextMenu(param, items);
+		}
+		bool performHostContextMenuAction(uint32_t param, uint32_t action) override
+		{
+			performed = param == Gain ? action : 0;
+			return true;
+		}
+		bool hostContextMenuCanPopup() const override { return true; }
+		bool hostContextMenuPopup(uint32_t param, int32_t x, int32_t y) override
+		{
+			return param == Gain && x == 12 && y == 34;
+		}
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			const bool expected = items.size() == 1 && items[0].kind == plugin::MenuItem::Kind::Entry &&
+				items[0].label == "Mine" && items[0].enabled;
+			if (param != Gain || x != 56 || y != 78 || !expected)
+				return 0;
+			mine = items[0].action;
+			return ++popup;
+		}
+
+		std::atomic<bool> held{false};
+		std::atomic<bool> waiting{false};
+		std::atomic<int> populated{0};
+		std::atomic<uint32_t> performed{0};
+		std::atomic<uint32_t> popup{0};
+		std::atomic<uint32_t> mine{0}; // the action of the plugin's entry
+
+	private:
+		MenuHost m_menu;
+	};
+
+	// Lets the engine's side go when a test ends early.
+	class Release
+	{
+	public:
+		explicit Release(EngineMenus& menus) : m_menus(menus) {}
+		~Release() { m_menus.held = false; }
+		Release(const Release&) = delete;
+		Release& operator=(const Release&) = delete;
+
+	private:
+		EngineMenus& m_menus;
+	};
+
+	template <typename Condition> bool eventually(Condition condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() >= deadline)
+				return false;
+			std::this_thread::sleep_for(5ms);
+		}
+		return true;
+	}
+
+	// Makes an instance's plugin ask for its menu `times` times in one request, without a proxy.
+	bool requestMenus(plugin::remote::HostConnection& host, uint32_t instance, int times)
+	{
+		plugin::EventList events(4);
+		plugin::Event event;
+		event.type = plugin::EventType::ParamValue;
+		event.param = Menu;
+		event.value = 1.0;
+		for (int i = 0; i < times; ++i)
+			REQUIRE(events.push(event));
+		plugin::remote::Writer writer;
+		write(writer, events);
+		return host.request(plugin::remote::Message::FlushParams, instance, writer.data(), 30s).ok;
+	}
 
 	void triggerMenu(plugin::Plugin& plugin)
 	{
@@ -726,6 +831,174 @@ TEST_CASE("a VST3 plugin's own menu entry goes through the adapter to the host's
 	REQUIRE(next != nullptr);
 	REQUIRE(next->init());
 	CHECK(menuResult(*next) == "none");
+}
+
+TEST_CASE("a hosted VST3 plugin's menu requests reach the engine in every hosting mode", "[integration]")
+{
+	EngineMenus engine;
+	engine::plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.query = 30s; // so a loaded machine doesn't make the test's own calls late
+	engine::plugins::HostManager manager(options);
+	const std::string id = pluginhost::makeVst3Format()->load(GNUBASE_VST3_ADAPTERTEST)->descriptor(0).id;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({id, GNUBASE_VST3_ADAPTERTEST, "GNUbase"}, &engine).get();
+	REQUIRE(remote);
+	const Release release(engine);
+	const std::string shown = std::string(g_hostMenuResult) + ";own=1";
+
+	// The engine's answers come from a job, so one can be late on a loaded machine: then the plugin asks again.
+	const auto open = [&]
+	{
+		return eventually(
+			[&]
+			{
+				triggerMenu(*remote);
+				return menuResult(*remote) == shown;
+			});
+	};
+	for (const auto mode : {engine::plugins::HostingMode::Shared, engine::plugins::HostingMode::PerVendor,
+			 engine::plugins::HostingMode::PerPlugin, engine::plugins::HostingMode::PerInstance})
+	{
+		INFO(engine::plugins::toString(mode));
+		REQUIRE(manager.setMode(mode).get().empty());
+		auto* menu = plugin::extension<plugin::MenuPopup>(*remote);
+		REQUIRE(menu != nullptr);
+		engine.performed = 0;
+		REQUIRE(open());
+		CHECK(engine.performed == 10);
+
+		// The choice reaches the plugin's target: once, and only for the open popup.
+		menu->hostMenuClosed(engine.popup + 1, true, engine.mine);
+		CHECK(menuResult(*remote) == shown);
+		menu->hostMenuClosed(engine.popup, true, engine.mine);
+		CHECK(menuResult(*remote) == shown + ";mine=9");
+		menu->hostMenuClosed(engine.popup, true, engine.mine);
+		CHECK(menuResult(*remote) == shown + ";mine=9");
+
+		// Neither closing without a choice nor an action the plugin didn't offer calls it.
+		for (const bool chosen : {false, true})
+		{
+			REQUIRE(open());
+			menu->hostMenuClosed(engine.popup, chosen, engine.mine + 1);
+			CHECK(menuResult(*remote) == shown);
+		}
+	}
+
+	// A popup of the instance before a move means nothing to the new one.
+	REQUIRE(open());
+	const uint32_t before = engine.popup;
+	REQUIRE(manager.setMode(engine::plugins::HostingMode::Shared).get().empty());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*remote);
+	REQUIRE(menu != nullptr);
+	const std::string moved = menuResult(*remote); // the trigger's value may have moved along and asked for a menu
+	menu->hostMenuClosed(before, true, engine.mine);
+	CHECK(menuResult(*remote) == moved);
+
+	// An engine that doesn't answer: the plugin goes on without the menu, and the late answer goes to no later
+	// question.
+	engine.held = true;
+	REQUIRE(eventually(
+		[&]
+		{
+			triggerMenu(*remote);
+			return engine.waiting.load(); // not yet if the job came so late that the question was left out
+		}));
+	CHECK(menuResult(*remote) == "no menu");
+	engine.held = false;
+	REQUIRE(open());
+
+	// The host process dies while the menu is open: closing it does nothing, and doesn't wait.
+	remote->host()->kill();
+	REQUIRE(remote->host()->exited());
+	menu->hostMenuClosed(engine.popup, true, engine.mine);
+	triggerMenu(*remote);
+}
+
+TEST_CASE("a hosted plugin's menu request that is too late, or whose host process died, opens nothing", "[integration]")
+{
+	EngineMenus engine;
+	plugin::remote::LaunchOptions options;
+	options.executable = GNUBASE_PLUGINHOST;
+	const std::shared_ptr<plugin::remote::HostConnection> host = plugin::remote::HostConnection::launch(options);
+	plugin::remote::Deadlines deadlines;
+	deadlines.query = 30s; // as above
+	const std::string id = pluginhost::makeVst3Format()->load(GNUBASE_VST3_ADAPTERTEST)->descriptor(0).id;
+	plugin::remote::RemotePlugin remote(id, GNUBASE_VST3_ADAPTERTEST, host, deadlines, &engine);
+	REQUIRE(remote.init());
+	std::atomic<bool> asked{false};
+	remote.onNotification([&] { asked = true; });
+
+	// The plugin fails and is reloaded in another host process while its question waits in the old one.
+	const std::shared_ptr<plugin::remote::HostConnection> other = plugin::remote::HostConnection::launch(options);
+	std::thread trigger([&] { static_cast<void>(requestMenus(*host, 1, 1)); }); // the host's first instance
+	bool arrived = eventually([&] { return asked.load(); });
+	remote.fail(plugin::remote::Failure::Deadline);
+	std::string error;
+	const bool reloaded = remote.reload(other, error);
+	remote.recover();
+	remote.refresh();
+	trigger.join();
+	CHECK(arrived);
+	CHECK(reloaded);
+	CHECK(engine.populated == 0);
+
+	// Nobody answers until the plugin has given up, which the reply to its request shows.
+	asked = false;
+	triggerMenu(remote);
+	CHECK(asked);
+	remote.refresh();
+	CHECK(engine.populated == 0);
+	CHECK(menuResult(remote) == "no menu");
+
+	// The host process dies while its question waits.
+	asked = false;
+	trigger = std::thread([&] { triggerMenu(remote); });
+	arrived = eventually([&] { return asked.load(); });
+	other->kill();
+	const bool exited = other->exited();
+	remote.refresh();
+	trigger.join();
+	CHECK(arrived);
+	CHECK(exited);
+	CHECK(engine.populated == 0);
+}
+
+TEST_CASE("a plugin's questions in one request share the time to wait for the engine", "[integration]")
+{
+	plugin::remote::LaunchOptions options;
+	options.executable = GNUBASE_PLUGINHOST;
+	const std::shared_ptr<plugin::remote::HostConnection> host = plugin::remote::HostConnection::launch(options);
+	const uint32_t instance = host->newInstance();
+	std::atomic<int> questions{0};
+	std::atomic<uint32_t> last{0};
+	host->listen(
+		instance, [](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/) {},
+		[&](plugin::remote::Message /*type*/, uint32_t question, const std::vector<uint8_t>& /*body*/)
+		{
+			last = question;
+			++questions;
+		});
+	plugin::remote::Writer create;
+	create.string(pluginhost::makeVst3Format()->load(GNUBASE_VST3_ADAPTERTEST)->descriptor(0).id);
+	create.string(GNUBASE_VST3_ADAPTERTEST);
+	create.u8(0); // no track info
+	create.u8(plugin::remote::OffersContextMenu);
+	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 30s).ok);
+
+	// Nobody answers the first question, so the second fails without reaching the engine.
+	REQUIRE(requestMenus(*host, instance, 2));
+	CHECK(questions == 1);
+	CHECK(!host->waitsFor(last)); // the reply shows that the plugin has given up
+	// Requests have the whole time again once the host's main loop has found no other waiting. The next one can still
+	// come before that, so the plugin asks until a question gets through.
+	REQUIRE(eventually(
+		[&]
+		{
+			REQUIRE(requestMenus(*host, instance, 1));
+			return questions == 2;
+		}));
+	host->listen(instance, {});
 }
 
 TEST_CASE("closing a VST3 editor drops the open popup's targets before the view goes", "[integration]")

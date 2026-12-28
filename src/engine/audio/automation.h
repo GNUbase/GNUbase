@@ -323,6 +323,8 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		SpeakerStates speakers =
+			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
 
 	class PreFaderTap;
