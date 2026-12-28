@@ -402,7 +402,7 @@ TEST_CASE(
 	const Json kept = run(client, "externalEffect.saveFavorite", {{"name", "Box"}}).at("effect");
 	CHECK(kept.at("midiDevice") == "Rack");
 	run(client, "externalEffect.set", {{"name", "Box"}, {"midiDevice", ""}});
-	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "");
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice").get<std::string>().empty());
 	CHECK(run(client, "externalEffect.applyFavorite", {{"name", "Box"}}).at("effect").at("midiDevice") == "Rack");
 
 	// An association stays when its MIDI device is removed.
@@ -413,7 +413,7 @@ TEST_CASE(
 	const Json old = {
 		{"sendPorts", {""}}, {"returnPorts", {""}}, {"delay", 0.0}, {"sendGain", 0.0}, {"returnGain", 0.0}};
 	run(client, "settings.set", {{"key", "audio.externalEffects"}, {"value", {{"Box", old}}}});
-	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "");
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice").get<std::string>().empty());
 }
 
 TEST_CASE("an external effect's settings are kept as a favorite and set up again from it", "[integration]")

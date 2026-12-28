@@ -781,7 +781,7 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Synth (not installed)"; }));
 	CHECK(effects()[0].at("midiDevice") == "Synth");
 	choose(app, device, "");
-	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == ""; }));
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice").get<std::string>().empty(); }));
 	settle(app);
 	choose(app, device, "Rack");
 	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Rack"; }));
