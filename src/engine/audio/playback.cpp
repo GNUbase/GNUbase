@@ -891,6 +891,11 @@ namespace gnubase::engine
 	void Playback::place(Voice& voice, time::Samples frame)
 	{
 		voice.stream->seek(frame);
+		waitAt(voice, frame);
+	}
+
+	void Playback::waitAt(Voice& voice, time::Samples frame)
+	{
 		voice.cueFrame.store(frame, std::memory_order_relaxed);
 		voice.state.store(waitingAfter(++voice.cues), std::memory_order_release);
 	}
@@ -923,8 +928,8 @@ namespace gnubase::engine
 		auto voice = std::make_shared<Voice>();
 		voice->channel = track.channel;
 		voice->media = media;
-		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings);
-		place(*voice, frame);
+		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings, frame);
+		waitAt(*voice, frame);
 		return voice;
 	}
 

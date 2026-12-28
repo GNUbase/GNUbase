@@ -143,7 +143,7 @@ namespace gnubase::engine
 				"punchInPosition": {"type": "integer"}, "punchOutPosition": {"type": "integer"},
 				"preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
 				"postRoll": {"type": "boolean"}, "postRollAmount": {"type": "integer"},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string", "enum": ["keepHistory", "cycleHistoryReplace", "replace"]},
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
@@ -157,7 +157,7 @@ namespace gnubase::engine
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
-				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
+				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "videoFollowsEditing", "audioRecordMode",
 				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting",
 				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
@@ -420,6 +420,9 @@ namespace gnubase::engine
 						if (!remote.messages.is_null())
 							m_engine->post(
 								"genericRemote.remoteInput", {{"events", std::move(remote.messages)}, {"time", time}});
+						if (!remote.mackie.is_null())
+							m_engine->post(
+								"mackieControl.remoteInput", {{"events", std::move(remote.mackie)}, {"time", time}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
@@ -730,11 +733,19 @@ namespace gnubase::engine
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
 		{
-			if (event.status == 0xB0)
-				events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
-					{"value", event.value}, {"port", event.port}});
-			events.messages.push_back({{"status", event.status}, {"channel", event.channel},
-				{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			if (event.mackie)
+			{
+				events.mackie.push_back({{"status", event.status}, {"channel", event.channel},
+					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			}
+			else
+			{
+				if (event.status == 0xB0)
+					events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
+						{"value", event.value}, {"port", event.port}});
+				events.messages.push_back({{"status", event.status}, {"channel", event.channel},
+					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+			}
 		}
 		return events;
 	}
@@ -1664,7 +1675,8 @@ namespace gnubase::engine
 			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
 			if (const auto shared = kept.find(key); shared != kept.end())
 			{
-				program.midiOutputs.push_back({node, slot, shared->second, sounds, output, send != 0 || source == 0});
+				program.midiOutputs.push_back(
+					{node, slot, shared->second, sounds, output, send != 0 || source == 0, m_midi.mpeOutput(slot)});
 				return;
 			}
 			std::shared_ptr<MidiPorts::HeldNotes> held;
@@ -1679,7 +1691,8 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({node, slot, held, sounds, output, send != 0 || source == 0});
+			program.midiOutputs.push_back(
+				{node, slot, held, sounds, output, send != 0 || source == 0, m_midi.mpeOutput(slot)});
 			kept.emplace(key, std::move(held));
 		};
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1702,21 +1715,21 @@ namespace gnubase::engine
 		}
 		if (clickSettings(snapshot).midi && m_clickNode >= 0)
 			attach(0, m_clickNode, clickSettings(snapshot).port, nullptr, {});
+		for (int slot = 0; slot < m_midi.outputSlots(); ++slot)
+		{
+			std::shared_ptr<ControlReset>& reset = m_portControls[slot];
+			if (!reset)
+				reset = std::make_shared<ControlReset>();
+			program.portControls.push_back({slot, reset, {}, m_midi.mpeOutput(slot),
+				std::make_shared<std::vector<midi::MpeOutput::Source>>(), {}});
+		}
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
-			const int slot = program.midiOutputs[i].slot;
-			auto port = std::find_if(program.portControls.begin(), program.portControls.end(),
-				[slot](const PortControls& other) { return other.slot == slot; });
-			if (port == program.portControls.end())
-			{
-				std::shared_ptr<ControlReset>& reset = m_portControls[slot];
-				if (!reset)
-					reset = std::make_shared<ControlReset>();
-				port = program.portControls.insert(port, PortControls{slot, reset, {}, {}});
-			}
-			port->outputs.push_back(i);
+			PortControls& port = program.portControls.at(static_cast<size_t>(program.midiOutputs[i].slot));
+			port.outputs.push_back(i);
+			port.mpeSources->reserve(port.outputs.size() + 1); // and the resets
 			if (const auto source = m_sequencers.find(sources[i]); source != m_sequencers.end())
-				port->sources.push_back(source->second);
+				port.sources.push_back(source->second);
 		}
 		for (auto& [key, held] : m_portNotes)
 			if (held)
@@ -1729,7 +1742,10 @@ namespace gnubase::engine
 				[started](const PendingPortRelease& release) { return release.generation <= started; }),
 			m_portReleases.end());
 		for (const PendingPortRelease& release : m_portReleases)
-			program.portReleases.push_back({-1, std::get<2>(release.channelAndSlot), release.held, nullptr, {}});
+		{
+			const int slot = std::get<2>(release.channelAndSlot);
+			program.portReleases.push_back({-1, slot, release.held, nullptr, {}, false, m_midi.mpeOutput(slot)});
+		}
 	}
 
 	int AudioEngine::sourceNode(ObjectId channel) const
@@ -3081,6 +3097,37 @@ namespace gnubase::engine
 					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
 				if (destination.instrumentSlot)
 					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
+				// A modulator's side-chain sources (#187, pp. 1075-1076): the channel's own node gets them, at the port
+				// of the modulator's place among the channel's; their gain state is past the slots' and the hosted
+				// instrument's.
+				for (size_t m = 0; m < destination.modulators.size() && m < g_maxModulators; ++m)
+				{
+					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
+					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
+						++sourceIndex)
+					{
+						const RenderSideChainSource& sideChain = sources[sourceIndex];
+						if (sideChain.channel != static_cast<int>(i))
+							continue;
+						if (sideChain.preFader && !tap)
+						{
+							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+							fader->tapPreFader(tap, m_mutePreSends);
+						}
+						while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
+							++sendNode;
+						if (sendNode >= desc.nodes.size())
+							break; // no send node for it: the graph didn't make one
+						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
@@ -3378,7 +3425,8 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+			{
+				Json entry = {{"id", parameter.info.id}, {"name", parameter.info.name},
 					{"module", parameter.info.module}, {"unit", parameter.info.unit},
 					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
 					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
@@ -3387,7 +3435,11 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}};
+				if (parameter.known)
+					entry["set"] = parameter.set ? Json(*parameter.set) : Json(nullptr);
+				list.push_back(std::move(entry));
+			}
 			return list;
 		}
 	}
@@ -3507,30 +3559,68 @@ namespace gnubase::engine
 		{ return port.sounds ? port.sounds->events : program.graph.eventsOut(port.node); };
 		for (const PortControls& port : program.portControls)
 		{
+			if (port.mpe->takeSetup())
+			{
+				MidiPorts::HeldNotes none; // the resets are no notes
+				port.reset->rest();
+				m_midi.send(port.slot, port.reset->resets(), portTime, sampleRate, none);
+				for (const size_t index : port.outputs)
+					m_midi.release(port.slot, *program.midiOutputs[index].held, {}, portTime);
+			}
+			m_midi.followMpe(port.slot, *port.mpe, portTime);
+			if (port.outputs.empty())
+				continue;
 			m_portEvents.clear();
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
 				source->liveControls()->addTo(live, true);
+			// In an MPE zone all of them share the manager channel.
+			if (port.mpe->on())
+				for (uint16_t& bits : live)
+					bits = static_cast<uint16_t>(bits != 0 ? 1U << port.mpe->controlChannel(0) : 0U);
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
 				m_portEvents.nextSource();
-				for (const graph::ProcessEvent& event : eventsOf(output))
+				for (graph::ProcessEvent event : eventsOf(output))
 					if ((!output.sounds || event.output == output.output) &&
 						(controlIndex(event) >= 0 || resetsControls(event)))
+					{
+						event.channel = port.mpe->controlChannel(event.channel);
 						m_portEvents.add(event);
+					}
 			}
 			port.reset->follow(
 				m_portEvents, transport, live, !port.sources.empty() && port.sources.front()->keepsControls());
+		}
+		// The ports with an MPE zone get all that plays to them at once, as its notes share the zone's channels.
+		for (const PortControls& port : program.portControls)
+		{
+			if (!port.mpe->on())
+				continue;
+			std::vector<midi::MpeOutput::Source>& sources = *port.mpeSources;
+			sources.clear(); // room for them all is reserved
+			for (const size_t index : port.outputs)
+			{
+				const PortOutput& output = program.midiOutputs[index];
+				sources.push_back({&eventsOf(output), output.held.get(),
+					output.sounds ? static_cast<int64_t>(output.output) : -1, 0});
+			}
+			// Without outputs just the note-offs that had no room are left to play.
+			if (!port.outputs.empty())
+				sources.push_back({&port.reset->resets(), port.reset.get(), -1, 0});
+			m_midi.sendMpe(port.slot, *port.mpe, sources, portTime, sampleRate);
 		}
 		// In the order of the channels, so that the ports get the same for any number of threads. The resets go with
 		// the port's last output, as a port without a schedule of its own sends messages in the order they come.
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
 			const PortOutput& output = program.midiOutputs[i];
+			if (output.mpe->on())
+				continue;
 			const graph::EventBuffer* events = &eventsOf(output);
 			for (const PortControls& port : program.portControls)
-				if (port.outputs.back() == i && !port.reset->resets().empty())
+				if (!port.outputs.empty() && port.outputs.back() == i && !port.reset->resets().empty())
 				{
 					m_portEvents.clear();
 					m_portEvents.merge(*events);
@@ -3564,6 +3654,7 @@ namespace gnubase::engine
 					if (output.slot == release.slot)
 						staying |= *output.held;
 				m_midi.release(release.slot, *release.held, staying, portTime);
+				m_midi.releaseMpe(release.slot, *release.mpe, release.held.get(), portTime);
 			}
 			for (const Release& release : program.releases)
 				if (release.departedSend)
@@ -3648,7 +3739,11 @@ namespace gnubase::engine
 			for (const PortOutput& port : program.midiOutputs)
 				m_midi.release(port.slot, *port.held, {}, portTime);
 			for (const PortControls& port : program.portControls)
-				port.reset->clear();
+			{
+				if (!port.outputs.empty())
+					port.reset->clear();
+				port.mpe->midiReset();
+			}
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
@@ -5543,6 +5638,8 @@ namespace gnubase::engine
 				}
 				if (!remote.messages.is_null())
 					context.call("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
+				if (!remote.mackie.is_null())
+					context.call("mackieControl.remoteInput", {{"events", std::move(remote.mackie)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
@@ -6063,6 +6160,7 @@ namespace gnubase::engine
 			{"punchOutPosition", settings.punchOutPoint()}, {"preRoll", settings.preRoll},
 			{"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
 			{"postRollAmount", settings.postRollAmount}, {"metronome", settings.metronome},
+			{"videoFollowsEditing", settings.videoFollowsEditing},
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
@@ -6230,10 +6328,12 @@ namespace gnubase::engine
 		mode("transport.midiRecordMode", g_midiRecordModes, settings.midiRecordMode);
 		mode("transport.midiCycleRecordMode", g_midiCycleRecordModes, settings.midiCycleRecordMode);
 		settings.returnToStart = m_settings.get(settings::g_transportReturnToStart);
+		settings.videoFollowsEditing = m_settings.get(settings::g_transportVideoFollowsEditing);
 		if (settings.startMode == current.startMode && settings.audioRecordMode == current.audioRecordMode &&
 			settings.midiRecordMode == current.midiRecordMode &&
 			settings.midiCycleRecordMode == current.midiCycleRecordMode &&
-			settings.returnToStart == current.returnToStart)
+			settings.returnToStart == current.returnToStart &&
+			settings.videoFollowsEditing == current.videoFollowsEditing)
 			return;
 		sent(m_transport.set(settings));
 		m_transportMoved = true;
@@ -6244,6 +6344,7 @@ namespace gnubase::engine
 		const TransportSettings& settings = m_transport.settings();
 		Json modes = {{"transport.startMode", startModeName(settings.startMode)},
 			{"transport.returnToStart", settings.returnToStart},
+			{"transport.videoFollowsEditing", settings.videoFollowsEditing},
 			{"transport.audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"transport.midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"transport.midiCycleRecordMode",
@@ -6543,6 +6644,7 @@ namespace gnubase::engine
 					std::string(name) + " must be 0 to " + std::to_string(g_maxRollAmount) + " samples");
 			}
 		settings.metronome = parameters.value("metronome", settings.metronome);
+		settings.videoFollowsEditing = parameters.value("videoFollowsEditing", settings.videoFollowsEditing);
 		settings.lockRecord = parameters.value("lockRecord", settings.lockRecord);
 		if (const auto mode = parameters.find("startMode"); mode != parameters.end())
 		{
@@ -6817,7 +6919,9 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart, videoFollowsEditing "
+			"(see "
+			"transport.set), "
 			"or record (on "
 			"as transport.record, "
 			"off punches out, or with recordMode reRecord starts the recording again as transport.record does, or "
@@ -6826,7 +6930,7 @@ namespace gnubase::engine
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
 				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome",
-					"returnToStart", "record"]},
+					"returnToStart", "videoFollowsEditing", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -6863,6 +6967,8 @@ namespace gnubase::engine
 						value = &settings.postRoll;
 					else if (setting == "returnToStart")
 						value = &settings.returnToStart;
+					else if (setting == "videoFollowsEditing")
+						value = &settings.videoFollowsEditing;
 					*value = !*value;
 					setTransportSettings(settings);
 					return;
@@ -6938,7 +7044,7 @@ namespace gnubase::engine
 				"lockPunchToLocators": {"type": "boolean"}, "preRoll": {"type": "boolean"},
 				"preRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000}, "postRoll": {"type": "boolean"},
 				"postRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string"}, "midiRecordMode": {"type": "string"},
 				"midiCycleRecordMode": {"type": "string"},
 				"recordMode": {"type": "string"}, "recordStart": {"type": "string"},

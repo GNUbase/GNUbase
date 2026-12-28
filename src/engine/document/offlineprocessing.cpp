@@ -1026,7 +1026,7 @@ namespace gnubase::engine
 				const Json& file = parameters.at("rendered");
 				const MediaFile media{project.newId(), file.at("path").get<std::string>(),
 					file.at("sampleRate").get<double>(), file.at("channels").get<int>(),
-					file.at("length").get<time::Samples>()};
+					file.at("length").get<time::Samples>(), std::nullopt};
 				project.media[media.id] = media;
 				context.emit("media.added", {{"media", toJson(media)}});
 				played = media.id;

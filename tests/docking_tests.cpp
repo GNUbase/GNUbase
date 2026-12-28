@@ -122,7 +122,7 @@ namespace
 	{
 		explicit TestPanel(test::UiApp& app, const std::string& id = "test")
 		{
-			app.appUi().docking().add({id, "Test", "project", "lower",
+			app.appUi().docking().add({id, "panel.mixer", "project", "lower",
 				[this, created = created, content = id + "-content"](Rml::Element& element)
 				{
 					++*created;
@@ -206,7 +206,7 @@ namespace
 	// with a main window as the project window and a test panel in its lower zone.
 	struct FakeDocking
 	{
-		FakeDocking() { docking.add({"test", "Test", "project", "lower", {}}); }
+		FakeDocking() { docking.add({"test", "panel.mixer", "project", "lower", {}}); }
 
 		engine::Engine engine;
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}}};
@@ -618,7 +618,7 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.appUi().docking().setVisible("project", "lower", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 
 	app.ui().click(std::nullopt, at("tab[panel=mixer]"), ui::MouseButton::Left, 1, {});
 	waitUntilSaved(app);
@@ -630,7 +630,8 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{
+					"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"};
 		}));
 	CHECK(element(app, "tab[panel=mixer]").value("pseudoClasses", Json::array()).dump().find("selected") !=
 		std::string::npos);
@@ -643,11 +644,11 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{"mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators"};
 		}));
 	app.appUi().docking().setTabHidden("editor", false);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 
 	// The keys go through the tabs of the zone with the focus, which shows it.
 	app.ui().click(std::nullopt, at("#lower-zone panels"), ui::MouseButton::Left, 1, {});
@@ -665,6 +666,9 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.ui().key(std::nullopt, "Mod+Alt+Right");
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
 		"drumMachine");
+	app.ui().key(std::nullopt, "Mod+Alt+Right");
+	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
+		"modulators");
 	app.ui().key(std::nullopt, "Mod+Alt+Right"); // around to the first
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") == "mixer");
 	app.ui().click(std::nullopt, at("#event-display"), ui::MouseButton::Left, 1, {});
@@ -914,14 +918,15 @@ TEST_CASE("a panel moves between its zone and a window of its own", "[ui]")
 	CHECK(*panel.alive == 1); // the one in the zone went
 	const Json windows = app.ui().windows().at("windows");
 	REQUIRE(windows.size() == 2);
-	CHECK(windows[1].at("documents")[0].at("title") == "Test");
+	CHECK(windows[1].at("documents")[0].at("title") == "Mixer");
 
 	// Dock puts it back into its zone.
 	app.ui().click(window, at("#dock"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("test") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "test"});
+		std::vector<std::string>{
+			"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators", "test"});
 	CHECK(*panel.alive == 1);
 
 	// So does closing its window, which keeps where it was for the next time.
@@ -946,7 +951,7 @@ TEST_CASE("Tab and Shift+Tab move between the controls of a panel in a window of
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	ui::Docking& docking = app.appUi().docking();
-	docking.add({"controls", "Controls", "project", "lower", [](Rml::Element& element)
+	docking.add({"controls", "panel.inspector", "project", "lower", [](Rml::Element& element)
 		{
 			element.SetInnerRML("<input type='text' id='controls-first'/><input type='text' id='controls-second'/>");
 			return std::shared_ptr<void>();
@@ -997,7 +1002,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	app.ui().click(std::nullopt, at("tab[panel=chordPads]"), ui::MouseButton::Right, 1, {});
 	CHECK(has(element(app, "#tab-menu-lower"), "open"));
 	app.ui().click(std::nullopt, at("menuitem[tab=chordPads]"), ui::MouseButton::Left, 1, {});
-	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "test"};
+	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "modulators", "test"};
 	REQUIRE(app.waitUntil([&app, &lowerTabs] { return tabs(app, "lower") == lowerTabs; }));
 	waitUntilSaved(app);
 	const int lowerHeight = boxOf(app, "#lower-zone", "height");
@@ -1130,7 +1135,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
-			return tabs(app, "lower") == std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test"};
+			return tabs(app, "lower") ==
+				std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "modulators", "test"};
 		}));
 
 	// Without #panel-content again, the window is empty and the panel has to be made again in its zone when the
@@ -1152,7 +1158,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("floating") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test", "floating"});
+		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "modulators", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*floating.late == 0);
 	CHECK(*docked.alive == 1);
@@ -1226,7 +1232,7 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	const Json before = snapshot();
 	const Json layout = docking.layout();
 	CHECK(before["left"] == Json{"visibility", "inspector", "lowerEditorInspector"});
-	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine"});
+	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 	CHECK(before["right"] == Json{"media", "automation", "instruments", "history", "quantize"});
 	CHECK(before["active"] == "inspector");
 
@@ -1264,7 +1270,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 		root.SetInnerRML(rml);
 		ui::sectionsAdded(root);
 	};
-	docking.add({"routingSource", "Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingSource", "panel.visibility", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1287,7 +1293,7 @@ TEST_CASE("a floating panel learns sections and follows its owning window's setu
 	REQUIRE(elements(app, "#panel-routing-menu [setup-section=sends]", window).size() == 1);
 	app.ui().click(window, at("#panel-routing-menu [setup-section=sends]"), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&] { return !has(element(app, "#panel-sends", window), "hidden"); }));
-	docking.add({"routingPeer", "Other Routing", "project", "lower", [fill](Rml::Element& root)
+	docking.add({"routingPeer", "panel.editor", "project", "lower", [fill](Rml::Element& root)
 		{
 			fill(root);
 			return std::shared_ptr<void>();
@@ -1717,7 +1723,7 @@ TEST_CASE("a window learns a set from containers in a docked panel's content", "
 	REQUIRE(app.waitUntil([&docking, &layout] { return docking.layout() == layout; }));
 
 	// The panel makes its channel only when it shows, after attach has looked at the document.
-	docking.add({"channels", "Channels", "test", "left", [](Rml::Element& element)
+	docking.add({"channels", "panel.channel", "test", "left", [](Rml::Element& element)
 		{
 			element.SetInnerRML(R"(<div id="panel-channel" class="channel" sections="channel">
 				<div section="routing" label="Routing"/><div section="eq" label="EQ"/>
@@ -1754,7 +1760,7 @@ namespace
 			  ui(std::move(displays), coordinates)
 		{
 			// ownMenu: the strip's content makes a context menu of its own, as the transport bar's does.
-			docking.addStrip({"statusBar", "test", "Status", [this, ownMenu](Rml::Element& element)
+			docking.addStrip({"statusBar", "test", "windowLayout.statusLine", [this, ownMenu](Rml::Element& element)
 				{
 					element.SetInnerRML(ownMenu
 							? "<div id='status-content'>Status</div><menu id='status-menu'>"
@@ -1766,7 +1772,7 @@ namespace
 					return std::shared_ptr<void>(nullptr, [count = alive](void*) { --*count; });
 				}});
 			// The info strip can dock at the top or bottom but has no content to float.
-			docking.addStrip({"infoBar", "test", "Info", {}});
+			docking.addStrip({"infoBar", "test", "windowLayout.infoLine", {}});
 			document = mainWindow.context().LoadDocument(
 				(std::filesystem::path(GNUBASE_TEST_DATA_DIR) / "ui" / "strips.rml").generic_u8string());
 			REQUIRE(document != nullptr);
@@ -1945,7 +1951,7 @@ TEST_CASE("a panel's and a strip's own windows open at their size in dp on a sca
 	REQUIRE(f.laidOut);
 	REQUIRE(f.mainWindow.pixelSize() == ui::Size{2560, 1600});
 
-	f.docking.add({"panel", "Panel", "test", "main", {}});
+	f.docking.add({"panel", "panel.pool", "test", "main", {}});
 	f.docking.setFloating("panel", true);
 	const ui::Window* panel = f.docking.windowOf("panel");
 	REQUIRE(panel != nullptr);

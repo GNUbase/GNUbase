@@ -100,7 +100,7 @@ TEST_CASE("the macOS menu bar has the project window's menus and runs their item
 		titles.erase(titles.begin()); // the application menu
 		CHECK(titles ==
 			std::vector<std::string>{"File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
-				"Workspaces", "Window"});
+				"Workspaces", "Window", "Help"});
 
 		// Items show their key and whether they can run, and submenus are filled too.
 		NSMenuItem* undo = itemOf(menuOf("Edit"), "Undo");
@@ -158,7 +158,7 @@ TEST_CASE("with a key window that isn't SDL's, the macOS menu bar runs only Quit
 	const auto item = [&chosen](const char* text, const char* keys)
 	{ return ui::SystemMenuItem{text, ui::parseKeys(keys), true, false, {}, [&chosen, text] { chosen.push_back(text); }}; };
 	const std::shared_ptr<void> shown = ui::showMacMenuBar(
-		{{{"application", "GNUbase"}, {"edit", "Edit"}},
+		{{{"application", "Kuhbeat"}, {"edit", "Edit"}},
 			[&item](const std::string& menu)
 			{
 				return menu == "edit" ? std::vector<ui::SystemMenuItem>{item("Undo", "Mod+Shift+F5")}

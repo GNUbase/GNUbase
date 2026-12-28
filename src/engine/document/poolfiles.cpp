@@ -374,6 +374,8 @@ namespace gnubase::engine
 					for (const ObjectId mediaId : offlineMediaIds(clip.processes))
 						media.erase(mediaId);
 				}
+			for (const auto& [id, event] : m_project.videoEvents)
+				media.erase(event.media);
 			media.erase(0); // no source file
 			return media;
 		};

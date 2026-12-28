@@ -1191,7 +1191,8 @@ namespace gnubase::engine
 					try
 					{
 						const AudioFileInfo info = renderWarped(mediaOf(project, source), source, map, algorithm, path);
-						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames};
+						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
+							std::nullopt};
 					}
 					catch (const AudioFileError& error)
 					{

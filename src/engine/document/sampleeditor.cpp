@@ -509,7 +509,7 @@ namespace gnubase::engine
 			const time::Samples oldLength = project.media.at(old.media).length;
 			const Json& file = parameters.at("media");
 			MediaFile media{project.newId(), file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-				file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
+				file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
 			ObjectId pasteMedia = 0;
@@ -518,7 +518,7 @@ namespace gnubase::engine
 				const Json& pasted = parameters.at("pasteMedia");
 				const MediaFile added{project.newId(), pasted.at("path").get<std::string>(),
 					pasted.at("sampleRate").get<double>(), pasted.at("channels").get<int>(),
-					pasted.at("length").get<time::Samples>()};
+					pasted.at("length").get<time::Samples>(), std::nullopt};
 				project.media[added.id] = added;
 				pasteMedia = added.id;
 				context.emit("media.added", {{"media", toJson(added)}});
@@ -653,7 +653,7 @@ namespace gnubase::engine
 						copied = std::make_shared<ProcessClipboard>();
 						const Json& file = parameters.at("clipboard");
 						copied->media = {0, file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-							file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
+							file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 						copied->path = std::filesystem::u8path(copied->media.path);
 					}
 					Json result = parameters.at("operation") == "copy"

@@ -310,10 +310,12 @@ namespace gnubase::engine
 			thread.join();
 	}
 
-	std::shared_ptr<DiskStream> DiskStreamer::open(
-		std::unique_ptr<AudioFileReader> reader, double sampleRate, const DiskStreamSettings& settings)
+	std::shared_ptr<DiskStream> DiskStreamer::open(std::unique_ptr<AudioFileReader> reader, double sampleRate,
+		const DiskStreamSettings& settings, time::Samples start)
 	{
 		auto stream = std::make_shared<DiskStream>(std::move(reader), sampleRate, settings);
+		if (start != 0)
+			stream->seek(start);
 		const std::scoped_lock lock(m_mutex);
 		m_streams.push_back(stream);
 		return stream;

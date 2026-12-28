@@ -24,6 +24,7 @@
 #include "ui/midieditor.h"
 #include "ui/midievents.h"
 #include "ui/mixer.h"
+#include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
@@ -542,6 +543,10 @@ namespace gnubase::app
 		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
 		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
 		void followGenericRemote();
+		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
+		// the channel's track in the project window. The other way round, the track list's onSelected sends
+		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.
+		void followMackieControl();
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in
@@ -839,9 +844,11 @@ namespace gnubase::app
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack;   // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
+		std::weak_ptr<ui::ModulatorsPanel> m_modulators;      // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
 		std::vector<ui::Subscription> m_genericRemote;        // followGenericRemote
+		std::vector<ui::Subscription> m_mackieControl;        // followMackieControl
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
