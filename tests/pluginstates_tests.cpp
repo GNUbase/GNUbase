@@ -1334,6 +1334,35 @@ TEST_CASE("a plugin that is removed or undone comes back as it was", "[integrati
 	CHECK(stateNow(session, dir, session.slot) == three);
 }
 
+TEST_CASE("a plugin's values read before one was set for it don't replace that one", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	// The plugin's values read again, with the value that was set for the slot then.
+	const auto rescan = [&](double value, const Json& set)
+	{
+		run(client, "plugin.parameters",
+			{{"slots",
+				{{{"slot", session.slot}, {"rescan", true},
+					{"parameters",
+						{{{"id", 1}, {"name", "Level"}, {"module", ""}, {"unit", ""}, {"minimum", 0.0},
+							{"maximum", 1.0}, {"default", 0.5}, {"stepCount", 0}, {"stepped", false},
+							{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", value},
+							{"set", set}}}}}}}});
+		return run(client, "parameter.get", {{"channel", session.channel}, {"target", session.ownLevel()}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	CHECK(rescan(0.25, nullptr) == 1.0); // read before the level was set
+	CHECK(rescan(0.25, 0.5) == 1.0);     // or set to this
+	CHECK(rescan(0.25, 1.0) == 0.25);    // the plugin changed it since
+}
+
 TEST_CASE("a frozen track's plugins keep what they changed themselves", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);
