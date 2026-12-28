@@ -940,7 +940,9 @@ namespace gnubase::engine::midi
 					changedBefore.emplace(changed.channel, named);
 				}
 				else // a turn within a step leaves the project as it is, but the movement goes on
+				{
 					model.remoteMovement(context.parameters());
+				}
 				state.value = rounded;
 				state.unrounded = value;
 				state.turned = turned;
