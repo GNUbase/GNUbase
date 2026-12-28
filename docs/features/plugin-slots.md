@@ -640,6 +640,20 @@ bus's too. A line (`.insert-divider.drop`) shows the gap it will land in; below 
 slot. Where nothing would change or can take it (its own slot, a channel with 16 slots, a strip without a rack) there is
 no line, and the drop does nothing.
 
+A loaded slot's control panel has the side-chain switch (Activate/Deactivate Side-Chaining) and Set up Side-Chain
+Routing, shown while the plugin has side-chain inputs (`plugin.sideChainRouting`), and so does the instrument control
+panel of a hosted instrument with side-chain inputs ([instrument-rack.md](instrument-rack.md)). The switch sends
+`plugin.set`'s or `instrument.setSideChain`'s `sideChainEnabled`: it silences all side-chain audio and keeps the routes.
+Set up Side- Chain Routing opens the Side-Chain Routing panel (`sidechain-routing.rml`, reference manual pp. 560-562,
+996-997): the input selector, which marks with a rhombus each input that has a route, the switch, and every route into
+the selected input as its own row, with its source's name, its type (Side-Chain Source, Output, Direct Route or Send),
+and its enable switch, level and pre-/post-fader switch. A source row's enable switch, level, pre-/post-fader switch and
+Remove send the slot's or instrument's whole source list; an output, direct route or send row is read-only there, and
+every row's Edit Channel Settings opens the source channel's channel settings window. Add Side-Chain Source offers the
+audio channels whose audio doesn't come back to the plugin, and adds one at 0 dB after its fader; a channel that plays
+into the input and is also a source has a row for each. The panel follows the project's changes and closes when its
+plugin goes.
+
 ## Checks
 
 - `tests/businserts_tests.cpp`: inserts on the main output bus before and after its fader and around the strip's
@@ -827,6 +841,14 @@ no line, and the drop does nothing.
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
   through a host process, and bit-identical at 1 and 8 threads.
+- `tests/inserts_ui_tests.cpp` (`the effect control panel and Side-Chain Routing panel set an effect's side-chain`): the
+  control panel's switch and the panel's switch set `sideChainEnabled` and keep the routes; the panel lists the input,
+  adds a source, changes its level, pre-fader and enable switches and removes it, and shows a second read-only row for a
+  channel that also plays into the input, whose Edit Channel Settings opens its channel settings window; a
+  pseudo-localization audit covers the controls and the panel and its rows.
+- `tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
+  panel`): a hosted instrument's panel shows the switch, its Routing button and its context-menu item for a plugin with
+  side-chain inputs, switches the instrument's side-chain, and opens the routing panel to add and list a source.
 - `tests/pluginhost_tests.cpp` (`presets pass through a host process in every hosting mode`): the test gain plugin's
   preset list and loading a preset through a plugin host process in every hosting mode, and a plugin without presets
   having no preset extension.
@@ -900,10 +922,8 @@ no line, and the drop does nothing.
   [plugin-editor-keys.md](plugin-editor-keys.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.
-- The Side-Chain Routing panel and the effect and instrument control panels' side-chain controls (reference manual pp.
-  560-561, 987-988) are still to come. The engine API provides their routing data, source edits and switches. A route
-  goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in instruments
-  and effects are also still to come.
+- A route goes to a plugin's first side-chain input, and the others take side-chain sources. Side-chains of built-in
+  instruments and effects are also still to come.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - There are no preset key commands. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,

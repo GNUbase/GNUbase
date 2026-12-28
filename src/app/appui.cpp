@@ -4176,6 +4176,15 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("window.channelSettings",
 			[this](ui::Window&, Rml::Element*) { return m_trackList != nullptr && !m_trackList->selection().empty(); });
+		// Edit Channel Settings for a track named by a control outside the track list, such as a side-chain source in
+		// the Side-Chain Routing panel (#74).
+		m_lua.addFunction("ui.editChannel",
+			[this](const engine::Json& parameters)
+			{
+				const auto track = parameters.at("track").get<uint64_t>();
+				m_shell.post([this, track] { openChannelSettings(track); });
+				return engine::Json::object();
+			});
 	}
 
 	ui::MixerActions AppUi::mixerActions()

@@ -450,7 +450,8 @@ menu input.mixer-find-search
 	width: 16dp;
 }
 
-.mixer-inserts .insert-panel .insert-presets, .mixer-inserts .insert-panel .insert-measure
+.mixer-inserts .insert-panel .insert-presets, .mixer-inserts .insert-panel .insert-measure,
+.mixer-inserts .insert-panel .insert-sidechain-enabled, .mixer-inserts .insert-panel .insert-sidechain-routing
 {
 	flex: 1 1 100%;
 	min-width: 0;
