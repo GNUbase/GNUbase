@@ -73,6 +73,8 @@ earlier, which is the latency it reports.
   plays through it. Rendering in real time over the device is left.
 - External instruments (pp. 48–50): return busses with a MIDI device, on instrument tracks.
 - One view for each piece of hardware with its ports and sync.
+- The MIDI Device pop-up's Create Device and MIDI Device Manager commands (p. 38), and creating a device from Add
+  External Effect (p. 46).
 
 ## Checks
 
