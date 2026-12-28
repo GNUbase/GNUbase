@@ -59,8 +59,8 @@ namespace gnubase::engine::graph
 		bool ahead = true;
 		// Events that a processor of the chain leaves for one behind it, outside the graph's connections: made is what
 		// it leaves in each block, and the graph hands them over in played with the audio they belong to. Or none.
-		std::shared_ptr<const EventBuffer> made;
-		std::shared_ptr<EventBuffer> played;
+		std::shared_ptr<const EventBuffer> made = nullptr;
+		std::shared_ptr<EventBuffer> played = nullptr;
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from

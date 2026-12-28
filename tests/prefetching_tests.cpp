@@ -6,6 +6,11 @@
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "engine/plugins/pluginmanager.h"
+#include "pluginhost/testformat.h"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -175,7 +180,9 @@ TEST_CASE("inserts that run ahead leave the output bit-identical, for any level 
 TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks run ahead", "[integration]")
 {
 	Song song;
-	const auto [track, channel] = song.addTrack({0}, 0, 48000);
+	const std::pair<ObjectId, ObjectId> added = song.addTrack({0}, 0, 48000);
+	const ObjectId track = added.first;
+	const ObjectId channel = added.second;
 	const ObjectId effect = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
 	Json status = song.prefetch();
 	CHECK(status.at("level") == "off"); // by default
@@ -219,6 +226,38 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	CHECK(song.prefetch().at("channels") == 0);
 	CHECK(!song.client.call("settings.set", {{"key", "audio.prefetch"}, {"value", "huge"}}).ok());
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a track's inserts stay in the device's block while one of their editors is open", "[integration]")
+{
+	Song song;
+	song.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:gain";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.gain";
+	descriptor.name = "GNUbase Test Gain";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	song.engine.pluginManager().noteLoaded({"test:gain", "", "GNUbase"}, descriptor);
+	song.setLevel("normal");
+	const ObjectId slot = song.insert(song.addTrack({0}, 0, 48000).second, "test:gain");
+	CHECK(song.prefetch().at("channels") == 1);
+	// The editor opens and closes on the plugins' thread; the next command makes the graph.
+	const auto becomes = [&song](int channels)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (song.prefetch().at("channels") != channels && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		return song.prefetch().at("channels") == channels;
+	};
+	run(song.client, "plugin.openEditor", {{"slot", slot}, {"floating", true}});
+	CHECK(becomes(0));
+	run(song.client, "plugin.closeEditor", {{"slot", slot}});
+	CHECK(becomes(1));
+}
+#endif
 
 TEST_CASE("edits, new levels and tracks that go live leave no gap while inserts run ahead", "[integration][realtime]")
 {

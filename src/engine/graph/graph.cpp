@@ -1556,8 +1556,9 @@ namespace gnubase::engine::graph
 		{
 			// Playback stopped or went elsewhere: what ran ahead fades out into what plays now.
 			const uint64_t head = link.head.load(std::memory_order_relaxed);
-			const auto fade = static_cast<uint32_t>(std::min<uint64_t>(
-				head > next ? head - next : 0, std::min(frames, static_cast<uint32_t>(m_sampleRate * g_restartFade))));
+			const auto longest = static_cast<uint64_t>(m_sampleRate * g_restartFade);
+			const auto fade =
+				static_cast<uint32_t>(std::min({head > next ? head - next : 0, uint64_t{frames}, longest}));
 			for (int c = 0; c < link.channels; ++c)
 			{
 				const float* in = m_channels[last.firstChannel + static_cast<size_t>(c)];

@@ -222,12 +222,12 @@ namespace
 			transport.position = playing ? segments.front().position : position;
 			transport.segments = segments.data();
 			transport.segmentCount = segments.size();
+			const int64_t onwards = right > position ? right - position : int64_t{1} << 40;
 			{
 				const gnubase::rt::ScopedRealtimeContext realtime;
 				song.stream->begin(*graph, transport, frames, g_rate);
 				graph->process(frames, transport, pool);
-				song.stream->end(*graph, frames, transport, position,
-					!playing ? 0 : (right > position ? right - position : int64_t{1} << 40));
+				song.stream->end(*graph, frames, transport, position, playing ? onwards : 0);
 			}
 			for (size_t c = 0; c < out.size(); ++c)
 			{
