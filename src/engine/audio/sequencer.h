@@ -250,6 +250,13 @@ namespace gnubase::engine
 		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
 		std::shared_ptr<const MidiSequencer> layerSource;
 		InstrumentLayer layer;
+		// Such a layer whose source's parts play through its MIDI inserts or a mute lane (RenderChannel::layerFeed):
+		// what the source plays, which setSequence hands to feeder, a sequencer that plays it for this layer alone,
+		// and the points of the mute lane, or none. What feeder plays, the source's input among it, passes the filter
+		// and the modifiers on its way here.
+		std::unique_ptr<MidiSequence> feed;
+		std::shared_ptr<MidiSequencer> feeder;
+		std::vector<RenderAutomationPoint> feedMute;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
@@ -554,7 +561,16 @@ namespace gnubase::engine
 		void takeLayerInput(const MidiSequence& sequence) noexcept;
 		static void passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
 			graph::EventBuffer& to) noexcept;
+		// One event, whose notes the modifiers, if any, change after the filter, with the seed for their random values.
+		static void passEvent(const InstrumentLayer& layer, graph::ProcessEvent event, LayerHolds& holds,
+			graph::EventBuffer& to, const midi::Modifiers* modifiers = nullptr, uint64_t seed = 0) noexcept;
 		static void releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept;
+		static void releaseLayerNotes(LayerHolds& holds, uint32_t offset, graph::EventBuffer& to) noexcept;
+		// Runs MidiSequence::feeder on what is played into the source and adds what it plays to out, through the
+		// layer's filter and modifiers and the source's mute lane. After the layer's own events, whose key switches
+		// come first at a sample.
+		void takeFeed(
+			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
 		// (MidiSequence::inputChannel); false if left out. A second note-on for a held key whose
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
@@ -588,8 +604,8 @@ namespace gnubase::engine
 		// went to, their on events on the new one (#1718). track is the track's MIDI channel, -1 for none: then each
 		// goes by the channel of the trigger that turned it on.
 		void moveAddOns(const ArticulationMap& map, int track, uint32_t offset, graph::EventBuffer& out) noexcept;
-		// A slot's on or off output events, on channel.
-		static void sendSlotEvents(
+		// A slot's on or off output events, on channel. The layers get them too (m_switches).
+		void sendSlotEvents(
 			const SoundSlot& slot, bool off, uint8_t channel, uint32_t offset, graph::EventBuffer& out) noexcept;
 		void play(
 			const MidiSequence& sequence, const graph::TransportSegment& segment, graph::EventBuffer& out) noexcept;
@@ -663,6 +679,14 @@ namespace gnubase::engine
 		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
 		LayerHolds m_layerPlayed;
 		LayerHolds m_layerDirect;
+		LayerHolds m_layerFed;                   // what m_fedBy played that went on here
+		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
+		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
+		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
+		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
+		graph::EventBuffer m_feedOut;            // what the feeder played in the block
+		graph::EventBuffer m_feedEvents;         // its effects' parameter events
+		graph::EventBuffer m_switches; // the output events of the sound slots its input's triggers selected, for layers
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase
 		std::shared_ptr<LiveControls> m_live;             // see liveControls
 		ControlBits m_heldLive{};                         // see heldLive

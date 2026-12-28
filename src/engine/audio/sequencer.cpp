@@ -624,6 +624,7 @@ namespace gnubase::engine
 		: m_factory(effects ? std::move(effects) : builtinEffects()),
 		  m_sequence(std::make_unique<const MidiSequence>()), m_input(graph::g_maxEventsPerBlock),
 		  m_direct(graph::g_maxEventsPerBlock), m_playedInput(graph::g_maxEventsPerBlock),
+		  m_switches(graph::g_maxEventsPerBlock),
 		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock)),
 		  m_live(std::make_shared<LiveControls>()), m_overdubbed(graph::g_maxEventsPerBlock)
 	{
@@ -824,6 +825,29 @@ namespace gnubase::engine
 			m_pre->setSequence(std::move(unmodified), blocks);
 			sequence->pre = m_pre;
 		}
+		if (!sequence->feed)
+		{
+			m_feeder = nullptr;
+		}
+		else
+		{
+			if (!m_feeder)
+			{
+				m_feeder = std::make_shared<MidiSequencer>(m_factory);
+				m_feeder->m_expandsParameters = false; // this one does as it ends
+				m_feeder->m_feeds = true;
+				m_feeder->setChase(m_chaseSetting);
+				if (m_sampleRate > 0.0)
+					m_feeder->prepareFor(m_sampleRate, m_maxFrames);
+			}
+			if (m_feedOut.capacity() == 0)
+			{
+				m_feedOut = graph::EventBuffer(graph::g_maxEventsPerBlock);
+				m_feedEvents = graph::EventBuffer(graph::g_maxEventsPerBlock);
+			}
+			m_feeder->setSequence(std::move(sequence->feed), blocks);
+			sequence->feeder = m_feeder;
+		}
 		// Only what plays from the input counts: a slot renamed or recolored in the setup stays selected.
 		const auto plays = [](const SoundSlot& slot)
 		{
@@ -853,6 +877,8 @@ namespace gnubase::engine
 				slot.effect->activate(sampleRate, maxFrames);
 		if (m_pre)
 			m_pre->prepareFor(sampleRate, maxFrames);
+		if (m_feeder)
+			m_feeder->prepareFor(sampleRate, maxFrames);
 	}
 
 	void MidiSequencer::setChase(const MidiChase& chase) noexcept
@@ -860,6 +886,8 @@ namespace gnubase::engine
 		m_chaseSetting = chase;
 		if (m_pre)
 			m_pre->setChase(chase);
+		if (m_feeder)
+			m_feeder->setChase(chase);
 		const auto flag = [](bool on, uint8_t value) { return on ? value : uint8_t{0}; };
 		m_chase.store(
 			static_cast<uint8_t>(flag(chase.notes, g_chaseNotes) | flag(chase.controllers, g_chaseControllers) |
@@ -915,6 +943,7 @@ namespace gnubase::engine
 		m_live->clear();
 		m_layerPlayed = {};
 		m_layerDirect = {};
+		m_layerFed = {};
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -932,6 +961,8 @@ namespace gnubase::engine
 			effect.effect->startAfresh();
 		if (sequence.pre)
 			(*sequence.pre).reset();
+		if (sequence.feeder)
+			(*sequence.feeder).reset();
 	}
 
 	namespace
@@ -981,8 +1012,20 @@ namespace gnubase::engine
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())
 			m_effectEvents.clear();
+		if (sequence.feeder)
+			m_feedEvents.clear();
+		constexpr uint32_t feedEvents = midi::g_effectEvents + (uint32_t{midi::g_feedSlots} * 256);
 		for (const graph::ProcessEvent& event : context.eventsIn)
 		{
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= feedEvents &&
+				event.parameter < feedEvents + (midi::g_effectSlots * 256))
+			{
+				graph::ProcessEvent parameter = event;
+				parameter.parameter -= uint32_t{midi::g_feedSlots} * 256;
+				if (sequence.feeder)
+					m_feedEvents.add(parameter);
+				continue;
+			}
 			const bool effects = event.type == graph::ProcessEvent::Type::Parameter &&
 				event.parameter >= midi::g_effectEvents && event.parameter < midi::g_effectEvents + (8 * 256);
 			if (!effects)
@@ -991,6 +1034,7 @@ namespace gnubase::engine
 				m_effectEvents.add(event);
 		}
 		m_playedInput.clear();
+		m_switches.clear();
 		takeLayerInput(sequence);
 		context.eventsOut.nextSource();
 		context.eventsOut.merge(m_direct);
@@ -1005,6 +1049,7 @@ namespace gnubase::engine
 		if (sequence.effects.empty())
 		{
 			playOwn(sequence, context, context.eventsOut, sequenceChanged);
+			takeFeed(sequence, context, context.eventsOut);
 			holdRoutedNotes(context.eventsOut, m_routedEffectHeld[0]);
 			return;
 		}
@@ -1027,6 +1072,7 @@ namespace gnubase::engine
 		}
 		m_own.clear();
 		playOwn(sequence, context, m_own, sequenceChanged);
+		takeFeed(sequence, context, m_own);
 		runEffects(sequence, context, context.eventsOut);
 	}
 
@@ -2311,6 +2357,12 @@ namespace gnubase::engine
 	void MidiSequencer::sendSlotEvents(
 		const SoundSlot& slot, bool off, uint8_t channel, uint32_t offset, graph::EventBuffer& out) noexcept
 	{
+		const auto send = [this, &out](const graph::ProcessEvent& event)
+		{
+			m_switches.add(event);
+			if (!m_feeds)
+				out.add(event);
+		};
 		// A key switch is a note-on and its note-off.
 		for (const OutputEvent& output : slot.outputs)
 		{
@@ -2321,19 +2373,19 @@ namespace gnubase::engine
 				graph::ProcessEvent note = noteEvent(graph::ProcessEvent::Type::NoteOn,
 					static_cast<uint16_t>((channel * 128) + (output.data1 % 128)), offset);
 				note.velocity = midi::velocityFromMidi1(static_cast<uint8_t>(output.data2));
-				out.add(note);
+				send(note);
 				note.type = graph::ProcessEvent::Type::NoteOff;
 				note.velocity = 0;
-				out.add(note);
+				send(note);
 			}
 			else if (output.status == OutputStatus::Controller)
 			{
-				out.add(controllerEvent(ControllerType::Control, channel, output.data1,
+				send(controllerEvent(ControllerType::Control, channel, output.data1,
 					midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), offset));
 			}
 			else if (output.status == OutputStatus::Program)
 			{
-				out.add(controllerEvent(ControllerType::Program, channel, output.data1, g_noBank, offset));
+				send(controllerEvent(ControllerType::Program, channel, output.data1, g_noBank, offset));
 			}
 		}
 	}
@@ -2669,76 +2721,166 @@ namespace gnubase::engine
 			releaseLayer(m_layerDirect, m_direct);
 			m_layerSource = sequence.layerSource.get();
 		}
+		if (sequence.feeder && sequence.feeder.get() != m_fedBy)
+		{
+			releaseLayer(m_layerPlayed, m_input);
+			sequence.feeder->m_jumps = m_jumps; // it plays on where this one is, without a jump to chase after
+		}
 		if (m_layerSource == nullptr)
 			return;
-		passLayer(sequence.layer, m_layerSource->playedInput(), m_layerPlayed, m_input);
+		if (!sequence.feeder) // else what is played into the source comes through it
+			passLayer(sequence.layer, m_layerSource->playedInput(), m_layerPlayed, m_input);
 		passLayer(sequence.layer, m_layerSource->m_direct, m_layerDirect, m_direct);
+		// The key switches go straight to the instrument, past everything but the filter's MIDI channels.
+		m_direct.nextSource();
+		for (const graph::ProcessEvent& event : m_layerSource->m_switches)
+			if (passesChannel(sequence.layer, event.channel))
+				m_direct.add(event);
+	}
+
+	void MidiSequencer::takeFeed(
+		const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept
+	{
+		if (sequence.feeder.get() != m_fedBy)
+		{
+			releaseLayer(m_layerFed, out); // the one that goes can't end them
+			m_fedBy = sequence.feeder.get();
+			m_fedMuted = false;
+		}
+		if (!sequence.feeder)
+			return;
+		const graph::TransportBlock& transport = context.transport;
+		MidiSequencer& feeder = *sequence.feeder;
+		feeder.m_input.clear();
+		if (m_layerSource != nullptr)
+			feeder.m_input.merge(m_layerSource->m_input);
+		m_feedOut.clear();
+		feeder.process({nullptr, 0, context.frames, m_feedEvents, m_feedOut, transport});
+
+		out.nextSource();
+		const auto* next = m_feedOut.begin();
+		const auto passUntil = [&](uint32_t offset)
+		{
+			for (; next != m_feedOut.end() && next->offset < offset; ++next)
+			{
+				const bool starts = next->type == graph::ProcessEvent::Type::NoteOn;
+				if (!starts || !m_fedMuted)
+					passEvent(sequence.layer, *next, m_layerFed, out, &sequence.modifiers,
+						starts ? midi::noteSeed(0, ++m_random) : 0);
+			}
+		};
+		// Where the source's mute lane mutes, the notes end, and none start until it lets them.
+		const std::vector<RenderAutomationPoint>& lane = sequence.feedMute;
+		const auto muteAt = [&](uint32_t offset, int64_t position)
+		{
+			passUntil(offset);
+			const bool muted = automationValue(lane, position) >= 0.5;
+			if (muted && !m_fedMuted)
+				releaseLayerNotes(m_layerFed, offset, out);
+			m_fedMuted = muted;
+		};
+		if (lane.empty())
+			m_fedMuted = false;
+		else if (!transport.playing)
+			muteAt(0, transport.position);
+		else
+			for (size_t s = 0; s < transport.segmentCount; ++s)
+			{
+				const graph::TransportSegment& segment = transport.segments[s];
+				muteAt(segment.offset, segment.position);
+				for (auto point = std::upper_bound(lane.begin(), lane.end(), segment.position,
+						 [](int64_t position, const RenderAutomationPoint& each) { return position < each.position; });
+					point != lane.end() && point->position < segment.position + segment.frames; ++point)
+					muteAt(segment.offset + static_cast<uint32_t>(point->position - segment.position), point->position);
+			}
+		passUntil(std::numeric_limits<uint32_t>::max());
 	}
 
 	void MidiSequencer::passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
 		graph::EventBuffer& to) noexcept
 	{
+		to.nextSource();
+		for (const graph::ProcessEvent& event : from)
+			passEvent(layer, event, holds, to);
+	}
+
+	void MidiSequencer::passEvent(const InstrumentLayer& layer, graph::ProcessEvent event, LayerHolds& holds,
+		graph::EventBuffer& to, const midi::Modifiers* modifiers, uint64_t seed) noexcept
+	{
 		using Type = graph::ProcessEvent::Type;
 		constexpr auto nowhere = static_cast<uint16_t>(g_notes);
-		to.nextSource();
-		for (graph::ProcessEvent event : from)
+		const int note = graph::noteKey(event);
+		if (note < 0)
 		{
-			const int note = graph::noteKey(event);
-			if (note < 0)
+			const bool passes = event.type == Type::SysEx || passesChannel(layer, event.channel);
+			const bool pedal = event.type == Type::Controller && graph::holdsNotes(event.key);
+			const size_t held = (size_t{event.channel % 16U} * 128) + (event.key % 128U);
+			if (pedal && graph::endsNotes(event))
 			{
-				const bool passes = event.type == Type::SysEx || (layer.channels >> (event.channel % 16U) & 1U) != 0;
-				const bool pedal = event.type == Type::Controller && graph::holdsNotes(event.key);
-				const size_t held = (size_t{event.channel % 16U} * 128) + (event.key % 128U);
-				if (pedal && graph::endsNotes(event))
-				{
-					// A pedal's release passes every filter (layerPassesController).
-					holds.pedals.reset(held);
-					to.addEnd(event);
-				}
-				else if (passes)
-				{
-					if (pedal)
-						holds.pedals.set(held);
-					holds.any = holds.any || pedal;
-					to.add(event);
-				}
-				continue;
+				// A pedal's release passes every filter (layerPassesController).
+				holds.pedals.reset(held);
+				to.addEnd(event);
 			}
-			uint16_t& target = holds.to[static_cast<size_t>(note)];
-			const auto send = [&event, &target, &to](bool ends)
+			else if (passes)
 			{
-				event.channel = static_cast<uint8_t>(target / 128);
-				event.key = static_cast<uint8_t>(target % 128);
-				return ends ? to.addEnd(event) : to.add(event);
-			};
-			if (event.type == Type::NoteOn)
-			{
-				const int key = event.key + layer.transpose;
-				const bool passes =
-					layerPasses(layer, event.key, midi::velocityToMidi1(event.velocity), event.channel % 16) &&
-					key >= 0 && key <= 127;
-				const auto next = passes ? static_cast<uint16_t>((int{event.channel % 16} * 128) + key) : nowhere;
-				// Played again before its note-off, through another filter: the first one ends.
-				if (target != nowhere && target != next)
-				{
-					graph::ProcessEvent end = event;
-					end.type = Type::NoteOff;
-					end.channel = static_cast<uint8_t>(target / 128);
-					end.key = static_cast<uint8_t>(target % 128);
-					to.addEnd(end);
-				}
-				target = next;
-				if (next != nowhere && !send(false))
-					target = nowhere; // no room: it doesn't play, so nothing has to end
-				holds.any = holds.any || target != nowhere;
+				if (pedal)
+					holds.pedals.set(held);
+				holds.any = holds.any || pedal;
+				to.add(event);
 			}
-			else if (target != nowhere)
-			{
-				send(event.type == Type::NoteOff);
-				if (event.type == Type::NoteOff)
-					target = nowhere;
-			}
+			return;
 		}
+		uint16_t& target = holds.to[static_cast<size_t>(note)];
+		const auto send = [&event, &target, &to](bool ends)
+		{
+			event.channel = static_cast<uint8_t>(target / 128);
+			event.key = static_cast<uint8_t>(target % 128);
+			return ends ? to.addEnd(event) : to.add(event);
+		};
+		// Whether another of the source's keys plays the target too, as the modifiers moved both there: it ends with
+		// the last of them.
+		const auto shared = [&holds, &target, modifiers]
+		{ return modifiers != nullptr && std::count(holds.to.begin(), holds.to.end(), target) > 1; };
+		if (event.type == Type::NoteOn)
+		{
+			const int key = event.key + layer.transpose;
+			bool passes = layerPasses(layer, event.key, midi::velocityToMidi1(event.velocity), event.channel % 16) &&
+				key >= 0 && key <= 127;
+			auto pitch = static_cast<uint8_t>(passes ? key : 0);
+			if (passes && modifiers != nullptr)
+				passes = midi::modifyNote(*modifiers, seed, pitch, event.velocity);
+			const auto next = passes ? static_cast<uint16_t>((int{event.channel % 16} * 128) + pitch) : nowhere;
+			// Played again before its note-off, through another filter: the first one ends.
+			if (target != nowhere && target != next && !shared())
+			{
+				graph::ProcessEvent end = event;
+				end.type = Type::NoteOff;
+				end.channel = static_cast<uint8_t>(target / 128);
+				end.key = static_cast<uint8_t>(target % 128);
+				to.addEnd(end);
+			}
+			target = next;
+			if (next != nowhere && !send(false))
+				target = nowhere; // no room: it doesn't play, so nothing has to end
+			holds.any = holds.any || target != nowhere;
+		}
+		else if (target != nowhere)
+		{
+			if (event.type != Type::NoteOff || !shared())
+				send(event.type == Type::NoteOff);
+			if (event.type == Type::NoteOff)
+				target = nowhere;
+		}
+	}
+
+	void MidiSequencer::releaseLayerNotes(LayerHolds& holds, uint32_t offset, graph::EventBuffer& to) noexcept
+	{
+		for (uint16_t& note : holds.to)
+			if (note != g_notes)
+			{
+				to.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, note, offset));
+				note = static_cast<uint16_t>(g_notes);
+			}
 	}
 
 	void MidiSequencer::releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept
@@ -2746,9 +2888,7 @@ namespace gnubase::engine
 		if (!holds.any)
 			return;
 		to.nextSource();
-		for (const uint16_t note : holds.to)
-			if (note != g_notes)
-				to.addEnd(noteEvent(graph::ProcessEvent::Type::NoteOff, note, 0));
+		releaseLayerNotes(holds, 0, to);
 		graph::ProcessEvent release;
 		release.type = graph::ProcessEvent::Type::Controller;
 		for (size_t pedal = 0; pedal < holds.pedals.size(); ++pedal)

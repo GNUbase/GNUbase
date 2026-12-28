@@ -919,6 +919,291 @@ TEST_CASE("a layered instrument's channels export and freeze whatever tracks are
 	CHECK(exported({{"channels", {stack.channelOf(layer)}}}).size() == alone.size());
 	run(stack.client, "track.set", {{"track", above}, {"enabled", false}});
 	CHECK(exported(Json::object()) == mix);
+	// The source's inserts play in the render, too, which has no source.
+	const ObjectId source = stack.channelOf(stack.source);
+	const Json chord = {{"slots", {{{"effect", "chordGenerator"}}}}};
+	run(stack.client, "channel.set", {{"channel", source}, {"midiInserts", chord}});
+	CHECK(exported(folder) != alone);
+	run(stack.client, "history.undo");
+	CHECK(exported(folder) == alone);
 	finished("track.freeze", {{"tracks", {layer}}});
 	run(stack.client, "audio.render", {{"frames", 256}});
+}
+
+namespace
+{
+	// A MIDI insert of the source: the chord generator with the octave, which plays each note and the one above.
+	Json octaves()
+	{
+		return {{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}};
+	}
+
+	// What a channel's instrument gets while the project plays from the start for some frames, from there.
+	std::vector<std::array<int, 3>> played(Stack& stack, ObjectId layer, int64_t frames, bool restart = true)
+	{
+		if (restart)
+			run(stack.client, "transport.stop");
+		if (restart)
+			run(stack.client, "transport.locate", {{"position", 0}});
+		const int start = run(stack.client, "audio.get").at("position").get<int>();
+		run(stack.client, "midi.capture", {{"start", true}});
+		run(stack.client, "transport.play");
+		run(stack.client, "audio.render", {{"frames", frames}});
+		std::vector<std::array<int, 3>> result =
+			captured(run(stack.client, "midi.capture").at("captured"), stack.channelOf(layer));
+		for (std::array<int, 3>& message : result)
+			message[0] -= start;
+		return result;
+	}
+
+	using Messages = std::vector<std::array<int, 3>>;
+}
+
+TEST_CASE("the source's MIDI inserts play its parts on their way to the layers' filters", "[unit]")
+{
+	constexpr int half = g_beat / 2;
+	Stack stack({{52, 0.5, 0}}, 0);
+	const ObjectId low = stack.addLayer({{"keyHigh", 59}});
+	const ObjectId high = stack.addLayer({{"keyLow", 60}, {"transpose", 12}});
+	const ObjectId late = stack.addLayer({{"keyLow", 60}});
+	const ObjectId source = stack.channelOf(stack.source);
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(low)}, {"modifiers", {{"transpose", 1}}}});
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(late)}, {"delay", 10.0}});
+	CHECK(played(stack, high, g_beat).empty());
+
+	const Json before = stack.project();
+	run(stack.client, "channel.set", {{"channel", source}, {"midiInserts", octaves()}});
+	CHECK(played(stack, low, g_beat) == Messages{{0, 0x90, 53}, {half, 0x80, 53}});
+	CHECK(played(stack, high, g_beat) == Messages{{0, 0x90, 76}, {half, 0x80, 76}});
+	CHECK(played(stack, late, g_beat) == Messages{{480, 0x90, 64}, {half + 480, 0x80, 64}});
+	// Switched off, or above the divider, where it plays the source's input alone, the parts play as they are.
+	run(stack.client, "channel.set", {{"channel", source}, {"midiInserts", {{"divider", 1}}}});
+	CHECK(played(stack, high, g_beat).empty());
+	CHECK(played(stack, low, g_beat) == Messages{{0, 0x90, 53}, {half, 0x80, 53}});
+	run(stack.client, "history.undo");
+	CHECK(played(stack, high, g_beat).size() == 2);
+	run(stack.client, "history.undo");
+	CHECK(played(stack, high, g_beat).empty());
+
+	SECTION("a filter change and an insert that goes while a note is held leave none hanging")
+	{
+		run(stack.client, "history.redo");
+		CHECK(played(stack, high, 640) == Messages{{0, 0x90, 76}});
+		run(stack.client, "layered.setLayer",
+			{{"folder", stack.folder}, {"track", high}, {"transpose", 0}, {"keyLow", 100}});
+		SECTION("the filter")
+		{
+			run(stack.client, "audio.render", {{"frames", g_beat}});
+			const Messages after = captured(run(stack.client, "midi.capture").at("captured"), stack.channelOf(high));
+			REQUIRE(after.size() == 1);
+			CHECK(after[0][1] == 0x80);
+			CHECK(after[0][2] == 76);
+		}
+		SECTION("the insert")
+		{
+			run(stack.client, "channel.set", {{"channel", source}, {"midiInserts", {{"bypass", true}}}});
+			run(stack.client, "audio.render", {{"frames", 64}});
+			const Messages after = captured(run(stack.client, "midi.capture").at("captured"), stack.channelOf(high));
+			REQUIRE(after.size() == 1);
+			CHECK(after[0][1] == 0x80);
+			CHECK(after[0][2] == 76);
+		}
+	}
+	SECTION("what is played into the source goes through them with the parts")
+	{
+		run(stack.client, "history.redo");
+		run(stack.client, "transport.stop");
+		run(stack.client, "midi.capture", {{"start", true}});
+		const auto play = [&](std::vector<int> bytes)
+		{
+			const auto position = run(stack.client, "audio.get").at("position").get<uint64_t>();
+			run(stack.client, "midi.inject",
+				{{"channel", source}, {"messages", {{{"position", position}, {"bytes", std::move(bytes)}}}}});
+			run(stack.client, "audio.render", {{"frames", 64}});
+			Messages heard = captured(run(stack.client, "midi.capture").at("captured"), stack.channelOf(high));
+			for (std::array<int, 3>& message : heard)
+				message[0] -= static_cast<int>(position);
+			return heard;
+		};
+		CHECK(play({0x90, 50, 100}) == Messages{{0, 0x90, 74}});
+		CHECK(play({0xB0, 64, 127}) == Messages{{0, 0xB0, 64}});
+		CHECK(play({0x80, 50, 0}) == Messages{{0, 0x80, 74}});
+	}
+}
+
+TEST_CASE("the layers get the key switches of the source's articulation map past their key ranges", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}, {70, 0.5, 0}}, 0);
+	const ObjectId low = stack.addLayer({{"keyHigh", 59}, {"transpose", 5}});
+	const ObjectId high = stack.addLayer({{"keyLow", 60}});
+	const ObjectId none = stack.addLayer({{"keyLow", 100}});
+	const ObjectId second = stack.addLayer({{"channels", {2}}});
+	const Json map = {{"name", "Strings"},
+		{"slots",
+			{{{"name", "Arco"}, {"trigger", 36}, {"outputs", {{{"status", "note"}, {"data1", 24}, {"data2", 100}}}}},
+				{{"name", "Pizzicato"}, {"trigger", 37},
+					{"outputs", {{{"status", "note"}, {"data1", 25}, {"data2", 100}}}}}}}};
+	const auto id = run(stack.client, "articulationMap.add", map).at("map").at("id").get<ObjectId>();
+	run(stack.client, "track.set", {{"track", stack.source}, {"articulationMap", id}});
+	const auto check = [&]
+	{
+		CHECK(played(stack, low, 2 * g_beat) ==
+			Messages{{0, 0x90, 24}, {0, 0x90, 55}, {1, 0x80, 24}, {g_beat / 2, 0x80, 55}});
+		CHECK(played(stack, high, 2 * g_beat).size() == 4);
+		CHECK(played(stack, second, 2 * g_beat).empty());
+	};
+	check();
+	CHECK(played(stack, none, 2 * g_beat).empty()); // it plays none of the notes that select the slot
+
+	// Through an insert, too, which would change the key switch otherwise.
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(stack.source)},
+			{"midiInserts", {{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Power"}}}}}}}}});
+	const Messages chord = played(stack, low, g_beat);
+	REQUIRE(chord.size() >= 3);
+	CHECK(chord[0] == std::array<int, 3>{0, 0x90, 24});
+	CHECK(std::count_if(chord.begin(), chord.end(), [](const auto& each) { return each[1] == 0x90 && each[2] < 40; }) ==
+		1);
+
+	// A remote trigger played into the source switches its layers.
+	run(stack.client, "transport.stop");
+	run(stack.client, "midi.capture", {{"start", true}});
+	const auto position = run(stack.client, "audio.get").at("position").get<uint64_t>();
+	run(stack.client, "midi.inject",
+		{{"channel", stack.channelOf(stack.source)},
+			{"messages", {{{"position", position}, {"bytes", {0x90, 37, 100}}}}}});
+	run(stack.client, "audio.render", {{"frames", 64}});
+	const Json heard = run(stack.client, "midi.capture").at("captured");
+	const auto at = static_cast<int>(position);
+	for (const ObjectId layer : {low, high, none})
+		CHECK(captured(heard, stack.channelOf(layer)) == Messages{{at, 0x90, 25}, {at, 0x80, 25}});
+	CHECK(captured(heard, stack.channelOf(second)).empty());
+}
+
+TEST_CASE("a varied velocity passes a layer's filter and its own modifiers on every pass", "[unit]")
+{
+	Stack stack({{60, 0.5, 0}}, 0);
+	const ObjectId plain = stack.addLayer();
+	const ObjectId loud = stack.addLayer({{"velocityLow", 80}});
+	const ObjectId shifted = stack.addLayer();
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(shifted)}, {"modifiers", {{"velocityShift", -10}, {"transpose", 1}}}});
+	const Json notes = stack.project().at("midiParts").at(0).at("notes");
+	run(stack.client, "note.set",
+		{{"part", stack.part}, {"notes", {{{"id", notes.at(0).at("id")}, {"velocityVariance", 0.5}}}}});
+	const std::vector<RenderNote> source = stack.notes(plain);
+	const std::vector<RenderNote> through = stack.notes(loud);
+	const std::vector<RenderNote> own = stack.notes(shifted);
+	REQUIRE(source.size() == 1);
+	REQUIRE(through.size() == 1);
+	REQUIRE(own.size() == 1);
+	CHECK(own[0].pitch == 61);
+	int passed = 0;
+	for (uint64_t pass = 0; pass < 64; ++pass)
+	{
+		uint16_t velocity = 0;
+		uint16_t other = 0;
+		REQUIRE(source[0].playsOn(pass, velocity));
+		const int drawn = midi::velocityToMidi1(velocity);
+		CHECK(through[0].playsOn(pass, other) == (drawn >= 80));
+		passed += drawn >= 80 ? 1 : 0;
+		REQUIRE(own[0].playsOn(pass, other));
+		CHECK(midi::velocityToMidi1(other) == std::max(drawn - 10, 1));
+	}
+	CHECK(passed > 0);
+	CHECK(passed < 64);
+}
+
+TEST_CASE("automation lanes of the source play its layers", "[unit]")
+{
+	Stack stack({{60, 0.5, 0}, {60, 0.5, 0}, {60, 0.5, 0}}, 0);
+	const ObjectId first = stack.addLayer({{"channels", {1}}});
+	const ObjectId second = stack.addLayer({{"channels", {2}}});
+	const auto lane = [&stack](Json target, Json points)
+	{
+		const auto id =
+			run(stack.client, "automationLane.add", {{"track", stack.source}, {"target", std::move(target)}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(stack.client, "automationPoint.add", {{"lane", id}, {"points", std::move(points)}});
+	};
+	const auto controls = [](const Messages& messages)
+	{
+		Messages result;
+		std::copy_if(messages.begin(), messages.end(), std::back_inserter(result),
+			[](const std::array<int, 3>& each) { return each[1] == 0xB0 && each[2] == 11; });
+		return result;
+	};
+	const bool insert = GENERATE(false, true);
+	INFO("with an insert " << insert);
+	if (insert)
+		run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"midiInserts", octaves()}});
+	SECTION("a controller, through the filter's MIDI channels")
+	{
+		lane({{"type", "controller"}, {"number", 11}, {"channel", 0}},
+			{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
+				{{"position", g_beatTicks}, {"value", 0.75}, {"shape", "step"}}});
+		CHECK(controls(played(stack, first, 2 * g_beat)) == Messages{{0, 0xB0, 11}, {g_beat, 0xB0, 11}});
+		CHECK(controls(played(stack, second, 2 * g_beat)).empty());
+	}
+	SECTION("the mute, which ends the notes that sound")
+	{
+		lane({{"type", "mute"}},
+			{{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks / 4}, {"value", 1.0}},
+				{{"position", 2 * g_beatTicks}, {"value", 0.0}}});
+		Messages notes = played(stack, first, 3 * g_beat);
+		notes.erase(
+			std::remove_if(notes.begin(), notes.end(), [](const auto& each) { return each[2] != 60; }), notes.end());
+		CHECK(notes ==
+			Messages{{0, 0x90, 60}, {g_beat / 4, 0x80, 60}, {2 * g_beat, 0x90, 60}, {(5 * g_beat) / 2, 0x80, 60}});
+	}
+	if (insert)
+	{
+		SECTION("a parameter of an insert")
+		{
+			// The chord, from the octave to the fifth of the power chord on beat 2.
+			lane({{"type", "midiEffect"}, {"number", 0}, {"parameter", 0}},
+				{{{"position", 0}, {"value", 10.0}, {"shape", "step"}},
+					{{"position", g_beatTicks}, {"value", 9.0}, {"shape", "step"}}});
+			std::vector<int> pitches;
+			for (const std::array<int, 3>& each : played(stack, first, 2 * g_beat))
+				if (each[1] == 0x90)
+					pitches.push_back(each[2]);
+			REQUIRE(pitches.size() >= 4);
+			CHECK(pitches[0] == 60);
+			CHECK(pitches[1] == 72);
+			CHECK(pitches[2] == 60);
+			CHECK(pitches[3] == 67);
+		}
+	}
+}
+
+TEST_CASE("layers fed through the source's inserts render bit-identically for any number of threads", "[integration]")
+{
+	const auto render = [](int threads)
+	{
+		Stack stack({{48, 0.5, 0}, {55, 0.8, 0}, {60, 0.5, 0}}, 0);
+		for (const Json& filter : {Json{{"keyHigh", 59}}, Json{{"keyLow", 60}}, Json{{"transpose", 7}}})
+		{
+			const ObjectId layer = stack.addLayer(filter);
+			run(stack.client, "layered.replaceLayer",
+				{{"folder", stack.folder}, {"track", layer}, {"instrument", "testSynth"}});
+			run(stack.client, "channel.set",
+				{{"channel", stack.channelOf(layer)}, {"modifiers", {{"velocityShift", 5}}}});
+		}
+		Json inserts = octaves();
+		inserts["slots"].push_back({{"effect", "arpeggiator"}});
+		run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"midiInserts", inserts}});
+		run(stack.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		run(stack.client, "transport.play");
+		run(stack.client, "audio.render", {{"frames", 40000}});
+		return run(stack.client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 40000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> one = render(1);
+	CHECK(std::any_of(one.begin(), one.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
+	CHECK(render(2) == one);
+	CHECK(render(8) == one);
 }

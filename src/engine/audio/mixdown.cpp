@@ -2625,6 +2625,9 @@ namespace gnubase::engine
 						first = std::min(first.value_or(event.start), event.start);
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
+					if (channel.layerFeed)
+						for (const RenderNote& note : channel.layerFeed->notes)
+							first = std::min(first.value_or(note.start), note.start);
 				}
 				if (first)
 					first = std::max<time::Samples>(*first, 0); // a track delay moves audio before the project start

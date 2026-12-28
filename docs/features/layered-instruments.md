@@ -52,6 +52,29 @@ any note does. The same goes for a pedal, whose release passes every channel fil
 note at the sample the source's note has, as it has in the source, and layers run in parallel and sum in the group
 channel in layer order, so renders stay bit-identical for any number of processing threads.
 
+The source's **MIDI inserts** below the divider, which play its parts, can't be compiled. With any that is on, or with a
+mute lane on the source, the layer gets the source's parts, modifiers and inserts as a channel of their own
+(`RenderChannel::layerFeed`), and its sequencer runs one more sequencer that plays it (`MidiSequence::feeder`), for this
+layer alone, so that its own delay applies too. What the inserts play, at their samples, passes the filter and then the
+modifiers of the layer's own channel as it comes (`MidiSequencer::takeFeed`), whose random position and length don't
+apply there. The layer remembers where each note went, as for live input, which then goes through the same inserts. When
+such an insert comes or goes, the notes that it played end. A mute lane that mutes ends the layers' notes there and lets
+none start until it stops. The source's MIDI sends don't play the layers. A modulator that notes trigger follows the
+notes from before the inserts.
+
+A note whose velocity varies (velocity variance) passes the layer's velocity range and the modifiers of its own channel
+with the velocity it is drawn on each pass (`RenderNote::playsOn`).
+
+The **key switches** and other output events of the source's articulation map go to a layer as they are: its key and
+velocity ranges, its transposition, its modifiers and the source's inserts leave them alone, and only the filter's MIDI
+channels apply. Those of the parts go to the layers that play one of the notes that select the sound slot (with inserts
+to every layer, as what they make of the note isn't known before); those that a remote trigger played into the source
+selects go to all of them.
+
+**Automation lanes** on the source play the layers next to the layers' own lanes: controllers, pitch bend and aftertouch
+through the filter's MIDI channels (poly pressure transposed), the parameters of its MIDI inserts, and the mute. Its
+other lanes, such as an instrument's parameters, stay with the source.
+
 The source's own mute button and its disabled state silence the layers; a layer's mute, solo and disabled state are its
 track's, and a solo on the source or on any layer keeps the other layers' notes in place while the solo rules decide
 what is heard (the source feeds its layers).
@@ -60,7 +83,7 @@ what is heard (the source feeds its layers).
 
 What is played into the source reaches the layers too: its MIDI input while it monitors or is record-enabled, the chord
 pads, `midi.inject` and the editors' acoustic feedback. The source's sequencer plays its input, through its MIDI inserts
-above the divider, its input mapping and its modifiers, and each layer's sequencer, which the graph runs after it
+above the divider, its input mapping and its modifiers (and through those below it, see above), and each layer's sequencer, which the graph runs after it
 (`graph::NodeKind::LayerInput`), takes what passes the layer's filter into its own input, transposed
 (`MidiSequencer::takeLayerInput`), and plays it through its own channel's modifiers. The layer remembers where each
 note went, so that its note-off, pressure and expression follow it whatever the filter does meanwhile, and a pedal's
@@ -92,17 +115,13 @@ lowest and highest key and velocity and its transposition, whose drags are one u
 layer with its track, and Add Layer, which adds one without an instrument for its own track's inspector to choose. A
 range's end that passes the other one takes it along. With instrument tracks selected that are in no layered instrument,
 Create makes one of them, with the selected MIDI track as the source if there is one. The mixer shows the layers'
-channels, which play into the folder's group channel, in the layers' order.
+channels, which play into the folder's group channel, in the layers' order. Sixteen buttons switch the MIDI channels
+that a layer plays, at least one.
 
 ## Not yet
 
-- An articulation map's key switches are not passed on to the layers, nor is the velocity variance and probability of a
-  note (its roll) through the modifiers of a layer's own channel.
-- The source's MIDI inserts on the notes of its parts, which reach the layers without them; live input passes those
-  above the divider.
-- Automation lanes on the source stay on the source's channel and don't play the layers; each layer's own channel can
-  be automated.
-- The MIDI channels of a layer's filter in the inspector (`layered.setLayer` `channels`).
+- `layered.split` and the copies in the DAWproject part of the file don't have what the source's MIDI inserts,
+  articulation map and automation lanes do.
 
 ## Checks
 
@@ -111,6 +130,8 @@ transposition and its limits) on a part's notes at the same samples, through the
 moving, replacing and removing layers, each one undo step and undone and redone; `track.remove` and `track.removeEmpty`;
 `layered.split`; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
 sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads; live input through the filters, its
-note-offs and pedals after a filter change, with the source muted and a layer removed; duplicating, presets and
-archives. `tests/rtcheck_tests.cpp` adds, filters, moves and removes layers while they play and get live input.
+note-offs and pedals after a filter change, with the source muted and a layer removed; the source's inserts on its
+parts and its input, also with a layer's delay, a filter change and an insert that goes while a note is held; key
+switches; varied velocities; the source's automation lanes; bit-identical renders through inserts; duplicating, presets
+and archives. `tests/rtcheck_tests.cpp` adds, filters, moves and removes layers while they play and get live input, also through an insert and a mute lane.
 `tests/layered_ui_tests.cpp` makes and edits one in the inspector.
