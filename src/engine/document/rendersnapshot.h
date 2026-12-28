@@ -516,6 +516,19 @@ namespace gnubase::engine
 		return !channel.directRoutes.empty() && automatesDirectRoutes(channel.automation);
 	}
 
+	// Whether an audio track plays its clips through a ClipPlayer node of its own: a feed into its input or a
+	// modulator's side-chain reaches its first node, whose latency the clips would otherwise play ahead of (#3186,
+	// #3224).
+	inline bool needsClipPlayer(const RenderChannel& channel)
+	{
+		if (channel.type != TrackType::Audio)
+			return false;
+		if (channel.inputMix.kind != RenderTarget::Kind::None)
+			return true;
+		return std::any_of(channel.modulators.begin(), channel.modulators.end(),
+			[](const RenderModulator& modulator) { return !modulator.sideChain.empty(); });
+	}
+
 	// What a channel node puts out: the channel's format, or its panner's if that is wider: stereo with a mono
 	// channel's onto a stereo destination, or the destination's format with the surround panner.
 	inline ChannelFormat channelOutputFormat(const RenderChannel& channel)

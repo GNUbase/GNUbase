@@ -5,6 +5,7 @@
 // the latency of their paths so their files line up with the project timeline.
 #include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -672,6 +674,23 @@ namespace
 	constexpr int64_t g_eventStart = 1000;
 	constexpr int64_t g_eventLength = 6000;
 
+	// test:latency's state with its Latency (parameter 1) set to samples, as TestPlugin::saveState writes it.
+	std::string latencyState(uint32_t samples)
+	{
+		std::vector<uint8_t> bytes;
+		const auto append = [&bytes](auto value)
+		{
+			const size_t at = bytes.size();
+			bytes.resize(at + sizeof(value));
+			std::memcpy(bytes.data() + at, &value, sizeof(value));
+		};
+		append(uint32_t{0x50544247}); // "GBTP"
+		append(uint32_t{1});
+		append(uint32_t{1});
+		append(static_cast<double>(samples));
+		return toBase64(bytes);
+	}
+
 	Json with(Json base, const Json& extra)
 	{
 		base.update(extra);
@@ -776,7 +795,7 @@ namespace
 
 		// Puts test:latency in a slot of channel, as plugin.insert takes built-ins only: saves, changes the slot's
 		// plugin in the project's GNUbase entry, loads it back and waits until it plays.
-		ObjectId addLatency(ObjectId channel, int index = 0)
+		ObjectId addLatency(ObjectId channel, int index = 0, uint32_t latency = g_testLatency)
 		{
 			const ObjectId slot =
 				run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}, {"index", index}})
@@ -789,7 +808,12 @@ namespace
 			Json extension = Json::parse(entries.at("gnubase.json"));
 			for (Json& item : extension.at("project").at("slots"))
 				if (item.at("id") == slot)
+				{
 					item["plugin"] = "test:latency";
+					item["parameters"] = Json::array({{{"parameter", 1}, {"value", latency}}});
+					if (latency != g_testLatency)
+						item["state"] = latencyState(latency);
+				}
 			entries["gnubase.json"] = extension.dump();
 			const std::string loaded = (dir.path() / "latency.dawproject").u8string();
 			gnubase::test::writeZip(loaded, entries);
@@ -900,6 +924,29 @@ TEST_CASE("clips on a track with a late internal input line up in playback and e
 	checkSame(captured, left);
 	run(client, "transport.stop");
 	checkSame(project.exported(range, "late"), expected);
+}
+
+TEST_CASE("clips on a track with a modulator's late side-chain line up with the other tracks", "[integration]")
+{
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track source = project.addTrack("Side-chain source");
+	const RenderSession::Track clips = project.addTrack("Clips");
+	constexpr uint32_t latency = 2048;
+	project.addLatency(source.channel, 0, latency);
+	CHECK(run(client, "channel.latency", {{"channels", {source.channel}}}).at("channels").at(0).at("total") == latency);
+	const ObjectId modulator = run(client, "modulator.add",
+		{{"track", clips.track}, {"type", "envelopeFollower"},
+			{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
+	const Json range = {{"start", g_eventStart}, {"end", g_eventStart + g_eventLength}};
+	const std::vector<float> expected = project.exported(range, "withoutSideChain");
+	REQUIRE(!silent(expected, 0, expected.size()));
+	run(client, "modulator.set",
+		{{"modulator", modulator}, {"sideChain", {{{"channel", source.channel}, {"level", 0.0}}}}});
+	checkSame(project.exported(range, "withSideChain"), expected);
 }
 
 TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integration]")

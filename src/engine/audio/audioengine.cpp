@@ -3138,8 +3138,7 @@ namespace gnubase::engine
 					state, nullptr, panning, std::nullopt, silent, StripPart::Fader, lookAhead);
 			}
 			node.processor = fader;
-			sourceStrip->mixesClips(
-				channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None);
+			sourceStrip->mixesClips(needsClipPlayer(channel));
 			for (ChannelStrip* strip : {sourceStrip.get(), fader.get()})
 				strip->meterAt(m_meterPosition, channelCount(channel.format));
 			// Only a slot with an instrument shows MIDI activity: an empty one receives MIDI that nothing plays.
