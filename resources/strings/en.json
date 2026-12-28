@@ -3589,6 +3589,7 @@
 	"undo.resizeMarker": "Resize Marker",
 	"undo.split": "Split",
 	"undo.splitNotes": "Split notes",
+	"undo.straightenPitch": "Straighten pitch",
 	"undo.timeWarp": "Time Warp",
 	"undo.unmuteArticulation": "Unmute Articulation",
 	"undo.writeAutomation": "Write Automation",

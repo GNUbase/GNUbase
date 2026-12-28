@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/document.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "ui/cursors.h"
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,12 +46,12 @@ namespace gnubase::ui
 	// Fills an element with the sample editor of the engine's sampleEditor view: the toolbar with the tools, Snap to
 	// Zero Crossing, an element for the quantize functions (#toolbar-quantize, which app::AppUi fills with a
 	// ui::QuantizePanel, reference manual p. 367) and the window layout's switches, the info line, the overview of the
-	// whole clip, the inspector's Range, Process and Hitpoints sections, the waveform display with the event's edges,
-	// the selection range, the snap point and the hitpoints, and the regions list. Its time axis is the clip's sample
-	// frames; the display shows m_start on from the left at m_scale frames per dp, and first fits the whole clip. Every
-	// change goes to the engine (sampleEditor.set, clip.*Region, clip.*Hitpoint*, event.fromHitpoints,
-	// event.setSnapPoint, audition.*, transport.*). While the project plays, its cursor is where playbackPosition
-	// (Engine::playbackPosition) says. Use it on the UI thread; the binding must outlive it.
+	// whole clip, the inspector's Range, Process, Hitpoints, Warp and Pitch sections, the waveform display with the
+	// event's edges, the selection range, the snap point, the hitpoints and the pitch segments, and the regions list.
+	// Its time axis is the clip's sample frames; the display shows m_start on from the left at m_scale frames per dp,
+	// and first fits the whole clip. Every change goes to the engine (sampleEditor.set, clip.*Region, clip.*Hitpoint*,
+	// event.fromHitpoints, event.setSnapPoint, audition.*, transport.*). While the project plays, its cursor is where
+	// playbackPosition (Engine::playbackPosition) says. Use it on the UI thread; the binding must outlive it.
 	class SampleEditor final : private Rml::EventListener
 	{
 	public:
@@ -102,6 +104,7 @@ namespace gnubase::ui
 			Hitpoint,
 			WarpMarker,
 			Region,
+			Pitch,
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -132,6 +135,17 @@ namespace gnubase::ui
 		bool clickWarp(const std::string& id);
 		void renderWarp();
 		void pressWarp(Rml::Event& event, Rml::Element& target);
+		// Audio pitch editing (docs/features/pitch-editing.md).
+		std::vector<engine::ClipPitchSegment> pitchSegments() const; // the clip's that the event reaches
+		void detectPitch();
+		bool clickPitch(Rml::Element& target, const std::string& id);
+		// Sends a command for the segments selected, or without one for all that the event reaches.
+		void sendPitch(const char* command, engine::Json parameters = engine::Json::object());
+		std::optional<engine::Json> withPitchSelection(engine::Json parameters) const;
+		bool pressPitch(const Rml::Event& event, Rml::Element& target); // false beside the segments
+		void movePitch(const Rml::Event& event);
+		bool pressPitchKey(const Rml::Event& event);
+		void renderPitch();
 		// The pointer for what a press with the modifiers held does there (docs/features/pointers.md).
 		void showPointer(HeldModifiers keys, Rml::Element& target);
 		void changed(Rml::Event& event, Rml::Element& target);
@@ -214,6 +228,15 @@ namespace gnubase::ui
 		bool m_freeWarp = false;                       // Free Warp: the display's gestures edit warp markers
 		std::string m_markerRows;                      // the warp markers shown, as last built
 		int64_t m_marker = -1;                         // the warp marker dragged, by position; -1 for a new one
+		bool m_editPitch = false;                      // Edit Pitch: the segments show, and drags move them
+		std::string m_pitchSnap = "absolute";          // Pitch Snap Mode, as clip.movePitchSegments names it
+		std::set<int64_t> m_pitchSelection;            // the segments selected, by start
+		std::string m_pitchRows;                       // the segments shown, as last built
+		double m_pitchLow = 48.0;                      // the MIDI notes at the display's bottom and top
+		double m_pitchHigh = 72.0;                     //
+		double m_pitchPressY = 0.0;                    // where the drag of segments started, in pixels
+		double m_pitchMoved = 0.0;                     // semitones it goes, before snapping
+		std::string m_pitchDragSnap;                   // the snap mode it has with the modifier keys held
 		std::array<bool, 2> m_asking = {false, false}; // media.peaks in flight: the display's, the overview's
 		std::array<bool, 2> m_again = {false, false};  // asked again meanwhile
 

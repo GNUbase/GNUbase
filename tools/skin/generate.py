@@ -1373,6 +1373,15 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["textMuted"] + "66"}),
         # Its warp markers (docs/features/warp.md)
         (".se-warp-marker-line, .se-warp-marker-handle", {"background-color": c["accent2"]}),
+        # Its pitch segments (docs/features/pitch-editing.md): edited ones filled more, the selected ones framed
+        (".se-pitch-segment", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+                               "background-color": mix(c["surface"], c["accent"], .3)}),
+        (".se-pitch-segment.edited", {"background-color": mix(c["surface"], c["accent"], .6)}),
+        (".se-pitch-segment.selected", {"border-width": f"{widths['focus']}dp", "border-color": c["text"]}),
+        (".se-pitch-segment.dragged", {"background-color": c["accent"]}),
+        (".se-pitch-name", {"color": c["text"]}),
+        (".se-pitch-curve", {"color": c["accent2"], "stroke-color": c["accent2"],
+                             "stroke-width": f"{widths['focus']}dp"}),
         # The sampler panel (docs/features/sampler-track.md): the display with the audio outside the start and end
         # shaded, the loop, the start and end markers in the accent and the loop's in the second accent, the one
         # dragged lit, and the keyboard with the root key in the accent and the keys outside the key range dimmed

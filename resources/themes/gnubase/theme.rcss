@@ -1831,6 +1831,35 @@
 	{
 		background-color: #e12ad8;
 	}
+	.se-pitch-segment
+	{
+		border-width: 1dp;
+		border-color: #10dff2;
+		background-color: #105163;
+	}
+	.se-pitch-segment.edited
+	{
+		background-color: #108ea0;
+	}
+	.se-pitch-segment.selected
+	{
+		border-width: 2dp;
+		border-color: #f1f4ff;
+	}
+	.se-pitch-segment.dragged
+	{
+		background-color: #10dff2;
+	}
+	.se-pitch-name
+	{
+		color: #f1f4ff;
+	}
+	.se-pitch-curve
+	{
+		color: #e12ad8;
+		stroke-color: #e12ad8;
+		stroke-width: 2dp;
+	}
 	.sampler-display
 	{
 		background-color: #101426;

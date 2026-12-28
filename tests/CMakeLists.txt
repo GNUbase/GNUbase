@@ -246,6 +246,7 @@ add_executable(gnubase-tests
 	peaks_tests.cpp
 	performance_tests.cpp
 	pitchsegments_tests.cpp
+	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
 	plugin_api_tests.cpp
 	pointers_ui_tests.cpp
