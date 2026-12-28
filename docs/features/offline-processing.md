@@ -1,9 +1,9 @@
 # Offline processing
 
 Non-destructive offline processing of clips (#141, reference manual pp. 575-598): a stack of built-in audio processes
-per clip that can be changed, bypassed, reordered and removed at any time, while the original audio file is never
-written. The sample editor's edits (Cut, Delete, Insert Silence, Paste and Draw) are processes of the stack too
-([sample-editor.md](sample-editor.md)).
+and plug-in effects per clip that can be changed, bypassed, reordered and removed at any time, while the original audio
+file is never written. The sample editor's edits (Cut, Delete, Insert Silence, Paste and Draw) are processes of the
+stack too ([sample-editor.md](sample-editor.md)).
 
 ## How it works
 
@@ -28,12 +28,12 @@ own lock, part and track count.
 
 ## Processes that change the length
 
-Resample, Time Stretch, Pitch Shift without time correction and the sample editor's Cut, Delete, Insert Silence and
-Paste processes make their section longer or shorter, which moves the audio behind it. What lies on the clip follows
-the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which the sample editor's edits use too): the offsets
-and lengths of all events that play the clip, their fades, volume curves and snap points, and the clip's regions,
-hitpoints, fades, snap point and warp markers. An event keeps its position and at least one frame; events after it on
-the track stay where they are. Quantize origins go.
+Resample, Time Stretch, Pitch Shift without time correction, a plug-in effect's tail and the sample editor's Cut,
+Delete, Insert Silence and Paste processes make the clip longer or shorter, which moves the audio behind them. What lies
+on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which the sample editor's edits
+use too): the offsets and lengths of all events that play the clip, their fades, volume curves and snap points, and the
+clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its position and at least one frame;
+events after it on the track stay where they are. Quantize origins go.
 
 The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`, on the heard map `heardMap`): a warp marker's
 position is a frame of the audio, but its target is where that audio plays, so targets move with the section as the
@@ -69,7 +69,7 @@ A clip's last process can be an extension, a plug-in that edits the clip in its 
 
 | Command | What it does | Reference |
 |---|---|---|
-| `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in frames of the clip as it plays now (default: the whole clip) and the `index` it takes in the stack (default: the end) | pp. 580-581 |
+| `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in frames of the clip as it plays now (default: the whole clip, or with `event` the event's part of it), `extend` in milliseconds with `event` to widen that section on both sides within the clip, and the `index` it takes in the stack (default: the end) | pp. 580-581 |
 | `clip.setProcess` | Changes its `settings`, its section in source frames, or `bypass`, which plays the clip without it | pp. 586-587 |
 | `clip.removeProcess` | Removes one process, or with `all` every one | p. 587 |
 | `clip.moveProcess` | Moves a process to another `index` | p. 587 |
@@ -118,6 +118,14 @@ needs no choice.
 | `insertSilence` | `length`, frames to insert, and `sampleRate`; its section is empty at its position | pp. 580, 619-620 |
 | `paste` | `media`: the id of a media file whose audio replaces the section, converted as `sampleEditor.process` converts the clipboard | p. 580 |
 | `draw` | `channel`, `sampleRate`, `length` and `samples` (base64 of 32-bit little-endian floats): replaces one channel's samples | pp. 580, 634 |
+| `plugin` | `plugin`: the id of an installed plug-in effect (see `plugins.get`), `name`, `state` (base64 of its saved state), `parameters`: `[{parameter, value}]` set on top of the state, and `tail`: milliseconds of output the effect adds after its section, 0 to 600000 (0), only for plug-in effects | pp. 580, 586 |
+
+A `plugin` process renders its section through the plug-in in its host process (third-party plug-ins) or inside the
+engine for a built-in one. Its latency is compensated by skipping the first frames it outputs, and its `parameters`
+reach it at the start of its first block on top of its `state`. A `tail` adds that many milliseconds of output after the
+section, extending the clip and the events that play it; only plug-in effects take one. With `clip.addProcess` and an
+`event`, the section defaults to the part of the clip the event plays, and `extend` (milliseconds) widens it on both
+sides as far as the clip goes (pp. 585-586); `extend` and a `tail` can't be used together.
 
 `sampleEditor.process` adds the sample editor's edits as these processes, after those the clip has, with the warp, grid,
 event and fade rules of [sample-editor.md](sample-editor.md). Paste keeps its audio in a media file of the project, in
@@ -249,8 +257,9 @@ the one that changed to the document.
 
 - Pitch Shift's multi-shift and envelope modes (reference manual pp. 592-594).
 - The envelope and fade curve types and presets (reference manual pp. 589-590).
-- Plug-in effects, FX chain presets and insert effects as offline processes (they need the plug-in host, #64), with
-  Tail and Extend Process Range.
+- FX chain presets and insert effects as offline processes (reference manual pp. 582-585).
+- The UI for adding a plug-in effect and choosing or editing it, and the Tail and Extend Process Range toolbar controls:
+  the engine takes them as the `plugin` process's `tail` setting and `clip.addProcess`'s `extend`.
 - Processing a selection range over several events, favorites and batches, Audition.
 - Time Stretch's Define Bars and Range sections with Use Locators (reference manual pp. 596-597).
 - The preference that answers New Version or Continue without asking (On Processing Shared Clips, reference manual
@@ -273,17 +282,20 @@ renders, and the linked fields of Time Stretch and Resample, also on several sec
 `tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
-events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections
-that stay on their audio, saving, conforming and new versions; the refusals, job cancellation and a
-stale revision, making processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the
-source, processes left out of a project file with warnings and new ids, sections and envelope points moving with
-`media.conform` and `media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing`
-removing a processed clip whose source is missing. It also checks that saved projects and backups leave out the
-replaced renderings, and the source after the processing was made permanent, also in a loaded project (#2831),
-and processing one event of a shared clip: a new version or all copies with undo and redo, sampler tracks and drum
-pads as users, and locks (#2870). It also checks sample editor Cut, Delete, Insert Silence, Paste and Draw as
-processes: after other processes, bypassed, removed and restored bit for bit, saved and loaded, with the paste media
-kept in the pool and refused by `media.remove`; edits inside and across inserted silence, a section that an earlier
-process took away, processes next to inserted silence when it is bypassed, removed or moved behind, envelope points
-inside inserted silence rendered, saved and conformed, deleting a whole clip or a section with events, and conforming
-sections between source frames without rounding.
+events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections that
+stay on their audio, saving, conforming and new versions; the refusals, job cancellation and a stale revision, making
+processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the source, processes left
+out of a project file with warnings and new ids, sections and envelope points moving with `media.conform` and
+`media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing` removing a processed
+clip whose source is missing. It also checks that saved projects and backups leave out the replaced renderings, and the
+source after the processing was made permanent, also in a loaded project (#2831), and processing one event of a shared
+clip: a new version or all copies with undo and redo, sampler tracks and drum pads as users, and locks (#2870). It also
+checks sample editor Cut, Delete, Insert Silence, Paste and Draw as processes: after other processes, bypassed, removed
+and restored bit for bit, saved and loaded, with the paste media kept in the pool and refused by `media.remove`; edits
+inside and across inserted silence, a section that an earlier process took away, processes next to inserted silence when
+it is bypassed, removed or moved behind, envelope points inside inserted silence rendered, saved and conformed, deleting
+a whole clip or a section with events, and conforming sections between source frames without rounding. It also checks
+plug-in effects as processes, through a built-in effect and one in a host process: parameters on top of a saved state,
+saving and loading, latency compensation, a tail extending the clip and its events, the event's part of the clip by
+default and `extend`, and the refusals, including missing or instrument plug-ins, bad settings, a tail on a built-in
+process, `extend` without an event or with a start, and a tail with `extend`.

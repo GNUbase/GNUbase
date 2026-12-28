@@ -2,7 +2,10 @@
 // Non-destructive offline processing (#141, docs/features/offline-processing.md): a clip's stack of processes renders
 // into a new file, and removing them plays the original again, bit for bit.
 #include "engine/analysis/analysis.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/heldjob.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
@@ -15,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -2047,3 +2051,254 @@ TEST_CASE("a clip's processes say how long the audio is that they get and make",
 	CHECK(processes.at(1).at("inputLength") == 4000);
 	CHECK(processes.at(1).at("outputLength") == 6000);
 }
+
+TEST_CASE("a plugin process renders its audio with its parameters and state", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const Json result =
+		f.add("plugin", {{"plugin", "builtin:gainPan"}, {"parameters", {{{"parameter", 0}, {"value", -6.0}}}}});
+	CHECK(result.at("processes").at(0).at("type") == "plugin");
+	const Json clip = f.clipJson();
+	REQUIRE(clip.at("processes").size() == 1);
+	const Json& process = clip.at("processes").at(0);
+	CHECK(process.at("settings").at("plugin") == "builtin:gainPan");
+	CHECK(process.at("settings").at("name") == "Gain and pan");
+	CHECK(process.at("settings").at("tail") == 0.0);
+	CHECK(process.at("start") == 0);
+	CHECK(process.at("end") == g_frames);
+	CHECK(process.at("inputLength") == g_frames);
+	CHECK(process.at("outputLength") == g_frames);
+	const float minusSix = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	CHECK(near(f.played(), times(audio, minusSix), 1e-6F));
+
+	// A state sets the plugin's values first, then the parameters on top of it.
+	std::vector<uint8_t> state(2 * (sizeof(uint32_t) + sizeof(double)));
+	const auto put = [&](size_t index, uint32_t id, double value)
+	{
+		const size_t at = index * (sizeof(uint32_t) + sizeof(double));
+		std::memcpy(state.data() + at, &id, sizeof(id));
+		std::memcpy(state.data() + at + sizeof(id), &value, sizeof(value));
+	};
+	put(0, 0, -12.0); // Gain, dB
+	put(1, 1, 0.0);   // Pan
+	f.run("clip.setProcess",
+		{{"clip", f.clip}, {"process", process.at("id")},
+			{"settings", {{"plugin", "builtin:gainPan"}, {"state", engine::toBase64(state)}}}});
+	CHECK(near(f.played(), times(audio, static_cast<float>(std::pow(10.0, -12.0 / 20.0))), 1e-6F));
+	f.run("clip.setProcess",
+		{{"clip", f.clip}, {"process", process.at("id")},
+			{"settings",
+				{{"plugin", "builtin:gainPan"}, {"state", engine::toBase64(state)},
+					{"parameters", {{{"parameter", 0}, {"value", 0.0}}}}}}});
+	CHECK(near(f.played(), audio, 1e-6F));
+
+	// The plugin's settings are saved and loaded with the project.
+	const Json savedSettings = f.clipJson().at("processes").at(0).at("settings");
+	const std::string file = (f.dir.path() / "plugin.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.clipJson().at("processes").at(0).at("settings") == savedSettings);
+	CHECK(near(f.played(), audio, 1e-6F));
+
+	// Removing the process brings the original audio back bit for bit.
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.played().samples == audio.samples);
+}
+
+TEST_CASE("a plugin process's tail extends the rendered clip and its events", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("plugin",
+		{{"plugin", "builtin:delay"},
+			{"parameters",
+				{{{"parameter", 0}, {"value", 100.0}}, {{"parameter", 3}, {"value", 0.0}},
+					{{"parameter", 4}, {"value", 100.0}}}},
+			{"tail", 100.0}});
+	const test::Audio out = f.played();
+	const int tailFrames = 4800; // 100 ms at 48 kHz
+	REQUIRE(out.frames() == g_frames + tailFrames);
+	// The delay is 100 ms, wet only: silence first, then the input delayed by the delay, over the whole clip.
+	for (int i = 0; i < tailFrames; i += 97)
+		CHECK(std::fabs(out.samples.at(static_cast<size_t>(i))) < 1e-6F);
+	for (int i = 0; i < g_frames; i += 97)
+		CHECK(out.samples.at(static_cast<size_t>(tailFrames + i)) ==
+			Catch::Approx(audio.samples.at(static_cast<size_t>(i))).margin(1e-5F));
+	const Json process = f.clipJson().at("processes").at(0);
+	CHECK(process.at("inputLength") == g_frames);
+	CHECK(process.at("outputLength") == g_frames + tailFrames);
+	CHECK(process.at("clipEnd") == g_frames + tailFrames);
+	CHECK(f.item("audioEvents", f.event).at("length") == g_frames + tailFrames);
+
+	// A tail starts after the event's section, even when the clip goes on behind it.
+	const test::Audio shortAudio = ramp();
+	Fixture g(shortAudio);
+	const int64_t other =
+		g.call("audioEvent.add",
+			 {{"track", g.track}, {"clip", g.clip}, {"position", 96000}, {"offset", 2000}, {"length", 1000}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	g.run("clip.addProcess",
+		{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "plugin"},
+			{"settings", {{"plugin", "builtin:gainPan"}, {"tail", 50.0}}}});
+	const int64_t version = g.clipOf(other);
+	CHECK(g.item("clips", version).at("media") != g.original);
+	const test::Audio versionAudio = g.playedBy(version);
+	REQUIRE(versionAudio.frames() == g_frames + 2400); // 50 ms at 48 kHz
+	CHECK(g.item("audioEvents", other).at("length") == 1000 + 2400);
+	// The section keeps its audio, the tail follows it, and the audio behind the section has moved by the tail.
+	CHECK(versionAudio.samples.at(2999) == Catch::Approx(shortAudio.samples.at(2999)).margin(1e-6F));
+	CHECK(std::fabs(versionAudio.samples.at(5399)) < 1e-6F);
+	CHECK(versionAudio.samples.at(5400) == Catch::Approx(shortAudio.samples.at(3000)).margin(1e-6F));
+}
+
+TEST_CASE("a plugin process compensates its latency", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("plugin", {{"plugin", "builtin:limiter"}});
+	// The limiter adds 1 ms of latency; with it compensated the ramp lines up from the first frame.
+	CHECK(near(f.played(), audio, 1e-6F));
+}
+
+TEST_CASE("a process on an event takes the event's section, and extend widens it", "[integration]")
+{
+	const test::Audio audio = ramp();
+	const auto addOther = [](Fixture& f, int64_t offset, int64_t length)
+	{
+		return f
+			.call("audioEvent.add",
+				{{"track", f.track}, {"clip", f.clip}, {"position", 96000}, {"offset", offset}, {"length", length}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	};
+	const auto checkProcess = [](const Json& process, int64_t start, int64_t end)
+	{
+		CHECK(process.at("start") == start);
+		CHECK(process.at("end") == end);
+		CHECK(process.at("clipStart") == start);
+		CHECK(process.at("clipEnd") == end);
+		CHECK(process.at("inputLength") == end - start);
+		CHECK(process.at("outputLength") == end - start);
+	};
+	const float factor = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+
+	SECTION("by default only the event's section is processed")
+	{
+		Fixture f(audio);
+		const int64_t other = addOther(f, 2000, 1000);
+		const Json result = f.run("clip.addProcess",
+			{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}});
+		const int64_t version = result.at("clip").get<int64_t>();
+		checkProcess(result.at("processes").at(0), 2000, 3000);
+		const test::Audio out = f.playedBy(version);
+		CHECK(out.samples.at(1999) == audio.samples.at(1999));
+		CHECK(out.samples.at(2000) == Catch::Approx(audio.samples.at(2000) * factor).margin(1e-6F));
+		CHECK(out.samples.at(2999) == Catch::Approx(audio.samples.at(2999) * factor).margin(1e-6F));
+		CHECK(out.samples.at(3000) == audio.samples.at(3000));
+	}
+	SECTION("extend widens the section on both sides, within the clip")
+	{
+		Fixture f(audio);
+		const int64_t other = addOther(f, 2000, 1000);
+		const Json result = f.run("clip.addProcess",
+			{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "gain"}, {"settings", {{"gain", -6.0}}},
+				{"extend", 25.0}});
+		const int64_t version = result.at("clip").get<int64_t>();
+		checkProcess(result.at("processes").at(0), 800, 4200); // 25 ms = 1200 frames
+		const test::Audio out = f.playedBy(version);
+		CHECK(out.samples.at(799) == audio.samples.at(799));
+		CHECK(out.samples.at(800) == Catch::Approx(audio.samples.at(800) * factor).margin(1e-6F));
+		CHECK(out.samples.at(4199) == Catch::Approx(audio.samples.at(4199) * factor).margin(1e-6F));
+		CHECK(out.samples.at(4200) == audio.samples.at(4200));
+		// The event itself stays where it was.
+		CHECK(f.item("audioEvents", other).at("offset") == 2000);
+		CHECK(f.item("audioEvents", other).at("length") == 1000);
+	}
+	SECTION("extend stops at the clip's borders")
+	{
+		Fixture f(audio);
+		const int64_t other = addOther(f, 100, 500);
+		const Json result = f.run("clip.addProcess",
+			{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "gain"}, {"settings", {{"gain", -6.0}}},
+				{"extend", 100.0}}); // 4800 frames
+		checkProcess(result.at("processes").at(0), 0, 5400);
+	}
+}
+
+TEST_CASE("plugin process settings and extend are checked", "[integration]")
+{
+	Fixture f(ramp());
+	const auto add = [&](const Json& settings, const Json& more = Json::object())
+	{
+		Json parameters = {{"clip", f.clip}, {"type", "plugin"}, {"settings", settings}};
+		parameters.update(more);
+		return f.fails("clip.addProcess", parameters);
+	};
+	CHECK_THAT(add(Json::object()), ContainsSubstring("plugin"));
+	CHECK_THAT(add({{"plugin", "missing:plugin"}}), ContainsSubstring("isn't installed"));
+	CHECK_THAT(add({{"plugin", "builtin:testSynth"}}), ContainsSubstring("instrument"));
+	CHECK_THAT(add({{"plugin", 5}}), ContainsSubstring("plugin"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"state", "not base64!"}}), ContainsSubstring("base64"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"tail", -1.0}}), ContainsSubstring("tail"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"tail", 700000.0}}), ContainsSubstring("tail"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"parameters", Json::object()}}), ContainsSubstring("parameters"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"parameters", {{{"parameter", 0}, {"value", "loud"}}}}}),
+		ContainsSubstring("value"));
+	CHECK_THAT(add({{"plugin", "builtin:gainPan"}, {"unknown", 1}}), ContainsSubstring("has no setting unknown"));
+	// Tail is only a setting of a plugin process.
+	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"tail", 100.0}}}}),
+		ContainsSubstring("tail"));
+
+	const Json byEvent = {{"event", f.event}, {"type", "gain"}};
+	CHECK_THAT(
+		f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"extend", 10.0}}), ContainsSubstring("event"));
+	Json both = byEvent;
+	both["extend"] = 10.0;
+	both["start"] = 100;
+	CHECK_THAT(f.fails("clip.addProcess", both), ContainsSubstring("start"));
+	Json tailToo = byEvent;
+	tailToo["type"] = "plugin";
+	tailToo["settings"] = {{"plugin", "builtin:gainPan"}, {"tail", 50.0}};
+	tailToo["extend"] = 10.0;
+	tailToo["sharedCopies"] = "newVersion";
+	CHECK_THAT(f.fails("clip.addProcess", tailToo), ContainsSubstring("tail"));
+	CHECK(f.clipJson().at("processes").empty());
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
+TEST_CASE("a plugin in a host process processes audio offline", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	plugin::Descriptor descriptor;
+	descriptor.id = "test:gain";
+	descriptor.format = "test";
+	descriptor.name = "Gain";
+	descriptor.features = {"audio-effect"};
+	f.engine.pluginManager().noteLoaded({"test:gain", "", "GNUbase"}, descriptor);
+	const Json result = f.add("plugin",
+		{{"plugin", "test:gain"}, {"name", "Test gain"}, {"parameters", {{{"parameter", 1}, {"value", -6.0}}}},
+			{"tail", 10.0}});
+	CHECK(result.at("processes").at(0).at("settings").at("name") == "Test gain");
+	const test::Audio out = f.played();
+	REQUIRE(out.frames() == g_frames + 480);
+	const test::Audio gained = times(audio, static_cast<float>(std::pow(10.0, -6.0 / 20.0)));
+	for (int i = 0; i < g_frames; i += 97)
+		CHECK(out.samples.at(static_cast<size_t>(i)) ==
+			Catch::Approx(gained.samples.at(static_cast<size_t>(i))).margin(1e-5F));
+	for (int i = g_frames; i < g_frames + 480; i += 17)
+		CHECK(std::fabs(out.samples.at(static_cast<size_t>(i))) < 1e-5F);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.played().samples == audio.samples);
+}
+#endif

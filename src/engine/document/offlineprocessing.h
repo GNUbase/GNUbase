@@ -2,7 +2,7 @@
 #pragma once
 
 // Non-destructive offline processing of clips (#141, docs/features/offline-processing.md): a stack of built-in audio
-// processes per clip that renders into a new media file while the original file stays as it is.
+// processes and plug-in effects per clip that renders into a new media file while the original file stays as it is.
 #include "engine/document/document.h"
 #include "engine/schema.h"
 #include "engine/time/tempomap.h"
@@ -82,8 +82,8 @@ namespace gnubase::engine
 	std::vector<float> decodeSampleData(const std::string& text, size_t samples);
 
 	// Where the frames of a clip's source file are in the file its processes render: apart from where they were only
-	// with active processes that change the length (Cut, Delete, Insert Silence, Paste, Resample, Time Stretch and
-	// Pitch Shift without time correction).
+	// with active processes that change the length (Cut, Delete, Insert Silence, Paste, Resample, Time Stretch, Pitch
+	// Shift without time correction and a plug-in effect's tail).
 	struct OfflineFrames
 	{
 		// The section of a process, in frames of the audio it gets, and how long it is after the process.
@@ -92,10 +92,15 @@ namespace gnubase::engine
 			time::Samples start = 0;
 			time::Samples end = 0;
 			time::Samples length = 0; // the section's afterwards
+			time::Samples tail = 0;   // frames a plug-in effect appends after its section, the section itself unchanged
 			ObjectId process = 0;     // the process's id, for an Insert Silence
 
 			bool insertion() const { return end == start; }
-			double ratio() const { return static_cast<double>(length) / static_cast<double>(end - start); }
+			bool appended() const { return tail > 0; }
+			double ratio() const
+			{
+				return appended() ? 1.0 : static_cast<double>(length) / static_cast<double>(end - start);
+			}
 		};
 
 		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double rate,
