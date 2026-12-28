@@ -15,6 +15,7 @@
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
 #include "ui/instrumentrack.h"
+#include "ui/joystickinput.h"
 #include "ui/keycommands.h"
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
@@ -730,6 +731,7 @@ namespace gnubase::app
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;
+		std::unique_ptr<ui::JoystickInput> m_joystickInput;
 		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378).
 		ui::ProjectReads& m_projectReads = m_binding.projectReads();
 		ui::KeyCommands m_keys;

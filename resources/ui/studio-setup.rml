@@ -1068,6 +1068,7 @@
 			else
 				setup.generic.load(document)
 				setup.mackie.load(document)
+				setup.joystick.load(document)
 			end
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
@@ -1130,6 +1131,10 @@
 			undisturbed(function() setup.mackie.changed(event) end)
 		end
 
+		function setup.joystickChanged(event)
+			undisturbed(function() setup.joystick.engineChanged(event) end)
+		end
+
 		-- The devices or ports changed, here or elsewhere: what is "audio" or "midi".
 		local function follow(what)
 			if follows() then
@@ -1165,6 +1170,7 @@
 					gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
 					gnubase.on("genericRemote.changed", setup.genericRemoteChanged)
 					gnubase.on("mackieControl.changed", setup.mackieControlChanged)
+					gnubase.on("joystick.changed", setup.joystickChanged)
 					gnubase.on("audio.changed", setup.audioChanged)
 					gnubase.on("audio.portsChanged", setup.audioChanged)
 					gnubase.on("midi.changed", setup.midiChanged)
@@ -1305,6 +1311,7 @@
 			if setup.subscribed then
 				gnubase.off("genericRemote.changed", setup.genericRemoteChanged)
 				gnubase.off("mackieControl.changed", setup.mackieControlChanged)
+				gnubase.off("joystick.changed", setup.joystickChanged)
 				gnubase.off("midi.activity", setup.activityArrived)
 				gnubase.off("quickControl.remoteChanged", setup.remoteChanged)
 				gnubase.off("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
@@ -1407,7 +1414,7 @@
 				setup.showMpeInput(document, device)
 			end
 			for _, name in ipairs{"system", "device", "midi", "mpe", "remote", "global-remote", "generic-remote",
-				"mackie-control"} do
+				"mackie-control", "joystick"} do
 				document:GetElementById("page-" .. name):SetClass("shown", name == page)
 			end
 		end
@@ -1602,6 +1609,7 @@
 			end
 			setup.generic.apply(document, errors)
 			setup.mackie.apply(document, errors)
+			setup.joystick.apply(document, errors)
 			-- Last, as it replaces the ports that the pages show.
 			local services = document:GetElementById("windows-midi-services")
 			if services ~= nil and checked(services) ~= (setup.midiServices ~= "off") then
@@ -1659,6 +1667,7 @@
 	</script>
 	<script src="generic-remote.lua"/>
 	<script src="mackie-control.lua"/>
+	<script src="joystick.lua"/>
 </head>
 <body id="studio-setup-document" data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)"
 	onunload="StudioSetup.close()" oncategoryshown="StudioSetup.shown(document)" oncategoryleft="StudioSetup.left()"
@@ -1677,6 +1686,7 @@
 				<listitem id="devices-global-remote" value="global-remote" data-i18n="studioSetup.pageGlobalRemote">Global Quick Controls</listitem>
 				<listitem id="devices-generic-remote" value="generic-remote" data-i18n="studioSetup.pageGenericRemote">Generic Remote</listitem>
 				<listitem id="devices-mackie-control" value="mackie-control" data-i18n="studioSetup.pageMackieControl">Mackie Control</listitem>
+				<listitem id="devices-joystick" value="joystick" data-i18n="studioSetup.pageJoystick">Joysticks</listitem>
 			</listview>
 			<div class="page shown" id="page-system"/>
 			<div class="page" id="page-device"/>
@@ -1686,6 +1696,7 @@
 			<div class="page" id="page-global-remote"/>
 			<div class="page" id="page-generic-remote"/>
 			<div class="page" id="page-mackie-control"/>
+			<div class="page" id="page-joystick"/>
 		</div>
 		<div class="row">
 			<div id="studio-setup-message"/>

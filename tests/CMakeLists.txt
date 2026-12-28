@@ -152,6 +152,7 @@ add_executable(gnubase-tests
 	instrumentrack_ui_tests.cpp
 	ipc_process_tests.cpp
 	ipc_tests.cpp
+	joystick_tests.cpp
 	keycommands_tests.cpp
 	keycommandsdialog_tests.cpp
 	keyeditor_tests.cpp

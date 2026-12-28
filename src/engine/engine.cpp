@@ -4,6 +4,7 @@
 #include "engine/audio/audioengine.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/extensions.h"
+#include "engine/document/joystick.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/jobs/jobs.h"
@@ -238,6 +239,7 @@ namespace gnubase::engine
 		midi::registerMackieControlCommands(
 			*m_project, *this, [this](const std::vector<std::string>& keys) { m_audio->setMackieControlInputs(keys); },
 			[this](midi::RemoteDisplay display) { m_audio->setRemoteDisplay(display); });
+		registerJoystickCommands(*m_project, *this);
 		metronome::registerClickAuditionCommands(*m_project, *this, *m_audio);
 		midi::registerDrumMapAuditionCommand(*m_project, *this, *m_audio);
 		midi::registerDeviceCommands(*this);

@@ -141,8 +141,7 @@ page is `resources/ui/mackie-control.lua`.
   automation could write with `held` (#2873); they are read, but not used yet.
 - Mackie HUI (Remote Control Devices pp. 53–63): its protocol differs in the faders' and buttons' messages and its
   displays.
-- The Remote Control Editor for plug-in parameter layouts (reference manual pp. 1083–1087), and joystick input for the
-  panners (pp. 831, 1087).
+- The Remote Control Editor for plug-in parameter layouts (reference manual pp. 1083–1087).
 
 ## Tests
 
