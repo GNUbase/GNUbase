@@ -1491,7 +1491,7 @@ TEST_CASE("Show Hide Info in the audio part editor keeps its selection and updat
 	f.click(of(".ape-info-toggle"));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".ape-info").at(0).value("visible", false); }));
 	CHECK(f.has(".ape-info-toggle", "checked"));
-	CHECK(f.value("start") == "1.3.1.0");
+	CHECK(f.value("start") == "0001.03.01.000");
 }
 
 TEST_CASE("the audio part editor's window and lower zone have independent info lines and ruler formats", "[ui]")
@@ -1764,9 +1764,9 @@ TEST_CASE("the object selection tool selects events and moves them in time and a
 	f.click(f.at(0.25, 0));
 	f.selects({f.first});
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-info", "empty"); }));
-	CHECK(f.value("start") == "1.1.1.0");
-	CHECK(f.value("end") == "1.2.1.0"); // half a second at 120 BPM is a beat
-	CHECK(f.value("length") == "0.1.0.0");
+	CHECK(f.value("start") == "0001.01.01.000");
+	CHECK(f.value("end") == "0001.02.01.000"); // half a second at 120 BPM is a beat
+	CHECK(f.value("length") == "0000.01.00.000");
 	f.click(f.at(1.25, 0), 1, {"shift"});
 	f.selects({f.first, f.second});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-info", "multiple"); }));
@@ -1984,7 +1984,7 @@ TEST_CASE("the info line edits the selected events", "[ui]")
 	Fixture f;
 	f.open();
 	f.click(f.at(1.25, 0));
-	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "1.3.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("start") == "0001.03.01.000"; }));
 	// Typing a start moves the event, a volume sets it.
 	f.click(of(".ape-info textdisplay[field=start]"), 2);
 	f.app.ui().key(f.window, "Mod+A");

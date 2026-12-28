@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/instrumentchoices.h"
 
+#include "ui/collectionmenu.h"
+
 #include <algorithm>
 #include <cstdint>
 
@@ -111,6 +113,14 @@ namespace gnubase::ui
 			options.emplace_back(loaded, known != nullptr ? known->at("name").get<std::string>() : loaded);
 		}
 		return options;
+	}
+
+	widgets::OptionTags InstrumentChoices::formats(const StringTable& strings) const
+	{
+		widgets::OptionTags tags;
+		for (const auto& [id, plugin] : m_plugins)
+			tags[withoutBuiltin(id)] = pluginFormatName(strings, plugin.value("format", std::string()));
+		return tags;
 	}
 
 	std::pair<widgets::Options, std::string> InstrumentChoices::programs(const Json& channel) const

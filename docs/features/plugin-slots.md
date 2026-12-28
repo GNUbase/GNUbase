@@ -586,6 +586,11 @@ collection. A separator also marks the end of a folder before an effect that fol
 Default collection's entries don't name. Separators show only between two things to list, one at a time. A search keeps
 the folder headers with a found effect under them and hides the collection's separators.
 
+Beside each plugin's name a tag shows its format (#3165): CLAP, VST3, AU, LV2, FST or Built-in, so that a plugin
+installed in several formats can be told apart. The instrument lists (Add Track, Add Rack Instrument, the inspector, the
+track list, the instrument rack) and the Extensions menu show it too, and the Media Rack before the vendor. The search
+and the order go by the name as before.
+
 A click on an effect's star gives the focus back to the selector's search field.
 
 A loaded slot's control panel, except an external effect's, which has no presets

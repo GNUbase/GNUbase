@@ -82,7 +82,7 @@
 
 		td.position, td.end, td.length
 		{
-			width: 88dp;
+			width: 116dp;
 		}
 
 		#marker-list input.text
