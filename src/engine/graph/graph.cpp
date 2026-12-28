@@ -1111,7 +1111,7 @@ namespace gnubase::engine::graph
 		for (const int index : m_order)
 			(m_nodes[static_cast<size_t>(index)].live ? m_liveOrder : m_prefetchedNodes).push_back(index);
 		m_liveCount = m_liveOrder.size();
-		if (!m_prefetchedNodes.empty())
+		if (prefetching && !m_prefetchedNodes.empty())
 		{
 			// A link for each prefetched node that a live node receives from, or that is linked: audio for what it
 			// sends as audio, events for what it sends as events.
