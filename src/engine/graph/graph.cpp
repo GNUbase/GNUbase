@@ -1578,11 +1578,11 @@ namespace gnubase::engine::graph
 		}
 
 		EventBuffer& eventsIn = m_eventsIn[i];
-		for (size_t i = 0; i < node.eventInputs.size(); ++i)
+		for (size_t input = 0; input < node.eventInputs.size(); ++input)
 		{
-			const EventBuffer& events = m_eventsOut[static_cast<size_t>(node.eventInputs[i])];
-			if (!node.eventDelays.empty() && node.eventDelays[i].state != nullptr)
-				node.eventDelays[i].state->addTo(events, eventsIn, frames, node.eventDelays[i].frames);
+			const EventBuffer& events = m_eventsOut[static_cast<size_t>(node.eventInputs[input])];
+			if (!node.eventDelays.empty() && node.eventDelays[input].state != nullptr)
+				node.eventDelays[input].state->addTo(events, eventsIn, frames, node.eventDelays[input].frames);
 			else
 				eventsIn.merge(events);
 		}
