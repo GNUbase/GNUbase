@@ -353,7 +353,8 @@ no editor is displayed in the lower zone.
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
 - **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
-  source and layers, a block per layer with its key and velocity range and its transposition (`layered.setLayer`),
+  source and layers, a block per layer with its key and velocity range, transposition and MIDI channels
+  (`layered.setLayer`),
   Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks Create, which makes one of
   the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per

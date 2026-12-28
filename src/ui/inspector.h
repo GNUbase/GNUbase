@@ -206,6 +206,8 @@ namespace gnubase::ui
 		// instrument tracks the button that makes one of the selected tracks.
 		void showLayers();
 		void createLayered();
+		// Lets a MIDI channel (1 to 16) pass the filter of the layer a track is, or not.
+		void toggleLayerChannel(uint64_t track, int channel);
 		void changeLayer(const std::string& control, const Rml::Event& event);
 		// A version command on every selected track that has versions, one undo step.
 		void versionCommand(const char* command);
