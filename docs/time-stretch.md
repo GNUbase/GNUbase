@@ -105,9 +105,15 @@ Measured in a Debug build at 48 kHz stereo, a reset now takes 0.03 to 0.3 ms ins
 
 What the patch leaves to the wrapper: the R2 output buffer, which only grows, and grows the first time ratio and pitch reach a new extreme. The wrapper's constructor steps through the whole real-time range once, so it reaches its largest size before playback. That is why real-time mode has a narrower range than offline mode (ratio 0.25 to 4, pitch within 24 semitones, against 0.1 to 10 and 48 semitones): the buffers stay a reasonable size. The R3 engine needs none of this.
 
+The patch also makes offline stretching of very short audio work (#3188):
+
+- **R2's peak picking** (`StretchCalculator::findPeaks`) compared the only chunk of audio within a single window with the one after it, past the end of a buffer.
+- **R2's study pass** ignored a final call without samples, which is what `stretch` ends with when the length is a multiple of its block of 4096 frames. The last window was never studied, so onsets there were missed; at 192 kHz, where the window of the pads preset is longer than that, 4096 frames weren't stretched at all. This also led to the single chunk above: 4096 frames at more than five times their length.
+- **R3** counted the padding before the audio, which it drops again, towards the output length. When the whole output was shorter than a hop (about 256 frames with the quality preset and 512 with efficient, at ratios near 1), it dropped the audio as well and gave silence.
+
 The patch should become a GNUbase fork of Rubber Band like SDL and RmlUi (and go upstream); see [dependencies.md](dependencies.md).
 
-`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. It also checks, for every preset and both modes, that a stretcher that played other audio, in real time at other ratios and pitches too, and was reset plays exactly what a new one plays; `tests/warp_tests.cpp` compares every preset after a seek with a new reader. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
+`tests/timestretch_tests.cpp` plays every preset in real-time mode while ratio and pitch sweep the whole real-time range back and forth, crossing every window and FFT size change, under the RT checker. It also checks, for every preset and both modes, that a stretcher that played other audio, in real time at other ratios and pitches too, and was reset plays exactly what a new one plays; `tests/warp_tests.cpp` compares every preset after a seek with a new reader. For offline mode it checks inputs from one frame up, directly and through `media.stretch`, and that the result doesn't depend on the block size. The RT checker sees the C heap too (`malloc`, `posix_memalign`, `free`) on Linux with glibc and in MSVC Debug builds, so the Linux CI jobs catch allocations in Rubber Band, which allocates with those. GNUbase builds Rubber Band without threads, timing or thread checks; its log messages go to GNUbase's real-time safe log.
 
 ## Alignment
 
@@ -151,7 +157,7 @@ Unchanged, `spectral` gives back its input. It works the same in both modes, wit
 
 - `StretchSettings`: channels, sample rate, mode (`RealTime` or `Offline`), preset, ratio (output length over input length), pitch in semitones and cents, formant preservation, a formant shift in semitones of its own (the Quality and Efficient presets only, the engine that has it; the sampler's Formant setting, #1122) and the largest block per process call.
 - `TimeStretcher`: one stretcher. The constructor allocates everything. In real-time mode `setRatio`, `setPitch`, `setPreserveFormants`, `inputRequired`, `process`, `available` and `retrieve` are real-time safe. `startPad()` and `latency()` report the input frames to feed before the first one and the output frames to drop. Offline mode takes the input length and a `study` pass first, then outputs exactly the stretched length with no latency.
-- `stretch()` for whole buffers and `stretchFile()` for files, in either mode, aligned and exactly `round(frames * ratio)` long.
+- `stretch()` for whole buffers and `stretchFile()` for files, in either mode, aligned and exactly `round(frames * ratio)` long. That holds for inputs down to a single frame, though what is much shorter than a window (a few milliseconds) keeps only its rough shape and level: there is too little of it to analyze, and with the R2 and R3 presets even an unchanged one isn't sample-exact.
 
 The same input and settings always give the same output, in both modes and for any block size a player pulls (tested). Across platforms, results may differ in the last bits: Rubber Band uses the C library's math functions, whose rounding differs between platforms.
 

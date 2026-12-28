@@ -777,7 +777,7 @@ TEST_CASE("the markers window edits positions, ends and lengths in the time form
 	CHECK(field(document, 0, "end") == std::nullopt);
 	CHECK(field(document, 0, "length") == std::nullopt);
 	CHECK(field(document, 1, "end") == ui::formatTime(ui::TimeFormat::BarsBeats, 3.0, context));
-	CHECK(field(document, 1, "length") == "0.2.0.0");
+	CHECK(field(document, 1, "length") == "0000.02.00.000");
 
 	// The end, the length from the position, and the position, which moves a cycle marker as a whole.
 	edit(app, 0, "end", "3");
@@ -1448,8 +1448,8 @@ TEST_CASE("a position typed in another notation of the time it has sends no chan
 	app.call("marker.add", {{"type", "cycle"}, {"position", 4 * g_quarter}, {"end", 8 * g_quarter}});
 	openMarkers(app, 1);
 	Rml::ElementDocument& document = markersDocument(app);
-	REQUIRE(field(document, 0, "position") == "2.1.1.0");
-	REQUIRE(field(document, 0, "length") == "1.0.0.0");
+	REQUIRE(field(document, 0, "position") == "0002.01.01.000");
+	REQUIRE(field(document, 0, "length") == "0001.00.00.000");
 	engine::Client holder(app.engine(), "holder");
 	holder.send("test.hold");
 	REQUIRE(holds.waitEntered(1));
@@ -1463,8 +1463,8 @@ TEST_CASE("a position typed in another notation of the time it has sends no chan
 	REQUIRE(app.waitUntil(
 		[&document]
 		{
-			return field(document, 0, "position") == "2.1.1.0" && field(document, 0, "end") == "3.1.1.0" &&
-				field(document, 0, "length") == "1.0.0.0";
+			return field(document, 0, "position") == "0002.01.01.000" &&
+				field(document, 0, "end") == "0003.01.01.000" && field(document, 0, "length") == "0001.00.00.000";
 		}));
 	edit(app, 0, "end", "4");
 	CHECK(app.appUi().binding().waiting("marker.set") == 1);

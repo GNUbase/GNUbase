@@ -718,6 +718,7 @@ TEST_CASE("the meter settings pane shows its settings and which button opened it
 	test::UiApp app({1000, 680}); // CI's macOS runner opens windows at most 1024 by 684
 	app.setDpRatio(1.0F);
 	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image has the zone's height
 	app.appUi().docking().open("meter");
 	app.call("settings.set", {{"key", "meter.resetOnStart"}, {"value", true}});
 	REQUIRE(app.waitUntil([&app] { return shown(app, ".meter-master .meter-configure"); }));

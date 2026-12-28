@@ -508,7 +508,10 @@ The built-in plugins are left out: the slot's parameter values are all they have
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
-audio device, `noDevice`. `plugin.changed` announces a slot whenever its status changes:
+audio device, `noDevice`. A plugin is `active` once the graph plays it: one that is made and activated stays `loading`
+until `audio.updatePlugins` has built the graph with it, or longer when that restarts it for something set since its job
+began, such as the side-chain input of a send added meanwhile (#3208). `plugin.changed` announces a slot whenever its
+status changes:
 
 - after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, when a
   scan found one that a slot waits for, or when a scan starts or ends without the plugin that a slot waits for;
@@ -585,6 +588,11 @@ favorite is listed under Favorites instead of its place in the collection, and t
 collection. A separator also marks the end of a folder before an effect that follows it, such as the effects that the
 Default collection's entries don't name. Separators show only between two things to list, one at a time. A search keeps
 the folder headers with a found effect under them and hides the collection's separators.
+
+Beside each plugin's name a tag shows its format (#3165): CLAP, VST3, AU, LV2, FST or Built-in, so that a plugin
+installed in several formats can be told apart. The instrument lists (Add Track, Add Rack Instrument, the inspector, the
+track list, the instrument rack) and the Extensions menu show it too, and the Media Rack before the vendor. The search
+and the order go by the name as before.
 
 A click on an effect's star gives the focus back to the selector's search field.
 

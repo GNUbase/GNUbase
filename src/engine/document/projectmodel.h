@@ -320,7 +320,8 @@ namespace gnubase::engine
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
-		// movement, a new one after a pause. Only on the command thread, once for each call that changed something.
+		// movement, a new one after a pause. Only on the command thread, for each call that changed something or turned
+		// a control by less than a step.
 		std::string remoteMovement(const Json& parameters);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
@@ -565,8 +566,11 @@ namespace gnubase::engine
 		void sendRemoteFeedback(CommandContext& context) const;
 		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
 		// automation.values last announced it, else the static value. named is the parameter's target as
-		// parameter.list names it; nothing for one the channel lacks.
+		// parameter.list names it; nothing for one the channel lacks, such as a MIDI channel's volume and pan.
 		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
+		// The same for a MIDI channel's volume and pan (MidiFader), as a share of 0 to 127: not a share of the volume
+		// parameter's decibels, so only for a control that shows shares of any range. Nothing for other targets.
+		std::optional<double> midiFaderPosition(const Channel& channel, const Json& named) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
