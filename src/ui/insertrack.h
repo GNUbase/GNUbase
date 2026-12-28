@@ -31,7 +31,8 @@ namespace Rml
 // with its bypass and activate switches, its name, which opens the effect selector for an empty slot or the control
 // panel for a loaded one, its edit button, which opens and closes a hosted plugin's own editor window (#69), the split
 // row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset Management
-// pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top. A loaded
+// pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top; an external
+// effect's has Measure Delay, its delay and its gains (#1867, docs/features/external-hardware.md). A loaded
 // slot's name is dragged to another slot under the same root to move the effect there, with Alt to copy it (#2914). The
 // Inserts header in the rack's container gets the FX chain preset menu. The effect selector
 // #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
@@ -78,6 +79,16 @@ namespace gnubase::ui
 		void readProcessors();
 		void readPlugins();
 		void showExternalEffects(const engine::Json& effects);
+		std::string externalPanelRml(const std::string& slot) const;
+		// Shows the external effect called name in its control panel.
+		void showExternalPanel(Rml::Element& panel, const std::string& name);
+		void showExternalPanels(); // all of them
+		// Sets a value of an external effect; while a command is on its way, the newest values wait for its end, as
+		// each one writes the settings file.
+		void setExternalEffect(const std::string& name, const std::string& field, double value);
+		void sendExternalEffects();
+		void measureDelay(const std::string& name);
+		void setMeasureMessage(const std::string& name, const std::string& message);
 		void fillEffectMenu();
 		void openEffectMenu(Rml::Element& name, uint64_t channel, int slot);
 		void effectMenuClick(Rml::Event& event);
@@ -85,6 +96,7 @@ namespace gnubase::ui
 		void requestPresets(uint64_t slot, const std::string& plugin);
 		void fillPresetMenu();
 		void presetMenuClick(Rml::Element& target);
+		void openInserted(uint64_t slot, const std::string& plugin);
 		void togglePanel(uint64_t slot);
 		void toggleEditor(uint64_t slot);
 		void editorJobEnded(const engine::Json& job);
@@ -171,6 +183,10 @@ namespace gnubase::ui
 		engine::Json m_plugins = engine::Json::object();
 		engine::Json m_effectFavorites = engine::Json::array();
 		engine::Json m_externalEffects = engine::Json::object(); // the user setting audio.externalEffects, by name
+		engine::Json m_externalChanges = engine::Json::object(); // by name, the values that wait to be sent
+		engine::Json m_externalSent = engine::Json::object();    // the same, those whose command is on its way
+		std::map<uint64_t, std::string> m_measureJobs;           // externalEffect.measureDelay jobs, and their effects
+		std::map<std::string, std::string> m_measureMessage;     // per effect, what its panel says of its measurement
 		std::optional<engine::Json> m_effectFavoritesSent;
 		bool m_favoritesKnown = false;
 		const engine::Json* m_project = nullptr;

@@ -45,17 +45,23 @@ into stereo; stereo folds to mono at -3.01 dB per channel. Uncommon channel coun
 channels silent. The inserted length is rounded at the destination rate. Conversion streams on the job thread and leaves
 the clipboard unchanged.
 
-File reads and writes run as cancellable jobs, streaming blocks to new float WAV files in the project's media folder
-(the recording folder before saving). The result is `job`; its result contains `clip`, `media` and `length` for an edit,
-or `copied` for Copy. Original files stay intact, and saved projects and backups leave out a replaced file that no clip
-uses any more ([project-files.md](project-files.md), #2831). Failed, cancelled and stale jobs discard their files and
-leave the clipboard alone. An edit fails if the project's revision changed during the job; selection changes and saving
-do not invalidate it. These asynchronous commands cannot be used in `history.transaction`.
+Every edit but Copy adds a process to the clip's offline processing stack
+([offline-processing.md](offline-processing.md)): `cut` or `delete` removes its section, `insertSilence` inserts
+silence, `paste` replaces its section with the clipboard's audio and `draw` replaces samples of one channel. The stack
+renders from the clip's source file, so the original audio comes back bit for bit when the processes go. File reads and
+writes run as cancellable jobs, streaming blocks to new float WAV files in the project's media folder (the recording
+folder before saving). The result is `job`; its result contains `clip`, `media` and `length` for an edit, or `copied`
+for Copy. Paste keeps the clipboard's audio in a new media file of the project, which is in the pool's files and in
+saves, backups and archives. Original files stay intact, the clip's source stays in the pool, and saved projects and
+backups leave out a rendering that the stack replaced ([project-files.md](project-files.md), #2831). Failed, cancelled
+and stale jobs discard their files and leave the clipboard alone. An edit fails if the project's revision changed during
+the job; selection changes and saving do not invalidate it. These asynchronous commands cannot be used in
+`history.transaction`.
 
 `sharedCopies` must be chosen when another event, sampler track or drum pad uses the clip. Without another user,
 omitting it edits the clip in place and keeps the clip and region ids. `newVersion` makes an independent clip for this
 event; `all` edits the existing clip and adjusts its other events, including inactive track versions. Locked events and
-locked audio parts refuse edits. Each edit is one undo step, restoring the original clip, media and events. Clip
+locked audio parts refuse edits. Each edit is one undo step, restoring the earlier stack, media and events. Clip
 regions, hitpoints, event offsets, lengths, fades, volume points and snap points follow the changed range; empty regions
 and events disappear. Warped clips and edited definition grids are supported by version 3. Musical mode, tempo and
 surviving beat numbers stay. Grid anchors (`gridStart` and edited beats) are frames of what the warp plays, not of the
@@ -78,8 +84,11 @@ the new warp, within the new fade room. Clip fades remain in source frames. Copy
 and copies the source samples. Draw preserves timing. The internal completion commands `sampleEditor.applyProcess` and
 `sampleEditor.finishProcess` accept only engine-posted work; clients use `sampleEditor.process`.
 
-A clip with offline processing ([offline-processing.md](offline-processing.md)) refuses these edits, except Copy, until
-`clip.makeProcessingPermanent` has made its processing permanent.
+Edits work on a clip that already has processes: the new process goes after the ones there, and the warp, grid, event
+and fade rules below apply to the range in the clip as it plays now. A section inside inserted silence stays in that
+silence, and one across its edge takes both the silence and the source audio there. An edit that takes all the clip's
+audio away removes its events; the offline processing commands refuse a stack that leaves no audio. A clip with an
+extension refuses the edits until `extension.remove`.
 
 The Process section's Basic Commands menu and the sample editor's Cut, Copy, Paste, Delete and Insert Silence key
 commands send these operations for the selected range. Without a selection they are disabled. The keys are Mod+X, Mod+C,
@@ -330,8 +339,11 @@ within its visible range instead of repeating cached block peaks.
   clipboard replacement, shared-copy choices, regions and fades following edits, stereo samples, undo/redo, errors,
   cancellation, stale jobs and file cleanup; an unshared Cut keeping clip and region ids and the clip count, and sampler
   tracks and drum pads requiring the shared-copy choice.
-- `tests/sampleeditor_tests.cpp`: saved projects leaving out the files that edits replaced, with a file no clip
-  ever used kept, and undo and redo saving the file the clip plays again; the first save of a project without a
+- `tests/offlineprocessing_tests.cpp`: sample editor Cut, Delete, Insert Silence, Paste and Draw as processes of the
+  stack after other processes, bypassed, removed and restored bit for bit, saved and loaded, with the paste media kept
+  in the pool.
+- `tests/sampleeditor_tests.cpp`: saved projects leaving out the renderings that edits replaced, with a file no clip
+  ever used kept, and undo and redo saving the rendering the clip plays again; the first save of a project without a
   file copying none that was replaced (#2831).
 - `tests/sampleeditor_tests.cpp`: the view as view state with its event and selection, Select All, None, Event and in
   Loop, a range of its own and its errors, an event that goes and comes back with undo, opening and closing, another

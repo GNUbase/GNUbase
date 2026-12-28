@@ -117,7 +117,7 @@ namespace
 			return result;
 		}
 
-		// The target's route, a plugin's once a test took the target away.
+		// The first target's route. A plan without targets still sends plugins the values they go back to.
 		ModulationRoute route() const { return plan.targets.empty() ? ModulationRoute::Plugin : plan.targets[0].route; }
 
 		// The buffer of the target's route: what the strip gives the source, the fader or the plugins.
@@ -213,7 +213,7 @@ namespace
 			graph::ProcessEvent event;
 			event.type = graph::ProcessEvent::Type::Parameter;
 			event.parameter = 3;
-			event.key = plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0;
+			event.key = route() == ModulationRoute::Plugin ? 1 : 0;
 			event.offset = offset;
 			event.parameterValue = value;
 			event.ramp = glide;

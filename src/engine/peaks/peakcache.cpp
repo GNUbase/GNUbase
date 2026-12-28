@@ -2,17 +2,21 @@
 #include "engine/peaks/peakcache.h"
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/rexfile.h"
 #include "engine/engine.h"
 #include "platform/log.h"
 #include "platform/rt/realtime.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace gnubase::engine::peaks
 {
@@ -81,9 +85,10 @@ namespace gnubase::engine::peaks
 		}
 
 		// Fine zoom reads only this query's span, in fixed blocks. The pixel limit and <256 frames per pixel
-		// bound the span; no whole-file sample buffer or sample-resolution peak file is needed.
-		Columns sampleColumns(
-			AudioFileReader& reader, uint64_t start, uint64_t frames, size_t pixels, const std::vector<int>& picked)
+		// bound the span; no whole-file sample buffer or sample-resolution peak file is needed. check, if given, runs
+		// before each block it reads, e.g. to stop a background job once it is cancelled.
+		Columns sampleColumns(AudioFileReader& reader, uint64_t start, uint64_t frames, size_t pixels,
+			const std::vector<int>& picked, const std::function<void()>& check = {})
 		{
 			const auto channels = static_cast<size_t>(reader.info().channels);
 			std::vector<int> selected = picked;
@@ -102,6 +107,8 @@ namespace gnubase::engine::peaks
 			const auto length = static_cast<uint64_t>(reader.info().frames);
 			if (start >= length)
 				return result;
+			if (check)
+				check();
 			reader.seek(static_cast<time::Samples>(start));
 			constexpr size_t block = 4096;
 			std::vector<float> buffer(block * channels);
@@ -124,6 +131,8 @@ namespace gnubase::engine::peaks
 				{
 					if (frame >= bufferStart + buffered)
 					{
+						if (check)
+							check();
 						bufferStart += buffered;
 						buffered = reader.read(
 							buffer.data(), static_cast<size_t>(std::min<uint64_t>(block, limit - bufferStart)));
@@ -932,6 +941,120 @@ namespace gnubase::engine::peaks
 					list.push_back(toJson(id, *found));
 				}
 				return Json{{"media", list}, {"fallbackFolder", m_settings.fallbackFolder.u8string()}};
+			});
+
+		// The waveform of a file on the disk that needn't be the project's, as the media rack's previewer draws it
+		// (reference manual pp. 783-784). Read in a background job, in blocks, without writing a peak file.
+		engine.registerCommand(
+			{"audioFile.peaks", 1,
+				"The waveform overview of a file on the disk: frames sample frames of it from start (default 0; the "
+				"rest of the file by default), in pixels columns (up to 65536). Per channel (default all of them; "
+				"channels picks some, numbered from 0), the smallest and largest sample of each column, from -32767 "
+				"to 32767 (full scale), at sample resolution (level: 1). Pixels times channels can be up to 262144. "
+				"The file is read over the whole span in 4096-frame blocks by a cancellable background job of kind "
+				"audioFile.peaks; available says how many frames the columns cover and the columns past them are 0. A "
+				"loop of slices (.rx2, .rex, .rcy) is decoded, and its slices are read one after another, as the "
+				"import writes them. frames, sampleRate and channels say what the file has; the job fails for a file "
+				"that can't be read. Returns the job; job.finished has the result, and job.cancel drops a request "
+				"that is no longer wanted.",
+				{{"type", "object"},
+					{"properties",
+						{{"file", {{"type", "string"}, {"minLength", 1}}}, {"start", integerSchema()},
+							{"frames", integerSchema()}, {"pixels", integerSchema()},
+							{"channels", {{"type", "array"}, {"items", integerSchema()}}}}},
+					{"required", {"file", "pixels"}}, {"additionalProperties", false}},
+				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, true},
+			[&engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const std::string file = parameters.at("file").get<std::string>();
+				const auto start = parameters.value("start", int64_t{0});
+				require(start >= 0, "start must not be negative");
+				const auto pixels = parameters.at("pixels").get<int64_t>();
+				require(pixels > 0 && static_cast<uint64_t>(pixels) <= g_maxPixels,
+					"pixels must be from 1 to " + std::to_string(g_maxPixels));
+				std::vector<int> picked;
+				if (parameters.contains("channels"))
+				{
+					for (const Json& channel : parameters.at("channels"))
+					{
+						const auto index = channel.get<int64_t>();
+						require(index >= 0 && index < 256, "there is no channel " + std::to_string(index));
+						picked.push_back(static_cast<int>(index));
+					}
+					require(!picked.empty(), "channels must name at least one channel");
+				}
+				std::optional<uint64_t> askedFrames;
+				if (const auto given = parameters.find("frames"); given != parameters.end())
+				{
+					const auto count = given->get<int64_t>();
+					require(count > 0, "frames must be positive");
+					askedFrames = static_cast<uint64_t>(count);
+				}
+				return engine.startJob("audioFile.peaks",
+					[file, from = static_cast<uint64_t>(start), askedFrames, pixels = static_cast<size_t>(pixels),
+						picked](JobContext& job)
+					{
+						job.progress(0.0, file);
+						job.checkCancelled();
+						int channels = 0;
+						double sampleRate = 0.0;
+						uint64_t frames = 0; // the file's frames
+						std::unique_ptr<AudioFileReader> reader;
+						try
+						{
+							if (isRexFile(file))
+							{
+								// A loop of slices, decoded, its slices one after another as the import writes them.
+								auto loop = std::make_shared<const RexLoop>(readRexFile(file));
+								channels = loop->channels;
+								sampleRate = loop->sampleRate;
+								frames = loop->samples.size() / static_cast<size_t>(loop->channels);
+								reader = rexLoopReader(std::move(loop));
+							}
+							else
+							{
+								reader = AudioFileReader::open(file);
+								const AudioFileInfo& info = reader->info();
+								channels = info.channels;
+								sampleRate = info.sampleRate;
+								frames = static_cast<uint64_t>(info.frames);
+							}
+						}
+						catch (const AudioFileError& error)
+						{
+							throw CommandError(error.what());
+						}
+						job.checkCancelled();
+						require(channels > 0 && sampleRate > 0.0, "can't read " + file);
+						const size_t asked = picked.empty() ? static_cast<size_t>(channels) : picked.size();
+						require(pixels * asked <= g_maxColumnValues,
+							"pixels times channels can be up to " + std::to_string(g_maxColumnValues));
+						for (const int channel : picked)
+							require(
+								channel >= 0 && channel < channels, "there is no channel " + std::to_string(channel));
+						const uint64_t remaining = from < frames ? frames - from : 0;
+						const uint64_t wanted = askedFrames ? std::min(*askedFrames, remaining) : remaining;
+						// The file's samples, read over the span in fixed blocks, as media.peaks does.
+						const Columns columns =
+							sampleColumns(*reader, from, wanted, pixels, picked, [&job] { job.checkCancelled(); });
+						Json listed = Json::array();
+						for (int channel = 0; channel < columns.channels; ++channel)
+						{
+							const auto first =
+								static_cast<std::ptrdiff_t>(static_cast<size_t>(channel) * columns.pixels);
+							const auto last = first + static_cast<std::ptrdiff_t>(columns.pixels);
+							const int index = picked.empty() ? channel : picked[static_cast<size_t>(channel)];
+							listed.push_back({{"channel", index},
+								{"min", std::vector<int16_t>(columns.min.begin() + first, columns.min.begin() + last)},
+								{"max",
+									std::vector<int16_t>(columns.max.begin() + first, columns.max.begin() + last)}});
+						}
+						return Json{{"file", file}, {"status", "ready"},
+							{"level", static_cast<int64_t>(columns.factor)},
+							{"available", static_cast<int64_t>(wanted)}, {"frames", static_cast<int64_t>(frames)},
+							{"sampleRate", sampleRate}, {"channels", std::move(listed)}};
+					});
 			});
 	}
 }
