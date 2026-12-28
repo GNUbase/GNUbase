@@ -1809,7 +1809,13 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			void guiDestroy() override { m_guiCreated = false; }
+			void guiDestroy() override
+			{
+				m_guiCreated = false;
+#ifdef _WIN32
+				m_view = nullptr;
+#endif
+			}
 
 			bool guiSetScale(double scale) override
 			{
@@ -1852,6 +1858,9 @@ namespace gnubase::testformat
 					return false;
 				m_guiWidth = width;
 				m_guiHeight = height;
+#ifdef _WIN32
+				noteAwareness();
+#endif
 				return true;
 			}
 
@@ -1868,9 +1877,10 @@ namespace gnubase::testformat
 				{
 					RECT content = {};
 					GetClientRect(window, &content);
-					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
+					m_view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
 						content.bottom, window, nullptr, nullptr, nullptr);
-					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					noteAwareness();
 				}
 #endif
 				return taken;
@@ -2111,11 +2121,28 @@ namespace gnubase::testformat
 
 		private:
 #ifdef _WIN32
+			// Keeps for tests how aware of the monitors' scales the thread is in this call, as the view's property
+			// "awareness": 1 not at all, 2 per monitor (version 2), 3 otherwise.
+			void noteAwareness() const
+			{
+				if (m_view == nullptr)
+					return;
+				const DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
+				uintptr_t awareness = 3;
+				if (AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE)
+					awareness = 1;
+				else if (AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE)
+					awareness = 2;
+				SetPropW(m_view, L"awareness", reinterpret_cast<HANDLE>(awareness));
+			}
+
 			// The view's window procedure. It paints an orange area with a blue square in its bottom right corner, for
 			// tests of the editor's picture. On WM_APP it runs a message loop until the view is gone, as Windows does
 			// while the user moves a window; the property "loop" tells tests that it runs. Tests set the property
 			// "keys" to have it want every key, as plugin frameworks do: it uses the keys with 1 and sends them on to
-			// its parent with 2.
+			// its parent with 2. With 3 it sends them on too, but doesn't say that it wants them.
+			// On WM_APP + 1 its frame becomes the active window of this thread, which Windows opens menus only for, but
+			// not the user's.
 			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
 			{
 				if (message == WM_PAINT)
@@ -2134,13 +2161,19 @@ namespace gnubase::testformat
 					EndPaint(view, &paint);
 					return 0;
 				}
-				const HANDLE keys = GetPropW(view, L"keys");
-				if (message == WM_GETDLGCODE && keys != nullptr)
+				const auto keys = reinterpret_cast<uintptr_t>(GetPropW(view, L"keys"));
+				if (message == WM_GETDLGCODE && (keys == 1 || keys == 2))
 					return DLGC_WANTALLKEYS;
-				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != nullptr)
+				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != 0)
 				{
-					if (reinterpret_cast<uintptr_t>(keys) == 2)
+					if (keys != 1)
 						PostMessageW(GetParent(view), message, wParam, lParam);
+					return 0;
+				}
+				if (message == WM_APP + 1)
+				{
+					SetActiveWindow(GetAncestor(view, GA_ROOT));
+					SetFocus(view);
 					return 0;
 				}
 				if (message != WM_APP)
@@ -2262,6 +2295,9 @@ namespace gnubase::testformat
 			std::atomic<uint32_t> m_notePortRescan{0};
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.
+#ifdef _WIN32
+			HWND m_view = nullptr; // the editor's, in its parent
+#endif
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;
 			WindowApi m_guiApi = WindowApi::Win32;

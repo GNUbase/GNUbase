@@ -49,8 +49,9 @@ aren't supported, so only plug-ins with floating editors open one, and an embedd
 - While GNUbase is minimized, that is every window it shows, the host process hides its windows, floating editors too,
   and shows them again when GNUbase is restored. It hears of that from Windows (`EVENT_SYSTEM_MINIMIZESTART` and
   `EVENT_SYSTEM_MINIMIZEEND` of the engine's process). The engine isn't told: its `shown` is what the user and the
-  plug-in asked for, and an editor shown or hidden meanwhile comes back that way. There is no picture of an editor
-  while GNUbase is minimized.
+  plug-in asked for, and an editor in a frame that is shown or hidden meanwhile comes back that way. A floating editor
+  that is hidden meanwhile shows again, since the host process doesn't know which windows are its. There is no picture
+  of an editor while GNUbase is minimized. A host process that starts meanwhile looks whether GNUbase is minimized.
 
 ### Scaling
 
@@ -64,8 +65,8 @@ by the scale of the frame's monitor and gives that to the editor (`guiSetScale`)
 - **It doesn't**, as VST3 editors without `IPlugViewContentScaleSupport` and all FST editors: Windows scales the frame
   as a whole, so it has the right size but is blurred, and the UI scale has no effect.
 
-Windows runs a thread's code with the awareness of the window whose message it handles. For everything else the stub
-sets it to the frame's (`EditorFrame::threadContext`), so that what a plug-in opens in its frame is as aware as that.
+Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
+engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`), so that what a plug-in opens in its frame is as aware as that.
 A new UI scale counts for the editors opened after it. An LV2 editor always takes the scale, as LV2 has no way to say
 whether it did: one that ignores it is small on a monitor with a higher scale.
 

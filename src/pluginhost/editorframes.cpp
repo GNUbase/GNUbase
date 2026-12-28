@@ -13,8 +13,8 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -209,8 +209,10 @@ namespace gnubase::pluginhost
 		void CALLBACK minimizeChanged(HWINEVENTHOOK /*hook*/, DWORD event, HWND window, LONG object, LONG /*child*/,
 			DWORD /*thread*/, DWORD /*time*/)
 		{
-			if (window != nullptr && object == OBJID_WINDOW)
-				setMinimized(engineMinimized(window, event == EVENT_SYSTEM_MINIMIZESTART));
+			if (window == nullptr || object != OBJID_WINDOW)
+				return;
+			setMinimized(engineMinimized(window, event == EVENT_SYSTEM_MINIMIZESTART));
+			order(); // another application may have become the active one while they were hidden
 		}
 
 		// A key's USB HID usage by the scan code of its message, or 0.
@@ -525,7 +527,7 @@ namespace gnubase::pluginhost
 				event.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
 				event.repeat = event.down && (lParam & (LPARAM{1} << 30)) != 0;
 				if (event.down)
-					m_held.insert(scancode);
+					m_held[scancode] = event.character;
 				else if (m_held.erase(scancode) == 0)
 					return false; // GNUbase didn't get the press
 				m_listener.frameKey(event);
@@ -543,10 +545,11 @@ namespace gnubase::pluginhost
 			// Another window gets the keys from now on, their releases too.
 			void releaseKeys()
 			{
-				for (const uint32_t scancode : std::exchange(m_held, {}))
+				for (const auto& [scancode, character] : std::exchange(m_held, {}))
 				{
 					plugin::KeyEvent event;
 					event.scancode = scancode;
+					event.character = character;
 					event.down = false;
 					m_listener.frameKey(event);
 				}
@@ -584,6 +587,10 @@ namespace gnubase::pluginhost
 				case WM_CLOSE:
 					m_listener.frameClosed();
 					return true;
+				case WM_SYSCOMMAND:
+					// Alt, Alt+Space or F10 would open the frame's menu, whose loop takes the next key. Windows doesn't
+					// see the key that GNUbase got while Alt was down, so it takes every Alt for one pressed alone.
+					return (wParam & 0xFFF0) == SC_KEYMENU;
 				case WM_SETFOCUS:
 					if (HWND view = GetWindow(m_window, GW_CHILD); view != nullptr)
 						SetFocus(view);
@@ -642,10 +649,10 @@ namespace gnubase::pluginhost
 			EditorFrameListener& m_listener;
 			std::function<void()> m_serve;
 			HWND m_window = nullptr;
-			bool m_setting = false;    // the size changes by a call, not by the user
-			bool m_scales = false;     // the editor draws at the monitor's scale; otherwise Windows scales the window
-			std::set<uint32_t> m_held; // the scancodes of the keys GNUbase got, which are down
-			MSG m_passed = {};         // the key GNUbase got before the editor's view did, which may send it on
+			bool m_setting = false; // the size changes by a call, not by the user
+			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
+			std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
+			MSG m_passed = {}; // the key GNUbase got before the editor's view did, which may send it on
 		};
 	}
 
@@ -674,6 +681,7 @@ namespace gnubase::pluginhost
 			EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
 		g_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
 			&minimizeChanged, engine, 0, WINEVENT_OUTOFCONTEXT);
+		g_minimized = engineMinimized(nullptr, false); // no event comes for what is minimized already
 		m_factory = [serve](WindowApi api, const std::string& title,
 						EditorFrameListener& listener) -> std::unique_ptr<EditorFrame>
 		{

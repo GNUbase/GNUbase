@@ -14,10 +14,12 @@ A plug-in's views get their keys from the host process's message loop, which loo
   all, and so do the views of common plug-in frameworks, which send the keys they didn't use on to their parent
   window: the frame. GNUbase gets each key that arrives there.
 - GNUbase gets every key of a view that doesn't want them. The view gets it as well, since it may use it without saying
-  so, except for keys with Alt, which would open the frame's menu.
+  so, except for keys with Alt, which Windows would take for the keys of a menu.
+- The frame's menu doesn't open with Alt or Alt+Space, as its loop would take the next key: GNUbase's commands with Alt
+  leave the keyboard to the editor.
 - Modifiers alone and Alt+F4, which closes the frame, stay in the host process. GNUbase gets a key's release only if it
-  got the press, and when another window becomes the active one, the releases of the keys that are still down, so that a
-  held command such as Forward ends.
+  got the press, and when another window becomes the active one, the releases of the keys that are still down, with
+  their characters, so that a held command such as Forward ends.
 - The scancode comes from the key's place on the keyboard, and the character is the one on the key in the keyboard's
   layout, without the modifiers.
 
@@ -46,8 +48,8 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 ## Tests
 
 - `tests/editorframes_tests.cpp` (`the keys an editor doesn't use reach the engine`, Windows): keys to a view that
-  doesn't want them, one that uses them and one that sends them on to the frame, each once, and the release of a key that
-  is down when another window becomes the active one.
+  doesn't want them, one that uses them and ones that send them on to the frame, each once, the next key after one with
+  Alt, and the release of a key that is down when another window becomes the active one.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test

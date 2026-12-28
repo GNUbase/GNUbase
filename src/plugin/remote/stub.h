@@ -77,6 +77,7 @@ namespace gnubase::plugin::remote
 		// reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
 		{
+			const std::shared_ptr<void> context = editorContext();
 			const bool done = handleRequest(type, request, reply, error);
 			m_requestDone.store(true, std::memory_order_release);
 			return done;

@@ -550,9 +550,16 @@ TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 	PostMessageW(view, WM_KEYDOWN, VK_RIGHT, keyDetails(VK_RIGHT, true));
 	PostMessageW(view, WM_KEYDOWN, VK_RIGHT, keyDetails(VK_RIGHT, true, true));
 	PostMessageW(view, WM_KEYUP, VK_RIGHT, keyDetails(VK_RIGHT, false));
+	// A modifier alone is no key command.
+	press(view, VK_SHIFT);
+	// The release of Alt doesn't open the frame's menu, which would take the next key.
+	PostMessageW(view, WM_APP + 1, 0, 0);
+	PostMessageW(view, WM_SYSKEYDOWN, VK_MENU, keyDetails(VK_MENU, true, false, true));
 	PostMessageW(view, WM_SYSKEYDOWN, VK_F5, keyDetails(VK_F5, true, false, true));
 	PostMessageW(view, WM_SYSKEYUP, VK_F5, keyDetails(VK_F5, false, false, true));
-	std::string expected = "44+ 44- 79+ 79+ 79- 62+ 62- ";
+	PostMessageW(view, WM_SYSKEYUP, VK_MENU, keyDetails(VK_MENU, false));
+	press(view, VK_SPACE);
+	std::string expected = "44+ 44- 79+ 79+ 79- 62+ 62- 44+ 44- ";
 	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
 	CHECK(scancodes() == expected);
 	std::vector<KeyEvent> keys = f.host.keys();
@@ -562,11 +569,10 @@ TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 	CHECK(keys[3].repeat);
 	CHECK((keys[5].modifiers & KeyEvent::Alt) != 0);
 
-	// A view that wants the keys, as a text field does, keeps those it uses. A modifier alone is no key command. The
-	// Enter after them shows that they are through.
+	// A view that wants the keys, as a text field does, keeps those it uses. The Enter after them shows that they are
+	// through.
 	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{1}));
 	press(view, VK_SPACE);
-	press(view, VK_SHIFT);
 	press(frame, VK_RETURN);
 	expected += "40+ 40- ";
 	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
@@ -579,17 +585,34 @@ TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
 	CHECK(scancodes() == expected);
 
-	// A key that is down when another window becomes the active one is up for GNUbase, once.
-	PostMessageW(view, WM_KEYDOWN, VK_F6, keyDetails(VK_F6, true));
-	PostMessageW(frame, WM_ACTIVATE, WA_INACTIVE, 0);
-	PostMessageW(view, WM_KEYUP, VK_F6, keyDetails(VK_F6, false));
-	// Without a scan code, as some programs send keys, the key's place comes from what it is.
-	PostMessageW(view, WM_KEYDOWN, VK_LEFT, 1);
-	PostMessageW(view, WM_KEYUP, VK_LEFT, 1);
-	expected += "63+ 63- 80+ 80- ";
+	// One that sends them on without saying that it wants them: GNUbase gets each once.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{3}));
+	PostMessageW(view, WM_KEYDOWN, VK_SPACE, keyDetails(VK_SPACE, true));
+	expected += "44+ ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	PostMessageW(view, WM_KEYUP, VK_SPACE, keyDetails(VK_SPACE, false));
+	expected += "44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	press(frame, VK_RETURN);
+	expected += "40+ 40- ";
 	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
 	CHECK(scancodes() == expected);
 	RemovePropW(view, L"keys");
+
+	// A key that is down when another window becomes the active one is up for GNUbase, once, with its character, by
+	// which GNUbase finds the command.
+	PostMessageW(view, WM_KEYDOWN, 'G', keyDetails('G', true));
+	PostMessageW(frame, WM_ACTIVATE, WA_INACTIVE, 0);
+	PostMessageW(view, WM_KEYUP, 'G', keyDetails('G', false));
+	// Without a scan code, as some programs send keys, the key's place comes from what it is.
+	PostMessageW(view, WM_KEYDOWN, VK_LEFT, 1);
+	PostMessageW(view, WM_KEYUP, VK_LEFT, 1);
+	expected += "10+ 10- 80+ 80- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	keys = f.host.keys();
+	CHECK(keys[keys.size() - 4].character == 'G');
+	CHECK(keys[keys.size() - 3].character == 'G');
 }
 
 TEST_CASE("an editor hides while GNUbase is minimized", "[integration]")
@@ -629,6 +652,48 @@ TEST_CASE("an editor hides while GNUbase is minimized", "[integration]")
 		DestroyWindow(window);
 }
 
+TEST_CASE("an editor stays behind another application's window when GNUbase is restored", "[integration]")
+{
+	Fixture f;
+	HWND frame = f.open();
+	HWND ours = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", L"", WS_POPUP | WS_VISIBLE, -32000, -32000, 1, 1, nullptr,
+		nullptr, nullptr, nullptr);
+	REQUIRE(ours != nullptr);
+	// The user may activate a window meanwhile, so all of it is done until it shows.
+	CHECK(eventually(
+		[&]
+		{
+			HWND other = otherApplication();
+			if (other == nullptr)
+				return false;
+			minimize(ours, false);
+			activate(ours);
+			if (!eventually([&] { return IsWindowVisible(frame) != FALSE && topmost(frame); }, 2s))
+				return false;
+			minimize(ours, true);
+			if (!eventually([&] { return IsWindowVisible(frame) == FALSE; }, 2s))
+				return false;
+			activate(other);
+			minimize(ours, false);
+			return eventually([&] { return IsWindowVisible(frame) != FALSE && !topmost(frame); }, 2s);
+		}));
+	DestroyWindow(ours);
+}
+
+TEST_CASE("an editor of a host process that starts while GNUbase is minimized shows with it", "[integration]")
+{
+	HWND ours = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", L"",
+		WS_POPUP | WS_VISIBLE | WS_MINIMIZE, -32000, -32000, 1, 1, nullptr, nullptr, nullptr, nullptr);
+	REQUIRE(ours != nullptr);
+	REQUIRE(IsIconic(ours) != FALSE);
+	Fixture f;
+	HWND frame = f.open();
+	CHECK(IsWindowVisible(frame) == FALSE);
+	minimize(ours, false);
+	CHECK(eventually([&] { return IsWindowVisible(frame) != FALSE; }));
+	DestroyWindow(ours);
+}
+
 TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follows a new scale", "[integration]")
 {
 	const auto aware = [](HWND window)
@@ -643,33 +708,38 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 		REQUIRE(editor.gui->guiShow());
 		return std::pair<HWND, bool>(frameOf(*editor.remote), taken);
 	};
+	// How aware the thread was in the plugin's last guiSetParent or guiSetSize (pluginhost/testformat.cpp).
+	const auto awareness = [](HWND view) { return reinterpret_cast<uintptr_t>(RemovePropW(view, L"awareness")); };
 	Fixture f("test:editor");
 	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
 	// It takes the scale: Windows doesn't scale its frame, whose content has the size it chose.
 	f.set({{g_scale, 1.0}});
-	auto [frame, taken] = open(f, 1.5);
+	auto [frame, taken] = open(f, 0.75);
 	REQUIRE(frame != nullptr);
 	CHECK(taken);
 	CHECK(aware(frame));
 	const double monitor = GetDpiForWindow(frame) / 96.0;
 	const auto sized = [](double scale)
 	{ return std::pair<uint32_t, uint32_t>(std::lround(640.0 * scale), std::lround(480.0 * scale)); };
-	CHECK(contentOf(frame) == sized(1.5 * monitor));
+	CHECK(contentOf(frame) == sized(0.75 * monitor));
 	// The view the plugin made in it is in the same pixels.
 	HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
 	REQUIRE(view != nullptr);
 	CHECK(aware(view));
-	CHECK(contentOf(view) == sized(1.5 * monitor));
+	CHECK(contentOf(view) == sized(0.75 * monitor));
+	CHECK(awareness(view) == 2);
+	REQUIRE(f.gui->guiSetSize(640, 480));
+	CHECK(awareness(view) == 2);
 
 	// The frame comes to a monitor of twice the scale: the editor gets it along with the UI scale, and the engine
-	// hears of the new size.
+	// hears of the new size, which fits on a monitor of 1024x768: Windows allows no larger window than the desktop.
 	DWORD_PTR result = 0;
 	RECT suggested = {-32000, -32000, -31000, -31000};
 	REQUIRE(SendMessageTimeoutW(frame, WM_DPICHANGED, MAKEWPARAM(192, 192), reinterpret_cast<LPARAM>(&suggested),
 				SMTO_NORMAL, 30000, &result) != 0);
-	CHECK(contentOf(frame) == sized(3.0));
-	CHECK(eventually([&] { return f.host.size == ((uint64_t{1920} << 32) | 1440); }));
+	CHECK(contentOf(frame) == sized(1.5));
+	CHECK(eventually([&] { return f.host.size == ((uint64_t{960} << 32) | 720); }));
 	f.gui->guiDestroy();
 
 	// It refuses: Windows scales its frame, as before.
@@ -678,6 +748,11 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 	REQUIRE(frame != nullptr);
 	CHECK(!taken);
 	CHECK(!aware(frame));
+	view = FindWindowExW(frame, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	CHECK(awareness(view) == 1);
+	REQUIRE(f.gui->guiSetSize(800, 600));
+	CHECK(awareness(view) == 1);
 	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 }
 
