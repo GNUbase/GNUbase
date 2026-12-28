@@ -2910,6 +2910,16 @@ namespace gnubase::engine
 			return moved;
 		}
 
+		// Those and the parameters with an automation lane that has points.
+		std::set<std::pair<ObjectId, uint32_t>> movedParameters(const Project& project)
+		{
+			std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
+			for (const auto& [id, lane] : project.automation)
+				if (!lane.points.empty())
+					moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
+			return moved;
+		}
+
 		// The slots of a track and the tracks inside it, a hosted instrument's by its channel's id.
 		std::vector<ObjectId> slotsInside(const Project& project, ObjectId track)
 		{
@@ -7081,11 +7091,7 @@ namespace gnubase::engine
 	ProjectModel::StaticValues ProjectModel::automatedStaticValues(const Project& project)
 	{
 		std::map<ObjectId, std::map<uint32_t, double>> values;
-		std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
-		for (const auto& [id, lane] : project.automation)
-			if (!lane.points.empty())
-				moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
-		for (const auto& [slot, parameter] : moved)
+		for (const auto& [slot, parameter] : movedParameters(project))
 		{
 			// The value set, unless there is none or the plugin reported another one since (channelAutomation).
 			const auto effect = project.slots.find(slot);
@@ -10657,7 +10663,7 @@ namespace gnubase::engine
 						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
-				const std::set<std::pair<ObjectId, uint32_t>> modulated = modulatedParameters(project);
+				const std::set<std::pair<ObjectId, uint32_t>> moved = movedParameters(project);
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
@@ -10733,11 +10739,11 @@ namespace gnubase::engine
 					{
 						PluginParameter& parameter = parameters[i];
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
-						// back to it. But a modulated one is where the signal moved it, unless the plugin changed it
-						// itself, which the rescan's changed says. Nor do they replace a value set after the plugin's
-						// was read, such as by an undo, which the plugin gets later.
+						// back to it. But one that automation or modulation moves is where the signal moved it, unless
+						// the plugin changed it itself, which the rescan's changed says. Nor do they replace a value
+						// set after the plugin's was read, such as by an undo, which the plugin gets later.
 						const bool fresh =
-							rescan && !outdated[i] && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
+							rescan && !outdated[i] && (moved.count({id, parameter.id}) == 0 || changedValues[i]);
 						parameter.fromPlugin = parameter.fromPlugin || fresh;
 						if (fresh || old == project.pluginParameters.end())
 							continue;
