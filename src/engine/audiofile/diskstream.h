@@ -156,9 +156,11 @@ namespace gnubase::engine
 		DiskStreamer(const DiskStreamer&) = delete;
 		DiskStreamer& operator=(const DiskStreamer&) = delete;
 
-		// Streams reader's file at sampleRate. Not on audio threads: it allocates the buffer.
-		std::shared_ptr<DiskStream> open(
-			std::unique_ptr<AudioFileReader> reader, double sampleRate, const DiskStreamSettings& settings = {});
+		// Streams reader's file at sampleRate from the frame start on. The stream is at start before a disk thread sees
+		// it: a seek after open would let one read from the file's beginning first, or not, by chance (#3145). Not on
+		// audio threads: it allocates the buffer.
+		std::shared_ptr<DiskStream> open(std::unique_ptr<AudioFileReader> reader, double sampleRate,
+			const DiskStreamSettings& settings = {}, time::Samples start = 0);
 
 		// Stops filling the stream; it lives on while someone holds it.
 		void close(const std::shared_ptr<DiskStream>& stream);

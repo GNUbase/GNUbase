@@ -242,6 +242,18 @@ namespace gnubase::engine
 			}
 		}
 
+		// What plays here goes to other channels from now on: resets() has the events that put all of them to rest at
+		// the block's start.
+		void rest() noexcept
+		{
+			m_resets.clear();
+			for (size_t control = 0; control < m_away.size(); ++control)
+				for (uint8_t channel = 0; channel < 16; ++channel)
+					if ((m_away.at(control) & (1U << channel)) != 0)
+						m_resets.add(controlAtRest(control, channel, 0)); // has room for every control
+			clear();
+		}
+
 		// After a MIDI reset, which put them all to rest.
 		void clear() noexcept
 		{

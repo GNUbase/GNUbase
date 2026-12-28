@@ -1682,7 +1682,8 @@ namespace gnubase::engine
 			// Drum sounds on the port of the channel's MIDI device share the channel's notes there.
 			if (const auto shared = kept.find(key); shared != kept.end())
 			{
-				program.midiOutputs.push_back({node, slot, shared->second, sounds, output, send != 0 || source == 0});
+				program.midiOutputs.push_back(
+					{node, slot, shared->second, sounds, output, send != 0 || source == 0, m_midi.mpeOutput(slot)});
 				return;
 			}
 			std::shared_ptr<MidiPorts::HeldNotes> held;
@@ -1697,7 +1698,8 @@ namespace gnubase::engine
 			}
 			if (!held)
 				held = std::make_shared<MidiPorts::HeldNotes>();
-			program.midiOutputs.push_back({node, slot, held, sounds, output, send != 0 || source == 0});
+			program.midiOutputs.push_back(
+				{node, slot, held, sounds, output, send != 0 || source == 0, m_midi.mpeOutput(slot)});
 			kept.emplace(key, std::move(held));
 		};
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1720,21 +1722,21 @@ namespace gnubase::engine
 		}
 		if (clickSettings(snapshot).midi && m_clickNode >= 0)
 			attach(0, m_clickNode, clickSettings(snapshot).port, nullptr, {});
+		for (int slot = 0; slot < m_midi.outputSlots(); ++slot)
+		{
+			std::shared_ptr<ControlReset>& reset = m_portControls[slot];
+			if (!reset)
+				reset = std::make_shared<ControlReset>();
+			program.portControls.push_back({slot, reset, {}, m_midi.mpeOutput(slot),
+				std::make_shared<std::vector<midi::MpeOutput::Source>>(), {}});
+		}
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
-			const int slot = program.midiOutputs[i].slot;
-			auto port = std::find_if(program.portControls.begin(), program.portControls.end(),
-				[slot](const PortControls& other) { return other.slot == slot; });
-			if (port == program.portControls.end())
-			{
-				std::shared_ptr<ControlReset>& reset = m_portControls[slot];
-				if (!reset)
-					reset = std::make_shared<ControlReset>();
-				port = program.portControls.insert(port, PortControls{slot, reset, {}, {}});
-			}
-			port->outputs.push_back(i);
+			PortControls& port = program.portControls.at(static_cast<size_t>(program.midiOutputs[i].slot));
+			port.outputs.push_back(i);
+			port.mpeSources->reserve(port.outputs.size() + 1); // and the resets
 			if (const auto source = m_sequencers.find(sources[i]); source != m_sequencers.end())
-				port->sources.push_back(source->second);
+				port.sources.push_back(source->second);
 		}
 		for (auto& [key, held] : m_portNotes)
 			if (held)
@@ -1747,7 +1749,10 @@ namespace gnubase::engine
 				[started](const PendingPortRelease& release) { return release.generation <= started; }),
 			m_portReleases.end());
 		for (const PendingPortRelease& release : m_portReleases)
-			program.portReleases.push_back({-1, std::get<2>(release.channelAndSlot), release.held, nullptr, {}});
+		{
+			const int slot = std::get<2>(release.channelAndSlot);
+			program.portReleases.push_back({-1, slot, release.held, nullptr, {}, false, m_midi.mpeOutput(slot)});
+		}
 	}
 
 	int AudioEngine::sourceNode(ObjectId channel) const
@@ -3571,30 +3576,68 @@ namespace gnubase::engine
 		{ return port.sounds ? port.sounds->events : program.graph.eventsOut(port.node); };
 		for (const PortControls& port : program.portControls)
 		{
+			if (port.mpe->takeSetup())
+			{
+				MidiPorts::HeldNotes none; // the resets are no notes
+				port.reset->rest();
+				m_midi.send(port.slot, port.reset->resets(), portTime, sampleRate, none);
+				for (const size_t index : port.outputs)
+					m_midi.release(port.slot, *program.midiOutputs[index].held, {}, portTime);
+			}
+			m_midi.followMpe(port.slot, *port.mpe, portTime);
+			if (port.outputs.empty())
+				continue;
 			m_portEvents.clear();
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
 				source->liveControls()->addTo(live, true);
+			// In an MPE zone all of them share the manager channel.
+			if (port.mpe->on())
+				for (uint16_t& bits : live)
+					bits = static_cast<uint16_t>(bits != 0 ? 1U << port.mpe->controlChannel(0) : 0U);
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
 				m_portEvents.nextSource();
-				for (const graph::ProcessEvent& event : eventsOf(output))
+				for (graph::ProcessEvent event : eventsOf(output))
 					if ((!output.sounds || event.output == output.output) &&
 						(controlIndex(event) >= 0 || resetsControls(event)))
+					{
+						event.channel = port.mpe->controlChannel(event.channel);
 						m_portEvents.add(event);
+					}
 			}
 			port.reset->follow(
 				m_portEvents, transport, live, !port.sources.empty() && port.sources.front()->keepsControls());
+		}
+		// The ports with an MPE zone get all that plays to them at once, as its notes share the zone's channels.
+		for (const PortControls& port : program.portControls)
+		{
+			if (!port.mpe->on())
+				continue;
+			std::vector<midi::MpeOutput::Source>& sources = *port.mpeSources;
+			sources.clear(); // room for them all is reserved
+			for (const size_t index : port.outputs)
+			{
+				const PortOutput& output = program.midiOutputs[index];
+				sources.push_back({&eventsOf(output), output.held.get(),
+					output.sounds ? static_cast<int64_t>(output.output) : -1, 0});
+			}
+			// Without outputs just the note-offs that had no room are left to play.
+			if (!port.outputs.empty())
+				sources.push_back({&port.reset->resets(), port.reset.get(), -1, 0});
+			m_midi.sendMpe(port.slot, *port.mpe, sources, portTime, sampleRate);
 		}
 		// In the order of the channels, so that the ports get the same for any number of threads. The resets go with
 		// the port's last output, as a port without a schedule of its own sends messages in the order they come.
 		for (size_t i = 0; i < program.midiOutputs.size(); ++i)
 		{
 			const PortOutput& output = program.midiOutputs[i];
+			if (output.mpe->on())
+				continue;
 			const graph::EventBuffer* events = &eventsOf(output);
 			for (const PortControls& port : program.portControls)
-				if (port.outputs.back() == i && !port.reset->resets().empty())
+				if (!port.outputs.empty() && port.outputs.back() == i && !port.reset->resets().empty())
 				{
 					m_portEvents.clear();
 					m_portEvents.merge(*events);
@@ -3628,6 +3671,7 @@ namespace gnubase::engine
 					if (output.slot == release.slot)
 						staying |= *output.held;
 				m_midi.release(release.slot, *release.held, staying, portTime);
+				m_midi.releaseMpe(release.slot, *release.mpe, release.held.get(), portTime);
 			}
 			for (const Release& release : program.releases)
 				if (release.departedSend)
@@ -3713,7 +3757,11 @@ namespace gnubase::engine
 			for (const PortOutput& port : program.midiOutputs)
 				m_midi.release(port.slot, *port.held, {}, portTime);
 			for (const PortControls& port : program.portControls)
-				port.reset->clear();
+			{
+				if (!port.outputs.empty())
+					port.reset->clear();
+				port.mpe->midiReset();
+			}
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);

@@ -102,7 +102,8 @@ namespace gnubase::engine
 		time::Samples frames = 0;
 		std::optional<BroadcastInfo> broadcast; // WAV files with a bext chunk
 		uint32_t channelMask = 0; // WAVEFORMATEXTENSIBLE speaker bits, in ascending bit order; 0 when unspecified
-		// Speaker bits in source order, e.g. Vorbis; a zero entry is unassigned. Absent when no layout is known.
+		// The speaker bits of the channels as read gives them; a zero entry is unassigned. Absent when no layout is
+		// known.
 		std::optional<std::array<uint32_t, 8>> channelSpeakers;
 		bool movie = false; // PCM or MP3 audio of a video file: an import writes it into a file of its own (#479)
 	};
@@ -143,7 +144,9 @@ namespace gnubase::engine
 	// Makes every note an older one, as the project is saved or opened: a job or a take may still bring its file in.
 	void ageWrittenFiles();
 
-	// Reads an audio file as 32-bit float sample frames with the channels interleaved.
+	// Reads an audio file as 32-bit float sample frames with the channels interleaved. The channels of Ogg Vorbis and
+	// AAC files come in WAVE's order, as the channel formats have it, not in the codec's (#3117). Those of the other
+	// formats, and of files whose speakers aren't known, come as they are stored.
 	class AudioFileReader
 	{
 	public:
@@ -200,6 +203,9 @@ namespace gnubase::engine
 		bool mp3HighQuality = false;  // MP3: the encoder's slower, better mode
 		int oggQuality = 3;           // Ogg Vorbis: -1 (smallest) to 10 (best), the bit rate varies
 		std::optional<FileTags> tags; // MP3 and Ogg Vorbis
+		// Ogg Vorbis: for each channel written, the channel of its layout that it is; empty if the layout is Vorbis's
+		// own. A comment in the file says it where Vorbis's order doesn't, so that reading it gives the layout's order.
+		std::vector<int> channelOrder;
 	};
 
 	// Throws AudioFileError, which says why, if AudioFileWriter can't write files with these options.
@@ -211,7 +217,8 @@ namespace gnubase::engine
 	{
 	public:
 		// WAV in every sample format, AIFF in the integer ones, FLAC in 16 and 24 bits, MP3 with one or two channels
-		// and Ogg Vorbis with up to eight, in Vorbis's speaker order. Throws AudioFileError.
+		// and Ogg Vorbis with up to eight, which write takes in Vorbis's speaker order and AudioFileReader gives in
+		// WAVE's. Throws AudioFileError.
 		static std::unique_ptr<AudioFileWriter> create(const std::string& path, const WriteOptions& options);
 
 		// Closes the file if close wasn't called, ignoring errors.
