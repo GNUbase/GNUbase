@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "platform/log.h"
@@ -255,6 +256,8 @@ namespace gnubase::engine
 				usedMedia.insert(clip->second.media);
 				if (clip->second.sourceMedia != 0)
 					usedMedia.insert(clip->second.sourceMedia);
+				for (const ObjectId id : offlineMediaIds(clip->second.processes))
+					usedMedia.insert(id);
 				++clip;
 			}
 			for (auto media = project.media.begin(); media != project.media.end();)

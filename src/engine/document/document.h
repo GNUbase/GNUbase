@@ -6,6 +6,7 @@
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/document/surroundpan.h"
+#include "engine/media/videostream.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/effects.h"
 #include "engine/midi/logical.h"
@@ -78,6 +79,7 @@ namespace gnubase::engine
 		Transpose, // holds the transpose events (#168); has no channel, stays at the top level, at most one
 		Chord,     // holds the chord and scale events (#173); has no channel, stays at the top level, at most one
 		RackInstrument, // an instrument return with automation, played by separate MIDI tracks; holds no parts
+		Video, // holds the video events (#198, reference manual pp. 166, 1526-1542); has no channel, at most two
 	};
 
 	inline bool hostsInstrument(TrackType type)
@@ -91,6 +93,9 @@ namespace gnubase::engine
 
 	// A project has at most this many marker tracks.
 	inline constexpr int g_maxMarkerTracks = 10;
+
+	// A project has at most this many video tracks (reference manual p. 1528).
+	inline constexpr int g_maxVideoTracks = 2;
 
 	enum class StereoPanner : uint8_t
 	{
@@ -165,7 +170,8 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
-		SurroundPan surround; // an audio channel's; busses have no panner
+		SurroundPan surround;   // an audio channel's; busses have no panner
+		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -248,9 +254,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.surround) ==
-			std::tie(
-				b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.surround);
+				   a.surround, a.speakers) ==
+			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
+				b.surround, b.speakers);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -591,6 +597,9 @@ namespace gnubase::engine
 		// Audio channels: the sends to the cue mixes, by their slot numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<CueSend, g_maxCueMixes> cueSends = {};
+		// Audio channels: while this is on, none of the channel's cue sends plays (Cue Sends Bypass, reference
+		// manual p. 512).
+		bool cueSendsBypass = false;
 		// Audio channels: direct routing, after the fader and panner.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		DirectRouting directRouting = {};
@@ -717,6 +726,9 @@ namespace gnubase::engine
 		double sampleRate = 48000.0;
 		int channels = 2;
 		time::Samples length = 0; // in the file's sample frames
+		// The file's video stream, when it has one (#198): a video file's audio plays as usual, and its video events
+		// play this. Read from the file's headers, so a media file knows its video without decoding it.
+		std::optional<VideoStream> video;
 	};
 
 	// The curve of a fade in, from silence at 0 to full volume at 1 (src/engine/audio/fades.h has the formulas). A
@@ -898,19 +910,29 @@ namespace gnubase::engine
 		std::vector<time::Samples> created;
 	};
 
+	// A place in a clip's audio: a frame of the source file, possibly between two frames where the audio is
+	// stretched, or a frame in the silence that an Insert Silence process inserts.
+	struct OfflinePosition
+	{
+		double frame = 0.0;
+		ObjectId silence = 0; // the Insert Silence process whose silence it is in; 0: the source audio
+		double offset = 0.0;  // frames into that silence
+	};
+
 	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
 	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
-	// envelope, stereoFlip, pitchShift, resample or timeStretch), whether it is bypassed, the section it works on, and
-	// its own settings as JSON text, as the commands checked them. The section, and an envelope's points, are in frames
-	// of the source file, so that they stay on the same audio while processes before it change the clip's length; they
-	// can be between two frames where the audio is stretched (OfflineFrames).
+	// envelope, stereoFlip, pitchShift, resample, timeStretch, cut, delete, insertSilence, paste or draw), whether it
+	// is bypassed, the section it works on, and its own settings as JSON text, as the commands checked them. The
+	// section, and an envelope's points, are in frames of the source file, so that they stay on the same audio while
+	// processes before it change the clip's length; they can be between two frames where the audio is stretched, or
+	// in an inserted silence (OfflineFrames).
 	struct OfflineProcess
 	{
 		ObjectId id = 0;
 		std::string type;
 		bool bypass = false;
-		double start = 0.0;
-		double end = 0.0;
+		OfflinePosition start;
+		OfflinePosition end;
 		std::string settings = "{}";
 	};
 
@@ -1606,6 +1628,10 @@ namespace gnubase::engine
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
+		// Video tracks (reference manual p. 166): Show Thumbnails, while their events show the video's frames, and
+		// Show Frame Numbers, while each thumbnail shows its frame number.
+		bool showThumbnails = true;
+		bool showFrameNumbers = false;
 		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
 		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
 		// project. Initialized like picture, so that Track{...} can leave it out.
@@ -1643,7 +1669,7 @@ namespace gnubase::engine
 	inline bool canLock(TrackType type)
 	{
 		return hasVersions(type) || type == TrackType::Group || type == TrackType::Effect ||
-			type == TrackType::Signature || type == TrackType::Tempo;
+			type == TrackType::Signature || type == TrackType::Tempo || type == TrackType::Video;
 	}
 
 	// A track's versions, with its first one if it has none of its own yet.
@@ -1735,6 +1761,26 @@ namespace gnubase::engine
 		std::string name;
 		std::string color; // "#rrggbb", or empty for the default color
 	};
+
+	// A video event on a video track (#198, reference manual pp. 166, 1534): it plays its media file's video from its
+	// position to its end, starting offset frames into the video. Position and end are in the track's time base, the
+	// end at least one sample after the position.
+	struct VideoEvent
+	{
+		ObjectId id = 0;
+		ObjectId track = 0;
+		time::Position position; // in the track's time base
+		time::Position end;      // at least one sample after the position
+		ObjectId media = 0;      // the media file whose video it plays
+		int64_t offset = 0;      // frames into the video where the event starts
+		bool lock = false;       // videoEvent.* commands don't move, resize or remove it
+	};
+
+	inline bool operator==(const VideoEvent& a, const VideoEvent& b)
+	{
+		return std::tie(a.id, a.track, a.position, a.end, a.media, a.offset, a.lock) ==
+			std::tie(b.id, b.track, b.position, b.end, b.media, b.offset, b.lock);
+	}
 
 	// An arranger event (#167, reference manual p. 404): a section of the project on the arranger track, in its time
 	// base, at least one sample long.
@@ -2661,13 +2707,17 @@ namespace gnubase::engine
 			parameters;                   // the values set, by ModulatorParameter; the others are at their defaults
 		std::vector<ModulatorNode> nodes; // a shaper's, by position
 		ObjectId trigger = 0; // the MIDI or instrument track whose notes retrigger it, or 0 for its own track
+		// The side-chain sources of an Envelope Follower's or Sample & Hold's input (reference manual pp. 1075-1076):
+		// each a send from a channel, summed in this order. Empty: the track's own audio (Envelope Follower) or the
+		// Input parameter (Sample & Hold).
+		std::vector<SideChainSource> sideChain;
 		std::vector<ModulatorConnection> connections;
 
 		bool operator==(const Modulator& other) const
 		{
-			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, connections) ==
+			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, sideChain, connections) ==
 				std::tie(other.id, other.track, other.type, other.name, other.bypass, other.parameters, other.nodes,
-					other.trigger, other.connections);
+					other.trigger, other.sideChain, other.connections);
 		}
 	};
 
@@ -2739,7 +2789,8 @@ namespace gnubase::engine
 		std::map<ObjectId, AudioPart> audioParts;
 		std::map<ObjectId, MidiPart> midiParts;
 		std::map<ObjectId, Marker> markers;
-		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
+		std::map<ObjectId, VideoEvent> videoEvents; // on video tracks (#198)
+		ObjectId activeMarkerTrack = 0;             // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
 		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
@@ -2877,6 +2928,9 @@ namespace gnubase::engine
 	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
 	time::Samples delaySamples(const Project& project, const Channel& channel);
 
+	// The project's video tracks (#198), in track list order from top to bottom.
+	std::vector<ObjectId> videoTracks(const Project& project);
+
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
@@ -2974,6 +3028,10 @@ namespace gnubase::engine
 	// Moves the end of an arranger event that isn't at least one sample long to one sample after its position, as
 	// keepMinimumLength does for cycle markers. Returns whether it moved it.
 	bool keepMinimumLength(const Project& project, ArrangerEvent& event);
+
+	// Moves the end of a video event that isn't at least one sample long to one sample after its position, as
+	// keepMinimumLength does for cycle markers. Returns whether it moved it.
+	bool keepMinimumLength(const Project& project, VideoEvent& event);
 
 	// The project's active arranger chain: arrangerChain, or the first chain if that is gone; none without chains.
 	const ArrangerChain* activeArrangerChain(const Project& project);
@@ -3145,15 +3203,15 @@ namespace gnubase::engine
 				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
-				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive,
-				a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
+				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
+				a.instrumentActive, a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
-				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive,
-				b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
+				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
+				b.instrumentActive, b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -3239,6 +3297,11 @@ namespace gnubase::engine
 				   a.window, a.smear, a.formantShift, a.quantizeOrigin, a.created) ==
 			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset, b.window,
 				b.smear, b.formantShift, b.quantizeOrigin, b.created);
+	}
+
+	inline bool operator==(const OfflinePosition& a, const OfflinePosition& b)
+	{
+		return std::tie(a.frame, a.silence, a.offset) == std::tie(b.frame, b.silence, b.offset);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)

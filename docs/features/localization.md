@@ -457,8 +457,8 @@ mode, and checks the channel settings window's title.
   overview's rows and title with the channel's name; the recording and click test covers both Lock Record questions, the
   remaining time, the click pattern heading, stored message, count error and user data in its list, and every Metronome
   Setup tab with an output bus, instrument track, unavailable port, saved pattern and validation message. The Audio
-  Connections test covers its four pages with assigned, hidden and missing ports, a saved preset, a surround bus, its
-  child and a group child, the list's context menu and an engine error. The MIDI device test covers the manager's
+  Connections test covers its five pages with assigned, hidden and missing ports, a saved preset, a surround bus, its
+  child and a group child, external effects, the list's context menu and an engine error. The MIDI device test covers the manager's
   installed devices, output and template options, patch tree, assignment select, patch editor and validation message,
   Import MIDI Devices' device list and Device Panel's controls, no-output message and empty-panel placeholder. The
   preferences test covers every page with a saved preset, the tool modifiers question, a validation message and the

@@ -17,6 +17,8 @@ namespace Rml // NOLINT(readability-identifier-naming): RmlUi's namespace
 // class <kind>-group and a collection's separator <kind>-separator.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The active collection of the kind in plugins.get's result, or null if that has none (e.g. before it arrived).
 	const engine::Json* activeCollection(const engine::Json& plugins, const std::string& kind);
 
@@ -32,4 +34,7 @@ namespace gnubase::ui
 	// Shows the menu's items whose match attribute, in lower case, contains the search in any case, and the headers
 	// with such an item under them; the collection's separators show only without a search. Other items stay.
 	void filterCollectionMenu(const Rml::Element& menu, const std::string& kind, const std::string& search);
+
+	// What a plugin selector calls a format of plugins.get (#3165): "CLAP", "VST3", or "Built-in" in the UI's language.
+	std::string pluginFormatName(const StringTable& strings, const std::string& format);
 }

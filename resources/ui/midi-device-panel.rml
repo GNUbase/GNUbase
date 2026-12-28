@@ -6,7 +6,9 @@
      every move of a control sends its value to the device's output (midiDevice.sendControl). A background object's
      color is user data: background-color from Lua (tests/stylerules_tests.cpp). It follows settings.changed and
      midiDevice.controlChanged. New Panel, Edit Panel and Remove Panel change the device's panels (midiDevice.set);
-     the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). -->
+     the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). Edit Device opens
+     the Device Structure window (midi-device-structure.rml, gnubase.ui.openDeviceStructure). The snapshots of the
+     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot). -->
 <rml>
 <head>
 	<title>Device Panel</title>
@@ -58,6 +60,24 @@
 			margin-right: 6dp;
 		}
 
+		#snapshots
+		{
+			display: flex;
+			flex: 1 1 0;
+			justify-content: flex-end;
+		}
+
+		#snapshots select, #snapshots input.text
+		{
+			width: 110dp;
+			margin-right: 6dp;
+		}
+
+		#snapshots button:last-child
+		{
+			margin-right: 0;
+		}
+
 		#device-panel-message
 		{
 			flex: 1;
@@ -92,9 +112,87 @@
 			end
 		end
 
+		-- The snapshot whose values the device has, until a control moves, the values that the controls got with it
+		-- (midiDevice.panelValues), and the device it belongs to.
+		local snapshot, snapshotValues, snapshotDevice = "", {}, nil
+
+		local function deviceOf(document)
+			return gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")] or {banks = {}}
+		end
+
 		local function panels(document)
-			local device = gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
-			return device ~= nil and device.panels or {}
+			return deviceOf(document).panels or {}
+		end
+
+		-- The controls with the range and default of the parameter that they are assigned to, if any.
+		local function resolved(document, list)
+			local nodes = {}
+			for _, node in ipairs(deviceOf(document).nodes or {}) do
+				nodes[node.path] = node
+			end
+			for _, control in ipairs(list) do
+				local node = control.parameter and nodes[control.node or ""] or {}
+				node = nodes[node.sameAs] or node
+				for _, parameter in ipairs(node.parameters or {}) do
+					if parameter.name == control.parameter then
+						control.min, control.max, control.default = parameter.min, parameter.max, parameter.default
+					end
+				end
+			end
+			return list
+		end
+
+		-- The values that the engine has, by panel and control: none if the device is gone.
+		local function panelValues(document)
+			local ok, result = pcall(gnubase.midiDevice.panelValues, {device = document:GetAttribute("device")})
+			return ok and result.panels or {}
+		end
+
+		-- The device has the values of the snapshot with the name now, or of none (""), which can't be removed.
+		local function setSnapshot(document, name)
+			snapshot = name
+			snapshotValues = name ~= "" and panelValues(document) or {}
+			local remove = document:GetElementById("remove-snapshot")
+			if name ~= "" then
+				remove:RemoveAttribute("disabled")
+			else
+				remove:SetAttribute("disabled", "")
+			end
+		end
+
+		-- No Snapshot, the first option. The options stay, as one of them may be the one just chosen.
+		local function forgetSnapshot(document)
+			setSnapshot(document, "")
+			filling = true
+			Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots")).selection = 1
+			filling = false
+		end
+
+		local function showSnapshots(document)
+			if snapshotDevice ~= document:GetAttribute("device") then -- the window shows another device now
+				snapshotDevice = document:GetAttribute("device")
+				setSnapshot(document, "")
+			end
+			local list = deviceOf(document).snapshots or {}
+			local options = {'<option value="0">' .. escape(gnubase.ui.translate{id="devicePanel.noSnapshot"}) ..
+				"</option>"}
+			local selection = 1
+			for i, each in ipairs(list) do
+				options[i + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(each.name) .. "</option>"
+				if each.name == snapshot then
+					selection = i + 1
+				end
+			end
+			if selection == 1 then
+				setSnapshot(document, "")
+			end
+			local select = Element.As.ElementFormControlSelect(document:GetElementById("device-snapshots"))
+			filling = true
+			select:RemoveAll() -- inner_rml adds to a list's options
+			select.inner_rml = table.concat(options)
+			-- This takes the options into the list now. In the next update, its change event would recall the snapshot.
+			select.selection = selection
+			filling = false
 		end
 
 		-- The panel at index in the device's panels, else the one chosen: its controls at the values they have.
@@ -106,7 +204,7 @@
 			local panel = list[index]
 			shownIndex = index
 			shown = panel and panel.name
-			controls = panel and panel.controls or {}
+			controls = panel and resolved(document, panel.controls) or {}
 			for _, id in ipairs({"edit-panel", "remove-panel"}) do
 				local button = document:GetElementById(id)
 				if panel ~= nil then
@@ -115,8 +213,7 @@
 					button:SetAttribute("disabled", "")
 				end
 			end
-			local values = panel and gnubase.midiDevice.panelValues{device = document:GetAttribute("device")}.
-				panels[panel.name] or {}
+			local values = panel and panelValues(document)[panel.name] or {}
 			-- The area the panel's objects are placed on: the panel's own size when it has one; a panel without
 			-- a size flows its controls that have no place, as before.
 			local body = document:GetElementById("device-controls")
@@ -197,6 +294,37 @@
 				escape(gnubase.ui.translate{id="devicePanel.panel"}) ..
 				'" onchange="DevicePanel.show(document)">' .. table.concat(options) .. "</select>"
 			DevicePanel.show(document, index)
+			showSnapshots(document)
+		end
+
+		local function reportSent(document, ok, result)
+			if not ok then
+				report(document, result, true)
+			elseif not result.sent then
+				report(document, gnubase.ui.translate{id="devicePanel.noOutput"})
+			else
+				report(document, "")
+			end
+		end
+
+		-- The control at index at the value that the engine has.
+		local function showValue(document, index, value)
+			local control = controls[index]
+			local text = document:QuerySelector('.device-value[control="' .. index .. '"]')
+			if text == nil or value == nil or text.inner_rml == tostring(value) then
+				return
+			end
+			local widget = document:QuerySelector('.device-widget[control="' .. index .. '"]')
+			text.inner_rml = tostring(value)
+			filling = true
+			if control.kind ~= "switch" then
+				widget:SetAttribute("value", tostring(value))
+			elseif value == (control.max or 127) then
+				widget:SetAttribute("checked", "")
+			else
+				widget:RemoveAttribute("checked")
+			end
+			filling = false
 		end
 
 		local function send(document, index, value)
@@ -207,12 +335,9 @@
 			document:QuerySelector('.device-value[control="' .. index .. '"]').inner_rml = tostring(value)
 			local ok, result = pcall(gnubase.midiDevice.sendControl, {device = document:GetAttribute("device"),
 				panel = shown, control = control.name, value = value})
-			if not ok then
-				report(document, result, true)
-			elseif not result.sent then
-				report(document, gnubase.ui.translate{id="devicePanel.noOutput"})
-			else
-				report(document, "")
+			reportSent(document, ok, result)
+			if not ok then -- such as a formula that refuses the value
+				showValue(document, index, (panelValues(document)[shown] or {})[control.name])
 			end
 		end
 
@@ -234,9 +359,8 @@
 
 		-- Writes the device's panels, reporting why it failed.
 		local function write(document, list)
-			local device = gnubase.settings.get{key = "midi.devices"}.value[document:GetAttribute("device")]
 			local ok, result = pcall(gnubase.midiDevice.set,
-				{name = document:GetAttribute("device"), banks = device and device.banks or {}, panels = list})
+				{name = document:GetAttribute("device"), banks = deviceOf(document).banks, panels = list})
 			if not ok then
 				report(document, result, true)
 			end
@@ -281,6 +405,67 @@
 			end
 		end
 
+		function DevicePanel.structure(document)
+			gnubase.ui.openDeviceStructure{device = document:GetAttribute("device")}
+		end
+
+		-- The snapshot chosen: its values go to the controls (midiDevice.controlChanged) and the device.
+		function DevicePanel.recall(document)
+			if filling then
+				return
+			end
+			local index = tonumber(document:GetElementById("device-snapshots"):GetAttribute("value"))
+			local chosen = (deviceOf(document).snapshots or {})[index]
+			if chosen == nil then -- No Snapshot
+				setSnapshot(document, "")
+				return
+			end
+			snapshot = "" -- the last one's values go, whose events may come before this returns
+			local ok, result = pcall(gnubase.midiDevice.recallSnapshot,
+				{device = document:GetAttribute("device"), name = chosen.name})
+			if ok then
+				setSnapshot(document, chosen.name)
+			else
+				forgetSnapshot(document) -- so that it can be chosen again
+			end
+			reportSent(document, ok, result)
+		end
+
+		-- The plus button: a snapshot with the name typed, or numbered.
+		function DevicePanel.store(document)
+			local taken = {}
+			for _, each in ipairs(deviceOf(document).snapshots or {}) do
+				taken[each.name] = true
+			end
+			local field = document:GetElementById("snapshot-name")
+			local name, number = tostring(field:GetAttribute("value") or ""), 1
+			while name == "" or number > 1 and taken[name] do
+				name = gnubase.ui.translate{id="devicePanel.snapshot"} .. " " .. number
+				number = number + 1
+			end
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot,
+				{device = document:GetAttribute("device"), name = name})
+			report(document, ok and "" or result, not ok)
+			if ok then
+				setSnapshot(document, name)
+				field:SetAttribute("value", "")
+				showSnapshots(document)
+			end
+		end
+
+		-- The minus button: the snapshot chosen goes.
+		function DevicePanel.removeSnapshot(document)
+			local index = tonumber(document:GetElementById("device-snapshots"):GetAttribute("value"))
+			local device = deviceOf(document)
+			if (device.snapshots or {})[index] == nil then
+				return
+			end
+			table.remove(device.snapshots, index)
+			local ok, result = pcall(gnubase.midiDevice.set,
+				{name = document:GetAttribute("device"), banks = device.banks, snapshots = device.snapshots})
+			report(document, ok and "" or result, not ok)
+		end
+
 		function DevicePanel.open(document)
 			DevicePanel.document = document
 			gnubase.on("settings.changed", DevicePanel.follow)
@@ -291,24 +476,18 @@
 		-- window may have sent newer ones since.
 		function DevicePanel.moved(event)
 			local document, moved = DevicePanel.document, event.data
-			if document == nil or moved.device ~= document:GetAttribute("device") or moved.panel ~= shown then
+			if document == nil or moved.device ~= document:GetAttribute("device") then
 				return
 			end
-			local value = (gnubase.midiDevice.panelValues{device = moved.device}.panels[shown] or {})[moved.control]
-			for i, control in ipairs(controls) do
-				local text = document:QuerySelector('.device-value[control="' .. i .. '"]')
-				if control.name == moved.control and text ~= nil and text.inner_rml ~= tostring(value) then
-					local widget = document:QuerySelector('.device-widget[control="' .. i .. '"]')
-					text.inner_rml = tostring(value)
-					filling = true
-					if control.kind ~= "switch" then
-						widget:SetAttribute("value", tostring(value))
-					elseif value == (control.max or 127) then
-						widget:SetAttribute("checked", "")
-					else
-						widget:RemoveAttribute("checked")
-					end
-					filling = false
+			local values = panelValues(document)
+			local value = (values[moved.panel] or {})[moved.control]
+			-- Recalling a snapshot sends the event too, with the values that it gave the controls.
+			if snapshot ~= "" and value ~= (snapshotValues[moved.panel] or {})[moved.control] then
+				forgetSnapshot(document)
+			end
+			for i, control in ipairs(moved.panel == shown and controls or {}) do
+				if control.name == moved.control then
+					showValue(document, i, value)
 				end
 			end
 		end
@@ -332,6 +511,16 @@
 		<div class="row">
 			<span id="device-panel-title" data-i18n="devicePanel.device">Device</span>
 			<span id="device-panel-choice"/>
+			<div id="snapshots">
+				<select id="device-snapshots" title="Snapshots" data-i18n-title="devicePanel.snapshots"
+					onchange="DevicePanel.recall(document)"/>
+				<input type="text" class="text" id="snapshot-name" data-i18n-user="" title="Snapshot Name"
+					data-i18n-title="devicePanel.snapshotName"/>
+				<button id="store-snapshot" title="Store Snapshot" data-i18n-title="devicePanel.storeSnapshot"
+					onclick="DevicePanel.store(document)">+</button>
+				<button id="remove-snapshot" title="Remove Snapshot" data-i18n-title="devicePanel.removeSnapshot"
+					onclick="DevicePanel.removeSnapshot(document)">-</button>
+			</div>
 		</div>
 		<div class="device-controls" id="device-controls"/>
 		<div class="row">
@@ -339,6 +528,8 @@
 			<button id="edit-panel" onclick="DevicePanel.edit(document)" data-i18n="devicePanel.editPanel">Edit Panel</button>
 			<button id="remove-panel" onclick="DevicePanel.remove(document)"
 				data-i18n="devicePanel.removePanel">Remove Panel</button>
+			<button id="edit-device" onclick="DevicePanel.structure(document)"
+				data-i18n="devicePanel.editDevice">Edit Device</button>
 		</div>
 		<div class="row">
 			<div id="device-panel-message"/>

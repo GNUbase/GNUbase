@@ -853,6 +853,30 @@ TEST_CASE("every warp mode stretches the sample at its pitch, and formants shift
 	CHECK(difference(0.0, 12.0) <= 1e-6f); // Music has no formant settings: as it is
 }
 
+TEST_CASE("every warp mode stretches a sample of a few milliseconds", "[unit]")
+{
+	// #3188: stretching so little audio read past a buffer in Music mode and gave silence in the other modes.
+	for (int mode = 0; mode < 5; ++mode)
+		for (const int64_t frames : {200, 4096})
+		{
+			CAPTURE(mode, frames);
+			processors::WarpStyle style;
+			style.mode = mode;
+			style.ratio = frames < 1000 ? 0.8 : 8.0;
+			Sample tone;
+			for (int64_t i = 0; i < frames; ++i)
+				tone.left.push_back(
+					static_cast<float>(0.5 * std::cos(2.0 * g_pi * 440.0 * static_cast<double>(i) / g_sampleRate)));
+			const std::shared_ptr<const Sample> stretched = processors::stretchedSample(tone, style);
+			CHECK(stretched->frames() == std::llround(static_cast<double>(frames) * style.ratio));
+			float peak = 0.0f;
+			for (const float value : stretched->left)
+				peak = std::max(peak, std::abs(value));
+			CHECK(peak > 0.1f);
+			CHECK(peak < 1.5f);
+		}
+}
+
 TEST_CASE("the warp loader stretches a sample once for each warp style", "[unit]")
 {
 	// A new mode or formant is a new stretch of the same sample at the same ratio (#1122).

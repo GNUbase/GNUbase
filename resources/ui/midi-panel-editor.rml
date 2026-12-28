@@ -8,15 +8,16 @@
      snapped to the raster when Use Raster is on), resized with their handles, aligned and spaced evenly, sent to
      front or background, and cut, copied, pasted and deleted. Add Control adds an object of the chosen kind; Remove
      takes the selected ones out; Apply writes the panel with midiDevice.set, which refuses what isn't valid. The
-     controls' rows below the edit area are the Control Parameter Assignment: a row per control, and a double click
-     on an object opens its row. -->
+     controls' rows below the edit area are the Control Parameter Assignment: a row per control, which can take a
+     parameter of the device (midi-device-structure.rml) in place of a controller and a range, and a double click on
+     an object opens its row. -->
 <rml>
 <head>
 	<title>Edit Panel</title>
 	<style>
 		dialog
 		{
-			width: 600dp;
+			width: 620dp;
 		}
 
 		.row
@@ -168,12 +169,17 @@
 
 		.control-row input.control-name, .control-head .control-name
 		{
-			width: 130dp;
+			width: 104dp;
 		}
 
-		.control-row input.control-color, .control-head .control-color
+		.control-row select.control-parameter, .control-head .control-parameter
 		{
-			width: 238dp;
+			width: 80dp;
+		}
+
+		.control-row input.control-color, .control-row select.control-parameter.assigned
+		{
+			width: 312dp;
 		}
 
 		.control-row select.control-kind, .control-head .control-kind
@@ -181,7 +187,7 @@
 			width: 72dp;
 		}
 
-		.control-row.removed
+		.control-row.removed, .control-number.removed
 		{
 			display: none;
 		}
@@ -222,7 +228,10 @@
 		-- While the rows and the edit area are made again: making the rows fires the kind list's onchange, which
 		-- must not start the render again from inside itself.
 		local rendering = false
-		local fields = {"name", "kind", "controller", "min", "max", "default", "color"}
+		local fields = {"name", "kind", "controller", "min", "max", "default", "color", "assigned"}
+		-- The device's parameters that a control can have: {node, parameter}. A control's assigned is the index of
+		-- its own as text, 0 for a controller of its own.
+		local parameters = {}
 		local kinds = {"knob", "fader", "dataEntry", "switch", "label", "background"}
 		-- The size a new object of each kind gets, in dp, the same the panel's window and the Device Panel
 		-- sections give a control without a size of its own; a background gets the panel's size.
@@ -414,8 +423,19 @@
 					'" field="color" value="' .. escape(control.color or "") .. '" title="' ..
 					escape(translate("panelEditor.color")) .. '"/>'
 				elseif control.kind ~= "label" then
+					local options = {'<option value="0">' .. escape(translate("panelEditor.controller")) .. "</option>"}
+					for p, each in ipairs(parameters) do
+						options[#options + 1] = '<option value="' .. p .. '"' ..
+							(control.assigned == tostring(p) and " selected" or "") .. ' data-i18n-user="">' ..
+							escape((each.node ~= "" and each.node .. "/" or "") .. each.parameter) .. "</option>"
+					end
+					local assigned = parameters[tonumber(control.assigned)] ~= nil
+					cells[#cells + 1] = '<select class="control-parameter' .. (assigned and " assigned" or "") ..
+						'" control="' .. i .. '" field="assigned" title="' .. escape(translate("panelEditor.parameter")) ..
+						'" onchange="PanelEditor.assign(document, event)">' .. table.concat(options) .. "</select>"
 					for _, field in ipairs({"controller", "min", "max", "default"}) do
-						cells[#cells + 1] = '<input type="text" class="text" control="' .. i .. '" field="' .. field ..
+						cells[#cells + 1] = '<input type="text" class="text control-number' ..
+							(assigned and " removed" or "") .. '" control="' .. i .. '" field="' .. field ..
 							'" value="' .. escape(control[field]) .. '" title="' .. escape(translate("panelEditor." .. field)) ..
 							'"/>'
 					end
@@ -478,6 +498,16 @@
 					escape(translate("panelEditor." .. kind)) .. "</option>"
 			end
 			document:GetElementById("new-control-kind").inner_rml = table.concat(options)
+			parameters = {}
+			local nodes = {}
+			for _, node in ipairs(device(document).nodes or {}) do
+				nodes[node.path] = node
+			end
+			for _, node in ipairs(device(document).nodes or {}) do
+				for _, parameter in ipairs((nodes[node.sameAs] or node).parameters or {}) do
+					parameters[#parameters + 1] = {node = node.path, parameter = parameter.name}
+				end
+			end
 			controls = {}
 			selected = {}
 			-- A control the panel doesn't place (a panel made before places were a thing) gets one, one
@@ -489,6 +519,12 @@
 				for _, field in ipairs(fields) do
 					controls[i][field] = tostring(control[field] or (field == "kind" and "knob" or field == "min" and 0 or
 						field == "max" and 127 or field == "controller" and 0 or ""))
+				end
+				controls[i].assigned = "0"
+				for p, each in ipairs(parameters) do
+					if each.parameter == control.parameter and each.node == (control.node or "") then
+						controls[i].assigned = tostring(p)
+					end
 				end
 				if controls[i].x == nil or controls[i].y == nil then
 					local w, h = sizeOf(document, controls[i])
@@ -528,6 +564,20 @@
 			end
 		end
 
+		-- A control got a parameter of the device, or a controller of its own again: its numbers go or come back.
+		function PanelEditor.assign(document, event)
+			if rendering then
+				return
+			end
+			local list = event.current_element
+			local index = list:GetAttribute("control")
+			local assigned = parameters[tonumber(list:GetAttribute("value"))] ~= nil
+			list:SetClass("assigned", assigned)
+			for _, field in ipairs({"controller", "min", "max", "default"}) do
+				document:QuerySelector('[control="' .. index .. '"][field="' .. field .. '"]'):SetClass("removed", assigned)
+			end
+		end
+
 		function PanelEditor.add(document)
 			collect(document)
 			local kind = value(document, "#new-control-kind")
@@ -547,7 +597,7 @@
 				defaultSize[kind] and defaultSize[kind][2] or panelHeight(document)
 			local placed = #controls
 			local control = {name = translate("panelEditor.newControl") .. " " .. number, kind = kind,
-				controller = tostring(controller), min = "0", max = "127", default = "", color = "",
+				controller = tostring(controller), min = "0", max = "127", default = "", color = "", assigned = "0",
 				x = 8 + 16 * placed, y = 8 + 16 * placed, width = w, height = h}
 			if control.x + w > panelWidth(document) then
 				control.x = 8
@@ -1108,6 +1158,10 @@
 							if control.color ~= nil and control.color ~= "" then
 								entry.color = control.color
 							end
+						elseif control.kind ~= "label" and parameters[tonumber(control.assigned)] ~= nil then
+							local assigned = parameters[tonumber(control.assigned)]
+							entry.parameter = assigned.parameter
+							entry.node = assigned.node ~= "" and assigned.node or nil
 						elseif control.kind ~= "label" then
 							entry.controller = number(control.controller)
 							entry.min = number(control.min, true)
@@ -1194,6 +1248,7 @@
 		<div class="row control-head">
 			<span class="control-name" data-i18n="common.name">Name</span>
 			<span class="control-kind" data-i18n="panelEditor.kind">Kind</span>
+			<span class="control-parameter" data-i18n="panelEditor.parameter">Parameter</span>
 			<span data-i18n="panelEditor.controller">Controller</span>
 			<span data-i18n="panelEditor.min">Min</span>
 			<span data-i18n="panelEditor.max">Max</span>

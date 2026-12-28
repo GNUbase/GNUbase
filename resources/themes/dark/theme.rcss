@@ -1279,6 +1279,65 @@
 		color: #b7bbc0;
 		font-size: 8dp;
 	}
+	panner
+	{
+		background-color: #151617;
+		border-radius: 3dp;
+	}
+	panner curve.panner-room
+	{
+		stroke-color: #484c50;
+		stroke-width: 1dp;
+	}
+	panner curve.panner-overview-lines
+	{
+		stroke-color: #b7bbc0;
+		stroke-width: 1dp;
+	}
+	panner .panner-handle
+	{
+		background-color: #5ea7b3;
+	}
+	panner .panner-side.left
+	{
+		background-color: #cda85f;
+	}
+	panner .panner-side.right
+	{
+		background-color: #d76a73;
+	}
+	panner .panner-effective
+	{
+		background-color: #b7bbc0;
+	}
+	panner .panner-speaker
+	{
+		color: #f3f4f5;
+		background-color: #292c2f;
+		border-width: 1dp;
+		border-color: #484c50;
+		border-radius: 3dp;
+		font-size: 8dp;
+	}
+	panner .panner-speaker.solo
+	{
+		color: #151617;
+		background-color: #5ea7b3;
+		border-color: #5ea7b3;
+	}
+	panner .panner-speaker.muted
+	{
+		color: #151617;
+		background-color: #cda85f;
+		border-color: #cda85f;
+	}
+	panner .panner-speaker.disabled
+	{
+		color: #b7bbc0;
+		background-color: #292c2f;
+		border-color: #484c50;
+		opacity: .6;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
@@ -1991,6 +2050,10 @@
 	{
 		color: #d76a73;
 	}
+	.modulators-message.error
+	{
+		color: #d76a73;
+	}
 	.ds-display, .sa-graph
 	{
 		background-color: #1e2022;
@@ -2163,6 +2226,10 @@
 	{
 		background-color: #1e2022;
 	}
+	.docking .strip, .docking .toolbar
+	{
+		border-color: #6f7377;
+	}
 	.docking .strip-grip
 	{
 		background-color: #484c50;
@@ -2264,6 +2331,12 @@
 	{
 		color: #d76a73;
 	}
+	.media-rack .media-selection
+	{
+		border-width: 1dp;
+		border-color: #f3f4f5;
+		background-color: #f3f4f533;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
 		color: #b7bbc0;
@@ -2331,9 +2404,19 @@
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
+	{
+		font-size: 11dp;
+	}
 	menuitem .menu-keys
 	{
 		color: #b7bbc0;
+	}
+	.name-tag
+	{
+		color: #b7bbc0;
+		border-color: #484c50;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{

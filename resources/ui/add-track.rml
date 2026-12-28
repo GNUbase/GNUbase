@@ -139,9 +139,15 @@
 			return labels[name] or name
 		end
 
-		local function option(value, text, selected, userData)
+		local function option(value, text, selected, userData, tag)
 			return '<option value="' .. escape(value) .. '"' .. (selected and " selected" or "") ..
-				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. "</option>"
+				(userData and ' data-i18n-user=""' or "") .. ">" .. escape(text) .. (tag or "") .. "</option>"
+		end
+
+		-- An instrument's format as a tag beside its name; processor.list's have none, they are built in.
+		local function formatTag(plugin)
+			local name = plugin.format and plugin.format:upper() or gnubase.ui.translate{id="plugin.builtIn"}
+			return ' <span class="name-tag">' .. escape(name) .. "</span>"
 		end
 
 		local function dropdown(id, options)
@@ -259,7 +265,7 @@
 			instrument = function()
 				local options = {option("", gnubase.ui.translate{id="addTrack.noInstrument"}, true)}
 				for _, processor in ipairs(dialog.instruments) do
-					options[#options + 1] = option(processor.id, processor.name, false, true)
+					options[#options + 1] = option(processor.id, processor.name, false, true, formatTag(processor))
 				end
 				return field(gnubase.ui.translate{id="addTrack.instrument"}, dropdown("track-instrument", options))
 			end,

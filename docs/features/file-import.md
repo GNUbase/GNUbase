@@ -78,7 +78,7 @@ files starts and ends where their edit list says, so it stays in time with the p
 priming. Other codecs are refused by name.
 
 `AudioFileInfo::movie` marks PCM and MP3 from a video file, so that an import always writes the audio into a WAV file in
-the media folder, as it does AAC. The video itself is not imported (#198).
+the media folder, as it does AAC. The video itself is not imported yet ([video.md](video.md#not-yet)).
 
 - **File > Import > Audio from Video File...** (`file.importVideoAudio`) imports onto the selected track at the project
   cursor, as Audio File does, with the Import Options dialog or its settings.
@@ -178,14 +178,15 @@ All of it is the one undo step of the import.
   of a track that doesn't take them (an audio file on a MIDI track's row, a MIDI file on an audio track's row or,
   without Import Dropped File as Single Part, on a MIDI track's row), onto new tracks. Agents and UI tests drop files
   with `ui_drop` (`ui::Automation::drop`).
-- MIDI files (`.mid`, `.midi`, `.smf`) are imported at once, with the MIDI import preferences below, where they are
-  dropped; with Import Dropped File as Single Part into one part, on the MIDI or instrument track of the lane under the
-  mouse or of the track list row, or on a new track elsewhere. Audio files open the **Import Options** dialog
-  (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project Sample Rate, Split Channels and
-  Import Files on One Track. The first three are disabled while the project has no media folder (`project.location`), the last
-  for a single file and for files dropped on a track, which all go on it. Split Channels has the Name Format pop-up
-  (`nameFormat`), disabled with it. OK sends `audioFile.import`. The dialog takes its title, labels, drop-down choices
-  and buttons from the string table (`importOptions.*` and `common.*`, [localization.md](localization.md)).
+- MIDI files (`.mid`, `.midi`, `.smf`, and `.midiloop` from the media rack) are imported at once, with the MIDI import
+  preferences below, where they are dropped; with Import Dropped File as Single Part into one part, on the MIDI or
+  instrument track of the lane under the mouse or of the track list row, or on a new track elsewhere. Audio files open
+  the **Import Options** dialog (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project
+  Sample Rate, Split Channels and Import Files on One Track. The first three are disabled while the project has no media
+  folder (`project.location`), the last for a single file and for files dropped on a track, which all go on it. Split
+  Channels has the Name Format pop-up (`nameFormat`), disabled with it. OK sends `audioFile.import`. The dialog takes
+  its title, labels, drop-down choices and buttons from the string table (`importOptions.*` and `common.*`,
+  [localization.md](localization.md)).
 
 ## Import preferences
 

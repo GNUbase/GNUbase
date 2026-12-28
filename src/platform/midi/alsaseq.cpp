@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform/midi/alsaseq.h"
 
+#include "platform/midi/queueclock.h"
+
 #include <alsa/asoundlib.h>
 #include <poll.h>
 
@@ -227,7 +229,10 @@ namespace gnubase::midi
 				snd_seq_delete_simple_port(m_seq, port);
 			}
 
-			// To the port's subscriber, now or through the queue.
+			// To the port's subscriber, through the queue, which sorts by absolute time and keeps the order of one
+			// time: a delay from the queue's now would count from its timer's last tick, so of two messages due at the
+			// same time the one sent later would leave first (#3147). Late ones go through it too, as they would
+			// overtake what it still holds; it passes on at once what has a time that has passed.
 			void send(int port, const audio::MidiMessage& message, HostTime time)
 			{
 				const int size =
@@ -243,18 +248,18 @@ namespace gnubase::midi
 					return;
 				snd_seq_ev_set_source(&event, port);
 				snd_seq_ev_set_subs(&event);
-				const HostTime ahead = time - hostTime();
-				if (ahead <= 0)
+				readQueueClock(m_seq);
+				const HostTime now = hostTime();
+				const HostTime at = m_queueClock.schedule(time, now);
+				const snd_seq_real_time_t queueTime{
+					static_cast<unsigned>(at / 1000000000), static_cast<unsigned>(at % 1000000000)};
+				snd_seq_ev_schedule_real(&event, m_queue, 0, &queueTime);
+				if (snd_seq_event_output_direct(m_seq, &event) < 0 && time <= now)
 				{
+					// The queue has no room left: better out of order than lost, a note-off above all.
 					snd_seq_ev_set_direct(&event);
+					snd_seq_event_output_direct(m_seq, &event);
 				}
-				else
-				{
-					const snd_seq_real_time_t delay{
-						static_cast<unsigned>(ahead / 1000000000), static_cast<unsigned>(ahead % 1000000000)};
-					snd_seq_ev_schedule_real(&event, m_queue, 1, &delay); // relative to the queue's now
-				}
-				snd_seq_event_output_direct(m_seq, &event);
 			}
 
 			// Waits until the queue has delivered the client's events, whose cells in its output pool are free then.
@@ -298,6 +303,8 @@ namespace gnubase::midi
 						throw failure("cannot allocate a queue", m_queue);
 					snd_seq_start_queue(seq, m_queue, nullptr);
 					snd_seq_drain_output(seq);
+					if (const int error = readQueueClock(seq); error < 0)
+						throw failure("cannot read the queue's clock", error);
 					if (snd_midi_event_new(g_sysexDecode, &m_decoder) < 0 || snd_midi_event_new(16, &m_encoder) < 0)
 						throw std::bad_alloc();
 					snd_midi_event_no_status(m_decoder, 1);
@@ -315,6 +322,21 @@ namespace gnubase::midi
 				}
 				m_seq = seq;
 				m_reader = std::thread([this] { read(); });
+			}
+
+			// Compares the queue's clock with the host's; the mapping stays as it is if that fails.
+			int readQueueClock(snd_seq_t* seq) noexcept
+			{
+				snd_seq_queue_status_t* status = nullptr;
+				snd_seq_queue_status_alloca(&status);
+				const HostTime before = hostTime();
+				const int error = snd_seq_get_queue_status(seq, m_queue, status);
+				const HostTime after = hostTime();
+				if (error < 0)
+					return error;
+				const snd_seq_real_time_t* time = snd_seq_queue_status_get_real_time(status);
+				m_queueClock.read(before, (static_cast<HostTime>(time->tv_sec) * 1000000000) + time->tv_nsec, after);
+				return 0;
 			}
 
 			int createPort(const char* name, unsigned caps)
@@ -414,6 +436,7 @@ namespace gnubase::midi
 			snd_seq_t* m_seq = nullptr;
 			int m_announcements = -1;
 			int m_queue = -1;
+			QueueClock m_queueClock;                    // of all ports; guarded by m_mutex
 			snd_midi_event_t* m_encoder = nullptr;      // guarded by m_mutex
 			snd_midi_event_t* m_decoder = nullptr;      // the reader's
 			std::map<std::pair<int, int>, int> m_exits; // how often a client's port went; guarded by m_mutex

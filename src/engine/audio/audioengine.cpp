@@ -51,7 +51,7 @@ namespace gnubase::engine
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
-		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the streams before an offline block
+		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
@@ -143,7 +143,7 @@ namespace gnubase::engine
 				"punchInPosition": {"type": "integer"}, "punchOutPosition": {"type": "integer"},
 				"preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
 				"postRoll": {"type": "boolean"}, "postRollAmount": {"type": "integer"},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string", "enum": ["keepHistory", "cycleHistoryReplace", "replace"]},
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
@@ -157,7 +157,7 @@ namespace gnubase::engine
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
-				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
+				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "videoFollowsEditing", "audioRecordMode",
 				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting",
 				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
@@ -769,6 +769,13 @@ namespace gnubase::engine
 			m_cueThread.join();
 	}
 
+	void AudioEngine::setOpenFile(Playback::OpenFile open)
+	{
+		m_playback.setOpenFile(open);
+		m_audition.setOpenFile(open);
+		m_openFile = std::move(open);
+	}
+
 	void AudioEngine::render(uint64_t frames, const std::function<void(uint32_t)>& rendered)
 	{
 		// Block by block, each after its streams are positioned and buffered: the same output every time. Between
@@ -834,6 +841,33 @@ namespace gnubase::engine
 				throw CommandError("the render gave up waiting for the samplers' samples to be read: " + files);
 			logging::warning("The render still waits for the samplers' samples to be read: {}", files);
 		}
+		// Frames that a disk doesn't deliver in time would be silence in the file: the render fails instead (#3193).
+		const auto waitForStreams = [this](auto& streams)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + m_offlineStreamWait.load();
+			for (;;)
+			{
+				const auto left = std::max(std::chrono::milliseconds(0),
+					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+				// A render job checks for cancellation meanwhile.
+				const bool buffered = streams.waitUntilBuffered(
+					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
+				// If this throws, a job's private engine goes with it, which must not wait for the read either.
+				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
+				if (buffered)
+					return;
+				if (m_renderJob != nullptr)
+					m_renderJob->checkCancelled();
+				if (left > std::chrono::milliseconds(0))
+					continue;
+				std::string files;
+				for (const std::string& file : streams.unbuffered())
+					files += (files.empty() ? "" : ", ") + file;
+				if (files.empty()) // it answered just now
+					continue;
+				throw CommandError("the render gave up waiting for audio files to be read: " + files);
+			}
+		};
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
@@ -846,8 +880,8 @@ namespace gnubase::engine
 			if (chaseSequence != 0)
 				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
-			m_playback.waitUntilBuffered(g_offlineWait);
-			m_audition.waitUntilBuffered(g_offlineWait);
+			waitForStreams(m_playback);
+			waitForStreams(m_audition);
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
@@ -2894,8 +2928,8 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
-			const Panning panning{
-				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned, decodeGains};
+			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
+				channel.panned, decodeGains, channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -3114,6 +3148,37 @@ namespace gnubase::engine
 					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
 				if (destination.instrumentSlot)
 					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
+				// A modulator's side-chain sources (#187, pp. 1075-1076): the channel's own node gets them, at the port
+				// of the modulator's place among the channel's; their gain state is past the slots' and the hosted
+				// instrument's.
+				for (size_t m = 0; m < destination.modulators.size() && m < g_maxModulators; ++m)
+				{
+					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
+					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
+						++sourceIndex)
+					{
+						const RenderSideChainSource& sideChain = sources[sourceIndex];
+						if (sideChain.channel != static_cast<int>(i))
+							continue;
+						if (sideChain.preFader && !tap)
+						{
+							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+							fader->tapPreFader(tap, m_mutePreSends);
+						}
+						while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
+							++sendNode;
+						if (sendNode >= desc.nodes.size())
+							break; // no send node for it: the graph didn't make one
+						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
@@ -3411,7 +3476,8 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+			{
+				Json entry = {{"id", parameter.info.id}, {"name", parameter.info.name},
 					{"module", parameter.info.module}, {"unit", parameter.info.unit},
 					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
 					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
@@ -3420,7 +3486,11 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}};
+				if (parameter.known)
+					entry["set"] = parameter.set ? Json(*parameter.set) : Json(nullptr);
+				list.push_back(std::move(entry));
+			}
 			return list;
 		}
 	}
@@ -3555,10 +3625,16 @@ namespace gnubase::engine
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
 				source->liveControls()->addTo(live, true);
-			// In an MPE zone all of them share the manager channel.
+			// In an MPE zone all of them share its manager channel.
 			if (port.mpe->on())
 				for (uint16_t& bits : live)
-					bits = static_cast<uint16_t>(bits != 0 ? 1U << port.mpe->controlChannel(0) : 0U);
+				{
+					uint32_t managers = 0;
+					for (uint8_t channel = 0; channel < 16; ++channel)
+						if ((bits & (1U << channel)) != 0)
+							managers |= 1U << port.mpe->controlChannel(channel);
+					bits = static_cast<uint16_t>(managers);
+				}
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
@@ -5594,7 +5670,8 @@ namespace gnubase::engine
 			{"audio.render", 1,
 				"Offline mode: processes the given number of frames as fast as possible, then returns. Only the dummy "
 				"device, and only while it is stopped. First it waits for the samplers' samples to be read, logging a "
-				"warning that names the files every 30 s, and fails naming them after 10 minutes.",
+				"warning that names the files every 30 s, and fails naming them after 10 minutes. Before each block it "
+				"waits up to 30 s for the audio files it plays to be read, and fails naming those that weren't.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["frames"],
 					"properties": {"frames": {"type": "integer"}}})"),
 				statusSchema(), false},
@@ -6141,6 +6218,7 @@ namespace gnubase::engine
 			{"punchOutPosition", settings.punchOutPoint()}, {"preRoll", settings.preRoll},
 			{"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
 			{"postRollAmount", settings.postRollAmount}, {"metronome", settings.metronome},
+			{"videoFollowsEditing", settings.videoFollowsEditing},
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
@@ -6308,10 +6386,12 @@ namespace gnubase::engine
 		mode("transport.midiRecordMode", g_midiRecordModes, settings.midiRecordMode);
 		mode("transport.midiCycleRecordMode", g_midiCycleRecordModes, settings.midiCycleRecordMode);
 		settings.returnToStart = m_settings.get(settings::g_transportReturnToStart);
+		settings.videoFollowsEditing = m_settings.get(settings::g_transportVideoFollowsEditing);
 		if (settings.startMode == current.startMode && settings.audioRecordMode == current.audioRecordMode &&
 			settings.midiRecordMode == current.midiRecordMode &&
 			settings.midiCycleRecordMode == current.midiCycleRecordMode &&
-			settings.returnToStart == current.returnToStart)
+			settings.returnToStart == current.returnToStart &&
+			settings.videoFollowsEditing == current.videoFollowsEditing)
 			return;
 		sent(m_transport.set(settings));
 		m_transportMoved = true;
@@ -6322,6 +6402,7 @@ namespace gnubase::engine
 		const TransportSettings& settings = m_transport.settings();
 		Json modes = {{"transport.startMode", startModeName(settings.startMode)},
 			{"transport.returnToStart", settings.returnToStart},
+			{"transport.videoFollowsEditing", settings.videoFollowsEditing},
 			{"transport.audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"transport.midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"transport.midiCycleRecordMode",
@@ -6626,6 +6707,7 @@ namespace gnubase::engine
 					std::string(name) + " must be 0 to " + std::to_string(g_maxRollAmount) + " samples");
 			}
 		settings.metronome = parameters.value("metronome", settings.metronome);
+		settings.videoFollowsEditing = parameters.value("videoFollowsEditing", settings.videoFollowsEditing);
 		settings.lockRecord = parameters.value("lockRecord", settings.lockRecord);
 		if (const auto mode = parameters.find("startMode"); mode != parameters.end())
 		{
@@ -6900,7 +6982,9 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart, videoFollowsEditing "
+			"(see "
+			"transport.set), "
 			"or record (on "
 			"as transport.record, "
 			"off punches out, or with recordMode reRecord starts the recording again as transport.record does, or "
@@ -6909,7 +6993,7 @@ namespace gnubase::engine
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
 				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome",
-					"returnToStart", "record"]},
+					"returnToStart", "videoFollowsEditing", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -6946,6 +7030,8 @@ namespace gnubase::engine
 						value = &settings.postRoll;
 					else if (setting == "returnToStart")
 						value = &settings.returnToStart;
+					else if (setting == "videoFollowsEditing")
+						value = &settings.videoFollowsEditing;
 					*value = !*value;
 					setTransportSettings(settings);
 					return;
@@ -7021,7 +7107,7 @@ namespace gnubase::engine
 				"lockPunchToLocators": {"type": "boolean"}, "preRoll": {"type": "boolean"},
 				"preRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000}, "postRoll": {"type": "boolean"},
 				"postRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string"}, "midiRecordMode": {"type": "string"},
 				"midiCycleRecordMode": {"type": "string"},
 				"recordMode": {"type": "string"}, "recordStart": {"type": "string"},

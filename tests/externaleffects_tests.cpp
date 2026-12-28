@@ -384,6 +384,41 @@ TEST_CASE("external effects are kept in the user settings, and a project keeps o
 	CHECK(rig.play().at(g_roundTrip + 500) == ramp(500));
 }
 
+TEST_CASE("an external effect's settings are kept as a favorite and set up again from it", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	const Json unit = {{"name", "Multi"}};
+	CHECK_THAT(reject(client, "externalEffect.saveFavorite", unit), ContainsSubstring("no external effect Multi"));
+	CHECK_THAT(reject(client, "externalEffect.applyFavorite", unit), ContainsSubstring("no external effect favorite"));
+	CHECK_THAT(reject(client, "externalEffect.removeFavorite", unit), ContainsSubstring("no external effect favorite"));
+	rig.addEffect("Multi");
+	run(client, "externalEffect.set", {{"name", "Multi"}, {"delay", 3.0}, {"returnGain", -6.0}});
+	const Json kept = run(client, "externalEffect.saveFavorite", unit).at("effect");
+	CHECK(kept.at("delay") == 3.0);
+	CHECK(run(client, "externalEffect.list").at("favorites") == Json::array({kept}));
+
+	// Neither a change of the effect nor its removal touches the favorite, which replaces the settings or sets the
+	// effect up again.
+	run(client, "externalEffect.set", {{"name", "Multi"}, {"sendPorts", {""}}, {"delay", 0.0}});
+	CHECK(run(client, "externalEffect.applyFavorite", unit).at("effect") == kept);
+	const auto effect = [&client] { return client.call("settings.get", {{"key", "audio.externalEffects"}}).value; };
+	CHECK(effect().at("value").at("Multi").at("sendPorts") == kept.at("sendPorts"));
+	CHECK(effect().at("value").at("Multi").at("delay") == 3.0);
+	run(client, "externalEffect.remove", unit);
+	CHECK(effect().at("value").empty());
+	run(client, "externalEffect.applyFavorite", unit);
+	CHECK(effect().at("value").at("Multi").at("returnGain") == -6.0);
+
+	// Another engine on the same settings has it, until it is removed.
+	Engine second(gnubase::audio::makeBackends(), rig.dir.path());
+	Client other(second);
+	CHECK(run(other, "externalEffect.list").at("favorites") == Json::array({kept}));
+	run(client, "externalEffect.removeFavorite", unit);
+	CHECK(run(client, "externalEffect.list").at("favorites").empty());
+	CHECK(run(client, "externalEffect.list").at("effects").size() == 1);
+}
+
 TEST_CASE("an export through an external effect is refused instead of leaving it out", "[integration]")
 {
 	Rig rig;

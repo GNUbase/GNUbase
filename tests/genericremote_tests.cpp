@@ -13,6 +13,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -71,6 +74,14 @@ namespace
 	{
 		return {{"target", {{"type", "parameter"}, {"channel", channel}, {"target", {{"type", type}}}}},
 			{"pushButton", pushButton}, {"toggle", toggle}, {"notAutomated", false}};
+	}
+
+	// The volume of the bus at a position among the top-level busses of a direction.
+	Json busAssignment(const std::string& direction, int position)
+	{
+		Json assignment = parameterAssignment(position, "volume");
+		assignment["target"]["bus"] = direction;
+		return assignment;
 	}
 
 	Json transmitting(Json control)
@@ -143,6 +154,48 @@ namespace
 		return parameterOf(client, track, "pan").at("value").get<double>();
 	}
 
+	TestTrack addMidiTrack(Client& client)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}});
+		return {added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>(),
+			run(client, "project.get").at("tracks").size() - 1};
+	}
+
+	// A MIDI channel's midiVolume or midiPan.
+	Json midiOf(Client& client, const TestTrack& track, const std::string& key)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == track.channel)
+				return channel.at(key);
+		return nullptr;
+	}
+
+	// The top-level busses of a direction, which is what an assignment counts.
+	std::vector<ObjectId> bussesOf(Client& client, const std::string& direction)
+	{
+		std::vector<ObjectId> found;
+		const Json project = run(client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == direction && bus.at("parent") == 0)
+				found.push_back(bus.at("id").get<ObjectId>());
+		return found;
+	}
+
+	ObjectId addBus(Client& client, const Json& parameters)
+	{
+		return run(client, "bus.add", parameters).at("bus").at("id").get<ObjectId>();
+	}
+
+	double volumeOf(Client& client, ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("id") == id)
+				return bus.at("volume").get<double>();
+		return 1000.0; // no such bus
+	}
+
 	void input(Client& client, const Json& events)
 	{
 		run(client, "genericRemote.remoteInput", {{"events", events}});
@@ -153,6 +206,21 @@ namespace
 	void inputAt(Client& client, double time, const Json& events)
 	{
 		run(client, "genericRemote.remoteInput", {{"time", time}, {"events", events}});
+	}
+
+	Json toggling(const char* setting)
+	{
+		return commandAssignment("transport.toggle", {{"setting", setting}});
+	}
+
+	// The notes from 1 on as buttons with a light, one for each assignment.
+	void lights(Client& client, const Json& assignments)
+	{
+		Json controls = Json::array();
+		for (size_t index = 0; index < assignments.size(); ++index)
+			controls.push_back(transmitting(control("noteOn", static_cast<int>(index) + 1)));
+		setup(client, controls, assignments);
+		run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
 	}
 }
 
@@ -833,7 +901,7 @@ TEST_CASE("the generic remote's setup file brings its controls and banks back", 
 	const Json banks =
 		Json::array({Json{{"name", "Faders <1>"},
 						 {"assignments", Json::array({quiet, nullptr, parameterAssignment(nullptr, "mute")})}},
-			Json{{"name", "Bank 2"}, {"assignments", Json::array({nullptr, nullptr, nullptr})}}});
+			Json{{"name", "Bank 2"}, {"assignments", Json::array({nullptr, busAssignment("input", 1), nullptr})}}});
 	run(client, "genericRemote.set",
 		{{"input", "dummy/in/Keys"}, {"controls", controls}, {"banks", banks}, {"bank", 1}});
 	const std::string file = (dir.path() / "remote.xml").u8string();
@@ -886,4 +954,573 @@ TEST_CASE("a setup saved before the MIDI output and the new flags loads with the
 	REQUIRE(loaded.at("controls").size() == 1);
 	CHECK(loaded.at("controls")[0].at("transmit") == false);
 	CHECK(loaded.at("banks")[0].at("assignments")[0].at("notAutomated") == false);
+}
+
+TEST_CASE("a control moves the volume of a bus, named by its position among the busses of its direction", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const ObjectId second = addBus(client, {{"direction", "output"}});
+	const ObjectId in = addBus(client, {{"direction", "input"}});
+	const ObjectId first = bussesOf(client, "output").front();
+	REQUIRE(first != second);
+	// A bus just added is the last one of its direction.
+	const auto last = [&](const char* direction) { return static_cast<int>(bussesOf(client, direction).size()) - 1; };
+	const double top = run(client, "project.get").at("maxVolume").get<double>();
+	const auto volume = [&](double position) { return Approx(-144.0 + ((top + 144.0) * position)); };
+	setup(client,
+		Json::array({control("cc", 1), control("pitchBend", 0, true, false, false, 16383), control("cc", 3),
+			control("cc", 4, true, true), control("cc", 5, true, false, true)}),
+		Json::array({busAssignment("output", 0), busAssignment("output", last("output")),
+			busAssignment("input", last("input")), busAssignment("output", 0), busAssignment("output", 0)}));
+	run(client, "genericRemote.set", {{"autoSelect", true}});
+
+	// Over the fader's range, from silence to the project's maximum volume, in 7 or 14 bits.
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(volumeOf(client, first) == volume(1.0));
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(volumeOf(client, first) == volume(0.0));
+	input(client, Json::array({message(0xE0, 0, 1, 100)}));
+	CHECK(volumeOf(client, second) == volume(12801.0 / 16383.0));
+	input(client, Json::array({message(0xB0, 0, 3, 64)}));
+	CHECK(volumeOf(client, in) == volume(64.0 / 127.0));
+	CHECK(parameterOf(client, track, "volume").at("value") == 0.0);
+	CHECK(run(client, "genericRemote.setup").at("track").is_null()); // a bus has no track for Auto Select
+
+	// Relative, one undo step per movement and pick-up, as for a channel's parameters.
+	inputAt(client, 100000.0, Json::array({message(0xB0, 0, 4, 10), message(0xB0, 0, 4, 0x40 | 5)}));
+	CHECK(volumeOf(client, first) == volume(5.0 / 127.0));
+	run(client, "history.undo");
+	CHECK(volumeOf(client, first) == volume(0.0));
+	run(client, "bus.set", {{"bus", first}, {"volume", 0.0}});
+	input(client, Json::array({message(0xB0, 0, 5, 0), message(0xB0, 0, 5, 60)}));
+	CHECK(volumeOf(client, first) == 0.0);
+	input(client, Json::array({message(0xB0, 0, 5, 127)}));
+	CHECK(volumeOf(client, first) == volume(1.0));
+
+	// A child bus isn't counted, a removed bus moves those after it up, and a position past the last does nothing.
+	run(client, "bus.set", {{"bus", second}, {"volume", 0.0}});
+	const ObjectId child = addBus(client, {{"parent", first}, {"format", "mono"}, {"parentChannels", {0}}});
+	const ObjectId third = addBus(client, {{"direction", "output"}});
+	const int position = last("output");
+	setup(client, Json::array({control("cc", 1)}), Json::array({busAssignment("output", position)}));
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(volumeOf(client, third) == volume(0.0));
+	CHECK(volumeOf(client, child) == 0.0);
+	run(client, "bus.remove", {{"bus", first}});
+	const size_t steps = run(client, "history.get").at("position").get<size_t>();
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(volumeOf(client, third) == volume(0.0));
+	CHECK(volumeOf(client, second) == 0.0);
+	CHECK(run(client, "history.get").at("position").get<size_t>() == steps);
+	setup(client, Json::array({control("cc", 1)}), Json::array({busAssignment("output", position - 1)}));
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(volumeOf(client, third) == volume(1.0));
+
+	// Refused: a bus without its position, and what no bus has.
+	const auto refused = [&](const Json& assignment)
+	{
+		return reject(client, "genericRemote.set",
+			{{"banks", Json::array({Json{{"name", "x"}, {"assignments", Json::array({assignment})}}})}});
+	};
+	Json broken = busAssignment("output", 0);
+	broken["target"]["channel"] = nullptr;
+	CHECK_THAT(refused(broken), ContainsSubstring("position"));
+	broken = busAssignment("output", 0);
+	broken["target"]["target"] = {{"type", "pan"}};
+	CHECK_THAT(refused(broken), ContainsSubstring("volume"));
+}
+
+TEST_CASE("a control moves a MIDI track's volume and pan, which are its MIDI controllers", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addMidiTrack(client);
+	setup(client,
+		Json::array({control("cc", 1), control("cc", 2), control("cc", 3, true, false, true),
+			control("cc", 4, true, true), control("pitchBend", 0, true, false, false, 16383)}),
+		Json::array({parameterAssignment(track.position, "volume"), parameterAssignment(nullptr, "pan"),
+			parameterAssignment(track.position, "volume"), parameterAssignment(track.position, "pan"),
+			parameterAssignment(track.position, "volume")}));
+	run(client, "genericRemote.focus", {{"track", track.track}});
+	REQUIRE(midiOf(client, track, "midiVolume").is_null());
+
+	// Without a value the volume counts as the top and the pan as the center: pick-up and turns start there.
+	input(client, Json::array({message(0xB0, 0, 3, 0), message(0xB0, 0, 3, 100)}));
+	CHECK(midiOf(client, track, "midiVolume").is_null());
+	input(client, Json::array({message(0xB0, 0, 4, 3)}));
+	CHECK(midiOf(client, track, "midiPan") == 67);
+	input(client, Json::array({message(0xB0, 0, 3, 127), message(0xB0, 0, 3, 90)}));
+	CHECK(midiOf(client, track, "midiVolume") == 90);
+
+	// Seven bits go through as they are, fourteen are rounded, and a movement is one undo step.
+	inputAt(client, 100000.0, Json::array({message(0xB0, 0, 1, 33), message(0xB0, 0, 2, 0), message(0xB0, 0, 1, 34)}));
+	CHECK(midiOf(client, track, "midiVolume") == 34);
+	CHECK(midiOf(client, track, "midiPan") == 0);
+	run(client, "history.undo");
+	CHECK(midiOf(client, track, "midiVolume") == 90);
+	CHECK(midiOf(client, track, "midiPan") == 67);
+	input(client, Json::array({message(0xE0, 0, 0, 64)}));
+	CHECK(midiOf(client, track, "midiVolume") == 64);
+
+	// What a MIDI channel lacks still does nothing.
+	setup(client, Json::array({control("cc", 1)}), Json::array({parameterAssignment(track.position, "panLeft")}));
+	input(client, Json::array({message(0xB0, 0, 1, 1)}));
+	CHECK(midiOf(client, track, "midiPan") == 67);
+}
+
+TEST_CASE(
+	"faders on the MIDI input move an output bus and a MIDI track, and get both back with Transmit", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "midi.ports");
+	const auto keys = device.backend->openOutput("Keys");
+	const auto send = [&](uint8_t status, uint8_t data1, uint8_t data2)
+	{
+		gnubase::audio::MidiMessage message;
+		message.size = 3;
+		message.bytes = {status, data1, data2};
+		keys->send(message, gnubase::hostTime() - 1000000000);
+		run(client, "audio.render", {{"frames", 64}});
+	};
+	const TestTrack track = addMidiTrack(client);
+	const ObjectId bus = bussesOf(client, "output").front();
+	const double top = run(client, "project.get").at("maxVolume").get<double>();
+	setup(client,
+		Json::array({transmitting(control("cc", 1)), transmitting(control("cc", 2)),
+			transmitting(control("pitchBend", 0, true, false, false, 16383))}),
+		Json::array({busAssignment("output", 0), parameterAssignment(track.position, "volume"),
+			parameterAssignment(track.position, "pan")}),
+		"dummy/in/Keys");
+	run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
+	const auto shown = [&](double volume)
+	{ return static_cast<int>(std::lround((volume + 144.0) / (top + 144.0) * 127.0)); };
+	const int center = static_cast<int>(std::lround(64.0 / 127.0 * 16383.0));
+	CHECK(
+		device.sent() == std::vector<Bytes>{{0xB0, 1, shown(0.0)}, {0xB0, 2, 127}, {0xE0, center & 0x7F, center >> 7}});
+
+	// The controls that move get no echo, the 14-bit one neither, although the pan keeps only 7 bits of its value.
+	send(0xB0, 1, 60);
+	CHECK(volumeOf(client, bus) == Approx(-144.0 + ((top + 144.0) * 60.0 / 127.0)));
+	send(0xB0, 2, 80);
+	CHECK(midiOf(client, track, "midiVolume") == 80);
+	send(0xE0, 1, 20);
+	CHECK(midiOf(client, track, "midiPan") == 20);
+	CHECK(device.sent().empty());
+
+	// Changes elsewhere come back, and so does undo.
+	Client other(*device.engine);
+	run(other, "bus.set", {{"bus", bus}, {"volume", -12.0}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 1, shown(-12.0)}});
+	run(other, "channel.set", {{"channel", track.channel}, {"midiVolume", 5}, {"midiPan", 127}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 2, 5}, {0xE0, 127, 127}});
+	run(other, "history.undo");
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 2, 80}, {0xE0, 20, 20}});
+
+	// What the MIDI track's automation plays shows, too.
+	const Json lane = run(
+		client, "automationLane.add", {{"track", track.track}, {"target", {{"type", "controller"}, {"number", 7}}}});
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", 0.0}}}}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 2, 0}});
+	CHECK(midiOf(client, track, "midiVolume") == 80);
+
+	// A new project shows at once, with 0 for the MIDI track that it hasn't.
+	run(client, "project.new");
+	const std::vector<Bytes> opened = device.sent();
+	CHECK(std::find(opened.begin(), opened.end(), Bytes{0xE0, 0, 0}) != opened.end());
+}
+
+TEST_CASE("the lights of transport and metronome buttons with Transmit follow the program", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	// The controls are the notes 1 to 9. The last two commands have no state to show.
+	const Json functions = Json::array({commandAssignment("transport.play", Json::object()),
+		commandAssignment("transport.toggle", Json::object()), toggling("cycle"), toggling("metronome"),
+		toggling("record"), commandAssignment("transport.set", {{"lockRecord", true}}),
+		commandAssignment("metronome.set", {{"countIn", {{"enabled", true}}}}),
+		commandAssignment("history.undo", Json::object()), commandAssignment("transport.set", {{"left", "cursor"}})});
+	Json controls = Json::array();
+	Json none = Json::array();
+	for (int note = 1; note <= 9; ++note)
+	{
+		controls.push_back(transmitting(control("noteOn", note)));
+		none.push_back(nullptr);
+	}
+	run(client, "genericRemote.set",
+		{{"controls", controls},
+			{"banks",
+				Json::array({Json{{"name", "Transport"}, {"assignments", functions}},
+					Json{{"name", "Empty"}, {"assignments", none}}})},
+			{"bank", 0}, {"output", "dummy/out/Lights"}});
+	CHECK(device.sent() ==
+		std::vector<Bytes>{
+			{0x90, 1, 0}, {0x90, 2, 0}, {0x90, 3, 0}, {0x90, 4, 0}, {0x90, 5, 0}, {0x90, 6, 0}, {0x90, 7, 0}});
+
+	// Another client starts and stops playback and recording, and switches the settings.
+	Client other(*device.engine);
+	run(other, "transport.play");
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 127}, {0x90, 2, 127}});
+	run(other, "transport.stop");
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}});
+	run(other, "transport.record");
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 127}, {0x90, 2, 127}, {0x90, 5, 127}});
+	run(other, "transport.stop");
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}, {0x90, 5, 0}});
+	run(other, "transport.toggle", {{"setting", "metronome"}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 4, 127}});
+	run(other, "transport.set", {{"lockRecord", true}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 6, 127}});
+	run(other, "metronome.set", {{"countIn", {{"enabled", true}}}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 7, 127}});
+
+	// The button itself: a press lights it once, and its release changes nothing.
+	input(client, Json::array({message(0x90, 0, 3, 127), message(0x90, 0, 3, 0)}));
+	CHECK(run(client, "transport.get").at("cycle") == true);
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 127}});
+
+	// A bank without the functions turns their lights off, and the first bank turns them on again.
+	run(client, "genericRemote.set", {{"bank", 1}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 0}, {0x90, 4, 0}, {0x90, 6, 0}, {0x90, 7, 0}});
+	run(client, "genericRemote.set", {{"bank", 0}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 127}, {0x90, 4, 127}, {0x90, 6, 127}, {0x90, 7, 127}});
+}
+
+TEST_CASE(
+	"the record light is on from the count-in or pre-roll on, until a punch out ends the recording", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "settings.set", {{"key", "audio.stopAfterPunchOut"}, {"value", true}});
+	lights(client,
+		Json::array({commandAssignment("transport.toggle", Json::object()), toggling("record"),
+			commandAssignment("transport.set", {{"startMode", "cycleStart"}})}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}, {0x90, 3, 0}});
+
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	run(client, "transport.record");
+	CHECK(run(client, "transport.get").at("countingIn") == true);
+	std::vector<Bytes> sent = device.sent();
+	CHECK(std::find(sent.begin(), sent.end(), Bytes{0x90, 2, 127}) != sent.end());
+	run(client, "transport.stop");
+	sent = device.sent();
+	CHECK(std::find(sent.begin(), sent.end(), Bytes{0x90, 2, 0}) != sent.end());
+	run(client, "metronome.set", {{"countIn", {{"enabled", false}}}});
+
+	// The engine itself starts and ends the recording at the locators, and stops after it.
+	run(client, "transport.set",
+		{{"left", 2400}, {"right", 4800}, {"punchIn", true}, {"punchOut", true}, {"preRoll", true},
+			{"preRollAmount", 1200}});
+	run(client, "transport.locate", {{"position", 2400}});
+	run(client, "transport.record");
+	CHECK(run(client, "transport.get").at("recording") == false);
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 127}, {0x90, 2, 127}});
+	run(client, "audio.render", {{"frames", 1920}});
+	CHECK(run(client, "transport.get").at("recording") == true);
+	CHECK(device.sent().empty());
+	run(client, "audio.render", {{"frames", 4800}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}});
+
+	// A mode lights while it is the one that the command sets.
+	run(client, "transport.set", {{"startMode", "cycleStart"}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 127}});
+	run(client, "transport.set", {{"startMode", "cursor"}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 3, 0}});
+}
+
+TEST_CASE("a device that sends its light's value back doesn't run the command again", "[unit]")
+{
+	Device device;
+	Client& client = *device.client;
+	device.engine->holdClock();
+	lights(client, Json::array({toggling("cycle")}));
+	const auto now = [&]
+	{ return std::chrono::duration<double, std::milli>(device.engine->clock().now().time_since_epoch()).count(); };
+	const auto cycle = [&] { return run(client, "transport.get").at("cycle") == true; };
+	const auto press = [&](double time) { inputAt(client, time, Json::array({message(0x90, 0, 1, 127)})); };
+	const auto release = [&](double time) { inputAt(client, time, Json::array({message(0x80, 0, 1, 0)})); };
+	const auto pause = [&] { device.engine->advanceClock(std::chrono::seconds(1)); };
+
+	// The light's 127 comes back once; the next press counts, and so does one with another value.
+	press(now());
+	press(now() + 5.0);
+	CHECK(cycle());
+	press(now() + 10.0);
+	CHECK(!cycle());
+	pause();
+	run(client, "transport.set", {{"cycle", true}}); // from elsewhere
+	press(now() + 5.0);
+	CHECK(cycle());
+	run(client, "transport.set", {{"cycle", false}});
+	run(client, "transport.set", {{"cycle", true}});
+	inputAt(client, now() + 5.0, Json::array({message(0x90, 0, 1, 100)}));
+	CHECK(!cycle());
+	pause();
+
+	// From a device that sends nothing back, a second press counts: after the release, however soon, and after more
+	// than 100 ms from a button that sends no release.
+	press(now());
+	release(now() + 30.0);
+	press(now() + 60.0);
+	CHECK(!cycle());
+	pause();
+	press(now());
+	press(now() + 101.0);
+	CHECK(!cycle());
+	pause();
+
+	// What came in before a busy engine lit the button is no echo, and the echo may still come.
+	press(now() - 300.0);
+	press(now() - 100.0);
+	CHECK(!cycle());
+	press(now() - 300.0);
+	release(now() - 200.0);
+	press(now() + 5.0);
+	CHECK(cycle());
+	release(now() + 10.0);
+	pause();
+
+	// Two buttons with one message: the device sends both lights' values back, and neither command runs again.
+	run(client, "transport.set", {{"cycle", false}});
+	const auto metronome = [&] { return run(client, "transport.get").at("metronome") == true; };
+	Json dim = transmitting(control("noteOn", 1));
+	dim["maxValue"] = 100;
+	setup(client, Json::array({transmitting(control("noteOn", 1)), dim}),
+		Json::array({toggling("cycle"), toggling("metronome")}));
+	press(now());
+	press(now() + 5.0);
+	inputAt(client, now() + 6.0, Json::array({message(0x90, 0, 1, 100)}));
+	CHECK(cycle());
+	CHECK(metronome());
+	press(now() + 10.0);
+	CHECK(!cycle());
+	CHECK(!metronome());
+}
+
+TEST_CASE("turns of a relative control that are smaller than a MIDI controller's step add up", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addMidiTrack(client);
+	const TestTrack other = addMidiTrack(client);
+	const auto start = [&](const char* key, int value)
+	{
+		for (const TestTrack& each : {track, other})
+			run(client, "channel.set", {{"channel", each.channel}, {key, value}});
+	};
+	double time = 100000.0;
+	const auto turn = [&](int address, int value, int count)
+	{
+		Json events = Json::array();
+		for (int each = 0; each < count; ++each)
+			events.push_back(message(0xB0, 0, address, value));
+		inputAt(client, time += 1000.0, events);
+	};
+	constexpr int up = 1;
+	constexpr int down = 0x41;
+	setup(client,
+		Json::array({control("cc", 1, true, true, false, 254), control("cc", 2, true, true, false, 16383),
+			control("cc", 3, true, true, false, 16383)}),
+		Json::array({parameterAssignment(track.position, "volume"), parameterAssignment(track.position, "pan"),
+			parameterAssignment(track.position, "volume")}));
+	const auto volume = [&] { return midiOf(client, track, "midiVolume"); };
+	const auto pan = [&] { return midiOf(client, track, "midiPan"); };
+
+	// With 254 a step takes two turns, with 16383 it takes 129.
+	turn(1, up, 1);
+	CHECK(volume().is_null()); // at the top already
+	start("midiVolume", 80);
+	turn(1, down, 2);
+	CHECK(volume() == 79);
+	turn(1, down, 20);
+	CHECK(volume() == 69);
+	turn(1, up, 20);
+	CHECK(volume() == 79);
+	start("midiPan", 80);
+	turn(2, down, 129);
+	CHECK(pan() == 79);
+	turn(2, down, 1290);
+	CHECK(pan() == 69);
+	start("midiPan", 80);
+	turn(2, up, 64);
+	CHECK(pan() == 80);
+	turn(2, up, 1);
+	CHECK(pan() == 81);
+	run(client, "history.undo");
+	turn(2, up, 64); // afresh from the value that undo put back
+	CHECK(pan() == 80);
+
+	// Afresh, too, after another client's change, on another track in its place and in another project.
+	start("midiPan", 90);
+	turn(2, up, 1);
+	CHECK(pan() == 90);
+	start("midiVolume", 80);
+	turn(3, up, 64);
+	run(client, "track.move", {{"track", other.track}, {"parent", 0}, {"index", 0}});
+	turn(3, up, 1);
+	CHECK(midiOf(client, other, "midiVolume") == 80);
+	CHECK(volume() == 80);
+	turn(3, up, 63);
+	run(client, "project.new");
+	addMidiTrack(client);
+	const TestTrack last = addMidiTrack(client);
+	REQUIRE(last.channel == other.channel);
+	run(client, "channel.set", {{"channel", last.channel}, {"midiVolume", 80}});
+	run(client, "track.move", {{"track", last.track}, {"parent", 0}, {"index", 0}});
+	turn(3, up, 1);
+	CHECK(midiOf(client, last, "midiVolume") == 80);
+}
+
+TEST_CASE("turns that change nothing leave the project unmodified and keep the movement going", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addMidiTrack(client);
+	setup(client, Json::array({control("cc", 1, true, true, false, 16383)}),
+		Json::array({parameterAssignment(track.position, "volume")}));
+	const auto turn = [&](double time, int value, int count)
+	{ inputAt(client, time, Json(static_cast<size_t>(count), message(0xB0, 0, 1, value))); };
+	run(client, "channel.set", {{"channel", track.channel}, {"midiVolume", 127}});
+	run(client, "project.save", {{"path", (dir.path() / "turns.dawproject").u8string()}});
+	const Json saved = run(client, "project.revision");
+	REQUIRE(saved.at("modified") == false);
+	turn(100000.0, 1, 200); // against the end stop
+	turn(200000.0, 0x41, 1);
+	CHECK(run(client, "project.revision") == saved);
+
+	// Slow turns reach a step every 800 ms, but there is no pause between them.
+	const auto position = [&] { return run(client, "history.get").at("position").get<int>(); };
+	const int before = position();
+	for (int each = 0; each < 8; ++each)
+		turn(300000.0 + (each * 400.0), 0x41, 60);
+	CHECK(midiOf(client, track, "midiVolume") == 123);
+	CHECK(position() == before + 1);
+}
+
+TEST_CASE("a button that toggles a pan goes right from the center, on audio and MIDI tracks", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack audio = addTrack(client);
+	const TestTrack midi = addMidiTrack(client);
+	setup(client, Json::array({control("noteOn", 1), control("noteOn", 2)}),
+		Json::array({parameterAssignment(audio.position, "pan", true, true),
+			parameterAssignment(midi.position, "pan", true, true)}));
+	const Json press = Json::array({message(0x90, 0, 1, 127), message(0x90, 0, 2, 127)});
+	input(client, press);
+	CHECK(panOf(client, audio) == 1.0);
+	CHECK(midiOf(client, midi, "midiPan") == 127); // an unset pan is the center, too
+	input(client, press);
+	CHECK(panOf(client, audio) == -1.0);
+	CHECK(midiOf(client, midi, "midiPan") == 0);
+	run(client, "channel.set", {{"channel", midi.channel}, {"midiPan", 64}});
+	input(client, press);
+	CHECK(midiOf(client, midi, "midiPan") == 127);
+}
+
+TEST_CASE("a light goes off when its control or assignment goes, and the others stay as they are", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Device device;
+	Client& client = *device.client;
+	run(client, "transport.set", {{"cycle", true}});
+	run(client, "transport.toggle", {{"setting", "metronome"}});
+	const Json assignments = Json::array({toggling("cycle"), toggling("metronome")});
+	const Json first = transmitting(control("noteOn", 1));
+	const Json second = transmitting(control("noteOn", 2));
+	const auto light = [&]
+	{
+		run(client, "genericRemote.set", {{"output", ""}});
+		device.sent();
+		lights(client, assignments);
+		REQUIRE(device.sent() == std::vector<Bytes>{{0x90, 1, 127}, {0x90, 2, 127}});
+	};
+
+	// An assignment's device set to none, alone and together with a change of the controls.
+	light();
+	setup(client, Json::array({first, second}), Json::array({nullptr, assignments.at(1)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}});
+	light();
+	Json renamed = second;
+	renamed["name"] = "Click";
+	setup(client, Json::array({first, renamed}), Json::array({nullptr, assignments.at(1)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}});
+
+	// A control deleted, so that the next one takes its place in the table, and Transmit switched off.
+	light();
+	setup(client, Json::array({second}), Json::array({assignments.at(1)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}});
+	light();
+	setup(client, Json::array({first, control("noteOn", 2)}), assignments);
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 2, 0}});
+
+	// The control gets another message, by hand or with Learn.
+	light();
+	setup(client, Json::array({first, transmitting(control("noteOn", 3))}), assignments);
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 2, 0}, {0x90, 3, 127}});
+	light();
+	run(client, "genericRemote.learn", {{"control", 1}});
+	input(client, Json::array({message(0xB0, 0, 9, 1)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 2, 0}, {0xB0, 9, 127}});
+
+	// Import of another setup.
+	setup(client, Json::array({control("cc", 5)}), Json::array({nullptr}));
+	const std::string file = (dir.path() / "remote.xml").u8string();
+	run(client, "genericRemote.export", {{"path", file}});
+	light();
+	run(client, "genericRemote.import", {{"path", file}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}});
+
+	// Another output port: the old one's lights go off.
+	light();
+	run(client, "genericRemote.set", {{"output", "dummy/out/Keys"}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 1, 0}, {0x90, 2, 0}});
+}
+
+TEST_CASE("a changed setup turns the lights of buttons off and leaves faders where they are", "[unit]")
+{
+	Device device;
+	Client& client = *device.client;
+	const TestTrack track = addTrack(client);
+	const Json assignments = Json::array({parameterAssignment(track.position, "volume"),
+		parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "mute", true, true)});
+	run(client, "parameter.set", {{"channel", track.channel}, {"target", {{"type", "mute"}}}, {"value", 1.0}});
+	const Json fader = control("cc", 1);
+	const Json bend = control("pitchBend", 0, true, false, false, 16383);
+	const Json button = control("noteOn", 3);
+	const Json controls = Json::array({transmitting(fader), transmitting(bend), transmitting(button)});
+	const auto show = [&]
+	{
+		run(client, "genericRemote.set", {{"output", ""}});
+		setup(client, controls, assignments);
+		device.sent();
+		run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
+		REQUIRE(device.sent().size() == 3);
+	};
+	const std::vector<Bytes> dark = {{0x90, 3, 0}};
+
+	// Transmit off, another output, and the controls gone.
+	show();
+	setup(client, Json::array({fader, bend, button}), assignments);
+	CHECK(device.sent() == dark);
+	show();
+	run(client, "genericRemote.set", {{"output", "dummy/out/Keys"}});
+	CHECK(device.sent() == dark);
+	show();
+	setup(client, Json::array(), Json::array());
+	CHECK(device.sent() == dark);
+
+	// A pitch bend has no address, so another one in the table changes nothing for the device.
+	show();
+	Json addressed = controls;
+	addressed.at(1)["address"] = 5;
+	setup(client, addressed, assignments);
+	CHECK(device.sent().empty());
 }

@@ -648,6 +648,9 @@ namespace gnubase::engine
 		for (auto& [id, marker] : project.markers)
 			if (keepMinimumLength(project, marker))
 				context.emit("marker.changed", {{"marker", toJson(marker)}});
+		for (auto& [id, event] : project.videoEvents)
+			if (keepMinimumLength(project, event))
+				context.emit("videoEvent.changed", {{"event", toJson(event)}});
 		context.emit("tempo.changed", tempoJson(project));
 	}
 

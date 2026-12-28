@@ -246,11 +246,24 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
-		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
-		// are connected to. processors: those of play (ModulationPlayer::process).
-		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+		// Audio thread, after play with the same events and before the source renders: the track's modulators move
+		// the values of the parameters they are connected to, except the followers that take the track's own audio,
+		// which run in modulateLate, after the source. processors: those of play (ModulationPlayer::process).
+		// sideChain, sideChainCount: the node's side-chain input buses, which arrive with the block. The events for
+		// the source (source) go to it, which takes them in this block.
+		void modulate(const graph::TransportBlock& transport, const graph::AudioBus* sideChain, int sideChainCount,
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, graph::EventBuffer& source,
+			graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+		// Audio thread, after the source rendered, together with what a follower that takes the track's own audio
+		// (audio, audioChannels) moves: its targets behind the source get their events in this block, those on the
+		// source go to `source` with the next block, their offsets inside it. sourceEvents: the block's source
+		// events, which the late targets are moved around (the source has taken them already).
+		void modulateLate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
-			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+			const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -310,6 +323,8 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		SpeakerStates speakers =
+			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
 
 	class PreFaderTap;
@@ -489,6 +504,12 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
+		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
+		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
+		// before the source and their events for it go with this block; only such a follower's come with the next
+		// one (ChannelStrip::process), a fixed delay of one block, which the device's block size fixes for the graph.
+
+		graph::EventBuffer modulatedSource{graph::g_maxEventsPerBlock};
 		// Audio thread: the automation events of the block for the plugins in the slots, from the source node to the
 		// slot nodes (SlotStrip), keyed by the slot's index in the program that plays.
 		graph::EventBuffer pluginEvents{graph::g_maxEventsPerBlock};
@@ -558,8 +579,9 @@ namespace gnubase::engine
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
-		// g_maxSlots.
-		std::array<SendGain, (g_maxSlots + 1) * g_maxSideChainSources> sideChainSends;
+		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
+		// channel's times g_maxSideChainSources plus the source's index.
+		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip

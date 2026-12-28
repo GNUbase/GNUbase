@@ -107,9 +107,10 @@ namespace gnubase::ui
 	double clampPositionSeconds(double seconds, double sampleRate);
 	time::Samples positionSamples(double seconds, double sampleRate);
 
-	// A position, in seconds from the project start, as position displays show it: "1.1.1.0", "0:00:01.500",
-	// "00:00:01:12" or "72000". Seconds, timecode and user frames count from the start time, bars from the bar offset
-	// and the bar shift.
+	// A position, in seconds from the project start, as position displays show it: "0001.01.01.000",
+	// "0:00:01.500", "00:00:01:12" or "72000". The parts of bars and beats are padded with zeros, so that no digit
+	// moves while the transport runs; typed ones need none. Seconds, timecode and user frames count from the start
+	// time, bars from the bar offset and the bar shift.
 	std::string formatTime(TimeFormat format, double seconds, const TimeContext& context);
 
 	// A position typed in the format, in seconds, or nothing for text that isn't one or is before the project start.
@@ -120,7 +121,7 @@ namespace gnubase::ui
 	std::optional<double> parseTime(TimeFormat format, const std::string& text, const TimeContext& context);
 
 	// A length from one position to another, in seconds: bars, beats, sixteenths and display ticks counted from zero,
-	// "1.1.0.0" for a bar and a beat, or a time in the other formats. parseLength reads one typed from a start.
+	// "0001.01.00.000" for a bar and a beat, or a time in the other formats. parseLength reads one typed from a start.
 	std::string formatLength(TimeFormat format, double from, double to, const TimeContext& context);
 	std::optional<double> parseLength(
 		TimeFormat format, const std::string& text, double from, const TimeContext& context);

@@ -154,6 +154,15 @@ own, where it keeps its sections and its controls work the same. The transport p
 `transportPanel`, with the same pane for its own sections (Set up Transport Panel, p. 295). Both are kept in
 `ui.layout`, under `windows`, `project` and `transportPanel`, `sections`, `transport`.
 
+Both can be found in the Transport menu (#3161): Transport Bar, checked while the bar shows, and Transport Panel, with
+their keys. The bar shows by default; a saved layout that hides it keeps hiding it.
+
+Bars and beats have a fixed number of digits, padded with zeros, so that no digit moves while the transport runs
+(#3162): four for the bar, two for the beat and the sixteenth, three for the ticks, `0004.03.03.003`. Lengths, such as
+the locator range, are padded the same way, `0001.02.00.000`, and so is every other position and length display (the
+info line, the editors, the markers). A bar before bar 1 has its minus in a digit's place (`-003.01.01.000`), and one
+over 9999 takes the digits it needs. Typed positions need no zeros: `3.2` is bar 3, beat 2. Ruler labels aren't padded.
+
 ## Windows
 
 - **Transport panel** (p. 295): F2 (`window.transportPanel`) shows and hides a window of its own,

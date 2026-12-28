@@ -166,6 +166,7 @@ namespace gnubase::engine
 	Controller controllerFromJson(const Json& json);
 	Json toJson(const MidiPart& part);
 	Json toJson(const Marker& marker);
+	Json toJson(const VideoEvent& videoEvent);
 	const char* automationTargetTypeName(AutomationTargetType type);
 	std::optional<AutomationTargetType> automationTargetTypeFromName(const std::string& name);
 	// Whether json is a parameter id: a whole number from 0 to UINT32_MAX.

@@ -349,6 +349,7 @@ TEST_CASE("the locator range looks different with cycle mode on and with the loc
 {
 	test::UiApp app({800, 300});
 	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", false); // the image is the event display's
 	app.setDpRatio(1.0F);
 	app.call("project.set", {{"length", 60.0}});
 	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
