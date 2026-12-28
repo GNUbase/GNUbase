@@ -10,6 +10,7 @@
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/processors/drummachine.h"
+#include "engine/processors/testsynth.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <memory>
 #include <set>
@@ -70,6 +72,16 @@ namespace
 		{
 			std::vector<double> result;
 			uint32_t left = static_cast<uint32_t>(steps) * g_modulationInterval;
+			const uint32_t total = left;
+			// The audio buffers cover the whole run; what the test set stays, the rest is silence.
+			for (auto& channel : own)
+				if (channel.size() < total)
+					channel.resize(total, 0.0f);
+			for (auto& bus : chain)
+				for (auto& channel : bus)
+					if (channel.size() < total)
+						channel.resize(total, 0.0f);
+			mOffset = 0;
 			while (left > 0)
 			{
 				const uint32_t frames = std::min(block, left);
@@ -83,18 +95,19 @@ namespace
 					transport.segmentCount = 1;
 					position += frames;
 				}
-				plugins.clear();
+				graph::EventBuffer& events = targetBuffer();
+				events.clear();
 				for (const graph::ProcessEvent& event : automation)
-					plugins.add(event);
+					events.add(event);
 				automation.clear();
 				process(transport, frames);
 				for (uint32_t at = 0; at < frames; at += g_modulationInterval)
 				{
-					for (const graph::ProcessEvent& event : plugins)
+					for (const graph::ProcessEvent& event : events)
 						if (event.offset >= at && event.offset < at + g_modulationInterval)
 						{
 							CHECK(event.parameter == 3);
-							CHECK(event.key == 1); // the slot's index
+							CHECK(event.key == (plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0));
 							last = event.parameterValue;
 						}
 					result.push_back(last);
@@ -104,22 +117,69 @@ namespace
 			return result;
 		}
 
+		// The buffer of the target's route: what the strip gives the source, the fader or the plugins.
+		graph::EventBuffer& targetBuffer()
+		{
+			switch (plan.targets[0].route)
+			{
+			case ModulationRoute::Source:
+				return source;
+			case ModulationRoute::Fader:
+				return fader;
+			default:
+				return plugins;
+			}
+		}
 		void process(const graph::TransportBlock& transport, uint32_t frames, bool fresh = false)
 		{
 			ChannelAutomation played;
 			played.revision = revision;
 			played.modulation = plan;
 			played.lanes = lanes;
-			player.process(played, fresh, transport, frames, g_rate, {5, 7}, {nullptr, nullptr, &processor}, delays,
-				source, fader, plugins);
+			// The player gets the block's audio: the buffers hold the whole run, so the block's start is mOffset.
+			for (auto& channel : own)
+				if (channel.size() < mOffset + frames)
+					channel.resize(mOffset + frames, 0.0f);
+			std::array<const float*, 2> ownNow = {own[0].data() + mOffset, own[1].data() + mOffset};
+			sideChainCount = 0;
+			for (const PlayedModulator& modulator : plan.modulators)
+				if (modulator.sideChainPort >= 0)
+					sideChainCount = std::max(sideChainCount, modulator.sideChainPort + 1);
+			for (int p = 0; p < sideChainCount; ++p)
+			{
+				auto& buses = chain[static_cast<size_t>(p)];
+				for (auto& channel : buses)
+					if (channel.size() < mOffset + frames)
+						channel.resize(mOffset + frames, 0.0f);
+				chainAudio[static_cast<size_t>(p)] = {buses[0].data() + mOffset, buses[1].data() + mOffset};
+				sideChainBuses[static_cast<size_t>(p)] = {chainAudio[static_cast<size_t>(p)].data(), 2};
+			}
+			const graph::AudioBus* buses = sideChainCount > 0 ? sideChainBuses.data() : nullptr;
+			// The pass before the source: the modulators that don't take the track's own audio.
+			player.process(played, fresh, transport, buses, sideChainCount, frames, g_rate, {5, 7},
+				{nullptr, nullptr, &processor}, delays, source, fader, plugins);
+			// The pass after the source: the followers that take the track's own audio, with what they move.
+			player.processLate(played, transport, ownNow.data(), static_cast<int>(ownNow.size()), buses, sideChainCount,
+				frames, g_rate, {5, 7}, {nullptr, nullptr, &processor}, delays, source, lateSource, fader, plugins);
+			mOffset += frames;
 		}
+
+		// The audio the player takes as the channel's own (own, per channel) and as side-chain buses (chain, by port,
+		// per channel); run keeps what is set and pads with silence.
+		std::array<std::vector<float>, 2> own;
+		std::array<std::array<std::vector<float>, 2>, 9> chain;
+		std::array<std::array<float*, 2>, 9> chainAudio;
+		std::array<graph::AudioBus, 9> sideChainBuses{};
+		int sideChainCount = 0;
+		uint32_t mOffset = 0; // where the next block starts in own and chain
 
 		// The parameter's value at each frame of blocks as the fader or the plugin plays the events, the first block
 		// with automation's.
 		std::vector<double> heard(size_t blocks, uint32_t frames = 128)
 		{
 			std::vector<double> result;
-			graph::EventBuffer& events = plan.targets[0].route == ModulationRoute::Fader ? fader : plugins;
+			graph::EventBuffer& events = targetBuffer();
+			mOffset = 0;
 			for (size_t block = 0; block < blocks; ++block)
 			{
 				events.clear();
@@ -150,7 +210,7 @@ namespace
 			graph::ProcessEvent event;
 			event.type = graph::ProcessEvent::Type::Parameter;
 			event.parameter = 3;
-			event.key = plan.targets[0].route == ModulationRoute::Fader ? 0 : 1;
+			event.key = plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0;
 			event.offset = offset;
 			event.parameterValue = value;
 			event.ramp = glide;
@@ -175,6 +235,7 @@ namespace
 		double last = -1.0;
 		graph::EventBuffer automation{64};
 		graph::EventBuffer source{64};
+		graph::EventBuffer lateSource{64}; // what the late pass makes for the source, to come with the next block
 		graph::EventBuffer fader{64};
 		graph::EventBuffer plugins{64};
 	};
@@ -237,6 +298,75 @@ TEST_CASE("sample and hold waveforms hold a random value per cycle, the same in 
 	const std::vector<double> alternating = play(LfoWaveform::SampleHold2);
 	for (size_t i = 0; i < alternating.size(); ++i)
 		CHECK((alternating[i] >= 0.5) == (i / 4 % 2 == 0));
+}
+
+TEST_CASE("the envelope follower follows the level of its audio input", "[unit]")
+{
+	// An almost instant attack and release make the output the input's level of the step.
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
+		rig.own[0].assign(static_cast<size_t>(2) * g_modulationInterval, 1.0F);
+		rig.own[0].resize(static_cast<size_t>(4) * g_modulationInterval, 0.0F);
+		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
+	}
+	// The gain scales the output, and only levels above the threshold are processed (p. 1052).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -6.0},
+				{P::EnvelopeGain, 0.5}});
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F); // -6.02 dB, below the threshold
+		checkValues(rig.run(4), {0.0, 0.0, 0.0, 0.0});
+	}
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeThreshold, -7.0},
+				{P::EnvelopeGain, 0.5}});
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F);
+		checkValues(rig.run(4), {0.25, 0.25, 0.25, 0.25});
+	}
+	// The attack and release smooth the level over the steps (p. 1052).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 1.0}, {P::EnvelopeRelease, 1.0}, {P::EnvelopeGain, 1.0}});
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 1.0F);
+		rig.own[0].resize(static_cast<size_t>(8) * g_modulationInterval, 0.0F);
+		const double coefficient = 1.0 - std::exp(-(static_cast<double>(g_modulationInterval) / g_rate) / 0.001);
+		std::vector<double> expected;
+		double envelope = 0.0;
+		for (size_t step = 0; step < 8; ++step)
+		{
+			const double target = step < 4 ? 1.0 : 0.0;
+			envelope += (target - envelope) * coefficient;
+			expected.push_back(envelope);
+		}
+		checkValues(rig.run(8), expected);
+	}
+	// With a side-chain source, the side-chain signal is the input, not the track's own audio (pp. 1075-1076).
+	{
+		Rig rig(ModulatorType::EnvelopeFollower,
+			{{P::EnvelopeAttack, 0.01}, {P::EnvelopeRelease, 0.01}, {P::EnvelopeGain, 1.0}});
+		rig.plan.modulators.back().sideChainPort = 1;
+		rig.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 0.5F);
+		rig.chain[1][0].assign(static_cast<size_t>(2) * g_modulationInterval, 1.0F);
+		rig.chain[1][0].resize(static_cast<size_t>(4) * g_modulationInterval, 0.0F);
+		checkValues(rig.run(4), {1.0, 1.0, 0.0, 0.0});
+	}
+}
+
+TEST_CASE("a side-chained sample and hold takes the side-chain signal once per cycle", "[unit]")
+{
+	Rig rig(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
+	rig.plan.modulators.back().sideChainPort = 1;
+	for (size_t step = 0; step < 4; ++step)
+		rig.chain[1][0].insert(
+			rig.chain[1][0].end(), static_cast<size_t>(g_modulationInterval), step % 2 == 0 ? 0.9F : 0.2F);
+	// The side-chain signal, sampled at each cycle's start, not the Input parameter.
+	checkValues(rig.run(4), {0.9, 0.2, 0.9, 0.2});
+	// Without a side-chain source, the Input parameter is the input (p. 1062).
+	Rig own(ModulatorType::SampleHold, {{P::Frequency, g_perStep}, {P::SampleHoldInput, 0.3}});
+	own.own[0].assign(static_cast<size_t>(4) * g_modulationInterval, 1.0F);
+	checkValues(own.run(4), {0.3, 0.3, 0.3, 0.3});
 }
 
 TEST_CASE("the step modulator plays its levels, with ramps on the edges its slope names", "[unit]")
@@ -548,6 +678,25 @@ TEST_CASE("the signal moves the automation's value by its depth and polarity, wi
 	CHECK(rig.plugins[rig.plugins.size() - 1].offset == 70); // where the automation jumps
 }
 
+TEST_CASE("an automated instrument parameter meets an LFO's modulation of it in the same block", "[unit]")
+{
+	// The source route: an instrument's own parameter, which the source takes before it renders. The modulators run
+	// before the source, so the lane's events and the moved values meet in the same block, not one block later.
+	Rig rig(
+		ModulatorType::Lfo, {{P::Frequency, g_perStep / 4}, {P::LfoWave, lfo(LfoWaveform::Pulse)}, {P::LfoShape, 0.5}});
+	rig.plan.targets[0].route = ModulationRoute::Source;
+	rig.plan.targets[0].automated = true;
+	rig.plan.targets[0].minimum = 0.0;
+	rig.plan.targets[0].maximum = 1.0;
+	rig.plan.links[0].amount = 0.5;
+	// High for two steps, low for two: 1 for the first half of each 256-frame cycle, 0 for the second.
+	rig.automate(0, 0.2);
+	checkValues(rig.run(4), {0.7, 0.7, 0.2, 0.2});
+	// A jump of the lane at the block's start moves with the signal there, in the same block.
+	rig.automate(0, 0.6);
+	checkValues(rig.run(4), {1.0, 1.0, 0.6, 0.6});
+}
+
 TEST_CASE("a value that only the plugin knows is what the signal moves, and goes back to it", "[unit]")
 {
 	Rig rig(ModulatorType::Macro, {{P::MacroValue, 0.5}});
@@ -740,6 +889,175 @@ TEST_CASE("an LFO in sync with the project chops a track's volume", "[integratio
 	CHECK(loudest(after, 0, after.size()) < 1e-4F);
 }
 
+TEST_CASE("an envelope follower side-chained from another track moves the track's volume", "[integration]")
+{
+	// The source track passes the device's sine on; the modulated track's Envelope Follower takes it as its
+	// side-chain input (pp. 1075-1076) and opens the fader by what it hears there, not by its own audio.
+	Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
+	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	// The source track is monitored, so that it plays the device's sine into the side-chain, and has no output,
+	// so that the sine doesn't play into the main mix on top of the modulated track as well.
+	run(track.client, "channel.set", {{"channel", sourceChannel}, {"monitor", true}, {"output", 0}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator},
+			{"sideChain", {{{"channel", sourceChannel}, {"level", 6.0}}}}}); // the sine's 0.5, doubled
+	// The follower's port on its channel's node is past the hosted instrument's side-chain inputs.
+	const RenderModulator rendered = track.rendered();
+	REQUIRE(rendered.sideChain.size() == 1);
+	CHECK(rendered.sideChain.at(0).input == static_cast<int>(g_maxSideChainInputs));
+	CHECK(rendered.sideChain.at(0).channel >= 0);
+	const double top = std::pow(10.0, 6.0 / 20.0);
+	track.connect({{"type", "volume"}}, 1.0 / top);
+	run(track.client, "transport.play");
+	const std::vector<float> samples = track.render(48000);
+	// The side-chain's level of 1.0 opens the fader to 0 dB: the track's own 0.5 sine plays at 0.5.
+	CHECK(loudest(samples, 24000, 47000) == Approx(0.5F).margin(0.01));
+
+	// At 0 dB the side-chain's 0.5 moves the fader half way up: -6 dB, so the sine plays at 0.25.
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"sideChain", {{{"channel", sourceChannel}, {"level", 0.0}}}}});
+	run(track.client, "audio.render", {{"frames", 24000}});
+	const std::vector<float> quieter =
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 49000}, {"frames", 23000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	CHECK(loudest(quieter, 0, quieter.size()) == Approx(0.25F).margin(0.01));
+
+	// Without the side-chain source, the track's own audio is the input (p. 1051): the same 0.5.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", nullptr}});
+	run(track.client, "audio.render", {{"frames", 24000}});
+	const std::vector<float> own =
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 73000}, {"frames", 23000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	CHECK(loudest(own, 0, own.size()) == Approx(0.25F).margin(0.01));
+	CHECK(track.rendered().sideChain.empty());
+}
+
+TEST_CASE("an envelope follower hears what its own track plays: a clip, an instrument, not an unmonitored input",
+	"[integration]")
+{
+	// A clip of a constant 0.25 on the track, whose device input (a sine of 0.5) is not monitored: the follower's
+	// input is the clip alone (p. 1051), so the fader opens to 0.25 (-12 dB) and the clip plays at 0.0625.
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(96000, 0.25F); // long enough for the capture after the first render too
+	gnubase::test::writeWav(dir.path() / "level.wav", audio);
+	const double top = std::pow(10.0, 6.0 / 20.0); // the fader's, whose range the depth is a part of
+
+	const auto clipOn = [&dir](Client& client, ObjectId track)
+	{
+		const Json media = run(client, "media.add", {{"path", (dir.path() / "level.wav").u8string()}});
+		const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+		run(client, "audioEvent.add",
+			{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 96000}});
+	};
+	const auto follower = [](Client& client, ObjectId track, ObjectId& modulator)
+	{
+		modulator = run(client, "modulator.add",
+			{{"track", track}, {"type", "envelopeFollower"},
+				{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+						.at("modulator")
+						.at("id")
+						.get<ObjectId>();
+	};
+	const auto captureFrom = [](Client& client, int64_t start)
+	{
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", start}, {"frames", 40000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+
+	// A clip: with no input monitored, the follower hears only the clip.
+	{
+		Modulated track("envelopeFollower", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}});
+		run(track.client, "channel.set", {{"channel", track.channel}, {"monitor", false}});
+		clipOn(track.client, track.track);
+		run(track.client, "channel.set", {{"channel", track.channel}, {"volume", -144.0}});
+		track.connect({{"type", "volume"}}, 1.0 / top);
+		run(track.client, "transport.play");
+		const std::vector<float> samples = track.render(48000);
+		CHECK(loudest(samples, 24000, 47000) == Approx(0.0625F).margin(0.01));
+		// While the input is monitored, the follower hears it too: the clip and the sine together open the fader
+		// further, and the sine plays as well.
+		run(track.client, "channel.set", {{"channel", track.channel}, {"monitor", true}});
+		const std::vector<float> monitored = captureFrom(track.client, 49000);
+		CHECK(loudest(monitored, 0, monitored.size()) > 0.3F);
+	}
+
+	// An instrument: the follower on the instrument track hears the synth's notes, and with the threshold above
+	// their level nothing is processed.
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 2}});
+		const Json added = run(client, "track.add", {{"type", "instrument"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		constexpr int64_t beat = 1720320;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"position", 0}, {"length", 4 * beat}, {"pitch", 60}, {"velocity", 1.0}}}}});
+		ObjectId modulator = 0;
+		follower(client, track, modulator);
+		run(client, "channel.set", {{"channel", channel}, {"volume", -144.0}});
+		run(client, "modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 1.0 / top}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+				.at("samples")
+				.get<std::vector<float>>();
+		// The synth plays at 0.25: the follower hears it, opens the fader to 0.25 and the note plays at 0.0625.
+		CHECK(loudest(samples, 24000, 47000) == Approx(0.0625F).margin(0.02));
+		// A threshold above the note's level processes nothing: silence.
+		run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"threshold", 0.0}}}});
+		const std::vector<float> silent = captureFrom(client, 49000);
+		CHECK(loudest(silent, 0, silent.size()) < 1e-4F);
+	}
+}
+
+TEST_CASE("a bypassed modulator's side-chain source still counts in the routing loop check", "[unit]")
+{
+	Modulated track("envelopeFollower");
+	const Json effect = run(track.client, "track.add", {{"type", "effect"}}).at("track");
+	const ObjectId effectChannel = effect.at("channel").get<ObjectId>();
+	// Side-chain the follower from the effect channel: no loop yet, the track doesn't route there.
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"sideChain", {{{"channel", effectChannel}, {"level", 0.0}}}}});
+	CHECK(run(track.client, "modulator.list").at("modulators").at(0).at("sideChain").size() == 1);
+	// Bypass the modulator, then route the track to the effect channel: refused, the bypassed modulator's source
+	// would close a loop once the bypass goes off.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", true}});
+	CHECK_THAT(reject(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}}),
+		ContainsSubstring("loop"));
+	// The same while it is on.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
+	CHECK_THAT(reject(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}}),
+		ContainsSubstring("loop"));
+	// Setting a source that would loop is refused while the modulator is bypassed too: with the source off, the
+	// track can route to the effect channel, and a side-chain from it then loops.
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", Json::array()}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}});
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", true}});
+	const Json looping = {{{"channel", effectChannel}, {"level", 0.0}}};
+	CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", looping}}),
+		ContainsSubstring("loop"));
+	// With the track routed away again, the source fits and switching the bypass off is accepted.
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", 0}});
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", looping}});
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"bypass", false}});
+	CHECK(run(track.client, "modulator.list").at("modulators").at(0).at("bypass") == false);
+}
+
 TEST_CASE("a macro knob moves a built-in plugin's parameter and the pan", "[integration]")
 {
 	Modulated track("macro", {{"value", 1.0}});
@@ -815,7 +1133,7 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 {
 	Modulated track("lfo");
 	const Json types = run(track.client, "modulator.types").at("types");
-	CHECK(types.size() == 10);
+	CHECK(types.size() == 11);
 	std::atomic<int> announced = 0;
 	const Listener listener(
 		track.engine, [&announced](const Event& event) { announced += event.name == "modulators.changed" ? 1 : 0; });
@@ -867,6 +1185,166 @@ TEST_CASE("modulators are added, changed, moved, connected and removed, each in 
 		CHECK(track.list() == states[i]);
 	}
 	CHECK(announced == 3 * (static_cast<int>(states.size()) - 1));
+}
+
+TEST_CASE("a modulator's side-chain input is set, refused, saved and copied with it", "[unit]")
+{
+	Modulated track("envelopeFollower");
+	const Json source = run(track.client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId sourceChannel = source.at("channel").get<ObjectId>();
+	const Json midi = run(track.client, "track.add", {{"type", "midi"}}).at("track");
+	const ObjectId midiChannel = midi.at("channel").get<ObjectId>();
+	const Json macro =
+		run(track.client, "modulator.add", {{"track", track.track}, {"type", "macro"}}).at("modulator").at("id");
+	const auto set = [&](const Json& sideChain)
+	{ return run(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}); };
+	const auto refused = [&](const Json& sideChain, const std::string& why)
+	{
+		CHECK_THAT(reject(track.client, "modulator.set", {{"modulator", track.modulator}, {"sideChain", sideChain}}),
+			ContainsSubstring(why));
+	};
+
+	// Only an Envelope Follower or Sample & Hold has a side-chain input (pp. 1075-1076).
+	CHECK_THAT(reject(track.client, "modulator.set",
+				   {{"modulator", macro}, {"sideChain", Json::array({{{"channel", sourceChannel}}})}}),
+		ContainsSubstring("side-chain input"));
+	set({{{"channel", sourceChannel}, {"level", -6.0}, {"preFader", true}}});
+	const Json listed = track.list().at(0).at("sideChain");
+	REQUIRE(listed.size() == 1);
+	CHECK(listed.at(0).at("channel") == sourceChannel);
+	CHECK(listed.at(0).at("level") == -6.0);
+	CHECK(listed.at(0).at("preFader") == true);
+	set(Json::array()); // off again
+	CHECK(track.list().at(0).at("sideChain").empty());
+
+	refused({{{"channel", midiChannel}}}, "MIDI channel");
+	refused({{{"channel", 999}}}, "no channel");
+	refused({{{"channel", sourceChannel}, {"level", 100.0}}}, "dB");
+	refused({{{"channel", sourceChannel}, {"level", -200.0}}}, "dB");
+	Json nine = Json::array();
+	for (int i = 0; i < 9; ++i)
+		nine.push_back({{"channel", sourceChannel}});
+	refused(nine, "at most 8");
+	// A source that would come back to the modulator's channel through routing is refused as a loop: the source
+	// channel records an effect channel the modulator's channel plays to (pp. 1075-1076).
+	const ObjectId loopedChannel =
+		run(track.client, "track.add", {{"type", "audio"}}).at("track").at("channel").get<ObjectId>();
+	const ObjectId effectChannel =
+		run(track.client, "track.add", {{"type", "effect"}}).at("track").at("channel").get<ObjectId>();
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", effectChannel}});
+	run(track.client, "channel.set", {{"channel", loopedChannel}, {"input", effectChannel}});
+	refused({{{"channel", loopedChannel}}}, "loop");
+	run(track.client, "channel.set", {{"channel", loopedChannel}, {"input", 0}});
+	run(track.client, "channel.set", {{"channel", track.channel}, {"output", 0}});
+	set({{{"channel", sourceChannel}, {"level", -3.0}}});
+
+	// It goes into the project file, and a copy of the track keeps it, pointing at the same source.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "sidechain.dawproject").u8string();
+	run(track.client, "project.save", {{"path", file}});
+	const Json before = track.list();
+	const Json copy = run(track.client, "track.duplicate", {{"track", track.track}}).at("track");
+	const Json copied = run(track.client, "modulator.list", {{"track", copy.at("id")}}).at("modulators");
+	REQUIRE(copied.size() == 2);
+	CHECK(copied.at(0).at("sideChain") == before.at(0).at("sideChain"));
+	run(track.client, "project.new");
+	run(track.client, "project.load", {{"path", file}});
+	CHECK(track.list() == before);
+	// The source track's removal takes the side-chain source along.
+	run(track.client, "track.remove", {{"track", source.at("id")}});
+	CHECK(track.list().at(0).at("sideChain").empty());
+	run(track.client, "history.undo");
+	CHECK(track.list() == before);
+}
+
+TEST_CASE("modulator presets are saved, listed, loaded, removed and made the default", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 128}, {"captureSeconds", 1}});
+	const Json track = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const ObjectId modulator = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}})
+								   .at("modulator")
+								   .at("id")
+								   .get<ObjectId>();
+	run(client, "modulator.set",
+		{{"modulator", modulator}, {"parameters", {{"frequency", 3.5}, {"waveform", 2}, {"shape", 0.25}}}});
+
+	// Nothing yet, then a saved preset, listed with its file.
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").empty());
+	std::atomic<int> changed = 0;
+	const Listener listener(
+		engine, [&changed](const Event& event) { changed += event.name == "modulator.presetsChanged" ? 1 : 0; });
+	const Json saved = run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "Wobble"}});
+	CHECK(saved.at("name") == "Wobble");
+	CHECK(std::filesystem::is_regular_file(saved.at("file").get<std::string>()));
+	const Json listed = run(client, "modulator.presets", {{"type", "lfo"}}).at("presets");
+	REQUIRE(listed.size() == 1);
+	CHECK(listed.at(0).at("name") == "Wobble");
+	CHECK(listed.at(0).at("file") == saved.at("file"));
+	CHECK(listed.at(0).at("default") == false);
+	CHECK(changed == 1);
+
+	// Loading it applies the settings, in one undo step, but not the connections.
+	run(client, "modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	const int position = run(client, "history.get").at("position").get<int>();
+	run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", 1.0}}}});
+	const Json loaded = run(client, "modulator.loadPreset", {{"modulator", modulator}, {"name", "Wobble"}});
+	CHECK(loaded.at("modulator").at("parameters").at("frequency") == 3.5);
+	CHECK(loaded.at("modulator").at("parameters").at("waveform") == 2);
+	CHECK(loaded.at("modulator").at("connections").size() == 1);
+	CHECK(run(client, "history.get").at("position") == position + 2);
+	run(client, "history.undo");
+	CHECK(run(client, "modulator.list").at("modulators").at(0).at("parameters").at("frequency") == 1.0);
+
+	// Another type's preset doesn't load, and a missing one doesn't either.
+	const ObjectId shaper = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "shaper"}})
+								.at("modulator")
+								.at("id")
+								.get<ObjectId>();
+	CHECK_THAT(reject(client, "modulator.loadPreset", {{"modulator", shaper}, {"name", "Wobble"}}),
+		ContainsSubstring("another modulator type"));
+	CHECK_THAT(reject(client, "modulator.loadPreset", {{"modulator", modulator}, {"name", "None"}}),
+		ContainsSubstring("no lfo preset"));
+	CHECK_THAT(reject(client, "modulator.presets", {{"type", "wobble"}}), ContainsSubstring("no modulator type"));
+
+	// The default preset, which a new modulator of the type starts with (p. 1075).
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	run(client, "modulator.setDefaultPreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	const Json defaults = run(client, "modulator.defaultPresets").at("defaults");
+	REQUIRE(defaults.size() == 1);
+	CHECK(defaults.at(0).at("type") == "lfo");
+	CHECK(defaults.at(0).at("name") == "Wobble");
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").at(0).at("default") == true);
+	const Json added = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(added.at("modulator").at("parameters").at("frequency") == 3.5);
+	CHECK(added.at("modulator").at("parameters").at("shape") == 0.25);
+	// Given parameters win over the default preset's.
+	const Json explicitParameters = run(
+		client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}, {"parameters", {{"frequency", 9.0}}}});
+	CHECK(explicitParameters.at("modulator").at("parameters").at("frequency") == 9.0);
+	CHECK(explicitParameters.at("modulator").at("parameters").at("shape") == 0.25);
+	// savePreset with default true does the same as setDefaultPreset.
+	run(client, "modulator.set", {{"modulator", modulator}, {"parameters", {{"frequency", 2.0}}}});
+	run(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "Slow"}, {"default", true}});
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").at(0).at("name") == "Slow");
+	const Json withDefault = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(withDefault.at("modulator").at("parameters").at("frequency") == 2.0);
+	run(client, "modulator.clearDefaultPreset", {{"type", "lfo"}});
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	const Json plain = run(client, "modulator.add", {{"track", track.at("id")}, {"type", "lfo"}});
+	CHECK(plain.at("modulator").at("parameters").at("frequency") == 1.0);
+	// Removing the preset clears the default too.
+	run(client, "modulator.setDefaultPreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	run(client, "modulator.removePreset", {{"type", "lfo"}, {"name", "Wobble"}});
+	CHECK(run(client, "modulator.presets", {{"type", "lfo"}}).at("presets").size() == 1);
+	CHECK(run(client, "modulator.defaultPresets").at("defaults").empty());
+	CHECK(!std::filesystem::is_regular_file(saved.at("file").get<std::string>()));
+	CHECK(changed >= 5);
+	// A name that can't be a file name is refused.
+	CHECK_THAT(
+		reject(client, "modulator.savePreset", {{"modulator", modulator}, {"name", "a/b"}}), ContainsSubstring("name"));
 }
 
 TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")
@@ -1006,20 +1484,19 @@ TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
 		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part").at("id");
 	run(client, "note.add",
 		{{"part", part}, {"notes", {{{"position", 0}, {"length", beat / 4}, {"pitch", 36}, {"velocity", 1.0}}}}});
-	const auto peak = [&client]
+	const auto render = [&client]
 	{
 		run(client, "transport.locate", {{"position", 0}});
 		run(client, "transport.play");
 		run(client, "audio.render", {{"frames", 9600}});
 		run(client, "transport.stop");
 		const int64_t end = run(client, "audio.get").at("capturedFrames").get<int64_t>();
-		const std::vector<float> samples =
-			run(client, "audio.capture", {{"channel", 0}, {"start", end - 9600}, {"frames", 9600}})
-				.at("samples")
-				.get<std::vector<float>>();
-		return loudest(samples, 0, samples.size());
+		return run(client, "audio.capture", {{"channel", 0}, {"start", end - 9600}, {"frames", 9600}})
+			.at("samples")
+			.get<std::vector<float>>();
 	};
-	const float full = peak();
+	const std::vector<float> unmodulated = render();
+	const float full = loudest(unmodulated, 0, unmodulated.size());
 	REQUIRE(full > 0.05F);
 	const Json macro =
 		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
@@ -1030,7 +1507,102 @@ TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
 			{"target",
 				{{"type", "instrument"},
 					{"parameter", processors::DrumMachine::padParameter(36, processors::DrumMachine::Level)}}}});
-	CHECK(peak() < 0.1F * full);
+	// The instrument's own parameters are needed before the source renders, and the modulators run before it, so
+	// the automation and the modulation of them meet in the same block: the first block already plays moved.
+	const std::vector<float> after = render();
+	CHECK(loudest(after, 0, after.size()) < 0.1F * full);
+}
+
+TEST_CASE("an LFO on an instrument's parameter renders the same whatever the block size", "[integration]")
+{
+	// The modulators run before the source, so the moved values of the instrument's parameter go to it in the
+	// same block and the samples don't depend on the device's block size.
+	const auto render = [](uint32_t blockSize)
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice", {{"blockSize", blockSize}, {"inputChannels", 0}, {"captureSeconds", 2}});
+		const Json added = run(client, "track.add", {{"type", "instrument"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+		constexpr int64_t beat = 1720320;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"position", 0}, {"length", 4 * beat}, {"pitch", 60}, {"velocity", 1.0}}}}});
+		// A pulse of 1 Hz: high for the first 24000 frames, so the Level moves from 0.25 to 1 and back.
+		const ObjectId lfo = run(client, "modulator.add",
+			{{"track", track}, {"type", "lfo"},
+				{"parameters", {{"waveform", 3}, {"shape", 0.5}, {"frequency", 1.0}, {"syncMode", 0}}}})
+								 .at("modulator")
+								 .at("id")
+								 .get<ObjectId>();
+		run(client, "modulator.connect",
+			{{"modulator", lfo}, {"depth", 1.0},
+				{"target", {{"type", "instrument"}, {"parameter", processors::TestSynth::Level}}}});
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> small = render(128);
+	const std::vector<float> large = render(2048);
+	REQUIRE(small.size() == large.size());
+	REQUIRE(loudest(small, 0, small.size()) > 0.05F);
+	CHECK(small == large);
+}
+
+TEST_CASE("an LFO on a follower's gain renders the same whatever the block size", "[integration]")
+{
+	// The follower hears its own track, so it runs after the source, over the block's steps that run made, and
+	// takes the LFO's output from the step: the samples don't depend on the device's block size.
+	const auto render = [](uint32_t blockSize)
+	{
+		Engine engine;
+		Client client{engine};
+		run(client, "audio.setDevice",
+			{{"blockSize", blockSize}, {"captureSeconds", 2},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+		const Json added = run(client, "track.add", {{"type", "audio"}}).at("track");
+		const ObjectId track = added.at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").get<ObjectId>();
+		// The track passes the device's sine on, which the follower hears and opens the fader by.
+		run(client, "channel.set", {{"channel", channel}, {"monitor", true}, {"volume", -144.0}});
+		// A pulse of 1 Hz: high for the first 24000 frames, so the follower's Gain moves from 1 to 2 and back.
+		const ObjectId lfo = run(client, "modulator.add",
+			{{"track", track}, {"type", "lfo"},
+				{"parameters", {{"waveform", 3}, {"shape", 0.5}, {"frequency", 1.0}, {"syncMode", 0}}}})
+								 .at("modulator")
+								 .at("id")
+								 .get<ObjectId>();
+		const ObjectId follower = run(client, "modulator.add",
+			{{"track", track}, {"type", "envelopeFollower"},
+				{"parameters", {{"attack", 0.01}, {"release", 0.01}, {"gain", 1.0}}}})
+									  .at("modulator")
+									  .at("id")
+									  .get<ObjectId>();
+		run(client, "modulator.connect",
+			{{"modulator", lfo}, {"depth", 1.0},
+				{"target", {{"type", "modulator"}, {"modulator", follower}, {"parameter", "gain"}}}});
+		const double top = std::pow(10.0, 6.0 / 20.0); // the fader's, whose range the depth is a part of
+		run(client, "modulator.connect",
+			{{"modulator", follower}, {"depth", 1.0 / top}, {"target", {{"type", "volume"}}}});
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 48000}});
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 48000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> small = render(128);
+	const std::vector<float> large = render(2048);
+	REQUIRE(small.size() == large.size());
+	REQUIRE(loudest(small, 0, small.size()) > 0.05F);
+	CHECK(small == large);
 }
 
 namespace

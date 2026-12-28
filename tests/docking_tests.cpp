@@ -618,7 +618,7 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.appUi().docking().setVisible("project", "lower", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 
 	app.ui().click(std::nullopt, at("tab[panel=mixer]"), ui::MouseButton::Left, 1, {});
 	waitUntilSaved(app);
@@ -630,7 +630,8 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{
+					"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"};
 		}));
 	CHECK(element(app, "tab[panel=mixer]").value("pseudoClasses", Json::array()).dump().find("selected") !=
 		std::string::npos);
@@ -643,11 +644,11 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 		[&app]
 		{
 			return tabs(app, "lower") ==
-				std::vector<std::string>{"mixer", "pool", "chordPads", "sampler", "drumMachine"};
+				std::vector<std::string>{"mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators"};
 		}));
 	app.appUi().docking().setTabHidden("editor", false);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine"});
+		std::vector<std::string>{"mixer", "editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 
 	// The keys go through the tabs of the zone with the focus, which shows it.
 	app.ui().click(std::nullopt, at("#lower-zone panels"), ui::MouseButton::Left, 1, {});
@@ -665,6 +666,9 @@ TEST_CASE("tab groups move, hide and step through their tabs and remember the ac
 	app.ui().key(std::nullopt, "Mod+Alt+Right");
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
 		"drumMachine");
+	app.ui().key(std::nullopt, "Mod+Alt+Right");
+	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") ==
+		"modulators");
 	app.ui().key(std::nullopt, "Mod+Alt+Right"); // around to the first
 	CHECK(app.appUi().docking().layout().at("windows").at("project").at("zones").at("lower").at("active") == "mixer");
 	app.ui().click(std::nullopt, at("#event-display"), ui::MouseButton::Left, 1, {});
@@ -921,7 +925,8 @@ TEST_CASE("a panel moves between its zone and a window of its own", "[ui]")
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("test") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "test"});
+		std::vector<std::string>{
+			"editor", "mixer", "pool", "chordPads", "sampler", "drumMachine", "modulators", "test"});
 	CHECK(*panel.alive == 1);
 
 	// So does closing its window, which keeps where it was for the next time.
@@ -997,7 +1002,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	app.ui().click(std::nullopt, at("tab[panel=chordPads]"), ui::MouseButton::Right, 1, {});
 	CHECK(has(element(app, "#tab-menu-lower"), "open"));
 	app.ui().click(std::nullopt, at("menuitem[tab=chordPads]"), ui::MouseButton::Left, 1, {});
-	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "test"};
+	const std::vector<std::string> lowerTabs{"editor", "mixer", "pool", "sampler", "drumMachine", "modulators", "test"};
 	REQUIRE(app.waitUntil([&app, &lowerTabs] { return tabs(app, "lower") == lowerTabs; }));
 	waitUntilSaved(app);
 	const int lowerHeight = boxOf(app, "#lower-zone", "height");
@@ -1130,7 +1135,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil(
 		[&app]
 		{
-			return tabs(app, "lower") == std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test"};
+			return tabs(app, "lower") ==
+				std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "modulators", "test"};
 		}));
 
 	// Without #panel-content again, the window is empty and the panel has to be made again in its zone when the
@@ -1152,7 +1158,7 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	REQUIRE(app.waitUntil([&docking] { return docking.windowOf("floating") == nullptr; }));
 	CHECK(app.shell().find(window) == nullptr);
 	CHECK(tabs(app, "lower") ==
-		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "test", "floating"});
+		std::vector<std::string>{"editor", "mixer", "sampler", "drumMachine", "modulators", "test", "floating"});
 	CHECK(*floating.alive == 1);
 	CHECK(*floating.late == 0);
 	CHECK(*docked.alive == 1);
@@ -1226,7 +1232,7 @@ TEST_CASE("the layout comes back exactly after a restart", "[ui]")
 	const Json before = snapshot();
 	const Json layout = docking.layout();
 	CHECK(before["left"] == Json{"visibility", "inspector", "lowerEditorInspector"});
-	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine"});
+	CHECK(before["lower"] == Json{"editor", "pool", "chordPads", "sampler", "drumMachine", "modulators"});
 	CHECK(before["right"] == Json{"media", "automation", "instruments", "history", "quantize"});
 	CHECK(before["active"] == "inspector");
 

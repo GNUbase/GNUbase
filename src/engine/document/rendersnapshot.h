@@ -362,6 +362,7 @@ namespace gnubase::engine
 	{
 		Modulator modulator;
 		std::vector<int64_t> triggers; // the starts of the notes that retrigger it, sorted; empty unless they do
+		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, input the port on its channel's node
 	};
 
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
