@@ -1279,6 +1279,65 @@
 		color: #566273;
 		font-size: 8dp;
 	}
+	panner
+	{
+		background-color: #eef1f5;
+		border-radius: 3dp;
+	}
+	panner curve.panner-room
+	{
+		stroke-color: #b9c1cc;
+		stroke-width: 1dp;
+	}
+	panner curve.panner-overview-lines
+	{
+		stroke-color: #566273;
+		stroke-width: 1dp;
+	}
+	panner .panner-handle
+	{
+		background-color: #0969da;
+	}
+	panner .panner-side.left
+	{
+		background-color: #9a6500;
+	}
+	panner .panner-side.right
+	{
+		background-color: #c92d42;
+	}
+	panner .panner-effective
+	{
+		background-color: #566273;
+	}
+	panner .panner-speaker
+	{
+		color: #17202d;
+		background-color: #f7f9fc;
+		border-width: 1dp;
+		border-color: #b9c1cc;
+		border-radius: 3dp;
+		font-size: 8dp;
+	}
+	panner .panner-speaker.solo
+	{
+		color: #eef1f5;
+		background-color: #0969da;
+		border-color: #0969da;
+	}
+	panner .panner-speaker.muted
+	{
+		color: #eef1f5;
+		background-color: #9a6500;
+		border-color: #9a6500;
+	}
+	panner .panner-speaker.disabled
+	{
+		color: #566273;
+		background-color: #f7f9fc;
+		border-color: #b9c1cc;
+		opacity: .6;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;

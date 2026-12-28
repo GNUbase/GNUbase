@@ -3463,13 +3463,15 @@ namespace gnubase::engine
 					else
 						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
 				}
-			for (const char* key : {"pre", "eq", "strip", "surround", "sends"})
+			for (const char* key : {"pre", "eq", "strip", "surround", "speakerStates", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				const bool pre = std::string(key) == "pre";
-				// The surround panner links with the pan.
-				for (const ObjectId other : pre ? quick : targets(std::string(key) == "surround" ? "pan" : key))
+				const std::string name(key);
+				const bool pre = name == "pre";
+				// The surround panner and its speakers link with the pan.
+				const std::string linkTarget = name == "surround" || name == "speakerStates" ? "pan" : name;
+				for (const ObjectId other : pre ? quick : targets(linkTarget))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -3478,8 +3480,13 @@ namespace gnubase::engine
 					Channel trial = to;
 					try
 					{
-						if (std::string(key) == "sends")
+						if (name == "sends")
 							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
+						else if (name == "speakerStates")
+							trial.sections.speakers = absolute
+								? channel.sections.speakers
+								: sectionsFromJson(Json{{"speakerStates", parameters.at(key)}}, trial.sections)
+									  .speakers;
 						else
 							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}
@@ -3805,10 +3812,10 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround"))
+				parameters.contains("surround") || parameters.contains("speakerStates"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section and no surround panner");
+					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -8920,6 +8927,14 @@ namespace gnubase::engine
 				resultSchema({"bus"}), false},
 			addBus);
 		const std::array<Json, 4> sections = sectionSchemas();
+		// The panner window's speaker states (reference manual p. 829), by speaker name ("L", "LFE", "ACN0" and so
+		// on): each speaker's solo, mute and disabled, of which only the given flags change. Not automatable.
+		const Json speakersSchema = {{"type", "object"},
+			{"additionalProperties",
+				objectSchema({{"solo", booleanSchema}, {"mute", booleanSchema}, {"disabled", booleanSchema}})},
+			{"description",
+				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
+				"change. Not automatable."}};
 		const Json sendsSchema =
 			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
@@ -9440,11 +9455,15 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. On a speaker destination an Ambisonics channel "
-				"has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, decoderFlipFrontBack, "
-				"decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, decoderOffFocus, decoderSize, "
-				"decoderFollowHead, decoderAzimuth and decoderElevation shape the decoded sound (see "
-				"docs/features/surround.md). Wider channels are converted. Automation of "
+				"sourceSize how diffuse the source is in Ambisonics. speakerStates (audio channels only) changes the "
+				"panner window's speaker states (reference manual p. 829), keyed by speaker name (\"L\", \"LFE\", "
+				"\"ACN0\" and so on): each speaker's solo, mute and disabled, of which only the flags given change; a "
+				"disabled speaker's share goes to the other speakers at constant power, and while any speaker is "
+				"soloed only the soloed ones play. Solo and mute cannot be automated. On a speaker destination an "
+				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
+				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
+				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
+				"decoded sound (see docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -9626,7 +9645,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
+						{"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -9644,7 +9664,7 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},

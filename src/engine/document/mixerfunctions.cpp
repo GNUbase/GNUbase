@@ -309,6 +309,7 @@ namespace gnubase::engine
 			{
 				channel.pan = 0.0;
 				channel.sections.surround = {}; // the rest of the position in the room
+				channel.sections.speakers = {}; // and the speakers' solo, mute and disable
 				if (channel.panner == StereoPanner::Combined)
 				{
 					channel.panLeft = 0.0;
@@ -355,7 +356,8 @@ namespace gnubase::engine
 			{"mixer.resetChannels", 1,
 				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
 				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
-				"0 dB, the pan at the center and the surround panner at its defaults, where they have them: MIDI "
+				"0 dB, the pan at the center and the surround panner and its speakers at their defaults, where they "
+				"have them: MIDI "
 				"channels have no fader or pan, VCA faders no pan, child busses no inserts, and busses no buttons, pan "
 				"or "
 				"sends. The equalizer's bands and bypass go to their defaults, an audio channel's or top-level bus's "

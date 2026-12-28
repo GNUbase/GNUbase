@@ -170,7 +170,8 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
-		SurroundPan surround; // an audio channel's; busses have no panner
+		SurroundPan surround;   // an audio channel's; busses have no panner
+		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -253,9 +254,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.surround) ==
-			std::tie(
-				b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.surround);
+				   a.surround, a.speakers) ==
+			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
+				b.surround, b.speakers);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,

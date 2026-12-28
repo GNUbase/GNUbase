@@ -16,6 +16,7 @@
 #include "ui/listeditor.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
+#include "ui/pannerview.h"
 #include "ui/poolpanel.h"
 #include "ui/stringtable.h"
 #include "ui/timeformat.h"
@@ -1090,6 +1091,11 @@ namespace gnubase::app
 					m_keyboard.reset(); // so too: its notes end
 				if (m_markers && m_shell.find(m_markersWindow) == nullptr)
 					m_markers.reset(); // its project subscriptions and playback watch end with its window
+				if (m_pannerPanel && m_shell.find(m_pannerWindow) == nullptr)
+				{
+					m_pannerPanel.reset(); // its subscriptions end with its window
+					m_pannerWindow = 0;
+				}
 				// The project window selects events, markers, arranger, tempo or time signature events: an event
 				// selected deselects the others.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->selection() != m_eventSelection)
@@ -1189,6 +1195,8 @@ namespace gnubase::app
 					if (const std::shared_ptr<ui::DrumMachinePanel> drums = m_drums.lock())
 						drums->update(
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
+					if (m_pannerPanel)
+						m_pannerPanel->update(m_eventDisplay->project(), m_eventDisplay->loads());
 					if (const std::shared_ptr<ui::ModulatorsPanel> modulators = m_modulators.lock())
 						modulators->update(
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
@@ -4176,6 +4184,8 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		// A double click on a strip's panner miniature (reference manual p. 815).
+		actions.openPanner = [this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); };
 		actions.openDevicePanel = [this](const std::string& device)
 		{ m_shell.post([this, device] { openDevicePanel(device); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
@@ -4409,6 +4419,40 @@ namespace gnubase::app
 		if (m_trackList)
 			m_trackList->select({track});
 		return shown->mixer.get();
+	}
+
+	ui::PannerPanel* AppUi::openPanner(uint64_t channel)
+	{
+		if (channel == 0)
+			return nullptr;
+		if (m_pannerPanel == nullptr || m_shell.find(m_pannerWindow) == nullptr)
+		{
+			m_pannerPanel.reset();
+			m_pannerWindow = 0;
+			ui::WindowSpec spec;
+			spec.title = m_strings.text("panner.title");
+			spec.size = {560, 700};
+			spec.hidden = m_hidden;
+			const ui::Window& window = m_shell.open(spec);
+			m_pannerWindow = window.id();
+			const std::filesystem::path file = m_resources / "ui" / "panner.rml";
+			Rml::ElementDocument* document = window.context().LoadDocument(file.generic_u8string());
+			Rml::Element* root = document != nullptr ? document->GetElementById("panner") : nullptr;
+			if (root == nullptr)
+			{
+				m_shell.close(m_pannerWindow);
+				m_pannerWindow = 0;
+				throw std::runtime_error("cannot load the panner window from " + file.u8string());
+			}
+			document->Show();
+			m_pannerPanel = std::make_shared<ui::PannerPanel>(m_binding, m_projectReads, *root);
+		}
+		else if (!m_hidden)
+		{
+			m_shell.raise(m_pannerWindow);
+		}
+		m_pannerPanel->show(channel);
+		return m_pannerPanel.get();
 	}
 
 	std::vector<ui::WindowId> AppUi::channelSettingsWindows()
@@ -5346,7 +5390,9 @@ namespace gnubase::app
 								{{"target", "track"}, {"track", std::to_string(track)}});
 					});
 			},
-			[this] { m_shell.post([this] { openArranger(); }); });
+			[this] { m_shell.post([this] { openArranger(); }); },
+			// A double click on the inspector's panner miniature (reference manual p. 815).
+			[this](uint64_t channel) { m_shell.post([this, channel] { openPanner(channel); }); });
 		m_inspector = inspector;
 		inspector->setAddEffectTrack(
 			[this](Rml::Element& from, const std::vector<uint64_t>& selected, int send)
