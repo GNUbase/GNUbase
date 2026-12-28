@@ -2169,6 +2169,19 @@ TEST_CASE(
 	audit(app, "midi-panel-editor", "#midi-panel-editor");
 	click(app, editor, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
+	// Edit Device shows the device's structure: a node with a variable, and a parameter's SysEx message.
+	click(app, panel, "#edit-device");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-device-structure"); }));
+	const ui::WindowId structure = shownDocument(app, "midi-device-structure").first;
+	click(app, structure, "#add-node");
+	click(app, structure, "#add-variable");
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#add-parameter");
+	click(app, structure, "#create-sysex");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(structure, ".message-value", 0).at("elements").size() == 1; }));
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#device-structure-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-structure"); }));
 	click(app, panel, "knob[control=\"1\"]");
 	app.ui().key(panel, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});

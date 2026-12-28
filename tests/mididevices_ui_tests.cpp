@@ -1550,3 +1550,163 @@ TEST_CASE("a panel wider than the inspector's Device Panel section scrolls the s
 	CHECK(controls->GetScrollWidth() > controls->GetClientWidth());
 	CHECK(controls->GetScrollWidth() >= static_cast<float>(area.at("width").get<int>()));
 }
+
+TEST_CASE(
+	"the Device Structure window builds a device's nodes and SysEx parameters, which a panel's control takes", "[ui]")
+{
+	// The separate document MIDI Devices, pp. 7-11 and 28-32: subnodes made at once share their parameters and have a
+	// variable each, a SysEx message's values get formulas, and a control is assigned to a parameter.
+	test::UiApp app{{1000, 780}};
+	app.setDpRatio(1.0F);
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	app.keys().run("window.midiDeviceManager", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#installed-devices listitem").size() == 1; }));
+	click(app, "#open-device");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil([&] { return elements(app, "#edit-device", panel).size() == 1; }));
+	click(app, "#edit-device", 1, panel);
+	const auto items = [&] { return elements(app, "#device-tree listitem", panel).size(); };
+	REQUIRE(app.waitUntil([&] { return items() == 1; })); // the device itself
+
+	const auto type = [&](const std::string& selector, const std::string& text)
+	{
+		click(app, selector, 1, panel);
+		app.ui().key(panel, "Mod+A");
+		app.ui().text(panel, text);
+	};
+	const auto press = [&](const std::string& selector) { click(app, selector, 1, panel); };
+	const auto text = [&](const std::string& selector)
+	{ return elements(app, selector, panel)[0].value("text", std::string()); };
+	const auto message = [&] { return text("#device-structure-message"); };
+	const auto item = [](int row) { return "#device-tree listitem[value=\"" + std::to_string(row) + "\"]"; };
+	const auto rack = [&] { return devices(app).at("Rack"); };
+	const auto apply = [&] { press("#device-structure-apply"); };
+
+	// The device's own variable, and a node that Create Multiple makes two of, each with its value of Part.
+	press("#add-variable");
+	type(".variable [field=name]", "DevID");
+	type(".variable [field=value]", "3");
+	press("#add-node");
+	REQUIRE(app.waitUntil([&] { return items() == 2; }));
+	type("#node-name", "Scale");
+	type("#multiple-variable", "Part");
+	type("#multiple-from", "1");
+	type("#multiple-to", "2");
+	press("#add-multiple");
+	REQUIRE(app.waitUntil([&] { return items() == 3; }));
+	CHECK(attribute(app, "#node-name", "value", panel) == "Scale 1");
+
+	// A parameter of the first is in both. Its message's address comes from Part, its data is x.
+	press("#add-parameter");
+	REQUIRE(app.waitUntil([&] { return items() == 5; }));
+	type("#parameter-name", "Tune");
+	press("#create-sysex");
+	type("#message-name", "Set");
+	type("#message-bytes", "f0 41 10 0 0 F7");
+	type(".message-value [field=byte]", "4");
+	press("#add-value");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".message-value", panel).size() == 2; }));
+	// The fields line up with their column headers.
+	const auto left = [&](const std::string& selector, size_t i)
+	{ return elements(app, selector, panel).at(i).at("box").at("x").get<int>(); };
+	for (size_t column = 0; column < 5; ++column)
+		CHECK(left(".message-head span", column) == left(".message-value[row=\"2\"] input.text", column));
+	type(".message-value[row=\"2\"] [field=name]", "Address");
+	type(".message-value[row=\"2\"] [field=byte]", "3");
+	type(".formula[row=\"2\"] [field=formula]", "Part+");
+	apply();
+	REQUIRE(app.waitUntil([&] { return message().find("can't be read") != std::string::npos; }));
+	CHECK(!rack().contains("nodes"));
+	type(".formula[row=\"2\"] [field=formula]", "Part+15");
+	apply();
+	REQUIRE(app.waitUntil([&] { return rack().contains("nodes"); }));
+	CHECK(message().empty());
+	const Json parameter = {{"name", "Tune"}, {"min", 0}, {"max", 127}, {"default", 0}, {"sysex", "Set"},
+		{"values", {{"Data", "x"}, {"Address", "Part+15"}}}};
+	CHECK(rack().at("nodes") ==
+		Json{{{"path", ""}, {"variables", {{"DevID", 3}}}},
+			{{"path", "Scale 1"}, {"variables", {{"Part", 1}}}, {"parameters", {parameter}}},
+			{{"path", "Scale 2"}, {"variables", {{"Part", 2}}}, {"sameAs", "Scale 1"}}});
+	CHECK(rack().at("sysexMessages")[0].at("bytes") == Json({0xF0, 0x41, 0x10, 0, 0, 0xF7}));
+	// The message that the parameter sends, also as the second node's.
+	CHECK(text("#parameter-message") == "F0 41 10 10 00 F7");
+	press(item(5));
+	CHECK(app.waitUntil([&] { return text("#parameter-message") == "F0 41 10 11 00 F7"; }));
+
+	// A copy of the parameter for each value of index, which replaces the variable in the formulas.
+	type(".formula[row=\"1\"] [field=formula]", "x*index");
+	type("#multiple-variable", "index");
+	type("#multiple-from", "0");
+	type("#multiple-to", "1");
+	press("#add-multiple");
+	REQUIRE(app.waitUntil([&] { return items() == 7; }));
+	apply();
+	REQUIRE(app.waitUntil([&] { return rack().at("nodes")[1].at("parameters").size() == 2; }));
+	CHECK(rack().at("nodes")[1].at("parameters")[0].at("name") == "Tune 0");
+	CHECK(rack().at("nodes")[1].at("parameters")[1].at("values").at("Data") == "x*1");
+	press("#device-structure-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-structure", panel).empty(); }));
+
+	// The Edit Panel window assigns a control to a parameter, in place of its controller and range.
+	click(app, "#new-panel", 1, panel);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#midi-panel-editor", panel).empty(); }));
+	click(app, "#add-control", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, ".control-row", panel).size() == 1; }));
+	choose(app, "select.control-parameter", 4, panel); // Scale 2's Tune 1
+	REQUIRE(app.waitUntil([&] { return elements(app, "select.control-parameter.assigned", panel).size() == 1; }));
+	click(app, "#panel-editor-apply", 1, panel);
+	const auto control = [&]
+	{
+		const Json controls = rack().at("panels")[0].at("controls");
+		return controls.empty() ? Json() : controls[0];
+	};
+	REQUIRE(app.waitUntil([&] { return control().is_object(); }));
+	CHECK(control().at("node") == "Scale 2");
+	CHECK(control().at("parameter") == "Tune 1");
+	CHECK(!control().contains("controller"));
+	click(app, "#panel-editor-close", 1, panel);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-panel-editor", panel).empty(); }));
+
+	// Its knob moves the parameter, whose snapshots the window stores, recalls and removes.
+	const auto value = [&]
+	{ return app.call("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("Scale 2").at("Tune 1"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, "#device-controls knob", panel).size() == 1; }));
+	click(app, "#device-controls knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return value() == 1; }));
+	type("#snapshot-name", "One");
+	click(app, "#store-snapshot", 1, panel);
+	REQUIRE(app.waitUntil([&] { return rack().contains("snapshots"); }));
+	CHECK(rack().at("snapshots")[0].at("name") == "One");
+	app.call(
+		"midiDevice.setParameter", {{"device", "Rack"}, {"node", "Scale 2"}, {"parameter", "Tune 1"}, {"value", 90}});
+	REQUIRE(app.waitUntil([&] { return text("#device-controls .device-value") == "90"; }));
+	click(app, "#device-controls knob", 1, panel);
+	app.ui().key(panel, "Up");
+	REQUIRE(app.waitUntil([&] { return value() == 91; }));
+	choose(app, "#device-snapshots", 1, panel);
+	REQUIRE(app.waitUntil([&] { return value() == 1; }));
+	CHECK(app.waitUntil([&] { return text("#device-controls .device-value") == "1"; }));
+
+	// Renamed, the parameter keeps its control and its snapshot; one that a control has can't go.
+	click(app, "#edit-device", 1, panel);
+	REQUIRE(app.waitUntil([&] { return items() == 7; }));
+	press(item(5)); // Scale 2
+	type("#node-name", "Part 2");
+	press(item(7)); // its Tune 1
+	type("#parameter-name", "Detune");
+	apply();
+	REQUIRE(app.waitUntil([&] { return control().at("parameter") == "Detune"; }));
+	CHECK(control().at("node") == "Part 2");
+	CHECK(rack().at("snapshots")[0].at("parameters").at("Part 2").at("Detune") == 1);
+	press("#remove-item");
+	REQUIRE(app.waitUntil([&] { return items() == 5; }));
+	apply();
+	REQUIRE(app.waitUntil([&] { return message().find("is assigned to") != std::string::npos; }));
+	CHECK(rack().at("nodes")[1].at("parameters").size() == 2);
+	press("#device-structure-close");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#midi-device-structure", panel).empty(); }));
+	click(app, "#remove-snapshot", 1, panel);
+	CHECK(app.waitUntil([&] { return !rack().contains("snapshots"); }));
+}
