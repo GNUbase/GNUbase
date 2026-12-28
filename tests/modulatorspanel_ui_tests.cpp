@@ -264,21 +264,27 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	window.click(toggle);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 1; }));
 	CHECK(window.modulators(track).at(0).at("sideChain").at(0).at("channel") == sourceChannel);
+	// A click changes the routing that the pane shows, so each one waits until the pane shows the one before.
 	const std::string level = "#modulators-slots .modulator-sidechain valuefield[action=sidechainLevel]";
+	REQUIRE(window.wait([&] { return window.elements(level).size() == 1; }));
 	window.click(level, 2);
 	window.type("-6");
 	window.key("Enter");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0; }));
-	window.click("#modulators-slots .modulator-sidechain button[action=sidechainPre]");
+	const std::string pre = "#modulators-slots .modulator-sidechain button[action=sidechainPre]";
+	window.click(pre);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
+	REQUIRE(window.wait([&] { return window.elements(pre + "[checked]").size() == 1; }));
 	// Another source adds as its own row, and one of them removes (a modulator can have eight, pp. 1075-1076).
 	window.click("#modulators-slots .modulator-sidechain button[action=sidechainAdd]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 2; }));
 	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").size() == 2; }));
 	window.click("#modulators-slots .sidechain-source[data-index=\"1\"] button[action=sidechainRemove]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 1; }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").size() == 1; }));
 	window.click(toggle); // off again
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").empty(); }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").empty(); }));
 	// On again: the source and its level come back, not lost (pp. 1075-1076).
 	window.click(toggle);
 	CHECK(window.wait(
