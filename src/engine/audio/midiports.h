@@ -402,7 +402,8 @@ namespace gnubase::engine
 		bool sendControl(const Json& parameters);
 		bool setParameter(const std::string& name, const Json& device, const std::string& node,
 			const std::string& parameter, int value);
-		bool recall(const std::string& name, const std::string& snapshotName);
+		// The snapshot of the folder (empty for the top level) and name; throws if there is none.
+		bool recall(const std::string& name, const std::string& folder, const std::string& snapshotName);
 		// The values that the device, or one node and those below it, has now, as a snapshot without a name.
 		Json snapshot(const std::string& name, const std::string& node) const;
 

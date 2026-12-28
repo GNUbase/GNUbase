@@ -24,6 +24,15 @@ namespace gnubase::engine
 			return *found;
 		}
 
+		// The snapshot of the folder (empty for the top level) and name, which identify it together like files in
+		// folders; null if there is none.
+		const Json* snapshotIn(const Json& snapshots, const std::string& folder, const std::string& name)
+		{
+			const auto found = std::find_if(snapshots.begin(), snapshots.end(), [&](const Json& each)
+				{ return each.value("folder", std::string()) == folder && each.at("name") == name; });
+			return found == snapshots.end() ? nullptr : &*found;
+		}
+
 		bool inRange(const Json& ranged, int value)
 		{
 			return value >= ranged.value("min", 0) && value <= ranged.value("max", 127);
@@ -203,10 +212,35 @@ namespace gnubase::engine
 		return {{"parameters", std::move(parameters)}, {"controls", std::move(controls)}};
 	}
 
-	bool MidiPorts::recall(const std::string& name, const std::string& snapshotName)
+	bool MidiPorts::recall(const std::string& name, const std::string& folder, const std::string& snapshotName)
 	{
 		const Json device = this->device(name);
-		const Json snapshot = named(device.value("snapshots", Json::array()), snapshotName, "snapshot", name);
+		const Json snapshots = device.value("snapshots", Json::array());
+		const Json* found = snapshotIn(snapshots, folder, snapshotName);
+		if (found == nullptr)
+		{
+			std::string problem = name + " has no snapshot " + snapshotName;
+			if (!folder.empty())
+				problem += " in " + folder;
+			std::vector<std::string> placements;
+			for (const Json& each : snapshots)
+				if (each.at("name") == snapshotName)
+					placements.push_back(each.value("folder", std::string()));
+			if (!placements.empty())
+			{
+				if (folder.empty())
+					problem += " at the top level";
+				problem += "; it is in ";
+				for (size_t i = 0; i < placements.size(); ++i)
+				{
+					if (i > 0)
+						problem += ", ";
+					problem += placements[i].empty() ? "the top level" : placements[i];
+				}
+			}
+			throw CommandError(problem);
+		}
+		const Json snapshot = *found;
 		const Json parameters = snapshot.value("parameters", Json::object());
 		const Json controls = snapshot.value("controls", Json::object());
 		Json keptParameters = m_parameterValues.value(name, Json::object());
@@ -374,15 +408,19 @@ namespace gnubase::engine
 
 		Json snapshotSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
 			"required": ["device", "name"], "properties": {"device": {"type": "string"},
-			"name": {"type": "string", "minLength": 1}}})");
+			"name": {"type": "string", "minLength": 1}, "folder": {"type": "string"}}})");
 		engine.registerCommand(
 			{"midiDevice.recallSnapshot", 1,
 				"Recalls a snapshot of a MIDI device (midiDevice.storeSnapshot; the separate document MIDI Devices, "
 				"p. 22): its parameters and controls get the snapshot's values and send them all to the device's "
 				"output, in the device's order; the event midiDevice.controlChanged follows for each control that "
-				"changes. Values of what the device no longer has, or whose range they left, are left out: a parameter "
-				"or control keeps the value it has then. sent is false, and nothing goes out, for a device without an "
-				"output. Fails, and neither sends nor keeps any of the values, if a parameter's formula fails as with "
+				"changes. folder, a path with / between nested folders, chooses the snapshot in that folder; without "
+				"it "
+				"the top level is meant, and a name that only other folders have names them in the error. Values of "
+				"what the device no longer has, or whose range they left, are left out: a parameter or control keeps "
+				"the value it has then. sent is false, and nothing goes out, for a device without an output. Fails, "
+				"and "
+				"neither sends nor keeps any of the values, if a parameter's formula fails as with "
 				"midiDevice.setParameter.",
 				snapshotSchema, sentSchema, false},
 			[this, announce](CommandContext& context)
@@ -390,29 +428,30 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("device").get<std::string>();
 				const Json before = panelValues(name);
-				const bool sent = recall(name, parameters.at("name").get<std::string>());
+				const bool sent =
+					recall(name, parameters.value("folder", std::string()), parameters.at("name").get<std::string>());
 				announce(context, name, before);
 				return Json{{"sent", sent}};
 			});
 		snapshotSchema["properties"]["node"] = {{"type", "string"}};
-		snapshotSchema["properties"]["folder"] = {{"type", "string"}};
 		engine.registerCommand(
 			{"midiDevice.storeSnapshot", 1,
 				"Keeps the values that a MIDI device's parameters and controls have now as a snapshot of that name "
-				"(the separate document MIDI Devices, pp. 21-22) with the device in the user setting midi.devices, in "
-				"place of one with the name. With node, the path of a node such as a channel's, only the parameters of "
-				"it and of the nodes below it. folder, a path with / between nested folders, as a patch's folder, puts "
-				"the snapshot in a folder that its list groups it under; the device's snapshots still have names of "
-				"their own. midiDevice.recallSnapshot sends them again; midiDevice.set snapshots removes and renames "
-				"them.",
+				"in that folder (the separate document MIDI Devices, pp. 21-22, 35) with the device in the user "
+				"setting midi.devices, in place of one with the same folder and name. folder, a path with / between "
+				"nested folders, as a patch's folder, groups the snapshot under that folder; without it the top level "
+				"is meant. Snapshots in different folders can have the same name. With node, the path of a node such "
+				"as a channel's, only the parameters of it and of the nodes below it. midiDevice.recallSnapshot sends "
+				"them again; midiDevice.set snapshots removes and renames them.",
 				snapshotSchema, Json::object(), false},
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("device").get<std::string>();
+				const auto folder = parameters.value("folder", std::string());
 				Json stored = snapshot(name, parameters.value("node", std::string()));
 				stored["name"] = parameters.at("name");
-				if (const std::string folder = parameters.value("folder", std::string()); !folder.empty())
+				if (!folder.empty())
 					stored["folder"] = folder;
 				engine.modifySetting(context, "midi.devices",
 					[&](const Json& value)
@@ -420,7 +459,7 @@ namespace gnubase::engine
 						Json changed = value;
 						Json& list = changed.at(name)["snapshots"];
 						for (Json& each : list)
-							if (each.at("name") == stored.at("name"))
+							if (each.at("name") == stored.at("name") && each.value("folder", std::string()) == folder)
 							{
 								each = stored;
 								return changed;

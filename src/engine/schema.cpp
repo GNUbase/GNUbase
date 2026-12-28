@@ -176,23 +176,47 @@ namespace gnubase::engine
 		}
 		if (const auto uniqueBy = schema.find("uniqueBy"); value.is_array() && uniqueBy != schema.end())
 		{
-			const auto& property = uniqueBy->get_ref<const std::string&>();
+			const Json properties = uniqueBy->is_array() ? *uniqueBy : Json::array({*uniqueBy});
+			const Json itemProperties = schema.value("items", Json::object()).value("properties", Json::object());
 			std::set<std::string> seen;
 			for (size_t i = 0; i < value.size(); ++i)
 			{
 				const Json& item = value[i];
-				if (!item.is_object() || !item.contains(property))
+				if (!item.is_object())
 					continue;
-				const std::string key = item.at(property).dump();
-				if (seen.insert(key).second)
+				// An item without the only property is left to the items schema; with several, a missing string
+				// counts as empty, so an optional folder and folder "" are the same.
+				if (properties.size() == 1 && !item.contains(properties[0].get_ref<const std::string&>()))
+					continue;
+				Json key = Json::object();
+				for (const Json& property : properties)
+				{
+					const auto& member = property.get_ref<const std::string&>();
+					if (const auto found = item.find(member); found != item.end())
+						key[member] = *found;
+					else
+					{
+						const bool text =
+							itemProperties.value(member, Json::object()).value("type", std::string()) == "string";
+						key[member] = text ? Json("") : Json();
+					}
+				}
+				if (seen.insert(key.dump()).second)
 					continue;
 				std::string problem = name;
 				problem += '[';
 				problem += std::to_string(i);
 				problem += "] lists ";
-				problem += property;
-				problem += ' ';
-				problem += key;
+				if (properties.size() == 1)
+				{
+					const auto& member = properties[0].get_ref<const std::string&>();
+					problem += member + ' ' + key.at(member).dump();
+				}
+				else
+				{
+					for (size_t p = 0; p < properties.size(); ++p)
+						problem += (p == 0 ? "" : ", ") + properties[p].get_ref<const std::string&>();
+				}
 				problem += " more than once";
 				return problem;
 			}

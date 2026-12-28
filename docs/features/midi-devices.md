@@ -159,13 +159,18 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
 - **Snapshots** (pp. 21–22, 35). `midiDevice.storeSnapshot` keeps the values that the parameters, and the controls with
   a controller of their own, have now, or with `node` only those of the parameters in and below a node (a channel's
   snapshot), as one of the device's `snapshots`; `folder`, a path with `/` between nested folders as a patch's folder,
-  puts it in a folder, which only groups it: a device's snapshots have names of their own, so a name stays unique
-  whatever folder it is in. `midiDevice.recallSnapshot` sets and sends them. A value that has left its range since is
-  left out, and when a formula fails, nothing is sent and every old value stays. The reference decides once, when a
-  device is made, whether it can have snapshots; GNUbase's always can. The panel window's first row lists them, "Folder
-  / Name" for one in a folder: choosing one recalls it, the plus button stores one with the name typed (a path such as
-  `Drums/Loud` puts it in the folder Drums, and a name left empty is numbered), the minus button removes the one chosen.
-  After a control moved, here or elsewhere, it shows No Snapshot, as it does when recalling fails.
+  puts it in a folder, and without it the top level is meant. A folder and a name together identify a snapshot, as
+  folders and names identify files, so the same name can be in different folders: storing replaces only the snapshot of
+  the same folder and name, and never one in another folder. `midiDevice.recallSnapshot` takes `folder` too and sets and
+  sends the snapshot's values; without it the top level is meant, and when the name is only in folders the error names
+  them. A value that has left its range since is left out, and when a formula fails, nothing is sent and every old value
+  stays. The reference decides once, when a device is made, whether it can have snapshots; GNUbase's always can. The
+  panel window's first row lists them sorted by folder, the stored order within one, "Folder / Name" for one in a
+  folder: choosing one recalls it, the plus button stores one with the name typed (a path such as `Drums/Loud` or
+  `Drums / Loud` puts it in folder Drums, spaces around the slashes trimmed and empty parts gone, and a name left empty
+  is numbered within its folder), the minus button removes the one chosen. The snapshot that shows as chosen and the
+  numbering go by folder and name. After a control moved, here or elsewhere, it shows No Snapshot, as it does when
+  recalling fails. `midiDevice.set` keeps snapshots unique by folder and name.
 - **The Device Structure window** (pp. 7–8, 28–32): the panel window's Edit Device opens it
   (`resources/ui/midi-device-structure.rml`, the Lua function `gnubase.ui.openDeviceStructure{device}`). Its tree has
   the nodes with their parameters, and beside it are the properties of the one selected. Add Subnode and Add Parameter
@@ -201,11 +206,13 @@ and undo.
 - `tests/deviceparameters_tests.cpp`: parameters sending controllers and SysEx messages with formulas, variables, shared
   parameters and Roland's checksum to the device's output, values over several bytes and several in one, everything that
   `midiDevice.set` refuses, controls with one parameter moving together, snapshots stored in folders, replaced and
-  recalled, and Export Setup writing all of it. `tests/mididevices_ui_tests.cpp`: the Device Structure window building
-  nodes and SysEx parameters with Create Multiple, assigning one to a control, storing snapshots of the device and of a
-  node (and refusing a node not applied yet), the panel window's snapshots' row (also with folders, moves elsewhere,
-  recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters renamed,
-  moved and removed, which controls and snapshots follow.
+  recalled, the same name in two folders stored, recalled, replaced, removed and carried by Export Setup and Import
+  Setup without touching the other, and Export Setup writing all of it. `tests/mididevices_ui_tests.cpp`: the Device
+  Structure window building nodes and SysEx parameters with Create Multiple, assigning one to a control, storing
+  snapshots of the device and of a node (and refusing a node not applied yet), the panel window's snapshots' row (also
+  with folders, the same name in two folders, sorting, spaces around the slash and numbering within a folder, moves
+  elsewhere, recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters
+  renamed, moved and removed, which controls and snapshots follow.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's
@@ -262,13 +269,14 @@ and undo.
   switch, a label and a data entry field, the knob's Up key, the switch and a value typed sending their controllers on
   the panel's channel to the device's output (a dummy loopback), the panel saying so and sending nothing once the device
   has no output, another panel chosen, none once the device's panels are gone, and Edit Panel and Remove Panel disabled
-  without a panel; a snapshot stored with a folder path typed as its name lists as "Folder / Name". The Edit Panel
-  window's edit area (New Panel opens it too) shows the panel at its size with its objects at their places, the
-  background behind them, and adds objects of the kind chosen beside Add Control, moves them by drag and by the arrow
-  keys one dp, ten with Shift, snapped to the raster with Use Raster on, resizes them with their corner handles, aligns
-  and spaces them evenly from the context menu, sends them to front or background, cuts, copies, pastes and deletes
-  them, and Apply writes all of it, the panel's size and its backgrounds' colors included, refusing a number that isn't
-  whole; the device panel's window follows with the objects at their places.
+  without a panel; snapshots stored with a folder path typed as their name list sorted by folder as "Folder / Name",
+  with spaces around the slash trimmed and unnamed ones numbered within their folder. The Edit Panel window's edit area
+  (New Panel opens it too) shows the panel at its size with its objects at their places, the background behind them, and
+  adds objects of the kind chosen beside Add Control, moves them by drag and by the arrow keys one dp, ten with Shift,
+  snapped to the raster with Use Raster on, resizes them with their corner handles, aligns and spaces them evenly from
+  the context menu, sends them to front or background, cuts, copies, pastes and deletes them, and Apply writes all of
+  it, the panel's size and its backgrounds' colors included, refusing a number that isn't whole; the device panel's
+  window follows with the objects at their places.
 - `tests/midioutput_tests.cpp`: `midiDevice.sendControl` sending a panel's controls to the device's output on the
   panel's channel, nothing without an output, the values the panel keeps, refusing values outside the range, a switch's
   values between its two, and panels and controls the device doesn't have; `midiDevice.set` keeping panels when left

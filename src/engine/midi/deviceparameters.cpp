@@ -339,7 +339,7 @@ namespace gnubase::engine::midi
 
 	Json deviceSnapshotsSchema()
 	{
-		return Json::parse(R"({"type": "array", "uniqueBy": "name", "items": {"type": "object",
+		return Json::parse(R"({"type": "array", "uniqueBy": ["folder", "name"], "items": {"type": "object",
 			"additionalProperties": false, "required": ["name"], "properties": {
 			"name": {"type": "string", "minLength": 1}, "folder": {"type": "string"}, "node": {"type": "string"},
 			"parameters": {"type": "object", "additionalProperties": {"type": "object",
