@@ -5543,7 +5543,8 @@ TEST_CASE("releasing a fader that waits after a locate restores automation playb
 		Mixer mixer(64);
 		Client& client = mixer.client;
 		const auto lane = mixer.lane({{"type", "volume"}});
-		mixer.add(lane, {{0, -18.0, "step"}});
+		// The first touch holds its value through the locate's origin. The curve has a point beyond that pass.
+		mixer.add(lane, {{0, -18.0, "step"}, {3072, -18.0, "step"}});
 		run(client, "automationLane.set", {{"lane", lane}, {"write", true}});
 		run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", false}});
 		run(client, "channel.set",
