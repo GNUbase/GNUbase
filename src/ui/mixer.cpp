@@ -550,8 +550,10 @@ namespace gnubase::ui
 							R"(" title=")" + encode(info.name) + R"(">)" + t(label) + "</button>";
 					}
 					else
+					{
 						decoderRow += engineKnob(
 							param, info.name, {info.minimum, info.maximum, info.defaultValue}, info.unit.c_str());
+					}
 					if (!decoderRow.empty() && (info.id - engine::StripParameter::DecoderFlipLeftRight) % 3 == 2)
 						decoderPan += row(std::exchange(decoderRow, {}));
 				}
