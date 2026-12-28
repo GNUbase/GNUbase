@@ -1000,8 +1000,8 @@ TEST_CASE("exports leave the head tracking at zero", "[integration]")
 		Client client(engine);
 		run(client, "audio.setDevice",
 			{{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 18}, {"captureSeconds", 1}});
-		gnubase::test::TempDir media;
-		gnubase::test::TempDir folder;
+		const gnubase::test::TempDir media;
+		const gnubase::test::TempDir folder;
 		gnubase::test::Audio audio;
 		audio.channels = 1;
 		for (int frame = 0; frame < 6000; ++frame)
