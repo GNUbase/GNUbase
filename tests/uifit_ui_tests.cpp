@@ -135,12 +135,16 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 	for (Rml::Element* menu : all(app, "menu"))
 	{
 		// Open with the menus it is in, as a submenu shows beside its item.
-		std::vector<Rml::Element*> opened;
-		for (Rml::Element* up = menu; up != nullptr; up = up->GetParentNode())
-			if (up->GetTagName() == "menu" && !up->IsClassSet("open"))
-				opened.push_back(up);
-		for (Rml::Element* each : opened)
-			each->SetClass("open", true);
+		std::vector<Rml::Element*> with{menu};
+		while (with.back()->GetParentNode() != nullptr)
+			with.push_back(with.back()->GetParentNode());
+		const auto open = [&with](bool shown)
+		{
+			for (Rml::Element* each : with)
+				if (each->GetTagName() == "menu")
+					each->SetClass("open", shown);
+		};
+		open(true);
 		app.main().context().Update();
 		for (int i = 0; i < menu->GetNumChildren(); ++i)
 		{
@@ -161,8 +165,7 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 						item.GetAbsoluteOffset(Rml::BoxArea::Border).y + item.GetBox().GetSize().y);
 				}
 		}
-		for (Rml::Element* each : opened)
-			each->SetClass("open", false);
+		open(false);
 	}
 	CHECK(withKeys > 50);
 	// The submenu of the ticket, for a look.
