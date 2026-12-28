@@ -12,11 +12,14 @@
 // BS.2076 in the axml chunk, and the chna chunk of BS.2088, which tells what each of the file's channels is in it.
 namespace gnubase::engine::adm
 {
-	// The channels of the file, in order: first the bed's, in its format's order, then one per object.
+	// The channels of the file, in order: first the bed's, in its format's order, then one per object. An object's
+	// objectId is the renderer input of its first channel, from 1 to 128; a bed takes one input per speaker of its
+	// format and a stereo object two, the inputs after that one.
 	struct Bed
 	{
 		std::string name;
 		ChannelFormat format = ChannelFormat::None; // or None for no bed; not Ambisonics
+		int objectId = 0;
 	};
 
 	// Where an object is from a frame on: it gets there at the block's end, from where the block before it ended.
@@ -30,6 +33,7 @@ namespace gnubase::engine::adm
 	struct Object // mono
 	{
 		std::string name;
+		int objectId = 0;
 		std::vector<Block> blocks;
 	};
 

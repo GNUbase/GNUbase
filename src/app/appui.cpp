@@ -2282,6 +2282,20 @@ namespace gnubase::app
 				openDialog(callingWindow(), name.c_str(), attributes);
 				return engine::Json::object();
 			});
+		// The ADM authoring window's Export ADM File (reference manual pp. 850, 1547, docs/features/object-audio.md):
+		// the OS's save dialog, then the authoring document (resources/ui/adm-authoring.rml) in the calling window gets
+		// the file's path in its attribute file and the event admexportchosen, which runs adm.export with structure.
+		m_lua.addFunction("ui.chooseAdmExportFile",
+			[this](const engine::Json&)
+			{
+				ui::FileDialog dialog;
+				dialog.kind = ui::FileDialogKind::Save;
+				dialog.title = m_strings.text("adm.exportFile");
+				dialog.filters = {{"ADM Broadcast Wave files", "wav"}};
+				dialog.location = "ADM.wav";
+				chooseDocumentFile(std::move(dialog), "adm-authoring", "admexportchosen");
+				return engine::Json::object();
+			});
 		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
