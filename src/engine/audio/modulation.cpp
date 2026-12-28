@@ -194,7 +194,7 @@ namespace gnubase::engine
 				break;
 			}
 			case ModulationRoute::Source:
-				return delays.instrument;
+				return late ? 0 : delays.instrument;
 			}
 			if (!late)
 				return delay;
