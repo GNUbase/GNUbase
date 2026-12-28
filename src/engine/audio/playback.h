@@ -164,6 +164,11 @@ namespace gnubase::engine
 		void setTracks(std::vector<Track> tracks, std::map<ObjectId, std::string> mediaPaths, double sampleRate,
 			std::map<ObjectId, Warp> warps = {});
 
+		// Any thread but the audio thread: opens the clips' files from now on with open instead of
+		// AudioFileReader::open, for tests with a disk that doesn't answer.
+		using OpenFile = std::function<std::unique_ptr<AudioFileReader>(const std::string& path)>;
+		void setOpenFile(OpenFile open);
+
 		// Any thread but the audio thread: positions voices for the playback path from cue.position on. Call it when
 		// playback is about to start, after a locate, and regularly while playing.
 		void cue(const Cue& cue);
@@ -171,6 +176,13 @@ namespace gnubase::engine
 		// Any thread but the audio thread: waits until every voice's buffer is full, or the timeout passes. Offline
 		// rendering waits before each block, so it never drops out and renders the same every time.
 		bool waitUntilBuffered(std::chrono::milliseconds timeout);
+
+		// Any thread but the audio thread: the files that waitUntilBuffered still waits for.
+		std::set<std::string> unbuffered() const;
+
+		// The thread that destroys this: whether the destructor leaves disk threads that are stuck in a read to
+		// themselves instead of waiting for them (#3193). They end, and close their files, once the read does.
+		void abandonReads(bool abandon) { m_abandonReads = abandon; }
 
 		// Command thread: the voices open, each with its disk stream.
 		size_t voices() const;
@@ -253,7 +265,9 @@ namespace gnubase::engine
 		std::map<ObjectId, Warp> m_warps;
 		std::set<ObjectId> m_unreadable; // media that failed to open, not retried until the tracks change
 		double m_sampleRate = 48000.0;
+		OpenFile m_openFile = &AudioFileReader::open;
 		std::unique_ptr<DiskStreamer> m_streamer; // started with the first voice
+		bool m_abandonReads = false;
 		std::vector<std::shared_ptr<Voice>> m_voices;
 		uint64_t m_retiredDropouts = 0;
 

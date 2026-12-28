@@ -415,12 +415,12 @@ TEST_CASE("the info line shows the first selected part, and its edits change eve
 	// Nothing selected: the info line says so.
 	CHECK(hasClass(window.app, "#info-line", "empty"));
 	window.display.select({first});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "2.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0002.01.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "multiple"));
 	CHECK(attribute(window.app, "#info-line textdisplay[field=name]", "value") == "Intro");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "3.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "1.0.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0003.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0001.00.00.000");
 	// Parts have no volume.
 	CHECK(hasClass(window.app, "#info-line [info-field=volume]", "unavailable"));
 
@@ -431,22 +431,22 @@ TEST_CASE("the info line shows the first selected part, and its edits change eve
 	window.type("#info-line textdisplay[field=start]", "3.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("position") == 8 * g_quarter; }));
 	CHECK(window.part(second).at("position") == 16 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "3.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0003.01.01.000"));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("position") == 4 * g_quarter; }));
 	CHECK(window.part(second).at("position") == 12 * g_quarter);
 
 	// A length relative to the current ones, and with Ctrl the same length for all.
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "1.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0001.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "2.0.0.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("length") == 8 * g_quarter; }));
 	CHECK(window.part(second).at("length") == 12 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "2.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0002.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "1.0.0.0", "Ctrl+Enter");
 	REQUIRE(window.app.waitUntil([&] { return window.part(second).at("length") == 4 * g_quarter; }));
 	CHECK(window.part(first).at("length") == 4 * g_quarter);
 	// The end, relative too.
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "3.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0003.01.01.000"));
 	window.type("#info-line textdisplay[field=end]", "3.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.part(first).at("length") == 6 * g_quarter; }));
 	CHECK(window.part(second).at("length") == 6 * g_quarter);
@@ -552,6 +552,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	// Reference manual p. 1259: the same information the key editor's info line shows, and its value editing
 	// (p. 1140): relative to the first note, with Ctrl+Enter the same value for all.
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t part = window.addPart(midi, 0, 4 * g_quarter, "Keys");
 	const Json added = window.call("note.add",
@@ -581,10 +582,10 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	// One note selected: the info line shows it as the key editor's info line does; the other fields are
 	// unavailable.
 	select(Json::array({{{"part", part}, {"note", first}}}));
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.2.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.02.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "1.3.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0.1.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0001.03.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0000.01.00.000");
 	CHECK(attribute(window.app, "#info-line textdisplay[field=pitch]", "value") == "C3");
 	CHECK(attribute(window.app, "#info-line valuefield[field=velocity]", "value") == "64");
 	CHECK(attribute(window.app, "#info-line textdisplay[field=releaseVelocity]", "value") == "64");
@@ -622,7 +623,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	window.type("#info-line textdisplay[field=start]", "1.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return noteOf(first).at("position") == 2 * g_quarter; }));
 	CHECK(noteOf(second).at("position") == 3 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 
 	// Undo takes the last edit back.
 	window.call("history.undo");
@@ -649,7 +650,7 @@ TEST_CASE("the info line shows the note an in-place editor has selected, and edi
 	REQUIRE(window.app.waitUntil([&] { return noteOf(first).at("position") == 2 * g_quarter; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0:00:01.000"));
 	window.call("editor.set", {{"editor", editor}, {"timeFormat", "project"}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 
 	// The editor closing ends its notes; a new selection shows them again.
 	select(Json::array({{{"part", part}, {"note", first}}}));
@@ -667,7 +668,7 @@ TEST_CASE("Ctrl+Enter in the info line takes the first part's own value for all,
 	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("midiParts").size() == 2; }));
 	window.display.select({second, first});
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, "#info-line", "multiple"); }));
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "1.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0001.00.00.000"));
 
 	// The first part's length, untouched, with Ctrl+Enter: the 2-bar part becomes 1 bar long too.
 	window.click("#info-line textdisplay[field=length]", ui::MouseButton::Left, 2);
@@ -779,9 +780,9 @@ TEST_CASE(
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Verse"));
 	CHECK(hasClass(window.app, "#info-line", "markers"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "empty"));
-	CHECK(attribute(window.app, "#info-line textdisplay[field=start]", "value") == "2.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "3.1.1.0");
-	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "1.0.0.0");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=start]", "value") == "0002.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=end]", "value") == "0003.01.01.000");
+	CHECK(attribute(window.app, "#info-line textdisplay[field=length]", "value") == "0001.00.00.000");
 	for (const char* field : {"volume", "mute", "lock"})
 		CHECK(hasClass(window.app, std::string("#info-line [info-field=") + field + "]", "unavailable"));
 
@@ -791,16 +792,16 @@ TEST_CASE(
 	window.type("#info-line textdisplay[field=start]", "3.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("position") == 8 * g_quarter; }));
 	CHECK(marker(verse).at("end") == 12 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "4.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0004.01.01.000"));
 	window.type("#info-line textdisplay[field=end]", "5.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("end") == 16 * g_quarter; }));
-	REQUIRE(window.shows("#info-line textdisplay[field=length]", "2.0.0.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=length]", "0002.00.00.000"));
 	window.type("#info-line textdisplay[field=length]", "1.0.0.0");
 	REQUIRE(window.app.waitUntil([&] { return marker(verse).at("end") == 12 * g_quarter; }));
 	CHECK(window.call("history.get").at("steps").size() == steps + 4);
 	// The info line edits from the markers it shows, which follow the engine's a step or more later: the next edit
 	// must start from this end (#929).
-	REQUIRE(window.shows("#info-line textdisplay[field=end]", "4.1.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=end]", "0004.01.01.000"));
 
 	// With several selected the first one shows, a position marker without end and length, and an edit changes all
 	// of them, relative to the first one's value, in one undo step.
@@ -813,7 +814,7 @@ TEST_CASE(
 	REQUIRE(window.app.waitUntil([&] { return marker(intro).at("position") == 2 * g_quarter; }));
 	CHECK(marker(verse).at("position") == 9 * g_quarter);
 	CHECK(marker(verse).at("end") == 13 * g_quarter);
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 	window.type("#info-line textdisplay[field=name]", "Song");
 	REQUIRE(window.app.waitUntil([&] { return marker(intro).at("name") == "Song"; }));
 	CHECK(marker(verse).at("name") == "Song");
@@ -1007,7 +1008,7 @@ TEST_CASE("an untouched Ctrl+Enter on a marker's start gives every selected mark
 	REQUIRE(window.app.waitUntil([&] { return lines.selection().size() == 3; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
 	REQUIRE(hasClass(window.app, "#info-line", "multiple"));
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.3.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.03.01.000"));
 	const int64_t position = window.historyPosition();
 
 	// Double-clicked, nothing typed, Ctrl+Enter: the display sends no change, and the first one's position goes to
@@ -1063,7 +1064,7 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 
 	// Two selected: the first one's position and value, the other fields unavailable.
 	window.display.selectPoints({{lane, {second, first}}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.2.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.02.01.000"));
 	CHECK(hasClass(window.app, "#info-line", "points"));
 	CHECK(hasClass(window.app, "#info-line", "multiple"));
 	CHECK(attribute(window.app, "#info-line textdisplay[field=value]", "value") == "-12");
@@ -1090,7 +1091,7 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 
 	// One point selected, Terminator set to Yes: the gap up to the next point (p. 881), one undo step.
 	window.display.selectPoints({{lane, {second}}});
-	REQUIRE(window.shows("#info-line textdisplay[field=start]", "1.4.1.0"));
+	REQUIRE(window.shows("#info-line textdisplay[field=start]", "0001.04.01.000"));
 	CHECK_FALSE(hasClass(window.app, "#info-line", "multiple"));
 	const int64_t before = window.historyPosition();
 	window.click("#info-line button[field=terminator]");
@@ -1687,6 +1688,77 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 			CHECK(hasClass(window.app, section(name), "unavailable"));
 		}
 	}
+}
+
+TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and its speaker buttons", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const std::string section = ".inspector [sections=inspector] > [section=surround]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
+	CHECK_FALSE(hasClass(window.app, section, "unavailable"));
+	// It starts hidden; Set up Sections shows it (p. 167).
+	CHECK(hasClass(window.app, section, "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	window.click("#inspector-setup [setup-section=surround]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	// The miniature (p. 820) with the destination's speakers around the room and the source's handle.
+	const std::string view = section + " panner.inspector-panner";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-speaker").size() == 6; }));
+	CHECK(elements(window.app, view + " .panner-handle").size() == 1);
+	const uint64_t channel = window.channel(audio).at("id").get<uint64_t>();
+	const auto channelJson = [&] { return window.find("channels", channel); };
+	const auto soloOf = [&](const char* speaker)
+	{
+		return channelJson().value("speakerStates", Json::object()).value(speaker, Json::object()).value("solo", false);
+	};
+	const auto clickSpeaker = [&](const char* speaker, const std::vector<std::string>& modifiers)
+	{
+		const std::string selector = view + " .panner-speaker[speaker=" + speaker + "]";
+		window.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// The speaker buttons (p. 829): click solos, Shift-click mutes, Alt/Opt-click disables.
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("C").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("L", {"shift"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("L").at("mute") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=L]", "muted"); }));
+	clickSpeaker("R", {"alt"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("R").at("disabled") == true; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=R]", "disabled"); }));
+	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
+	clickSpeaker("Ls", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("Ls").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return !soloOf("C"); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo") &&
+				hasClass(window.app, view + " .panner-speaker[speaker=Ls]", "solo");
+		}));
+	// A speaker that is soloed with others stays soloed on Ctrl/Cmd-click, and the others' solo goes off (p. 830).
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && soloOf("Ls"); }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("C", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && !soloOf("Ls"); }));
+	// Without the surround panner, on a MIDI track, the section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
 }
 
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
@@ -4349,6 +4421,7 @@ TEST_CASE("the info line bounds typed start, end and length to the largest proje
 TEST_CASE("the info line edits the selected MIDI parts' transpose and velocity, relatively or for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");
@@ -4473,6 +4546,7 @@ TEST_CASE("the inspector's MIDI Modifiers section shows and changes the track's 
 TEST_CASE("Ctrl+Enter on the first part's untouched Transpose or Velocity takes its value for all", "[ui]")
 {
 	Window window;
+	window.app.setDpRatio(0.8F); // the info line's last fields fit CI's 1024 pixels
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
 	const uint64_t first = window.addPart(midi, 4 * g_quarter, 4 * g_quarter, "Intro");
 	const uint64_t second = window.addPart(midi, 12 * g_quarter, 8 * g_quarter, "Verse");

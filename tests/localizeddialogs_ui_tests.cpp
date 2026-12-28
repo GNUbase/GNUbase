@@ -675,6 +675,17 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");
+	// External Effects: one that is set up, a missing one, a favorite and the add dialog.
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	app.call("plugin.insert", {{"channel", group.at("channel").at("id")}, {"plugin", "external:Plate"}});
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	app.call("externalEffect.add", {{"name", "Tank"}, {"sendPorts", {"Output 3", "Absent"}}});
+	app.call("externalEffect.saveFavorite", {{"name", "Tank"}});
+	click(app, window, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-external", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-add-external");
+	auditAndCancel(app, "add-bus", "#add-bus");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
 	click(app, window, "#bus-preset-save");
@@ -1539,7 +1550,7 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 	const ui::Point at{box.at("x").get<int>() + 100, box.at("y").get<int>() + 20};
 	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(auditVisibleMenu(app, "event-display-menu") == 3);
+	CHECK(auditVisibleMenu(app, "event-display-menu") == 4);
 
 	// The toolbar's pop-up menus.
 	CHECK(auditPopupMenu(app, "#global-automation-mode", "automation-mode-menu") == 0);
@@ -2169,6 +2180,19 @@ TEST_CASE(
 	audit(app, "midi-panel-editor", "#midi-panel-editor");
 	click(app, editor, "#panel-editor-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-panel-editor"); }));
+	// Edit Device shows the device's structure: a node with a variable, and a parameter's SysEx message.
+	click(app, panel, "#edit-device");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "midi-device-structure"); }));
+	const ui::WindowId structure = shownDocument(app, "midi-device-structure").first;
+	click(app, structure, "#add-node");
+	click(app, structure, "#add-variable");
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#add-parameter");
+	click(app, structure, "#create-sysex");
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(structure, ".message-value", 0).at("elements").size() == 1; }));
+	audit(app, "midi-device-structure", "#midi-device-structure");
+	click(app, structure, "#device-structure-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-structure"); }));
 	click(app, panel, "knob[control=\"1\"]");
 	app.ui().key(panel, "Up");
 	app.call("midiDevice.set", {{"name", "Rack"}, {"banks", banks}, {"output", ""}});
@@ -2232,6 +2256,7 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	run(app, "window.controlRoom");
 	REQUIRE(app.waitUntil([&app] { return shown(app, "control-room"); }));
 	const auto [window, title] = shownDocument(app, "control-room");
+	const ui::WindowId room = window; // a lambda can't capture a structured binding before C++20
 	CHECK(test::translated(title));
 	auditIn(app, window, "#control-room-off");
 	for (const char* channel : {"monitor", "phones", "external", "talkback"})
@@ -2241,6 +2266,17 @@ TEST_CASE("the Control Room window has no untranslated text in pseudo mode", "[u
 	waitForElement(app, window, "[room=cue1]");
 	waitForElement(app, window, "[room=gain-talkback1]");
 	auditIn(app, window, "#control-room-sections");
+
+	// The cue mix context menu (pp. 530-532), with its two submenu titles, and the cue value dialog that Change Cue
+	// Sends Levels opens.
+	app.ui().click(window, {"[room=cue1]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(room, "#cue-menu-1.open", 0).at("elements").empty(); }));
+	app.ui().move(window, {"#cue-1-own", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	auditIn(app, window, "#control-room-menus");
+	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
+	auditAndCancel(app, "cue-value");
 }
 
 TEST_CASE("the arranger editor has no untranslated text in pseudo mode", "[ui]")

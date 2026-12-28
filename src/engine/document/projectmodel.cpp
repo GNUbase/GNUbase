@@ -3446,6 +3446,11 @@ namespace gnubase::engine
 				for (const ObjectId other : quick)
 					if (Channel& to = follower(other); to.format != ChannelFormat::None)
 						to.panBypass = channel.panBypass;
+			// Cue Sends Bypass (p. 512) as it is now, like the pan bypass: Q-Link only.
+			if (parameters.contains("cueSendsBypass"))
+				for (const ObjectId other : quick)
+					if (Channel& to = follower(other); to.format != ChannelFormat::None)
+						to.cueSendsBypass = channel.cueSendsBypass;
 			// A MIDI channel's pan: by as much as it moved while both have one, else as it is now.
 			if (parameters.contains("midiPan") && channel.midiPan != before.midiPan)
 				for (const ObjectId other : quick)
@@ -3458,13 +3463,15 @@ namespace gnubase::engine
 					else
 						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
 				}
-			for (const char* key : {"pre", "eq", "strip", "surround", "sends"})
+			for (const char* key : {"pre", "eq", "strip", "surround", "speakerStates", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				const bool pre = std::string(key) == "pre";
-				// The surround panner links with the pan.
-				for (const ObjectId other : pre ? quick : targets(std::string(key) == "surround" ? "pan" : key))
+				const std::string name(key);
+				const bool pre = name == "pre";
+				// The surround panner and its speakers link with the pan.
+				const std::string linkTarget = name == "surround" || name == "speakerStates" ? "pan" : name;
+				for (const ObjectId other : pre ? quick : targets(linkTarget))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -3473,8 +3480,13 @@ namespace gnubase::engine
 					Channel trial = to;
 					try
 					{
-						if (std::string(key) == "sends")
+						if (name == "sends")
 							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
+						else if (name == "speakerStates")
+							trial.sections.speakers = absolute
+								? channel.sections.speakers
+								: sectionsFromJson(Json{{"speakerStates", parameters.at(key)}}, trial.sections)
+									  .speakers;
 						else
 							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}
@@ -3800,10 +3812,10 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround"))
+				parameters.contains("surround") || parameters.contains("speakerStates"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section and no surround panner");
+					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -3875,6 +3887,11 @@ namespace gnubase::engine
 				setSends(project, changed, parameters.at("sends"));
 			if (parameters.contains("cueSends"))
 				setCueSends(project, changed, parameters.at("cueSends"));
+			if (parameters.contains("cueSendsBypass"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no cue sends");
+				changed.cueSendsBypass = parameters.at("cueSendsBypass").get<bool>();
+			}
 			if (parameters.contains("directRouting"))
 			{
 				setDirectRouting(project, changed, parameters.at("directRouting"));
@@ -4261,6 +4278,77 @@ namespace gnubase::engine
 			}
 			context.emit("cue.removed", {{"cue", id}, {"slot", slot}});
 			return Json::object();
+		}
+
+		// cue.applyToSends: one of the cue mix context menu's functions (reference manual pp. 530-532), on the cue
+		// sends of the given channels, for one cue mix (cue) or all of them (allCues).
+		Json applyToSends(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::vector<ObjectId> channels = parameters.at("channels").get<std::vector<ObjectId>>();
+			require(!channels.empty(), "no channels given");
+			const std::string action = parameters.at("action").get<std::string>();
+			std::vector<int64_t> slots;
+			if (parameters.value("allCues", false))
+			{
+				for (const CueMix& cue : project.cueMixes)
+					slots.push_back(cue.slot);
+			}
+			else
+			{
+				require(parameters.contains("cue"), "cue or allCues is required");
+				const int64_t slot = parameters.at("cue").get<int64_t>();
+				require(std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+							[slot](const CueMix& cue) { return cue.slot == slot; }),
+					"no cue mix in slot " + std::to_string(slot));
+				slots.push_back(slot);
+			}
+			const bool relative = parameters.value("relative", false);
+			const double level = parameters.value("level", 0.0);
+			Json changed = Json::array();
+			for (const ObjectId id : channels)
+			{
+				const auto found = project.channels.find(id);
+				require(found != project.channels.end(), "no channel " + idText(id));
+				Channel& channel = found->second;
+				if (channel.format == ChannelFormat::None)
+					continue; // a MIDI or VCA channel has no cue sends
+				for (const int64_t slot : slots)
+				{
+					CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
+					if (action == "changeLevels")
+					{
+						send.level = relative ? std::clamp(send.level + level, g_minChannelVolume, project.maxVolume)
+											  : std::clamp(level, g_minChannelVolume, project.maxVolume);
+					}
+					else if (action == "useMixLevels") // the fader's level, pre-fader, so the mix doesn't move it
+					{
+						send.level = std::clamp(channel.volume, g_minChannelVolume, project.maxVolume);
+						send.preFader = true;
+					}
+					else if (action == "usePanSettings")
+					{
+						send.pan = std::clamp(channel.pan, -1.0, 1.0);
+					}
+					else if (action == "activate")
+					{
+						send.on = true;
+					}
+					else if (action == "deactivate")
+					{
+						send.on = false;
+					}
+					else // reset
+					{
+						send.on = false;
+						send.level = 0.0;
+						send.preFader = false;
+					}
+				}
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				changed.push_back(id);
+			}
+			return {{"channels", std::move(changed)}};
 		}
 
 		// The names bus.rename gives: the name as given, then counting up its number or its capital letter.
@@ -4979,8 +5067,12 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id && clip.sourceMedia != id,
+			{
+				const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+				require(clip.media != id && clip.sourceMedia != id &&
+						std::find(pasted.begin(), pasted.end(), id) == pasted.end(),
 					"media file " + idText(id) + " is used by clip " + idText(clipId));
+			}
 			for (const auto& [eventId, event] : project.videoEvents)
 				require(event.media != id, "media file " + idText(id) + " is used by video event " + idText(eventId));
 			project.media.erase(id);
@@ -5650,6 +5742,7 @@ namespace gnubase::engine
 			{"cue.add", "Add cue mix"},
 			{"cue.set", "Change cue mix"},
 			{"cue.remove", "Remove cue mix"},
+			{"cue.applyToSends", "Apply to Cue Sends"},
 			{"track.add", "Add track"},
 			{"track.set", "Change track"},
 			{"track.move", "Move track"},
@@ -8835,6 +8928,14 @@ namespace gnubase::engine
 				resultSchema({"bus"}), false},
 			addBus);
 		const std::array<Json, 4> sections = sectionSchemas();
+		// The panner window's speaker states (reference manual p. 829), by speaker name ("L", "LFE", "ACN0" and so
+		// on): each speaker's solo, mute and disabled, of which only the given flags change. Not automatable.
+		const Json speakersSchema = {{"type", "object"},
+			{"additionalProperties",
+				objectSchema({{"solo", booleanSchema}, {"mute", booleanSchema}, {"disabled", booleanSchema}})},
+			{"description",
+				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
+				"change. Not automatable."}};
 		const Json sendsSchema =
 			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
@@ -9027,6 +9128,26 @@ namespace gnubase::engine
 			{"cue.remove", 1, "Removes the cue mix in a slot and clears every channel's cue send to it.",
 				objectSchema({{"slot", cueSlot}}, {"slot"}), noResult, false},
 			removeCue);
+
+		add(engine,
+			{"cue.applyToSends", 1,
+				"Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends "
+				"of the given channels, in one undo step, and announces each changed channel as channel.changed. cue "
+				"is the cue mix's slot, or allCues true for every cue mix; one of them is required. action is one of: "
+				"changeLevels, which sets each send's level to level in dB, or adds level to it with relative "
+				"(default false), clamped like the fader; useMixLevels, which sets each send's level to its "
+				"channel's fader level and its preFader on, so changes in the main mix do not affect the cue sends; "
+				"usePanSettings, which copies the channel's pan to each send; activate and deactivate, which switch "
+				"the sends on or off; reset, which switches them off, sets their level to 0 dB and preFader off. "
+				"Channels without cue sends (MIDI and VCA channels) are left alone. Returns the changed channels.",
+				objectSchema({{"channels", arraySchema(idSchema)}, {"cue", cueSlot}, {"allCues", booleanSchema},
+								 {"action",
+									 enumSchema({"changeLevels", "useMixLevels", "usePanSettings", "activate",
+										 "deactivate", "reset"})},
+								 {"level", numberSchema}, {"relative", booleanSchema}},
+					{"channels", "action"}),
+				objectSchema({{"channels", arraySchema(idSchema)}}, {"channels"}), false},
+			applyToSends);
 
 		addEdit(engine,
 			{"instrument.createRack", 1,
@@ -9335,11 +9456,15 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. On a speaker destination an Ambisonics channel "
-				"has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, decoderFlipFrontBack, "
-				"decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, decoderOffFocus, decoderSize, "
-				"decoderFollowHead, decoderAzimuth and decoderElevation shape the decoded sound (see "
-				"docs/features/surround.md). Wider channels are converted. Automation of "
+				"sourceSize how diffuse the source is in Ambisonics. speakerStates (audio channels only) changes the "
+				"panner window's speaker states (reference manual p. 829), keyed by speaker name (\"L\", \"LFE\", "
+				"\"ACN0\" and so on): each speaker's solo, mute and disabled, of which only the flags given change; a "
+				"disabled speaker's share goes to the other speakers at constant power, and while any speaker is "
+				"soloed only the soloed ones play. Solo and mute cannot be automated. On a speaker destination an "
+				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
+				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
+				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
+				"decoded sound (see docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -9451,7 +9576,9 @@ namespace gnubase::engine
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
 				"off, "
-				"at 0 dB, centered and after the fader. "
+				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
+				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
+				"manual p. 512). "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -9493,7 +9620,8 @@ namespace gnubase::engine
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
 				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass, "
-				"midiPan and cueSends, which no group links. A group that links the routing, and quickLink, pass "
+				"cueSendsBypass, midiPan and cueSends, which no group links. A group that links the routing, and "
+				"quickLink, pass "
 				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
@@ -9518,7 +9646,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
+						{"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -9536,12 +9665,13 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema}},
 									{"cue"}))},
+						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",

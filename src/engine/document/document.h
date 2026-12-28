@@ -170,7 +170,8 @@ namespace gnubase::engine
 		StripGate gate;
 		StripCompressor compressor;
 		StripLimiter limiter;
-		SurroundPan surround; // an audio channel's; busses have no panner
+		SurroundPan surround;   // an audio channel's; busses have no panner
+		SpeakerStates speakers; // its destination speakers' solo, mute and disable (p. 829); no panner, none
 	};
 
 	// An output bus's extra hardware mapping. Slot 1 uses the bus's existing format and ports.
@@ -253,9 +254,9 @@ namespace gnubase::engine
 	inline bool operator==(const ChannelSections& a, const ChannelSections& b)
 	{
 		return std::tie(a.gain, a.phase, a.lowCut, a.highCut, a.eqBypass, a.eq, a.gate, a.compressor, a.limiter,
-				   a.surround) ==
-			std::tie(
-				b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter, b.surround);
+				   a.surround, a.speakers) ==
+			std::tie(b.gain, b.phase, b.lowCut, b.highCut, b.eqBypass, b.eq, b.gate, b.compressor, b.limiter,
+				b.surround, b.speakers);
 	}
 
 	// One of an audio channel's sends (reference manual pp. 552-557): a share of its audio, before or after its fader,
@@ -596,6 +597,9 @@ namespace gnubase::engine
 		// Audio channels: the sends to the cue mixes, by their slot numbers 1 to 8.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		std::array<CueSend, g_maxCueMixes> cueSends = {};
+		// Audio channels: while this is on, none of the channel's cue sends plays (Cue Sends Bypass, reference
+		// manual p. 512).
+		bool cueSendsBypass = false;
 		// Audio channels: direct routing, after the fader and panner.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
 		DirectRouting directRouting = {};
@@ -906,19 +910,29 @@ namespace gnubase::engine
 		std::vector<time::Samples> created;
 	};
 
+	// A place in a clip's audio: a frame of the source file, possibly between two frames where the audio is
+	// stretched, or a frame in the silence that an Insert Silence process inserts.
+	struct OfflinePosition
+	{
+		double frame = 0.0;
+		ObjectId silence = 0; // the Insert Silence process whose silence it is in; 0: the source audio
+		double offset = 0.0;  // frames into that silence
+	};
+
 	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
 	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
-	// envelope, stereoFlip, pitchShift, resample or timeStretch), whether it is bypassed, the section it works on, and
-	// its own settings as JSON text, as the commands checked them. The section, and an envelope's points, are in frames
-	// of the source file, so that they stay on the same audio while processes before it change the clip's length; they
-	// can be between two frames where the audio is stretched (OfflineFrames).
+	// envelope, stereoFlip, pitchShift, resample, timeStretch, cut, delete, insertSilence, paste or draw), whether it
+	// is bypassed, the section it works on, and its own settings as JSON text, as the commands checked them. The
+	// section, and an envelope's points, are in frames of the source file, so that they stay on the same audio while
+	// processes before it change the clip's length; they can be between two frames where the audio is stretched, or
+	// in an inserted silence (OfflineFrames).
 	struct OfflineProcess
 	{
 		ObjectId id = 0;
 		std::string type;
 		bool bypass = false;
-		double start = 0.0;
-		double end = 0.0;
+		OfflinePosition start;
+		OfflinePosition end;
 		std::string settings = "{}";
 	};
 
@@ -3205,15 +3219,15 @@ namespace gnubase::engine
 				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.delay, a.mute, a.solo, a.soloDefeat, a.listen, a.slots,
-				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive,
-				a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
+				a.preFaderSlots, a.notes, a.sections, a.sends, a.cueSends, a.cueSendsBypass, a.directRouting,
+				a.instrumentActive, a.instrumentSideChain, a.instrumentSideChainEnabled, a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
 				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.delay, b.mute, b.solo, b.soloDefeat, b.listen, b.slots,
-				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive,
-				b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
+				b.preFaderSlots, b.notes, b.sections, b.sends, b.cueSends, b.cueSendsBypass, b.directRouting,
+				b.instrumentActive, b.instrumentSideChain, b.instrumentSideChainEnabled, b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -3299,6 +3313,11 @@ namespace gnubase::engine
 				   a.window, a.smear, a.formantShift, a.quantizeOrigin, a.created) ==
 			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset, b.window,
 				b.smear, b.formantShift, b.quantizeOrigin, b.created);
+	}
+
+	inline bool operator==(const OfflinePosition& a, const OfflinePosition& b)
+	{
+		return std::tie(a.frame, a.silence, a.offset) == std::tie(b.frame, b.silence, b.offset);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)

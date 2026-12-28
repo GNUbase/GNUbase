@@ -118,6 +118,28 @@ TEST_CASE("the inspector makes a layered instrument, edits its layers' filters, 
 	app.call("layered.setLayer", {{"folder", layered(app).at(0).at("folder")}, {"track", bass}, {"velocityLow", 40}});
 	REQUIRE(app.waitUntil([&] { return value(app, field("velocityLow")) == "40"; }));
 
+	// The MIDI channels switch one by one; the last one stays on.
+	const auto channel = [&section, bass](int number)
+	{
+		return section + " .inspector-layer[layer=\"" + std::to_string(bass) +
+			"\"] .inspector-layer-channel[channel=\"" + std::to_string(number) + "\"]";
+	};
+	const auto on = [&](int number)
+	{
+		const Json classes = elements(app, channel(number)).at(0).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "checked") != classes.end();
+	};
+	CHECK(on(1));
+	click(app, channel(16));
+	REQUIRE(app.waitUntil([&] { return layer().at("channels").size() == 15 && !on(16); }));
+	click(app, channel(16));
+	REQUIRE(app.waitUntil([&] { return layer().at("channels").size() == 16 && on(16); }));
+	app.call("layered.setLayer", {{"folder", layered(app).at(0).at("folder")}, {"track", bass}, {"channels", {3}}});
+	REQUIRE(app.waitUntil([&] { return on(3) && !on(1); }));
+	click(app, channel(3));
+	click(app, channel(5));
+	REQUIRE(app.waitUntil([&] { return layer().at("channels") == Json({3, 5}); }));
+
 	click(app, section + " .inspector-layer-add");
 	REQUIRE(app.waitUntil([&] { return elements(app, section + " .inspector-layer").size() == 3; }));
 	click(app, section + " .inspector-layer[layer=\"" + std::to_string(bass) + "\"] .inspector-layer-remove");

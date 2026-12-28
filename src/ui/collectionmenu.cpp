@@ -2,13 +2,26 @@
 #include "ui/collectionmenu.h"
 
 #include "platform/text.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/StringUtilities.h>
 
+#include <algorithm>
+
 namespace gnubase::ui
 {
 	using engine::Json;
+
+	std::string pluginFormatName(const StringTable& strings, const std::string& format)
+	{
+		if (format == "builtin")
+			return strings.text("plugin.builtIn");
+		std::string name = format;
+		std::transform(name.begin(), name.end(), name.begin(),
+			[](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; });
+		return name;
+	}
 
 	const Json* activeCollection(const Json& plugins, const std::string& kind)
 	{

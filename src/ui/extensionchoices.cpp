@@ -31,8 +31,8 @@ namespace gnubase::ui
 					const Json& features = plugin.at("features");
 					if (std::find(features.begin(), features.end(), plugin::g_randomAccessFeature) != features.end() &&
 						plugin.at("hidden") != true && plugin.at("blocklisted") != true)
-						m_installed.emplace_back(
-							plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>());
+						m_installed.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>(),
+							plugin.value("format", std::string())});
 				}
 				m_changed();
 			});
@@ -41,7 +41,8 @@ namespace gnubase::ui
 	widgets::Options ExtensionChoices::options(const StringTable& strings, const Json& extension) const
 	{
 		widgets::Options options = {{"", strings.text("extension.none")}};
-		options.insert(options.end(), m_installed.begin(), m_installed.end());
+		for (const Installed& each : m_installed)
+			options.emplace_back(each.id, each.name);
 		if (extension.is_null())
 			return options;
 		const auto plugin = extension.at("plugin").get<std::string>();

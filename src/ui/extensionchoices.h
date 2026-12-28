@@ -26,8 +26,15 @@ namespace gnubase::ui
 		// changed runs after each read.
 		ExtensionChoices(EngineBinding& binding, std::function<void()> changed);
 
-		// The installed ones that are neither hidden nor on the blocklist: id and name.
-		const widgets::Options& installed() const { return m_installed; }
+		struct Installed
+		{
+			std::string id;
+			std::string name;
+			std::string format; // as plugins.get has it, "clap" or "vst3"
+		};
+
+		// The installed ones that are neither hidden nor on the blocklist.
+		const std::vector<Installed>& installed() const { return m_installed; }
 		// The options of a list for something with that extension ({plugin, name}, or null for none): No Extension,
 		// the installed ones, the extension itself if it is no longer there, and with an extension Make Extension
 		// Permanent.
@@ -38,7 +45,7 @@ namespace gnubase::ui
 
 		EngineBinding& m_binding;
 		std::function<void()> m_changed;
-		widgets::Options m_installed;
+		std::vector<Installed> m_installed;
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 	};

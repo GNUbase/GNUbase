@@ -93,8 +93,15 @@ namespace gnubase::engine
 				clip.id = project.newId();
 				for (ClipRegion& region : clip.regions)
 					region.id = project.newId();
+				std::map<ObjectId, ObjectId> changedIds;
 				for (OfflineProcess& process : clip.processes)
+				{
+					const ObjectId old = process.id;
 					process.id = project.newId();
+					changedIds[old] = process.id;
+				}
+				for (OfflineProcess& process : clip.processes)
+					remapOfflinePositions(process, changedIds);
 			}
 			change(clip);
 			project.clips[clip.id] = clip;
@@ -134,7 +141,7 @@ namespace gnubase::engine
 			OfflineProcess process;
 			process.id = project.newId();
 			process.type = g_extensionProcess;
-			process.end = static_cast<double>(project.media.at(clip.sourceMedia).length);
+			process.end = {static_cast<double>(project.media.at(clip.sourceMedia).length), 0, 0.0};
 			process.settings =
 				normalizedExtensionSettings({{"plugin", extension.plugin}, {"name", extension.name}}).dump();
 			clip.processes.push_back(std::move(process));
@@ -265,6 +272,7 @@ namespace gnubase::engine
 					ObjectId clip = 0;
 					MediaFile source;
 					std::vector<OfflineProcess> stack;
+					OfflineMediaMap media; // the files of its paste processes
 				};
 				std::vector<Render> renders;
 				for (const auto& [clipId, events] : clipsOn(project, id))
@@ -275,7 +283,8 @@ namespace gnubase::engine
 					if (!loses(clip, found->second, extension.plugin) || unedited(*extensionOf(clip)) ||
 						!playsProcesses(clip))
 						continue;
-					renders.push_back({clipId, project.media.at(clip.sourceMedia), clip.processes});
+					renders.push_back({clipId, project.media.at(clip.sourceMedia), clip.processes,
+						offlineMedia(project, clip.processes)});
 					renders.back().stack.pop_back();
 				}
 				require(renders.empty() || !model.writeFolder().empty(),
@@ -301,7 +310,7 @@ namespace gnubase::engine
 								};
 								const Keep keep{written, files};
 								const MediaFile file =
-									renderProcesses(engine, job, each.source, each.stack, folder, files);
+									renderProcesses(engine, job, each.source, each.stack, folder, files, each.media);
 								rendered.push_back({{"clip", each.clip},
 									{"file",
 										{{"path", file.path}, {"sampleRate", file.sampleRate},
@@ -355,6 +364,8 @@ namespace gnubase::engine
 					}
 					else
 					{
+						for (const ObjectId pasted : offlineMediaIds(clip.processes))
+							project.replacedMedia.insert(pasted);
 						clip.processes.clear();
 						project.replacedMedia.insert(clip.sourceMedia);
 						clip.sourceMedia = 0;

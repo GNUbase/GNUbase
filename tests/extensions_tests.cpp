@@ -695,6 +695,63 @@ TEST_CASE("an extension of a track keeps the processes before it, and its edits 
 	CHECK(song.item("clips", song.clip).at("processes").size() == 2);
 }
 
+TEST_CASE("a track's extension keeps inserted silence and pasted audio of the processes before it", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	const auto process = [&](const std::string& operation, int start, int end)
+	{
+		song.run(
+			"sampleEditor.process", {{"event", song.event}, {"operation", operation}, {"start", start}, {"end", end}});
+	};
+	process("copy", 3000, 3300);
+	process("insertSilence", 200, 350);
+	song.run("clip.addProcess",
+		{{"clip", song.clip}, {"type", "envelope"},
+			{"settings", {{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 275}, {"volume", -6.0}}}}}}});
+	process("paste", 1000, 1100);
+	const test::Audio processed = song.played(song.clip);
+	REQUIRE(processed.frames() == g_frames + 150 + 200);
+
+	// Another track's event plays the clip too, so the track's event gets a new version of it.
+	const Json other = song.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json elsewhere =
+		song.call("audioEvent.add",
+				{{"track", other}, {"clip", song.clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}})
+			.at("event")
+			.at("id");
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	const auto clip = song.item("audioEvents", song.event).at("clip").get<int64_t>();
+	REQUIRE(clip != song.clip);
+	const Json processes = song.item("clips", clip).at("processes");
+	REQUIRE(processes.size() == 4);
+	const Json silence = processes.at(1).at("settings").at("points").at(1).at("positionSilence");
+	CHECK(silence.at("process") == processes.at(0).at("id"));
+	CHECK(silence.at("offset") == 75);
+	song.edit(clip); // renders all of them
+	song.close(clip);
+	CHECK(same(song.played(clip), times(processed, 0.5F)));
+
+	SECTION("removed")
+	{
+		song.run("extension.setTrack", {{"track", song.track}});
+		CHECK(song.item("clips", clip).at("processes").size() == 3);
+		CHECK(same(song.played(clip), processed));
+	}
+	SECTION("made permanent")
+	{
+		// Only the track's clip uses the pasted file then.
+		song.call("audioEvent.remove", {{"event", elsewhere}});
+		song.call("pool.removeUnused");
+		song.call("extension.makeTrackPermanent", {{"track", song.track}});
+		song.call("project.save");
+		App app;
+		app.call("project.load", {{"path", song.project.u8string()}});
+		CHECK(app.call("project.get").at("media").size() == 1);
+		CHECK(same(app.played(clip), times(processed, 0.5F)));
+	}
+}
+
 TEST_CASE("an event that leaves a track with an extension keeps it as its own", "[integration]")
 {
 	Song song;

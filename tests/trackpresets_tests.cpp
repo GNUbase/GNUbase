@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/tracklist.h"
@@ -527,6 +528,68 @@ TEST_CASE("track.export and track.import round-trip tracks with their events, se
 		ContainsSubstring("none.dawproject"));
 	CHECK_THAT(reject(client, "track.import", {{"path", archive.u8string()}, {"tracks", {123456}}}),
 		ContainsSubstring("123456"));
+}
+
+TEST_CASE("track archives and imports keep a clip's pasted audio", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path take = dir.path() / "take.wav";
+	test::writeWav(take, {std::vector<float>(4800, 0.25F), 1, 48000});
+	const fs::path pastedFile = dir.path() / "pasted.wav";
+	test::writeWav(pastedFile, {std::vector<float>(480, -0.5F), 1, 48000});
+	const fs::path song = dir.path() / "song.dawproject";
+	const fs::path archive = dir.path() / "Clip.dawproject";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "project.save", {{"path", song.u8string()}});
+	const Added track = add(client, {{"type", "audio"}, {"name", "Audio"}});
+	const ObjectId media = run(client, "media.add", {{"path", take.u8string()}}).at("media").at("id").get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	run(client, "audioEvent.add",
+		{{"track", track.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	const ObjectId pasteMedia =
+		run(client, "media.add", {{"path", pastedFile.u8string()}}).at("media").at("id").get<ObjectId>();
+	const Json started = run(client, "clip.addProcess",
+		{{"clip", clip}, {"type", "paste"}, {"start", 100}, {"end", 200}, {"settings", {{"media", pasteMedia}}}});
+	REQUIRE(test::waitForJob(client, started.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	Json project = run(client, "project.get");
+	REQUIRE(find(project.at("clips"), clip).at("processes").size() == 1);
+	CHECK(find(project.at("clips"), clip).at("processes").at(0).at("settings").at("media") == pasteMedia);
+	run(client, "project.save");
+	CHECK(run(client, "track.export", {{"tracks", {track.track}}, {"path", archive.u8string()}, {"copyMedia", true}})
+			.at("missing")
+			.empty());
+
+	// A target project that already has an unrelated file with the old paste id.
+	run(client, "project.new");
+	ObjectId collision = 0;
+	for (int i = 0; i < 50 && collision == 0; ++i)
+	{
+		const fs::path dummy = dir.path() / ("dummy" + std::to_string(i) + ".wav");
+		test::writeWav(dummy, {std::vector<float>(10, static_cast<float>(i + 1) / 100.0F), 1, 48000});
+		const ObjectId id = run(client, "media.add", {{"path", dummy.u8string()}}).at("media").at("id").get<ObjectId>();
+		if (id == pasteMedia)
+			collision = id;
+	}
+	REQUIRE(collision == pasteMedia);
+	const fs::path target = dir.path() / "target.dawproject";
+	run(client, "project.save", {{"path", target.u8string()}});
+	const Json imported = run(client, "track.import", {{"path", archive.u8string()}});
+	REQUIRE(imported.at("tracks").size() == 1);
+	project = run(client, "project.get");
+	const Json event = project.at("audioEvents")[0];
+	const Json clipJson = find(project.at("clips"), event.at("clip").get<ObjectId>());
+	REQUIRE(clipJson.at("processes").size() == 1);
+	CHECK(clipJson.at("processes").at(0).at("type") == "paste");
+	const ObjectId importedPaste = clipJson.at("processes").at(0).at("settings").at("media").get<ObjectId>();
+	CHECK(importedPaste != pasteMedia);
+	const Json importedMedia = find(project.at("media"), importedPaste);
+	CHECK(importedMedia.at("length") == 480);
+	CHECK(fs::exists(fs::u8path(importedMedia.at("path").get<std::string>())));
+	const Json again = run(client, "clip.addProcess", {{"clip", clipJson.at("id")}, {"type", "reverse"}});
+	REQUIRE(test::waitForJob(client, again.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	const Json clipAfter = find(run(client, "project.get").at("clips"), clipJson.at("id").get<ObjectId>());
+	CHECK(find(run(client, "project.get").at("media"), clipAfter.at("media").get<ObjectId>()).at("length") == 5180);
 }
 
 TEST_CASE("track archives and presets leave out the inserts on the output busses", "[integration]")

@@ -452,22 +452,669 @@ TEST_CASE("offline processing refuses what doesn't fit", "[integration]")
 	CHECK(f.clipJson().at("processes").empty());
 }
 
-TEST_CASE("a processed clip is made permanent, and the sample editor edits wait for that", "[integration]")
+TEST_CASE("sample editor edits are processes of the stack and removing them restores the original", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.add("gain", {{"gain", -6.0}});
+	const Json processed = f.clipJson();
+	const test::Audio gained = f.played();
+	const Json edit = {{"event", f.event}, {"operation", "delete"}, {"start", 100}, {"end", 300}};
+	const Json result = f.run("sampleEditor.process", edit);
+	CHECK(result.at("clip") == f.clip);
+	CHECK(result.at("length") == g_frames - 200);
+	Json clip = f.clipJson();
+	REQUIRE(clip.at("processes").size() == 2);
+	CHECK(clip.at("processes").at(0).at("type") == "gain");
+	CHECK(clip.at("processes").at(1).at("type") == "delete");
+	CHECK(clip.at("sourceMedia") == f.original);
+	CHECK(clip.at("processes").at(1).at("clipStart") == 100);
+	CHECK(clip.at("processes").at(1).at("clipEnd") == 100);
+	CHECK(clip.at("processes").at(1).at("inputLength") == 200);
+	CHECK(clip.at("processes").at(1).at("outputLength") == 0);
+	test::Audio deleted = gained;
+	deleted.samples.erase(deleted.samples.begin() + 200, deleted.samples.begin() + 600);
+	CHECK(near(f.played(), deleted, 0.0F));
+
+	// Bypassed, the Delete process plays the Gain audio again; enabled, it deletes again.
+	const auto remove = clip.at("processes").at(1).at("id");
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", remove}, {"bypass", true}});
+	CHECK(near(f.played(), gained, 0.0F));
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", remove}, {"bypass", false}});
+	CHECK(near(f.played(), deleted, 0.0F));
+
+	// Removing the process restores the audio before it, and removing all the original bit for bit.
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"process", remove}});
+	REQUIRE(f.clipJson().at("processes").size() == 1);
+	CHECK(near(f.played(), gained, 0.0F));
+	CHECK(processed.at("processes").size() == 1);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("processes").empty());
+	CHECK(near(f.played(), audio, 0.0F));
+
+	// Making the processing permanent keeps the rendered file, with undo.
+	f.run("sampleEditor.process", edit);
+	const test::Audio edited = f.played();
+	const Json permanentBefore = f.clipJson();
+	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
+	CHECK(f.clipJson().at("processes").empty());
+	CHECK(f.clipJson().at("sourceMedia") == 0);
+	CHECK(f.clipJson().at("media") == permanentBefore.at("media"));
+	CHECK(near(f.played(), edited, 0.0F));
+	f.call("history.undo");
+	CHECK(f.clipJson().at("processes").size() == 1);
+}
+
+TEST_CASE("cut, insert silence, paste and draw are sample editor processes", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.add("gain", {{"gain", -6.0}});
+	const test::Audio gained = f.played();
+
+	SECTION("Cut")
+	{
+		const Json cut =
+			f.run("sampleEditor.process", {{"event", f.event}, {"operation", "cut"}, {"start", 100}, {"end", 300}});
+		CHECK(cut.at("length") == g_frames - 200);
+		Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 2);
+		CHECK(clip.at("processes").at(1).at("type") == "cut");
+		test::Audio cutAudio = gained;
+		cutAudio.samples.erase(cutAudio.samples.begin() + 200, cutAudio.samples.begin() + 600);
+		CHECK(near(f.played(), cutAudio, 0.0F));
+
+		// The cut frames are on the clipboard; pasting them over the same range replaces the audio there.
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 100}, {"end", 300}});
+		CHECK(f.played().frames() == cutAudio.frames());
+		test::Audio replaced = cutAudio;
+		for (size_t i = 0; i < 400; ++i)
+			replaced.samples.at(200 + i) = gained.samples.at(200 + i);
+		CHECK(near(f.played(), replaced, 0.0F));
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+
+	SECTION("Insert Silence")
+	{
+		const Json inserted = f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+		CHECK(inserted.at("length") == g_frames + 150);
+		Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 2);
+		CHECK(clip.at("processes").at(1).at("type") == "insertSilence");
+		test::Audio expected = gained;
+		expected.samples.insert(expected.samples.begin() + 400, 300, 0.0F);
+		CHECK(near(f.played(), expected, 0.0F));
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+
+	SECTION("Paste changes the length, is saved with the project and keeps its audio in the pool")
+	{
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "copy"}, {"start", 700}, {"end", 1000}});
+		const Json pasted =
+			f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 100}, {"end", 300}});
+		CHECK(pasted.at("length") == g_frames + 100);
+		Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 2);
+		CHECK(clip.at("processes").at(1).at("type") == "paste");
+		const auto pasteMedia = clip.at("processes").at(1).at("settings").at("media").get<int64_t>();
+		CHECK(pasteMedia != 0);
+		test::Audio expected;
+		expected.channels = audio.channels;
+		expected.sampleRate = audio.sampleRate;
+		expected.samples.insert(expected.samples.end(), gained.samples.begin(), gained.samples.begin() + 200);
+		expected.samples.insert(expected.samples.end(), gained.samples.begin() + 1400, gained.samples.begin() + 2000);
+		expected.samples.insert(expected.samples.end(), gained.samples.begin() + 600, gained.samples.end());
+		CHECK(near(f.played(), expected, 0.0F));
+		const test::Audio edited = f.played();
+
+		f.call("pool.removeUnused");
+		bool kept = false;
+		const Json project = f.call("project.get");
+		REQUIRE(project.is_object());
+		for (const Json& media : project.at("media"))
+			kept = kept || media.at("id") == pasteMedia;
+		CHECK(kept);
+		CHECK(near(f.played(), edited, 0.0F));
+
+		const std::string file = (f.dir.path() / "pasted.dawproject").u8string();
+		f.call("project.save", {{"path", file}});
+		f.call("project.new");
+		f.call("project.load", {{"path", file}});
+		CHECK(near(f.played(), edited, 0.0F));
+		REQUIRE(f.clipJson().at("processes").size() == 2);
+		CHECK(f.clipJson().at("processes").at(1).at("type") == "paste");
+		CHECK(f.clipJson().at("processes").at(1).at("settings").at("media") != 0);
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+
+	SECTION("Draw")
+	{
+		const Json drawn = f.run("sampleEditor.process",
+			{{"event", f.event}, {"operation", "draw"}, {"start", 50}, {"end", 55}, {"channel", 1},
+				{"samples", {0.5, 0.25, 0.0, -0.25, -0.5}}});
+		CHECK(drawn.at("length") == g_frames);
+		Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 2);
+		CHECK(clip.at("processes").at(1).at("type") == "draw");
+		const std::vector<float> values{0.5F, 0.25F, 0.0F, -0.25F, -0.5F};
+		test::Audio expected = gained;
+		for (size_t i = 0; i < values.size(); ++i)
+			expected.samples.at(((50 + i) * 2) + 1) = values.at(i);
+		CHECK(near(f.played(), expected, 0.0F));
+		f.call("history.undo");
+		CHECK(near(f.played(), gained, 0.0F));
+		f.call("history.redo");
+		CHECK(near(f.played(), expected, 0.0F));
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+}
+
+TEST_CASE("insert silence and draw processes load with the project", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.run("sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+	f.run("sampleEditor.process",
+		{{"event", f.event}, {"operation", "draw"}, {"start", 50}, {"end", 55}, {"channel", 1},
+			{"samples", {0.5, 0.25, 0.0, -0.25, -0.5}}});
+	const test::Audio edited = f.played();
+	const std::string file = (f.dir.path() / "edited.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	const Json loaded = f.call("project.load", {{"path", file}});
+	CHECK(loaded.at("warnings").empty());
+	REQUIRE(f.clipJson().at("processes").size() == 2);
+	CHECK(f.clipJson().at("processes").at(0).at("type") == "insertSilence");
+	CHECK(f.clipJson().at("processes").at(1).at("type") == "draw");
+	CHECK(near(f.played(), edited, 0.0F));
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(near(f.played(), audio, 0.0F));
+}
+
+TEST_CASE("edits inside and across inserted silence work on the silence", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	const size_t channels = 2;
+	auto insertFrames = [](test::Audio& target, size_t at, size_t count)
+	{
+		target.samples.insert(
+			target.samples.begin() + static_cast<std::ptrdiff_t>(at * channels), count * channels, 0.0F);
+	};
+	auto appendFrames = [](test::Audio& target, const test::Audio& from, size_t start, size_t end)
+	{
+		target.samples.insert(target.samples.end(),
+			from.samples.begin() + static_cast<std::ptrdiff_t>(start * channels),
+			from.samples.begin() + static_cast<std::ptrdiff_t>(end * channels));
+	};
+	const auto fresh = [&](Fixture& f)
+	{
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+	};
+
+	SECTION("Draw inside the silence and across its end")
+	{
+		Fixture f(audio);
+		fresh(f);
+		REQUIRE(f.played().frames() == g_frames + 150);
+		const std::vector<float> inside{0.5F, 0.25F, 0.0F, -0.25F, -0.5F};
+		f.run("sampleEditor.process",
+			{{"event", f.event}, {"operation", "draw"}, {"start", 250}, {"end", 255}, {"channel", 1},
+				{"samples", inside}});
+		test::Audio expected = audio;
+		insertFrames(expected, 200, 150);
+		for (size_t i = 0; i < inside.size(); ++i)
+			expected.samples.at(((250 + i) * channels) + 1) = inside.at(i);
+		CHECK(near(f.played(), expected, 0.0F));
+
+		const std::vector<float> edge{0.5F, 0.375F, 0.25F, 0.125F, 0.0F, -0.125F, -0.25F, -0.375F, -0.5F, 0.625F};
+		f.run("sampleEditor.process",
+			{{"event", f.event}, {"operation", "draw"}, {"start", 345}, {"end", 355}, {"channel", 0},
+				{"samples", edge}});
+		for (size_t i = 0; i < edge.size(); ++i)
+			expected.samples.at(((345 + i) * channels) + 0) = edge.at(i);
+		CHECK(near(f.played(), expected, 0.0F));
+		const std::string file = (f.dir.path() / "silence.dawproject").u8string();
+		f.call("project.save", {{"path", file}});
+		f.call("project.new");
+		const Json loaded = f.call("project.load", {{"path", file}});
+		CHECK(loaded.at("warnings").empty());
+		CHECK(near(f.played(), expected, 0.0F));
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+
+	SECTION("A Delete process added to a section inside the silence")
+	{
+		Fixture f(audio);
+		fresh(f);
+		f.run("clip.addProcess", {{"clip", f.clip}, {"type", "delete"}, {"start", 250}, {"end", 300}});
+		test::Audio expected;
+		expected.channels = 2;
+		expected.sampleRate = audio.sampleRate;
+		appendFrames(expected, audio, 0, 200);
+		insertFrames(expected, 200, 100);
+		appendFrames(expected, audio, 200, g_frames);
+		CHECK(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("Delete inside the silence")
+	{
+		Fixture f(audio);
+		fresh(f);
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "delete"}, {"start", 250}, {"end", 300}});
+		test::Audio expected;
+		expected.channels = 2;
+		expected.sampleRate = audio.sampleRate;
+		appendFrames(expected, audio, 0, 200);
+		insertFrames(expected, 200, 100);
+		appendFrames(expected, audio, 200, g_frames);
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("Delete across the edge of the silence")
+	{
+		Fixture f(audio);
+		fresh(f);
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "delete"}, {"start", 300}, {"end", 400}});
+		test::Audio expected;
+		expected.channels = 2;
+		expected.sampleRate = audio.sampleRate;
+		appendFrames(expected, audio, 0, 200);
+		insertFrames(expected, 200, 100);
+		appendFrames(expected, audio, 250, g_frames);
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("Deleting just the silence removes its frames")
+	{
+		Fixture f(audio);
+		fresh(f);
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "delete"}, {"start", 200}, {"end", 350}});
+		CHECK(near(f.played(), audio, 0.0F));
+	}
+
+	SECTION("Paste inside the silence")
+	{
+		Fixture f(audio);
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "copy"}, {"start", 700}, {"end", 1000}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 250}, {"end", 300}});
+		test::Audio expected;
+		expected.channels = 2;
+		expected.sampleRate = audio.sampleRate;
+		appendFrames(expected, audio, 0, 200);
+		insertFrames(expected, expected.frames(), 50);
+		appendFrames(expected, audio, 700, 1000);
+		insertFrames(expected, expected.frames(), 50);
+		appendFrames(expected, audio, 200, g_frames);
+		CHECK(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("Paste across the edge of the silence")
+	{
+		Fixture f(audio);
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "copy"}, {"start", 700}, {"end", 1000}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 300}, {"end", 400}});
+		test::Audio expected;
+		expected.channels = 2;
+		expected.sampleRate = audio.sampleRate;
+		appendFrames(expected, audio, 0, 200);
+		insertFrames(expected, expected.frames(), 100);
+		appendFrames(expected, audio, 700, 1000);
+		appendFrames(expected, audio, 250, g_frames);
+		CHECK(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("Insert silence and draw inside an inserted silence")
+	{
+		Fixture f(audio);
+		fresh(f);
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 250}, {"end", 260}});
+		const std::vector<float> inside{0.5F, 0.25F, 0.0F, -0.25F, -0.5F};
+		f.run("sampleEditor.process",
+			{{"event", f.event}, {"operation", "draw"}, {"start", 252}, {"end", 257}, {"channel", 1},
+				{"samples", inside}});
+		test::Audio expected = audio;
+		insertFrames(expected, 200, 160);
+		for (size_t i = 0; i < inside.size(); ++i)
+			expected.samples.at(((252 + i) * channels) + 1) = inside.at(i);
+		CHECK(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+}
+
+TEST_CASE("a section in inserted silence survives a new version for one event", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	const int64_t other = f.share();
+	f.run("sampleEditor.process",
+		{{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}, {"sharedCopies", "all"}});
+	const Json drawn = f.run("sampleEditor.process",
+		{{"event", other}, {"operation", "draw"}, {"start", 250}, {"end", 255}, {"channel", 1},
+			{"samples", {0.5, 0.25, 0.0, -0.25, -0.5}}, {"sharedCopies", "newVersion"}});
+	const auto version = drawn.at("clip").get<int64_t>();
+	REQUIRE(version != f.clip);
+	const test::Audio created = f.playedBy(version);
+	REQUIRE(created.frames() == g_frames + 150);
+	CHECK(created.samples.at((250 * 2) + 1) == 0.5F);
+	CHECK(created.samples.at((254 * 2) + 1) == -0.5F);
+	const test::Audio shared = f.playedBy(f.clip);
+	REQUIRE(shared.frames() == g_frames + 150);
+	CHECK(shared.samples.at((250 * 2) + 1) == 0.0F);
+}
+
+TEST_CASE("a section that an earlier process took away does nothing", "[integration]")
 {
 	const test::Audio audio = ramp();
 	Fixture f(audio);
-	f.add("gain", {{"gain", -6.0}});
-	const Json processed = f.clipJson();
-	const Json edit = {{"event", f.event}, {"operation", "delete"}, {"start", 100}, {"end", 200}};
-	CHECK_THAT(f.fails("sampleEditor.process", edit), ContainsSubstring("make it permanent"));
+	f.add("gain", {{"gain", -6.0}}, {{"start", 100}, {"end", 300}});
+	f.add("delete", Json::object(), {{"start", 100}, {"end", 300}});
+	f.run("clip.moveProcess", {{"clip", f.clip}, {"process", f.processId(1)}, {"index", 0}});
+	REQUIRE(f.clipJson().at("processes").at(0).at("type") == "delete");
+	test::Audio expected = audio;
+	expected.samples.erase(expected.samples.begin() + 100, expected.samples.begin() + 300);
+	CHECK(f.played().frames() == expected.frames());
+	CHECK(near(f.played(), expected, 0.0F));
+}
 
-	f.call("clip.makeProcessingPermanent", {{"clip", f.clip}});
-	const Json permanent = f.clipJson();
-	CHECK(permanent.at("media") == processed.at("media"));
-	CHECK(permanent.at("sourceMedia") == 0);
-	CHECK(permanent.at("processes").empty());
-	f.run("sampleEditor.process", edit);
-	CHECK(f.clipJson().at("media") != permanent.at("media"));
+TEST_CASE("processes next to inserted silence keep their source part when the silence goes", "[integration]")
+{
+	const test::Audio audio = ramp();
+	const auto insertFrames = [](test::Audio& target, size_t at, size_t count)
+	{ target.samples.insert(target.samples.begin() + static_cast<std::ptrdiff_t>(at), count, 0.0F); };
+	const auto setUp = [](Fixture& f)
+	{
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+	};
+	const std::string how = GENERATE(std::string("bypassed"), std::string("removed"), std::string("moved behind"));
+	const auto silenceGone = [how](Fixture& f)
+	{
+		const int64_t silence = f.processId(0);
+		if (how == "bypassed")
+			f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", true}});
+		else if (how == "removed")
+			f.run("clip.removeProcess", {{"clip", f.clip}, {"process", silence}});
+		else
+			f.run("clip.moveProcess", {{"clip", f.clip}, {"process", silence}, {"index", 1}});
+	};
+	const bool staysInFront = how == "moved behind";
+
+	SECTION("a Fade Out ending where the silence begins")
+	{
+		Fixture f(audio);
+		setUp(f);
+		f.run("clip.addProcess",
+			{{"clip", f.clip}, {"type", "fadeOut"}, {"settings", {{"shape", "linear"}}}, {"start", 100}, {"end", 200}});
+		silenceGone(f);
+		test::Audio expected = audio;
+		for (size_t i = 100; i < 200; ++i)
+			expected.samples.at(i) *= static_cast<float>(1.0 - (static_cast<double>(i - 100 + 1) / 100.0));
+		if (staysInFront)
+			insertFrames(expected, 200, 150);
+		REQUIRE(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 1e-6F));
+	}
+
+	SECTION("a Gain across the edge of the silence")
+	{
+		Fixture f(audio);
+		setUp(f);
+		f.run("clip.addProcess",
+			{{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}, {"start", 150}, {"end", 250}});
+		silenceGone(f);
+		test::Audio expected = audio;
+		const auto gain = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+		for (size_t i = 150; i < 200; ++i)
+			expected.samples.at(i) *= gain;
+		if (staysInFront)
+			insertFrames(expected, 200, 150);
+		REQUIRE(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 1e-6F));
+	}
+
+	SECTION("a section only inside the silence does nothing")
+	{
+		Fixture f(audio);
+		setUp(f);
+		f.run("clip.addProcess",
+			{{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6.0}}}, {"start", 250}, {"end", 300}});
+		silenceGone(f);
+		test::Audio expected = audio;
+		if (staysInFront)
+			insertFrames(expected, 200, 150);
+		REQUIRE(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+}
+
+TEST_CASE("an envelope point inside inserted silence stays in the silence", "[integration]")
+{
+	const test::Audio audio = ramp();
+	const auto insertFrames = [](test::Audio& target, size_t at, size_t count, int channels)
+	{
+		target.samples.insert(
+			target.samples.begin() + static_cast<std::ptrdiff_t>(at * channels), count * channels, 0.0F);
+	};
+	const auto setUp = [](Fixture& f)
+	{
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+	};
+
+	SECTION("the stored position, the rendered curve, saving and loading")
+	{
+		Fixture f(audio);
+		setUp(f);
+		const int64_t silence = f.processId(0);
+		f.run("clip.addProcess",
+			{{"clip", f.clip}, {"type", "envelope"},
+				{"settings",
+					{{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 275}, {"volume", -144.0}}}}}}});
+		const Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 2);
+		const Json& points = clip.at("processes").at(1).at("settings").at("points");
+		REQUIRE(points.size() == 2);
+		CHECK(points.at(0).at("position") == 0);
+		CHECK(points.at(1).at("position") == 200);
+		CHECK(points.at(1).at("positionSilence").at("process") == silence);
+		CHECK(points.at(1).at("positionSilence").at("offset") == 75);
+		test::Audio expected = audio;
+		insertFrames(expected, 200, 150, expected.channels);
+		for (size_t frame = 0; frame < expected.frames(); ++frame)
+			for (int c = 0; c < expected.channels; ++c)
+				expected.samples.at((frame * static_cast<size_t>(expected.channels)) + static_cast<size_t>(c)) *=
+					frame < 275 ? static_cast<float>(1.0 - (static_cast<double>(frame) / 275.0)) : 0.0F;
+		REQUIRE(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 1e-6F));
+		// Frame 100 is halfway along the 275-frame ramp, not along a 350-frame one.
+		CHECK(f.played().samples.at(100) ==
+			Catch::Approx(static_cast<double>(audio.samples.at(100)) * (1.0 - (100.0 / 275.0))).margin(1e-6));
+
+		const std::string file = (f.dir.path() / "envelope.dawproject").u8string();
+		f.call("project.save", {{"path", file}});
+		f.call("project.new");
+		const Json loaded = f.call("project.load", {{"path", file}});
+		CHECK(loaded.at("warnings").empty());
+		const Json savedClip = f.clipJson();
+		const Json& saved = savedClip.at("processes").at(1).at("settings").at("points");
+		REQUIRE(saved.size() == 2);
+		CHECK(saved.at(1).at("position") == 200);
+		CHECK(saved.at(1).at("positionSilence").at("process") == silence);
+		CHECK(saved.at(1).at("positionSilence").at("offset") == 75);
+		CHECK(near(f.played(), expected, 0.0F));
+	}
+
+	SECTION("a point in audio pasted into the silence")
+	{
+		const test::Audio stereo = ramp(2);
+		Fixture f(stereo);
+		f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "copy"}, {"start", 700}, {"end", 1000}});
+		f.run(
+			"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 200}, {"end", 350}});
+		f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 250}, {"end", 300}});
+		const test::Audio before = f.played();
+		f.run("clip.addProcess",
+			{{"clip", f.clip}, {"type", "envelope"},
+				{"settings",
+					{{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 275}, {"volume", -144.0}}}}}}});
+		const Json clip = f.clipJson();
+		REQUIRE(clip.at("processes").size() == 3);
+		const Json& point = clip.at("processes").at(2).at("settings").at("points").at(1);
+		CHECK(point.at("position") == 200);
+		CHECK(point.at("positionSilence").at("process") == f.processId(0));
+		CHECK(point.at("positionSilence").at("offset").get<double>() ==
+			Catch::Approx(50.0 + (25.0 * 50.0 / 300.0)).margin(1e-9));
+		test::Audio expected = before;
+		for (size_t frame = 0; frame < expected.frames(); ++frame)
+			for (int c = 0; c < expected.channels; ++c)
+				expected.samples.at((frame * static_cast<size_t>(expected.channels)) + static_cast<size_t>(c)) *=
+					frame < 275 ? static_cast<float>(1.0 - (static_cast<double>(frame) / 275.0)) : 0.0F;
+		REQUIRE(f.played().frames() == expected.frames());
+		CHECK(near(f.played(), expected, 1e-6F));
+	}
+}
+
+TEST_CASE("conforming scales envelope points inside inserted silence", "[integration]")
+{
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(8820);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.run("sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 2000}, {"end", 2200}});
+	const int64_t silence = f.processId(0);
+	f.run("clip.addProcess",
+		{{"clip", f.clip}, {"type", "envelope"},
+			{"settings",
+				{{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 2100}, {"volume", -144.0}}}}}}});
+	const Json beforeClip = f.clipJson();
+	const Json& beforePoints = beforeClip.at("processes").at(1).at("settings").at("points");
+	REQUIRE(beforePoints.size() == 2);
+	CHECK(beforePoints.at(1).at("position") == 2000);
+	CHECK(beforePoints.at(1).at("positionSilence").at("offset") == 100);
+
+	f.run("media.conform", Json::object());
+	const Json afterClip = f.clipJson();
+	const Json& points = afterClip.at("processes").at(1).at("settings").at("points");
+	REQUIRE(points.size() == 2);
+	const double ratio = 9600.0 / 8820.0;
+	CHECK(points.at(1).at("position").get<double>() == Catch::Approx(2000.0 * ratio).margin(1e-9));
+	CHECK(points.at(1).at("positionSilence").at("offset").get<double>() == Catch::Approx(100.0 * ratio).margin(1e-9));
+	CHECK(points.at(1).at("positionSilence").at("process") == silence);
+}
+
+TEST_CASE("deleting a whole clip or a section with events", "[integration]")
+{
+	SECTION("a stack that leaves no audio is refused")
+	{
+		Fixture f(ramp());
+		CHECK_THAT(
+			f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "delete"}}), ContainsSubstring("leaves no audio"));
+		CHECK_THAT(
+			f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "cut"}}), ContainsSubstring("leaves no audio"));
+		CHECK(f.clipJson().at("processes").empty());
+		CHECK(f.played().frames() == g_frames);
+	}
+
+	SECTION("an event inside a deleted section goes away")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		const int64_t inside =
+			f.call("audioEvent.add",
+				 {{"track", f.track}, {"clip", f.clip}, {"position", 96000}, {"offset", 150}, {"length", 50}})
+				.at("event")
+				.at("id")
+				.get<int64_t>();
+		f.add("delete", Json::object(), {{"start", 100}, {"end", 300}});
+		const Json project = f.call("project.get");
+		bool found = false;
+		for (const Json& event : project.at("audioEvents"))
+		{
+			found = found || event.at("id") == inside;
+			if (event.at("id") == f.event)
+				CHECK(event.at("length") == g_frames - 200);
+		}
+		CHECK(!found);
+	}
+
+	SECTION("an event inside a bypassed Delete goes away when it is enabled")
+	{
+		const test::Audio audio = ramp();
+		Fixture f(audio);
+		f.add("delete", Json::object(), {{"start", 100}, {"end", 300}});
+		f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", true}});
+		REQUIRE(f.clipJson().at("media") == f.original);
+		const int64_t inside =
+			f.call("audioEvent.add",
+				 {{"track", f.track}, {"clip", f.clip}, {"position", 96000}, {"offset", 150}, {"length", 50}})
+				.at("event")
+				.at("id")
+				.get<int64_t>();
+		f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", false}});
+		const Json project = f.call("project.get");
+		bool found = false;
+		for (const Json& event : project.at("audioEvents"))
+		{
+			found = found || event.at("id") == inside;
+			if (event.at("id") == f.event)
+				CHECK(event.at("length") == g_frames - 200);
+		}
+		CHECK(!found);
+	}
+}
+
+TEST_CASE("a paste's media file stays with the clip, and media.remove refuses it", "[integration]")
+{
+	const test::Audio audio = ramp(2);
+	Fixture f(audio);
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.run("sampleEditor.process", {{"event", f.event}, {"operation", "copy"}, {"start", 700}, {"end", 1000}});
+	f.run("sampleEditor.process", {{"event", f.event}, {"operation", "paste"}, {"start", 100}, {"end", 300}});
+	const Json clip = f.clipJson();
+	REQUIRE(clip.at("processes").size() == 1);
+	const int64_t pasteMedia = clip.at("processes").at(0).at("settings").at("media").get<int64_t>();
+	const test::Audio edited = f.played();
+
+	CHECK_THAT(f.fails("media.remove", {{"media", pasteMedia}}), ContainsSubstring("used by clip"));
+	CHECK(f.clipJson().at("processes").size() == 1);
+
+	// Another clip that plays the pasted file can go; the paste keeps it in the pool.
+	const int64_t player = f.call("clip.add", {{"media", pasteMedia}}).at("clip").at("id").get<int64_t>();
+	f.call("pool.remove", {{"clips", {player}}});
+	bool kept = false;
+	const Json project = f.call("project.get");
+	REQUIRE(project.is_object());
+	for (const Json& media : project.at("media"))
+		kept = kept || media.at("id") == pasteMedia;
+	CHECK(kept);
+	CHECK(f.clipJson().at("processes").size() == 1);
+	CHECK(near(f.played(), edited, 0.0F));
 }
 
 namespace
@@ -640,8 +1287,9 @@ TEST_CASE("conforming files moves process sections and envelope points", "[integ
 	CHECK(conformed.at("media").size() == 3);
 	const Json clip = f.clipJson();
 	REQUIRE(clip.at("processes").size() == 2);
-	CHECK(clip.at("processes").at(0).at("start") == 1088);
-	CHECK(clip.at("processes").at(0).at("end") == 5442);
+	const double ratio = 9600.0 / 8820.0;
+	CHECK(clip.at("processes").at(0).at("start").get<double>() == Catch::Approx(1000.0 * ratio).margin(1e-9));
+	CHECK(clip.at("processes").at(0).at("end").get<double>() == Catch::Approx(5000.0 * ratio).margin(1e-9));
 	const Json& points = clip.at("processes").at(1).at("settings").at("points");
 	REQUIRE(points.size() == 2);
 	CHECK(points.at(0).at("position") == 0);
@@ -662,6 +1310,21 @@ TEST_CASE("conforming files moves process sections and envelope points", "[integ
 	const auto gain = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
 	CHECK(out.samples.at(1087) == Catch::Approx(source.samples.at(1087)).margin(1e-6));
 	CHECK(out.samples.at(1088) == Catch::Approx(source.samples.at(1088) * gain).margin(1e-6));
+}
+
+TEST_CASE("conforming scales a section inside pasted or stretched audio without rounding", "[integration]")
+{
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(8820);
+	Fixture f(audio);
+	f.add("timeStretch", {{"ratio", 1000.0}, {"preset", "efficient"}}, {{"start", 100}, {"end", 200}});
+	f.add("gain", {{"gain", -6.0}}, {{"start", 601}, {"end", 651}});
+	const double before = f.clipJson().at("processes").at(1).at("start").get<double>();
+	REQUIRE(before != std::floor(before));
+	f.run("media.conform", Json::object());
+	const double after = f.clipJson().at("processes").at(1).at("start").get<double>();
+	CHECK(after == Catch::Approx(before * (9600.0 / 8820.0)).margin(1e-9));
 }
 
 TEST_CASE("relinking a processed clip's source to another length is refused, and its files rescale its processes",
@@ -1203,6 +1866,29 @@ TEST_CASE("conforming a stretched clip keeps its stretch", "[integration]")
 	f.run("clip.removeProcess", {{"clip", f.clip}, {"process", f.processId(0)}});
 	CHECK(f.played().frames() == 9601);
 	CHECK(f.item("audioEvents", f.event).at("length") == 9601);
+}
+
+TEST_CASE("stretching or shifting a few milliseconds of a clip keeps them audible", "[integration]")
+{
+	// #3188: the default preset made audio shorter than a hop silent.
+	const std::string preset = GENERATE("quality", "efficient", "mix");
+	CAPTURE(preset);
+	Fixture f(sine(g_frames));
+	const auto peak = [&f](size_t start, size_t frames)
+	{
+		const test::Audio audio = f.played();
+		REQUIRE(audio.samples.size() >= start + frames);
+		float most = 0.0F;
+		for (size_t i = start; i < start + frames; ++i)
+			most = std::max(most, std::abs(audio.samples[i]));
+		return most;
+	};
+	f.add("timeStretch", {{"ratio", 200.0}, {"preset", preset}}, {{"start", 1000}, {"end", 1100}});
+	CHECK(f.played().frames() == g_frames + 100);
+	CHECK(peak(1000, 200) > 0.1F);
+	f.add("pitchShift", {{"semitones", 12.0}, {"preset", preset}}, {{"start", 4000}, {"end", 4200}});
+	CHECK(f.played().frames() == g_frames + 100);
+	CHECK(peak(4000, 200) > 0.1F);
 }
 
 TEST_CASE("settings of the processes that change the length are checked", "[integration]")

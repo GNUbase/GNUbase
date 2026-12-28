@@ -1095,12 +1095,15 @@ namespace gnubase::engine
 		json["sends"] = std::move(sends);
 		Json cueSends = Json::array();
 		if (channel.format != ChannelFormat::None)
+		{
+			json["cueSendsBypass"] = channel.cueSendsBypass;
 			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
 			{
 				const CueSend& send = channel.cueSends[slot];
 				cueSends.push_back({{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
 					{"preFader", send.preFader}});
 			}
+		}
 		json["cueSends"] = std::move(cueSends);
 		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
 		Json pads = Json::array();
@@ -1204,16 +1207,30 @@ namespace gnubase::engine
 
 	Json toJson(const OfflineProcess& process)
 	{
-		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass},
-			{"start", frameJson(process.start)}, {"end", frameJson(process.end)},
+		Json result = {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass},
+			{"start", frameJson(process.start.frame)}, {"end", frameJson(process.end.frame)},
 			{"settings", Json::parse(process.settings)}};
+		for (const auto& [name, position] :
+			{std::pair{"startSilence", &process.start}, std::pair{"endSilence", &process.end}})
+			if (position->silence != 0)
+				result[name] = {{"process", position->silence}, {"offset", frameJson(position->offset)}};
+		return result;
 	}
 
 	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples sourceLength)
 	{
-		return {json.value("id", ObjectId{0}), json.at("type").get<std::string>(), json.value("bypass", false),
-			json.value("start", 0.0), json.value("end", static_cast<double>(sourceLength)),
+		OfflineProcess process{json.value("id", ObjectId{0}), json.at("type").get<std::string>(),
+			json.value("bypass", false), {json.value("start", 0.0), 0, 0.0},
+			{json.value("end", static_cast<double>(sourceLength)), 0, 0.0},
 			json.value("settings", Json::object()).dump()};
+		for (const auto& [name, position] :
+			{std::pair{"startSilence", &process.start}, std::pair{"endSilence", &process.end}})
+			if (const auto found = json.find(name); found != json.end() && found->is_object())
+			{
+				position->silence = found->value("process", ObjectId{0});
+				position->offset = found->value("offset", 0.0);
+			}
+		return process;
 	}
 
 	Json toJson(const Project& project, const Clip& clip)
@@ -1237,13 +1254,20 @@ namespace gnubase::engine
 		Json processes = Json::array();
 		if (const auto source = project.media.find(clip.sourceMedia); source != project.media.end())
 		{
-			const OfflineFrames frames(clip.processes, source->second.length);
-			OfflineFrames before({}, source->second.length);
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			const OfflineFrames frames(clip.processes, source->second.length, source->second.sampleRate, &media);
+			OfflineFrames before({}, source->second.length, source->second.sampleRate, &media);
+			const auto clipFrame = [&](const OfflinePosition& position)
+			{
+				if (const std::optional<double> at = frames.resolve(position))
+					return std::clamp<time::Samples>(std::llround(*at), 0, frames.length);
+				return std::clamp<time::Samples>(std::llround(position.frame), 0, frames.length);
+			};
 			for (const OfflineProcess& process : clip.processes)
 			{
 				Json json = toJson(process);
-				json["clipStart"] = std::llround(frames.fromSource(process.start));
-				json["clipEnd"] = std::llround(frames.fromSource(process.end));
+				json["clipStart"] = clipFrame(process.start);
+				json["clipEnd"] = clipFrame(process.end);
 				const OfflineFrames::Change section = before.section(process);
 				json["inputLength"] = section.end - section.start;
 				json["outputLength"] = section.length;
@@ -2810,6 +2834,19 @@ namespace gnubase::engine
 			value = json.at(key).get<bool>();
 		}
 
+		// One flag of a speaker's state (p. 829): the flag goes on or off as the key says, the others stay.
+		void read(const Json& json, const char* key, uint8_t& flags, uint8_t flag, const std::string& name)
+		{
+			if (!json.contains(key))
+				return;
+			if (!json.at(key).is_boolean())
+				throw std::invalid_argument(name + "." + key + " must be true or false");
+			if (json.at(key).get<bool>())
+				flags |= flag;
+			else
+				flags &= static_cast<uint8_t>(~flag);
+		}
+
 		void read(
 			const Json& json, const char* key, double& value, double minimum, double maximum, const std::string& name)
 		{
@@ -2971,11 +3008,24 @@ namespace gnubase::engine
 					{"limiter",
 						{{"on", limiter.on}, {"threshold", limiter.threshold}, {"release", limiter.release}}}}}};
 		if (!bus)
+		{
 			for (const SurroundField& field : g_surroundFields)
 			{
 				const double value = sections.surround.*field.member;
 				json["surround"][field.key] = field.flag ? Json(value >= 0.5) : Json(value);
 			}
+			Json speakers = Json::object();
+			for (size_t i = 0; i < g_speakerCount; ++i)
+			{
+				const uint8_t flags = sections.speakers.flags[i];
+				if (flags == 0)
+					continue;
+				const auto speaker = static_cast<Speaker>(i);
+				speakers[speakerName(speaker)] = {{"solo", (flags & SpeakerStates::Solo) != 0},
+					{"mute", (flags & SpeakerStates::Mute) != 0}, {"disabled", (flags & SpeakerStates::Disabled) != 0}};
+			}
+			json["speakerStates"] = std::move(speakers);
+		}
 		return json;
 	}
 
@@ -3211,6 +3261,19 @@ namespace gnubase::engine
 					on = value.get<double>() >= 0.5;
 				sections.surround.*field.member = on ? 1.0 : 0.0;
 			}
+		const Json speakers = section(json, "speakerStates", "speakerStates");
+		for (const auto& [name, state] : speakers.items())
+		{
+			const std::optional<Speaker> speaker = speakerFromName(name);
+			if (!speaker.has_value())
+				throw std::invalid_argument("speakerStates has no speaker named \"" + name + "\"");
+			if (!state.is_object())
+				throw std::invalid_argument("speakerStates." + name + " must be an object");
+			uint8_t& flags = sections.speakers.at(*speaker);
+			read(state, "solo", flags, SpeakerStates::Solo, "speakerStates." + name);
+			read(state, "mute", flags, SpeakerStates::Mute, "speakerStates." + name);
+			read(state, "disabled", flags, SpeakerStates::Disabled, "speakerStates." + name);
+		}
 		return sections;
 	}
 
@@ -3698,6 +3761,8 @@ namespace gnubase::engine
 		{
 			if (channel.format == ChannelFormat::None)
 				return;
+			// Cue sends and their bypass came with #1865 and #191; older files have none.
+			channel.cueSendsBypass = item.value("cueSendsBypass", false);
 			for (const Json& send : item.value("cueSends", Json::array()))
 			{
 				const int cue = send.value("cue", 0);
@@ -3794,15 +3859,33 @@ namespace gnubase::engine
 					warn("offline process " + read.type + " was dropped: unknown type");
 					continue;
 				}
-				if (read.start < 0.0 || read.start >= read.end || read.end > static_cast<double>(sourceLength))
+				const bool insertion = read.type == "insertSilence";
+				const auto within = [sourceLength](const OfflinePosition& position)
+				{
+					return position.frame >= 0.0 && position.frame <= static_cast<double>(sourceLength) &&
+						position.offset >= 0.0;
+				};
+				const auto ordered = [insertion](const OfflinePosition& start, const OfflinePosition& end)
+				{
+					if (start.frame > end.frame)
+						return false;
+					if (start.frame < end.frame)
+						return true;
+					if (start.silence == 0 && end.silence == 0)
+						return insertion;
+					if (start.silence == end.silence)
+						return insertion ? start.offset <= end.offset : start.offset < end.offset;
+					return start.silence != 0;
+				};
+				if (!within(read.start) || !within(read.end) || !ordered(read.start, read.end))
 				{
 					warn("offline process " + read.type + " was dropped: its section is not within the clip");
 					continue;
 				}
 				try
 				{
-					read.settings =
-						normalizedOfflineSettings(read.type, read.settings, source->second.channels, sourceLength);
+					read.settings = normalizedOfflineSettings(
+						read.type, read.settings, source->second.channels, sourceLength, &project);
 				}
 				catch (const std::exception& error)
 				{
@@ -3813,7 +3896,8 @@ namespace gnubase::engine
 			}
 			if (clip.processes.empty())
 				return;
-			if (!OfflineFrames(clip.processes, sourceLength).fits(length))
+			const OfflineMediaMap media = offlineMedia(project, clip.processes);
+			if (!OfflineFrames(clip.processes, sourceLength, source->second.sampleRate, &media).fits(length))
 			{
 				clip.processes.clear();
 				warn("offline processing was dropped: with its source media file " + std::to_string(source->first) +

@@ -30,8 +30,10 @@
 			table.sort(instruments, function(a, b) return a.name < b.name end)
 			local options = {}
 			for _, processor in ipairs(instruments) do
+				-- With its format as a tag; processor.list's instruments have none, they are built in.
+				local format = processor.format and processor.format:upper() or gnubase.ui.translate{id="plugin.builtIn"}
 				options[#options + 1] = '<option value="' .. escape(processor.id) .. '" data-i18n-user="">' ..
-				escape(processor.name) .. '</option>'
+				escape(processor.name) .. ' <span class="name-tag">' .. escape(format) .. '</span></option>'
 			end
 			document:GetElementById("rack-instrument").inner_rml = table.concat(options)
 			if #instruments == 0 then document:GetElementById("rack-create"):SetAttribute("disabled", "") end

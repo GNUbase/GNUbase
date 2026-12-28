@@ -156,6 +156,9 @@ no editor is displayed in the lower zone.
     [section=strip]                audio channels, hidden by default: a .strip-row for the gate, compressor and
                                    limiter: their on buttons and their fields (strip.gate.threshold,
                                    strip.compressor.ratio, strip.limiter.threshold etc.)
+    [section=surround]             audio channels with the surround panner, hidden by default: panner.inspector-panner,
+                                   the panner's miniature view with its speaker buttons; a double click opens the
+                                   panner's window ([surround.md](surround.md), p. 820)
     [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], valuefields and the
                                    random generators' and ranges' select[control=modifiers-random-0-target] etc.
     [section=midiInserts]          MIDI and instrument tracks: button[control=midiInserts-bypass],
@@ -226,8 +229,8 @@ no editor is displayed in the lower zone.
   (`.collapsed`, view state), except an Alt-click on the Basics header, which opens the Choose Track Color pane
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
-  tracks other than audio tracks, inserts, sends, the Pre, Equalizer and Strip sections, and the audio volume and pan on
-  MIDI tracks, which have no audio.
+  tracks other than audio tracks, inserts, sends, the Pre, Equalizer, Strip and Surround Pan sections, and the audio
+  volume and pan on MIDI tracks, which have no audio.
 - **Read and Write Automation** (pp. 170–181) in Basics, on every track with a channel, are the track list's `read` and
   `write` ([track-list.md](track-list.md), Controls): R switches every automation lane of the track in one undo step and
   is disabled without lanes, W switches `track.set`'s `writeAutomation`, is `.writing` while a pass runs on one of the
@@ -355,9 +358,9 @@ no editor is displayed in the lower zone.
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
 - **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
-  source and layers, a block per layer with its key and velocity range and its transposition (`layered.setLayer`),
-  Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks Create, which makes one of
-  the selected tracks (`layered.create`).
+  source and layers, a block per layer with its key and velocity range, transposition and MIDI channels
+  (`layered.setLayer`), Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks
+  Create, which makes one of the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
   slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
   click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
@@ -523,3 +526,8 @@ The channel strip test in `tests/inspector_tests.cpp` shows the hidden Pre, Equa
 track in Set up Sections, reorders them there, and changes their switches, value fields and choices; it checks that a
 wheel gesture on an equalizer band's gain and a drag of a value field are each one undo step, that another client's
 changes and undo show again, and that the sections are unavailable on MIDI and VCA tracks.
+
+The Surround Pan test in `tests/inspector_tests.cpp` shows the section of an audio channel on a 5.1 output in Set up
+Sections, its miniature with the destination's speakers around the room and the source's handle, the speaker buttons'
+solo, mute and disable and Ctrl/Cmd-click soloing alone through `channel.set`, and the section unavailable on a MIDI
+track.

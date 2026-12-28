@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/midi/genericremote.h"
 
+#include "engine/document/midifader.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
@@ -104,10 +105,17 @@ namespace gnubase::engine::midi
 			return schema;
 		}
 
+		// Which busses an assignment or a change counts, if it names a bus.
+		Json busSchema()
+		{
+			return {{"type", "string"}, {"enum", {"input", "output"}}};
+		}
+
 		// What a control does: change a channel's parameter (parameter.list names the target; channel is the
 		// channel's position among the mixer's channels, resolved when a message comes in because the setup is
-		// global and track ids are not; null is the focused track), change a global quick control's parameter, or run
-		// an engine command or a UI command.
+		// global and track ids are not; null is the focused track), change the volume of the bus at position channel
+		// among the busses of the direction bus, change a global quick control's parameter, or run an engine command or
+		// a UI command.
 		const Json& assignmentSchema()
 		{
 			static const Json schema = {{"type", {"object", "null"}},
@@ -118,7 +126,7 @@ namespace gnubase::engine::midi
 								  {{"type", "string"},
 									  {"enum", {"parameter", "quickControl", "command", "uiCommand"}}}},
 								 {"slot", {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxQuickControls - 1}}},
-								 {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
+								 {"bus", busSchema()}, {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
 								 {"target", {{"type", "object"}}}, {"command", {{"type", "string"}}},
 								 {"parameters", {{"type", "object"}}}},
 							 {"type"})},
@@ -228,7 +236,29 @@ namespace gnubase::engine::midi
 			bool tracking = false;
 			double hardware = -1.0;
 			double value = 0.0;
+			// Relative on a MIDI controller, which keeps whole steps only: where the turns are, and of what (the
+			// project, channel and target), so that small turns add up.
+			double unrounded = 0.0;
+			Json turned;
 		};
+
+		// What tells a control's messages from others: status, channel and address (0 for a status without one).
+		using MessageKey = std::array<int, 3>;
+		MessageKey keyOf(const Json& control)
+		{
+			const Status status = statusOf(control.at("status").get<std::string>());
+			return {static_cast<int>(status), control.at("channel").get<int>(),
+				usesAddress(status) ? control.at("address").get<int>() : 0};
+		}
+
+		// The values of lights that were just switched on with one message, which some devices send back.
+		struct Echo
+		{
+			std::vector<int> values;
+			double time = 0.0; // of the last one, in ms
+		};
+		// Longer than a device takes to answer, shorter than two presses of a button that sends no release.
+		constexpr double g_echoTime = 100.0;
 
 		struct GenericRemote
 		{
@@ -243,9 +273,16 @@ namespace gnubase::engine::midi
 			ObjectId track = 0; // the focused track, 0 for none
 			std::array<ParameterNumber, 16> numbers{};
 			std::map<size_t, PickupState> pickups;
-			std::map<size_t, int> sent;       // the value each control of the device shows, as far as known
-			std::map<size_t, double> pressed; // when a button that toggles a parameter went down, in ms
+			std::map<size_t, int> sent;        // the value each control of the device shows, as far as known
+			std::map<size_t, double> pressed;  // when a button that toggles a parameter went down, in ms
+			std::map<MessageKey, Echo> echoes; // of the controls with a command
 		};
+
+		// The engine's clock in ms, which the time of remoteInput's messages goes by.
+		double timeOf(const Engine& engine)
+		{
+			return std::chrono::duration<double, std::milli>(engine.clock().now().time_since_epoch()).count();
+		}
 
 		// The assignment of a control in the bank in use, or null.
 		const Json& assignmentOf(const GenericRemote& remote, size_t control)
@@ -259,6 +296,13 @@ namespace gnubase::engine::midi
 			state["learn"] = remote.learn >= 0 ? Json(remote.learn) : Json(nullptr);
 			state["track"] = remote.track != 0 ? Json(remote.track) : Json(nullptr);
 			return state;
+		}
+
+		// The only target a bus has.
+		const Json& busVolume()
+		{
+			static const Json target = {{"type", "volume"}};
+			return target;
 		}
 
 		void checkSetup(const Json& setup)
@@ -276,11 +320,23 @@ namespace gnubase::engine::midi
 					{
 						const Json& target = assignment.at("target");
 						if (target.at("type") == "parameter")
+						{
 							require(target.contains("target"), "a parameter assignment names its target");
+							if (target.contains("bus"))
+							{
+								require(target.value("channel", Json(nullptr)).is_number(),
+									"a bus assignment names the bus's position as channel");
+								require(target.at("target") == busVolume(), "only a bus's volume can be assigned");
+							}
+						}
 						else if (target.at("type") == "quickControl")
+						{
 							require(target.contains("slot"), "a quick control assignment names its slot");
+						}
 						else
+						{
 							require(target.contains("command"), "a command assignment names its command");
+						}
 					}
 			}
 		}
@@ -373,12 +429,6 @@ namespace gnubase::engine::midi
 				(message.status != Status::NoteOn || message.value != 0);
 		}
 
-		bool matches(const Json& control, const Message& message)
-		{
-			return control.at("status") == nameOf(message.status) && control.at("channel") == message.channel &&
-				(!usesAddress(message.status) || control.at("address") == message.address);
-		}
-
 		void save(GenericRemote& remote, CommandContext& context)
 		{
 			remote.store.set("genericRemote.setup", remote.setup);
@@ -401,18 +451,37 @@ namespace gnubase::engine::midi
 			return 0;
 		}
 
-		// The parameter that an assignment's target, or a change, names now.
+		// The bus that an assignment or a change names by its position among the top-level busses of its direction, in
+		// the project's order, as the mixer shows them; null for none.
+		const Bus* busAt(const Project& project, const Json& direction, const Json& position)
+		{
+			if (!position.is_number())
+				return nullptr;
+			auto left = position.get<size_t>();
+			for (const Bus& bus : project.busses)
+				if (bus.parent == 0 && (bus.direction == BusDirection::Input) == (direction == "input") && left-- == 0)
+					return &bus;
+			return nullptr;
+		}
+
+		// The parameter that an assignment's target, or a change, names now: a channel's, or a bus's volume.
 		struct Parameter
 		{
 			ObjectId channel = 0; // 0 for none
 			Json target;
+			const Bus* bus = nullptr;
 		};
 		Parameter parameterOf(
 			const GenericRemote& remote, const Project& project, CommandContext& context, const Json& named)
 		{
+			if (named.contains("bus"))
+				return {0, busVolume(),
+					named.value("target", Json(nullptr)) == busVolume()
+						? busAt(project, named.at("bus"), named.value("channel", Json(nullptr)))
+						: nullptr};
 			if (!named.contains("slot"))
 				return {channelAt(remote, project, named.contains("channel") ? named.at("channel") : Json(nullptr)),
-					named.at("target")};
+					named.at("target"), nullptr};
 			// A global quick control of the instrument that has the remote-control focus.
 			const Json track = context.call("quickControl.globalRemote").at("track");
 			if (track.is_null() || project.trackById.count(track.get<ObjectId>()) == 0)
@@ -423,7 +492,7 @@ namespace gnubase::engine::midi
 									  .at("quickControls")
 									  .at(named.at("slot").get<size_t>());
 				if (slot.contains("channel"))
-					return {slot.at("channel").get<ObjectId>(), slot.at("target")};
+					return {slot.at("channel").get<ObjectId>(), slot.at("target"), nullptr};
 			}
 			catch (const CommandError&)
 			{
@@ -491,11 +560,131 @@ namespace gnubase::engine::midi
 			return true;
 		}
 
-		// Feedback (the Transmit flag, p. 1092): each control with transmit gets the value its parameter shows when it
-		// changed since the device last got it or sent it, 0 for a channel or a quick control that isn't there.
+		// Puts another setup in place. A control that both setups light keeps what the device shows, whatever its place
+		// in the table. A button that only the old setup lights goes to 0, so that no light stays on; a fader or knob
+		// stays where it is, as a motor fader that moves down may move the volume with it (#3084).
+		void replaceSetup(const ProjectModel& model, GenericRemote& remote, Json next)
+		{
+			const Json old = std::exchange(remote.setup, std::move(next));
+			const std::map<size_t, int> sent = std::exchange(remote.sent, {});
+			remote.echoes.clear();
+			const auto output = old.at("output").get<std::string>();
+			if (output.empty())
+				return;
+			const Json& controls = remote.setup.at("controls");
+			for (const auto& [index, value] : sent)
+			{
+				const Json& control = old.at("controls").at(index);
+				const Json& assignment = old.at("banks").at(old.at("bank").get<size_t>()).at("assignments").at(index);
+				if (!control.at("transmit").get<bool>())
+					continue;
+				const bool button = assignment.is_object() &&
+					(assignment.at("target").at("type") == "command" || assignment.at("toggle") == true ||
+						assignment.at("pushButton") == true);
+				bool kept = false;
+				for (size_t place = 0; output == remote.setup.at("output") && place < controls.size(); ++place)
+				{
+					const Json& now = controls.at(place);
+					if (!now.at("transmit").get<bool>() || keyOf(now) != keyOf(control))
+						continue;
+					remote.sent.emplace(place, value);
+					kept = true;
+				}
+				if (!kept && button && value != 0)
+					transmit(model, output, control, 0);
+			}
+		}
+
+		// Whether settings (transport.get, metronome.get) are as a command would set them; nullopt for a command that
+		// sets anything but switches and modes, such as a locator.
+		std::optional<bool> settingsAre(const Json& settings, const Json& given)
+		{
+			bool same = true;
+			const Json leaves = given.flatten(); // by JSON pointer
+			for (const auto& [pointer, value] : leaves.items())
+			{
+				const Json::json_pointer at(pointer);
+				if (!(value.is_boolean() || value.is_string()) || !settings.contains(at) ||
+					settings.at(at).type() != value.type())
+					return std::nullopt;
+				same = same && settings.at(at) == value;
+			}
+			return same;
+		}
+
+		// Whether the function of a transport or metronome command is on, which the light of its button shows (#3084):
+		// playback, recording, a switch that the command toggles or the settings that it makes. nullopt for a command
+		// without a state. states keeps the answers of the queries for the other controls.
+		std::optional<bool> functionState(
+			CommandContext& context, const Json& target, std::map<std::string, Json>& states)
+		{
+			const std::string command = target.value("command", std::string());
+			const Json parameters = target.value("parameters", Json::object());
+			const auto state = [&](const std::string& query) -> const Json&
+			{
+				const auto known = states.find(query);
+				return known != states.end() ? known->second : states[query] = context.call(query);
+			};
+			if (command == "transport.set")
+				return settingsAre(state("transport.get"), parameters);
+			if (command == "metronome.set")
+				return settingsAre(state("metronome.get"), parameters);
+			Json key;
+			if (command == "transport.play")
+				key = "playing";
+			else if (command == "transport.toggle")
+				key = parameters.value("setting", Json("playing"));
+			else if (command == "transport.record" && parameters.value("record", Json(true)) == true)
+				key = "record";
+			if (!key.is_string())
+				return std::nullopt;
+			const Json& transport = state("transport.get");
+			if (key == "record") // on while transport.toggle would end it: also in the count-in and the pre-roll
+				return transport.at("recording") == true || transport.at("countingIn") == true ||
+					transport.at("recordWaiting") == true;
+			const auto on = transport.find(key.get<std::string>());
+			return on != transport.end() && on->is_boolean() ? std::optional(on->get<bool>()) : std::nullopt;
+		}
+
+		// What a control with transmit shows.
+		struct Shown
+		{
+			double position = 0.0;  // from 0 to 1
+			bool sevenBits = false; // the project keeps the value in 7 bits, a MIDI controller's
+		};
+		// Of an assignment, now: 0 for a channel, a bus or a quick control that isn't there; nullopt for no assignment
+		// and for a command without a state.
+		std::optional<Shown> shownBy(const ProjectModel& model, const GenericRemote& remote, CommandContext& context,
+			const Json& assignment, std::map<std::string, Json>& states)
+		{
+			if (assignment.is_null() || assignment.at("target").at("type") == "uiCommand")
+				return std::nullopt;
+			const Json& target = assignment.at("target");
+			if (target.at("type") == "command")
+			{
+				const std::optional<bool> on = functionState(context, target, states);
+				return on ? std::optional(Shown{*on ? 1.0 : 0.0, false}) : std::nullopt;
+			}
+			const Project& project = model.project();
+			const Parameter parameter = parameterOf(remote, project, context, target);
+			if (parameter.bus != nullptr)
+				return Shown{
+					(parameter.bus->volume - g_minChannelVolume) / (project.maxVolume - g_minChannelVolume), false};
+			const auto channel = project.channels.find(parameter.channel);
+			if (channel == project.channels.end())
+				return Shown{};
+			if (const std::optional<double> midi = model.midiFaderPosition(channel->second, parameter.target))
+				return Shown{*midi, true};
+			return Shown{model.controlPosition(channel->second, parameter.target).value_or(0.0), false};
+		}
+
+		// Feedback (the Transmit flag, p. 1092): each control with transmit gets the value that its assignment shows
+		// when it changed since the device last got it or sent it, and 0 once its assignment has none any more, so that
+		// a button of another bank doesn't stay lit.
 		// ponytail: looks every transmitting control's parameter up after each command with an event; index them by
 		// channel if setups of hundreds of controls make automation playback busy.
-		void sendFeedback(const ProjectModel& model, GenericRemote& remote, CommandContext& context)
+		void sendFeedback(
+			const ProjectModel& model, const Engine& engine, GenericRemote& remote, CommandContext& context)
 		{
 			const auto output = remote.setup.at("output").get<std::string>();
 			if (output.empty())
@@ -503,31 +692,67 @@ namespace gnubase::engine::midi
 			for (const std::string& event : context.eventNames())
 				if (event == "midi.changed")
 					remote.sent.clear(); // the device may be back, without what it was sent before
-			const Project& project = model.project();
+			std::map<std::string, Json> states;
 			const Json& controls = remote.setup.at("controls");
 			for (size_t index = 0; index < controls.size(); ++index)
 			{
 				const Json& control = controls.at(index);
-				const Json& assignment = assignmentOf(remote, index);
-				if (!control.at("transmit").get<bool>() || assignment.is_null())
+				if (!control.at("transmit").get<bool>())
 					continue;
-				const auto type = assignment.at("target").at("type").get<std::string>();
-				if (type != "parameter" && type != "quickControl")
-					continue; // a command has no value
-				const Parameter parameter = parameterOf(remote, project, context, assignment.at("target"));
-				const auto channel = project.channels.find(parameter.channel);
-				const double position = channel == project.channels.end()
-					? 0.0
-					: model.controlPosition(channel->second, parameter.target).value_or(0.0);
-				const int value = static_cast<int>(std::lround(position * control.at("maxValue").get<int>()));
+				const std::optional<Shown> shown = shownBy(model, remote, context, assignmentOf(remote, index), states);
 				const auto sent = remote.sent.find(index);
+				if (!shown && sent == remote.sent.end())
+					continue;
+				const auto maxValue = control.at("maxValue").get<double>();
+				const double position = shown ? shown->position : 0.0;
+				const int value = static_cast<int>(std::lround(position * maxValue));
 				if (sent != remote.sent.end() && sent->second == value)
 					continue;
-				if (transmit(model, output, control, value))
-					remote.sent[index] = value;
-				else
+				// A 14-bit fader on a 7-bit value stands well anywhere in its step: a correction would pull at it while
+				// it moves.
+				if (sent != remote.sent.end() && shown && shown->sevenBits &&
+					std::lround(sent->second / maxValue * g_midiFaderMaximum) ==
+						std::lround(position * g_midiFaderMaximum))
+					continue;
+				if (!transmit(model, output, control, value))
+				{
 					remote.sent.erase(index);
+					continue;
+				}
+				remote.sent[index] = value;
+				// Not of a 0: it can't be told from the release of the button, which often follows at once.
+				const Json& assignment = assignmentOf(remote, index);
+				if (value != 0 && assignment.is_object() && assignment.at("target").at("type") == "command")
+				{
+					Echo& echo = remote.echoes[keyOf(control)];
+					const double now = timeOf(engine);
+					if (now - echo.time > g_echoTime)
+						echo.values.clear(); // never came
+					echo.values.push_back(
+						std::min(value, defaultMax(statusOf(control.at("status").get<std::string>()))));
+					echo.time = now;
+				}
 			}
+		}
+
+		// Whether a message that came in at time only sends a light's value back, which mustn't run the commands of its
+		// controls again. Any other message of theirs since the light went on ends the wait, so a button that sends
+		// its releases can be pressed again at once; those from before it, which a busy engine takes later, don't
+		// count.
+		bool isEcho(GenericRemote& remote, const MessageKey& key, int value, double time)
+		{
+			const auto echo = remote.echoes.find(key);
+			if (echo == remote.echoes.end() || time < echo->second.time)
+				return false;
+			std::vector<int>& values = echo->second.values;
+			const auto returned = std::find(values.begin(), values.end(), value);
+			if (returned == values.end() || time - echo->second.time > g_echoTime)
+			{
+				remote.echoes.erase(echo);
+				return false;
+			}
+			values.erase(returned);
+			return true;
 		}
 
 		// The setup files of Import and Export (p. 1092): the controls and banks, without the ports, which are this
@@ -616,37 +841,59 @@ namespace gnubase::engine::midi
 			const Json& change, int& applied)
 		{
 			const Parameter changed = parameterOf(remote, project, context, change);
-			if (changed.channel == 0)
+			const auto channel = project.channels.find(changed.channel);
+			if (changed.bus == nullptr && channel == project.channels.end())
 				return;
 			const Json parameters = {{"channel", changed.channel}, {"target", changed.target}};
-			Json got;
-			try
+			const std::optional<MidiFader> midi =
+				changed.bus == nullptr ? midiFader(project, channel->second, changed.target) : std::nullopt;
+			double minimum = 0.0;
+			double maximum = g_midiFaderMaximum;
+			double current = 0.0;
+			if (changed.bus != nullptr)
 			{
-				got = context.call("parameter.get", parameters);
+				minimum = g_minChannelVolume;
+				maximum = project.maxVolume;
+				current = changed.bus->volume;
 			}
-			catch (const CommandError&)
+			else if (midi)
 			{
-				return; // the parameter is gone
+				current = midi->of(channel->second);
 			}
-			const Json& parameter = got.at("parameter");
-			const auto minimum = parameter.at("minimum").get<double>();
-			const auto maximum = parameter.at("maximum").get<double>();
-			const auto current = parameter.at("value").get<double>();
+			else
+			{
+				try
+				{
+					const Json parameter = context.call("parameter.get", parameters).at("parameter");
+					minimum = parameter.at("minimum").get<double>();
+					maximum = parameter.at("maximum").get<double>();
+					current = parameter.at("value").get<double>();
+				}
+				catch (const CommandError&)
+				{
+					return; // the parameter is gone
+				}
+			}
 			if (!(maximum > minimum))
 				return;
-			const double position = (current - minimum) / (maximum - minimum);
+			double position = (current - minimum) / (maximum - minimum);
 			const auto amount = change.at("amount").get<double>();
 			const auto mode = change.at("mode").get<std::string>();
 			const auto control = change.at("control").get<size_t>();
 			PickupState& state = remote.pickups[control];
 			double target = amount;
+			bool written = true;
+			const Json turned = Json::array({model.openedRevision(), changed.channel, changed.target});
 			if (mode == "relative")
 			{
+				if (midi && state.turned == turned && state.value == current)
+					position = state.unrounded / maximum;
 				target = std::clamp(position + amount, 0.0, 1.0);
 			}
 			else if (mode == "toggle")
 			{
-				target = position > 0.5 ? 0.0 : 1.0;
+				// From the center of a pan to the right, also where the center is 64 of 127.
+				target = position > (midi ? g_midiFaderCenter / maximum : 0.5) ? 0.0 : 1.0;
 			}
 			else if (change.at("pickup").get<bool>() && (!state.tracking || state.value != current))
 			{
@@ -664,18 +911,42 @@ namespace gnubase::engine::midi
 					return;
 				}
 			}
-			Json set = parameters;
-			set["value"] = minimum + (target * (maximum - minimum));
-			set["held"] = false; // a MIDI control has no release: a jump must not block the lanes it writes (#2873)
-			set["automate"] = !change.value("notAutomated", false);
-			const Json result = model.runEdit("parameter.set", project, set, context);
+			const double value = minimum + (target * (maximum - minimum));
+			if (changed.bus != nullptr)
+			{
+				const Json result =
+					model.runEdit("bus.set", project, {{"bus", changed.bus->id}, {"volume", value}}, context);
+				state.value = result.at("bus").at("volume").get<double>();
+			}
+			else if (midi)
+			{
+				const auto rounded = static_cast<double>(std::lround(value));
+				written = mode != "relative" || rounded != current;
+				if (written)
+					model.runEdit("channel.set", project,
+						{{"channel", changed.channel}, {midi->key, static_cast<int>(rounded)}}, context);
+				else // a turn within a step leaves the project as it is, but the movement goes on
+					model.remoteMovement(context.parameters());
+				state.value = rounded;
+				state.unrounded = value;
+				state.turned = turned;
+			}
+			else
+			{
+				Json set = parameters;
+				set["value"] = value;
+				set["held"] = false; // a MIDI control has no release: a jump must not block the lanes it writes (#2873)
+				set["automate"] = !change.value("notAutomated", false);
+				const Json result = model.runEdit("parameter.set", project, set, context);
+				state.value = result.at("parameter").at("value").get<double>();
+			}
 			state.tracking = true;
 			state.hardware = amount;
-			state.value = result.at("parameter").at("value").get<double>();
 			if (mode == "absolute" && control < remote.setup.at("controls").size())
 				remote.sent[control] = static_cast<int>(
 					std::lround(amount * remote.setup.at("controls").at(control).at("maxValue").get<int>()));
-			++applied;
+			if (written)
+				++applied;
 		}
 	}
 
@@ -705,11 +976,19 @@ namespace gnubase::engine::midi
 				"notAutomated (its changes write no automation); the "
 				"target is {type: \"parameter\", channel, target}, a channel parameter as parameter.list names it "
 				"with channel the channel's position among the mixer's channels (the tracks that have a channel, in "
-				"the track list's order, from 0; null for the focused track), {type: \"quickControl\", slot}, a "
+				"the track list's order, from 0; null for the focused track), where a MIDI track also has the targets "
+				"volume and pan, its midiVolume and midiPan (channel.set), {type: \"parameter\", bus, channel, target: "
+				"{type: \"volume\"}}, the volume of a bus, with bus input or output and channel its position among the "
+				"top-level busses of that direction, from 0, {type: \"quickControl\", slot}, a "
 				"global quick control (0 to 7) of the instrument with the remote-control focus "
 				"(quickControl.globalRemoteFocus), {type: \"command\", command, parameters}, any engine command, or "
 				"{type: \"uiCommand\", command, parameters}, a command of the user interface that a key command can "
-				"run, which the event genericRemote.uiCommand hands on. The setup is saved globally in the settings "
+				"run, which the event genericRemote.uiCommand hands on. A control with transmit gets maxValue while "
+				"the function of its command is on and 0 while it is off: transport.play and transport.toggle "
+				"(playback), "
+				"transport.toggle with a setting, transport.record, and transport.set and metronome.set with switches "
+				"or modes (on while they are as the command sets them); other commands send nothing. The setup is "
+				"saved globally in the settings "
 				"folder, so a channel "
 				"is named by its position, which is looked up when a message comes in, and not by an id of the "
 				"project; learn and track are session state.",
@@ -725,11 +1004,12 @@ namespace gnubase::engine::midi
 				"address; its value over maxValue gives the amount. A relative control moves a parameter by the "
 				"amount of the turns (bit 6 of the value is the direction, the lower 6 bits the number of turns). An "
 				"assignment with toggle switches a parameter between its minimum and maximum, one with pushButton "
-				"acts on a value other than 0 only, and a command assignment runs its command for each message. "
+				"acts on a value other than 0 only, and a command assignment runs its command for each message, but "
+				"not for one that sends the value its light was just switched on with back within 100 ms. "
 				"Absolute controls with pickup wait until they reach the parameter's value. The flags transmit and "
 				"notAutomated are off when left out.",
 				objectSchema(setupProperties()), stateResult, false},
-			[remote, setInput](CommandContext& context)
+			[remote, setInput, &model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Json next = remote->setup;
@@ -749,11 +1029,8 @@ namespace gnubase::engine::midi
 				}
 				checkSetup(next);
 				next = complete(std::move(next));
-				if (next.at("output") != remote->setup.at("output") ||
-					next.at("controls") != remote->setup.at("controls"))
-					remote->sent.clear();
 				const bool inputChanged = next.at("input") != remote->setup.at("input");
-				remote->setup = std::move(next);
+				replaceSetup(model, *remote, std::move(next));
 				if (remote->learn >= static_cast<int>(remote->setup.at("controls").size()))
 					remote->learn = -1;
 				remote->pickups.clear();
@@ -857,11 +1134,9 @@ namespace gnubase::engine::midi
 				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}, {"time", {{"type", "number"}}}},
 					{"events"}),
 				objectSchema(Json::object()), false},
-			[remote, &model](CommandContext& context)
+			[remote, &model, &engine](CommandContext& context)
 			{
-				const double now = context.parameters().value("time",
-					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
-						.count());
+				const double now = context.parameters().value("time", timeOf(engine));
 				const double smartSwitch = remote->setup.at("smartSwitchDelay").get<double>();
 				Json pending = Json::array();
 				const auto flush = [&]
@@ -890,23 +1165,26 @@ namespace gnubase::engine::midi
 						{
 							if (!learnable(message))
 								continue;
-							Json& control = remote->setup.at("controls").at(static_cast<size_t>(remote->learn));
+							Json next = remote->setup;
+							Json& control = next.at("controls").at(static_cast<size_t>(remote->learn));
 							control["status"] = nameOf(message.status);
 							control["channel"] = message.channel;
 							control["address"] = usesAddress(message.status) ? message.address : 0;
 							control["maxValue"] = defaultMax(message.status);
-							remote->sent.clear();
+							replaceSetup(model, *remote, std::move(next));
 							remote->learn = -1;
 							learned = true;
 							break;
 						}
+						const MessageKey sender = {static_cast<int>(message.status), message.channel, message.address};
+						if (isEcho(*remote, sender, message.value, now))
+							continue;
 						const size_t controls = remote->setup.at("controls").size();
 						for (size_t index = 0; index < controls; ++index)
 						{
 							const Json control = remote->setup.at("controls").at(index);
 							const Json assignment = assignmentOf(*remote, index);
-							if (!control.at("receive").get<bool>() || !matches(control, message) ||
-								assignment.is_null())
+							if (!control.at("receive").get<bool>() || keyOf(control) != sender || assignment.is_null())
 								continue;
 							const int maxValue = control.at("maxValue").get<int>();
 							const int raw = message.value < 0 ? maxValue : std::min(message.value, maxValue);
@@ -953,11 +1231,11 @@ namespace gnubase::engine::midi
 							}
 							Json change = {{"control", index}, {"pickup", control.at("pickup")},
 								{"notAutomated", assignment.at("notAutomated")}};
-							for (const char* key : {"channel", "target", "slot"})
+							for (const char* key : {"bus", "channel", "target", "slot"})
 								if (target.contains(key))
 									change[key] = target.at(key);
 							if (remote->setup.at("autoSelect").get<bool>() && type == "parameter" &&
-								!target.value("channel", Json(nullptr)).is_null())
+								!target.contains("bus") && !target.value("channel", Json(nullptr)).is_null())
 							{
 								const Project& project = model.project();
 								const auto channel =
@@ -999,14 +1277,16 @@ namespace gnubase::engine::midi
 			{"genericRemote.setParameters", 1,
 				"Changes channel parameters for the generic remote: each change names the "
 				"control it came from, channel (the channel's position among the mixer's channels, from 0, or null "
-				"or left out for the focused track, genericRemote.focus) and the parameter's "
-				"target as parameter.list names it, or slot, a global quick control as in genericRemote.setup, mode "
+				"or left out for the focused track, genericRemote.focus; with bus, input or output, the bus's position "
+				"among the top-level busses of that direction) and the parameter's "
+				"target as in genericRemote.setup, or slot, a global quick control as in genericRemote.setup, mode "
 				"(absolute, with amount the position in the parameter's "
 				"range from 0 to 1; relative, with amount the share of the range to move by; or toggle, which "
 				"switches between minimum and maximum), whether the control picks up and whether the change is "
 				"notAutomated. Changes of channels "
 				"that don't exist or parameters that no longer exist are skipped, and pick-up holds back an "
-				"absolute change until the control reaches the parameter. Each is a parameter.set. Returns how "
+				"absolute change until the control reaches the parameter. Each is a parameter.set, a bus.set of the "
+				"volume or, for a MIDI track's volume and pan, a channel.set of midiVolume or midiPan. Returns how "
 				"many it applied. " +
 					std::string(g_remoteMovementText),
 				objectSchema(
@@ -1014,7 +1294,7 @@ namespace gnubase::engine::midi
 						 {{"type", "array"},
 							 {"items",
 								 objectSchema(
-									 {{"control", {{"type", "integer"}, {"minimum", 0}}},
+									 {{"control", {{"type", "integer"}, {"minimum", 0}}}, {"bus", busSchema()},
 										 {"channel", {{"type", {"integer", "null"}}, {"minimum", 0}}},
 										 {"target", {{"type", "object"}}},
 										 {"slot",
@@ -1040,6 +1320,7 @@ namespace gnubase::engine::midi
 				return Json{{"applied", applied}};
 			},
 			[&model](const Json& parameters) { return model.remoteMovement(parameters); });
-		model.addRemoteFeedback([&model, remote](CommandContext& context) { sendFeedback(model, *remote, context); });
+		model.addRemoteFeedback(
+			[&model, &engine, remote](CommandContext& context) { sendFeedback(model, engine, *remote, context); });
 	}
 }

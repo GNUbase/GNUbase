@@ -145,6 +145,11 @@ namespace gnubase::engine
 		double probability = 1.0;
 		double velocityVariance = 0.0;
 		midi::VelocityChain velocity{};
+		// A layered instrument's layer (#1854): the MIDI 1.0 velocities its filter lets through, after that, and what
+		// the modifiers of the layer's own channel do to them.
+		int layerLow = 0;
+		int layerHigh = 127;
+		midi::VelocityChain layerVelocity{};
 	};
 
 	struct RenderNote
@@ -208,6 +213,7 @@ namespace gnubase::engine
 		bool ramp = false;
 		double bend = 0.0;     // the ramp's curve, -1 to 1 (p. 1182)
 		bool repeated = false; // as RenderNote::repeated
+		bool layered = false;  // a layer's: from a part of its layered instrument's source, not one of its own
 	};
 
 	struct RenderPart
@@ -470,6 +476,11 @@ namespace gnubase::engine
 		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
 		int layerOf = -1;
 		InstrumentLayer layer;
+		// Such a layer whose source has MIDI inserts for its parts or a mute lane that plays: the source's parts,
+		// modifiers and inserts as a channel of their own, later by the layer's delay too, whose notes and controllers
+		// pass layer's filter as they play. Its automation is the source's mute lane. Else the parts are in the
+		// layer's own notes and controllers.
+		std::shared_ptr<const RenderChannel> layerFeed;
 		std::vector<RenderModulator> modulators; // in the order they run
 		// Muted, silenced by another channel's solo, or on a disabled track: outputs silence. A quiet MIDI channel
 		// has no notes or controllers, and a disabled track no events or parts.

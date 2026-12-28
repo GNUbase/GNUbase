@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/extensionsmenu.h"
 
+#include "ui/collectionmenu.h"
+#include "ui/widgetutils.h"
+
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
@@ -31,8 +34,9 @@ namespace gnubase::ui
 			return;
 		const auto encode = [](const std::string& text) { return Rml::StringUtilities::EncodeRml(text); };
 		std::string rml;
-		for (const auto& [id, name] : m_choices.installed())
-			rml += R"(<menuitem data-i18n-user="" extension=")" + encode(id) + R"(">)" + encode(name) + "</menuitem>";
+		for (const ExtensionChoices::Installed& each : m_choices.installed())
+			rml += R"(<menuitem data-i18n-user="" extension=")" + encode(each.id) + R"(">)" + encode(each.name) +
+				widgets::tagRml(pluginFormatName(m_strings, each.format)) + "</menuitem>";
 		if (rml.empty())
 			rml = R"(<menuitem disabled="">)" + encode(m_strings.text("menu.audio.noExtensions")) + "</menuitem>";
 		while (menu->GetNumChildren() > m_fixed)
