@@ -465,8 +465,12 @@ namespace gnubase::engine::plugins
 		// that runs between the reads has updated given, so the value read is not the plugin's own change.
 		uint64_t audioSerialBefore = 0;
 		std::vector<double> givenBefore;
+		std::map<uint32_t, std::optional<double>> setBefore;
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
+			const std::vector<uint32_t>& ids = m_tables.back()->ids;
+			for (size_t i = 0; i < ids.size(); ++i)
+				setBefore[ids[i]] = m_set[i];
 			const uint64_t held = m_heldSerial.load(std::memory_order_acquire);
 			const ParameterTable* audioTable = nullptr;
 			for (const std::unique_ptr<ParameterTable>& candidate : m_tables)
@@ -486,6 +490,12 @@ namespace gnubase::engine::plugins
 		std::vector<PluginParameter> parameters;
 		if (!readParameters(parameters))
 			return false;
+		for (PluginParameter& parameter : parameters)
+			if (const auto before = setBefore.find(parameter.info.id); before != setBefore.end())
+			{
+				parameter.known = true;
+				parameter.set = before->second;
+			}
 		const std::scoped_lock dataLock(m_parameterDataMutex);
 		ParameterTable& table = *m_tables.back();
 		if (sameIds(parameters))
@@ -551,7 +561,7 @@ namespace gnubase::engine::plugins
 		bool pending = false;
 		for (size_t i = 0; i < count; ++i)
 		{
-			const PluginParameter& parameter = parameters[i];
+			PluginParameter& parameter = parameters[i];
 			const auto old = std::lower_bound(
 				table.index.begin(), table.index.end(), std::pair<uint32_t, uint32_t>{parameter.info.id, 0});
 			if (old == table.index.end() || old->first != parameter.info.id)
@@ -564,6 +574,8 @@ namespace gnubase::engine::plugins
 			fresh->targets[i].store(table.targets[from].load(std::memory_order_relaxed), std::memory_order_relaxed);
 			const bool wasChanged = table.changed[from].load(std::memory_order_acquire);
 			fresh->changed[i].store(wasChanged, std::memory_order_relaxed);
+			if (wasChanged) // what the parameter will have, as above
+				parameter.value = table.targets[from].load(std::memory_order_relaxed);
 			pending = pending || wasChanged;
 		}
 		if (pending)

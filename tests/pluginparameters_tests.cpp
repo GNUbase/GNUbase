@@ -34,6 +34,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -3400,7 +3401,7 @@ namespace
 			return index == 0;
 		}
 
-		uint32_t paramCount() const override { return 2; }
+		uint32_t paramCount() const override { return count.load(); }
 		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
 		{
 			info = gnubase::plugin::ParamInfo{};
@@ -3415,6 +3416,8 @@ namespace
 		bool paramValue(uint32_t param, double& result) const override
 		{
 			result = value(param);
+			if (afterRead)
+				afterRead();
 			return true;
 		}
 		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
@@ -3430,6 +3433,9 @@ namespace
 		{
 			change(in, out, 0);
 		}
+
+		std::atomic<uint32_t> count{2};  // the parameters it lists
+		std::function<void()> afterRead; // runs once a value was read, before the slot takes it
 
 	private:
 		void change(const gnubase::plugin::EventList& in, gnubase::plugin::EventList& out, uint32_t offset) noexcept
@@ -3742,11 +3748,56 @@ TEST_CASE("a rescan that changes a parameter's default leaves an inactive plugin
 	slot.destroy();
 }
 
+TEST_CASE("a rescan tells the value that was set before it read the plugin's", "[unit]")
+{
+	TestHost host;
+	auto made = std::make_unique<KnobPlugin>(host);
+	KnobPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made));
+	const bool sameList = GENERATE(true, false);
+	CAPTURE(sameList);
+	const auto rescan = [&]
+	{
+		if (!sameList)
+			plugin.count = 3 - plugin.count;
+		REQUIRE(slot.refreshParameters(gnubase::plugin::HostParams::All));
+		const std::vector<plugins::PluginParameter> parameters = slot.parameters();
+		REQUIRE(!parameters.empty());
+		CHECK(parameters[0].known);
+		return std::pair(parameters[0].set, parameters[0].value);
+	};
+	CHECK(rescan() == std::pair(std::optional<double>(), KnobPlugin::g_firstValue));
+	slot.setParameters({{KnobPlugin::g_first, 3.0}});
+	slot.flushParameters();
+	CHECK(rescan() == std::pair(std::optional(3.0), 3.0));
+
+	// One set while the values are read, which the plugin has already or gets later.
+	const bool delivered = GENERATE(true, false);
+	CAPTURE(delivered);
+	plugin.afterRead = [&]
+	{
+		slot.setParameters({{KnobPlugin::g_first, 5.0}});
+		if (delivered)
+			slot.flushParameters();
+	};
+	const auto [set, value] = rescan();
+	plugin.afterRead = nullptr;
+	CHECK(set == 3.0);
+	CHECK(value == (delivered ? 3.0 : 5.0));
+	slot.destroy();
+}
+
 TEST_CASE("a hosted plugin's values rescan follows its own change of a modulated parameter", "[integration]")
 {
 	Engine engine;
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	// A block that a busy host misses would leave its parameter change to the next block, and none may follow here.
+	gnubase::plugin::remote::Deadlines deadlines;
+	deadlines.realtimeMinimum = deadlines.offline;
+	deadlines.realtimeMaximum = deadlines.offline;
+	deadlines.query = std::chrono::seconds(10);
+	engine.pluginHosts().setDeadlines(deadlines);
 	Client client(engine);
 	REQUIRE(engine.pluginHosts().load({"test:rescan", "", "GNUbase"}).get() != nullptr);
 	run(client, "audio.setDevice",

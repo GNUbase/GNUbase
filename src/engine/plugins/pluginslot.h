@@ -37,6 +37,10 @@ namespace gnubase::engine::plugins
 		// On a values rescan: whether the plugin's value differs from the last one the slot gave it or heard from it,
 		// so its own change, e.g. a preset it loaded and told only by asking for a rescan.
 		bool changed = false;
+		// On a rescan: the value set for the slot before the plugin's was read, if the slot knew the parameter then.
+		// One set since is newer.
+		bool known = false;
+		std::optional<double> set = std::nullopt;
 	};
 
 	// A parameter change or gesture the plugin made itself in a block, with what playback had at its frame, for the

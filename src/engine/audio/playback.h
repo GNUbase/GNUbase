@@ -236,8 +236,10 @@ namespace gnubase::engine
 		void retire(const std::shared_ptr<Voice>& voice);
 		// Takes the voice from the audio thread to reposition or retire it, unless its state is no longer seen.
 		static bool claim(Voice& voice, uint64_t seen);
-		// Positions a claimed or new voice at frame, waiting there for the audio thread.
+		// Positions a claimed voice at frame, waiting there for the audio thread.
 		static void place(Voice& voice, time::Samples frame);
+		// Hands a voice whose stream is at frame to the audio thread, which may read it from there.
+		static void waitAt(Voice& voice, time::Samples frame);
 		// Audio thread: takes the voice to read from next on, unless its state is no longer seen.
 		bool startReading(Voice& voice, uint64_t seen, time::Samples next) const noexcept;
 
