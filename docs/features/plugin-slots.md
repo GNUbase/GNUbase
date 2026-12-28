@@ -651,8 +651,8 @@ and its enable switch, level and pre-/post-fader switch. A source row's enable s
 Remove send the slot's or instrument's whole source list; an output, direct route or send row is read-only there, and
 every row's Edit Channel Settings opens the source channel's channel settings window. Add Side-Chain Source offers the
 audio channels whose audio doesn't come back to the plugin, and adds one at 0 dB after its fader; a channel that plays
-into the input and is also a source has a row for each. The panel follows the project's changes and closes when its
-plugin goes.
+into the input and is also a source has a row for each, and both connections play: at 0 dB their sum is twice the
+signal's amplitude. The panel follows the project's changes and closes when its plugin goes.
 
 ## Checks
 
