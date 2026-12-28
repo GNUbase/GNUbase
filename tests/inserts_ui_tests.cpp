@@ -11,6 +11,7 @@
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -158,6 +159,7 @@ namespace
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
 	void choose(test::UiApp& app, Window window, const std::string& selector, const std::string& value)
 	{
 		const Json choices = test::selectOptions(app, selector, window);
@@ -185,6 +187,7 @@ namespace
 		app.ui().key(window, "Enter");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+#endif
 
 	uint64_t busId(test::UiApp& app, const std::string& direction)
 	{
@@ -2280,7 +2283,7 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	waitForTestPlugin(app, "test:sidechain");
 	app.appUi().showProject();
 	const Added kick = addTrack(app, "audio", "Kick");
-	addTrack(app, "audio", "Guitar");
+	const Added guitar = addTrack(app, "audio", "Guitar");
 	const Added bass = addTrack(app, "audio", "Bass");
 	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
 							  .at("slot")
@@ -2347,8 +2350,45 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	CHECK(element(app, window, sourceRow + " .sidechain-row-type").at("text") == "Side-Chain Source");
 	CHECK(element(app, window, sourceRow + " .sidechain-row-enabled").at("attributes").contains("checked"));
 	CHECK(element(app, window, sourceRow + " .sidechain-row-pre").at("text") == "Post");
+	const auto offers = [&](uint64_t channel)
+	{
+		for (const Json& option : test::selectOptions(app, add, window))
+			if (option.at("value") == std::to_string(channel))
+				return true;
+		return false;
+	};
+	REQUIRE(app.waitUntil([&] { return !offers(kick.channel); }));
+	CHECK(offers(guitar.channel));
 	type(app, window, sourceRow + " .sidechain-row-level", "-6");
 	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("level") == -6.0; }));
+
+	// Dragging the level keeps the row, so the drag goes on, and the whole gesture is one undo step.
+	const int64_t position = app.call("history.get").at("position").get<int64_t>();
+	test::LateDrag drag(app, window, sourceRow + " .sidechain-row-level");
+	const double dragged = drag.move(5, 1);
+	CHECK(dragged < -6.0);
+	drag.release();
+	REQUIRE(app.waitUntil(
+		[&] { return slotJson().at("sideChain").at(0).at("level") == Catch::Approx(dragged).margin(0.001); }));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 1);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return test::controlValue(app, window, sourceRow + " .sidechain-row-level") ==
+				Catch::Approx(dragged).margin(0.001);
+		}));
+	// Two presses of an arrow key: the field keeps the focus, and each press is a step of its own.
+	const Json firstKey = app.ui().key(window, "Down");
+	REQUIRE(
+		app.waitUntil([&] { return test::controlValue(app, window, sourceRow + " .sidechain-row-level") < dragged; }));
+	CHECK(has(firstKey.at("focus"), "valuefield-text"));
+	const double stepped = test::controlValue(app, window, sourceRow + " .sidechain-row-level");
+	const Json secondKey = app.ui().key(window, "Down");
+	REQUIRE(
+		app.waitUntil([&] { return test::controlValue(app, window, sourceRow + " .sidechain-row-level") < stepped; }));
+	CHECK(has(secondKey.at("focus"), "valuefield-text"));
+	CHECK(app.call("history.get").at("position").get<int64_t>() == position + 3);
+	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("level") < stepped; }));
 	click(app, window, sourceRow + " .sidechain-row-pre");
 	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChain").at(0).at("preFader") == true; }));
 	REQUIRE(app.waitUntil(
@@ -2374,6 +2414,25 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	click(app, window, dialog + " #sidechain-enabled");
 	REQUIRE(app.waitUntil([&] { return slotJson().at("sideChainEnabled") == true; }));
 	REQUIRE(app.waitUntil([&] { return routing().at("enabled") == true; }));
+
+	// A fader on another channel refreshes the routing rows without reading the whole project.
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	size_t projectReads = 0;
+	app.engine().setCommandRanHook(
+		[&](const std::string& command)
+		{
+			if (command == "project.get")
+				++projectReads;
+		});
+	for (const double level : {-6.0, -12.0})
+	{
+		app.call("channel.set", {{"channel", guitar.channel}, {"volume", level}});
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	app.shell().step(std::chrono::milliseconds(0));
+	app.engine().setCommandRanHook({});
+	CHECK(projectReads == 0);
 
 	// Kick's output route into the same input is a second, read-only row with Edit Channel Settings.
 	app.call("channel.set", {{"channel", kick.channel}, {"output", slot}});

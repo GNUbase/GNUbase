@@ -644,15 +644,18 @@ A loaded slot's control panel has the side-chain switch (Activate/Deactivate Sid
 Routing, shown while the plugin has side-chain inputs (`plugin.sideChainRouting`), and so does the instrument control
 panel of a hosted instrument with side-chain inputs ([instrument-rack.md](instrument-rack.md)). The switch sends
 `plugin.set`'s or `instrument.setSideChain`'s `sideChainEnabled`: it silences all side-chain audio and keeps the routes.
-Set up Side- Chain Routing opens the Side-Chain Routing panel (`sidechain-routing.rml`, reference manual pp. 560-562,
+Set up Side-Chain Routing opens the Side-Chain Routing panel (`sidechain-routing.rml`, reference manual pp. 560-562,
 996-997): the input selector, which marks with a rhombus each input that has a route, the switch, and every route into
 the selected input as its own row, with its source's name, its type (Side-Chain Source, Output, Direct Route or Send),
 and its enable switch, level and pre-/post-fader switch. A source row's enable switch, level, pre-/post-fader switch and
 Remove send the slot's or instrument's whole source list; an output, direct route or send row is read-only there, and
-every row's Edit Channel Settings opens the source channel's channel settings window. Add Side-Chain Source offers the
-audio channels whose audio doesn't come back to the plugin, and adds one at 0 dB after its fader; a channel that plays
-into the input and is also a source has a row for each, and both connections play: at 0 dB their sum is twice the
-signal's amplitude. The panel follows the project's changes and closes when its plugin goes.
+every row's Edit Channel Settings opens the source channel's channel settings window. A drag of the level is one undo
+step, and the rows keep their elements while the connections into the input stay, so a drag or an arrow key goes on and
+a switch keeps the focus. Add Side-Chain Source offers the audio channels that can be a source of the slot
+(`gnubase.ui.sideChainSources`, from `ui::routesTo`) and aren't sources of the selected input already, and adds one at
+0 dB after its fader; a channel that plays into the input and is also a source has a row for each, and both connections
+play: at 0 dB their sum is twice the signal's amplitude. The panel follows the project's changes, reading the project
+again only when tracks, channels or routes change, and closes when its plugin goes.
 
 ## Checks
 
@@ -843,9 +846,11 @@ signal's amplitude. The panel follows the project's changes and closes when its 
   through a host process, and bit-identical at 1 and 8 threads.
 - `tests/inserts_ui_tests.cpp` (`the effect control panel and Side-Chain Routing panel set an effect's side-chain`): the
   control panel's switch and the panel's switch set `sideChainEnabled` and keep the routes; the panel lists the input,
-  adds a source, changes its level, pre-fader and enable switches and removes it, and shows a second read-only row for a
-  channel that also plays into the input, whose Edit Channel Settings opens its channel settings window; a
-  pseudo-localization audit covers the controls and the panel and its rows.
+  adds a source, leaves it out of the add list, drags its level in one undo step and steps it with two arrow presses
+  that keep the focus, changes its pre-fader and enable switches and removes it, and shows a second read-only row for a
+  channel that also plays into the input, whose Edit Channel Settings opens its channel settings window; a fader on
+  another channel doesn't read the project again; a pseudo-localization audit covers the controls and the panel and its
+  rows.
 - `tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
   panel`): a hosted instrument's panel shows the switch, its Routing button and its context-menu item for a plugin with
   side-chain inputs, switches the instrument's side-chain, and opens the routing panel to add and list a source.

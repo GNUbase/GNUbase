@@ -4209,6 +4209,21 @@ namespace gnubase::app
 				m_shell.post([this, track] { openChannelSettings(track); });
 				return engine::Json::object();
 			});
+		// The audio channels that can be a side-chain source of a slot or hosted instrument (#74): those whose audio
+		// doesn't come back to it (ui::routesTo), for the Side-Chain Routing panel
+		// (resources/ui/sidechain-routing.rml).
+		m_lua.addFunction("ui.sideChainSources",
+			[](const engine::Json& parameters)
+			{
+				const engine::Json& project = parameters.at("project");
+				const uint64_t slot = parameters.at("slot").get<uint64_t>();
+				engine::Json channels = engine::Json::array();
+				for (const engine::Json& channel : project.at("channels"))
+					if (channel.at("format") != "none" &&
+						!ui::routesTo(project, slot, channel.at("id").get<uint64_t>()))
+						channels.push_back(channel.at("id"));
+				return engine::Json{{"channels", std::move(channels)}};
+			});
 	}
 
 	ui::MixerActions AppUi::mixerActions()

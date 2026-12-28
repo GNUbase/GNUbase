@@ -56,6 +56,9 @@ Lua reaches the engine only through the engine API, like every other client.
   the UI thread the functions run at once;
   `gnubase.ui.wait` steps the shell between its checks. A step can't run inside a step (`Shell::step` throws), so
   waiting fails inside the UI's own event handlers, instead of handling events within one.
+- **Side-chain sources.** `gnubase.ui.sideChainSources{project, slot}` returns `channels`, the ids of the audio channels
+  that can be a side-chain source of the slot or hosted instrument, through `ui::routesTo`; the Side-Chain Routing panel
+  offers these ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)).
 - **Lua UI tests.** Every `tests/lua/ui/*.lua` is a ctest test with the labels `ui` and `lua`. It runs in
   `test::UiApp`, the UI test harness ([ui-tests.md](ui-tests.md)), through the hidden Catch2 test case
   `[lua-ui]` (`tests/uiapp_tests.cpp`), which `GNUBASE_LUA_UI_TEST` tells which file, in the source folder. The file
