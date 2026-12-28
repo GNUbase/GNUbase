@@ -68,6 +68,7 @@ namespace gnubase::engine::graph
 		// (InstrumentChannel::followHolds).
 		uint32_t send = 0;
 		bool endsSendOnly = false;
+		bool keySwitch = false; // notes: a sound slot's key switch (#175), which the track's MIDI inserts leave alone
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The

@@ -7,15 +7,21 @@
 // nothing if it fails (ProjectModel::addEdit).
 #include "engine/document/layered.h"
 
+#include "engine/document/chordtrack.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/drummaps.h"
 #include "engine/midi/dynamics.h"
+#include "engine/midi/effects.h"
 #include "engine/midi/midivalues.h"
+#include "engine/midi/modifiers.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -158,8 +164,8 @@ namespace gnubase::engine
 		}
 
 		// A copy of a part for a layer's track, with the notes and controllers that pass its filter, as the source
-		// plays them (sourceNotes, which the render snapshot's layers decide with), and the notes transposed, under new
-		// ids.
+		// plays them (sourceNotes, which the render snapshot's layers decide with), and the notes and their pressure
+		// transposed, on the source's MIDI channel if it plays on one, under new ids.
 		MidiPart layerPart(Project& project, const MidiPart& part, const InstrumentLayer& layer)
 		{
 			MidiPart copy = part;
@@ -173,6 +179,7 @@ namespace gnubase::engine
 			copy.hiddenNotes.clear(); // the source doesn't play them
 			copy.hiddenControllers.clear();
 			const std::map<ObjectId, SourceNote> played = sourceNotes(project, part);
+			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			for (const auto& [id, note] : part.notes)
 			{
 				const auto source = played.find(id);
@@ -185,15 +192,23 @@ namespace gnubase::engine
 				Note moved = note;
 				moved.id = project.newId();
 				moved.pitch = static_cast<uint8_t>(key);
+				moved.channel = static_cast<uint8_t>(trackChannel.value_or(note.channel));
 				copy.notes[moved.id] = std::move(moved);
 			}
-			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			for (const auto& [id, controller] : part.controllers)
 			{
 				if (!layerPassesController(layer, controller, trackChannel.value_or(controller.channel)))
 					continue;
 				Controller moved = controller;
+				if (controller.type == ControllerType::PolyPressure)
+				{
+					const int key = controller.number + layer.transpose;
+					if (key < 0 || key > 127)
+						continue;
+					moved.number = static_cast<uint16_t>(key);
+				}
 				moved.id = project.newId();
+				moved.channel = static_cast<uint8_t>(trackChannel.value_or(controller.channel));
 				copy.controllers[moved.id] = std::move(moved);
 			}
 			return copy;
@@ -224,6 +239,258 @@ namespace gnubase::engine
 				}
 			return added;
 		}
+
+		Channel& channelOf(Project& project, ObjectId track)
+		{
+			return project.channels.at(project.trackById.at(track).channel);
+		}
+
+		// What layered.split can't give the layers' tracks, for its result.
+		void leaveOut(Json& list, ObjectId track, const std::string& what)
+		{
+			list.push_back({{"track", track}, {"what", what}});
+		}
+
+		// Moves the quick controls of a track's MIDI inserts, its own and other tracks' (reference manual p. 1012), to
+		// the slots that the inserts moved to.
+		void moveQuickControls(
+			Project& project, CommandContext& context, ObjectId track, const std::map<uint8_t, uint8_t>& slots)
+		{
+			for (auto& [id, each] : project.trackById)
+			{
+				bool changed = false;
+				for (size_t control = 0; control < each.quickControls.size(); ++control)
+				{
+					std::optional<AutomationTarget>& target = each.quickControls.at(control);
+					const ObjectId other = each.quickControlTracks.at(control);
+					if (!target || target->type != AutomationTargetType::MidiEffect ||
+						(other != 0 ? other : id) != track)
+						continue;
+					if (const auto to = slots.find(target->number); to != slots.end() && to->first != to->second)
+					{
+						target->number = to->second;
+						changed = true;
+					}
+				}
+				if (changed)
+					context.emit("track.changed", {{"track", toJson(each)}});
+			}
+		}
+
+		// Gives a layer's channel the source's MIDI inserts below the divider, which play its parts, before the
+		// layer's own there, whose lanes and quick controls move with them. Those that are off go in only if all of
+		// them fit. Returns the layer's slot of each of the source's that went in.
+		std::map<uint8_t, uint8_t> addInserts(Project& project, CommandContext& context,
+			const LayeredInstrument& layered, const InstrumentLayer& layer, Json& leftOut)
+		{
+			const auto below = [](const midi::EffectRack& rack)
+			{
+				std::vector<uint8_t> slots;
+				for (uint8_t slot = rack.divider; slot < midi::g_effectSlots; ++slot)
+					if (!rack.slots.at(slot).effect.empty())
+						slots.push_back(slot);
+				return slots;
+			};
+			const midi::EffectRack source = channelOf(project, layered.source).midiInserts;
+			const midi::EffectRack before = channelOf(project, layer.track).midiInserts;
+			midi::EffectRack rack = before;
+			std::vector<uint8_t> added = below(source);
+			const std::vector<uint8_t> own = below(before);
+			while (rack.divider > 0 && rack.slots.at(rack.divider - 1U).effect.empty() &&
+				rack.divider + added.size() + own.size() > midi::g_effectSlots)
+				--rack.divider;
+			const size_t room = midi::g_effectSlots - rack.divider - own.size();
+			const auto on = [&source](uint8_t slot) { return !source.bypass && source.slots.at(slot).on; };
+			const bool full = added.size() > room;
+			if (full)
+				std::stable_partition(added.begin(), added.end(), on);
+			for (; added.size() > room || (full && !added.empty() && !on(added.back())); added.pop_back())
+				leaveOut(leftOut, layer.track,
+					"the MIDI insert " + source.slots.at(added.back()).effect +
+						(on(added.back()) ? "" : ", which is off, with its settings") +
+						": no insert slot is free for it");
+			if (added.empty())
+				return {};
+
+			if (std::exchange(rack.bypass, false)) // of the layer's own alone
+				for (midi::EffectSlot& slot : rack.slots)
+					slot.on = slot.effect.empty(); // an effect that comes later is on
+			const std::array<midi::EffectSlot, midi::g_effectSlots> slots = rack.slots;
+			std::map<uint8_t, uint8_t> addedTo;
+			std::map<uint8_t, uint8_t> ownTo;
+			uint8_t next = rack.divider;
+			for (const uint8_t slot : added)
+			{
+				rack.slots.at(next) = source.slots.at(slot);
+				rack.slots.at(next).on = on(slot);
+				addedTo[slot] = next++;
+			}
+			for (const uint8_t slot : own)
+			{
+				rack.slots.at(next) = slots.at(slot);
+				ownTo[slot] = next++;
+			}
+			for (; next < midi::g_effectSlots; ++next)
+				rack.slots.at(next) = {};
+			channelOf(project, layer.track).midiInserts = std::move(rack);
+			for (auto& [id, lane] : project.automation)
+				if (lane.track == layer.track && lane.target.type == AutomationTargetType::MidiEffect)
+					if (const auto to = ownTo.find(lane.target.number); to != ownTo.end() && to->first != to->second)
+					{
+						lane.target.number = to->second;
+						context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+					}
+			moveQuickControls(project, context, layer.track, ownTo);
+			return addedTo;
+		}
+
+		// Copies the source's automation lanes that play a layer (layerLaneTarget, the mute and the parameters of the
+		// inserts that went to the layer's slots, by the source's) to its track, but where that has a lane of the
+		// target. Returns the new lanes.
+		std::vector<ObjectId> copyLanes(Project& project, const LayeredInstrument& layered,
+			const InstrumentLayer& layer, const std::map<uint8_t, uint8_t>& inserts, Json& leftOut)
+		{
+			std::vector<AutomationLane> lanes;
+			for (const auto& [id, lane] : project.automation)
+				if (lane.track == layered.source)
+					lanes.push_back(lane);
+			const std::optional<int> trackChannel = midi::trackMidiChannel(project, layered.source);
+			const time::TimeBase base = project.trackById.at(layer.track).timeBase;
+			std::vector<ObjectId> added;
+			for (AutomationLane& lane : lanes)
+			{
+				const bool mute = lane.target.type == AutomationTargetType::Mute;
+				if (lane.target.type == AutomationTargetType::MidiEffect)
+				{
+					const auto slot = inserts.find(lane.target.number);
+					if (slot == inserts.end())
+						continue;
+					lane.target.number = slot->second;
+				}
+				else if (!mute)
+				{
+					const std::optional<AutomationTarget> target = layerLaneTarget(lane.target, layer, trackChannel);
+					if (!target)
+						continue;
+					lane.target = *target;
+				}
+				const std::string name = "the automation lane " + toJson(lane.target).dump() + ": ";
+				if (std::any_of(project.automation.begin(), project.automation.end(), [&](const auto& each)
+						{ return each.second.track == layer.track && each.second.target == lane.target; }))
+				{
+					leaveOut(leftOut, layer.track, name + "the track has a lane of that already");
+					continue;
+				}
+				if (mute && channelOf(project, layer.track).mute) // the lane would override it
+				{
+					leaveOut(leftOut, layer.track, name + "the track's mute button is on");
+					continue;
+				}
+				lane.id = project.newId();
+				lane.track = layer.track;
+				for (std::map<ObjectId, AutomationPoint>* points : {&lane.points, &lane.trim})
+				{
+					std::map<ObjectId, AutomationPoint> copies;
+					for (const auto& [id, point] : *points)
+					{
+						AutomationPoint copy = point;
+						copy.id = project.newId();
+						copy.position = time::rebase(point.position, base, project.tempo, project.sampleRate);
+						copies[copy.id] = copy;
+					}
+					*points = std::move(copies);
+				}
+				added.push_back(lane.id);
+				project.automation[lane.id] = std::move(lane);
+			}
+			return added;
+		}
+
+		// What a layer's track needs to play its copies of the source's parts as the layer did, for layered.split,
+		// before the parts are there.
+		void giveSettings(Project& project, CommandContext& context, const LayeredInstrument& layered,
+			const InstrumentLayer& layer, Json& leftOut)
+		{
+			Channel& channel = channelOf(project, layer.track);
+			const Channel before = channel;
+			const std::map<uint8_t, uint8_t> inserts = addInserts(project, context, layered, layer, leftOut);
+			const bool played = std::any_of(inserts.begin(), inserts.end(),
+				[&channel](const auto& each) { return channel.midiInserts.slots.at(each.second).on; });
+			if (played &&
+				(layer.keyLow > 0 || layer.keyHigh < 127 || layer.velocityLow > 1 || layer.velocityHigh < 127))
+				leaveOut(leftOut, layer.track,
+					"the filter's key and velocity ranges for what the MIDI inserts play: they chose the notes that go "
+					"into them");
+			const auto changes = [](const midi::Modifiers& modifiers)
+			{ return !modifiers.bypass && !(modifiers == midi::Modifiers()); };
+			if (played && changes(channel.modifiers))
+				leaveOut(leftOut, layer.track,
+					"the track's MIDI modifiers for what the source's MIDI inserts play: they change the notes that go "
+					"into them");
+			if (changes(channelOf(project, layered.source).modifiers))
+				leaveOut(leftOut, layer.track, "the source's MIDI modifiers: the parts play without them");
+			if (midi::drumMapOf(project, layered.source) != midi::drumMapOf(project, layer.track))
+				leaveOut(leftOut, layer.track,
+					"the source's drum map setting: the parts play through the track's own drum map, or none");
+			if (ChordFollower(project, layered.source).active() || ChordFollower(project, layer.track).active())
+				leaveOut(leftOut, layer.track,
+					"how the source follows the chord track: the parts follow it as the track's own setting says");
+			if (!project.trackById.at(layered.source).enabled || mutedByButton(project, layered.source))
+				leaveOut(leftOut, layer.track,
+					"the source's mute button or its disabled track, which silenced the layers: the parts play");
+
+			Track& track = project.trackById.at(layer.track);
+			const ObjectId map = project.trackById.at(layered.source).articulationMap;
+			const bool mapped = map != 0 && track.articulationMap == 0;
+			if (mapped)
+			{
+				track.articulationMap = map;
+				context.emit("track.changed", {{"track", toJson(track)}});
+			}
+			else if (track.articulationMap != map)
+			{
+				leaveOut(leftOut, layer.track,
+					"the source's articulation: the parts play through the track's own articulation map");
+			}
+			if ((mapped || played) &&
+				std::any_of(project.midiParts.begin(), project.midiParts.end(),
+					[&layer](const auto& each) { return each.second.track == layer.track; }))
+				leaveOut(leftOut, layer.track,
+					"the track's own parts, which play through the source's MIDI inserts and articulation map now");
+
+			for (const ObjectId id : copyLanes(project, layered, layer, inserts, leftOut))
+				context.emit("automationLane.added", {{"lane", toJson(project.automation.at(id))}});
+
+			// The layers play on with the source's delay (#2930).
+			if (const double delay = channelOf(project, layered.source).delay; delay != 0.0)
+				channel.delay = std::clamp(channel.delay + delay, -g_maxTrackDelay, g_maxTrackDelay);
+			if (!(channel == before))
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+		}
+	}
+
+	std::optional<AutomationTarget> layerLaneTarget(
+		AutomationTarget target, const InstrumentLayer& layer, std::optional<int> trackChannel)
+	{
+		switch (target.type)
+		{
+		case AutomationTargetType::PolyPressure:
+		{
+			const int key = target.number + layer.transpose;
+			if (key < 0 || key > 127)
+				return std::nullopt;
+			target.number = static_cast<uint8_t>(key);
+			break;
+		}
+		case AutomationTargetType::Controller:
+		case AutomationTargetType::PitchBend:
+		case AutomationTargetType::ChannelPressure:
+			break;
+		default:
+			return std::nullopt;
+		}
+		target.channel = static_cast<uint8_t>(trackChannel.value_or(target.channel));
+		return passesChannel(layer, target.channel) ? std::optional(target) : std::nullopt;
 	}
 
 	bool layerPasses(const InstrumentLayer& layer, int key, int velocity, int channel)
@@ -347,7 +614,12 @@ namespace gnubase::engine
 	{
 		Project copy = project;
 		for (const LayeredInstrument& layered : project.layered)
+		{
 			copyParts(copy, layered);
+			Json leftOut = Json::array(); // a layer's own lanes stay
+			for (const InstrumentLayer& layer : layered.layers)
+				copyLanes(copy, layered, layer, {}, leftOut);
+		}
 		return copy;
 	}
 
@@ -578,30 +850,36 @@ namespace gnubase::engine
 				"gets copies of the source's parts (a pattern event's as plain parts with the notes of its "
 				"pattern) with the notes and controllers its filter lets through as the source's MIDI modifiers play "
 				"them, the notes transposed, and the source's delay added to its own (channel.set; at most 2000 ms "
-				"either way), the source track is removed, and the folder stays with the tracks in it. The copies "
-				"leave out what the source's MIDI inserts, the key switches of its articulation map and its "
-				"automation lanes play on the layers. Emits midiPart.added, "
-				"channel.changed, track.removed and layered.changed. Returns the layered list.",
-				objectSchema({{"folder", integer}}, {"folder"}), resultSchema, false},
+				"either way). It also gets what plays the layers on the source, as far as it fits: the MIDI inserts "
+				"below the divider, before its own, whose automation lanes and quick controls move with them, the "
+				"articulation map if it has none, and copies of the automation "
+				"lanes of controllers, pitch bend, aftertouch, those inserts and the mute, which then mutes the "
+				"track's channel. leftOut lists what doesn't fit and what makes the track play something else than the "
+				"layer did, each with the track and a text. The source track is "
+				"removed, and the folder stays with the tracks in it. Emits midiPart.added, channel.changed, "
+				"track.changed, automationLane.added, automationLane.changed, track.removed and layered.changed. "
+				"Returns the layered list.",
+				objectSchema({{"folder", integer}}, {"folder"}),
+				objectSchema({{"layered", {{"type", "array"}}},
+								 {"leftOut",
+									 {{"type", "array"},
+										 {"items",
+											 objectSchema({{"track", integer}, {"what", {{"type", "string"}}}},
+												 {"track", "what"})}}}},
+					{"layered", "leftOut"}),
+				false},
 			"Split layered instrument",
 			[&model](Project& project, CommandContext& context)
 			{
 				const LayeredInstrument layered = layeredOf(project, context.parameters().at("folder").get<ObjectId>());
+				Json leftOut = Json::array();
+				for (const InstrumentLayer& layer : layered.layers)
+					giveSettings(project, context, layered, layer, leftOut);
 				for (const ObjectId id : copyParts(project, layered))
 					context.emit("midiPart.added", {{"part", toJson(project.midiParts.at(id))}});
-				// The layers play on with the source's delay (#2930).
-				const auto channelOf = [&project](ObjectId track) -> Channel&
-				{ return project.channels.at(project.trackById.at(track).channel); };
-				if (const double delay = channelOf(layered.source).delay; delay != 0.0)
-					for (const InstrumentLayer& layer : layered.layers)
-					{
-						Channel& channel = channelOf(layer.track);
-						channel.delay = std::clamp(channel.delay + delay, -g_maxTrackDelay, g_maxTrackDelay);
-						context.emit("channel.changed", {{"channel", toJson(channel)}});
-					}
 				project.layered.erase(std::find(project.layered.begin(), project.layered.end(), layered));
 				model.runEdit("track.remove", project, {{"track", layered.source}}, context);
-				return announce(project, context);
+				return announce(project, context, {{"leftOut", leftOut}});
 			});
 	}
 }
