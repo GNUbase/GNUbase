@@ -215,6 +215,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulators_tests.cpp
+	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
 	movieaudio_tests.cpp
 	mpeinput_tests.cpp
