@@ -449,7 +449,7 @@ menu input.mixer-find-search
 	width: 16dp;
 }
 
-.mixer-inserts .insert-panel .insert-presets
+.mixer-inserts .insert-panel .insert-presets, .mixer-inserts .insert-panel .insert-measure
 {
 	flex: 1 1 100%;
 	min-width: 0;

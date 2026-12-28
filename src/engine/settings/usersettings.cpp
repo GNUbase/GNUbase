@@ -873,6 +873,13 @@ namespace gnubase::engine::settings
 					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
 					"change them.",
 					externalEffectsSchema(), Json::object()},
+				{"audio.externalEffectFavorites",
+					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "
+					"settings as "
+					"in audio.externalEffects, which externalEffect.saveFavorite keeps and "
+					"externalEffect.applyFavorite "
+					"sets up again.",
+					externalEffectsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
