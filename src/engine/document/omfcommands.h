@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 
+#include "engine/omf/exchangeexport.h"
 #include "engine/omf/omf.h"
 #include "engine/schema.h"
 
@@ -29,11 +30,18 @@ namespace gnubase::engine
 	Json importExchangeFile(ProjectModel& model, Project& project, CommandContext& context,
 		const std::filesystem::path& mediaFolder, const ExchangeFile& exchange);
 
+	// The export of audio tracks into an exchange file: omfFile.export and aafFile.export both collect what the
+	// command's parameters choose from the project with it, and write it into their kind of file with write. Media
+	// files written for the export are removed if it fails, and those that are only embedded in any case. Returns the
+	// command's result, the number of tracks and events.
+	Json exportExchangeFile(
+		const Project& project, CommandContext& context, const std::function<void(const omf::Export&)>& write);
+
 	// omfFile.tracks, omfFile.import and omfFile.export (#202, docs/features/omf.md). mediaFolder gives the folder that
 	// media files embedded in an OMF file are written into: the project's media folder, or for a project without a file
 	// the one its recordings go to; empty for none.
 	void registerOmfCommands(ProjectModel& model, Engine& engine, std::function<std::filesystem::path()> mediaFolder);
 
-	// aafFile.tracks and aafFile.import (#201, docs/features/aaf.md), with the same mediaFolder.
+	// aafFile.tracks, aafFile.import and aafFile.export (#201, docs/features/aaf.md), with the same mediaFolder.
 	void registerAafCommands(ProjectModel& model, Engine& engine, std::function<std::filesystem::path()> mediaFolder);
 }
