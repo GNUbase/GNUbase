@@ -34,12 +34,12 @@ those of OMF files ([omf.md](omf.md)).
   the events' (of the power `equalPower`, else `linear`), transitions become crossfades, the clips' gains the events'
   volumes or volume curves (or volume automation with `clipGainAsAutomation`), `importAllMedia` also adds the file's
   other audio media files to the pool, and `videoMarkers` adds a marker where each clip of a video track starts (video
-  itself isn't imported). The differences from the OMF import are in the parameters' names, which follow the AAF Import
-  Options dialog: `position` (Import at Cursor Position) with `placement` `position` (the default), `timecode` (Import
-  at Absolute Position) places each clip at its own timecode in the project, and `absolute` (Import at Relative
-  Position) puts the composition's start timecode at the project's start and keeps the clips' distances in time. A
-  timecode before the project's start is refused; where the events reach past the project's end, the project gets
-  longer.
+  itself isn't imported). The AAF Import Options dialog's positions are: Import at Absolute Position is `placement`
+  `timecode`, which places each clip at its own timecode in the project; Import at Relative Position is `placement`
+  `position` (the default) with `position` 0, which puts the composition's start at the project's start; Import at
+  Cursor Position is `position` with the cursor's. `absolute`, which puts the composition's start at its own timecode
+  in the project and keeps the clips' distances in time, isn't in the dialog. A timecode before the project's start is
+  refused; where the events reach past the project's end, the project gets longer.
 
 - `aafFile.export` writes audio tracks into an AAF file. It chooses the tracks, the clips they play, their fades,
   crossfades, volumes and media files as `omfFile.export` does ([omf.md](omf.md)), with the same `tracks`, `range`,
@@ -47,7 +47,8 @@ those of OMF files ([omf.md](omf.md)).
   volumes and clip names are always written. `mutedEvents` (Export Muted Events with Volume -inf dB, off by default)
   writes muted events, and those of muted parts, with an amplitude of 0 instead of leaving them out. A track plays one
   clip at a time, so a muted event that hides nothing in playback fills only where nothing else plays; one that
-  silences what lies behind it (`editing.treatMutedAudioLikeDeleted` off) keeps its place in front.
+  silences what lies behind it (`editing.treatMutedAudioLikeDeleted` off) keeps its place in front. Where
+  `quantizeToFrames` moves an audible clip into a muted one before it, the muted one gets shorter.
 
 Media files the AAF file contains (its essence data streams) are written into the project's media folder as the files
 they are, in chunks, never held in memory as a whole; a project without a file writes them where it records. Media

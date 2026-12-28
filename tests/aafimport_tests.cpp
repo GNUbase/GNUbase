@@ -76,12 +76,13 @@ namespace
 		return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 	}
 
-	void writeFile(const fs::path& path, int64_t frames, int channels = 1, double sampleRate = 48000.0)
+	void writeFile(const fs::path& path, int64_t frames, int channels = 1, double sampleRate = 48000.0,
+		AudioFormat format = AudioFormat::Wav)
 	{
 		fs::create_directories(path.parent_path());
 		WriteOptions options;
-		options.format = AudioFormat::Wav;
-		options.sampleFormat = SampleFormat::Float32;
+		options.format = format;
+		options.sampleFormat = format == AudioFormat::Aiff ? SampleFormat::Int16 : SampleFormat::Float32;
 		options.sampleRate = sampleRate;
 		options.channels = channels;
 		const auto writer = AudioFileWriter::create(utf8(path), options);
@@ -124,6 +125,7 @@ namespace
 	constexpr Guid g_clsTimecode = guidOf(0x0d010101, 0x0101, 0x1400, g_smpte);
 	constexpr Guid g_clsEssenceData = guidOf(0x0d010101, 0x0101, 0x2300, g_smpte);
 	constexpr Guid g_clsWavDescriptor = guidOf(0x0d010101, 0x0101, 0x2c00, g_smpte);
+	constexpr Guid g_clsAifcDescriptor = guidOf(0x0d010101, 0x0101, 0x2600, g_smpte);
 	constexpr Guid g_clsNetworkLocator = guidOf(0x0d010101, 0x0101, 0x3200, g_smpte);
 	constexpr Guid g_clsConstantValue = guidOf(0x0d010101, 0x0101, 0x3d00, g_smpte);
 	constexpr Guid g_clsVaryingValue = guidOf(0x0d010101, 0x0101, 0x3e00, g_smpte);
@@ -190,6 +192,8 @@ namespace
 	constexpr uint16_t g_pidLocator = 0x2f01;
 	constexpr uint16_t g_pidSampleRate = 0x3001;
 	constexpr uint16_t g_pidUrlString = 0x4001;
+	constexpr uint16_t g_pidAifcSummary = 0x3101;
+	constexpr uint16_t g_pidWavSummary = 0x3801;
 
 	constexpr uint16_t g_sfData = 0x82;
 	constexpr uint16_t g_sfDataStream = 0x42;
@@ -1060,7 +1064,7 @@ TEST_CASE("aafFile.import places clips at their timecode with placement timecode
 	Json project = run(client, "project.get");
 	CHECK(byId(project.at("audioEvents"), result.at("events")[0]).at("position") == 24000);
 	run(client, "history.undo");
-	// Relative to the project's start, taking the source's start into account: the same here, at the same rate.
+	// The composition's start at its timecode, and the clips at their distances from it: the same at the same rate.
 	result = run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "absolute"}});
 	REQUIRE(result.at("events").size() == 1);
 	project = run(client, "project.get");
@@ -1416,6 +1420,87 @@ TEST_CASE("the AAF container reads a stream of many sectors and ends a directory
 
 namespace
 {
+	// The objects of a file that the export wrote: storages with their properties.
+	struct StoredObjects
+	{
+		struct Property
+		{
+			uint16_t form = 0;
+			std::vector<uint8_t> value;
+		};
+		aaf::cfb::File container;
+
+		explicit StoredObjects(const fs::path& file) : container(file) {}
+
+		std::vector<uint8_t> bytesOf(const aaf::cfb::Node& node) const
+		{
+			std::vector<uint8_t> bytes;
+			container.readStream(node, bytes);
+			return bytes;
+		}
+
+		static uint16_t u16(const std::vector<uint8_t>& bytes, size_t at)
+		{
+			return static_cast<uint16_t>(bytes.at(at) | (bytes.at(at + 1) << 8));
+		}
+
+		std::map<uint16_t, Property> propertiesOf(const aaf::cfb::Node& storage) const
+		{
+			const aaf::cfb::Node* stream = container.child(storage, u"properties");
+			REQUIRE(stream != nullptr);
+			const std::vector<uint8_t> bytes = bytesOf(*stream);
+			std::map<uint16_t, Property> properties;
+			size_t value = 4 + (size_t{6} * u16(bytes, 2));
+			for (size_t at = 4; at < 4 + (size_t{6} * u16(bytes, 2)); at += 6)
+			{
+				const auto from = bytes.begin() + static_cast<std::ptrdiff_t>(value);
+				properties[u16(bytes, at)] = {u16(bytes, at + 2), {from, from + u16(bytes, at + 4)}};
+				value += u16(bytes, at + 4);
+			}
+			CHECK(value == bytes.size());
+			return properties;
+		}
+
+		static std::u16string nameOf(const std::vector<uint8_t>& value)
+		{
+			std::u16string name;
+			for (size_t at = 0; at + 3 < value.size(); at += 2)
+				name.push_back(static_cast<char16_t>(u16(value, at)));
+			return name;
+		}
+
+		// Calls each with every property of an object and of the objects it owns.
+		void visit(const aaf::cfb::Node& storage,
+			const std::function<void(const aaf::cfb::Node&, uint16_t, const Property&)>& each) const
+		{
+			for (const auto& [pid, property] : propertiesOf(storage))
+			{
+				each(storage, pid, property);
+				if (property.form == g_sfStrongRef)
+				{
+					const aaf::cfb::Node* child = container.child(storage, nameOf(property.value));
+					REQUIRE(child != nullptr);
+					visit(*child, each);
+				}
+				else if (property.form == g_sfVector || property.form == g_sfSet)
+				{
+					const std::u16string name = nameOf(property.value);
+					for (int i = 0;; ++i)
+					{
+						char suffix[16];
+						std::snprintf(suffix, sizeof(suffix), "{%x}", static_cast<unsigned>(i));
+						const std::string narrow = suffix;
+						const aaf::cfb::Node* child =
+							container.child(storage, name + std::u16string(narrow.begin(), narrow.end()));
+						if (child == nullptr)
+							break;
+						visit(*child, each);
+					}
+				}
+			}
+		}
+	};
+
 	// An engine with clips of media files in a folder and linear audio tracks, which exports AAF files into it and
 	// imports them into another engine.
 	struct AafExport
@@ -1428,7 +1513,8 @@ namespace
 
 		Json clip(const char* file, const char* name)
 		{
-			const Json media = run(client, "media.add", {{"path", utf8(dir.path() / file)}}).at("media").at("id");
+			const Json media =
+				run(client, "media.add", {{"path", utf8(dir.path() / fs::u8path(file))}}).at("media").at("id");
 			return run(client, "clip.add", {{"media", media}, {"name", name}}).at("clip").at("id");
 		}
 
@@ -1606,6 +1692,118 @@ TEST_CASE("aafFile.export writes muted events without volume with mutedEvents", 
 	run(f.client, "settings.set", {{"key", "editing.treatMutedAudioLikeDeleted"}, {"value", false}});
 	CHECK(f.exported(track, muted) == Json::parse("[[0, 0, 24000], [24000, 0, 48000]]"));
 	CHECK(volumes() == Json{0.0, -144.0});
+	// Moved to a frame (of 1920 samples), an audible event shortens the muted one before it, which it would overlap,
+	// and keeps its start. A muted one with nothing left is left out.
+	run(f.client, "project.set", {{"frameRate", "25"}});
+	const Json frames = {{"mutedEvents", true}, {"quantizeToFrames", true}};
+	const Json before = f.track("Muted before");
+	run(f.client, "audioEvent.set", {{"event", f.event(before, clip, 0, 0, 48000)}, {"mute", true}});
+	f.event(before, clip, 47000, 1000, 24000);
+	CHECK(f.exported(before, frames) == Json::parse("[[0, 0, 46080], [46080, 1000, 24000]]"));
+	CHECK(volumes() == Json{-144.0, 0.0});
+	const Json shorter = f.track("Muted within the frame");
+	run(f.client, "audioEvent.set", {{"event", f.event(shorter, clip, 46500, 0, 10000)}, {"mute", true}});
+	f.event(shorter, clip, 47000, 1000, 24000);
+	CHECK(f.exported(shorter, frames) == Json::parse("[[46080, 1000, 24000]]"));
+}
+
+TEST_CASE("aafFile.export describes AIFF files and WAV files with long chunks by their headers", "[integration]")
+{
+	const bool aiff = GENERATE(true, false);
+	const bool embed = GENERATE(true, false);
+	INFO("AIFF " << aiff << ", embedMedia " << embed);
+	AafExport f;
+	const std::string name = aiff ? "horn.aif" : "horn.wav";
+	const fs::path horn = f.dir.path() / name;
+	writeFile(horn, 48000, 1, 48000.0, aiff ? AudioFormat::Aiff : AudioFormat::Wav);
+	if (!aiff)
+	{
+		// A chunk of more than 64 KiB, which a property can't hold, before the samples.
+		std::vector<uint8_t> bytes = fileBytes(horn);
+		constexpr uint32_t size = 70000;
+		std::vector<uint8_t> chunk{'J', 'U', 'N', 'K'};
+		for (unsigned shift = 0; shift < 32; shift += 8)
+			chunk.push_back(static_cast<uint8_t>(size >> shift));
+		chunk.resize(8 + size);
+		bytes.insert(bytes.begin() + 12, chunk.begin(), chunk.end());
+		const auto form = static_cast<uint32_t>(bytes.size() - 8);
+		for (unsigned i = 0; i < 4; ++i)
+			bytes[4 + i] = static_cast<uint8_t>(form >> (8 * i));
+		std::ofstream(horn, std::ios::binary)
+			.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+	}
+	const Json track = f.track("Brass");
+	f.event(track, f.clip(name.c_str(), "Horn"), 0, 4800, 24000);
+	CHECK(f.exported(track, {{"embedMedia", embed}}) == Json::parse("[[0, 4800, 24000]]"));
+	// The media file that the import found or wrote is the exported one, with its extension.
+	const fs::path found = fs::u8path(run(f.reader, "project.get").at("media").at(0).at("path").get<std::string>());
+	CHECK(fs::equivalent(found, horn) == !embed);
+	CHECK(found.extension() == horn.extension());
+	CHECK(fileBytes(found) == fileBytes(horn));
+
+	// The descriptor's Summary: the header with the chunks that say how the samples are stored, up to the samples.
+	const StoredObjects stored(f.dir.path() / "out.aaf");
+	std::vector<std::string> summaries;
+	stored.visit(stored.container.root(),
+		[&](const aaf::cfb::Node& storage, uint16_t pid, const StoredObjects::Property& property)
+		{
+			if (pid != (aiff ? g_pidAifcSummary : g_pidWavSummary))
+				return;
+			CHECK(storage.clsid == (aiff ? g_clsAifcDescriptor : g_clsWavDescriptor));
+			summaries.emplace_back(property.value.begin(), property.value.end());
+		});
+	REQUIRE(summaries.size() == 1);
+	const std::string& summary = summaries.front();
+	REQUIRE(summary.size() > 20);
+	CHECK(summary.size() < 200);
+	CHECK(summary.substr(0, 4) == (aiff ? "FORM" : "RIFF"));
+	CHECK(summary.find(aiff ? "COMM" : "fmt ") != std::string::npos);
+	CHECK(summary.substr(summary.size() - 8, 4) == (aiff ? "SSND" : "data"));
+}
+
+TEST_CASE("aafFile.export writes names with any characters", "[integration]")
+{
+	AafExport f;
+	// Not next to the AAF file, where the import would find it without the path of its URL.
+	const char* path = "Kl\u00e4nge/Bl\u00e4ser \u65e5\u672c \U0001d11e.wav";
+	const fs::path horn = f.dir.path() / fs::u8path(path);
+	writeFile(horn, 48000);
+	const std::string trackName = "Gr\u00fc\u00dfe \u65e5\u672c \U0001d11e";
+	const std::string clipName = "Fanf\u00e4r\u00e9 \U0001d11e";
+	const Json track = f.track(trackName.c_str());
+	f.event(track, f.clip(path, clipName.c_str()), 0, 0, 24000);
+	const fs::path file = f.dir.path() / "out.aaf";
+	run(f.client, "aafFile.export", {{"file", utf8(file)}, {"embedMedia", false}});
+	CHECK(run(f.reader, "aafFile.tracks", {{"file", utf8(file)}}).at("tracks").at(0).at("name") == trackName);
+	const Json events = f.imported(file);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("name") == clipName);
+	const Json project = run(f.reader, "project.get");
+	CHECK(project.at("tracks").at(0).at("name") == trackName);
+	CHECK(fs::equivalent(fs::u8path(project.at("media").at(0).at("path").get<std::string>()), horn));
+}
+
+TEST_CASE("aafFile.tracks shows a drop-frame timecode, and none for a file without one", "[integration]")
+{
+	AafExport f;
+	f.track("Tour");
+	run(f.client, "project.set", {{"frameRate", "29.97dfps"}, {"startTime", 3600.0}});
+	const fs::path file = f.dir.path() / "drop.aaf";
+	run(f.client, "aafFile.export", {{"file", utf8(file)}});
+	Json listed = run(f.reader, "aafFile.tracks", {{"file", utf8(file)}});
+	CHECK(listed.at("start") == "01:00:00;00");
+	CHECK(listed.at("framesPerSecond") == 29.97);
+
+	AafFile bare;
+	const uint32_t mix = bare.composition(1, "Mix");
+	const uint32_t track = bare.addSlot(mix, "Tour", 48000);
+	bare.setSegment(track, bare.sequence(track, "seq", g_dataSound, 0));
+	const fs::path untimed = f.dir.path() / "untimed.aaf";
+	bare.finish(untimed);
+	listed = run(f.reader, "aafFile.tracks", {{"file", utf8(untimed)}});
+	CHECK(listed.at("tracks").size() == 1);
+	CHECK(!listed.contains("start"));
+	CHECK(!listed.contains("framesPerSecond"));
 }
 
 TEST_CASE("aafFile.export copies, consolidates and converts media files and moves clips to frames", "[integration]")
@@ -1645,59 +1843,24 @@ TEST_CASE("an exported AAF file defines what it refers to, in a container other 
 
 	// The definitions that weak references name: a set for each path in the root's "referenced properties", with the
 	// keys in the set's index, and every weak reference in the header's objects names one of them.
-	const aaf::cfb::File container(file);
-	const auto bytesOf = [&container](const aaf::cfb::Node& node)
-	{
-		std::vector<uint8_t> bytes;
-		container.readStream(node, bytes);
-		return bytes;
-	};
-	const auto u16 = [](const std::vector<uint8_t>& bytes, size_t at)
-	{ return static_cast<uint16_t>(bytes.at(at) | (bytes.at(at + 1) << 8)); };
-	struct Property
-	{
-		uint16_t form = 0;
-		std::vector<uint8_t> value;
-	};
-	const auto propertiesOf = [&](const aaf::cfb::Node& storage)
-	{
-		const aaf::cfb::Node* stream = container.child(storage, u"properties");
-		REQUIRE(stream != nullptr);
-		const std::vector<uint8_t> bytes = bytesOf(*stream);
-		std::map<uint16_t, Property> properties;
-		size_t value = 4 + (size_t{6} * u16(bytes, 2));
-		for (size_t at = 4; at < 4 + (size_t{6} * u16(bytes, 2)); at += 6)
-		{
-			const auto from = bytes.begin() + static_cast<std::ptrdiff_t>(value);
-			properties[u16(bytes, at)] = {u16(bytes, at + 2), {from, from + u16(bytes, at + 4)}};
-			value += u16(bytes, at + 4);
-		}
-		CHECK(value == bytes.size());
-		return properties;
-	};
-	const auto nameOf = [&u16](const std::vector<uint8_t>& value)
-	{
-		std::u16string name;
-		for (size_t at = 0; at + 3 < value.size(); at += 2)
-			name.push_back(static_cast<char16_t>(u16(value, at)));
-		return name;
-	};
+	const StoredObjects stored(file);
+	const aaf::cfb::File& container = stored.container;
 	const aaf::cfb::Node* paths = container.child(container.root(), u"referenced properties");
 	REQUIRE(paths != nullptr);
-	const std::vector<uint8_t> table = bytesOf(*paths);
+	const std::vector<uint8_t> table = stored.bytesOf(*paths);
 	std::vector<std::string> targets; // the bytes of each set's index
 	const aaf::cfb::Node* at = &container.root();
 	std::string index;
 	for (size_t i = 7; i < table.size(); i += 2)
 	{
-		if (u16(table, i) == 0)
+		if (StoredObjects::u16(table, i) == 0)
 		{
 			targets.push_back(index);
 			at = &container.root();
 			continue;
 		}
-		const Property property = propertiesOf(*at).at(u16(table, i));
-		const std::u16string name = nameOf(property.value);
+		const StoredObjects::Property property = stored.propertiesOf(*at).at(StoredObjects::u16(table, i));
+		const std::u16string name = StoredObjects::nameOf(property.value);
 		if (property.form == g_sfStrongRef)
 		{
 			at = container.child(*at, name);
@@ -1706,46 +1869,21 @@ TEST_CASE("an exported AAF file defines what it refers to, in a container other 
 		}
 		const aaf::cfb::Node* stream = container.child(*at, name + u" index");
 		REQUIRE(stream != nullptr);
-		const std::vector<uint8_t> bytes = bytesOf(*stream);
+		const std::vector<uint8_t> bytes = stored.bytesOf(*stream);
 		index.assign(bytes.begin(), bytes.end());
 	}
-	CHECK(targets.size() == u16(table, 1));
+	CHECK(targets.size() == StoredObjects::u16(table, 1));
 	int references = 0;
-	const std::function<void(const aaf::cfb::Node&)> check = [&](const aaf::cfb::Node& storage)
-	{
-		for (const auto& [pid, property] : propertiesOf(storage))
+	stored.visit(container.root(),
+		[&](const aaf::cfb::Node& /*storage*/, uint16_t pid, const StoredObjects::Property& property)
 		{
-			if (property.form == g_sfWeakRef)
-			{
-				++references;
-				const std::string key(property.value.begin() + 5, property.value.end());
-				INFO("property " << pid);
-				CHECK(targets.at(u16(property.value, 0)).find(key) != std::string::npos);
-			}
-			else if (property.form == g_sfStrongRef)
-			{
-				const aaf::cfb::Node* child = container.child(storage, nameOf(property.value));
-				REQUIRE(child != nullptr);
-				check(*child);
-			}
-			else if (property.form == g_sfVector || property.form == g_sfSet)
-			{
-				const std::u16string name = nameOf(property.value);
-				for (int i = 0;; ++i)
-				{
-					char suffix[16];
-					std::snprintf(suffix, sizeof(suffix), "{%x}", static_cast<unsigned>(i));
-					const std::string narrow = suffix;
-					const aaf::cfb::Node* child =
-						container.child(storage, name + std::u16string(narrow.begin(), narrow.end()));
-					if (child == nullptr)
-						break;
-					check(*child);
-				}
-			}
-		}
-	};
-	check(container.root());
+			if (property.form != g_sfWeakRef)
+				return;
+			++references;
+			const std::string key(property.value.begin() + 5, property.value.end());
+			INFO("property " << pid);
+			CHECK(targets.at(StoredObjects::u16(property.value, 0)).find(key) != std::string::npos);
+		});
 	CHECK(references > 1000);
 
 #ifdef _WIN32

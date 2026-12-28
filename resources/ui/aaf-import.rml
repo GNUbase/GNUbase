@@ -8,10 +8,11 @@
 	<script src="exchange-import.lua"/>
 	<script>
 		AafImport = createExchangeImport("aaf-import", gnubase.aafFile, function()
-			if AafImport.checked("-cursor") then
-				return "position", gnubase.transport.get().position
+			if AafImport.checked("-timecode") then
+				return "timecode"
 			end
-			return AafImport.checked("-relative") and "absolute" or "timecode"
+			-- At Relative Position the file's start goes to the project's start.
+			return "position", AafImport.checked("-cursor") and gnubase.transport.get().position or 0
 		end, function(listed)
 			local text = gnubase.ui.translate{id="aaf.info", arguments={media=tostring(listed.media),
 				embedded=tostring(listed.embeddedMedia)}}

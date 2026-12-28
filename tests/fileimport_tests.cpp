@@ -1319,6 +1319,29 @@ TEST_CASE("File > Export > AAF and File > Import > AAF go through their options 
 	CHECK(project.at("audioEvents")[3].at("position") == 108000);
 	CHECK(project.at("audioEvents")[3].at("volume") == -144.0);
 
+	// A file that starts at 01:00:00:00 into a project that starts an hour later: at Relative Position the events are
+	// as far from the project's start as from the file's, at Absolute Position they would lie before it.
+	const std::filesystem::path hour = dir.path() / "hour.aaf";
+	app.call("project.set", {{"startTime", 3600.0}});
+	app.call("aafFile.export", {{"file", hour.u8string()}, {"tracks", Json::array({track.at("track").at("id")})}});
+	app.call("project.set", {{"startTime", 7200.0}});
+	choose(hour, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	CHECK(text("#aaf-import-info").find("Starts at 01:00:00:00") == 0);
+	click(app, "#aaf-import-relative");
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+	project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 5);
+	CHECK(project.at("audioEvents")[4].at("position") == 48000);
+	choose(hour, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#aaf-import-dialog .exchange-track").size() == 1; }));
+	click(app, "#aaf-import-ok");
+	REQUIRE(app.waitUntil(
+		[&] { return text("#aaf-import-message").find("before the project's start") != std::string::npos; }));
+	click(app, "#aaf-import-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !open("#aaf-import-dialog"); }));
+
 	// Into a new project, after the question about the unsaved changes, there is no position to choose.
 	choose(file, "#import-new-project");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#discard-changes").size() == 1; }));

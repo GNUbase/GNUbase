@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // File > Import and File > Export of AAF files (#201, docs/features/aaf.md, reference manual pp. 1543-1547) and OMF
-// files
-// (#202, docs/features/omf.md, reference manual pp. 1549-1553): the OS's file dialogs around the documents
+// files (#202, docs/features/omf.md, reference manual pp. 1549-1553): the OS's file dialogs around the documents
 // import-new-project.rml, aaf-import.rml, aaf-export.rml, omf-import.rml and omf-export.rml, whose Lua lists the tracks
 // and chooses the options.
 #include "app/appui.h"

@@ -828,7 +828,14 @@ namespace gnubase::engine
 						position = at;
 						overlap = 0;
 					}
-					const time::Samples length = each.to - from;
+					// A muted clip makes room for the next audible one instead, wherever that moves.
+					time::Samples to = each.to;
+					if (each.piece->muted)
+						if (const auto audible = std::find_if(plays.begin() + (&each - plays.data()), plays.end(),
+								[](const Plays& later) { return !later.piece->muted; });
+							audible != plays.end())
+							to = std::min(to, from + positionOf(audible->from) - position);
+					const time::Samples length = to - from;
 					if (length <= 0)
 						continue;
 					const auto frameAt = [&](time::Samples sample)
@@ -846,7 +853,7 @@ namespace gnubase::engine
 						const double handles = handle * media.sampleRate;
 						mediaStart = std::clamp<int64_t>(std::llround(offset - handles), 0, media.length - 1);
 						mediaEnd =
-							std::clamp<int64_t>(std::llround(frameAt(each.to) + handles), mediaStart + 1, media.length);
+							std::clamp<int64_t>(std::llround(frameAt(to) + handles), mediaStart + 1, media.length);
 					}
 					// The fades at its ends: its own, or the crossfade's, whose length of 0 is all of the overlap. They
 					// take the same part of the overlap that quantizing leaves as of the project's.
@@ -872,7 +879,7 @@ namespace gnubase::engine
 						fadeOut = crossfadeOver(each.fadesOut->outLength, each.fadesOut->outShape,
 							each.to - (&each + 1)->from,
 							std::max<time::Samples>(position + length - positionOf((&each + 1)->from), 0));
-					else if (fades && each.to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0)
+					else if (fades && to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0)
 						fadeOut = event.fadeOut;
 					// The fades of the amplitude come closest to linear, S-curve (-6 dB half way) and exponential
 					// ones, those of the power (-3 dB half way) to logarithmic and equal power ones.
@@ -898,7 +905,7 @@ namespace gnubase::engine
 					if (each.piece->muted)
 						clip.gain = {{0.0, 0.0}};
 					else if (!event.volumeCurve.empty())
-						clip.gain = gainCurve(event, offset, frameAt(each.to));
+						clip.gain = gainCurve(event, offset, frameAt(to));
 					else if (event.volume != 0.0)
 						clip.gain = {{0.0, std::pow(10.0, event.volume / 20.0)}};
 					written.clips.push_back(std::move(clip));
