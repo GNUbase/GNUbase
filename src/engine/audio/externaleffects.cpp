@@ -20,6 +20,7 @@ namespace gnubase::engine
 	{
 		constexpr std::string_view g_prefix = "external:";
 		constexpr const char* g_setting = "audio.externalEffects";
+		constexpr const char* g_favorites = "audio.externalEffectFavorites";
 		constexpr float g_clickLevel = 0.5f;
 		constexpr float g_quietest = 0.002f; // -54 dBFS: a click that comes back softer isn't told from noise
 
@@ -341,7 +342,10 @@ namespace gnubase::engine
 				{"return", missing(effect.at("returnPorts"), m_inputPorts)}};
 			effects.push_back(std::move(entry));
 		}
-		return {{"effects", std::move(effects)}, {"missing", used}};
+		Json favorites = Json::array();
+		for (const auto& [name, effect] : m_settings.value(g_favorites).items())
+			favorites.push_back(named(name, effect));
+		return {{"effects", std::move(effects)}, {"missing", used}, {"favorites", std::move(favorites)}};
 	}
 
 	void AudioEngine::registerExternalEffectCommands(Engine& engine)
@@ -375,6 +379,19 @@ namespace gnubase::engine
 				});
 			return Json{{"effect", named(name, std::move(changed))}};
 		};
+		const auto remove = [&engine](CommandContext& context, const char* setting, const std::string& missing)
+		{
+			const auto name = context.parameters().at("name").get<std::string>();
+			engine.modifySetting(context, setting,
+				[&](const Json& value)
+				{
+					require(value.contains(name), missing + name);
+					Json effects = value;
+					effects.erase(name);
+					return effects;
+				});
+			return Json::object();
+		};
 		engine.registerCommand(
 			{"externalEffect.add", 1,
 				"Sets up an external effect (reference manual pp. 45-47), a hardware effect connected to the audio "
@@ -399,19 +416,47 @@ namespace gnubase::engine
 				"projects: they are unavailable and pass the audio on until an effect of that name is set up again. "
 				"Emits settings.changed.",
 				parametersSchema(false), {{"type", "object"}}, false},
-			[&engine](CommandContext& context)
-			{
-				const auto name = context.parameters().at("name").get<std::string>();
-				engine.modifySetting(context, g_setting,
-					[&name](const Json& value)
-					{
-						require(value.contains(name), "there is no external effect " + name);
-						Json effects = value;
-						effects.erase(name);
-						return effects;
-					});
-				return Json::object();
-			});
+			[remove](CommandContext& context) { return remove(context, g_setting, "there is no external effect "); });
+		// Copies the named effect from one of the two settings into the other, over one of the same name there.
+		const auto copy = [&engine](
+							  CommandContext& context, const char* from, const char* to, const std::string& missing)
+		{
+			const auto name = context.parameters().at("name").get<std::string>();
+			const Json effects = engine.setting(from);
+			require(effects.contains(name), missing + name);
+			engine.modifySetting(context, to,
+				[&](const Json& value)
+				{
+					Json copied = value;
+					copied[name] = effects.at(name);
+					return copied;
+				});
+			return Json{{"effect", named(name, effects.at(name))}};
+		};
+		engine.registerCommand(
+			{"externalEffect.saveFavorite", 1,
+				"Add Selected Effect to Favorites (reference manual pp. 50-51): keeps an external effect's settings as "
+				"the favorite of its name, over the one there was, in the user setting audio.externalEffectFavorites. "
+				"Changing or removing the effect leaves the favorite as it is. Emits settings.changed. Returns what "
+				"was kept.",
+				parametersSchema(false), result, false},
+			[copy](CommandContext& context)
+			{ return copy(context, g_setting, g_favorites, "there is no external effect "); });
+		engine.registerCommand(
+			{"externalEffect.applyFavorite", 1,
+				"Recalls a favorite (externalEffect.saveFavorite, reference manual p. 51): sets the external effect of "
+				"its name up with the favorite's settings, a new one or in place of what it has. Emits "
+				"settings.changed. Returns the effect.",
+				parametersSchema(false), result, false},
+			[copy](CommandContext& context)
+			{ return copy(context, g_favorites, g_setting, "there is no external effect favorite "); });
+		engine.registerCommand(
+			{"externalEffect.removeFavorite", 1,
+				"Removes a favorite (externalEffect.saveFavorite); the external effect of its name stays. Emits "
+				"settings.changed.",
+				parametersSchema(false), {{"type", "object"}}, false},
+			[remove](CommandContext& context)
+			{ return remove(context, g_favorites, "there is no external effect favorite "); });
 		Json listed = effect;
 		listed["properties"]["used"] = {{"type", "boolean"}};
 		listed["properties"]["missingPorts"] = {{"type", "object"},
@@ -427,13 +472,14 @@ namespace gnubase::engine
 				"the open audio device doesn't have, which stay silent). missing names the external effects that slots "
 				"of "
 				"the project use but that aren't set up on this computer: externalEffect.add with the name connects "
-				"them again.",
+				"them again. favorites are the settings kept with externalEffect.saveFavorite, by name.",
 				{{"type", "object"}, {"additionalProperties", false}},
 				{{"type", "object"},
 					{"properties",
 						{{"effects", {{"type", "array"}, {"items", listed}}},
-							{"missing", {{"type", "array"}, {"items", {{"type", "string"}}}}}}},
-					{"required", {"effects", "missing"}}},
+							{"missing", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+							{"favorites", {{"type", "array"}, {"items", effect}}}}},
+					{"required", {"effects", "missing", "favorites"}}},
 				true},
 			[this](CommandContext&) { return externalEffects(); });
 		engine.registerCommand(
