@@ -3,7 +3,9 @@
 // through the automation API as MCP's UI tools drive it.
 #include "uiapp.h"
 
+#include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -200,4 +204,59 @@ TEST_CASE("the ADM authoring window sets source tracks, object groups and object
 
 	app.keys().run("window.admAuthoring", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app, window] { return app.shell().find(window) == nullptr; }));
+}
+
+TEST_CASE("the ADM authoring window exports the saved object structure to an ADM file", "[ui]")
+{
+	test::UiApp app({800, 500});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
+	const uint64_t room = app.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "7.1.2"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	const Json bedTrack = app.call("track.add", {{"type", "group"}, {"name", "Bed"}, {"format", "5.1"}});
+	const Json voiceTrack = app.call("track.add", {{"type", "audio"}, {"name", "Voice"}, {"channels", 1}});
+	app.call("channel.set", {{"channel", bedTrack.at("channel").at("id")}, {"output", room}});
+	app.call("channel.set", {{"channel", voiceTrack.at("channel").at("id")}, {"output", room}});
+	app.call("adm.addBed", {{"name", "Bed"}, {"track", bedTrack.at("track").at("id")}, {"objectId", 1}});
+	app.call("adm.createFromTracks", {{"tracks", Json::array({voiceTrack.at("track").at("id")})}});
+	const uint64_t voice = app.call("adm.get").at("objects").at(1).at("id").get<uint64_t>();
+	app.call("adm.set", {{"object", voice}, {"objectId", 10}});
+	app.call("transport.set", {{"left", 0}, {"right", 480}});
+	app.keys().run("window.admAuthoring", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			return app.appUi().admAuthoringWindow() != 0 &&
+				app.shell().find(app.appUi().admAuthoringWindow()) != nullptr;
+		}));
+	const ui::WindowId window = app.appUi().admAuthoringWindow();
+	REQUIRE(app.waitUntil([&app, window] { return elements(app, window, "#adm-rows").size() == 1; }));
+
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "adm.wav";
+	click(app, window, "#adm-export");
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Save);
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+	REQUIRE(app.waitUntil([&file] { return std::filesystem::exists(file); }));
+	const std::unique_ptr<engine::AudioFileReader> reader = engine::AudioFileReader::open(file.u8string());
+	CHECK(reader->info().channels == 7); // the 5.1 bed and the object
+	CHECK(reader->info().frames == 480);
+
+	// An item without a source track is refused, and the window shows why.
+	app.call("adm.addObjects");
+	const std::filesystem::path bad = dir.path() / "bad.wav";
+	click(app, window, "#adm-export");
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {bad}));
+	REQUIRE(app.waitUntil(
+		[&app, window]
+		{
+			const Json message = elements(app, window, "#adm-message");
+			return !message.empty() &&
+				message.at(0).value("text", std::string()).find("has no source track") != std::string::npos;
+		}));
+	CHECK(!std::filesystem::exists(bad));
 }

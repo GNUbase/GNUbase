@@ -2270,6 +2270,47 @@ namespace gnubase::app
 				openDialog(callingWindow(), name.c_str(), attributes);
 				return engine::Json::object();
 			});
+		// The ADM authoring window's Export ADM File (reference manual pp. 850, 1547, docs/features/object-audio.md):
+		// the OS's save dialog, then the window's #adm-export button gets the file's path and the event
+		// admexportchosen, which runs adm.export with structure.
+		m_lua.addFunction("ui.chooseAdmExportFile",
+			[this](const engine::Json&)
+			{
+				const ui::Window& window = callingWindow();
+				for (int i = 0; i < window.context().GetNumDocuments(); ++i)
+				{
+					Rml::Element* button = window.context().GetDocument(i)->GetElementById("adm-export");
+					if (button == nullptr)
+						continue;
+					ui::FileDialog dialog;
+					dialog.kind = ui::FileDialogKind::Save;
+					dialog.title = m_strings.text("adm.exportFile");
+					dialog.filters = {{"ADM Broadcast Wave files", "wav"}};
+					dialog.location = "ADM.wav";
+					dialog.parent = window.id();
+					m_shell.showFileDialog(dialog,
+						[watched = button->GetObserverPtr()](const ui::FileDialogResult& chosen)
+						{
+							Rml::Element* live = watched.get();
+							if (live == nullptr || live->GetOwnerDocument() == nullptr)
+								return;
+							if (!chosen.error.empty())
+							{
+								live->DispatchEvent("admexportchosen", {{"error", Rml::Variant(chosen.error)}});
+								return;
+							}
+							if (chosen.files.empty())
+								return;
+							std::filesystem::path file = chosen.files.front();
+							if (file.extension().empty())
+								file += ".wav";
+							live->SetAttribute("value", file.u8string());
+							live->DispatchEvent("admexportchosen", {});
+						});
+					break;
+				}
+				return engine::Json::object();
+			});
 		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{

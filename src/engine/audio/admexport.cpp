@@ -13,7 +13,9 @@
 #include <cmath>
 #include <filesystem>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -214,17 +216,82 @@ namespace gnubase::engine
 		const auto start = parameters.value("start", m_transport.settings().left);
 		const auto end = parameters.value("end", m_transport.settings().right);
 		require(end > start, "the range is empty: end must be after start");
-		const Json objects = parameters.value("objects", Json::array());
-		require(parameters.contains("bed") || !objects.empty(), "give a bed, objects or both");
+		const bool structure = parameters.value("structure", false);
+
+		struct Request
+		{
+			ObjectId channel = 0;
+			std::string name; // empty for the name of the channel's object in the project
+			int objectId = 0; // the renderer input of the first channel; 0 where adm.export numbers them
+		};
+		std::optional<Request> bedRequest;
+		std::vector<Request> objectRequests;
+		if (structure)
+		{
+			require(!parameters.contains("bed") && !parameters.contains("objects"),
+				"structure exports the saved ADM object structure: give no bed or objects");
+			const Json& items = project.at("adm").at("objects");
+			require(!items.empty(), "the ADM object structure is empty");
+			const auto channelOf = [&project](const Json& item)
+			{
+				const std::string name = item.at("name").get<std::string>();
+				const auto track = item.at("track").get<ObjectId>();
+				require(track != 0, name + " has no source track");
+				for (const Json& candidate : project.at("tracks"))
+					if (candidate.at("id") == track)
+					{
+						const auto channel = candidate.at("channel").get<ObjectId>();
+						require(channel != 0, name + "'s source track has no channel");
+						return channel;
+					}
+				throw CommandError(name + "'s source track " + std::to_string(track) + " is gone");
+			};
+			for (const Json& item : items)
+			{
+				Request request{channelOf(item), item.at("name").get<std::string>(), item.at("objectId").get<int>()};
+				if (item.value("bed", false))
+					bedRequest = std::move(request);
+				else
+					objectRequests.push_back(std::move(request));
+			}
+			std::stable_sort(objectRequests.begin(), objectRequests.end(),
+				[](const Request& a, const Request& b) { return a.objectId < b.objectId; });
+		}
+		else
+		{
+			const Json objects = parameters.value("objects", Json::array());
+			require(parameters.contains("bed") || !objects.empty(), "give a bed, objects or both");
+			if (parameters.contains("bed"))
+				bedRequest = Request{parameters.at("bed").get<ObjectId>(), std::string(), 0};
+			for (const Json& object : objects)
+				objectRequests.push_back(
+					Request{object.at("channel").get<ObjectId>(), object.value("name", std::string()), 0});
+		}
 
 		adm::Scene scene;
 		scene.programme = project.at("name").get<std::string>();
 		scene.sampleRate = snapshot.sampleRate;
 		scene.frames = end - start;
 		std::set<ObjectId> inBed;
-		if (parameters.contains("bed"))
+		std::map<int, std::string> inputs; // the renderer input and the item that uses it
+		const auto useInputs = [&inputs](const std::string& name, int objectId, int count)
 		{
-			const auto id = parameters.at("bed").get<ObjectId>();
+			require(objectId >= 1 && objectId + count - 1 <= 128,
+				name + " needs " + std::to_string(count) + " renderer inputs from object ID " +
+					std::to_string(objectId) + ", beyond 128");
+			for (int input = objectId; input < objectId + count; ++input)
+			{
+				const auto used = inputs.find(input);
+				if (used != inputs.end())
+					throw CommandError(
+						"object ID " + std::to_string(input) + " is used by " + used->second + " and " + name);
+				inputs[input] = name;
+			}
+		};
+		int nextInput = 1;
+		if (bedRequest.has_value())
+		{
+			const auto id = bedRequest->channel;
 			for (const RenderBus& bus : snapshot.busses)
 				if (bus.id == id && bus.direction == BusDirection::Output)
 					scene.bed.format = bus.format;
@@ -237,18 +304,22 @@ namespace gnubase::engine
 			require(isBedFormat(scene.bed.format),
 				"a bed is stereo, LRC, 5.0, 5.1, 7.0, 7.1, 7.0.2 or 7.1.2, not " +
 					std::string(formatName(scene.bed.format)));
-			scene.bed.name = objectName(project, id);
+			scene.bed.name = bedRequest->name.empty() ? objectName(project, id) : bedRequest->name;
+			const int count = channelCount(scene.bed.format);
+			scene.bed.objectId = structure ? bedRequest->objectId : nextInput;
+			useInputs(scene.bed.name, scene.bed.objectId, count);
+			nextInput = scene.bed.objectId + count;
 			inBed = upstreamObjects(snapshot, {id});
 		}
 		std::vector<ObjectId> sources;
 		std::vector<RenderChannel> panners; // of sources
-		for (const Json& object : objects)
+		for (const Request& request : objectRequests)
 		{
-			const auto id = object.at("channel").get<ObjectId>();
+			const auto id = request.channel;
 			const auto channel = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
 				[id](const RenderChannel& each) { return each.id == id && each.format != ChannelFormat::None; });
 			require(channel != snapshot.channels.end(), "there is no audio channel " + std::to_string(id));
-			const std::string name = object.value("name", objectName(project, id));
+			const std::string name = request.name.empty() ? objectName(project, id) : request.name;
 			require(channel->format == ChannelFormat::Mono || channel->format == ChannelFormat::Stereo,
 				name + " is " + formatName(channel->format) + ": an object's channel is mono or stereo");
 			require(std::find(sources.begin(), sources.end(), id) == sources.end(), name + " is in objects twice");
@@ -260,11 +331,15 @@ namespace gnubase::engine
 					slotName(project, slot.id) +
 						" is in a post-fader slot, which an object is exported without: bypass it or move it before "
 						"the fader");
+			const int count = channelCount(channel->format);
+			const int objectId = structure ? request.objectId : nextInput;
+			useInputs(name, objectId, count);
+			nextInput = objectId + count;
 			sources.push_back(id);
 			panners.push_back(pannerOf(*channel));
-			const int count = channelCount(channel->format);
 			for (int source = 0; source < count; ++source)
-				scene.objects.push_back({count == 1 ? name : name + (source == 0 ? " L" : " R"), {}});
+				scene.objects.push_back(
+					{count == 1 ? name : name + (source == 0 ? " L" : " R"), objectId + source, {}});
 		}
 		require(scene.objects.size() <= g_maxObjects, "a file has at most 128 objects");
 
@@ -279,8 +354,8 @@ namespace gnubase::engine
 				project, document);
 		};
 		std::vector<Jobs::Work> renders;
-		if (parameters.contains("bed"))
-			renders.push_back(render("bed", {parameters.at("bed").get<ObjectId>()}, "output"));
+		if (bedRequest.has_value())
+			renders.push_back(render("bed", {bedRequest->channel}, "output"));
 		if (!sources.empty())
 			renders.push_back(render("objects", sources, "fader"));
 		const fs::path path = fs::absolute(fs::u8path(parameters.at("path").get<std::string>()));
@@ -345,6 +420,13 @@ namespace gnubase::engine
 				"play into the bed, nor have a plugin in a post-fader slot that is active and not bypassed, which the "
 				"file would lack. start and end are the range in project samples (default: the left to the right "
 				"locator). "
+				"With structure true, no bed or objects are given: the bed and the objects of the ADM object "
+				"structure saved with the project are exported, from their source tracks and names. Each item's "
+				"objectId is the renderer input of its first channel: the bed takes one input per speaker of its "
+				"format and a stereo source two, the inputs after its object ID. The bed's channels come first in the "
+				"file, then the objects by object ID, and each audio object's ID is 0x1000 plus its renderer input. "
+				"An item without a source track, or whose renderer inputs pass 128 or overlap another item's, is "
+				"refused. "
 				"Refused where mixdown.export is. Returns a cancellable job immediately, whose result has the file's "
 				"absolute path, frames, channels and number of objects.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["path"], "properties": {
@@ -352,6 +434,7 @@ namespace gnubase::engine
 					"objects": {"type": "array", "items": {"type": "object", "additionalProperties": false,
 						"required": ["channel"], "properties": {"channel": {"type": "integer"},
 							"name": {"type": "string", "minLength": 1}}}},
+					"structure": {"type": "boolean"},
 					"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0}}})"),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)

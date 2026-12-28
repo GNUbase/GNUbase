@@ -493,6 +493,34 @@
 			apply("remove", {objects = ids})
 		end
 
+		function editor.exportFile()
+			gnubase.ui.chooseAdmExportFile()
+		end
+
+		-- Export ADM File (reference manual pp. 850, 1547): the file chosen, then the saved object structure exported.
+		function editor.exportChosen(event)
+			local problem = event.parameters.error
+			if problem ~= nil and tostring(problem) ~= "" then
+				message(problem)
+				return
+			end
+			local path = tostring(event.target_element:GetAttribute("value") or "")
+			if path == "" then return end
+			local ok, result = pcall(function() return gnubase.adm.export{path = path, structure = true} end)
+			message(ok and "" or result)
+			if not ok then return end
+			editor.exportJob = result.job.id
+			editor.exportFinished(gnubase.job.get{job = editor.exportJob}.job) -- a short export can be done already
+		end
+
+		function editor.exportFinished(job)
+			if job == nil or editor.exportJob == nil or job.id ~= editor.exportJob or job.state == "running" then
+				return
+			end
+			editor.exportJob = nil
+			if job.state ~= "done" then message(job.error or "") end
+		end
+
 		function editor.createFromTracks()
 			local tracks = gnubase.ui.projectSelection().tracks or {}
 			if #tracks == 0 then return end
@@ -506,6 +534,10 @@
 		end
 
 		local function follow(event)
+			if event.name == "job.finished" then
+				editor.exportFinished(event.data.job)
+				return
+			end
 			if event.name == "project.reset" or event.name == "track.added" or event.name == "track.removed" or
 				event.name == "track.moved" or event.name == "track.reordered" then
 				editor.tracks = nil
@@ -535,6 +567,7 @@
 			editor.objectIdBaseline = {}
 			editor.groupKey = nil
 			editor.tracks = nil
+			editor.exportJob = nil
 			if not editor.subscribed then
 				editor.subscribed = true
 				gnubase.on("adm.changed", follow)
@@ -544,6 +577,7 @@
 				gnubase.on("track.moved", follow)
 				gnubase.on("track.reordered", follow)
 				gnubase.on("track.changed", follow)
+				gnubase.on("job.finished", follow)
 			end
 			message("")
 			editor.refresh()
@@ -551,7 +585,7 @@
 	</script>
 </head>
 <body class="panel-window" data-i18n-help="help.dialog.admAuthoring" onload="AdmAuthoring.load(document)" onunload="AdmAuthoring.document = nil"
-	data-i18n-document-title="adm.title">
+	onadmexportchosen="AdmAuthoring.exportChosen(event)" data-i18n-document-title="adm.title">
 	<div id="toolbar" class="toolbar">
 		<span data-i18n="adm.format">Format</span>
 		<span id="adm-format" data-i18n="adm.formatDolbyAtmos">Dolby Atmos</span>
@@ -561,6 +595,7 @@
 		<button id="adm-add-bed" data-i18n="adm.addBed" onclick="AdmAuthoring.addBed()">Add Bed</button>
 		<button id="adm-remove" data-i18n="common.remove" onclick="AdmAuthoring.removeSelected()">Remove</button>
 		<button id="adm-functions" menu="adm-functions-menu" data-i18n="adm.functions">Functions</button>
+		<button id="adm-export" data-i18n="adm.exportFile" onclick="AdmAuthoring.exportFile()">Export ADM File</button>
 	</div>
 	<div id="adm-message" class="adm-message"/>
 	<div class="adm-row adm-header">

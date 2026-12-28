@@ -55,6 +55,7 @@
 	"adm.count": "Count",
 	"adm.countTip": "Number of objects to add",
 	"adm.createFromTracks": "Create Objects from Selected Tracks",
+	"adm.exportFile": "Export ADM File",
 	"adm.format": "Format",
 	"adm.formatDolbyAtmos": "Dolby Atmos",
 	"adm.functions": "Functions",

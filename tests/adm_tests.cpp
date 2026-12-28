@@ -82,7 +82,9 @@ namespace
 			run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
 			room =
 				idOf(run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "7.1.2"}}), "bus");
-			bed = idOf(run(client, "track.add", {{"type", "group"}, {"name", "Bed"}, {"format", "5.1"}}), "channel");
+			const Json bedGroup = run(client, "track.add", {{"type", "group"}, {"name", "Bed"}, {"format", "5.1"}});
+			bed = idOf(bedGroup, "channel");
+			bedTrack = idOf(bedGroup, "track");
 			run(client, "channel.set", {{"channel", bed}, {"output", room}});
 			add("Music", 1, 0.25f, bed);
 			voice = add("Voice", 1, 0.5f, room);
@@ -131,6 +133,7 @@ namespace
 		std::map<ObjectId, ObjectId> tracks; // by their channels
 		ObjectId room = 0;
 		ObjectId bed = 0;
+		ObjectId bedTrack = 0;
 		ObjectId voice = 0;
 		ObjectId wide = 0;
 	};
@@ -339,6 +342,103 @@ TEST_CASE("adm.export creates its file's folder before it renders", "[integratio
 	const Json failed = finished(session.dir.path() / "Voice.wav" / "mix.wav"); // in a file
 	CHECK(failed.at("state") == "failed");
 	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("can't create the folder"));
+}
+
+TEST_CASE("adm.export exports the saved ADM structure with the object IDs of its renderer inputs", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	run(client, "channel.set",
+		{{"channel", session.voice}, {"volume", -6.0205999}, {"pan", -0.5},
+			{"surround", {{"front", 0.25}, {"height", 1.0}, {"lfe", 100.0}}}});
+	// The 5.1 bed takes renderer inputs 1 to 6 from its object ID. The stereo source takes the two inputs after its
+	// object ID and the mono source its one, writing the objects by object ID, not in the order they were added.
+	run(client, "adm.addBed", {{"name", "Main Bed"}, {"track", session.bedTrack}, {"objectId", 1}});
+	run(client, "adm.createFromTracks",
+		{{"tracks", {session.tracks.at(session.voice), session.tracks.at(session.wide)}}});
+	const Json structure = run(client, "adm.get");
+	const auto objectNamed = [&structure](const std::string& name)
+	{
+		for (const Json& object : structure.at("objects"))
+			if (object.at("name") == name)
+				return object.at("id").get<ObjectId>();
+		FAIL("no ADM object named " << name);
+	};
+	run(client, "adm.set", {{"object", objectNamed("Voice")}, {"name", "Speaker & Co."}, {"objectId", 12}});
+	run(client, "adm.set", {{"object", objectNamed("Wide")}, {"objectId", 10}});
+	const fs::path path = session.dir.path() / "structure.wav";
+	const Json job =
+		run(client, "adm.export", {{"path", path.u8string()}, {"structure", true}, {"start", 4800}, {"end", 24000}})
+			.at("job");
+	const Json done = gnubase::test::waitForJob(client, job.at("id").get<uint64_t>());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("channels") == 9);
+	CHECK(done.at("result").at("objects") == 3);
+	CHECK(done.at("result").at("frames") == 19200);
+	CHECK(fs::path(done.at("result").at("path").get<std::string>()).filename() == "structure.wav");
+
+	// The audio: the bed on C, the stereo source's two objects at 10 and 11, then the mono source at 12.
+	const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path.u8string());
+	REQUIRE(reader->info().channels == 9);
+	CHECK(reader->info().frames == 19200);
+	std::vector<float> samples(size_t{9} * 19200);
+	REQUIRE(reader->read(samples.data(), 19200) == 19200);
+	const std::vector<double> expected = {0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.125, 0.0625, 0.25};
+	size_t wrong = 0;
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (std::abs(samples[i] - expected[i % 9]) > 1e-5)
+			++wrong;
+	CHECK(wrong == 0);
+
+	// The audio objects are numbered by their renderer inputs: 0x1000 plus the input, in hex.
+	pugi::xml_document document;
+	REQUIRE(document.load_string(chunksOf(path).at("axml").c_str()));
+	const pugi::xml_node format =
+		document.child("ebuCoreMain").child("coreMetadata").child("format").child("audioFormatExtended");
+	std::vector<std::string> names;
+	std::vector<std::string> ids;
+	for (const pugi::xml_node& each : format.children("audioObject"))
+	{
+		names.emplace_back(each.attribute("audioObjectName").value());
+		ids.emplace_back(each.attribute("audioObjectID").value());
+	}
+	CHECK(names == std::vector<std::string>{"Main Bed", "Wide L", "Wide R", "Speaker & Co."});
+	CHECK(ids == std::vector<std::string>{"AO_1001", "AO_100a", "AO_100b", "AO_100c"});
+	std::vector<std::string> refs;
+	for (const pugi::xml_node& ref : format.child("audioContent").children("audioObjectIDRef"))
+		refs.emplace_back(ref.text().get());
+	CHECK(refs == ids);
+}
+
+TEST_CASE("adm.export from the structure refuses missing sources and overlapping object IDs", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const auto reject = [&client](Json parameters)
+	{
+		const Result result = client.call("adm.export", std::move(parameters));
+		INFO("adm.export succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	};
+	const std::string path = (session.dir.path() / "bad.wav").u8string();
+	const Json range = {{"path", path}, {"structure", true}, {"start", 0}, {"end", 100}};
+	CHECK_THAT(reject(range), ContainsSubstring("structure is empty"));
+	CHECK_THAT(reject({{"path", path}, {"structure", true}, {"bed", session.bed}, {"start", 0}, {"end", 100}}),
+		ContainsSubstring("give no bed or objects"));
+	run(client, "adm.addObjects");
+	const ObjectId loose = run(client, "adm.get").at("objects").at(0).at("id").get<ObjectId>();
+	CHECK_THAT(reject(range), ContainsSubstring("Object 1 has no source track"));
+	run(client, "adm.set", {{"object", loose}, {"track", session.tracks.at(session.voice)}, {"objectId", 5}});
+	run(client, "adm.addBed", {{"name", "Bed"}, {"track", session.bedTrack}, {"objectId", 1}});
+	CHECK_THAT(reject(range), ContainsSubstring("object ID 5"));
+	run(client, "adm.set", {{"object", loose}, {"track", session.tracks.at(session.wide)}, {"objectId", 128}});
+	CHECK_THAT(reject(range), ContainsSubstring("128"));
+	CHECK(!fs::exists(path));
+	// An object ID whose inputs fit exports.
+	run(client, "adm.set", {{"object", loose}, {"objectId", 10}});
+	const Json job = run(client, "adm.export", range).at("job");
+	CHECK(gnubase::test::waitForJob(client, job.at("id").get<uint64_t>()).at("state") == "done");
 }
 
 namespace
