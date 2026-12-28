@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/extensionpanel.h"
 
+#include "platform/log.h"
+
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
 
+#include <exception>
 #include <utility>
 
 namespace gnubase::ui
@@ -60,7 +63,16 @@ namespace gnubase::ui
 	ExtensionPanel::~ExtensionPanel()
 	{
 		if (m_open)
-			m_binding.send("extension.closeEditor", {{"clip", m_shown.clip}});
+		{
+			try
+			{
+				m_binding.send("extension.closeEditor", {{"clip", m_shown.clip}});
+			}
+			catch (const std::exception& error)
+			{
+				logging::warning("Closing the extension's editor failed: {}", error.what());
+			}
+		}
 		if (Rml::Element* root = m_root.get())
 		{
 			root->RemoveEventListener(Rml::EventId::Click, this);

@@ -307,7 +307,8 @@ TEST_CASE(
 		[&]
 		{
 			const Json processes = window.processesOf(window.events[0]);
-			return processes.size() == 1 && processes.at(0).at("settings").at("state") != "";
+			return processes.size() == 1 &&
+				!processes.at(0).at("settings").at("state").get_ref<const std::string&>().empty();
 		}));
 
 	// Not for one of its events.

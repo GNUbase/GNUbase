@@ -385,7 +385,7 @@ namespace gnubase::app
 		}
 		if (selected && !events.empty() && panel->mode() != ui::ExtensionPanel::Mode::None)
 		{
-			ProcessTarget target = processTarget(m_main, nullptr);
+			const ProcessTarget target = processTarget(m_main, nullptr);
 			const bool add = panel->mode() == ui::ExtensionPanel::Mode::Add;
 			if (!target.events.empty() && (!add || !panel->plugin().empty()))
 				changeExtensions(m_main, target, add ? panel->plugin() : std::string());
