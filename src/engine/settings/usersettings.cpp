@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/media/video.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
@@ -1456,6 +1457,11 @@ namespace gnubase::engine::settings
 					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
 					"by default. midi.ports tells which of the two is used. Windows only.",
 					Json{{"type", "boolean"}}, false},
+				{"modulators.defaultPresets",
+					"The default preset of each modulator type (Save as Default Preset, reference manual p. 1075), by "
+					"modulator type: the preset's name in Modulator Presets. modulator.add applies it to every new "
+					"modulator of the type; modulator.setDefaultPreset and modulator.clearDefaultPreset change it.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
@@ -1722,6 +1728,20 @@ namespace gnubase::engine::settings
 				{"transport.returnToStart",
 					"Whether the cursor returns to where playback started on stop (transport.set returnToStart).",
 					Json{{"type", "boolean"}}, false},
+				{"transport.videoFollowsEditing",
+					"Whether Video Follows Editing is on (transport.set videoFollowsEditing, reference manual p. "
+					"1534): the "
+					"project cursor and the video follow each edit.",
+					Json{{"type", "boolean"}}, false},
+				{"video.settings",
+					"The video output and player settings (video.get and video.set, reference manual pp. 1531-1533), "
+					"the "
+					"same in every project: the active video output device, the video offset in milliseconds, the "
+					"color spaces "
+					"of the output device and of the project's video files, whether the video player window shows the "
+					"timecode "
+					"and where, and the window's size and aspect ratio mode.",
+					videoSettingsSchema(), toJson(VideoSettings{})},
 				{"transport.startMode", "Where playback starts (transport.set startMode).",
 					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},
 					"cursor"},

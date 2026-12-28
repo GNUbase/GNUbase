@@ -508,6 +508,8 @@
 		<menuitem command="window.sampler" data-i18n="menu.project.showSampler">Show Sampler</menuitem>
 		<!-- The drum machine (reference manual p. 938, docs/features/drum-track.md) -->
 		<menuitem command="window.drumMachine" data-i18n="menu.project.showDrumMachine">Show Drum Machine</menuitem>
+		<!-- The modulators (reference manual pp. 1064-1073, docs/features/modulators.md) -->
+		<menuitem command="window.modulators" data-i18n="menu.project.showHideModulators">Show/Hide Modulators</menuitem>
 		<!-- The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md) -->
 		<menuitem command="window.automation" data-i18n="menu.project.automation">Automation</menuitem>
 		<menuseparator/>

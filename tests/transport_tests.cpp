@@ -1217,10 +1217,11 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 			{"left", 0}, {"right", 0}, {"cycle", false}, {"startMode", "cursor"}, {"returnToStart", false},
 			{"punchIn", false}, {"punchOut", false}, {"lockPunchToLocators", true}, {"punchInPosition", 0},
 			{"punchOutPosition", 0}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
-			{"postRollAmount", 0}, {"metronome", false}, {"audioRecordMode", "keepHistory"},
-			{"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"}, {"recordMode", "punchInOut"},
-			{"recordStart", "cursor"}, {"lockRecord", false}, {"recordWaiting", false}, {"laps", 0}, {"locates", 0},
-			{"arrangerJumps", 0}, {"arrangerJumpFrom", -1}, {"arranger", {{"step", -1}, {"repeat", 0}, {"event", 0}}}});
+			{"postRollAmount", 0}, {"metronome", false}, {"videoFollowsEditing", false},
+			{"audioRecordMode", "keepHistory"}, {"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"},
+			{"recordMode", "punchInOut"}, {"recordStart", "cursor"}, {"lockRecord", false}, {"recordWaiting", false},
+			{"laps", 0}, {"locates", 0}, {"arrangerJumps", 0}, {"arrangerJumpFrom", -1},
+			{"arranger", {{"step", -1}, {"repeat", 0}, {"event", 0}}}});
 
 	state = run(client, "transport.set", {{"left", 48000}, {"right", 96000}, {"cycle", true}});
 	CHECK(state.at("left") == 48000);

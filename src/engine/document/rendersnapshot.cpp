@@ -2018,6 +2018,13 @@ namespace gnubase::engine
 						parent != 0)
 						feeds[self].push_back(static_cast<size_t>(channelIndex.at(parent)));
 			};
+			// A modulator's side-chain source plays into its channel, as a send's audio does, so that solo keeps
+			// the two heard together (#187, pp. 1075-1076).
+			for (const Modulator& modulator : project.modulators)
+				if (modulator.track == render.track && !modulator.bypass)
+					for (const SideChainSource& source : modulator.sideChain)
+						if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
+							feeds[static_cast<size_t>(found->second)].push_back(self);
 			render.output = resolve(channel.output);
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 			{
@@ -2512,7 +2519,15 @@ namespace gnubase::engine
 			if (modulator.bypass)
 				continue;
 			const Track& track = project.trackById.at(modulator.track);
-			RenderModulator render{modulator, {}};
+			RenderModulator render{modulator, {}, {}};
+			// Its side-chain sources, by their channels' indices and levels, at the port of its place among the
+			// channel's modulators, past the hosted instrument's side-chain inputs, which can be any below
+			// g_maxSideChainInputs (#187, pp. 1075-1076).
+			const size_t place =
+				snapshot->channels[static_cast<size_t>(trackChannel.at(modulator.track))].modulators.size();
+			render.sideChain = sideChainSources(modulator.sideChain, channelIndex);
+			for (RenderSideChainSource& source : render.sideChain)
+				source.input = static_cast<int>(g_maxSideChainInputs) + static_cast<int>(place);
 			std::vector<ModulatorConnection>& connections = render.modulator.connections;
 			// A freeze file has what its modulators did, too.
 			const auto left = [&](const ModulatorConnection& connection)
