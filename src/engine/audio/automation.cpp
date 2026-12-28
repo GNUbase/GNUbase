@@ -1142,7 +1142,7 @@ namespace gnubase::engine
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		const bool midiReset = std::exchange(m_midiReset, false);
 		m_quiet = automation.quiet;
-		m_readingSends = automation.readingSends;
+		m_readingSends.store(automation.readingSends.to_ullong(), std::memory_order_relaxed);
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
@@ -2046,8 +2046,8 @@ namespace gnubase::engine
 		m_state->played.store(true, std::memory_order_relaxed);
 		if (m_part == StripPart::Fader)
 		{
-			// The source node played the automation in this block already.
-			fade(context, m_state->faderEvents);
+			// The source node played the automation in this block already, or ahead of it.
+			fade(context, m_followsPrefetched ? m_state->prefetchedEvents : m_state->faderEvents);
 			return;
 		}
 		m_sourceEvents.clear();

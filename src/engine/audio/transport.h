@@ -323,6 +323,10 @@ namespace gnubase::engine
 		// Audio thread: whether the next block plays, and where it starts, as of the requests applied so far.
 		bool playingNow() const noexcept { return m_playing; }
 		time::Samples positionNow() const noexcept { return m_position; }
+		// Audio thread, after advance along the plan: for how many frames playback goes on from positionNow() without
+		// a jump, a stop or a change of recording on its own; 0 if it doesn't play, or in arranger mode.
+		// ponytail: the arranger's next turn would do for a bound too, once chains are to run ahead there.
+		time::Samples steadyFrames(const ArrangerPlan* plan = nullptr) const noexcept;
 
 		// Audio thread: applies the waiting requests, then plays a block of up to maxFrames frames, in arranger mode
 		// along the plan. program is the generation of the program that the block plays (Retiming::program). The result

@@ -130,6 +130,10 @@ namespace gnubase::engine
 			// transport start goes out or an audition plays its first block meanwhile. An entry at the cursor keeps a
 			// voice the audio thread reads near it or one waiting exactly there, and else gets one there, not ahead.
 			bool starting = false;
+			// While playing: how far the tracks' chains may read ahead of position (#1866), and in how many blocks of
+			// the audio thread they did so at most since they last read a voice they still play.
+			time::Samples ahead = 0;
+			uint64_t aheadBlocks = 0;
 		};
 
 		struct Track
@@ -199,12 +203,17 @@ namespace gnubase::engine
 			uint64_t cues = 0;                      // command side
 		};
 
-		// Audio thread, around every block.
-		void beginBlock() noexcept;
-		void endBlock() noexcept;
+		// Audio thread, around every block. While other threads may read voices between and during the blocks (#1866),
+		// the voices stay as they are: a block takes the newest ones only with renew, when none of those threads is at
+		// work, and gives them up only without keep.
+		void beginBlock(bool renew = true) noexcept;
+		void endBlock(bool keep = false) noexcept;
+		// Audio thread: whether a cue has changed the voices since the block that keeps them.
+		bool stale() const noexcept { return m_tables.stale(); }
 
-		// Audio thread, between beginBlock and endBlock: a voice of the channel's that reads media from frame, or
-		// else the one that will soonest within the next frames (lead says after how many), or none.
+		// Audio or prefetch thread, between beginBlock and endBlock or while they keep the voices: a voice of the
+		// channel's that reads media from frame, or else the one that will soonest within the next frames (lead says
+		// after how many), or none.
 		Voice* take(
 			ObjectId channel, ObjectId media, time::Samples frame, time::Samples frames, time::Samples& lead) noexcept;
 		void missed(time::Samples frames) noexcept; // frames played as silence for want of a voice
@@ -260,7 +269,7 @@ namespace gnubase::engine
 		rt::SnapshotPublisher<VoiceTable> m_tables;
 		std::atomic<uint64_t> m_block{0};
 		std::atomic<uint64_t> m_missedFrames{0};
-		const VoiceTable* m_table = nullptr; // audio thread, during a block
+		const VoiceTable* m_table = nullptr; // the audio thread's, during a block or as long as endBlock keeps it
 	};
 
 	// Plays an audio track's playlist into its channel node, on top of the node's input.

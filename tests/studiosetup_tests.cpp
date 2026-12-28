@@ -572,6 +572,17 @@ TEST_CASE("the studio setup dialog's Cancel drops the changes, Apply sends them 
 	CHECK(status.at("running") == true);
 	CHECK(element(app, "#studio-setup-message").value("text", "").empty());
 
+	// The level of anticipative processing, which shows its latency, applies while the device runs.
+	CHECK(element(app, "#prefetch").at("value") == "off");
+	choose(app, "#prefetch", -4);
+	CHECK_THAT(selected(app, "prefetch"), ContainsSubstring("170.7"));
+	click(app, "#apply");
+	CHECK(open(app));
+	status = app.call("audio.get");
+	CHECK(status.at("prefetch").at("level") == "extra");
+	CHECK(status.at("running") == true);
+	CHECK(element(app, "#prefetch").at("value") == "extra");
+
 	// What the engine refuses stays in the dialog, with the message.
 	type(app, "#record-shift", 0, "soon");
 	click(app, "#ok");

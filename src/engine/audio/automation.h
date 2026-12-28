@@ -215,7 +215,10 @@ namespace gnubase::engine
 		// Audio thread, after play: whether the automation of this block is a soloed-out or disabled track's
 		// (ChannelAutomation::quiet). It can differ for a block from the graph's silent strips.
 		bool quietNow() const noexcept { return m_quiet; }
-		bool readsSend(size_t control) const noexcept { return m_readingSends[control]; }
+		bool readsSend(size_t control) const noexcept
+		{
+			return (m_readingSends.load(std::memory_order_relaxed) >> control & 1U) != 0;
+		}
 		// Command thread: a flag that play sets in every block to whether the automation it plays mutes a MIDI track by
 		// its button (ChannelAutomation::buttonMuted). The instrument that chases the track (ChaseTrack::buttonMuted),
 		// which runs after it in the block, leaves the track out of its chase while it is set: a mute button change
@@ -270,9 +273,11 @@ namespace gnubase::engine
 
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
-		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
-		bool m_fresh = true;                        // audio thread: the last block played was the first one
-		uint64_t m_revision = 0;                    // command thread: the last revision given
+		// From the automation actually playing, a bit per control. A prefetch thread may play it (#1866).
+		static_assert(g_sendControls <= 64);
+		std::atomic<uint64_t> m_readingSends{0};
+		bool m_fresh = true;     // audio thread: the last block played was the first one
+		uint64_t m_revision = 0; // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
 		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still
 		// play: the one it plays now and the newest. A lane set back to one that all of them have while the track is
@@ -502,6 +507,9 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
+		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
+		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
+		graph::EventBuffer prefetchedEvents;
 		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
 		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
 		// before the source and their events for it go with this block; only such a follower's come with the next
@@ -748,6 +756,9 @@ namespace gnubase::engine
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
 		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
+		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
+		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
+		void followsPrefetched() { m_followsPrefetched = true; }
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
 		// Command thread: whether the strip has a source of its own (a track player, a sequencer or an instrument), not
@@ -802,6 +813,7 @@ namespace gnubase::engine
 		std::optional<Monitoring> m_monitoring;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
+		bool m_followsPrefetched = false;
 		bool m_lookAhead = false;
 		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
 		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play

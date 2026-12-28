@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/graph/events.h"
+#include "engine/graph/processor.h"
+#include "platform/rt/workerpool.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <thread>
+#include <vector>
+
+// Anticipative processing in real time (#1866, docs/features/prefetch.md): threads of their own process the insert
+// chains that no live input reaches ahead of the device, in the device's own blocks, and the graph plays them back from
+// rings. Whatever isn't there in time is processed in the device's block, as without prefetching.
+namespace gnubase::engine::graph
+{
+	class CompiledGraph;
+
+	// ponytail: a part of a block has at most this many segments, more than a cycle of a few hundred frames makes.
+	inline constexpr size_t g_partSegments = 32;
+
+	// What one insert chain has processed ahead: its audio and the events that go along with it, by stream frame. The
+	// engine keeps it across graph rebuilds, so a new graph plays on from where the chain is. Whoever processes the
+	// chain or restarts it holds claimed meanwhile; the audio thread's side reads the frames below head without it.
+	struct PrefetchChain
+	{
+		PrefetchChain(int channelCount, uint32_t frames);
+
+		struct Event
+		{
+			uint64_t frame = 0;
+			ProcessEvent event;
+		};
+
+		const int channels;
+		const uint32_t capacity;    // frames per channel
+		std::vector<float> samples; // channels rings, one after the other
+		std::vector<Event> events;  // a ring too
+		std::atomic<bool> claimed{false};
+		std::atomic<uint64_t> head{0};  // the stream frame after the last one processed
+		std::atomic<uint64_t> epoch{0}; // PrefetchStream::epoch() that its frames are for
+		std::atomic<uint64_t> eventsHead{0};
+		std::atomic<uint64_t> eventsTail{0};
+	};
+
+	// Where a chain is in a graph: its nodes, each of which plays into the next one only, the last into the live
+	// graph.
+	struct PrefetchChainDesc
+	{
+		std::vector<int> nodes;
+		std::shared_ptr<PrefetchChain> chain;
+		// Whether it may run ahead. Otherwise it plays what it has processed ahead and then goes on in the device's
+		// blocks, as a chain does whose track starts monitoring.
+		bool ahead = true;
+		// Events that a processor of the chain leaves for one behind it, outside the graph's connections: made is what
+		// it leaves in each block, and the graph hands them over in played with the audio they belong to. Or none.
+		std::shared_ptr<const EventBuffer> made;
+		std::shared_ptr<EventBuffer> played;
+	};
+
+	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from
+	// there on, and the graph whose chains run ahead.
+	//
+	// The audio thread changes the graph and the timeline only while no prefetch thread is at work: pause() keeps new
+	// work from starting and says whether none is left. It never waits for that: it plays on as before and tries
+	// again in its next block.
+	class PrefetchStream
+	{
+	public:
+		// Command thread: how many frames ahead of the device the chains run; 0 for none. Applies at once: a shorter
+		// lead lets the chains wait until the device has caught up.
+		void setLead(uint32_t frames) noexcept { m_lead.store(frames, std::memory_order_relaxed); }
+		uint32_t lead() const noexcept { return m_lead.load(std::memory_order_relaxed); }
+
+		// How long the audio thread's side waits for a prefetch thread that is just processing the frames it needs,
+		// before it plays silence: half the block's duration, or with patient, for tests, as long as it takes.
+		void setPatient(bool patient) noexcept { m_patient.store(patient, std::memory_order_relaxed); }
+
+		// Any thread: the blocks of a chain that played silence, as that wait took too long.
+		uint64_t dropouts() const noexcept { return m_dropouts.load(std::memory_order_relaxed); }
+
+		// Audio thread: whether the prefetch threads have a graph. It stays alive until pause() succeeded.
+		bool attached() const noexcept { return m_graph != nullptr; }
+		// Audio thread: no new work starts until end() resumes it. Returns whether none is left either.
+		bool pause() noexcept;
+		// Audio thread, before graph processes a block that plays at transport, at the project's sample rate:
+		// finds whether playback goes on where the chains expected it. If not, as after a stop or a locate, they
+		// start again there.
+		void begin(
+			const CompiledGraph& graph, const TransportBlock& transport, uint32_t frames, double sampleRate) noexcept;
+		// Audio thread, after it: the next block starts at the project position, and playback goes on from there for
+		// steady frames, at least, without a jump, a stop or a change of recording. graph is the one that played;
+		// resume false keeps the work paused.
+		void end(const CompiledGraph& graph, uint32_t frames, const TransportBlock& transport, int64_t position,
+			int64_t steady, bool resume = true) noexcept;
+
+		// Off the audio thread, once it has stopped: waits for the work to end and forgets the graph and what the
+		// chains have processed ahead.
+		void detach();
+
+		// The graph's side: the stream frame the next block starts at, and which run of playback the chains' frames
+		// must be for.
+		uint64_t next() const noexcept { return m_next.load(std::memory_order_acquire); }
+		uint64_t epoch() const noexcept { return m_epoch.load(std::memory_order_acquire); }
+		// The frame up to which transportAt holds.
+		uint64_t limit() const noexcept { return m_timeline.limit; }
+		// The transport for a block that starts at a stream frame below limit(). segment is its only segment.
+		TransportBlock transportAt(uint64_t frame, uint32_t frames, TransportSegment& segment) const noexcept;
+		// Audio thread's side: the part of the block at transport from offset on, with its segments in segments.
+		TransportBlock partOf(const TransportBlock& transport, uint32_t offset,
+			std::array<TransportSegment, g_partSegments>& segments) const noexcept;
+		// Audio thread's side: whether a wait for a prefetch thread that began at start is over (setPatient).
+		bool waitedTooLong(std::chrono::steady_clock::time_point start, double blockSeconds) const noexcept;
+		void dropped() noexcept { m_dropouts.fetch_add(1, std::memory_order_relaxed); }
+
+		// Command thread: whether the chain has processed frames that haven't played.
+		bool queued(const PrefetchChain& chain) const noexcept;
+
+		// A prefetch thread: processes a block of the chain that is furthest behind. False if there is nothing to do.
+		bool work() noexcept;
+		// A prefetch thread: sleeps until the audio thread has played a block, or wakeAll.
+		void sleep() noexcept;
+		void wakeAll(int threads) noexcept { m_wake.release(threads); }
+
+	private:
+		// Playback without a jump: project position origin + frame at each stream frame below limit.
+		struct Timeline
+		{
+			uint64_t limit = 0;
+			int64_t origin = 0;
+			TransportBlock block{};     // the flags of its blocks; no segments
+			TransportSegment segment{}; // and of their segments
+			double sampleRate = 48000.0;
+		};
+		// Written by the audio thread while no work runs (pause).
+		const CompiledGraph* m_graph = nullptr;
+		Timeline m_timeline;
+
+		double m_sampleRate = 48000.0; // audio thread: the project's, of the block that plays
+		std::atomic<uint32_t> m_lead{0};
+		std::atomic<bool> m_patient{false};
+		std::atomic<uint64_t> m_next{0};
+		std::atomic<uint64_t> m_epoch{1};
+		std::atomic<uint64_t> m_dropouts{0};
+		std::atomic<bool> m_paused{false};
+		std::atomic<int> m_working{0};
+		std::atomic<int> m_sleeping{0};
+		rt::Semaphore m_wake;
+	};
+
+	// The threads that work for a stream. They get real-time priority below the audio thread's and its workers'
+	// where the OS lets them; without it they run at normal priority, as their lead absorbs what that costs.
+	class PrefetchThreads
+	{
+	public:
+		// Starts them, for a device with blocks of periodSeconds. Throws std::system_error if one can't be started.
+		PrefetchThreads(PrefetchStream& stream, size_t threads, double periodSeconds);
+		~PrefetchThreads(); // ends them, each after the block it is processing
+		PrefetchThreads(const PrefetchThreads&) = delete;
+		PrefetchThreads& operator=(const PrefetchThreads&) = delete;
+
+	private:
+		void run(double periodSeconds) noexcept;
+		void stop() noexcept;
+
+		PrefetchStream& m_stream;
+		std::atomic<bool> m_stop{false};
+		std::vector<std::thread> m_threads;
+	};
+}

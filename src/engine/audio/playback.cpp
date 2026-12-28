@@ -996,7 +996,8 @@ namespace gnubase::engine
 			const bool playsOn = !cue.playing && cue.playsOn >= 0;
 			std::vector<bool> reading(m_voices.size(), false);
 			for (const size_t i : mine)
-				reading[i] = (cue.playing || playsOn) && states[i].started && states[i].lastBlock + 2 > now;
+				reading[i] =
+					(cue.playing || playsOn) && states[i].started && states[i].lastBlock + 2 + cue.aheadBlocks > now;
 			std::vector<bool> taken = reading;
 			std::vector<bool> claimed(m_voices.size(), false); // has one of the entries at the cursor
 
@@ -1060,7 +1061,7 @@ namespace gnubase::engine
 							if (states[i].started && !reading[i])
 								return false;
 							const time::Samples next = reading[i] ? states[i].next : states[i].cueFrame;
-							return std::abs(next - frame) <= 2 * slack;
+							return next - frame >= -2 * slack && next - frame <= (2 * slack) + cue.ahead;
 						});
 					if (near != mine.end())
 					{
@@ -1078,7 +1079,7 @@ namespace gnubase::engine
 						continue;
 					}
 					Cue later = cue;
-					later.position = ahead(cue, slack);
+					later.position = ahead(cue, slack + cue.ahead);
 					if (const PlaylistEntry* next = entryAt(layer, later.position))
 						unmet.push_back({next->media, next->frame + (later.position - next->start)});
 					continue;
@@ -1101,9 +1102,19 @@ namespace gnubase::engine
 				}
 			}
 
-			// Points a voice already waits at keep it.
+			// Points a voice already waits at keep it, and those that a chain has read past already need none.
+			const auto readPast = [&](const Point& point)
+			{
+				return cue.ahead > 0 &&
+					std::any_of(mine.begin(), mine.end(),
+						[&](size_t i)
+						{
+							return reading[i] && m_voices[i]->media == point.media && states[i].next > point.frame &&
+								states[i].next <= point.frame + cue.ahead;
+						});
+			};
 			for (const Point& point : points(playlist, cue))
-				if (!keepWaiting(point))
+				if (!keepWaiting(point) && !readPast(point))
 					unmet.push_back(point);
 
 			// A free voice that the audio thread hasn't started reading since its state was read: claimed for the
@@ -1216,14 +1227,17 @@ namespace gnubase::engine
 		return total;
 	}
 
-	void Playback::beginBlock() noexcept
+	void Playback::beginBlock(bool renew) noexcept
 	{
 		m_block.fetch_add(1, std::memory_order_acq_rel);
-		m_table = &m_tables.acquire();
+		if (renew)
+			m_table = &m_tables.acquire();
 	}
 
-	void Playback::endBlock() noexcept
+	void Playback::endBlock(bool keep) noexcept
 	{
+		if (keep)
+			return;
 		m_tables.release();
 		m_table = nullptr;
 	}
