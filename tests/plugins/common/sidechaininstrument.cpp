@@ -10,16 +10,27 @@ namespace gnubase::testplugins
 		class SidechainInstrument : public TestPlugin
 		{
 		public:
-			SidechainInstrument() : TestPlugin({}) {}
+			SidechainInstrument() : TestPlugin({{1, "Gate with notes", 0.0, 1.0, 0.0, true}}) {}
+			void resetState() override { m_held = false; }
 
 		protected:
+			void handleEvent(const Event& event) override
+			{
+				if (event.type == EventType::NoteOn || event.type == EventType::NoteOff)
+					m_held = event.type == EventType::NoteOn;
+				else
+					TestPlugin::handleEvent(event);
+			}
+
 			void render(const ProcessBlock& block, uint32_t from, uint32_t to) override
 			{
+				double gate = 0.0;
+				paramValue(1, gate);
 				for (uint32_t c = 0; c < block.outputChannels; ++c)
 					for (uint32_t i = from; i < to; ++i)
 					{
 						float value = 0.0f;
-						if (block.sidechain != nullptr)
+						if (block.sidechain != nullptr && (gate == 0.0 || m_held))
 						{
 							const uint32_t source = block.sidechainChannels == 1 ? 0 : c;
 							if (source < block.sidechainChannels)
@@ -28,6 +39,9 @@ namespace gnubase::testplugins
 						block.outputs[c][i] = value;
 					}
 			}
+
+		private:
+			bool m_held = false;
 		};
 	}
 

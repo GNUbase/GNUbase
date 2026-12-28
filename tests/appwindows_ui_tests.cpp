@@ -57,7 +57,7 @@ TEST_CASE("the app's windows without saved bounds open at their size in dp at th
 	const std::size_t before = app.shell().windows().size();
 	app.appUi().toggleMarkers();
 	REQUIRE(app.shell().windows().size() == before + 1);
-	CHECK(app.shell().bounds(app.shell().windows().back()->id()).size() == expected(720, 360));
+	CHECK(app.shell().bounds(app.shell().windows().back()->id()).size() == expected(800, 360));
 
 	app.call("editor.open", {{"editor", "window"}, {"parts", {part}}});
 	REQUIRE(app.waitUntil([&app] { return app.appUi().editorWindow() != nullptr; }));

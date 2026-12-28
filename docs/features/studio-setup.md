@@ -27,7 +27,12 @@ MCP and Lua scripts can do all it does.
   - *MIDI Port Setup*: the ports of every MIDI backend (`midi.ports`) with Show As, Visible, State (active, inactive or
     not present) and, for inputs, In 'All MIDI Inputs'. On Windows, Windows MIDI Services above them changes the
     backend, and the text beside it tells which one is in use ([windows-midi-services.md](windows-midi-services.md),
-    #1871).
+    #1871). Below the ports, the MPE Output list picks an output, and under it are that output's MPE settings
+    (`mpeOutput` in `midi.ports` and `midi.setPort`, #1516, [note-expression.md](note-expression.md)): Multi-Channel
+    Output Mode (off, MPE's lower or upper zone, both zones), Member Channels (1 to 15, with both zones the lower
+    zone's), Upper Zone Channels (only for both zones) and Pitch Range (1 to 96 semitones). The reference manual has MPE
+    settings only for inputs, so this follows their page below: each output has its own fields, and Apply and OK send
+    the changed outputs' settings. While the mode is off the other fields are disabled, and only the mode is sent.
   - *Note Expression Input* (#1514, reference manual pp. 1295-1298): the MIDI Input list picks an input, and below it
     are that input's MPE settings (`mpe` in `midi.ports` and `midi.setPort`, [note-expression.md](note-expression.md)):
     the MIDI Message and Note Expression Assignment of Pressure, Horizontal/X and Vertical/Y (#1674), the Send Initial

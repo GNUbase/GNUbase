@@ -8,10 +8,13 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -52,6 +55,7 @@ namespace gnubase::engine::graph
 		BusSource,   // what plays into an output bus with plugin slots, before them: the bus's pre section
 		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 		ClickBus,    // the metronome's click, lined up with the device's output busses; the control room reads it
+		ClipPlayer,  // an audio track's playlist, with a separate input to its strip when it records a graph feed
 	};
 
 	const char* toString(NodeKind kind);
@@ -126,10 +130,13 @@ namespace gnubase::engine::graph
 		// Live input that an input bus brings a track it feeds: the bus's latency delays the input itself, but not
 		// the track's own material, which plays in time.
 		bool liveInput = false;
+		// MIDI into an instrument: play the sender's events in step with the destination's delayed transport.
+		bool compensateEvents = false;
 
 		bool operator==(const Connection& other) const
 		{
-			return from == other.from && to == other.to && port == other.port && liveInput == other.liveInput;
+			return from == other.from && to == other.to && port == other.port && liveInput == other.liveInput &&
+				compensateEvents == other.compensateEvents;
 		}
 	};
 
@@ -203,6 +210,15 @@ namespace gnubase::engine::graph
 	// std::invalid_argument if a connection refers to a missing node or the connections form a cycle.
 	std::vector<int> processingOrder(const GraphDesc& graph);
 
+	// A direct MIDI connection's notes, by channel * 128 + pitch. Only the receiving node's processing thread
+	// changes them. At a stop, the instrument ends previous notes and keeps live ones delivered in this block.
+	struct RoutedMidiNotes
+	{
+		using Notes = std::bitset<size_t{16} * 128>;
+		Notes held;
+		Notes started;
+	};
+
 	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and the input
 	// delays and prepares the processors; processing one block then neither allocates, locks nor blocks. The structure
 	// is immutable; audio, delay and event buffers are the audio thread's scratch memory, so they can be used through a
@@ -241,6 +257,10 @@ namespace gnubase::engine::graph
 		uint32_t maxFrames() const { return m_maxFrames; }
 		size_t size() const { return m_nodes.size(); }
 		const std::vector<int>& order() const { return m_order; }
+
+		// Command thread: keeps a direct route's delivered notes alive for an instrument's release. Only the audio
+		// thread reads the notes, after the last block of that route.
+		std::shared_ptr<const RoutedMidiNotes> routedMidiNotes(ObjectId from, ObjectId to) const;
 
 		// The most nodes that can be processed at the same time, measured as the most nodes at one depth: process
 		// uses at most this many threads.
@@ -434,6 +454,13 @@ namespace gnubase::engine::graph
 			std::vector<SideChainSource> inputs; // ascending by from
 		};
 
+		class EventDelay;
+		struct DelayedEvents
+		{
+			uint32_t frames = 0;
+			EventDelay* state = nullptr; // owned by m_eventDelayStates
+		};
+
 		struct Node
 		{
 			NodeKind kind = NodeKind::Channel;
@@ -441,19 +468,21 @@ namespace gnubase::engine::graph
 			uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
 			ObjectId chainOf = 0;               // NodeDesc::chainOf
 			int channels = 0;
-			int outputChannels = 0;               // what it sends to its receivers; its buffers are the wider of both
-			Processor* processor = nullptr;       // owned by m_processors
-			std::vector<int> audioInputs;         // node indices, ascending
-			std::vector<uint8_t> audioInputsLive; // per audio input: live input, whose latency doesn't count
-			std::vector<std::vector<Tap>> taps;   // per audio input, how its channels reach this node's
-			std::vector<InputDelay> delays;       // per audio input, to line it up with the others
-			std::vector<SideChainBus> sideChains; // the side-chain input buses, by side-chain input
-			size_t firstSideChain = 0;            // into m_sideChainBuses
-			std::vector<int> eventInputs;         // node indices, ascending
-			std::vector<int> receivers;           // the nodes that receive its audio or events, ascending, once each
-			int senders = 0;                      // the nodes it receives from, once each
-			size_t firstChannel = 0;              // into m_channels
-			uint32_t inputLatency = 0;            // pathLatency without the processor's own
+			int outputChannels = 0;                 // what it sends to its receivers; its buffers are the wider of both
+			Processor* processor = nullptr;         // owned by m_processors
+			std::vector<int> audioInputs;           // node indices, ascending
+			std::vector<uint8_t> audioInputsLive;   // per audio input: live input, whose latency doesn't count
+			std::vector<std::vector<Tap>> taps;     // per audio input, how its channels reach this node's
+			std::vector<InputDelay> delays;         // per audio input, to line it up with the others
+			std::vector<SideChainBus> sideChains;   // the side-chain input buses, by side-chain input
+			size_t firstSideChain = 0;              // into m_sideChainBuses
+			std::vector<int> eventInputs;           // node indices, ascending
+			std::vector<DelayedEvents> eventDelays; // indexed by event input, empty when none needs a queue
+			std::vector<RoutedMidiNotes*> routedMidiNotes; // owned by the direct event connections
+			std::vector<int> receivers; // the nodes that receive its audio or events, ascending, once each
+			int senders = 0;            // the nodes it receives from, once each
+			size_t firstChannel = 0;    // into m_channels
+			uint32_t inputLatency = 0;  // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
 			bool toDevice = false;    // a node of an output bus that plays on the device
 			bool deviceInput = false; // device input is written into this node's buffer before it processes
@@ -521,6 +550,7 @@ namespace gnubase::engine::graph
 		// Finds the delay line of a previous graph for the same node and input, if it has one. Command thread.
 		std::shared_ptr<const DelayState> findDelay(const DelayKey& key) const;
 		void assignIdentities();
+		void compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous);
 		// Audio thread, at the first process after the swap: takes over the line of the graph that actually played,
 		// and moves the resolved reference there so the audio thread never frees it.
 		void carryDelayLines() const noexcept;
@@ -531,6 +561,7 @@ namespace gnubase::engine::graph
 		std::vector<Node> m_nodes;
 		std::vector<NodeIdentity> m_identities; // per node, for matching delays across graphs
 		std::vector<NodeIdentity> m_senders;    // the same for what a node sends: a channel's chain counts as one
+		std::map<std::pair<NodeIdentity, NodeIdentity>, std::shared_ptr<EventDelay>> m_eventDelayStates;
 		std::vector<int> m_order;
 		uint32_t m_outputLatency = 0; // the longest path latency into any device output bus: all of them are this late
 		size_t m_width = 0;

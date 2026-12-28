@@ -27,12 +27,14 @@ namespace gnubase::engine
 			graph::PrefetchLevel::Normal, graph::PrefetchLevel::High, graph::PrefetchLevel::Extra};
 
 		// Whether the audio track's own settings let its inserts run ahead of the device: no input that is heard, no
-		// modulator, whose sources may be live, and no automation of its sends or direct routes, which the nodes behind
-		// the fader read from its source node in the same block.
+		// channel or output bus that plays into it, which its clips are lined up with, no modulator, whose sources may
+		// be live, and no automation of its sends or direct routes, which the nodes behind the fader read from its
+		// source node in the same block.
 		bool runsAhead(const RenderChannel& channel)
 		{
 			return channel.type == TrackType::Audio && channel.format != ChannelFormat::None && !channel.monitor &&
-				!channel.recordEnable && channel.modulators.empty() &&
+				!channel.recordEnable && channel.inputMix.kind == RenderTarget::Kind::None &&
+				channel.modulators.empty() &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane)
 					{
@@ -119,9 +121,12 @@ namespace gnubase::engine
 		}
 
 		std::map<ObjectId, int> slotNodes;
+		std::map<ObjectId, int> clipPlayers;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 			if (desc.nodes[n].kind == graph::NodeKind::PluginSlot)
 				slotNodes[desc.nodes[n].object] = static_cast<int>(n);
+			else if (desc.nodes[n].kind == graph::NodeKind::ClipPlayer)
+				clipPlayers[desc.nodes[n].object] = static_cast<int>(n);
 		// The channels' source nodes and pre-fader slots, and which of them may run ahead.
 		std::vector<int> chainOf(desc.nodes.size(), -1);
 		std::vector<int> inputs; // per chain, how many nodes may play into its source: an input that isn't heard
@@ -135,6 +140,9 @@ namespace gnubase::engine
 				channel.type != TrackType::Audio)
 				continue;
 			graph::PrefetchChainDesc chain;
+			// A track that ran ahead before a channel or a bus played into it: its clips go on after what plays out.
+			if (const auto player = clipPlayers.find(channel.id); player != clipPlayers.end())
+				chain.nodes.push_back(player->second);
 			chain.nodes.push_back(source);
 			bool split = false;
 			bool plugins = false;
@@ -161,8 +169,7 @@ namespace gnubase::engine
 			chain.ahead = ahead && plugins;
 			for (const int node : chain.nodes)
 				chainOf[static_cast<size_t>(node)] = static_cast<int>(desc.chains.size());
-			inputs.push_back(
-				(channel.input >= 0 ? 1 : 0) + (channel.inputMix.kind != RenderTarget::Kind::None ? 1 : 0));
+			inputs.push_back(channel.input >= 0 ? 1 : 0);
 
 			const graph::NodeDesc& last = desc.nodes[static_cast<size_t>(chain.nodes.back())];
 			const int channels = channelCount(last.output == ChannelFormat::None ? last.format : last.output);

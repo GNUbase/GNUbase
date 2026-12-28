@@ -307,6 +307,10 @@ namespace gnubase::engine
 		stopDevice();
 		// Before the members its jobs use, such as m_updatingPlugins.
 		m_slots.reset();
+		// A render job must not wait for a disk that doesn't answer, wherever it ends: a read ahead may be stuck also
+		// where the render itself wasn't waiting for one (#3193). A disk that answers is done with its reads by then.
+		if (m_renderJob != nullptr)
+			m_playback.abandonReads(!m_playback.waitUntilBuffered(std::chrono::seconds(1)));
 	}
 
 	void AudioEngine::waitForDevice()
@@ -460,10 +464,13 @@ namespace gnubase::engine
 					// While it plays (rolling(), as playing() is the command thread's), the command thread announces
 					// what the automation plays, for the controls to show.
 					if (const auto now = std::chrono::steady_clock::now(); m_engine != nullptr && m_playsAutomation &&
-						m_playsAutomation() && m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
+						m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
 					{
 						valuesTaken = now;
-						m_engine->post("automation.syncValues");
+						if (m_waitsForFaderWrites && m_waitsForFaderWrites())
+							m_engine->post("automation.syncLaps");
+						if (m_playsAutomation())
+							m_engine->post("automation.syncValues");
 					}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
@@ -883,8 +890,6 @@ namespace gnubase::engine
 				// A render job checks for cancellation meanwhile.
 				const bool buffered = streams.waitUntilBuffered(
 					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
-				// If this throws, a job's private engine goes with it, which must not wait for the read either.
-				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
 				if (buffered)
 					return;
 				if (m_renderJob != nullptr)
@@ -1375,6 +1380,7 @@ namespace gnubase::engine
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
+		std::map<ObjectId, size_t> clipPlayers;
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 		{
 			const graph::NodeDesc& node = desc.nodes[n];
@@ -1384,6 +1390,8 @@ namespace gnubase::engine
 				m_sourceNodes.emplace(node.object, static_cast<int>(n)); // unless it has a source node
 			else if (node.kind == graph::NodeKind::BusFader)
 				m_busFaderNodes[node.object] = static_cast<int>(n);
+			else if (node.kind == graph::NodeKind::ClipPlayer)
+				clipPlayers[node.object] = n;
 		}
 
 		// Audio tracks play their playlists.
@@ -1404,7 +1412,8 @@ namespace gnubase::engine
 				continue;
 			auto playlist =
 				std::make_shared<const Playlist>(makePlaylist(snapshot, channel, m_treatMutedAudioLikeDeleted));
-			const int source = sourceNode(channel.id);
+			const auto player = clipPlayers.find(channel.id);
+			const int source = player != clipPlayers.end() ? static_cast<int>(player->second) : sourceNode(channel.id);
 			if (source >= 0)
 				desc.nodes[static_cast<size_t>(source)].processor =
 					std::make_shared<TrackPlayer>(playlist, channel.id, m_playback);
@@ -1513,7 +1522,7 @@ namespace gnubase::engine
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
 		program->externalSlots = std::move(external);
-		delayAutomation(snapshot, desc, program->graph);
+		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
 		program->signatures = snapshot.signatures;
 		program->arranger = snapshot.arranger;
@@ -1523,7 +1532,7 @@ namespace gnubase::engine
 		program->frameRate = snapshot.frameRate;
 		program->startTime = snapshot.startTime;
 		program->generation = generation;
-		program->releases = releases();
+		program->releases = releases(program->graph);
 		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
 		// chunks (updateRecorder reads the same list for the tracks' ports).
 		m_recordSourcesHeld = recordsAudio();
@@ -1990,7 +1999,8 @@ namespace gnubase::engine
 		return m_slots ? m_slots->saveStates(slots) : plugins::SlotInstances::PendingStates{};
 	}
 
-	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
+	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(
+		ObjectId slot, bool floating, std::optional<double> scale)
 	{
 		if (!m_slots)
 		{
@@ -2001,7 +2011,7 @@ namespace gnubase::engine
 			promise.set_value(std::move(failed));
 			return {0, std::move(result)};
 		}
-		return m_slots->openEditor(slot, floating, scale);
+		return m_slots->openEditor(slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale));
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
@@ -2095,6 +2105,10 @@ namespace gnubase::engine
 			if (problem.found || (problem.unknown && m_engine->pluginManager().scanning()))
 				return "loading";
 		}
+		// Made or activated, but the audio still passes it: audio.updatePlugins, which its job posted, puts it into the
+		// graph, or restarts it for what was set since the job began, such as its side-chain input (#3208).
+		if (status == "active" && m_slots->processor(slot) == nullptr)
+			return "loading";
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
@@ -2320,16 +2334,9 @@ namespace gnubase::engine
 				const auto kept = m_sequencers.find(channel.id);
 				sequencers[channel.id] = kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			}
-		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
-		std::map<ObjectId, Instrument> instruments;
-		const bool replaced = snapshot.opened != m_opened; // another project
-		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
-		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
-		for (const RenderChannel& channel : snapshot.channels)
+		// What a channel, or the feed of a layer (RenderChannel::layerFeed), plays, without where it goes.
+		const auto makeSequence = [this, generation](const RenderChannel& channel)
 		{
-			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
-				continue;
-			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
 			auto sequence = std::make_unique<MidiSequence>();
 			sequence->generation = generation;
 			sequence->notes = channel.notes;
@@ -2366,7 +2373,19 @@ namespace gnubase::engine
 			resolve(sequence->controllers);
 			resolve(sequence->preControllers);
 			resolve(sequence->drumInput);
-
+			return sequence;
+		};
+		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
+		std::map<ObjectId, Instrument> instruments;
+		const bool replaced = snapshot.opened != m_opened; // another project
+		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
+		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
+				continue;
+			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
+			std::unique_ptr<MidiSequence> sequence = makeSequence(channel);
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
@@ -2399,10 +2418,20 @@ namespace gnubase::engine
 						sequence->liveSources.push_back(
 							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
+			sequence->layer = channel.layer;
 			if (channel.layerOf >= 0)
-			{
 				sequence->layerSource = sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
-				sequence->layer = channel.layer;
+			if (channel.layerFeed)
+			{
+				const RenderChannel& feed = *channel.layerFeed;
+				sequence->feed = makeSequence(feed);
+				sequence->feed->chase.push_back(chaseTrack(feed, *sequence->feed));
+				for (const RenderAutomationLane& lane : feed.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+						sequence->feedMute = lane.points;
+				// The pedals held in the source's input come through the feed, not through the layer's own.
+				if (sequence->layerSource)
+					sequence->liveSources.push_back({sequence->layerSource->liveControls(), false});
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -2439,8 +2468,13 @@ namespace gnubase::engine
 					// starts the new program, after the last block in which the track could still start notes.
 					for (const ObjectId source : instrument.sources)
 						if (from.count(source) == 0)
-							m_releases.push_back({channel.id, source, instrument.channel, m_sequencers.at(source),
-								nullptr, nullptr, 0, generation, nullptr, 0});
+						{
+							PendingRelease release{channel.id, source, instrument.channel, m_sequencers.at(source),
+								nullptr, nullptr, 0, generation, nullptr, 0};
+							if (m_programs)
+								release.delivered = m_programs->latest().graph.routedMidiNotes(source, channel.id);
+							m_releases.push_back(std::move(release));
+						}
 				}
 				else
 				{
@@ -2839,8 +2873,9 @@ namespace gnubase::engine
 	}
 
 	void AudioEngine::delayAutomation(
-		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const
+		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, Program& program) const
 	{
+		const graph::CompiledGraph& graph = program.graph;
 		std::map<ObjectId, int> slotNodes;
 		struct BusNode
 		{
@@ -2886,18 +2921,61 @@ namespace gnubase::engine
 			auto* const fader = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(faderNode)].processor.get());
 			if (strip == nullptr || fader == nullptr)
 				continue;
-			// A track plays its own material in time with the transport, whatever arrives at its input; a group,
-			// effect or output channel plays what arrives.
-			const uint32_t start = strip->hasSource() ? graph.inputLatency(source) : 0;
 			AutomationDelays delays;
-			delays.fader = graph.pathLatency(faderNode) - start;
+			delays.fader = graph.pathLatency(faderNode);
+			if (channel.type == TrackType::Instrument)
+				delays.instrument = graph.inputLatency(source);
 			delays.strip = delays.fader - fader->sectionsLatency();
-			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source) - start;
+			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source);
 			for (size_t slot = 0; slot < channel.slots.size() && slot < delays.slots.size(); ++slot)
 				if (const auto node = slotNodes.find(channel.slots[slot].id); node != slotNodes.end())
-					delays.slots.at(slot) = graph.inputLatency(node->second) - start;
+					delays.slots.at(slot) = graph.inputLatency(node->second);
 			strip->delayAutomation(delays);
+			if (delays.fader != 0)
+				program.faderDelays.emplace(channel.id, delays.fader);
 		}
+	}
+
+	void AudioEngine::followFaderWrites(const graph::TransportBlock& transport) noexcept
+	{
+		if (!transport.playing)
+			m_faderClock = {};
+		for (size_t s = 0; s < transport.segmentCount; ++s)
+		{
+			const graph::TransportSegment& segment = transport.segments[s];
+			TransportStamp& end = m_faderClock.end;
+			if (end.position != segment.position || end.locates != segment.locates || end.lap != segment.cycleLaps ||
+				end.arrangerJumps != segment.arrangerJumps)
+				m_faderClock.start = segment.position;
+			end = {true, segment.position + segment.frames, segment.cycleLaps, segment.arrangerJumps, segment.locates};
+		}
+		m_faderClockForWrites.writeBuffer() = m_faderClock;
+		m_faderClockForWrites.publish();
+	}
+
+	FaderWritePosition AudioEngine::faderWritePosition(ObjectId channel, const Json& transport)
+	{
+		if (!m_programs)
+			return {};
+		const Program* playing = m_programs->used();
+		const Program& program = playing != nullptr ? *playing : m_programs->latest();
+		const auto found = program.faderDelays.find(channel);
+		if (found == program.faderDelays.end())
+			return {};
+		FaderWritePosition at;
+		at.delay = found->second;
+		m_faderClockForWrites.update();
+		const FaderClock& clock = m_faderClockForWrites.readBuffer();
+		if (clock.end.playing && clock.end.lap == transport.at("laps").get<uint64_t>() &&
+			clock.end.locates == transport.at("locates").get<uint64_t>() &&
+			clock.end.arrangerJumps == transport.at("arrangerJumps").get<uint64_t>())
+		{
+			at.start = clock.start;
+			const int64_t position = transport.at("position").get<int64_t>() - at.delay;
+			if (position >= at.start)
+				at.position = position;
+		}
+		return at;
 	}
 
 	void AudioEngine::attachStrips(
@@ -3005,6 +3083,8 @@ namespace gnubase::engine
 					state, nullptr, panning, std::nullopt, silent, StripPart::Fader, lookAhead);
 			}
 			node.processor = fader;
+			sourceStrip->mixesClips(
+				channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None);
 			for (ChannelStrip* strip : {sourceStrip.get(), fader.get()})
 				strip->meterAt(m_meterPosition, channelCount(channel.format));
 			// Only a slot with an instrument shows MIDI activity: an empty one receives MIDI that nothing plays.
@@ -3582,7 +3662,7 @@ namespace gnubase::engine
 		m_monitors.clear();
 	}
 
-	std::vector<AudioEngine::Release> AudioEngine::releases()
+	std::vector<AudioEngine::Release> AudioEngine::releases(const graph::CompiledGraph& graph)
 	{
 		// Done once the audio thread started a program that has them; not needed if the instrument is gone or
 		// replaced, or the MIDI track, send or click came back.
@@ -3610,15 +3690,12 @@ namespace gnubase::engine
 			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {},
 				nullptr, {}};
 			release.departedSound = pending.departedSound;
+			release.delivered = pending.delivered;
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
 			{
 				release.staying.push_back(m_sequencers.at(source));
-				// A note its mute dropped doesn't sound on the instrument, though its sequencer holds it.
-				const auto state = m_channelStates.find(source);
-				release.passed.push_back(state != m_channelStates.end()
-						? InstrumentChannel::PassedNotes(state->second, &state->second->midiHeld)
-						: nullptr);
+				release.passed.push_back(graph.routedMidiNotes(source, pending.instrument));
 			}
 			for (const auto& entry : instrument.sends)
 				release.stayingSends.push_back(entry.second);
@@ -3651,10 +3728,16 @@ namespace gnubase::engine
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
 				source->liveControls()->addTo(live, true);
-			// In an MPE zone all of them share the manager channel.
+			// In an MPE zone all of them share its manager channel.
 			if (port.mpe->on())
 				for (uint16_t& bits : live)
-					bits = static_cast<uint16_t>(bits != 0 ? 1U << port.mpe->controlChannel(0) : 0U);
+				{
+					uint32_t managers = 0;
+					for (uint8_t channel = 0; channel < 16; ++channel)
+						if ((bits & (1U << channel)) != 0)
+							managers |= 1U << port.mpe->controlChannel(channel);
+					bits = static_cast<uint16_t>(managers);
+				}
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
@@ -3750,7 +3833,7 @@ namespace gnubase::engine
 						release.passed, release.stayingSounds);
 				else
 					release.channel->releaseNotesOf(*release.departed, release.staying, release.stayingSends,
-						release.passed, release.stayingSounds);
+						release.passed, release.stayingSounds, release.delivered);
 			for (size_t i = 0; i < program.sequencers.size(); ++i)
 				program.sequencers[i].second->playOn(program.destinations[i]);
 			m_started.store(program.generation, std::memory_order_release);
@@ -3789,6 +3872,7 @@ namespace gnubase::engine
 				program.tempo, program.signatures, program.sampleRate, arranger, program.generation,
 				m_sync.following());
 		graph::TransportBlock transport = m_transport.advance(block.frames, arranger, program.generation);
+		followFaderWrites(transport);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
 		const uint64_t stops = m_transport.stoppedRequests();
@@ -5719,6 +5803,8 @@ namespace gnubase::engine
 				require(frames >= 0, "frames must not be negative");
 				const audio::DummyDevice& device = requireDummy();
 				require(!device.running(), "the audio device is running");
+				const auto laps = m_transport.laps();
+				const auto turns = m_transport.arrangerJumps();
 				render(static_cast<uint64_t>(frames));
 				if (syncTransport(&context)) // punched in or out, or stopped after a punch out
 					context.emit("transport.changed", transportStatus());
@@ -5739,6 +5825,10 @@ namespace gnubase::engine
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);
+				const bool jumped = laps != m_transport.laps() || turns != m_transport.arrangerJumps();
+				if (m_waitsForFaderWrites &&
+					(m_waitsForFaderWrites() || (jumped && m_programs && !m_programs->latest().faderDelays.empty())))
+					context.call("automation.syncLaps");
 				Json result = status();
 				context.emit("audio.changed", result);
 				return result;
@@ -6603,12 +6693,17 @@ namespace gnubase::engine
 				end = std::max(end,
 					static_cast<time::Samples>(std::llround(std::min(eventEnd, static_cast<double>(g_maxPosition)))));
 			}
-			for (const RenderNote& note : channel.notes)
-				if (!note.repeated)
-					end = std::max(end, note.end);
-			for (const RenderController& controller : channel.controllers)
-				if (!controller.repeated)
-					end = std::max(end, controller.position);
+			for (const RenderChannel* plays : {&channel, channel.layerFeed.get()})
+			{
+				if (plays == nullptr)
+					continue;
+				for (const RenderNote& note : plays->notes)
+					if (!note.repeated)
+						end = std::max(end, note.end);
+				for (const RenderController& controller : plays->controllers)
+					if (!controller.repeated)
+						end = std::max(end, controller.position);
+			}
 		}
 		// Where the transport would clamp it to, so that a locate cues the voices where the cursor goes (#596).
 		return std::min(end, g_maxPosition);

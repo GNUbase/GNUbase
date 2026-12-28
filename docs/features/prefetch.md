@@ -16,7 +16,8 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   pre-fader inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's
   block. The fader's automation events, also those of a moved fader or the mute button, come from the source node, so
   they travel with the audio and are heard as late as the chain is ahead. A track keeps its chain in the device's block
-  while it monitors or is record-enabled, one of its insert editors is open, it has modulators, a side-chain input, a
+  while it monitors or is record-enabled, a channel or an output bus plays into it, with which its clips are lined up,
+  one of its insert editors is open, it has modulators, a side-chain input, a
   split insert, an external effect, an insert after the fader, whose automation comes from the source node in the same
   block, or automation of its sends or direct routes, or while meters measure the input (`meter.position`). Automation
   in a write mode doesn't keep it there yet, so moves that a plugin makes itself while its editor is closed are

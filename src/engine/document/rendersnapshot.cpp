@@ -149,16 +149,17 @@ namespace gnubase::engine
 		}
 
 		// The notes of a part that select a sound slot: notes of probability 0, muted notes and notes a muted drum
-		// sound or Solo Instrument silences select none.
+		// sound or Solo Instrument silences select none, nor do those that aren't among only, if given.
 		void addSlotNotes(const Project& project, const MidiPart& part, time::Ticks start, time::Ticks end,
 			const ArticulationMap& map, const std::map<ObjectId, size_t>& slots, const DrumMap* drums,
-			const std::bitset<g_drumSounds>& soloed, time::Samples delay, std::vector<SlotNote>& into)
+			const std::bitset<g_drumSounds>& soloed, time::Samples delay, const std::set<ObjectId>* only,
+			std::vector<SlotNote>& into)
 		{
 			const std::optional<int> trackChannel = midi::trackMidiChannel(project, part.track);
 			const std::map<ObjectId, std::vector<size_t>> addOns = midi::addOnSlots(map, part);
 			for (const auto& [id, note] : part.notes)
 				if (note.position < end - start && slots.count(id) != 0 && !note.mute && note.probability > 0.0 &&
-					soundPlays(drums, soloed, note.pitch))
+					soundPlays(drums, soloed, note.pitch) && (only == nullptr || only->count(id) != 0))
 				{
 					const SoundSlot& slot = map.slots.at(slots.at(id));
 					std::vector<const SoundSlot*> added;
@@ -462,7 +463,8 @@ namespace gnubase::engine
 		// Adds a part's notes and controllers, cut at the part's end, the notes as the chord track maps them if the
 		// track follows it (#173), then as the channel's MIDI modifiers, the part's velocity and the transposition it
 		// plays its notes with (#168, #896) at their start play them. follower is the part's track's.
-		// slotNotes, if any, gets the notes that select a sound slot of the track's articulation map. layer, if any,
+		// slotNotes, if any, gets the notes that select a sound slot of the track's articulation map, for a layer those
+		// that pass its filter. layer, if any,
 		// is a layered instrument's layer (#1854) that channel belongs to, and source the modifiers of the layered
 		// instrument's source: the notes and controllers play as the source plays them, through its modifiers, and
 		// those that pass the layer's filter play on, transposed by the layer's and through the modifiers of the
@@ -486,9 +488,8 @@ namespace gnubase::engine
 				std::max<time::Samples>(toSamples(project, end) + delay, 0), partId});
 			const DrumMap* map = notes.map;
 			const std::optional<int> trackChannel = notes.trackChannel;
-			if (slotNotes != nullptr && notes.articulations != nullptr && !notes.slots.empty())
-				addSlotNotes(
-					project, part, start, end, *notes.articulations, notes.slots, map, notes.soloed, delay, *slotNotes);
+			const bool selects = slotNotes != nullptr && notes.articulations != nullptr && !notes.slots.empty();
+			std::set<ObjectId> passed; // a layer's: the notes that pass its filter
 			// For the part's poly pressure, if it has any: the notes by key, and where each note that plays goes, its
 			// pitch and channel.
 			const bool pressures = std::any_of(part.controllers.begin(), part.controllers.end(),
@@ -512,12 +513,19 @@ namespace gnubase::engine
 				const uint64_t ownSeed = layer != nullptr ? midi::noteSeed(seed, layer->track) : 0;
 				if (layer != nullptr)
 				{
+					// A velocity that varies passes the filter and the layer's modifiers as it is drawn (playsOn).
+					const bool varies = note.velocityVariance != 0.0;
 					const int key = pitch + layer->transpose;
-					if (!layerPasses(*layer, pitch, midi::velocityToMidi1(velocity), played) || key < 0 || key > 127)
+					if (!layerPasses(
+							*layer, pitch, varies ? layer->velocityLow : midi::velocityToMidi1(velocity), played) ||
+						key < 0 || key > 127)
 						continue;
 					pitch = static_cast<uint8_t>(key);
-					if (!midi::modifyNote(own, ownSeed, pitch, velocity))
+					if (varies ? !midi::modifyPitch(own, ownSeed, pitch)
+							   : !midi::modifyNote(own, ownSeed, pitch, velocity))
 						continue;
+					if (selects)
+						passed.insert(id);
 				}
 				// A note moved before its part's start, or the project's, starts there, with its length: the part plays
 				// only what lies in it.
@@ -562,6 +570,15 @@ namespace gnubase::engine
 					rendered.roll.probability = note.probability;
 					rendered.roll.velocityVariance = note.velocityVariance;
 					rendered.roll.velocity = chain;
+					if (layer != nullptr)
+					{
+						rendered.roll.layerLow = layer->velocityLow;
+						rendered.roll.layerHigh = layer->velocityHigh;
+						rendered.roll.layerVelocity = midi::makeVelocityChain(own, ownSeed, velocity);
+						uint16_t first = 0;
+						if (rendered.playsOn(0, first))
+							rendered.velocity = first;
+					}
 				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
@@ -577,6 +594,9 @@ namespace gnubase::engine
 						channel.notes.back().startsWith |= initialBit(point.type);
 				}
 			}
+			if (selects)
+				addSlotNotes(project, part, start, end, *notes.articulations, notes.slots, map, notes.soloed, delay,
+					layer != nullptr ? &passed : nullptr, *slotNotes);
 			const size_t firstController = channel.controllers.size();
 			for (const auto& [id, controller] : part.controllers)
 			{
@@ -612,7 +632,7 @@ namespace gnubase::engine
 				channel.controllers.push_back({toSamples(project, start + controller.position) + delay, controller.type,
 					number, controller.value, midiChannel, controller.data, index, output,
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend,
-					id > midi::g_lastEventId});
+					id > midi::g_lastEventId, layer != nullptr});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 		}
@@ -1652,7 +1672,11 @@ namespace gnubase::engine
 			roll.velocity.base * (1.0 + (roll.velocityVariance * midi::rollChance(roll.seed, 2, pass)));
 		const auto v =
 			static_cast<uint16_t>(std::clamp<int64_t>(std::llround(varied), 0, static_cast<int64_t>(g_maxVelocity)));
-		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
+		if (!midi::applyVelocityChain(roll.velocity, v, playedVelocity))
+			return false;
+		const int midi1 = midi::velocityToMidi1(playedVelocity);
+		return midi1 >= roll.layerLow && midi1 <= roll.layerHigh &&
+			midi::applyVelocityChain(roll.layerVelocity, playedVelocity, playedVelocity);
 	}
 
 	void moveAudio(std::vector<RenderAudioEvent>& events, time::Samples by)
@@ -1711,10 +1735,155 @@ namespace gnubase::engine
 						source.enabled ? static_cast<float>(volumeGain(source.level)) : 0.0f, source.preFader});
 			return sideChain;
 		}
+
+		// Whether a track's own events and parts play: a frozen track's don't, its freeze file does.
+		bool playsTrack(const Project& project, ObjectId track)
+		{
+			const Track& found = project.trackById.at(track);
+			return found.enabled && !found.frozen;
+		}
+
+		// The layers whose source's parts play through its MIDI inserts below the divider (those above it play its
+		// input alone) or a mute lane: RenderChannel::layerFeed, by the layer's track. Before the channels have parts.
+		using LayerFeeds = std::map<ObjectId, std::shared_ptr<RenderChannel>>;
+		LayerFeeds makeLayerFeeds(
+			const Project& project, const RenderSnapshot& snapshot, const std::map<ObjectId, int>& trackChannel)
+		{
+			LayerFeeds layerFeeds;
+			const auto playsMuteLane = [&project](ObjectId track)
+			{
+				return !folderHas(project, track, &Track::mute) &&
+					std::any_of(project.automation.begin(), project.automation.end(),
+						[&project, track](const auto& each)
+						{
+							const AutomationLane& lane = each.second;
+							return lane.bus == 0 && lane.track == track &&
+								lane.target.type == AutomationTargetType::Mute && !lane.points.empty() &&
+								readsAutomation(lane, project.automationSettings);
+						});
+			};
+			for (const LayeredInstrument& layered : project.layered)
+			{
+				const RenderChannel& source = snapshot.channels[static_cast<size_t>(trackChannel.at(layered.source))];
+				midi::EffectRack inserts = source.midiInserts;
+				for (size_t slot = 0; slot < inserts.divider && slot < inserts.slots.size(); ++slot)
+					inserts.slots[slot] = midi::EffectSlot();
+				const bool changes = !inserts.bypass &&
+					std::any_of(inserts.slots.begin(), inserts.slots.end(),
+						[](const midi::EffectSlot& slot) { return slot.on && !slot.effect.empty(); });
+				if (!changes && !playsMuteLane(layered.source))
+					continue;
+				inserts.divider = 0;
+				for (const InstrumentLayer& layer : layered.layers)
+				{
+					const RenderChannel& to = snapshot.channels[static_cast<size_t>(trackChannel.at(layer.track))];
+					if (to.layerOf < 0 || !playsTrack(project, layer.track))
+						continue;
+					// The source's channel, which has no parts or lanes yet, without what isn't its own events' way to
+					// the layer: its sends, its drum sounds' outputs and what its input has been through already.
+					auto feed = std::make_shared<RenderChannel>(source);
+					feed->midiInserts = inserts;
+					feed->midiSends = {};
+					feed->midiSendOutputs = RenderChannel().midiSendOutputs;
+					feed->soundOutputs.clear();
+					for (LiveDrumNote& drum : feed->drumInput)
+						drum.output = 0;
+					feed->expressionInputs = {};
+					feed->expressesMidi = feed->overdubsExpression = feed->latchesExpression = false;
+					feed->expressionBypass = source.expressionBypass || to.expressionBypass;
+					feed->delay += to.delay;
+					layerFeeds[layer.track] = std::move(feed);
+				}
+			}
+			return layerFeeds;
+		}
+
+		// What an automation lane of a layered instrument's source plays on a layer, through its filter, or nothing.
+		// fed: the layer has a feed, which has the source's inserts and its mute.
+		std::optional<AutomationTarget> layerTarget(AutomationTarget target, const InstrumentLayer& layer, bool fed)
+		{
+			switch (target.type)
+			{
+			case AutomationTargetType::PolyPressure:
+				if (const int key = target.number + layer.transpose; key >= 0 && key <= 127)
+					target.number = static_cast<uint8_t>(key);
+				else
+					return std::nullopt;
+				[[fallthrough]];
+			case AutomationTargetType::Controller:
+			case AutomationTargetType::PitchBend:
+			case AutomationTargetType::ChannelPressure:
+				if (!passesChannel(layer, target.channel))
+					return std::nullopt;
+				break;
+			case AutomationTargetType::MidiEffect:
+				if (!fed || target.number >= midi::g_effectSlots)
+					return std::nullopt;
+				target.number = static_cast<uint8_t>(target.number + midi::g_feedSlots);
+				break;
+			case AutomationTargetType::Mute:
+				if (!fed)
+					return std::nullopt;
+				break;
+			default:
+				return std::nullopt;
+			}
+			return target;
+		}
+
+		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
+		void finishChannel(const Project& project, RenderChannel& channel, bool early)
+		{
+			if (channel.delay != 0)
+				moveAudio(channel.audioEvents, channel.delay);
+			if (early)
+				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+					startAtZero(*controllers);
+			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
+				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
+			// At one sample key switches come first (#175): at the project's start one can't come a sample before.
+			// They keep the order the track sent them in, whatever their pitch, so that the instrument ends in the
+			// slot the track sent last (#1521).
+			for (std::vector<RenderNote>* notes : {&channel.notes, &channel.preNotes})
+				std::stable_sort(notes->begin(), notes->end(),
+					[](const RenderNote& a, const RenderNote& b)
+					{
+						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch, -a.held) <
+							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch, -b.held);
+					});
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				std::stable_sort(controllers->begin(), controllers->end(),
+					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
+			addInitialExpressions(channel.notes, channel.expressions);
+			addInitialExpressions(channel.preNotes, channel.preExpressions);
+			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
+				std::stable_sort(expressions->begin(), expressions->end(),
+					[](const RenderExpression& a, const RenderExpression& b) { return a.position < b.position; });
+			// The parts by start; their controller events keep pointing at them.
+			std::vector<size_t> byStart(channel.midiParts.size());
+			std::iota(byStart.begin(), byStart.end(), size_t{0});
+			std::stable_sort(byStart.begin(), byStart.end(),
+				[&channel](size_t a, size_t b) { return channel.midiParts[a].start < channel.midiParts[b].start; });
+			std::vector<int32_t> moved(byStart.size());
+			std::vector<RenderPart> parts;
+			parts.reserve(byStart.size());
+			for (size_t i = 0; i < byStart.size(); ++i)
+			{
+				moved[byStart[i]] = static_cast<int32_t>(i);
+				parts.push_back(channel.midiParts[byStart[i]]);
+			}
+			channel.midiParts = std::move(parts);
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				for (RenderController& controller : *controllers)
+					if (controller.part >= 0)
+						controller.part = moved[static_cast<size_t>(controller.part)];
+			mergeControllerAutomation(project, channel);
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
-		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
+		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced,
+		const std::map<ObjectId, double>& liveFaders)
 	{
 		auto snapshot = std::make_unique<RenderSnapshot>();
 		snapshot->revision = revision;
@@ -1884,7 +2053,8 @@ namespace gnubase::engine
 				render.slots.push_back(
 					insertSlot(project, slot, slotIndex < channel.preFaderSlots, sideChainDestinations));
 			}
-			render.volume = volumeGain(channel.volume);
+			const auto liveFader = liveFaders.find(track.id);
+			render.volume = volumeGain(liveFader != liveFaders.end() ? liveFader->second : channel.volume);
 			render.pan = channel.pan;
 			render.stereoPanner = channel.panner;
 			render.panLeft = channel.panLeft;
@@ -2218,12 +2388,7 @@ namespace gnubase::engine
 			}
 		}
 
-		// A frozen track's events and parts don't play: its freeze file does.
-		const auto plays = [&project](ObjectId track)
-		{
-			const Track& found = project.trackById.at(track);
-			return found.enabled && !found.frozen;
-		};
+		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
 		for (const auto& [id, event] : project.audioEvents)
@@ -2290,8 +2455,10 @@ namespace gnubase::engine
 				played = std::move(looped);
 			return played;
 		};
-		std::map<ObjectId, std::vector<SlotNote>> slotNotes; // by track
-		std::set<ObjectId> early;                            // the layers' channels that play earlier by a delay
+		LayerFeeds layerFeeds = makeLayerFeeds(project, *snapshot, trackChannel);
+		std::map<ObjectId, std::vector<SlotNote>> slotNotes;      // by track
+		std::map<ObjectId, std::vector<SlotNote>> layerSlotNotes; // the source's, by the layer's track
+		std::set<ObjectId> early;                                 // the layers' channels that play earlier by a delay
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
@@ -2311,8 +2478,13 @@ namespace gnubase::engine
 									snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))];
 								// With the source's delay and the layer's own.
 								const time::Samples delay = channel.delay + to.delay;
-								compilePart(project, id, compiled, follower(part.track), to, delay, nullptr, &layer,
-									&channel.modifiers);
+								std::vector<SlotNote>& selecting = layerSlotNotes[layer.track];
+								if (const auto feed = layerFeeds.find(layer.track); feed != layerFeeds.end())
+									compilePart(
+										project, id, compiled, follower(part.track), *feed->second, delay, &selecting);
+								else
+									compilePart(project, id, compiled, follower(part.track), to, delay, &selecting,
+										&layer, &channel.modifiers);
 								if (delay < 0)
 									early.insert(to.id);
 							}
@@ -2356,6 +2528,19 @@ namespace gnubase::engine
 			}
 		}
 
+		// The layers get the source's key switches and other output events as they are, whatever their key and velocity
+		// ranges, transposition and modifiers: they select the instrument's articulation. The MIDI channels pass.
+		for (auto& [track, notes] : layerSlotNotes)
+		{
+			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(track))];
+			RenderChannel events;
+			addOutputEvents(project, notes, events);
+			const auto passes = [&channel](const auto& event) { return passesChannel(channel.layer, event.channel); };
+			std::copy_if(events.notes.begin(), events.notes.end(), std::back_inserter(channel.notes), passes);
+			std::copy_if(
+				events.controllers.begin(), events.controllers.end(), std::back_inserter(channel.controllers), passes);
+		}
+
 		std::map<ObjectId, Points> vcaCurves; // by the VCA fader's channel
 		// The mute curve of each MIDI track with a reading mute lane, as the lane plays on its own channel: a
 		// routed lane is gated with its track's curve (#2329).
@@ -2363,6 +2548,26 @@ namespace gnubase::engine
 		// A MIDI track's instrument lanes play on the instrument's channel (#639), after that track's own, so that
 		// its own lane of a parameter wins (channelAutomation plays the first lane of a target).
 		std::vector<RoutedLane> routed;
+		// The lanes of a layered instrument's source that play its layers too (#1854), after a layer's own: its MIDI
+		// automation, through the filter, and for a layer with a feed the parameters of the inserts there and the mute.
+		std::vector<std::pair<RenderChannel*, RenderAutomationLane>> layerLanes;
+		const auto playLayers = [&](ObjectId source, const RenderAutomationLane& lane)
+		{
+			for (const LayeredInstrument& layered : project.layered)
+				for (const InstrumentLayer& layer : layered.layers)
+				{
+					const auto index = static_cast<size_t>(trackChannel.at(layer.track));
+					if (layered.source != source || snapshot->channels[index].layerOf < 0 || !plays(layer.track))
+						continue;
+					const auto feed = layerFeeds.find(layer.track);
+					const bool fed = feed != layerFeeds.end();
+					const std::optional<AutomationTarget> target = layerTarget(lane.target, layer, fed);
+					if (!target)
+						continue;
+					layerLanes.emplace_back(fed ? feed->second.get() : &snapshot->channels[index], lane);
+					layerLanes.back().second.target = *target;
+				}
+		};
 		for (const auto& [id, lane] : project.automation)
 		{
 			if (lane.bus != 0)
@@ -2418,7 +2623,11 @@ namespace gnubase::engine
 				played.target.channel = static_cast<uint8_t>(*on);
 			// What the fader shows (automation.values): its own curve, without the VCA faders' below.
 			if (lane.target.type == AutomationTargetType::Volume)
+			{
 				snapshot->faders.emplace_back(track.channel, played);
+				if (liveFaders.count(lane.track) != 0)
+					continue; // leave the channel's own curve out before applying its VCA faders
+			}
 			if (vca)
 			{
 				vcaCurves[track.channel] = std::move(played.points);
@@ -2431,6 +2640,7 @@ namespace gnubase::engine
 			{
 				if (lane.target.type == AutomationTargetType::Mute && track.type == TrackType::Midi)
 					muteCurves.try_emplace(lane.track, played.points);
+				playLayers(lane.track, played);
 				snapshot->channels[static_cast<size_t>(channel->second)].automation.push_back(std::move(played));
 			}
 		}
@@ -2453,55 +2663,24 @@ namespace gnubase::engine
 			RenderAutomationLane lane = mergeRouted(group, muteCurves);
 			snapshot->channels[group.front()->channel].automation.push_back(std::move(lane));
 		}
+		for (auto& [to, lane] : layerLanes)
+			to->automation.push_back(std::move(lane));
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);
 		for (RenderChannel& channel : snapshot->channels)
+			finishChannel(project, channel, channel.delay < 0 || early.count(channel.id) != 0);
+		for (auto& [track, feed] : layerFeeds)
 		{
-			if (channel.delay != 0)
-				moveAudio(channel.audioEvents, channel.delay);
-			if (channel.delay < 0 || early.count(channel.id) != 0)
-				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-					startAtZero(*controllers);
-			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
-				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
-			// At one sample key switches come first (#175): at the project's start one can't come a sample before.
-			// They keep the order the track sent them in, whatever their pitch, so that the instrument ends in the
-			// slot the track sent last (#1521).
-			for (std::vector<RenderNote>* notes : {&channel.notes, &channel.preNotes})
-				std::stable_sort(notes->begin(), notes->end(),
-					[](const RenderNote& a, const RenderNote& b)
-					{
-						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch, -a.held) <
-							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch, -b.held);
-					});
-			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-				std::stable_sort(controllers->begin(), controllers->end(),
-					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
-			addInitialExpressions(channel.notes, channel.expressions);
-			addInitialExpressions(channel.preNotes, channel.preExpressions);
-			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
-				std::stable_sort(expressions->begin(), expressions->end(),
-					[](const RenderExpression& a, const RenderExpression& b) { return a.position < b.position; });
-			// The parts by start; their controller events keep pointing at them.
-			std::vector<size_t> byStart(channel.midiParts.size());
-			std::iota(byStart.begin(), byStart.end(), size_t{0});
-			std::stable_sort(byStart.begin(), byStart.end(),
-				[&channel](size_t a, size_t b) { return channel.midiParts[a].start < channel.midiParts[b].start; });
-			std::vector<int32_t> moved(byStart.size());
-			std::vector<RenderPart> parts;
-			parts.reserve(byStart.size());
-			for (size_t i = 0; i < byStart.size(); ++i)
-			{
-				moved[byStart[i]] = static_cast<int32_t>(i);
-				parts.push_back(channel.midiParts[byStart[i]]);
-			}
-			channel.midiParts = std::move(parts);
-			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-				for (RenderController& controller : *controllers)
-					if (controller.part >= 0)
-						controller.part = moved[static_cast<size_t>(controller.part)];
-			mergeControllerAutomation(project, channel);
+			finishChannel(project, *feed, feed->delay < 0);
+			// The mute stays with the feed; the layer's own strip plays the others.
+			RenderChannel& layer = snapshot->channels[static_cast<size_t>(trackChannel.at(track))];
+			const auto mute = std::stable_partition(feed->automation.begin(), feed->automation.end(),
+				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
+			std::move(mute, feed->automation.end(), std::back_inserter(layer.automation));
+			feed->automation.erase(mute, feed->automation.end());
+			feed->liveInput = snapshot->channels[static_cast<size_t>(layer.layerOf)].liveInput; // renderChordTrack's
+			layer.layerFeed = feed;
 		}
 		// Where the notes of a track's parts start, sorted. A frozen track's, and those of a MIDI track that solo
 		// silences, aren't on its channel, but modulators follow them all the same.
@@ -2510,17 +2689,19 @@ namespace gnubase::engine
 			const RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(id))];
 			const Track& track = project.trackById.at(id);
 			const bool absent = track.enabled && (track.frozen || (channel.quiet && channel.type == TrackType::Midi));
+			// Nor are those of a layer with a feed, whose notes are those before the source's inserts here.
+			const bool fed = channel.layerFeed != nullptr;
 			RenderChannel played;
 			played.modifiers = channel.modifiers;
 			// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
 			const time::Samples delay = delaySamples(project, project.channels.at(track.channel));
 			for (const auto& [partId, part] : project.midiParts)
 			{
-				if (!absent || part.mute || (midiSoloed && !soloed(project, partId)))
+				if ((!absent && !fed) || part.mute || (midiSoloed && !soloed(project, partId)))
 					continue;
 				const std::optional<MidiPart> changed = playedPart(part);
 				const MidiPart& compiled = changed.has_value() ? *changed : part;
-				if (part.track == id)
+				if (part.track == id && absent)
 					compilePart(project, partId, compiled, follower(id), played, delay, nullptr);
 				const RenderChannel& from = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
 				for (const LayeredInstrument& layered : project.layered)
@@ -2531,7 +2712,9 @@ namespace gnubase::engine
 									nullptr, &layer, &from.modifiers);
 			}
 			std::vector<int64_t> starts;
-			for (const RenderNote& note : absent ? played.notes : channel.notes)
+			if (!absent)
+				played.notes.insert(played.notes.end(), channel.notes.begin(), channel.notes.end());
+			for (const RenderNote& note : played.notes)
 				if (!note.keySwitch)
 					starts.push_back(note.start);
 			std::sort(starts.begin(), starts.end());

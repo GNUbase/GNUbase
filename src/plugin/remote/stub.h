@@ -81,6 +81,7 @@ namespace gnubase::plugin::remote
 		// false with the reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
 		{
+			const std::shared_ptr<void> context = editorContext();
 			const bool done = handleRequest(type, request, reply, error);
 			m_requestDone.store(true, std::memory_order_release);
 			return done;
@@ -189,11 +190,15 @@ namespace gnubase::plugin::remote
 		// [main] The Gui calls of the engine on an editor in a frame.
 		bool createEditor(Gui& gui, WindowApi api, bool floating);
 		bool showEditor(Gui& gui);
+		bool scaleEditor(Gui& gui, double scale);
+		std::shared_ptr<void> editorContext() const { return m_frame ? m_frame->threadContext() : nullptr; }
 		void fitFrame(const Gui& gui);
 		// EditorFrameListener
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
 		void frameResized(uint32_t width, uint32_t height) override;
 		void frameClosed() override;
+		void frameScaled(double scale) override;
+		void frameKey(const KeyEvent& key) override { guiKeyUnhandled(key); }
 		std::vector<uint8_t> ask(Message question, const Writer& body) const; // empty without an answer
 		bool closeHostMenu(Reader& request, std::string& error);
 		void serveTimers();
@@ -207,6 +212,7 @@ namespace gnubase::plugin::remote
 		EditorFrameFactory m_frames;
 		std::unique_ptr<EditorFrame> m_frame; // an embedded editor's; outlives the plugin, whose view is in it
 		bool m_framed = false;                // the editor has the frame as its parent
+		double m_scale = 1.0;                 // the editor's UI scale, on top of the monitor's
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;

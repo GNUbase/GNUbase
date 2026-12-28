@@ -103,6 +103,7 @@ add_executable(gnubase-tests
 	debugreports.cpp
 	delaycompensation_tests.cpp
 	device_tests.cpp
+	deviceparameters_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
 	drumeditor_ui_tests.cpp
@@ -341,6 +342,7 @@ add_executable(gnubase-tests
 	uiapp.cpp
 	uiapp.h
 	uiapp_tests.cpp
+	uifit_ui_tests.cpp
 	uiscripts_tests.cpp
 	uisettings_tests.cpp
 	uithemes_tests.cpp

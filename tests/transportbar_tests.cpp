@@ -176,9 +176,9 @@ TEST_CASE("the transport bar's buttons run the transport and show its state", "[
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
 
 	// Locators: 120 BPM at 48 kHz, so a quarter is 24000 samples.
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "1.3.1.0"; }));
-	CHECK(shows(app, "#right-locator") == "2.1.1.0");
-	CHECK(shows(app, "#locator-range") == "0.2.0.0");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0001.03.01.000"; }));
+	CHECK(shows(app, "#right-locator") == "0002.01.01.000");
+	CHECK(shows(app, "#locator-range") == "0000.02.00.000");
 	click(app, "#go-to-right");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 96000; }));
 	click(app, "#go-to-left");
@@ -815,14 +815,13 @@ TEST_CASE("a new transport panel takes the width of its sections", "[ui]")
 
 TEST_CASE("a new transport panel takes the width of the project it shows", "[ui]")
 {
-	// The locator and range displays grow with their text: in timecode, with the locators an hour out, the sections are
-	// wider than in bars and beats from the project start, the defaults the controls show before the engine answers.
+	// The locator and range displays grow with their text: with the locators at bars of five digits the sections are
+	// wider than from the project start, the defaults the controls show before the engine answers.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
-	checkPanelFits(
-		app, 0.5F, [&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "01:00:00:00"; });
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
+	checkPanelFits(app, 0.5F,
+		[&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "10001.01.01.000"; });
 }
 
 TEST_CASE("a transport panel closed right after its fit comes back as wide", "[ui]")
@@ -831,14 +830,13 @@ TEST_CASE("a transport panel closed right after its fit comes back as wide", "[u
 	// the width of the project it shows, wider than the controls' defaults.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	checkPanelFits(
 		app, 0.5F,
 		[&app]
 		{
 			const ui::Window* panel = app.appUi().transportPanel();
-			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+			return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 		},
 		true);
 }
@@ -855,17 +853,16 @@ namespace
 
 TEST_CASE("an open transport panel follows the width of its sections until the user sizes it", "[ui]")
 {
-	// In bars and beats from the project start the sections are narrower than in timecode with the locators an hour
-	// out; at a dp ratio of 0.5 both fit CI's 1024-pixel monitor.
+	// From the project start the sections are narrower than with the locators at bars of five digits; at a dp ratio of
+	// 0.5 both fit CI's 1024-pixel monitor.
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	checkPanelFits(app, 0.5F);
 	const int narrow = panelWidth(app);
 	const int left = app.shell().bounds(app.appUi().transportPanel()->id()).x;
 
-	// A time format picked later and the locators moved far out: the panel grows where it is.
-	app.call("project.set", {{"timeFormat", "timecode"}});
-	app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+	// The locators moved far out: the panel grows where it is.
+	app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) > narrow; }));
 	const int wide = panelWidth(app);
 	CHECK(app.shell().bounds(app.appUi().transportPanel()->id()).x == left);
@@ -887,14 +884,14 @@ TEST_CASE("an open transport panel follows the width of its sections until the u
 	hidden(Json::array());
 	REQUIRE(app.waitUntil([&] { return panelWidth(app) == wide; }));
 
-	// Sized by the user, it keeps its width: back in bars and beats it doesn't get narrower, also when it opens again.
+	// Sized by the user, it keeps its width: back at the start it doesn't get narrower, also when it opens again.
 	ui::Rect sized = app.shell().bounds(app.appUi().transportPanel()->id());
 	sized.width = wide + 40;
 	app.shell().setBounds(app.appUi().transportPanel()->id(), sized);
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
 	app.call("transport.set", {{"left", 0}, {"right", int64_t{48000} * 8}});
-	REQUIRE(
-		app.waitUntil([&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil(
+		[&app] { return shows(app, "#left-locator", app.appUi().transportPanel()->id()) == "0001.01.01.000"; }));
 	const auto settle = [&app] { app.waitUntil([] { return false; }, std::chrono::milliseconds(300)); };
 	settle();
 	CHECK(panelWidth(app) == wide + 40);
@@ -926,17 +923,17 @@ namespace
 		std::promise<void> m_release;
 	};
 
-	// A project whose transport controls are wider than their defaults: timecode, with the locators an hour out.
+	// A project whose transport controls are wider than their defaults: the locators at bars of five digits, and as far
+	// from each other, at 120 BPM.
 	void wideProject(test::UiApp& app)
 	{
-		app.call("project.set", {{"timeFormat", "timecode"}});
-		app.call("transport.set", {{"left", int64_t{48000} * 3600}, {"right", int64_t{48000} * 7200}});
+		app.call("transport.set", {{"left", int64_t{48000} * 20000}, {"right", int64_t{48000} * 40000}});
 	}
 
 	bool showsWideProject(test::UiApp& app)
 	{
 		const ui::Window* panel = app.appUi().transportPanel();
-		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "01:00:00:00";
+		return panel != nullptr && shows(app, "#left-locator", panel->id()) == "10001.01.01.000";
 	}
 
 	// Steps the shell for a while, adding the transport panel's width after every step.
@@ -1399,7 +1396,7 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	test::UiApp app({1024, 700});
 	showBar(app);
 	app.call("transport.locate", {{"position", 72000}}); // 1.5 seconds
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 	CHECK(shows(app, "#secondary-time") == "00:00:01:12");
 
 	// Leaving a display without typing changes nothing, also at a position off its rounded value.
@@ -1437,7 +1434,7 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	// The secondary format menu.
 	click(app, "#secondary-format");
 	click(app, "menuitem[slot=secondary][format=barsBeats]");
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "0001.04.01.000"; }));
 	CHECK(element(app, "menuitem[slot=secondary][format=barsBeats]").at("attributes").contains("checked"));
 	CHECK_FALSE(element(app, "menuitem[slot=secondary][format=timecode]").at("attributes").contains("checked"));
 	REQUIRE(app.waitUntil([&app]
@@ -1452,33 +1449,33 @@ TEST_CASE("the time displays show the cursor in their formats and take positions
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#secondary-time") == "72000"; }));
 	CHECK(shows(app, "#primary-time") == "0:00:01.500");
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 	app.call("history.undo"); // the project's time format is a project setting, undone as one
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0:00:01.500"; }));
 	app.call("history.redo");
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 
 	// Positions typed in the display's format.
 	type(app, "#primary-time", "3");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 192000; }));
 	type(app, "#secondary-time", "24000");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 24000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.2.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.02.01.000"; }));
 	type(app, "#left-locator", "2");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("left") == 96000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "2.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0002.01.01.000"; }));
 	type(app, "#right-locator", "4.3");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("right") == 336000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#right-locator") == "4.3.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#right-locator") == "0004.03.01.000"; }));
 	type(app, "#locator-range", "1");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("right") == 192000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#locator-range") == "1.0.0.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#locator-range") == "0001.00.00.000"; }));
 
 	// Text that isn't a position changes nothing and goes.
 	type(app, "#left-locator", "soon");
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(transport(app).at("left") == 96000);
-	CHECK(shows(app, "#left-locator") == "2.1.1.0");
+	CHECK(shows(app, "#left-locator") == "0002.01.01.000");
 }
 
 TEST_CASE("user frames in the transport's time displays use the user frame rate setting", "[ui]")
@@ -1714,7 +1711,7 @@ TEST_CASE("the tempo and signature fields set the project's first tempo and sign
 
 	// The displays follow the project's tempo: 1.5 seconds at 90 BPM are 2.25 quarters.
 	app.call("transport.locate", {{"position", 72000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.3.2.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.03.02.000"; }));
 
 	// Undo puts the tempo back, and the field follows.
 	app.call("history.undo");
@@ -1778,7 +1775,7 @@ TEST_CASE("the transport panel and the time display window", "[ui]")
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("cycle") == true; }));
 	REQUIRE(app.waitUntil([&app, id] { return checked(app, "#cycle", id); }));
 	app.call("transport.locate", {{"position", 96000}});
-	REQUIRE(app.waitUntil([&app, id] { return shows(app, "#primary-time", id) == "2.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app, id] { return shows(app, "#primary-time", id) == "0002.01.01.000"; }));
 	app.ui().key(std::nullopt, "F2");
 	CHECK(app.appUi().transportPanel() == nullptr);
 
@@ -1807,7 +1804,7 @@ TEST_CASE("the transport panel and the time display window", "[ui]")
 	const ui::WindowId window = display->id();
 	app.call("transport.locate", {{"position", 72000}});
 	INFO(element(app, "#time-display", window).dump());
-	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "0001.04.01.000"; }));
 	app.ui().click(window, at("#time-display"), ui::MouseButton::Right, 1, {});
 	click(app, "menuitem[format=samples]", window);
 	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "72000"; }));
@@ -2031,7 +2028,7 @@ TEST_CASE("the mouse wheel changes a display's value", "[ui]")
 	test::UiApp app({1024, 700});
 	showBar(app);
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "1.3.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0001.03.01.000"; }));
 
 	// A scroll sideways, as a touchpad or a tilt wheel sends, moves nothing.
 	app.ui().wheel(std::nullopt, at("#primary-time"), 1, 0);
@@ -2173,11 +2170,11 @@ TEST_CASE(
 	turnsBetweenEchoes(
 		app, holds, holder, runs, transports, [&app] { app.ui().wheel(std::nullopt, at("#primary-time"), 0, -1); });
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 72000; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.04.01.000"; }));
 
 	// Nudge Cursor: three bars.
 	app.call("transport.locate", {{"position", 0}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.01.01.000"; }));
 	turnsBetweenEchoes(app, holds, holder, runs, transports, [&app] { app.ui().key(std::nullopt, "Mod+Num+"); });
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 288000; }));
 
@@ -2284,7 +2281,7 @@ TEST_CASE("positions typed or wheeled past the largest project position stop the
 	app.call("project.set", {{"timeFormat", "barsBeats"}});
 	app.call("transport.locate", {{"position", 0}});
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == 0; }));
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "1.1.1.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#primary-time") == "0001.01.01.000"; }));
 	app.ui().wheel(std::nullopt, at("#primary-time"), 0, -1e13F);
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("position") == int64_t{24000} * 1000000000; }));
 	const int64_t beforeNaN = position(app);
@@ -2448,7 +2445,7 @@ TEST_CASE("the time display window shows beat counts only and changes its size",
 	REQUIRE(display != nullptr);
 	const ui::WindowId window = display->id();
 	app.call("transport.locate", {{"position", 72000}}); // 1.4.1.0
-	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "1.4.1.0"; }));
+	REQUIRE(app.waitUntil([&app, window] { return shows(app, "#time-display", window) == "0001.04.01.000"; }));
 	CHECK(hasClass(app, "#time-display", "size-1", window));
 	const ui::Size normal = app.shell().bounds(window).size();
 
@@ -2932,8 +2929,8 @@ TEST_CASE(
 	Rml::Element& time = drawn(*timeWindow, "#time-display");
 	Rml::Element& panel = drawn(*panelWindow, "#primary-time");
 	REQUIRE(panel.GetTagName() == "textdisplay");
-	REQUIRE(
-		app.waitUntil([&] { return value(bar) == "1.1.1.0" && value(panel) == value(bar) && !value(time).empty(); }));
+	REQUIRE(app.waitUntil(
+		[&] { return value(bar) == "0001.01.01.000" && value(panel) == value(bar) && !value(time).empty(); }));
 	app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
 	app.call("audio.start");
 	app.call("transport.play");
@@ -3006,8 +3003,8 @@ TEST_CASE(
 			CHECK(timeWindow->frames() == timeFrames + 1);
 		if (value(panel) != panelBefore)
 			CHECK(panelWindow->frames() == panelFrames + 1);
-		shown =
-			display.cursor() == 2.0 && value(bar) == "2.1.1.0" && value(panel) == value(bar) && value(time) != stopped;
+		shown = display.cursor() == 2.0 && value(bar) == "0002.01.01.000" && value(panel) == value(bar) &&
+			value(time) != stopped;
 	}
 	CHECK(shown);
 }
@@ -3076,7 +3073,7 @@ TEST_CASE(
 	"the pre-roll and post-roll section and the Transport menu switch the rolls and set their amounts (#583)", "[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F);
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}, {"preRollAmount", 48000}, {"postRollAmount", 24000}});
 
 	// Hidden until the setup pane shows it (reference manual p. 318).
@@ -3086,8 +3083,8 @@ TEST_CASE(
 	REQUIRE(visible(app, "#transport-bar [section=prePostRoll]"));
 
 	// The amounts as lengths in the primary time format: 120 BPM at 48 kHz, so a quarter is 24000 samples.
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0.2.0.0"; }));
-	CHECK(shows(app, "#post-roll-amount") == "0.1.0.0");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0000.02.00.000"; }));
+	CHECK(shows(app, "#post-roll-amount") == "0000.01.00.000");
 	type(app, "#pre-roll-amount", "0.1.0.0");
 	REQUIRE(waitFor(app, [](const Json& state) { return state.at("preRollAmount") == 24000; }));
 	app.ui().wheel(std::nullopt, at("#post-roll-amount"), 0, -1); // up: a beat longer
@@ -3134,12 +3131,12 @@ TEST_CASE("a wheel turn that the engine refuses leaves the display at the engine
 	"[ui]")
 {
 	test::UiApp app({1024, 700});
-	showBar(app);
+	showBar(app, 0.6F); // room for the rolls too
 	app.appUi().docking().setSectionHidden("project", "transport", "prePostRoll", false);
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(visible(app, "#transport-bar [section=prePostRoll]"));
 	app.call("transport.set", {{"left", 48000}, {"right", 96000}, {"preRollAmount", 48000}});
-	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0.2.0.0"; }));
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#pre-roll-amount") == "0000.02.00.000"; }));
 
 	// A billion beats, which injected input may turn, are far more pre-roll than transport.set takes (an hour at the
 	// highest sample rate): the engine refuses it, with no transport.changed. The UI asks for the transport instead.
@@ -3158,7 +3155,7 @@ TEST_CASE("a wheel turn that the engine refuses leaves the display at the engine
 			return binding.waiting("transport.set") == 0 && binding.waiting("transport.get") == 0;
 		}));
 	CHECK(transport(app).at("preRollAmount") == 48000);
-	CHECK(shows(app, "#pre-roll-amount") == "0.2.0.0");
+	CHECK(shows(app, "#pre-roll-amount") == "0000.02.00.000");
 	// Shown afresh in seconds, the amount the controls hold is the engine's: two beats, a second, not a billion.
 	app.call("project.set", {{"timeFormat", "seconds"}});
 	REQUIRE(app.waitUntil([&app] { return shows(app, "#left-locator") == "0:00:01.000"; }));

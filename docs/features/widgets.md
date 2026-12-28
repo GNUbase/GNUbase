@@ -141,6 +141,7 @@ attributes, through a data model or directly.
 - A click on an item is a click on that item, for the document to handle, and closes the menu. Escape and a click
   outside close it too. A `disabled` item gets `:disabled` and ignores clicks; `type="toggle"` makes an item checkable,
   as for buttons.
+- A menu is as wide as its longest label and its widest keys, with a gap between them (#3164).
 - A `<menu>` inside an item is its submenu, shown beside the item while the mouse is over it (pure RCSS:
   `menuitem:hover > menu`); a click on that item keeps the menu open. Once laid out, a submenu moves right of its
   item, its first item level with it, or left of the item where only that side has room, and then inside the window
@@ -187,6 +188,10 @@ attributes, through a data model or directly.
   bar there ([main-menu.md](main-menu.md)).
 
 ## Tooltips
+
+A text that a style sheet cuts off with an ellipsis (`text-overflow: ellipsis`) where it doesn't fit has a tooltip with
+all of it: alone, or after the element's title, "Quick Control 1: Ch 1 Oscillator 1 Cutoff". A drop-down list's selected
+text is such a text in the shared style sheet, as are the inspector's labels (#3169, #3170).
 
 An element's `title` attribute is its tooltip: when the mouse has rested 0.6 seconds over the element, or over one
 inside it without a title of its own, the document's `<tooltip>` shows the text 20 dp under the mouse, where it rests

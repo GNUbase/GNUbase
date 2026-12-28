@@ -218,6 +218,12 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	};
 	liveWith("monitor");
 	liveWith("recordEnable");
+	// The clips are lined up with the group that plays into the track.
+	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+	run(song.client, "channel.set", {{"channel", channel}, {"input", group}});
+	CHECK(song.prefetch().at("channels") == 0);
+	run(song.client, "channel.set", {{"channel", channel}, {"input", 0}});
+	CHECK(song.prefetch().at("channels") == 1);
 
 	// Its send may play, but not from a curve, which the send reads from the track's source node.
 	run(song.client, "channel.set",
@@ -291,6 +297,7 @@ TEST_CASE("edits, new levels and tracks that go live leave no gap while inserts 
 	Song song;
 	const auto [track, channel] = song.addTrack({0}, 0, 200000);
 	const ObjectId slot = song.insert(channel, "builtin:gainPan");
+	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
 	song.setLevel("high");
 	song.engine.waitForPrefetch(true);
 	run(song.client, "transport.play");
@@ -304,15 +311,19 @@ TEST_CASE("edits, new levels and tracks that go live leave no gap while inserts 
 	song.playUntil(52000);
 	run(song.client, "channel.set", {{"channel", channel}, {"monitor", false}});
 	song.playUntil(64000);
-	run(song.client, "plugin.remove", {{"slot", slot}}); // the last one: what ran ahead plays out all the same
+	run(song.client, "channel.set", {{"channel", channel}, {"input", group}}); // its clips get a node of their own
 	song.playUntil(80000);
-	song.setLevel("off");
+	run(song.client, "channel.set", {{"channel", channel}, {"input", 0}});
 	song.playUntil(92000);
+	run(song.client, "plugin.remove", {{"slot", slot}}); // the last one: what ran ahead plays out all the same
+	song.playUntil(108000);
+	song.setLevel("off");
+	song.playUntil(120000);
 	run(song.client, "audio.stop");
 	const Json status = run(song.client, "audio.get");
 	CHECK(status.at("playbackDropouts") == 0);
 	CHECK(status.at("prefetch").at("dropouts") == 0);
-	const std::vector<float> samples = song.captured(92000);
+	const std::vector<float> samples = song.captured(120000);
 	int64_t wrong = 0;
 	for (size_t i = 0; i < samples.size(); ++i)
 		wrong += samples[i] != ramp(static_cast<int64_t>(i)) ? 1 : 0;
