@@ -537,16 +537,17 @@
 		<div class="dialog-titlebar" data-i18n="sideChain.title">Side-Chain Routing</div>
 		<div class="sidechain-controls">
 			<label for="sidechain-input" data-i18n="sideChain.input">Plug-in Side-Chain Input</label>
-			<select id="sidechain-input" data-i18n-title="sideChain.inputTip"
+			<select id="sidechain-input" data-i18n-title="sideChain.inputTip" data-i18n-help="help.sideChainInput"
 				onchange="SideChainRouting.selectInput(document, element)"/>
 			<button type="toggle" id="sidechain-enabled" class="toggle text" data-i18n-title="sideChain.toggleTip"
-				data-i18n="sideChain.toggle" onchange="SideChainRouting.toggle(document, event)">Side-Chain</button>
+				data-i18n="sideChain.toggle" data-i18n-help="help.sideChainEnabled"
+				onchange="SideChainRouting.toggle(document, event)">Side-Chain</button>
 		</div>
 		<div id="sidechain-routes"/>
 		<div class="sidechain-add-row">
-			<select id="sidechain-add" data-i18n-title="sideChain.add"
+			<select id="sidechain-add" data-i18n-title="sideChain.add" data-i18n-help="help.sideChainAdd"
 				onchange="SideChainRouting.add(document, element)"/>
-			<button result="cancel" data-i18n="common.close">Close</button>
+			<button result="cancel" data-i18n="common.close" data-i18n-help="help.sideChainClose">Close</button>
 		</div>
 		<p id="sidechain-message"/>
 	</dialog>
