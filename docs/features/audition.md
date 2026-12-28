@@ -131,8 +131,9 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 - `tests/playback_tests.cpp`: preview gain and section edges within blocks, preserved gap timing, invalid and empty
   masks, with nonzero stereo audio in the muted gaps.
 - `tests/playback_tests.cpp`: an audition with an end announcing mode `off` once when it has played to there, also in
-  the middle of a block, and not before or without an end; an audition that replaced one before its end not ended by
-  the first's end; several tracks played together, sample by sample, and the errors of `tracks`.
+  the middle of a block, and not before or without an end, and also with no output bus; an audition that replaced one
+  before its end not ended by the first's end; several tracks played together, sample by sample, and the errors of
+  `tracks`.
 - `tests/audioparteditor_ui_tests.cpp`: the Audition button unchecking when its section has played, and playing the
   tracks of the events selected on two tracks.
 - `tests/playback_tests.cpp`: auditioning on the dummy device plays exactly the track's samples from the position, and

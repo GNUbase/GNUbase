@@ -926,6 +926,35 @@ TEST_CASE("an audition up to its end ends there and says so, once", "[integratio
 	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
 }
 
+TEST_CASE("an audition ends when the project has no output bus", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const TestTrack track = song.addTrack(2);
+	const ObjectId clip = song.addClip(writeRamp(dir, "stereo", 2, 4000));
+	song.add({track.id, 0, 0, 4000, 2}, clip);
+	const Json busses = run(song.client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("direction").get<std::string>() == "output")
+			run(song.client, "bus.remove", {{"bus", bus.at("id")}});
+	REQUIRE(run(song.client, "audio.ports").at("mainMix").is_null());
+
+	const auto announced = [&song]
+	{
+		std::vector<std::string> modes;
+		while (const auto message = song.client.poll())
+			if (const auto* event = std::get_if<gnubase::engine::Event>(&*message);
+				event != nullptr && event->name == "audition.changed")
+				modes.push_back(event->data.at("mode").get<std::string>());
+		return modes;
+	};
+	run(song.client, "audition.start", {{"track", track.id}, {"position", 100}, {"end", 500}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	run(song.client, "transport.get"); // after the update the engine posted
+	CHECK(announced() == std::vector<std::string>{"play", "off"});
+	CHECK(run(song.client, "audition.update").at("mode") == "off");
+}
+
 TEST_CASE("a looped audition repeats its section without a gap until it is stopped", "[integration]")
 {
 	const int blockSize = GENERATE(64, 1024); // a loop of several blocks, and several passes in a block

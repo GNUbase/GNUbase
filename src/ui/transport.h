@@ -212,6 +212,7 @@ namespace gnubase::ui
 		bool m_displayRead = false;              // ui.timeDisplay was read or changed
 		engine::RequestId m_sentDisplay = 0;     // the newest change of it that was sent
 		engine::RequestId m_sentTransport = 0;   // the newest change of the transport that a wheel turn sent
+		engine::RequestId m_sentRoom = 0;        // the newest control room level change that was sent
 		const Rml::Element* m_wheelOn = nullptr; // the display the wheel turned last
 		std::chrono::steady_clock::time_point m_wheelAt;
 		double m_wheelRest = 0.0; // of its turns that didn't make a whole step yet

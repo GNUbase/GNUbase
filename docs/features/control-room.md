@@ -149,7 +149,10 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   by default): while the control room is enabled with a phones channel, auditions and previews play on the phones
   channel at its level instead of on the control room channel's monitors ([audition.md](audition.md)). Exclusive Device
   Ports for Monitor Channels (`audio.controlRoomExclusiveMonitorPorts`, off by default): monitor channels take a device
-  port from every other channel, monitors included, instead of sharing it with them (p. 521).
+  port from every other channel, monitors included, instead of sharing it with them (p. 521). The page's other four
+  settings, Auto Disable Talkback Mode, Dim Cue during Talkback, Reference Level and Main Dim Volume (p. 1625), are in
+  the Control Room window, as Auto Disable Talkback, Dim Cues, Reference Level and Dim Volume (`autoDisableTalkback`,
+  `dimCues`, `referenceLevel` and `dimLevel`).
 - **Cue value dialog** (`resources/ui/cue-value.rml`, pp. 462, 531-532). One `<dialog>` document serves both: with its
   attribute `mode` "sends" it is Change Cue Sends Levels (pp. 531-532) for the channels selected in the mixers, with
   the cue mix's `slot`, or all of them with `all`, and OK sends `cue.applyToSends` `changeLevels` with the level and

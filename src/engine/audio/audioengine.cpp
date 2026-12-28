@@ -3996,9 +3996,8 @@ namespace gnubase::engine
 				for (uint32_t i = 0; i < block.frames; ++i)
 					program.monitorAudio[c][i] += listen[c][i] * (levelFrom + (step * static_cast<float>(i + 1)));
 		}
-		if (!program.auditionAudio.empty())
-			m_audition.process(program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()),
-				program.monitorPorts, block.frames);
+		m_audition.process(program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()),
+			program.monitorPorts, block.frames);
 		const bool previewPhones = program.controlRoom != nullptr && program.controlRoom->phonesPreview;
 		if (!previewPhones)
 			for (size_t c = 0; c < program.monitorAudio.size() && c < program.auditionAudio.size(); ++c)

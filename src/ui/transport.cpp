@@ -145,6 +145,8 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
 			[this](const engine::Event& event)
 			{
+				if (older(event.request, m_sentRoom))
+					return;
 				m_room = event.data;
 				show();
 			}));
@@ -212,7 +214,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired())
 					return;
-				if (result.ok())
+				if (result.ok() && !older(result.request, m_sentRoom))
 				{
 					m_room = result.value;
 					show();
@@ -845,7 +847,8 @@ namespace gnubase::ui
 		}
 		if (inside(target, root) && attribute(*target, "field") == "controlRoomLevel")
 		{
-			m_binding.send("controlRoom.set", {{"level", event.GetParameter<float>("value", 0.0F)}, {"save", false}});
+			m_sentRoom = m_binding.send(
+				"controlRoom.set", {{"level", event.GetParameter<float>("value", 0.0F)}, {"save", false}});
 			return;
 		}
 		// A display or field that the user changed, rather than the text field inside it.
@@ -1137,14 +1140,14 @@ namespace gnubase::ui
 		const bool roomShown = m_room.value("enabled", false) && m_showRoomVolume;
 		for (Rml::Element* element : all("#transport-control-room"))
 			element->SetClass("off", !roomShown);
-		const std::string roomLevel = widgets::format(static_cast<float>(m_room.value("level", 0.0)), 1);
+		const std::string roomLevel = widgets::format(static_cast<float>(m_room.value("level", 0.0)));
 		for (Rml::Element* element : all("[field=controlRoomLevel]"))
 		{
 			if (attribute(*element, "value") != roomLevel)
 				element->SetAttribute("value", roomLevel);
 			if (m_room.contains("referenceLevel"))
 				element->SetAttribute(
-					"default", widgets::format(static_cast<float>(m_room.at("referenceLevel").get<double>()), 1));
+					"default", widgets::format(static_cast<float>(m_room.at("referenceLevel").get<double>())));
 		}
 		if (Rml::Element* document = m_document.get())
 		{
