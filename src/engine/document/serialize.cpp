@@ -1091,12 +1091,15 @@ namespace gnubase::engine
 		json["sends"] = std::move(sends);
 		Json cueSends = Json::array();
 		if (channel.format != ChannelFormat::None)
+		{
+			json["cueSendsBypass"] = channel.cueSendsBypass;
 			for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
 			{
 				const CueSend& send = channel.cueSends[slot];
 				cueSends.push_back({{"cue", slot + 1}, {"on", send.on}, {"level", send.level}, {"pan", send.pan},
 					{"preFader", send.preFader}});
 			}
+		}
 		json["cueSends"] = std::move(cueSends);
 		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
 		Json pads = Json::array();
@@ -3690,6 +3693,8 @@ namespace gnubase::engine
 		{
 			if (channel.format == ChannelFormat::None)
 				return;
+			// Cue sends and their bypass came with #1865 and #191; older files have none.
+			channel.cueSendsBypass = item.value("cueSendsBypass", false);
 			for (const Json& send : item.value("cueSends", Json::array()))
 			{
 				const int cue = send.value("cue", 0);

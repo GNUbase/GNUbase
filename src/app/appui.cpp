@@ -2233,6 +2233,34 @@ namespace gnubase::app
 				openDialog(callingWindow(), "confirm.rml");
 				return engine::Json::object();
 			});
+		// Opens a dialog document over the calling document, as openDialog does: gnubase.ui.openDialog{name =
+		// "cue-value.rml", mode = "sends", slot = "1", all = "false"} shows resources/ui/cue-value.rml in the window of
+		// the document that called it, with the table's other members as the document's attributes for its Lua, each a
+		// string, a number or a boolean. The name is a file in resources/ui, not a path.
+		m_lua.addFunction("ui.openDialog",
+			[this](const engine::Json& parameters)
+			{
+				if (!parameters.is_object() || !parameters.contains("name") || !parameters.at("name").is_string())
+					throw std::invalid_argument("ui.openDialog needs a table with a string name");
+				const std::string name = parameters.at("name").get<std::string>();
+				if (name.find_first_of("/\\") != std::string::npos || name.find("..") != std::string::npos)
+					throw std::invalid_argument("ui.openDialog's name is a file in resources/ui, not a path: " + name);
+				std::vector<std::pair<std::string, std::string>> attributes;
+				for (const auto& item : parameters.items())
+				{
+					if (item.key() == "name")
+						continue;
+					const engine::Json& value = item.value();
+					if (!value.is_string() && !value.is_number() && !value.is_boolean())
+						throw std::invalid_argument(
+							"ui.openDialog takes a name and string, number or boolean attributes, "
+							"not " +
+							item.key() + " of another type");
+					attributes.emplace_back(item.key(), value.is_string() ? value.get<std::string>() : value.dump());
+				}
+				openDialog(callingWindow(), name.c_str(), attributes);
+				return engine::Json::object();
+			});
 		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{

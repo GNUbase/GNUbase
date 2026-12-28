@@ -6,12 +6,23 @@
      controlRoom commands, a drag's steps without saving them, and follows controlRoom.changed. The control room
      channel's section also has the metronome click's switch, level and pan, the AFL/PFL listen mode and its signal
      meter; every source select has its signal indicator, lit from controlRoom.meters. The Talk button latches on a
-     click and is momentary when held (ui.talkHold). -->
+     click and is momentary when held (ui.talkHold). A cue channel's section opens, on a right click, the cue mix
+     context menu (pp. 530-532), whose functions cue.applyToSends applies to the channels selected in the mixers;
+     Change Cue Sends Levels asks for its level and Relative Mode in the cue value dialog (cue-value.rml) first. -->
 <rml>
 <head>
 	<title>Control Room</title>
 	<style>
 		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#control-room-scroll
 		{
 			position: absolute;
 			left: 0;
@@ -89,6 +100,7 @@
 			"project.reset", "settings.changed"}
 		-- The markup shown, and whether the controls are being set, whose changes then aren't the user's.
 		local shown = nil
+		local shownMenus = nil
 		local filling = false
 		-- The last controlRoom.meters event's readings, for the signal meter and the source indicators.
 		local readings = nil
@@ -156,9 +168,36 @@
 				"</select>" .. indicator .. "</div>"
 		end
 
-		local function section(id, title, user, body)
-			return '<div class="room-section" room="' .. id .. '"><div class="room-title"' ..
-				(user and ' data-i18n-user=""' or "") .. ">" .. title .. "</div>" .. body .. "</div>"
+		local function section(id, title, user, body, menu)
+			return '<div class="room-section" room="' .. id .. '"' .. (menu and (' contextmenu="' .. menu .. '"') or "") ..
+				'><div class="room-title"' .. (user and ' data-i18n-user=""' or "") .. ">" .. title .. "</div>" ..
+				body .. "</div>"
+		end
+
+		-- A cue channel's context menu (reference manual pp. 530-532): the functions that apply to the channels
+		-- selected in the mixer, to this cue channel or to all of them.
+		local function cueMenu(slot, name)
+			local function item(all, action, label, tip)
+				return '<menuitem cue-slot="' .. slot .. '" cue-all="' .. tostring(all) .. '" cue-action="' .. action ..
+					'" title="' .. text(tip) .. '" onclick="ControlRoom.cueAction(document, event)">' .. text(label) ..
+					"</menuitem>"
+			end
+			local function items(all)
+				return item(all, "changeLevels", "changeLevels", "changeLevelsTip") ..
+					item(all, "useMixLevels", "useMixLevels", "useMixLevelsTip") ..
+					item(all, "usePanSettings", "usePanSettings", "usePanSettingsTip") .. "<menuseparator/>" ..
+					item(all, "activate", "activateSends", "activateSendsTip") ..
+					item(all, "deactivate", "deactivateSends", "deactivateSendsTip") ..
+					item(all, "reset", "resetSends", "resetSendsTip")
+			end
+			local function title(id, arguments)
+				return '<span data-i18n-user="">' .. escape(gnubase.ui.translate{id = id, arguments = arguments}) .. "</span>"
+			end
+			return '<menu id="cue-menu-' .. slot .. '">' ..
+				'<menuitem id="cue-' .. slot .. '-own">' ..
+					title("controlRoom.cueSelectedChannels", {name = name}) .. "<menu>" .. items(false) .. "</menu></menuitem>" ..
+				'<menuitem id="cue-' .. slot .. '-all">' ..
+					title("controlRoom.allCuesSelectedChannels") .. "<menu>" .. items(true) .. "</menu></menuitem></menu>"
 		end
 
 		local function markup(room, cues)
@@ -179,7 +218,9 @@
 			for i, mode in ipairs({"afl", "pfl"}) do
 				listenMode[i] = option(mode, text("listenMode." .. mode))
 			end
-			local rows = {section("room", text("channel"), false, '<div class="room-row">' ..
+			local rows = {}
+			local menus = {}
+			rows[#rows + 1] = section("room", text("channel"), false, '<div class="room-row">' ..
 				toggle("room", 0, "on", "on") .. toggle("room", 0, "listen", "listen", "listenTip") ..
 				toggle("room", 0, "dim", "dim", "dimTip") .. '<button id="reference-level" title="' ..
 				text("referenceTip") .. '" onclick="ControlRoom.reference(document)">' .. text("reference") ..
@@ -194,7 +235,7 @@
 				'<div class="room-row">' .. toggle("room", 0, "click", "click", "clickTip") .. "</div>" ..
 				level("room", 0, "clickLevel", "clickLevel", -144, 6) ..
 				pan("room", 0, "clickPan", "clickPan") ..
-				'<meter class="room-meter" min="-60" max="6" value="-60" peak="-60" rms="-60" room-meter=""/>')}
+				'<meter class="room-meter" min="-60" max="6" value="-60" peak="-60" rms="-60" room-meter=""/>')
 			if #room.phones > 0 then
 				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
 					toggle("phones", 1, "on", "on") .. toggle("phones", 1, "listen", "listen", "listenTip") .. "</div>" ..
@@ -219,7 +260,8 @@
 					level("cue", cue.slot, "level", "level", -144, 6) ..
 					level("cue", cue.slot, "talkbackLevel", "talkbackLevel", -144, 6) ..
 					level("cue", cue.slot, "clickLevel", "clickLevel", -144, 6) ..
-					pan("cue", cue.slot, "clickPan", "clickPan"))
+					pan("cue", cue.slot, "clickPan", "clickPan"), "cue-menu-" .. cue.slot)
+				menus[#menus + 1] = cueMenu(cue.slot, cue.name)
 			end
 			for _, input in ipairs({{"monitor", room.monitors}, {"phones", room.phones}, {"external", room.externals},
 				{"talkback", room.talkbacks}}) do
@@ -229,7 +271,7 @@
 						'<div class="room-row">' .. toggle(input[1], i, "phase", "phase", "phaseTip") .. "</div>")
 				end
 			end
-			return table.concat(rows)
+			return table.concat(rows), table.concat(menus)
 		end
 
 		-- The levels that Ctrl-click sets to the reference level (pp. 526-527).
@@ -241,11 +283,15 @@
 			local room = gnubase.controlRoom.get()
 			local cues = gnubase.project.get().cueMixes
 			document:SetClass("disabled", not room.enabled)
-			local rml = markup(room, cues)
+			local rml, menuRml = markup(room, cues)
 			filling = true
 			if rml ~= shown then
 				document:GetElementById("control-room-sections").inner_rml = rml
 				shown = rml
+			end
+			if menuRml ~= shownMenus then
+				document:GetElementById("control-room-menus").inner_rml = menuRml
+				shownMenus = menuRml
 			end
 			for _, control in ipairs(document:QuerySelectorAll("[room-field]")) do
 				local type, number = control:GetAttribute("room-type"), tonumber(control:GetAttribute("room-number"))
@@ -361,6 +407,36 @@
 			send(document, gnubase.controlRoom.set, {level = gnubase.controlRoom.get().referenceLevel})
 		end
 
+		-- Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends of the
+		-- channels selected in the mixers, for one cue channel or all of them. Change Cue Sends Levels opens the cue
+		-- value dialog first, which sends cue.applyToSends itself with the level and the Relative Mode.
+		function ControlRoom.applySends(slot, all, action)
+			local selected = gnubase.ui.projectSelection().channels
+			if not selected or #selected == 0 then
+				return
+			end
+			local parameters = {channels = selected, action = action}
+			if all then
+				parameters.allCues = true
+			else
+				parameters.cue = slot
+			end
+			send(ControlRoom.document, gnubase.cue.applyToSends, parameters)
+		end
+
+		function ControlRoom.cueAction(document, event)
+			local item = event.target_element
+			local slot = tonumber(item:GetAttribute("cue-slot"))
+			local all = item:GetAttribute("cue-all") == "true"
+			local action = item:GetAttribute("cue-action")
+			if action == "changeLevels" then
+				-- Change Cue Sends Levels asks for the level and Relative Mode in the cue value dialog (pp. 531-532).
+				gnubase.ui.openDialog{name = "cue-value.rml", mode = "sends", slot = tostring(slot), all = tostring(all)}
+				return
+			end
+			ControlRoom.applySends(slot, all, action)
+		end
+
 		-- The Talk button's press: the talkback goes on at once, and a hold (ui.talkHold seconds or longer) makes it
 		-- momentary, so it goes back to what it was when the button is let go; a shorter click latches it on or off
 		-- (reference manual p. 528). The hold is measured with fractions of a second, where os.time would count a
@@ -422,6 +498,7 @@
 		function ControlRoom.load(document)
 			ControlRoom.document = document
 			shown = nil
+			shownMenus = nil
 			ControlRoom.refresh(document)
 			for _, name in ipairs(events) do gnubase.on(name, ControlRoom.follow) end
 		end
@@ -435,12 +512,15 @@
 <body class="panel-window" data-i18n-help="help.dialog.controlRoom" onload="ControlRoom.load(document)"
 	onunload="ControlRoom.close()" onmouseup="ControlRoom.talkUp(document, event)"
 	data-i18n-document-title="controlRoom.title">
-	<div id="control-room-off" class="room-section">
-		<div class="room-row" data-i18n="controlRoom.disabled">The control room is disabled</div>
-		<button id="control-room-enable" onclick="gnubase.controlRoom.set{enabled = true}"
-			data-i18n="controlRoom.enable">Enable Control Room</button>
+	<div id="control-room-scroll">
+		<div id="control-room-off" class="room-section">
+			<div class="room-row" data-i18n="controlRoom.disabled">The control room is disabled</div>
+			<button id="control-room-enable" onclick="gnubase.controlRoom.set{enabled = true}"
+				data-i18n="controlRoom.enable">Enable Control Room</button>
+		</div>
+		<div id="control-room-sections"/>
+		<div id="control-room-message" class="room-section"/>
 	</div>
-	<div id="control-room-sections"/>
-	<div id="control-room-message" class="room-section"/>
+	<div id="control-room-menus"/>
 </body>
 </rml>
