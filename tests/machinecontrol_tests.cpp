@@ -220,6 +220,45 @@ TEST_CASE("Track Record Ready arms the audio tracks, and Read gets the position"
 	CHECK(sent == std::vector<std::vector<uint8_t>>{Setup::mmc(42, {0x01, 0x20, 0x00, 0x0A, 0x03, 0x19}, 0x07)});
 }
 
+TEST_CASE("Track Record Ready sets each track alone in a link group that links record enable", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	std::vector<uint64_t> channels;
+	channels.reserve(2);
+	for (int i = 0; i < 2; ++i)
+		channels.push_back(run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>());
+	run(client, "linkGroup.add", {{"channels", channels}, {"record", true}});
+	const auto armed = [&]
+	{
+		std::vector<bool> on;
+		const Json project = run(client, "project.get");
+		for (const uint64_t id : channels)
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == id)
+					on.push_back(channel.at("recordEnable").get<bool>());
+		return on;
+	};
+	// Each message ends with a Play, which shows when it was applied.
+	const auto apply = [&](std::vector<uint8_t> command)
+	{
+		command.push_back(0x02);
+		Setup::send(*deck, Setup::mmc(42, command));
+		REQUIRE(setup.wait([&] { return setup.playing(); }));
+		run(client, "transport.stop");
+	};
+	apply({0x40, 0x03, 0x4F, 0x01, 0x20}); // Write: only track 1
+	CHECK(armed() == std::vector<bool>{true, false});
+	apply({0x41, 0x04, 0x4F, 0x00, 0x40, 0x40}); // Masked Write: track 2 on
+	CHECK(armed() == std::vector<bool>{true, true});
+	apply({0x40, 0x03, 0x4F, 0x01, 0x40}); // Write: only track 2
+	CHECK(armed() == std::vector<bool>{false, true});
+	apply({0x41, 0x04, 0x4F, 0x00, 0x20, 0x20}); // Masked Write: track 1 on
+	apply({0x41, 0x04, 0x4F, 0x00, 0x40, 0x00}); // and track 2 off
+	CHECK(armed() == std::vector<bool>{true, false});
+}
+
 TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its timecode", "[integration]")
 {
 	Setup setup;
@@ -296,10 +335,46 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 
 	// Fewer tracks disarm those beyond them, and another device ID is another machine.
 	run(client, "sync.setMachine", {{"armed", {"2", "9"}}});
+	taken();
+	run(client, "sync.set", {{"machineControl", {{"tracks", 9}}}}); // disarms none
+	CHECK(taken().empty());
+	while (client.poll())
+	{
+	}
 	run(client, "sync.set", {{"machineControl", {{"tracks", 8}}}});
-	CHECK(run(client, "sync.machine").at("armed") == Json{"2"});
+	Json now = run(client, "sync.machine");
+	CHECK(now.at("armed") == Json{"2"});
+	CHECK(gnubase::test::waitForEvent(client, "sync.machineChanged") == now);
+	// The machine is told too, over all of the tracks it had: 9 was in the second byte.
+	CHECK(taken() == std::vector<std::vector<uint8_t>>{Setup::mmc(7, {0x40, 0x04, 0x4F, 0x02, 0x40, 0x00})});
+	while (client.poll())
+	{
+	}
 	run(client, "sync.set", {{"machineControl", {{"deviceId", 127}}}});
 	CHECK(run(client, "sync.machine") == off);
+	CHECK(gnubase::test::waitForEvent(client, "sync.machineChanged") == off);
+}
+
+TEST_CASE("the MMC Master Panel's machine is offline once its output is gone", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	run(client, "sync.set",
+		{{"machineControl", {{"input", "dummy/in/Deck"}, {"output", "dummy/out/Other"}, {"deviceId", 7}}}});
+	run(client, "audio.render", {{"frames", 64}});
+	run(client, "sync.setMachine", {{"online", true}});
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	Setup::send(*deck, Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00}, 0x07));
+	REQUIRE(setup.wait([&] { return run(client, "sync.machine").at("connected") == true; }));
+	while (client.poll())
+	{
+	}
+	setup.backend->removeLoopback("Other"); // within the second that an answer counts
+	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"armed", Json::array()}};
+	CHECK(setup.wait([&] { return run(client, "sync.machine").at("online") == false; }));
+	CHECK(run(client, "sync.machine") == off);
+	CHECK(gnubase::test::waitForEvent(
+			  client, "sync.machineChanged", [](const Json& data) { return data.at("online") == false; }) == off);
 }
 
 TEST_CASE("with MMC master, a play waits for linear timecode too", "[integration]")

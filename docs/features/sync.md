@@ -81,7 +81,8 @@ Following never changes the speed, which comes from the audio clock (word clock)
   from the last event's end. The published target of a chase that waits for its cue is such a time too, and the cue
   walks the same step. Playback that isn't on the chain (a triggered event that loops) moves back onto it.
 - **Drop Out Frames** (`dropOutFrames`, 1 to 100, default 10): after that many frames without a quarter frame,
-  playback stops.
+  playback stops. Timecode that ends before playback has started is forgotten after as many, so it doesn't start it any
+  more.
 - **Inhibit Restart ms** (`inhibitRestart`, 0 to 10000): after playback stopped, by a drop out or by the user, incoming
   timecode is ignored that long; then it has to lock again.
 - **Auto-Detect Frame Rate Changes** (`detectFrameRateChanges`): a change of the incoming frame count stops playback,
@@ -98,12 +99,13 @@ A start or a move doesn't happen where the audio tracks' disk streams aren't cue
 [Ableton Link](link.md) uses too): while one waits, it publishes where it will take playback (`target`) — about half a
 second ahead of the timecode, a whole number of blocks, kept fixed. The cue thread — or the offline render loop, before
 each block — cues the streams there and answers once their voices are buffered (`acknowledge`). Playback moves in the
-block where the timecode reaches the target, so that block plays from a voice waiting there instead of silence, counted
-as dropouts; until then the transport goes on as it is. If the answer comes after the timecode has passed the target, a
-new one is published further ahead, doubling the horizon at each late answer up to the cue's two-second window — a cue
-side that is always slower than the last horizon would never be answered in time — until playback has moved. If the
-timecode jumps back, away from the target, a target is published at the new place. A stop needs no cue and happens at
-once.
+block that starts nearest to where the timecode reaches the target, since the timecode's position varies by a sample
+from frame to frame and a tape can run a little fast or slow, so that block plays from a voice waiting there instead of
+silence, counted as dropouts; until then the transport goes on as it is. If the answer comes after the timecode has
+passed the target, a new one is published further ahead, doubling the horizon at each late answer up to the cue's
+two-second window — a cue side that is always slower than the last horizon would never be answered in time — until
+playback has moved. If the timecode jumps back, away from the target, a target is published at the new place. A stop
+needs no cue and happens at once.
 
 `status` in `sync.get` says whether playback is locked to the timecode (`locked`) and the frame rate it comes in at
 (`frameRate`, named as `project.set` `frameRate`, null while unlocked). The audio thread sets an atomic, and the cue
@@ -127,8 +129,9 @@ fps.
 
 The frame's end is where the tape was when that sample came in, and the samples of a block came in the device's input
 latency before it plays, and are heard its output latency after. So playback starts at the timecode's position at the
-end of the last frame plus the samples since then plus both latencies, to the sample (`SyncFollower::followLtc`).
-`recordShift` isn't part of it.
+end of the last frame plus the samples since then plus both latencies, to the sample (`SyncFollower::followLtc`), or as
+far off it as a tape that runs fast or slow drifts while the start waits for its cue. The reader counts at the device's
+sample rate, which can be another than the project's. `recordShift` isn't part of it.
 
 ## Receiving machine control
 
@@ -142,10 +145,11 @@ and sample rate, subframes as hundredths of a frame. Record Strobe (`06`) and Re
 punch in and out as the transport's record command does — recording starts, playback too if it stood, and a punch out
 leaves playback running. Write (`40`) and Masked Write (`41`) of the Track Record Ready field (`4F`) set the record
 enable of the audio tracks: the master's track 1 is the project's first audio track, and so on in the track list's
-order; tracks whose bytes a Write leaves out are off, and a Masked Write changes only the bits of its mask. Read (`42`)
-of the Selected Time Code (`01`) is answered (`F0 7F <deviceId> 07 01` hours minutes seconds frames subframes `F7`) with
-the position. A command the transport refuses (a locked recording, say) is logged and otherwise left alone. The other
-commands have no transport equivalent here and are ignored.
+order; tracks whose bytes a Write leaves out are off, and a Masked Write changes only the bits of its mask. Each track
+is set alone, also in a link group that links record enable. Read (`42`) of the Selected Time Code (`01`) is answered
+(`F0 7F <deviceId> 07 01` hours minutes seconds frames subframes `F7`) with the position. A command the transport
+refuses (a locked recording, say) is logged and otherwise left alone. The other commands have no transport equivalent
+here and are ignored.
 
 ## The MMC Master Panel
 
@@ -155,12 +159,13 @@ it, and `sync.machineChanged` announces every change.
 
 - **1, 2, 3, 4** ... and **A1, A2, TC, VD** (`armed`): the machine's tracks armed for recording, as many audio tracks as
   `machineControl.tracks` says, the two auxiliary tracks, timecode and video. A change sends MMC's Write of the Track
-  Record Ready field with the bitmap of all of them.
+  Record Ready field with the bitmap of all of them, and so does a smaller `machineControl.tracks` that leaves an
+  armed one out.
 - **Online** (`online`): the transport buttons work, which send Rewind (`05`), Fast Forward (`04`), Stop (`01`), Play
   (`02`) and Record Strobe (`06`) with `sync.machineCommand`. While it is online and the audio device runs, the cue
   thread has the machine asked for its Selected Time Code five times a second (`sync.pollMachine`), and its answers at
   `machineControl.input` are the panel's time display (`timecode`). Offline there, or after a second without an answer,
-  it shows Offline (`connected` false).
+  it shows Offline (`connected` false). An output that disappears switches it offline.
 
 Online and the armed tracks last until GNUbase quits or the output or the device ID changes, which is another machine.
 
@@ -213,24 +218,23 @@ full frame on the timecode input positions the follower, and MMC on the machine 
 
 `tests/syncinput_tests.cpp`: the follower locked to a `SyncGenerator` master at its exact position at every project
 frame rate, after more Lock Frames, and with a timecode before the start time; positioned by MTC's full-frame SysEx
-without locking — the cursor moves to its position while playback stands, and the quarter frames that follow lock;
-while locked, full frames alone neither move playback nor keep it going, so the drop-out stops it; it locks where the
-cue is when the cue side answers 50 blocks after the
-publication, and still at the published target when the answer comes beyond the first horizon; it publishes again
-where a jump back takes the timecode while a target is pending, and moves there within
-about the horizon; Drop Out Frames and Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate
-Changes on and off, and the change it announces (`takeRateChange`, and through the engine `sync.frameRateChanged` with
-its from and to); arranging to the timecode (the reference's example, p. 412): a start at 00:00:10:00 playing the
-first step at 10 s, a locate to 00:01:10:00 playing the second A at 10 s, the chain's turn at 00:02:00:00 left alone
-and a locate into the first C; and `sync.set` following quarter frames sent to a dummy loopback port through the dummy
-device, until they drop out, again after the device opens anew, and not from another input unless `mtcInput` is
-`all`, and following MTC's full-frame SysEx sent there the same way: the cursor moves to its position while playback
-stands, and quarter frames that follow lock playback. With the render loop answering each published
-chase, an audio track's ramp file renders through a lock and a jump
-of the master frame by frame, without silence where playback runs and without dropouts (#2318).
-`tests/rtcheck_tests.cpp` follows the engine's own timecode through
-a loopback under the RT checker: it locks, follows the cycle's jumps and stops when the timecode drops out.
-`tests/transport_tests.cpp`: a recording that waits for the punch in starts where following moves playback past it.
+without locking — the cursor moves to its position while playback stands, and the quarter frames that follow lock; while
+locked, full frames alone neither move playback nor keep it going, so the drop-out stops it; timecode that ends before
+the start time doesn't start playback; it locks where the cue is when the cue side answers 50 blocks after the
+publication, and still at the published target when the answer comes beyond the first horizon; it publishes again where
+a jump back takes the timecode while a target is pending, and moves there within about the horizon; Drop Out Frames and
+Inhibit Restart; a jump of the master, a stop here and Auto-Detect Frame Rate Changes on and off, and the change it
+announces (`takeRateChange`, and through the engine `sync.frameRateChanged` with its from and to); arranging to the
+timecode (the reference's example, p. 412): a start at 00:00:10:00 playing the first step at 10 s, a locate to
+00:01:10:00 playing the second A at 10 s, the chain's turn at 00:02:00:00 left alone and a locate into the first C; and
+`sync.set` following quarter frames sent to a dummy loopback port through the dummy device, until they drop out, again
+after the device opens anew, and not from another input unless `mtcInput` is `all`, and following MTC's full-frame SysEx
+sent there the same way: the cursor moves to its position while playback stands, and quarter frames that follow lock
+playback. With the render loop answering each published chase, an audio track's ramp file renders through a lock and a
+jump of the master frame by frame, without silence where playback runs and without dropouts (#2318).
+`tests/rtcheck_tests.cpp` follows the engine's own timecode through a loopback under the RT checker: it locks, follows
+the cycle's jumps and stops when the timecode drops out. `tests/transport_tests.cpp`: a recording that waits for the
+punch in starts where following moves playback past it.
 
 `tests/midioutput_tests.cpp`: the generator's clock from the project start across blocks, from within a sixteenth, with
 Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC's
@@ -258,19 +262,21 @@ one — short or too long — and an abort when another status byte ends it.
 
 `tests/ltc_tests.cpp` makes LTC as audio: `LtcReader` at every frame rate and at 44.1 to 192 kHz, with the sample each
 frame ends at, from a tape that is noisy, rounded, quiet, upside down and off speed, nothing from noise and silence, and
-again after a cut; the follower locked where the tape is heard, both latencies included, and stopped when it ends; and
-`sync.set` with `timecode` `ltc` following a file that is auditioned into the dummy device's loopback at the second
-input, to the sample.
+again after a cut; the follower locked where the tape is heard, both latencies included, at 25 and 29.97 fps and from a
+slow tape, and stopped when it ends; a tape that ends before the start time or during the cue, which starts nothing; LTC
+read with the device at another sample rate than the project; and `sync.set` with `timecode` `ltc` following a file that
+is auditioned into the dummy device's loopback at the second input, to the sample.
 
 `tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControlInput`), sent to
 a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the transport, the
 locate moves the cursor to the timecode's position at the project's frame rate, start time and sample rate; a command
 for another device id, one from another input, and a locate that isn't the target-point form are ignored; Record Strobe
-and Record Exit start and end recording as `transport.record` does; Write and Masked Write arm the audio tracks, cut
-short messages and other fields do nothing, and Read gets the position; and without a machine control input, with MMC
-Slave Active off or at the port of the machine's responses nothing comes in. Also the MMC Master Panel's machine: the
-bytes of its armed tracks and commands, what is refused offline and without an output, its timecode from the polls'
-answers, gone after a second without one, and another device ID starting afresh.
+and Record Exit start and end recording as `transport.record` does; Write and Masked Write arm the audio tracks, linked
+ones each alone, cut short messages and other fields do nothing, and Read gets the position; and without a machine
+control input, with MMC Slave Active off or at the port of the machine's responses nothing comes in. Also the MMC Master
+Panel's machine: the bytes of its armed tracks and commands, what is refused offline and without an output, its timecode
+from the polls' answers, gone after a second without one or with its output, fewer tracks, and another device ID
+starting afresh.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
 shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and

@@ -100,7 +100,7 @@ namespace gnubase::engine
 		m_last = at;
 	}
 
-	time::Samples SyncFollower::followLtc(const float* samples, int64_t blockStart, uint32_t frames,
+	time::Samples SyncFollower::followLtc(const float* samples, double deviceRate, int64_t blockStart, uint32_t frames,
 		uint32_t inputLatency, uint32_t latency, bool playing, time::Samples position, double sampleRate,
 		time::FrameRate projectRate, double startTime, const FollowOptions& options) noexcept
 	{
@@ -111,7 +111,7 @@ namespace gnubase::engine
 		bool received = false;
 		for (uint32_t i = 0; samples != nullptr && i < frames; ++i)
 		{
-			if (!m_ltc.push(samples[i], sampleRate))
+			if (!m_ltc.push(samples[i], deviceRate))
 				continue;
 			const int64_t at = blockStart + i - m_ltc.age();
 			if (at < m_ignoreUntil)
@@ -200,6 +200,7 @@ namespace gnubase::engine
 			m_ignoreUntil = ignoreUntil;
 			m_block = blockStart;
 		};
+		const bool droppedOut = static_cast<double>(blockStart - m_last) > options.dropOutFrames * 4.0 * perQuarter;
 		if (m_locked)
 		{
 			if (!playing) // stopped here: the timecode has to lock again
@@ -207,14 +208,19 @@ namespace gnubase::engine
 				stop();
 				return g_keep;
 			}
-			if (static_cast<double>(blockStart - m_last) > options.dropOutFrames * 4.0 * perQuarter ||
-				(options.detectRateChanges && m_code != m_lockedCode))
+			if (droppedOut || (options.detectRateChanges && m_code != m_lockedCode))
 			{
 				if (options.detectRateChanges && m_code != m_lockedCode)
 					m_rateChange.store((m_lockedCode << 8) | m_code, std::memory_order_release);
 				stop();
 				return g_stop;
 			}
+		}
+		else if (droppedOut) // it ended before playback started: it doesn't run on to a start any more
+		{
+			m_known = false;
+			m_run = 0;
+			m_piece = -1;
 		}
 		if (!m_known)
 		{

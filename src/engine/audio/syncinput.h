@@ -49,11 +49,12 @@ namespace gnubase::engine
 			const FollowOptions& options) noexcept;
 
 		// The same for linear timecode (LTC): samples is the block of the audio input it comes in at, null for none.
-		// What the input's first sample carries sounded inputLatency frames before the block starts. LTC has no full
-		// frames, so this never returns g_locate.
-		time::Samples followLtc(const float* samples, int64_t blockStart, uint32_t frames, uint32_t inputLatency,
-			uint32_t latency, bool playing, time::Samples position, double sampleRate, time::FrameRate projectRate,
-			double startTime, const FollowOptions& options) noexcept;
+		// They come at deviceRate, which can be another than the project's sampleRate. What the input's first sample
+		// carries sounded inputLatency frames before the block starts. LTC has no full frames, so this never returns
+		// g_locate.
+		time::Samples followLtc(const float* samples, double deviceRate, int64_t blockStart, uint32_t frames,
+			uint32_t inputLatency, uint32_t latency, bool playing, time::Samples position, double sampleRate,
+			time::FrameRate projectRate, double startTime, const FollowOptions& options) noexcept;
 
 		// Audio thread, with follow() having returned g_locate: where the cursor goes.
 		time::Samples locateTarget() const noexcept { return m_target; }

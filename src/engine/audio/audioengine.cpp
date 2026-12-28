@@ -3702,8 +3702,8 @@ namespace gnubase::engine
 		}
 		m_playback.beginBlock();
 		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
-		m_sync.follow(m_midi.timecode(), block.inputs, format.inputChannels, static_cast<int64_t>(block.position),
-			block.frames, m_inputLatency.load(std::memory_order_relaxed),
+		m_sync.follow(m_midi.timecode(), block.inputs, format.inputChannels, format.sampleRate,
+			static_cast<int64_t>(block.position), block.frames, m_inputLatency.load(std::memory_order_relaxed),
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
 			program.startTime, arranger);
 		if (!m_offline)
@@ -5905,8 +5905,8 @@ namespace gnubase::engine
 		if (starts && m_sync.mmcMaster())
 		{
 			// MMC master (reference manual p. 1513): the machine gets a locate to where playback starts and play.
-			// While following MIDI timecode, playback then starts where the timecode locks, not on the internal
-			// clock; with the source internal it starts here as well.
+			// While following timecode, playback then starts where the timecode locks, not on the internal clock; with
+			// the source internal it starts here as well.
 			const RenderSnapshot& snapshot = m_snapshots.latest();
 			if (!m_sync.mmcLocate(
 					m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||

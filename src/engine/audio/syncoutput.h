@@ -116,10 +116,11 @@ namespace gnubase::engine
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
 		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
 		// transport (SyncFollower), and while it follows linear timecode, the block of the audio input it comes in at
-		// (of the device's inputs) does; the latencies are the device's, in frames. While arranger mode plays a chain
+		// (of the device's inputs, at deviceRate) does; the latencies are the device's, in frames. While arranger mode
+		// plays a chain
 		// (plan), the timecode is a time along the chain, not a project position: it is compared with where the
 		// transport is along the chain, and playback moves to the step, repeat and position it falls at (pp. 412-413).
-		void follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels,
+		void follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels, double deviceRate,
 			int64_t blockStart, uint32_t frames, uint32_t inputLatency, uint32_t latency, Transport& transport,
 			double sampleRate, time::FrameRate rate, double startTime, const ArrangerPlan* plan) noexcept;
 
@@ -222,6 +223,8 @@ namespace gnubase::engine
 		// Command thread: the machine that the MMC Master Panel controls. The armed tracks by their bit in MMC's
 		// standard track bitmap: 0 video, 2 timecode, 3 and 4 the auxiliary tracks, from 5 on the audio tracks.
 		using MachineTracks = std::bitset<5 + g_maxMachineTracks>;
+		// MMC's Write of the Track Record Ready field: the bitmap of the armed tracks, with that many audio tracks.
+		static audio::MidiMessage trackRecordReady(uint8_t deviceId, const MachineTracks& armed, size_t tracks);
 		MachineTracks m_machineArmed;
 		std::atomic<bool> m_machineOnline{false};                // the cue thread polls the machine
 		std::chrono::steady_clock::time_point m_machinePolled;   // cue thread

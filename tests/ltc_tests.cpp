@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
@@ -188,10 +189,20 @@ TEST_CASE("what isn't LTC is no timecode, and LTC is read again after a gap", "[
 TEST_CASE("the follower locks to LTC where the tape is heard, and stops when it ends", "[unit]")
 {
 	// The tape starts at 01:00:10:00, the project at 01:00:00:00, and the device takes 300 frames in and 500 out.
-	constexpr uint32_t block = 512;
+	const uint32_t block = GENERATE(512U, 2048U);
 	constexpr uint32_t in = 300;
 	constexpr uint32_t out = 500;
-	const std::vector<float> tape = ltc(int64_t{3610} * 25, 100, time::g_fps25, 48000.0);
+	// At 29.97 fps a frame is 1601.6 samples long, and a slow tape falls behind the audio clock: both are off the
+	// blocks that the start waits for its cue in.
+	const auto [rate, speed] =
+		GENERATE(std::pair{time::g_fps25, 1.0}, std::pair{time::g_fps30PullDown, 1.0}, std::pair{time::g_fps25, 0.999});
+	const int start = GENERATE(range(0, 20)); // where its frames end in the blocks
+	const int64_t first = time::toFrameNumber({false, 1, 0, 10, 0}, rate) + start;
+	const int64_t lead = int64_t{97} * start;
+	CAPTURE(block, time::frameRateName(rate), speed, first);
+	std::vector<float> tape = ltc(first, 100, rate, 48000.0, speed);
+	tape.insert(tape.begin(), static_cast<size_t>(lead), 0.0F);
+	const double frame = 48000.0 / time::realRate(rate);
 	SyncFollower follower;
 	FollowOptions options;
 	options.dropOutFrames = 5;
@@ -205,15 +216,18 @@ TEST_CASE("the follower locks to LTC where the tape is heard, and stops when it 
 		for (size_t i = 0; i < block && static_cast<size_t>(at) + i < tape.size(); ++i)
 			samples[i] = tape[static_cast<size_t>(at) + i];
 		const int64_t to = follower.followLtc(
-			samples.data(), at, block, in, out, playing, position, 48000.0, time::g_fps25, 3600.0, options);
+			samples.data(), 48000.0, at, block, in, out, playing, position, 48000.0, rate, 3600.0, options);
 		if (to >= 0)
 		{
 			CHECK(lockedAt == -1); // it runs with the tape from then on, without another move
 			lockedAt = at;
 			playing = true;
 			position = to;
-			CHECK(std::abs(position - (480000 + at + in + out)) <= 1);
-			CHECK(follower.lockedCode() == 1);
+			// A slow tape drifts on over the half second that the cue takes.
+			const double heard = ((static_cast<double>(first) * frame) - (3600.0 * 48000.0)) +
+				(static_cast<double>(at + in + out - lead) * speed);
+			CHECK(std::abs(static_cast<double>(position) - heard) <= 2.0 + ((1.0 - speed) * (24000 + (2 * block))));
+			CHECK(follower.lockedCode() == (rate == time::g_fps25 ? 1 : 3));
 		}
 		else if (to == SyncFollower::g_stop)
 		{
@@ -229,9 +243,38 @@ TEST_CASE("the follower locks to LTC where the tape is heard, and stops when it 
 	REQUIRE(lockedAt >= 0);
 	CHECK(lockedAt < 48000);
 	REQUIRE(stoppedAt >= 0);
-	CHECK(stoppedAt - static_cast<int64_t>(tape.size()) > int64_t{4} * 1920);
-	CHECK(stoppedAt - static_cast<int64_t>(tape.size()) <= (int64_t{5} * 1920) + (int64_t{2} * block));
+	const auto silence = static_cast<double>(stoppedAt - static_cast<int64_t>(tape.size()));
+	CHECK(silence > 4.0 * frame);
+	CHECK(silence <= (5.0 * frame) + (2.0 * block));
 	CHECK(!follower.locked());
+}
+
+TEST_CASE("a tape that ended before playback started doesn't start it", "[unit]")
+{
+	// It ends a second before the project starts, or while the start in the project waits for its cue.
+	const auto [first, count] = GENERATE(std::pair{int64_t{3598} * 25, 25}, std::pair{int64_t{3610} * 25, 8});
+	CAPTURE(first, count);
+	constexpr uint32_t block = 512;
+	const std::vector<float> tape = ltc(first, count, time::g_fps25, 48000.0);
+	SyncFollower follower;
+	FollowOptions options;
+	options.dropOutFrames = 5;
+	bool published = false;
+	for (int64_t at = 0; at < int64_t{4} * 48000; at += block)
+	{
+		std::vector<float> samples(block, 0.0F);
+		for (size_t i = 0; i < block && static_cast<size_t>(at) + i < tape.size(); ++i)
+			samples[i] = tape[static_cast<size_t>(at) + i];
+		REQUIRE(follower.followLtc(samples.data(), 48000.0, at, block, 0, 0, false, 0, 48000.0, time::g_fps25, 3600.0,
+					options) == SyncFollower::g_keep);
+		if (const auto [target, sequence] = follower.chase().target(); sequence != 0)
+		{
+			published = true;
+			follower.chase().acknowledge(sequence, target);
+		}
+	}
+	CHECK(published == (count == 8));
+	CHECK(follower.chase().target().second == 0); // nothing waits any more
 }
 
 TEST_CASE("external sync follows LTC that comes in at an audio input", "[integration]")
@@ -280,4 +323,30 @@ TEST_CASE("external sync follows LTC that comes in at an audio input", "[integra
 	run(client, "audio.render", {{"frames", 144000}});
 	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
 	CHECK(run(client, "transport.get").at("playing") == false);
+}
+
+TEST_CASE("LTC is read at the device's sample rate where the project has another", "[integration]")
+{
+	const int deviceRate = GENERATE(44100, 96000);
+	CAPTURE(deviceRate);
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio tape;
+	tape.channels = 1;
+	tape.sampleRate = 48000; // the project's, so that the audition plays the samples as they are
+	tape.samples = ltc(int64_t{10} * 24, 72, time::g_fps24, deviceRate);
+	const std::filesystem::path file = dir.path() / "tape.wav";
+	gnubase::test::writeWav(file, tape);
+
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 256}, {"sampleRate", deviceRate}, {"outputLatency", 256}, {"loopback", true}});
+	REQUIRE(run(client, "project.get").at("sampleRate") == 48000);
+	REQUIRE(run(client, "audio.get").at("device").at("sampleRate") == deviceRate);
+	run(client, "sync.set", {{"sources", {{"externalSync", true}, {"timecode", "ltc"}}}});
+	run(client, "audio.render", {{"frames", 256}}); // the settings reach the audio thread
+	run(client, "audition.start",
+		{{"file", file.u8string()}, {"position", 0}, {"end", static_cast<int64_t>(tape.samples.size())}});
+	run(client, "audio.render", {{"frames", 2 * deviceRate}});
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "24"}});
 }

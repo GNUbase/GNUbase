@@ -497,6 +497,8 @@ namespace gnubase::engine
 		Json settings = changedBy(defaultSettings(), setup);
 		if (settings == m_settings)
 			return;
+		const Json machineBefore = machine();
+		const auto tracksBefore = m_settings.at("machineControl").at("tracks").get<size_t>();
 		m_settings = std::move(settings);
 		Config& config = m_config.writeBuffer();
 		config = Config{};
@@ -519,10 +521,10 @@ namespace gnubase::engine
 			m_midi->followTimecode(input == "all" ? std::string() : input);
 		}
 		findLtcInput();
-		const Json& machine = m_settings.at("machineControl");
-		m_mmcActive = machine.at("active").get<bool>();
-		const auto output = machine.at("output").get<std::string>();
-		const auto deviceId = machine.at("deviceId").get<uint8_t>();
+		const Json& control = m_settings.at("machineControl");
+		m_mmcActive = control.at("active").get<bool>();
+		const auto output = control.at("output").get<std::string>();
+		const auto deviceId = control.at("deviceId").get<uint8_t>();
 		if (output != m_mmcOutput || deviceId != m_mmcDeviceId)
 		{
 			m_mmcOutput = output;
@@ -532,17 +534,26 @@ namespace gnubase::engine
 			m_machineTimecode.clear();
 			m_machineOnline.store(false, std::memory_order_relaxed);
 		}
-		for (size_t bit = g_firstAudioBit + machine.at("tracks").get<size_t>(); bit < m_machineArmed.size(); ++bit)
+		const MachineTracks armed = m_machineArmed;
+		for (size_t bit = g_firstAudioBit + control.at("tracks").get<size_t>(); bit < m_machineArmed.size(); ++bit)
 			m_machineArmed.reset(bit);
+		// The machine disarms the tracks that the panel no longer has too.
+		if (m_machineArmed != armed &&
+			!m_midi->playOutput(m_mmcOutput, trackRecordReady(m_mmcDeviceId, m_machineArmed, tracksBefore)))
+			logging::warning("The machine control output {} didn't take the armed tracks", m_mmcOutput);
 		const Json& master = m_settings.at("machineControlInput");
 		m_midi->machineControlInputs(master.at("active").get<bool>() ? master.at("input").get<std::string>() : "",
-			machine.at("input").get<std::string>());
+			control.at("input").get<std::string>());
 		for (const std::string& port : {m_mmcOutput, master.at("output").get<std::string>()})
 			if (!port.empty())
 				m_midi->outputSlot(port); // keeps the port open, so the commands find it
 		m_config.publish();
 		if (context != nullptr)
+		{
 			context->emit("sync.changed", status());
+			if (const Json now = machine(); now != machineBefore)
+				context->emit("sync.machineChanged", now);
+		}
 	}
 
 	void SyncOutput::setAudioInputs(std::vector<std::string> names)
@@ -583,8 +594,9 @@ namespace gnubase::engine
 	}
 
 	void SyncOutput::follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels,
-		int64_t blockStart, uint32_t frames, uint32_t inputLatency, uint32_t latency, Transport& transport,
-		double sampleRate, time::FrameRate rate, double startTime, const ArrangerPlan* plan) noexcept
+		double deviceRate, int64_t blockStart, uint32_t frames, uint32_t inputLatency, uint32_t latency,
+		Transport& transport, double sampleRate, time::FrameRate rate, double startTime,
+		const ArrangerPlan* plan) noexcept
 	{
 		const Config& config = m_config.readBuffer();
 		if (config.follow != m_following)
@@ -606,9 +618,9 @@ namespace gnubase::engine
 		const time::Samples to = config.follow == Source::Mtc
 			? m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(), position, sampleRate,
 				  rate, startTime, config.followOptions)
-			: m_follower.followLtc(input >= 0 && input < inputChannels ? inputs[input] : nullptr, blockStart, frames,
-				  inputLatency, latency, transport.playingNow(), position, sampleRate, rate, startTime,
-				  config.followOptions);
+			: m_follower.followLtc(input >= 0 && input < inputChannels ? inputs[input] : nullptr, deviceRate,
+				  blockStart, frames, inputLatency, latency, transport.playingNow(), position, sampleRate, rate,
+				  startTime, config.followOptions);
 		m_locked.store(m_follower.lockedCode(), std::memory_order_release);
 		if (to == SyncFollower::g_locate)
 			transport.locateAlong(
@@ -795,7 +807,8 @@ namespace gnubase::engine
 				const bool on = (bits & flag) != 0;
 				const auto channel = track.at("channel").get<uint64_t>();
 				if (const auto found = enabled.find(channel); found != enabled.end() && found->second != on)
-					callForMachine(context, "channel.set", {{"channel", channel}, {"recordEnable", on}});
+					callForMachine(context, "channel.set",
+						{{"channel", channel}, {"recordEnable", on}, {"linked", false}}); // the master names each track
 			}
 		}
 	}
@@ -892,6 +905,25 @@ namespace gnubase::engine
 				" is not connected");
 	}
 
+	audio::MidiMessage SyncOutput::trackRecordReady(uint8_t deviceId, const MachineTracks& armed, size_t tracks)
+	{
+		audio::MidiMessage message = mmcMessage(deviceId, {0x40, 0, 0x4F, 0});
+		const size_t count = (g_firstAudioBit + tracks + 6) / 7;
+		size_t at = message.size - size_t{1}; // over the F7
+		message.bytes.at(at - 1) = static_cast<uint8_t>(count);
+		message.bytes.at(at - 3) = static_cast<uint8_t>(count + 2);
+		for (size_t byte = 0; byte < count; ++byte)
+		{
+			unsigned bits = 0;
+			for (size_t bit = byte * 7; bit < std::min((byte + 1) * 7, armed.size()); ++bit)
+				bits |= armed[bit] ? 1U << (bit % 7) : 0U;
+			message.bytes.at(at++) = static_cast<uint8_t>(bits);
+		}
+		message.bytes.at(at++) = 0xF7;
+		message.size = static_cast<uint8_t>(at);
+		return message;
+	}
+
 	void SyncOutput::setMachine(CommandContext& context)
 	{
 		const Json& parameters = context.parameters();
@@ -908,22 +940,7 @@ namespace gnubase::engine
 		const Json before = machine();
 		if (parameters.contains("armed") && armed != m_machineArmed)
 		{
-			// Write the Track Record Ready field: the bitmap, with all of the machine's tracks.
-			audio::MidiMessage message = mmcMessage(m_mmcDeviceId, {0x40, 0, 0x4F, 0});
-			const size_t count = (g_firstAudioBit + static_cast<size_t>(tracks) + 6) / 7;
-			size_t at = message.size - size_t{1}; // over the F7
-			message.bytes.at(at - 1) = static_cast<uint8_t>(count);
-			message.bytes.at(at - 3) = static_cast<uint8_t>(count + 2);
-			for (size_t byte = 0; byte < count; ++byte)
-			{
-				unsigned bits = 0;
-				for (size_t bit = byte * 7; bit < std::min((byte + 1) * 7, armed.size()); ++bit)
-					bits |= armed[bit] ? 1U << (bit % 7) : 0U;
-				message.bytes.at(at++) = static_cast<uint8_t>(bits);
-			}
-			message.bytes.at(at++) = 0xF7;
-			message.size = static_cast<uint8_t>(at);
-			sendToMachine(message);
+			sendToMachine(trackRecordReady(m_mmcDeviceId, armed, static_cast<size_t>(tracks)));
 			m_machineArmed = armed;
 		}
 		if (const bool online = parameters.value("online", m_machineOnline.load(std::memory_order_relaxed));
@@ -1002,9 +1019,14 @@ namespace gnubase::engine
 				if (std::chrono::steady_clock::now() - m_machineAnswered >= g_machineTimeout)
 					m_machineTimecode.clear();
 				if (mmcOutputConnected())
+				{
 					sendToMachine({0x42, 0x01, 0x01}); // Read the Selected Time Code
-				else
-					m_machineOnline.store(false, std::memory_order_relaxed); // its port is gone
+				}
+				else // its port is gone
+				{
+					m_machineTimecode.clear();
+					m_machineOnline.store(false, std::memory_order_relaxed);
+				}
 				if (const Json now = machine(); now != before)
 					context.emit("sync.machineChanged", now);
 				return Json::object();

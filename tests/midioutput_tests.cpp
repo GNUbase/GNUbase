@@ -2129,7 +2129,9 @@ TEST_CASE("MMC master sends the transport commands to the machine control output
 	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
 	const Json set = run(setup.client, "sync.set",
 		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}, {"deviceId", 127}}},
-			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames", 100}}}});
 	CHECK(set.at("machineControl") ==
 		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 127}, {"tracks", 4}});
 	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
@@ -2219,7 +2221,9 @@ TEST_CASE("record from stop with MMC master and MTC starts recording where the t
 	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
 	run(setup.client, "sync.set",
 		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
-			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames", 100}}}});
 	run(setup.client, "audio.render", {{"frames", 64}});
 
 	run(setup.client, "transport.record", {{"record", true}});
@@ -2361,7 +2365,9 @@ TEST_CASE("a record waiting for the timecode is cancelled by Record, and off whe
 	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
 	run(setup.client, "sync.set",
 		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
-			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames", 100}}}});
 	run(setup.client, "audio.render", {{"frames", 64}});
 
 	run(setup.client, "transport.record", {{"record", true}});
@@ -2413,7 +2419,9 @@ TEST_CASE("a record waiting for the timecode is off when another project opens",
 	run(setup.client, "midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", true}});
 	run(setup.client, "sync.set",
 		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}}},
-			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
+			{"sources",
+				{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"},
+					{"dropOutFrames", 100}}}});
 	run(setup.client, "audio.render", {{"frames", 64}});
 	run(setup.client, "transport.record", {{"record", true}});
 	REQUIRE(setup.waitFor(mmc, 3).size() == 3);
