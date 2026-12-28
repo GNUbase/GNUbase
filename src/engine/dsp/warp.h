@@ -62,6 +62,7 @@ namespace gnubase::engine::dsp
 		WarpReader& operator=(const WarpReader&) = delete;
 
 		size_t read(float* buffer, size_t frames) override;
+		bool padded() const override { return m_padded; }
 
 	protected:
 		bool seekTo(time::Samples frame) override;
@@ -91,6 +92,7 @@ namespace gnubase::engine::dsp
 		size_t m_drop = 0;             // output frames of latency still to drop
 		time::Samples m_restartAt = 0; // the next pitch point or end of a segment beyond the real-time range
 		bool m_final = false;          // the source's end and the silence after it were fed
+		bool m_padded = false;         // the source ended before its length: silence was fed in its place
 		std::vector<float> m_tail;     // the ended run's frames after its restart, interleaved: as many as the fade
 		std::vector<float> m_nextTail; // the next restart's tail, faded in over m_tail before they swap
 		size_t m_fade = 0;             // frames of the crossfade

@@ -775,6 +775,18 @@ namespace gnubase::engine
 		void updateWarps();
 		// Whether a sampler still waits for its sample's stretch (#1122).
 		bool warpsPending() const;
+		// A render job's private engine: opens its audio files with open on threads of their own, so that the job can
+		// be cancelled, and fails as when a read hangs (setOfflineStreamWait), while a disk doesn't answer (#3195).
+		void openInRenderJob(Playback::OpenFile open);
+		// Runs work, which may hang on a disk, on a thread of its own and waits for it as openInRenderJob says: false
+		// if it takes too long. The thread then ends by itself, so work mustn't refer to anything that may go.
+		bool waitForDisk(std::function<void()> work);
+		// A render job's private engine: notes which of the files it plays are missing before it starts. It plays them
+		// as silence and names them in the job's result.
+		void findMissingFiles();
+		// After a block of an offline render: fails it if the block has silence where an audio file couldn't be opened
+		// or read, or ended early, unless the file was missing from the start.
+		void requirePlayed();
 		// Waits until the sample loader has read every file the samplers wait for, at most timeout, and hands them
 		// over (updateSamples); returns the files not read in time.
 		std::set<std::string> waitForSamples(std::chrono::milliseconds timeout);
@@ -1281,7 +1293,8 @@ namespace gnubase::engine
 		// A round of an offline render's wait for the samplers' samples (setOfflineSampleWait).
 		std::atomic<std::chrono::milliseconds> m_offlineSampleWait{std::chrono::seconds(30)};
 		std::atomic<std::chrono::milliseconds> m_offlineStreamWait{std::chrono::seconds(30)}; // setOfflineStreamWait
-		Playback::OpenFile m_openFile = &AudioFileReader::open;                               // for private renders
+		std::set<std::string> m_missingFiles; // a render job's: those of its audio files that were missing at its start
+		Playback::OpenFile m_openFile = &AudioFileReader::open; // for private renders
 
 		// Reads the samplers' samples (#1122). Last, so that it stops first: it posts audio.updateSamples.
 		std::atomic<bool> m_updatingSamples{false}; // an audio.updateSamples it posted hasn't started yet

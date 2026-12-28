@@ -78,6 +78,7 @@ namespace gnubase::engine::dsp
 
 	bool WarpReader::seekTo(time::Samples frame)
 	{
+		m_padded = false;
 		restart(frame);
 		return true;
 	}
@@ -149,6 +150,7 @@ namespace gnubase::engine::dsp
 				m_source->seek(from);
 			got += m_source->read(m_interleaved.data() + (silent * channels), frames - silent);
 			m_sourceAt = m_input + static_cast<time::Samples>(got);
+			m_padded = m_padded || (got < frames && m_sourceAt < end);
 		}
 		std::fill_n(
 			m_interleaved.begin() + static_cast<std::ptrdiff_t>(got * channels), (frames - got) * channels, 0.0F);
