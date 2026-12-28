@@ -117,7 +117,7 @@ namespace
 		const Rml::ElementList headers = all(app, ".inspector .section-header");
 		for (Rml::Element* header : headers)
 			if (header->IsVisible(true))
-				if (Rml::Element* body = header->GetNextSibling(); body != nullptr && !body->IsVisible())
+				if (const Rml::Element* body = header->GetNextSibling(); body != nullptr && !body->IsVisible())
 					header->Click();
 		step(app);
 	}
@@ -199,7 +199,7 @@ TEST_CASE("the transport bar shows by default, set apart from the event display 
 			CHECK(line.alpha == 255);
 			CHECK(line != computed.background_color());
 			CHECK(line != one(app, "#event-display").GetComputedValues().background_color());
-			app.screenshot("uifit-transport-" + place + "-" + theme, {1024, 700});
+			app.screenshot(std::string("uifit-transport-").append(place).append("-").append(theme), {1024, 700});
 		}
 	}
 }

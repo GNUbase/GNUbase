@@ -131,7 +131,7 @@ namespace gnubase::ui
 				const std::string tag = tagOf(optionValue);
 				same = option->GetAttribute<Rml::String>("value", "") == optionValue &&
 					(tag.empty() ? option->GetInnerRML() == Rml::StringUtilities::EncodeRml(text)
-								 : elementText(*option) == collapsed(text + " " + tag));
+								 : elementText(*option) == collapsed(text).append(" ").append(tag));
 			}
 			// A change that the selection below sends may fill the same list again: that fill is dropped, and the list
 			// keeps this one's options. So is one from the change of another list that such a change fills, at any
