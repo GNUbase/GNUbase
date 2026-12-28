@@ -129,7 +129,9 @@ namespace
 						dynamic_cast<Rml::ElementFormControlSelect*>(context.GetDocument(i)->QuerySelector(list)))
 					option = select->GetOption(index);
 			REQUIRE(option != nullptr);
-			app.shell().step(std::chrono::milliseconds(0));
+			// RmlUi lays the opened list out as its window renders, which a hidden window without a swapchain, as on
+			// Linux without a display, doesn't do in a step: a screenshot does, so that the click lands on the option.
+			app.ui().screenshot(std::nullopt, {});
 			const Rml::Vector2f at = option->GetAbsoluteOffset(Rml::BoxArea::Border) +
 				(option->GetBox().GetSize(Rml::BoxArea::Border) / 2.0F);
 			app.ui().click(std::nullopt,
