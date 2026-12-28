@@ -251,7 +251,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   once from its first step to its last, and ends there without a tail. The steps' repeats count, their repeat modes
   don't (p. 1481), so a step that pauses or repeats forever plays its repeats and goes on. It is refused as
   `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't be made for the render or
-  fails during it; the error names the plugin and its channel. All 30 seconds of a tail are rendered: the processors'
+  fails during it; the error names the plugin and its channel. Every render fails too if a file it plays isn't read
+  within 30 seconds, naming the file (#3193). All 30 seconds of a tail are rendered: the processors'
   `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
 ## Saved export queue
@@ -509,6 +510,10 @@ also check a muted event, arranger mode, and cancelling a real-time export befor
 fast as it can and in the paced one. The switch-over 30 s before the range is checked in the pacing's arithmetic
 (`realTimeDue`) alone; no test renders those 30 s in real time. `tests/queuerender_tests.cpp`
 checks a queued range, and `tests/renderinplace_tests.cpp` that render in place leaves the tail out.
+
+The cases of #3193 hold the reads of a file on a fake disk (`Engine::setOpenFile`): a render, an export and a freeze fail
+with the file's name and leave no files, a waiting export can be cancelled, and one whose disk answers late has every
+frame.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

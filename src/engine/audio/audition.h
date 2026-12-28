@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -100,6 +101,8 @@ namespace gnubase::engine
 		// thread while it reads them (reading), else exactly where it plays next (offline rendering, between blocks).
 		void cue(time::Samples window, bool reading);
 		bool waitUntilBuffered(std::chrono::milliseconds timeout) { return m_playback.waitUntilBuffered(timeout); }
+		std::set<std::string> unbuffered() const { return m_playback.unbuffered(); }
+		void setOpenFile(Playback::OpenFile open) { m_playback.setOpenFile(std::move(open)); }
 
 		// Audio thread: adds what it plays in this block to the device outputs, channel by channel to the ports
 		// (-1: none).

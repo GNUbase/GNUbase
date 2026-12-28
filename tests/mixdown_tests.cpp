@@ -11,6 +11,7 @@
 #include "engine/processors/sampler.h"
 #include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
+#include "testutils/stopandjoin.h"
 #include "testutils/testutils.h"
 
 #include <pugixml.hpp>
@@ -25,6 +26,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +34,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -3307,4 +3310,254 @@ TEST_CASE("Reset on Start starts over the main mix's maxima that an export left"
 	run(project.client, "settings.set", {{"key", "meter.resetOnStart"}, {"value", true}});
 	run(project.client, command);
 	CHECK(maxima() == std::pair{0.0F, 0.0F});
+}
+
+namespace
+{
+	// A disk whose files answer up to a frame, and beyond it only once it is released (#3193). The streams read further
+	// ahead than any start waits for, so that a render meets the stall in the middle of its files.
+	class HeldDisk
+	{
+	public:
+		static constexpr int64_t g_from = 32768; // what a stream reads ahead: 8 blocks of 4096 frames
+
+		explicit HeldDisk(Engine& engine) : m_state(std::make_shared<State>())
+		{
+			engine.setOpenFile(
+				[state = m_state](const std::string& path) { return std::make_unique<Reader>(path, state); });
+		}
+		~HeldDisk() { release(); } // so that the engine's disk threads can stop
+		HeldDisk(const HeldDisk&) = delete;
+		HeldDisk& operator=(const HeldDisk&) = delete;
+		HeldDisk(HeldDisk&&) = delete;
+		HeldDisk& operator=(HeldDisk&&) = delete;
+
+		// Waits until a read is held.
+		bool reading()
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(lock, std::chrono::seconds(30), [this] { return m_state->held > 0; });
+		}
+
+		bool holding() const
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->held > 0;
+		}
+
+		// Waits until every file is closed.
+		bool closed()
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(lock, std::chrono::seconds(30), [this] { return m_state->open == 0; });
+		}
+
+		void release()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			m_state->released = true;
+			m_state->wake.notify_all();
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool released = false;
+			int held = 0;
+			int open = 0;
+		};
+
+		class Reader : public AudioFileReader
+		{
+		public:
+			Reader(const std::string& path, std::shared_ptr<State> state)
+				: m_file(AudioFileReader::open(path)), m_state(std::move(state))
+			{
+				m_info = m_file->info();
+				const std::scoped_lock lock(m_state->mutex);
+				++m_state->open;
+			}
+			~Reader() override
+			{
+				m_file.reset();
+				const std::scoped_lock lock(m_state->mutex);
+				--m_state->open;
+				m_state->wake.notify_all();
+			}
+			Reader(const Reader&) = delete;
+			Reader& operator=(const Reader&) = delete;
+			Reader(Reader&&) = delete;
+			Reader& operator=(Reader&&) = delete;
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				if (m_position + static_cast<int64_t>(frames) > g_from)
+				{
+					std::unique_lock lock(m_state->mutex);
+					++m_state->held;
+					m_state->wake.notify_all();
+					m_state->wake.wait(lock, [this] { return m_state->released; });
+					--m_state->held;
+				}
+				const size_t got = m_file->read(buffer, frames);
+				m_position += static_cast<int64_t>(got);
+				return got;
+			}
+
+		protected:
+			bool seekTo(int64_t frame) override
+			{
+				m_file->seek(frame);
+				m_position = frame;
+				return true;
+			}
+
+		private:
+			std::unique_ptr<AudioFileReader> m_file;
+			std::shared_ptr<State> m_state;
+			int64_t m_position = 0;
+		};
+
+		std::shared_ptr<State> m_state; // a disk thread that the engine left to itself may outlive this
+	};
+
+	constexpr int64_t g_stallFrames = 40000;
+	constexpr const char* g_stallError = "the render gave up waiting for audio files to be read: ";
+
+	// A mono track that plays a file longer than what its stream reads ahead.
+	class StalledSession : public Session
+	{
+	public:
+		StalledSession()
+		{
+			gnubase::test::Audio audio;
+			for (int64_t frame = 0; frame < g_stallFrames; ++frame)
+				audio.samples.push_back(static_cast<float>((frame % 4093) + 1) / 8192.0f);
+			const fs::path file = media.path() / "stalled.wav";
+			gnubase::test::writeWav(file, audio);
+			const Json added = run(client, "media.add", {{"path", file.u8string()}});
+			longMedia = added.at("media").at("id").get<ObjectId>();
+			const Json longClip = run(client, "clip.add", {{"media", longMedia}}).at("clip").at("id");
+			track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}})
+						.at("track")
+						.at("id")
+						.get<ObjectId>();
+			run(client, "audioEvent.add",
+				{{"track", track}, {"clip", longClip}, {"position", 0}, {"offset", 0}, {"length", g_stallFrames}});
+		}
+
+		Json range(const std::string& name) const
+		{
+			return {{"folder", folder.path().u8string()}, {"name", name}, {"start", 0}, {"end", g_stallFrames},
+				{"sampleFormat", "float32"}};
+		}
+
+		ObjectId longMedia = 0;
+		ObjectId track = 0;
+	};
+}
+
+TEST_CASE("an offline render fails with the file's name when the disk doesn't answer (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::milliseconds(100));
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	const std::string error = reject(client, "audio.render", {{"frames", 8192}});
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+	CHECK(disk.holding());
+	run(client, "transport.stop");
+	// Once the disk answers, a render works again.
+	disk.release();
+	project.engine.setOfflineStreamWait(std::chrono::seconds(30));
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(run(client, "audio.get").at("playbackDropouts") == 0);
+}
+
+TEST_CASE("an offline render fails when an audition's file isn't read in time (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	const HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::milliseconds(100));
+	run(client, "audition.start", {{"media", project.longMedia}, {"position", 0}});
+	const std::string error = reject(client, "audio.render", {{"frames", 8192}});
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+}
+
+TEST_CASE("an export or a freeze whose disk doesn't answer fails and leaves no files (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::milliseconds(100));
+	std::string error;
+	SECTION("an export")
+	{
+		error = reject(client, "mixdown.export", project.range("mix"));
+	}
+	SECTION("a freeze")
+	{
+		error = reject(client, "track.freeze", {{"tracks", {project.track}}, {"tail", 0}});
+		const Json document = run(client, "project.get");
+		for (const Json& track : document.at("tracks"))
+			CHECK(track.value("frozen", Json()).is_null());
+	}
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+	// The job ended although the read still doesn't.
+	CHECK(disk.holding());
+	disk.release();
+	CHECK(disk.closed());
+}
+
+TEST_CASE("an export that waits for a disk that doesn't answer can be cancelled (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	const Result exporting = client.call("mixdown.export", project.range("mix"));
+	REQUIRE(exporting.ok());
+	const auto id = exporting.value.at("job").at("id").get<uint64_t>();
+	REQUIRE(disk.reading());
+	run(client, "job.cancel", {{"job", id}});
+	CHECK(gnubase::test::waitForJob(client, id).at("state") == "cancelled");
+	CHECK(disk.holding());
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+	disk.release();
+	CHECK(disk.closed());
+}
+
+TEST_CASE("an export from a slow disk that answers in time has every frame (#3193)", "[integration]")
+{
+	StalledSession project;
+	const std::string expected = run(project.client, "mixdown.export", project.range("expected"))
+									 .at("files")
+									 .at(0)
+									 .at("path")
+									 .get<std::string>();
+	HeldDisk disk(project.engine);
+	std::thread releasing(
+		[&disk]
+		{
+			// Late, though not how late decides what the file has.
+			if (disk.reading())
+				std::this_thread::sleep_for(std::chrono::milliseconds(200));
+			disk.release();
+		});
+	const gnubase::test::StopAndJoin join(releasing);
+	const std::string slow =
+		run(project.client, "mixdown.export", project.range("slow")).at("files").at(0).at("path").get<std::string>();
+	const std::vector<float> samples = readFile(slow).samples;
+	CHECK(peakOf(samples) > 0.1f);
+	CHECK(firstDifference(samples, readFile(expected).samples) == -1);
 }

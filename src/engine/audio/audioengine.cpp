@@ -51,7 +51,7 @@ namespace gnubase::engine
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
-		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the streams before an offline block
+		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
@@ -769,6 +769,13 @@ namespace gnubase::engine
 			m_cueThread.join();
 	}
 
+	void AudioEngine::setOpenFile(Playback::OpenFile open)
+	{
+		m_playback.setOpenFile(open);
+		m_audition.setOpenFile(open);
+		m_openFile = std::move(open);
+	}
+
 	void AudioEngine::render(uint64_t frames, const std::function<void(uint32_t)>& rendered)
 	{
 		// Block by block, each after its streams are positioned and buffered: the same output every time. Between
@@ -834,6 +841,33 @@ namespace gnubase::engine
 				throw CommandError("the render gave up waiting for the samplers' samples to be read: " + files);
 			logging::warning("The render still waits for the samplers' samples to be read: {}", files);
 		}
+		// Frames that a disk doesn't deliver in time would be silence in the file: the render fails instead (#3193).
+		const auto waitForStreams = [this](auto& streams)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + m_offlineStreamWait.load();
+			for (;;)
+			{
+				const auto left = std::max(std::chrono::milliseconds(0),
+					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+				// A render job checks for cancellation meanwhile.
+				const bool buffered = streams.waitUntilBuffered(
+					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
+				// If this throws, a job's private engine goes with it, which must not wait for the read either.
+				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
+				if (buffered)
+					return;
+				if (m_renderJob != nullptr)
+					m_renderJob->checkCancelled();
+				if (left > std::chrono::milliseconds(0))
+					continue;
+				std::string files;
+				for (const std::string& file : streams.unbuffered())
+					files += (files.empty() ? "" : ", ") + file;
+				if (files.empty()) // it answered just now
+					continue;
+				throw CommandError("the render gave up waiting for audio files to be read: " + files);
+			}
+		};
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
@@ -846,8 +880,8 @@ namespace gnubase::engine
 			if (chaseSequence != 0)
 				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
-			m_playback.waitUntilBuffered(g_offlineWait);
-			m_audition.waitUntilBuffered(g_offlineWait);
+			waitForStreams(m_playback);
+			waitForStreams(m_audition);
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
