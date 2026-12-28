@@ -87,6 +87,7 @@ namespace gnubase::engine
 			options.automation = parameters.value("automation", false);
 			options.inserts = parameters.value("inserts", false);
 			options.sends = parameters.value("sends", false);
+			options.delay = parameters.value("delay", false);
 			if (parameters.contains("range"))
 			{
 				const Json& range = parameters.at("range");
@@ -245,8 +246,9 @@ namespace gnubase::engine
 				"inspectorVolumePan its MIDI volume and pan as CC 7 and CC 10 there. automation adds the tracks' "
 				"reading MIDI automation lanes as their controller events. inserts plays the tracks' MIDI modifiers "
 				"and "
-				"MIDI insert effects into their events, and sends their MIDI sends, as playback does. A note ends "
-				"where "
+				"MIDI insert effects into their events, and sends their MIDI sends, as playback does. delay "
+				"writes the events where the tracks' delays play them (channel.set delay), not where they are in the "
+				"project: none before the project's start, where notes keep their length. A note ends where "
 				"the next note of its pitch and channel starts, so that overlapping notes read back the same. range "
 				"{start, end} in ticks exports only what starts in it, moved to the file's start, with the tempo and "
 				"signature in effect at its start. Returns the number of tracks in the file.",
@@ -255,7 +257,7 @@ namespace gnubase::engine
 						{{"path", string}, {"type", {{"type", "integer"}, {"enum", {0, 1}}}}, {"ppq", integer},
 							{"tracks", {{"type", "array"}, {"items", integer}}}, {"range", range}, {"markers", boolean},
 							{"inspectorPatch", boolean}, {"inspectorVolumePan", boolean}, {"automation", boolean},
-							{"inserts", boolean}, {"sends", boolean}}},
+							{"inserts", boolean}, {"sends", boolean}, {"delay", boolean}}},
 					{"required", {"path"}}},
 				{{"type", "object"}, {"properties", {{"tracks", integer}}}, {"required", {"tracks"}}}, true, false,
 				true},

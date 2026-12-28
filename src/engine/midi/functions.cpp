@@ -1215,6 +1215,75 @@ namespace gnubase::engine::midi
 			return slots;
 		}
 
+		// Where a part starts once its events are where a delay plays them, in its track's time base.
+		Ticks delayedStart(const Project& project, const MidiPart& part, time::Samples delay)
+		{
+			const Ticks start = partStart(project, part);
+			if (delay == 0)
+				return start;
+			return time::toTicks(trackPosition(project, project.trackById.at(part.track),
+									 std::max<Ticks>(delayedTicks(project, start, delay), 0)),
+				project.tempo, project.sampleRate);
+		}
+
+		// Moves a note of a part, at project ticks, to where a delay plays it, with its length, its expression and its
+		// release phase, which the part's end cuts: not to before the project's start, but as long there. The part
+		// starts at movedFrom then, for where Reset Quantize puts the note back.
+		void delayNote(
+			const Project& project, Note& note, Ticks partFrom, Ticks partTo, Ticks movedFrom, time::Samples delay)
+		{
+			const Ticks start = note.position;
+			const Ticks end = start + note.length;
+			// A start between two samples can come out a little before the project's start.
+			const auto later = [&project, by = noteDelay(project, start, delay)](Ticks tick)
+			{ return std::max<Ticks>(delayedTicks(project, tick, by), 0); };
+			note.position = later(start);
+			note.length = std::max<Ticks>(later(end) - note.position, note.length > 0 ? 1 : 0);
+			for (ExpressionPoint& point : note.expressions)
+				point.position = later(start + point.position) - note.position;
+			if (note.releaseLength > 0)
+				note.releaseLength = later(std::max(std::min(end + note.releaseLength, partTo), end)) - later(end);
+			if (note.origin)
+				for (NoteTiming* timing : {&note.origin->original, &note.origin->quantized})
+				{
+					timing->position += std::max<Ticks>(note.position - movedFrom, 0) - (start - partFrom);
+					timing->length += note.length - (end - start);
+				}
+		}
+
+		// Moves a part to where a delay plays its events, along with the notes and controllers that are to go into it,
+		// at project ticks. The part gets longer for what would play past its end: notes held at the project's start,
+		// what a MIDI insert plays from them, and an event on its last sample.
+		void movePartWithDelay(Project& project, MidiPart& part, Ticks start, time::Samples delay,
+			const std::vector<Note>& notes, const std::vector<Controller>& controllers)
+		{
+			Ticks end = std::max<Ticks>(delayedTicks(project, partEnd(project, part), delay), 0);
+			const auto holds = [&](Ticks position)
+			{
+				const time::Samples plays = project.tempo.toSamples(position, project.sampleRate);
+				end = std::max(end, project.tempo.toTicks(plays + 1, project.sampleRate));
+			};
+			for (const Note& note : notes)
+			{
+				holds(note.position);
+				end = std::max(end, note.position + note.length + note.releaseLength);
+			}
+			for (const Controller& controller : controllers)
+				holds(controller.position);
+			place(project, part, start, end);
+		}
+
+		// Moves where Reset Quantize puts a controller back, for one that a delay moves within its part by so many
+		// ticks.
+		void moveOrigin(Controller& controller, Ticks by)
+		{
+			if (controller.quantizeOrigin)
+			{
+				controller.quantizeOrigin->position += by;
+				controller.quantizeOrigin->movedTo += by;
+			}
+		}
+
 		// An event as the sequencer plays it into a track's MIDI effects, or as they play it, in project samples.
 		struct Timed
 		{
@@ -1482,6 +1551,7 @@ namespace gnubase::engine::midi
 			uint8_t ownPitch;   // the pitch it is stored with, which a destination's map prefers
 			uint8_t ownChannel; // the channel it is stored with, which a destination set to a channel keeps
 			ObjectId id;        // its id in its part, for its poly pressure
+			Ticks written;      // where it is without its track's delay
 		};
 		std::vector<Candidate> candidates;
 		std::vector<Controller> controllers;
@@ -1549,6 +1619,7 @@ namespace gnubase::engine::midi
 				effects[track] = std::move(playing);
 		}
 		std::vector<Candidate> unmodified;
+		Ticks intoStart = 0; // where the part to write back into starts, with the delay that goes into it
 		// The parts with dynamics as their tracks' mappings play them (#737), which the candidates point to. A part
 		// that gets its events back keeps its dynamics, as its track goes on mapping them.
 		std::map<ObjectId, MidiPart> dynamics;
@@ -1569,6 +1640,12 @@ namespace gnubase::engine::midi
 			const MidiPart& part = mapped != dynamics.end() ? mapped->second : partOfId;
 			const Ticks partFrom = partStart(project, part);
 			const Ticks partTo = partEnd(project, part);
+			const time::Samples delay = settings.includeDelay
+				? delaySamples(project, project.channels.at(project.trackById.at(part.track).channel))
+				: 0;
+			const Ticks playsFrom = delayedStart(project, part, delay);
+			if (settings.into != 0)
+				intoStart = playsFrom;
 			// As playback plays them (compilePart in rendersnapshot.cpp): through the track's drum map or the chord
 			// track, then with the part's transpose and velocity, which the new part doesn't have, its global
 			// transpose and with Include Inserts the track's MIDI modifiers; the new part's global transpose then
@@ -1579,7 +1656,7 @@ namespace gnubase::engine::midi
 			modifiers.velocityShift += part.velocity;
 			// Playback resolves directions per part (#175): a reset of each group where a part starts in the range
 			// keeps the directions of the parts before it from its notes, if one is in effect there (below).
-			if (articulations != nullptr && sampleOf(partFrom) > settings.start && sampleOf(partFrom) < settings.end)
+			if (articulations != nullptr && sampleOf(playsFrom) > settings.start && sampleOf(playsFrom) < settings.end)
 				for (size_t group = 0; group < articulations->groups.size(); ++group)
 				{
 					const auto direction = std::find_if(articulations->articulations.begin(),
@@ -1591,11 +1668,11 @@ namespace gnubase::engine::midi
 					if (direction != articulations->articulations.end())
 					{
 						Controller reset;
-						reset.position = partFrom;
+						reset.position = playsFrom;
 						reset.type = ControllerType::Articulation;
 						reset.value = 1;
 						reset.articulation = direction->name;
-						groupEvents.push_back({partFrom, false, group, reset});
+						groupEvents.push_back({playsFrom, false, group, reset});
 					}
 				}
 			// The notes as playback plays them with the modifiers given, with their play probability and velocity
@@ -1604,6 +1681,7 @@ namespace gnubase::engine::midi
 			const std::map<ObjectId, Note> played = playedNotes(project, part);
 			const auto collect = [&](const Modifiers& with, std::vector<Candidate>& into)
 			{
+				const auto added = static_cast<std::ptrdiff_t>(into.size());
 				for (const auto& [noteId, note] : played)
 				{
 					if (partFrom + note.position >= partTo || sourcePitches.silent(note.pitch) ||
@@ -1621,14 +1699,21 @@ namespace gnubase::engine::midi
 					// A note moved before its part's start, or the project's, starts there, with its length.
 					const Ticks moved = note.position + randomOffset(with, RandomTarget::Position, seed);
 					const Ticks at = partFrom + std::max({moved, Ticks{0}, -partFrom});
-					if (at >= partTo || !inRange(at))
+					if (at >= partTo || !inRange(delayedTicks(project, at, noteDelay(project, at, delay))))
 						continue;
 					const Ticks length = note.length > 0 ? modifyLength(with, seed, note.length) : 0;
 					copy.position = at;
 					copy.length = std::min(at + length, partTo) - at;
+					if (delay != 0)
+						delayNote(project, copy, partFrom, partTo, playsFrom, delay);
 					into.push_back(
-						{copy, seed, with, &part, partFrom + note.position, note.pitch, note.channel, noteId});
+						{copy, seed, with, &part, partFrom + note.position, note.pitch, note.channel, noteId, at});
 				}
+				// Notes of one pitch that a negative delay holds at the project's start play in the order of their
+				// times.
+				if (delay < 0)
+					std::stable_sort(into.begin() + added, into.end(),
+						[](const Candidate& a, const Candidate& b) { return a.written < b.written; });
 			};
 			collect(modifiers, candidates);
 			const auto playing = effects.find(part.track);
@@ -1646,35 +1731,48 @@ namespace gnubase::engine::midi
 			// The values playback interpolates between a ramp's events, as MIDI file export writes them (reference
 			// manual pp. 1181-1182), with the note a poly pressure point presses (#2550): only while a note of its
 			// pitch plays. Into the inserts they play as playback sends them, every g_automationInterval frames.
+			// So they do written back into a part whose delay goes into its events, where a ramp can't stay one: one of
+			// poly pressure, and one that starts before the project's start.
+			const auto sentRamp = [&](const Controller& event)
+			{
+				const auto source = rampFrom.find(&event);
+				return insertsPlay ||
+					(settings.into != 0 && delay != 0 && event.curve == ControllerCurve::Ramp &&
+						source != rampFrom.end() &&
+						(event.type == ControllerType::PolyPressure ||
+							delayedTicks(project, partFrom + source->second->position, delay) < 0));
+			};
 			const auto rampPoints = [&](const Controller& event, const Controller& written, Ticks at)
 			{
-				std::vector<std::pair<Controller, ObjectId>> points;
-				if (written.curve != ControllerCurve::Ramp || !canCurve(written.type))
+				std::vector<Pressure> points;
+				const bool sentPoints = sentRamp(event);
+				if (event.curve != ControllerCurve::Ramp || !canCurve(written.type))
 					return points;
 				// Written back into its part the ramp stays one, but its notes can move the keys of poly pressure.
-				if (settings.into != 0 && !insertsPlay && written.type != ControllerType::PolyPressure)
+				if (settings.into != 0 && !sentPoints && written.type != ControllerType::PolyPressure)
 					return points;
 				const auto source = rampFrom.find(&event);
 				if (source == rampFrom.end())
 					return points;
 				const Controller& from = *source->second;
 				// In samples for the inserts, else in ticks.
-				const int64_t first = insertsPlay ? sampleOf(partFrom + from.position) : partFrom + from.position;
-				const int64_t last = insertsPlay ? sampleOf(at) : at;
-				const int64_t step = insertsPlay ? int64_t{g_automationInterval} : g_controllerRampStep;
+				const int64_t first = sentPoints ? sampleOf(partFrom + from.position) : partFrom + from.position;
+				const int64_t last = sentPoints ? sampleOf(at) : at;
+				const int64_t step = sentPoints ? int64_t{g_automationInterval} : g_controllerRampStep;
 				const bool pressure = written.type == ControllerType::PolyPressure;
 				uint32_t sent = curveMidi1Value(written.type, from.value);
 				for (int64_t place = first + step; place < last; place += step)
 				{
-					const Ticks rampAt = insertsPlay ? project.tempo.toTicks(place, project.sampleRate) : place;
-					if (!inRange(rampAt))
+					const Ticks rampAt = sentPoints ? project.tempo.toTicks(place, project.sampleRate) : place;
+					const Ticks plays = delayedTicks(project, rampAt, delay);
+					if (!inRange(std::max<Ticks>(plays, 0)))
 						continue;
 					Controller point = written;
-					point.position = rampAt;
+					point.position = plays;
 					point.curve = ControllerCurve::Step;
 					point.bend = 0.0;
 					point.value = rampValue(from.value, written.value,
-						static_cast<double>(place - first) / static_cast<double>(last - first), written.bend);
+						static_cast<double>(place - first) / static_cast<double>(last - first), event.bend);
 					const uint32_t midi1 = curveMidi1Value(point.type, point.value);
 					if (midi1 == sent)
 						continue;
@@ -1689,7 +1787,7 @@ namespace gnubase::engine::midi
 						noteId = note->id;
 					}
 					sent = midi1;
-					points.emplace_back(std::move(point), noteId);
+					points.push_back({std::move(point), &part, noteId, rampAt});
 				}
 				return points;
 			};
@@ -1700,47 +1798,55 @@ namespace gnubase::engine::midi
 				if (at >= partTo || (controller.muted && controller.type != ControllerType::Articulation))
 					continue;
 				Controller copy = controller;
-				copy.position = at;
+				// Before the project's start, below 0, until startAtZero (below) puts it there.
+				copy.position = delayedTicks(project, at, delay);
+				const Ticks plays = std::max<Ticks>(copy.position, 0);
+				moveOrigin(copy, std::max<Ticks>(plays - playsFrom, 0) - controller.position);
 				if (controller.type != ControllerType::Articulation)
 					copy.channel = static_cast<uint8_t>(sourcePitches.trackChannel().value_or(controller.channel));
 				// As the destination stores it; chased by the channel it played on.
 				Controller written = copy;
 				written.channel = destinationPitches.storedChannel(copy.channel, controller.channel);
+				if (!insertsPlay && sentRamp(controller))
+				{
+					written.curve = ControllerCurve::Step;
+					written.bend = 0.0;
+				}
 				// Of each group of the track's articulation map, the direction in effect where the range starts, so
 				// that the notes play the same sound slot (#175), also without includeChase. Playback resolves
 				// directions per part, so only from a part that still plays there.
 				int group = -1; // a muted direction (#1684) is none
 				if (controller.type == ControllerType::Articulation && !controller.muted && articulations != nullptr &&
-					sampleOf(partTo) > settings.start)
+					sampleOf(delayedTicks(project, partTo, delay)) > settings.start)
 					for (const Articulation& each : articulations->articulations)
 						if (each.name == controller.articulation)
 							group = each.group;
-				if (inRange(at) && insertsPlay && effectEvent(controller.type).has_value())
+				if (inRange(plays) && insertsPlay && effectEvent(controller.type).has_value())
 				{
 					const Note* note =
 						controller.type == ControllerType::PolyPressure ? pressed.find(controller) : nullptr;
 					intoInserts.push_back({copy, &part, note != nullptr ? note->id : 0, at});
-					for (const auto& [point, pointNote] : rampPoints(controller, copy, at))
-						intoInserts.push_back({point, &part, pointNote, point.position});
+					for (const Pressure& point : rampPoints(controller, copy, at))
+						intoInserts.push_back(point);
 				}
-				else if (inRange(at) && controller.type == ControllerType::PolyPressure && !insertsPlay)
+				else if (inRange(plays) && controller.type == ControllerType::PolyPressure && !insertsPlay)
 				{
 					const Note* note = pressed.find(controller);
 					const ObjectId noteId = note != nullptr ? note->id : 0;
 					pressures.push_back({written, &part, noteId, at});
-					for (const auto& [point, pointNote] : rampPoints(controller, written, at))
-						pressures.push_back({point, &part, pointNote, point.position});
+					for (const Pressure& point : rampPoints(controller, written, at))
+						pressures.push_back(point);
 				}
-				else if (inRange(at))
+				else if (inRange(plays))
 				{
 					controllers.push_back(written);
 					// The merged part keeps the ramp's end event, which now ramps from the last point.
-					for (const auto& point : rampPoints(controller, written, at))
-						controllers.push_back(point.first);
+					for (const Pressure& point : rampPoints(controller, written, at))
+						controllers.push_back(point.controller);
 					if (group >= 0)
-						groupEvents.push_back({at, true, static_cast<size_t>(group), written});
+						groupEvents.push_back({plays, true, static_cast<size_t>(group), written});
 				}
-				else if (sampleOf(at) < settings.start &&
+				else if (sampleOf(plays) < settings.start &&
 					(controller.type == ControllerType::Articulation
 							? group >= 0
 							: settings.includeChase && hasChannel(controller.type)))
@@ -1751,13 +1857,23 @@ namespace gnubase::engine::midi
 					else if (controller.type == ControllerType::Program)
 						key = {ControllerType::Program, copy.channel, 0};
 					const auto previous = chasedAt.find(key);
-					if (previous == chasedAt.end() || previous->second <= at)
+					if (previous == chasedAt.end() || previous->second <= copy.position)
 					{
-						chasedAt[key] = at;
+						chasedAt[key] = copy.position;
 						chased[key] = written;
 					}
 				}
 			}
+		}
+
+		if (settings.includeDelay)
+		{
+			startAtZero(
+				controllers, [](auto& each) -> auto& { return each; }, [](const Controller&) { return uint64_t{0}; });
+			for (std::vector<Pressure>* each : {&pressures, &intoInserts})
+				startAtZero(
+					*each, [](auto& pressure) -> auto& { return pressure.controller; },
+					[](const Pressure& pressure) { return pressure.note; });
 		}
 
 		// A part's reset goes in only where a direction of its group is in effect in the merged part, which has the
@@ -2033,7 +2149,7 @@ namespace gnubase::engine::midi
 			}
 			// Where a sample is in ticks: written back into its part not before the part's start, which can lie up to
 			// half a sample after the sample that plays it.
-			const Ticks earliest = settings.into != 0 ? partStart(project, project.midiParts.at(settings.into)) : 0;
+			const Ticks earliest = settings.into != 0 ? intoStart : 0;
 			const auto ticksOf = [&](time::Samples sample)
 			{ return std::max(project.tempo.toTicks(sample, project.sampleRate), earliest); };
 			// What starts in the range, with the new part's global transpose taken off, else on an Independent part.
@@ -2127,10 +2243,32 @@ namespace gnubase::engine::midi
 			const MidiPart before = part;
 			const std::map<ObjectId, Note> played = playedNotes(project, before);
 			const TrackPitches pitches(project, part.track);
-			const Ticks from = partStart(project, part);
 			const Ticks length = lengthInTicks(project, part);
 			const bool insertsPlay = effects.count(part.track) != 0;
 			auto& [setting, notes] = groups.front();
+			for (const auto& [pressedSetting, pressed] : pressing)
+				controllers.insert(controllers.end(), pressed.begin(), pressed.end());
+			// With the delay in its events, the part moves along with them.
+			const time::Samples delay = settings.includeDelay
+				? delaySamples(project, project.channels.at(project.trackById.at(part.track).channel))
+				: 0;
+			const Ticks writtenFrom = partStart(project, part);
+			if (delay != 0)
+				movePartWithDelay(project, part, intoStart, delay, notes, controllers);
+			const Ticks from = partStart(project, part);
+			// What doesn't play moves like the rest, a note with its length in time, or stays as far beyond the
+			// part's end.
+			const Ticks longer = lengthInTicks(project, part) - length;
+			const auto stay = [&](auto event)
+			{
+				if (event.position >= length)
+					moveWithOrigin(event, longer);
+				else if (delay != 0)
+					moveWithOrigin(event,
+						std::max(delayedTicks(project, writtenFrom + event.position, delay) - from, Ticks{0}) -
+							event.position);
+				return event;
+			};
 			part.shared = 0;
 			part.notes.clear();
 			part.controllers.clear();
@@ -2150,16 +2288,29 @@ namespace gnubase::engine::midi
 					note.id = project.newId();
 				part.notes[note.id] = std::move(note);
 			};
+			std::map<ObjectId, ObjectId>
+				inOrder; // new ids that keep the order of the notes held at the project's start
 			for (Note& note : notes)
 			{
-				note.position -= from;
+				note.position = std::max<Ticks>(note.position - from, 0);
+				if (delay < 0 && note.id != 0)
+					note.id = inOrder[note.id] = project.newId();
 				add(std::move(note));
 			}
+			const auto stayNote = [&](Note note)
+			{
+				if (note.position >= length || delay == 0)
+					return stay(note);
+				note.position += writtenFrom;
+				delayNote(project, note, writtenFrom, writtenFrom + length, from, delay);
+				note.position = std::max<Ticks>(note.position - from, 0);
+				return note;
+			};
 			const auto stays = [&](const Note& note)
 			{ return note.position >= length || (insertsPlay && note.mute) || pitches.silent(note.pitch); };
 			for (const auto& [noteId, note] : played)
 				if (stays(note))
-					add(note);
+					add(stayNote(note));
 			const PressedNotes pressedBefore(played, pitches.trackChannel().has_value());
 			const auto pressesOne = [&](const Controller& controller)
 			{
@@ -2167,18 +2318,18 @@ namespace gnubase::engine::midi
 					controller.type == ControllerType::PolyPressure ? pressedBefore.find(controller) : nullptr;
 				return note != nullptr && stays(*note);
 			};
-			for (const auto& [pressedSetting, pressed] : pressing)
-				controllers.insert(controllers.end(), pressed.begin(), pressed.end());
 			for (Controller& controller : controllers)
 			{
 				controller.id = project.newId();
-				controller.position -= from;
+				controller.position = std::max<Ticks>(controller.position - from, 0);
+				followNote(controller, inOrder);
 				part.controllers[controller.id] = controller;
 			}
 			for (auto [controllerId, controller] : before.controllers)
 				if (controller.position >= length ||
 					(controller.muted && controller.type != ControllerType::Articulation) || pressesOne(controller))
 				{
+					controller = stay(controller);
 					controller.id = project.newId();
 					part.controllers[controller.id] = controller;
 				}
@@ -2300,6 +2451,14 @@ namespace gnubase::engine::midi
 	{
 		PartChanges changes;
 		Channel& channel = project.channels.at(project.trackById.at(track).channel);
+		// A layer's delay stays: the notes it plays are in the parts of its layered instrument's source.
+		const bool isLayer = std::any_of(project.layered.begin(), project.layered.end(),
+			[track](const LayeredInstrument& layered)
+			{
+				return std::any_of(layered.layers.begin(), layered.layers.end(),
+					[track](const InstrumentLayer& layer) { return layer.track == track; });
+			});
+		const time::Samples delay = isLayer ? 0 : delaySamples(project, channel);
 		const Modifiers modifiers = trackModifiers(project, track);
 		const bool inserts = !playingEffects(channel.midiInserts, true).empty();
 		MidiPart* first = nullptr;
@@ -2316,22 +2475,29 @@ namespace gnubase::engine::midi
 		{
 			const MidiPart& part = project.midiParts.at(id);
 			const std::map<ObjectId, Note> played = playedNotes(project, part);
-			if (!inserts && modifiers == Modifiers() && part.transpose == 0 && part.velocity == 0 &&
+			if (!inserts && modifiers == Modifiers() && part.transpose == 0 && part.velocity == 0 && delay == 0 &&
 				std::none_of(played.begin(), played.end(), [](const auto& note)
 					{ return note.second.probability < 1.0 || note.second.velocityVariance > 0.0; }))
 				continue;
 			MergeSettings settings;
 			settings.start = project.tempo.toSamples(partStart(project, part), project.sampleRate);
-			settings.end = project.tempo.toSamples(partEnd(project, part), project.sampleRate) + 1;
+			settings.end = project.tempo.toSamples(partEnd(project, part), project.sampleRate);
+			// Notes that a negative delay holds at the project's start play for up to the part's length.
+			const time::Samples held = settings.start + delay < 0 ? settings.end - settings.start : 0;
+			settings.start = std::max<time::Samples>(settings.start + delay, 0);
+			settings.end = std::max(settings.end + delay, held) + 1;
 			settings.tracks = {track};
 			settings.destination = track;
 			settings.includeInserts = true;
+			settings.includeDelay = delay != 0;
 			settings.into = id;
 			merge(project, settings);
 			changes.changedParts.push_back(id);
 		}
 		if (!channel.modifiers.bypass)
 			channel.modifiers = Modifiers();
+		if (!isLayer)
+			channel.delay = 0.0;
 		if (inserts)
 			for (size_t slot = channel.midiInserts.divider; slot < channel.midiInserts.slots.size(); ++slot)
 				if (!channel.midiInserts.slots[slot].effect.empty())

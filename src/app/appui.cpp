@@ -1423,7 +1423,7 @@ namespace gnubase::app
 		addStrips();
 		addQuantize();
 		addMidiFunctions();
-		addOmf();
+		addExchangeFiles();
 		addPool();
 		// The chord pads (reference manual pp. 1346-1391, docs/features/chord-pads.md) in the lower zone.
 		m_docking.add({"chordPads", "panel.chordPads", "project", "lower", [this](Rml::Element& element)
@@ -1956,7 +1956,8 @@ namespace gnubase::app
 					{"inspectorPatch", parameters.value("inspectorPatch", false)},
 					{"inspectorVolumePan", parameters.value("inspectorVolumePan", false)},
 					{"automation", parameters.value("automation", false)},
-					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)}};
+					{"inserts", parameters.value("inserts", false)}, {"sends", parameters.value("sends", false)},
+					{"delay", parameters.value("delay", false)}};
 				if (parameters.value("locatorRange", false))
 				{
 					const auto left = static_cast<int64_t>(parameters.at("left").get<double>());
@@ -2505,6 +2506,8 @@ namespace gnubase::app
 		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
 		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+		m_keys.add({"window.mmcMaster", "Opens or closes the MMC Master Panel, which controls an external machine.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleMmcMaster(); }); }});
 
 		// Ableton Link (#1853): the Transport menu's switches show what is on.
 		m_linkChanged.emplace(
@@ -4009,6 +4012,16 @@ namespace gnubase::app
 			return;
 		}
 		openWindow(m_admWindow, "admAuthoring", m_strings.text("adm.title"), {760, 420}, "adm-authoring.rml").Show();
+		m_docking.saveWindows();
+	}
+
+	void AppUi::toggleMmcMaster()
+	{
+		if (m_shell.find(m_mmcMasterWindow) != nullptr)
+			m_shell.close(m_mmcMasterWindow);
+		else
+			openWindow(m_mmcMasterWindow, "mmcMaster", m_strings.text("mmcMaster.title"), {380, 130}, "mmc-master.rml")
+				.Show();
 		m_docking.saveWindows();
 	}
 

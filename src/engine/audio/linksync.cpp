@@ -304,7 +304,7 @@ namespace gnubase::engine
 				"track "
 				"is switched off, at the tempo at the cursor, and keeps its events. With peers, playback starts where "
 				"the session's bar is where the start position is in its own, up to a bar later, and moves there when "
-				"it gets out of phase, but not while it records or follows MIDI timecode. With startStopSync, "
+				"it gets out of phase, but not while it records or follows timecode. With startStopSync, "
 				"transport.play and transport.stop, or a recording from stop, start and stop the peers that share it "
 				"too, and theirs start and stop playback here. Offline rendering ignores the session. Returns what "
 				"link.get returns; link.changed announces it whenever it changes, such as when a peer joins or leaves "

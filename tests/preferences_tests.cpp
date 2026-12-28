@@ -699,10 +699,11 @@ TEST_CASE("the MIDI file export options are preferences, saved and restored", "[
 	const Json defaults = {{"midi.exportType0", false}, {"midi.exportResolution", 480},
 		{"midi.exportLocatorRange", false}, {"midi.exportMarkers", true}, {"midi.exportInspectorPatch", true},
 		{"midi.exportInspectorVolumePan", true}, {"midi.exportAutomation", true}, {"midi.exportInserts", true},
-		{"midi.exportSends", true}};
+		{"midi.exportSends", true}, {"midi.exportDelay", true}};
 	const Json changed = {{"midi.exportType0", true}, {"midi.exportResolution", 960}, {"midi.exportLocatorRange", true},
 		{"midi.exportMarkers", false}, {"midi.exportInspectorPatch", false}, {"midi.exportInspectorVolumePan", false},
-		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false}};
+		{"midi.exportAutomation", false}, {"midi.exportInserts", false}, {"midi.exportSends", false},
+		{"midi.exportDelay", false}};
 	{
 		engine::Engine engine(audio::makeBackends(), dir.path());
 		engine::Client client(engine);
