@@ -193,7 +193,9 @@ namespace gnubase::engine
 				{
 					const auto& member = property.get_ref<const std::string&>();
 					if (const auto found = item.find(member); found != item.end())
+					{
 						key[member] = *found;
+					}
 					else
 					{
 						const bool text =

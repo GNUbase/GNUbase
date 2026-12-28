@@ -515,7 +515,7 @@ TEST_CASE("snapshots of one name in different folders are separate", "[integrati
 	for (const Json& snapshot : imported)
 		if (!(snapshot.at("name") == "Drums" && snapshot.value("folder", "") == "Verse"))
 			remaining.push_back(snapshot);
-	Json afterRemove = rack.set({{"snapshots", remaining}}).at("snapshots");
+	const Json afterRemove = rack.set({{"snapshots", remaining}}).at("snapshots");
 	REQUIRE(afterRemove.size() == 3);
 	set("Level", 0);
 	recall("Drums", "");
