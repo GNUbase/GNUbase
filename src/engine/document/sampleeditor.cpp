@@ -591,7 +591,7 @@ namespace gnubase::engine
 				parameters.at("end").get<time::Samples>(), parameters.at("inserted").get<time::Samples>()};
 			const Json& file = parameters.at("media");
 			MediaFile media{project.newId(), file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-				file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
+				file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
 			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
@@ -664,7 +664,7 @@ namespace gnubase::engine
 						copied = std::make_shared<ProcessClipboard>();
 						const Json& file = parameters.at("clipboard");
 						copied->media = {0, file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
-							file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
+							file.at("channels").get<int>(), file.at("length").get<time::Samples>(), std::nullopt};
 						copied->path = std::filesystem::u8path(copied->media.path);
 					}
 					Json result = parameters.at("operation") == "copy"

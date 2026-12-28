@@ -3592,11 +3592,17 @@ splitter.column .splitter-grip-horizontal
 }
 
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
-.insert-panel .insert-step
+.insert-panel .insert-step, .insert-panel .insert-measure
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
+}
+
+/* What an external effect's panel says of its delay measurement, or that the effect isn't set up here. */
+.insert-panel .insert-external-message
+{
+	white-space: normal;
 }
 
 .insert-panel .insert-ab, .insert-panel .insert-step

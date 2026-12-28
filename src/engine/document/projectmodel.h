@@ -739,6 +739,7 @@ namespace gnubase::engine
 		std::string backupName() const;
 		void registerMidiEditCommands(Engine& engine);               // midiedits.cpp: note.set and controller.set
 		void registerMarkerCommands(Engine& engine);                 // markers.cpp: marker.*
+		void registerVideoCommands(Engine& engine);                  // videotrack.cpp: videoEvent.*, video.* (#198)
 		void registerArrangerCommands(Engine& engine);               // arranger.cpp: arranger.* (#167)
 		void registerTransposeCommands(Engine& engine);              // transpose.cpp: transpose.* (#168)
 		void registerChordCommands(Engine& engine);                  // chordtrack.cpp: chord.* (#173)

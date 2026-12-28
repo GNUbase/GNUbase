@@ -572,7 +572,8 @@ hidden and are in the active effect collection (not the instruments) — with a 
 setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
 row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
 and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name opens its
-control panel, whose parameter controls send `parameter.set`, and so does its edit button for a built-in effect. For a
+control panel, whose parameter controls send `parameter.set`, and so does its edit button for a built-in effect or an
+external one, whose panel has the hardware's delay and gains ([external-hardware.md](external-hardware.md)). For a
 hosted plugin the edit button opens and closes the plugin's own editor window ([#69](plugin-editor-windows.md)), or the
 control panel if the plugin can't open one. Bypass and Activate per slot send
 `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
@@ -588,7 +589,8 @@ the folder headers with a found effect under them and hides the collection's sep
 
 A click on an effect's star gives the focus back to the selector's search field.
 
-A loaded slot's control panel has the Preset Management pop-up (`.insert-presets`) at its top; it opens
+A loaded slot's control panel, except an external effect's, which has no presets
+([external-hardware.md](external-hardware.md)), has the Preset Management pop-up (`.insert-presets`) at its top; it opens
 `#<prefix>-preset-menu`, which lists the slot's plugin presets with `plugin.presets` and refreshes itself on
 `plugin.presetsChanged`: choosing a preset loads it with `plugin.loadPreset`, Save Preset... asks for a name in
 `insert-preset.rml` (OK waits for a nonempty name) and saves the live state with `plugin.savePreset`, and Delete

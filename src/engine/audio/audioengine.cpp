@@ -143,7 +143,7 @@ namespace gnubase::engine
 				"punchInPosition": {"type": "integer"}, "punchOutPosition": {"type": "integer"},
 				"preRoll": {"type": "boolean"}, "preRollAmount": {"type": "integer"},
 				"postRoll": {"type": "boolean"}, "postRollAmount": {"type": "integer"},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string", "enum": ["keepHistory", "cycleHistoryReplace", "replace"]},
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
@@ -157,7 +157,7 @@ namespace gnubase::engine
 					"repeat": {"type": "integer"}, "event": {"type": "integer"}}}},
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
-				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
+				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "videoFollowsEditing", "audioRecordMode",
 				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting",
 				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
@@ -3098,6 +3098,37 @@ namespace gnubase::engine
 					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
 				if (destination.instrumentSlot)
 					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
+				// A modulator's side-chain sources (#187, pp. 1075-1076): the channel's own node gets them, at the port
+				// of the modulator's place among the channel's; their gain state is past the slots' and the hosted
+				// instrument's.
+				for (size_t m = 0; m < destination.modulators.size() && m < g_maxModulators; ++m)
+				{
+					const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
+					const std::vector<RenderSideChainSource>& sources = destination.modulators[m].sideChain;
+					for (size_t sourceIndex = 0; sourceIndex < sources.size() && sourceIndex < g_maxSideChainSources;
+						++sourceIndex)
+					{
+						const RenderSideChainSource& sideChain = sources[sourceIndex];
+						if (sideChain.channel != static_cast<int>(i))
+							continue;
+						if (sideChain.preFader && !tap)
+						{
+							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+							fader->tapPreFader(tap, m_mutePreSends);
+						}
+						while (sendNode < desc.nodes.size() && desc.nodes[sendNode].kind != graph::NodeKind::Send)
+							++sendNode;
+						if (sendNode >= desc.nodes.size())
+							break; // no send node for it: the graph didn't make one
+						const size_t index = (((g_maxSlots + 1) + m) * g_maxSideChainSources) + sourceIndex;
+						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+						const bool fromSilence =
+							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+						gainState.destination = channel.id;
+						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+					}
+				}
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
@@ -3395,7 +3426,8 @@ namespace gnubase::engine
 		{
 			Json list = Json::array();
 			for (const plugins::PluginParameter& parameter : parameters)
-				list.push_back({{"id", parameter.info.id}, {"name", parameter.info.name},
+			{
+				Json entry = {{"id", parameter.info.id}, {"name", parameter.info.name},
 					{"module", parameter.info.module}, {"unit", parameter.info.unit},
 					{"minimum", parameter.info.minimum}, {"maximum", parameter.info.maximum},
 					{"default", parameter.info.defaultValue}, {"stepCount", parameter.info.stepCount},
@@ -3404,7 +3436,11 @@ namespace gnubase::engine
 					{"hidden", (parameter.info.flags & plugin::ParamInfo::Hidden) != 0},
 					{"readOnly", (parameter.info.flags & plugin::ParamInfo::ReadOnly) != 0},
 					{"file", (parameter.info.flags & plugin::ParamInfo::File) != 0}, {"value", parameter.value},
-					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}});
+					{"interpolated", parameter.interpolates}, {"changed", parameter.changed}};
+				if (parameter.known)
+					entry["set"] = parameter.set ? Json(*parameter.set) : Json(nullptr);
+				list.push_back(std::move(entry));
+			}
 			return list;
 		}
 	}
@@ -6125,6 +6161,7 @@ namespace gnubase::engine
 			{"punchOutPosition", settings.punchOutPoint()}, {"preRoll", settings.preRoll},
 			{"preRollAmount", settings.preRollAmount}, {"postRoll", settings.postRoll},
 			{"postRollAmount", settings.postRollAmount}, {"metronome", settings.metronome},
+			{"videoFollowsEditing", settings.videoFollowsEditing},
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
@@ -6292,10 +6329,12 @@ namespace gnubase::engine
 		mode("transport.midiRecordMode", g_midiRecordModes, settings.midiRecordMode);
 		mode("transport.midiCycleRecordMode", g_midiCycleRecordModes, settings.midiCycleRecordMode);
 		settings.returnToStart = m_settings.get(settings::g_transportReturnToStart);
+		settings.videoFollowsEditing = m_settings.get(settings::g_transportVideoFollowsEditing);
 		if (settings.startMode == current.startMode && settings.audioRecordMode == current.audioRecordMode &&
 			settings.midiRecordMode == current.midiRecordMode &&
 			settings.midiCycleRecordMode == current.midiCycleRecordMode &&
-			settings.returnToStart == current.returnToStart)
+			settings.returnToStart == current.returnToStart &&
+			settings.videoFollowsEditing == current.videoFollowsEditing)
 			return;
 		sent(m_transport.set(settings));
 		m_transportMoved = true;
@@ -6306,6 +6345,7 @@ namespace gnubase::engine
 		const TransportSettings& settings = m_transport.settings();
 		Json modes = {{"transport.startMode", startModeName(settings.startMode)},
 			{"transport.returnToStart", settings.returnToStart},
+			{"transport.videoFollowsEditing", settings.videoFollowsEditing},
 			{"transport.audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"transport.midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"transport.midiCycleRecordMode",
@@ -6605,6 +6645,7 @@ namespace gnubase::engine
 					std::string(name) + " must be 0 to " + std::to_string(g_maxRollAmount) + " samples");
 			}
 		settings.metronome = parameters.value("metronome", settings.metronome);
+		settings.videoFollowsEditing = parameters.value("videoFollowsEditing", settings.videoFollowsEditing);
 		settings.lockRecord = parameters.value("lockRecord", settings.lockRecord);
 		if (const auto mode = parameters.find("startMode"); mode != parameters.end())
 		{
@@ -6879,7 +6920,9 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart, videoFollowsEditing "
+			"(see "
+			"transport.set), "
 			"or record (on "
 			"as transport.record, "
 			"off punches out, or with recordMode reRecord starts the recording again as transport.record does, or "
@@ -6888,7 +6931,7 @@ namespace gnubase::engine
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
 				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome",
-					"returnToStart", "record"]},
+					"returnToStart", "videoFollowsEditing", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -6925,6 +6968,8 @@ namespace gnubase::engine
 						value = &settings.postRoll;
 					else if (setting == "returnToStart")
 						value = &settings.returnToStart;
+					else if (setting == "videoFollowsEditing")
+						value = &settings.videoFollowsEditing;
 					*value = !*value;
 					setTransportSettings(settings);
 					return;
@@ -7000,7 +7045,7 @@ namespace gnubase::engine
 				"lockPunchToLocators": {"type": "boolean"}, "preRoll": {"type": "boolean"},
 				"preRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000}, "postRoll": {"type": "boolean"},
 				"postRollAmount": {"type": "integer", "minimum": 0, "maximum": 2764800000},
-				"metronome": {"type": "boolean"},
+				"metronome": {"type": "boolean"}, "videoFollowsEditing": {"type": "boolean"},
 				"audioRecordMode": {"type": "string"}, "midiRecordMode": {"type": "string"},
 				"midiCycleRecordMode": {"type": "string"},
 				"recordMode": {"type": "string"}, "recordStart": {"type": "string"},

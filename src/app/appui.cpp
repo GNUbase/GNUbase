@@ -1153,6 +1153,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				followQuantizeSelection();
 				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
@@ -1187,6 +1188,9 @@ namespace gnubase::app
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
 					if (const std::shared_ptr<ui::DrumMachinePanel> drums = m_drums.lock())
 						drums->update(
+							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
+					if (const std::shared_ptr<ui::ModulatorsPanel> modulators = m_modulators.lock())
+						modulators->update(
 							first, m_eventDisplay->project(), m_eventDisplay->loads(), m_eventDisplay->read());
 				}
 				return follows;
@@ -1501,6 +1505,14 @@ namespace gnubase::app
 				m_drums = drums;
 				return drums;
 			}});
+		// The Modulators tab (reference manual pp. 1064-1073, docs/features/modulators.md) in the lower zone, for the
+		// selected track, unless Keep track pins one.
+		m_docking.add({"modulators", "panel.modulators", "project", "lower", [this](Rml::Element& element)
+			{
+				auto modulators = std::make_shared<ui::ModulatorsPanel>(m_binding, m_strings, element);
+				m_modulators = modulators;
+				return modulators;
+			}});
 		m_docking.addKeyCommands(m_keys);
 		// What the pool's commands did, sent from its toolbar or the Media menu, shows in the pool, which opens for
 		// it: its window comes to the front if it is in one of its own.
@@ -1521,6 +1533,17 @@ namespace gnubase::app
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
+		// Open Modulators in Lower Zone and Open Modulators in Window (reference manual p. 1049).
+		m_keys.add({"window.modulators", "Shows or hides the modulators in the lower zone.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (m_docking.showing("modulators") && m_docking.windowOf("modulators") == nullptr)
+					m_docking.setVisible("project", "lower", false);
+				else
+					m_docking.open("modulators");
+			}});
+		m_keys.add({"window.modulatorsWindow", "Opens the modulators in a window of their own.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.setFloating("modulators", true); }});
 		// Context help shows or hides its panel, in the left zone or its own window; the user's layout keeps which.
 		m_keys.add({"window.help", "Shows or hides the help panel, which tells what the element under the mouse does.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
@@ -3585,15 +3608,7 @@ namespace gnubase::app
 		m_eventDisplay->useTrackSelection(
 			[this] { return m_trackList ? m_trackList->selection() : std::vector<uint64_t>(); });
 		// The quantize panel lists the tracks of the selected audio events with hitpoints (#1344).
-		m_eventDisplay->onSelectionShown(
-			[this]
-			{
-				if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
-					panel->showHitpointTracks(hitpointTracks());
-				if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock();
-					floating && floating->quantize)
-					floating->quantize->showHitpointTracks(hitpointTracks());
-			});
+		m_eventDisplay->onSelectionShown([this] { refreshHitpointTracks(); });
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
 			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
@@ -5531,6 +5546,15 @@ namespace gnubase::app
 			{
 				openOnce(callingWindow(), "add-bus.rml", m_addBus,
 					{{"parent", std::to_string(parameters.at("parent").get<uint64_t>())}});
+				return engine::Json::object();
+			});
+		m_lua.addFunction("ui.addExternalEffect",
+			[this](const engine::Json& parameters)
+			{
+				std::vector<std::pair<std::string, std::string>> attributes = {{"direction", "external"}};
+				if (const auto name = parameters.find("name"); name != parameters.end())
+					attributes.emplace_back("name", name->get<std::string>());
+				openOnce(callingWindow(), "add-bus.rml", m_addBus, attributes);
 				return engine::Json::object();
 			});
 		m_lua.addFunction("ui.connectionOutputs",

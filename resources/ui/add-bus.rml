@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Add Input/Output Bus (#108, reference manual pp. 42-43). The command schema supplies the formats. -->
+<!-- Add Input/Output Bus (#108, reference manual pp. 42-43) and, with the direction external, Add External Effect (#1867,
+     pp. 46-47), for a new effect or the missing one that name gives. The command schema supplies the formats. -->
 <rml>
 <head>
 	<title>Add Bus</title>
@@ -68,6 +69,21 @@
 				end
 			end
 			document:GetElementById("bus-format").inner_rml = table.concat(options)
+			dialog.external = tostring(document:GetAttribute("direction")) == "external"
+			document:GetElementById("add-bus"):SetClass("external", dialog.external)
+			if dialog.external then
+				document:SetAttribute("help", gnubase.ui.translate{id="help.dialog.addExternalEffect"})
+				document:GetElementById("bus-return-format").inner_rml = table.concat(options)
+				document:GetElementById("add-bus-title").inner_rml =
+					escape(gnubase.ui.translate{id="bus.addExternalEffectTitle"})
+				local name = document:GetAttribute("name")
+				if name then
+					local field = document:GetElementById("bus-name")
+					field:SetAttribute("value", tostring(name))
+					field:SetAttribute("disabled", "")
+				end
+				return
+			end
 			local input = tostring(document:GetAttribute("direction")) == "input"
 			document:GetElementById("add-bus-title").inner_rml = escape(input
 				and gnubase.ui.translate{id="bus.addInputTitle"} or gnubase.ui.translate{id="bus.addOutputTitle"})
@@ -101,6 +117,18 @@
 		end
 		function dialog.create(document)
 			local function value(id) return tostring(document:GetElementById(id):GetAttribute("value") or "") end
+			if dialog.external then
+				-- The Device Port column of the External Effects page connects them.
+				local function unconnected(format)
+					local ports = {}
+					for index = 1, counts[format] or 2 do ports[index] = "" end
+					return ports
+				end
+				local ok, result = pcall(gnubase.externalEffect.add, {name = value("bus-name"),
+					sendPorts = unconnected(value("bus-format")), returnPorts = unconnected(value("bus-return-format"))})
+				if ok then document:Close() else document:GetElementById("add-bus-message").inner_rml = escape(result) end
+				return
+			end
 			local parameters = {direction = tostring(document:GetAttribute("direction")), format = value("bus-format")}
 			if dialog.parent then
 				parameters.direction = nil
@@ -119,8 +147,11 @@
 <body data-i18n-help="help.dialog.addBus" onshow="AddBus.load(document)" onunload="AddBus.close()" data-i18n-document-title="bus.addTitle">
 	<dialog id="add-bus">
 		<div class="dialog-titlebar" id="add-bus-title" data-i18n="bus.addTitle"/>
-		<div class="connections-row"><span data-i18n="bus.configuration"/>
+		<div class="connections-row"><span class="bus-only" data-i18n="bus.configuration"/>
+			<span class="external-only" data-i18n="bus.sendConfiguration"/>
 			<select id="bus-format" onchange="AddBus.mapping(document)"/></div>
+		<div class="connections-row external-only"><span data-i18n="bus.returnConfiguration"/>
+			<select id="bus-return-format"/></div>
 		<div class="connections-row"><span data-i18n="common.name"/><input type="text" id="bus-name"/></div>
 		<div id="child-mapping"/>
 		<div class="connections-row">
