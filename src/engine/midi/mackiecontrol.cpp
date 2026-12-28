@@ -212,13 +212,17 @@ namespace gnubase::engine::midi
 				const CueSend& send = found->second.cueSends[static_cast<size_t>(slot - 1)];
 				Json item = {{"cue", slot}};
 				if (setting == "on" || setting == "preFader")
+				{
 					item[setting == "on" ? "on" : "preFader"] = change.at("value").get<bool>();
+				}
 				else if (setting == "level")
 				{
 					const std::string mode = change.at("mode").get<std::string>();
 					const double amount = change.at("amount").get<double>();
 					if (mode == "absolute")
+					{
 						item["level"] = volumeAt(std::clamp(amount, 0.0, 1.0), project.maxVolume);
+					}
 					else
 					{
 						const double position = volumePosition(
@@ -234,7 +238,9 @@ namespace gnubase::engine::midi
 													 : std::clamp(send.pan + (amount * 2.0 / 64.0), -1.0, 1.0);
 				}
 				else
+				{
 					return;
+				}
 				model.runEdit(
 					"channel.set", project, {{"channel", channelId}, {"cueSends", Json::array({item})}}, context);
 				++applied;
@@ -283,6 +289,24 @@ namespace gnubase::engine::midi
 				// Record arm on a group or effect channel, listen on a MIDI channel: skip it, as a parameter that
 				// is gone, so that the rest of the batch still applies.
 			}
+		}
+
+		const char* cueSettingName(CueSetting setting)
+		{
+			switch (setting)
+			{
+			case CueSetting::Level:
+				return "level";
+			case CueSetting::On:
+				return "on";
+			case CueSetting::PreFader:
+				return "preFader";
+			case CueSetting::Pan:
+				return "pan";
+			case CueSetting::All:
+				return "all";
+			}
+			return "";
 		}
 
 		// The commands parameter, one per button at most.
@@ -582,17 +606,14 @@ namespace gnubase::engine::midi
 				else if (cell.kind == Cell::Kind::CueSend)
 				{
 					Json change = {{"channel", cell.channel}, {"cue", cell.cue}};
+					change["setting"] = cueSettingName(cell.cueSetting);
 					if (cell.cueSetting == CueSetting::Level || cell.cueSetting == CueSetting::Pan)
 					{
-						change["setting"] = cell.cueSetting == CueSetting::Level ? "level" : "pan";
 						change["mode"] = "absolute";
 						change["amount"] = amount;
 					}
 					else
 					{
-						change["setting"] = cell.cueSetting == CueSetting::On ? "on"
-							: cell.cueSetting == CueSetting::PreFader         ? "preFader"
-																			  : "all";
 						change["value"] = amount > 0.5;
 					}
 					m_pending.push_back(std::move(change));
@@ -638,17 +659,14 @@ namespace gnubase::engine::midi
 			case Cell::Kind::CueSend:
 			{
 				Json change = {{"channel", cell.channel}, {"cue", cell.cue}};
+				change["setting"] = cueSettingName(cell.cueSetting);
 				if (cell.cueSetting == CueSetting::Level || cell.cueSetting == CueSetting::Pan)
 				{
-					change["setting"] = cell.cueSetting == CueSetting::Level ? "level" : "pan";
 					change["mode"] = "clicks";
 					change["amount"] = clicks;
 				}
 				else
 				{
-					change["setting"] = cell.cueSetting == CueSetting::On ? "on"
-						: cell.cueSetting == CueSetting::PreFader         ? "preFader"
-																		  : "all";
 					change["value"] = clicks > 0;
 				}
 				m_pending.push_back(std::move(change));
@@ -1103,8 +1121,10 @@ namespace gnubase::engine::midi
 			{"mackieControl.list", 1,
 				"The Mackie Control protocol's remote devices (docs/features/mackie-control.md): devices, each with "
 				"its "
-				"id, name, input and output MIDI ports (keys backend/in/id and backend/out/id, empty for none) and "
-				"autoSelect (Enable Auto Select: touching a fader selects its channel); bank, the channel set's first "
+				"id, name, input and output MIDI ports (keys backend/in/id and backend/out/id, empty for none), "
+				"autoSelect (Enable Auto Select: touching a fader selects its channel), relayClick (Relay Click, p. "
+				"46) "
+				"and smartSwitchDelay (Smart Switch Delay in ms, p. 1081); bank, the channel set's first "
 				"channel as a position among the mixer's channels (the tracks that have a channel, in the track list's "
 				"order, from 0; only those of the type that SHIFT and a button of the right FADER BANKS section "
 				"chose); "

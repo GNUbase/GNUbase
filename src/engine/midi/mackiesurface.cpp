@@ -479,7 +479,8 @@ namespace gnubase::engine::midi::mackie
 			sendLed(model, device, NotePlugins, mode == Mode::Inserts);
 			sendLed(model, device, NoteEq, mode == Mode::Eq || mode == Mode::EqPages, mode == Mode::EqPages);
 			sendLed(model, device, NoteDynamics, mode == Mode::Strip);
-			sendLed(model, device, NoteSends, mode == Mode::EffectInserts);
+			sendLed(model, device, NoteSends, mode == Mode::EffectInserts || mode == Mode::CueSends,
+				mode == Mode::CueSends);
 			sendLed(model, device, NoteInstrument, mode == Mode::Instrument || mode == Mode::Instruments,
 				mode == Mode::Instruments);
 			sendLed(model, device, NoteMaster, mode == Mode::MasterInserts || mode == Mode::QuickControls,
@@ -697,9 +698,13 @@ namespace gnubase::engine::midi::mackie
 				}
 				else
 				{
-					const AutomationTarget target = surface.page == 0 ? sendTarget(Type::SendLevel, number)
-						: surface.page == 1                           ? sendTarget(Type::SendOn, number)
-																	  : sendTarget(Type::SendPreFader, number);
+					AutomationTarget target;
+					if (surface.page == 0)
+						target = sendTarget(Type::SendLevel, number);
+					else if (surface.page == 1)
+						target = sendTarget(Type::SendOn, number);
+					else
+						target = sendTarget(Type::SendPreFader, number);
 					page.cells[strip] = cellOf(id, model.controlledParameters(id), target, page.subtitle);
 				}
 			}
@@ -744,10 +749,14 @@ namespace gnubase::engine::midi::mackie
 					continue;
 				}
 				const CueSend& send = channel->cueSends[static_cast<size_t>(surface.item)];
-				cell.cueSetting = surface.page == 0 ? CueSetting::Level
-					: surface.page == 1             ? CueSetting::On
-					: surface.page == 2             ? CueSetting::PreFader
-													: CueSetting::Pan;
+				if (surface.page == 0)
+					cell.cueSetting = CueSetting::Level;
+				else if (surface.page == 1)
+					cell.cueSetting = CueSetting::On;
+				else if (surface.page == 2)
+					cell.cueSetting = CueSetting::PreFader;
+				else
+					cell.cueSetting = CueSetting::Pan;
 				cell.value = cell.cueSetting == CueSetting::Level ? send.level : send.pan;
 				cell.on = cell.cueSetting == CueSetting::On ? send.on : send.preFader;
 			}
@@ -928,7 +937,7 @@ namespace gnubase::engine::midi::mackie
 							peaks[each.at("channel").get<ObjectId>()] = peak;
 					}
 				}
-				catch (const CommandError&) // no graph yet
+				catch (const CommandError&) // NOLINT(bugprone-empty-catch): no graph yet
 				{
 				}
 			}
@@ -938,7 +947,7 @@ namespace gnubase::engine::midi::mackie
 			Device& device = surface.devices[index];
 			if (device.output.empty())
 				continue;
-			const uint8_t meterModel = static_cast<uint8_t>(index == 0 ? 0x14 : 0x15);
+			const auto meterModel = static_cast<uint8_t>(index == 0 ? 0x14 : 0x15);
 			sendIfChanged(model, device, "meterLine", {0xF0, 0x00, 0x00, 0x66, meterModel, 0x21, 0x01, 0xF7});
 			for (size_t strip = 0; strip < g_strips; ++strip)
 			{

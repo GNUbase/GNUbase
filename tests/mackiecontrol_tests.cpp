@@ -1629,6 +1629,7 @@ TEST_CASE("the Mackie Control's SHIFT and SENDS set the cue sends", "[integratio
 	run(client, "cue.add", {{"name", "Cue A"}});
 	unit.press({g_shift, 76});
 	CHECK(list(client).at("mode") == "cueSends");
+	CHECK(unit.look().leds.at(76) == 1); // the SENDS button blinks with SHIFT
 	CHECK(unit.look().upper().substr(0, 5) == "Cue A");
 	CHECK(unit.look().upper().substr(17, 5) == "Level");
 	const auto cue = [&](const TestTrack& track, int slot)
