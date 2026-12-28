@@ -311,6 +311,9 @@ namespace gnubase::ui
 		SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 		// On Windows, mouse pointers with pictures for several scales show the one for the monitor's scale.
 		SDL_SetHint(SDL_HINT_MOUSE_DPI_SCALE_CURSORS, "1");
+		// The click that gives a window the keyboard focus also acts on what is under it. SDL throws it away by
+		// default.
+		SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 			throw sdlError("SDL cannot start its video subsystem");
 		m_windowPositionsKnown = std::string(driver()) != "wayland";
@@ -330,6 +333,7 @@ namespace gnubase::ui
 		m_systemMenuBar.reset();
 		SDL_SetCursor(SDL_GetDefaultCursor());
 		m_cursors.clear();
+		m_icon.reset();
 		SDL_QuitSubSystem(SDL_INIT_VIDEO);
 	}
 
@@ -391,6 +395,19 @@ namespace gnubase::ui
 		return SDL_ShowMessageBox(&box, &chosen) ? chosen : -1;
 	}
 
+	void SdlWindowSystem::DestroySurface::operator()(SDL_Surface* surface) const
+	{
+		SDL_DestroySurface(surface);
+	}
+
+	bool SdlWindowSystem::loadIcon(const std::filesystem::path& file)
+	{
+		m_icon.reset(SDL_LoadPNG(file.u8string().c_str()));
+		if (m_icon == nullptr)
+			logging::warning("Cannot load the program icon {}: {}", file.u8string(), SDL_GetError());
+		return m_icon != nullptr;
+	}
+
 	std::vector<Display> SdlWindowSystem::displays() const
 	{
 		std::vector<Display> result;
@@ -441,6 +458,8 @@ namespace gnubase::ui
 			throw sdlError("SDL cannot open a window");
 		const WindowId id = SDL_GetWindowID(window);
 		m_textInputs[id] = std::make_unique<SdlTextInput>(window);
+		if (m_icon != nullptr && !SDL_SetWindowIcon(window, m_icon.get()))
+			logging::debug("SDL cannot set a window's icon: {}", SDL_GetError());
 		return id;
 	}
 
@@ -1144,6 +1163,13 @@ namespace gnubase::ui
 			{
 				m_altHeldOnGaining = 0;
 				return std::nullopt;
+			}
+			// A button goes down where the event says, not where the mouse was seen last: macOS sends no motion for a
+			// click on a window that stays behind another, and a drag must not start from the old position.
+			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+			{
+				const Point at = pixelsOf(window, event.button.x, event.button.y);
+				target->second->ProcessMouseMove(at.x, at.y, RmlSDL::GetKeyModifierState());
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)
 				m_leftHeld.insert(id);

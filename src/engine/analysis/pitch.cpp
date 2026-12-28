@@ -45,8 +45,8 @@ namespace gnubase::engine::analysis
 		return before + ((after - before) * (position - static_cast<double>(index)));
 	}
 
-	PitchCurve pitchCurve(
-		const std::vector<float>& mono, double sampleRate, const std::function<void()>& checkCancelled)
+	PitchCurve pitchCurve(const std::vector<float>& mono, double sampleRate,
+		const std::function<void()>& checkCancelled, const std::function<void(double)>& progress)
 	{
 		const size_t decimation = std::max<size_t>(1, static_cast<size_t>(sampleRate / g_workRate));
 		const double rate = sampleRate / static_cast<double>(decimation);
@@ -69,6 +69,8 @@ namespace gnubase::engine::analysis
 		{
 			if (checkCancelled && powers.size() % 256 == 0)
 				checkCancelled();
+			if (progress && powers.size() % 256 == 0)
+				progress(static_cast<double>(center * decimation) / static_cast<double>(mono.size()));
 			const size_t at = pad + center;
 			double power = 0.0;
 			for (size_t i = at - (window / 2); i < at + window - (window / 2); ++i)

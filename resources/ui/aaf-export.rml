@@ -1,0 +1,87 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The AAF Export Options dialog (docs/features/aaf.md, reference manual pp. 1545-1547): app::AppUi opens it with the UI
+     command file.exportAaf. exchange-export.lua lists the tracks and hands aafFile.export's options to
+     gnubase.ui.exportAaf. -->
+<rml>
+<head>
+	<title>AAF Export Options</title>
+	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script src="exchange-export.lua"/>
+	<script>
+		AafExport = createExchangeExport("aaf-export", gnubase.ui.exportAaf, function(options)
+			options.mutedEvents = AafExport.checked("-muted")
+		end)
+	</script>
+</head>
+<body data-i18n-help="help.dialog.aafExport" onshow="AafExport.load(document)" data-i18n-document-title="aaf.exportTitle">
+	<dialog class="exchange-dialog" id="aaf-export-dialog">
+		<div class="dialog-titlebar" data-i18n="aaf.exportTitle"/>
+		<div class="exchange-tracks" id="aaf-export-tracks"/>
+		<div class="row">
+			<button id="aaf-export-select-all" onclick="AafExport.selectAll()" data-i18n="import.selectAll"/>
+		</div>
+		<div class="columns">
+			<div>
+				<div class="row">
+					<input type="checkbox" id="aaf-export-locators"/>
+					<label for="aaf-export-locators" data-i18n="exchange.locators"/>
+				</div>
+				<div class="row">
+					<input type="checkbox" id="aaf-export-copy"/>
+					<label for="aaf-export-copy" data-i18n="exchange.copyMedia"/>
+				</div>
+				<div class="row">
+					<input type="checkbox" id="aaf-export-consolidate" onchange="AafExport.update()"/>
+					<label for="aaf-export-consolidate" data-i18n="exchange.consolidate"/>
+				</div>
+				<div class="row">
+					<input type="text" class="number" id="aaf-export-handles" value="1000"/>
+					<label for="aaf-export-handles" data-i18n="exchange.handleLength"/>
+				</div>
+			</div>
+			<div>
+				<div class="row">
+					<input type="checkbox" id="aaf-export-muted"/>
+					<label for="aaf-export-muted" data-i18n="aaf.mutedEvents"/>
+				</div>
+				<div class="row">
+					<input type="checkbox" id="aaf-export-quantize"/>
+					<label for="aaf-export-quantize" data-i18n="exchange.quantize"/>
+				</div>
+			</div>
+		</div>
+		<div class="row">
+			<label class="field" for="aaf-export-path" data-i18n="exchange.pathOptions"/>
+			<select id="aaf-export-path" onchange="AafExport.update()">
+				<option value="next" selected="" data-i18n="exchange.subfolder"/>
+				<option value="folder" data-i18n="exchange.chosenFolder"/>
+			</select>
+		</div>
+		<div class="row">
+			<label class="field" for="aaf-export-folder" data-i18n="exchange.mediaPath"/>
+			<input type="text" class="text" id="aaf-export-folder"/>
+			<button id="aaf-export-browse" onclick="AafExport.browse()" data-i18n="start.browse"/>
+		</div>
+		<div class="row">
+			<label class="field" for="aaf-export-media" data-i18n="exchange.media"/>
+			<select id="aaf-export-media" onchange="AafExport.update()">
+				<option value="references" data-i18n="exchange.references"/>
+				<option value="embedded" selected="" data-i18n="exchange.oneFile"/>
+			</select>
+		</div>
+		<div class="row">
+			<label class="field" for="aaf-export-sample-size" data-i18n="exchange.sampleSize"/>
+			<select id="aaf-export-sample-size">
+				<option value="keep" selected="" data-i18n="exchange.sampleSizeKeep"/>
+				<option value="16" data-i18n="exchange.sampleSize16"/>
+				<option value="24" data-i18n="exchange.sampleSize24"/>
+			</select>
+		</div>
+		<div class="row">
+			<div class="exchange-message" id="aaf-export-message"/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="aaf-export-ok" class="primary" onclick="AafExport.ok()" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

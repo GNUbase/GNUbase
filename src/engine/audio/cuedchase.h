@@ -13,10 +13,11 @@ namespace gnubase::engine
 	// Moves playback to where a master is (external sync, Ableton Link) once the audio tracks' disk streams are cued
 	// there (#2318). While a move waits, it publishes where it will take playback: about half a second ahead of the
 	// master, a whole number of blocks, kept fixed. The cue side (the cue thread, or the offline render loop) cues
-	// there and answers, and playback moves in the block where the master reaches the target, so that the block plays
-	// from a voice waiting there instead of silence. If the answer comes after the master has passed the target, a new
-	// one is published further ahead, with a horizon that grows at each late answer (a cue side that is always slower
-	// than the last horizon would never be answered in time), up to the cue's two-second window.
+	// there and answers, and playback moves in the block that starts nearest to where the master reaches the target, as
+	// the master's position varies by a sample or drifts a little, so that the block plays from a voice waiting there
+	// instead of silence. If the answer comes after the master has passed the target, a new one is published further
+	// ahead, with a horizon that grows at each late answer (a cue side that is always slower than the last horizon
+	// would never be answered in time), up to the cue's two-second window.
 	class CuedChase
 	{
 	public:

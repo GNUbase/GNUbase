@@ -105,7 +105,7 @@ Each is one undo step and emits `clip.changed`, except `event.flatten`, which em
 | `audioEvent.addWarpMarker` | Inserts a marker under the audio event at `position` and moves it to `to`, both project sample positions, through its musical mode, definition and existing markers; returns the clip's id and warp | p. 1467 |
 | `clip.removeWarpMarkers` | Removes those at `positions`, or all (Reset: musical mode and the definition stay) | p. 656 |
 | `event.unstretch` | Unstretch Audio: musical mode off, no markers and no stretch in the events' clips | pp. 657-658 |
-| `event.flatten` | Flatten Real Time Processing: renders each event of a warped clip as it plays now (with `preset`, default the clip's, refused where its range is too narrow for the clip's warp) with its clip's fades into a 32-bit float WAV file in the project's media folder, and makes the event play a new clip of it; its own fades keep their lengths. When an event fails, the files rendered for the others go | p. 657 |
+| `event.flatten` | Flatten Real Time Processing: renders each event of a warped clip, or one with [pitch edits](pitch-editing.md), as it plays now (with `preset`, default the clip's, refused where its range is too narrow for the clip's warp) with its clip's fades into a 32-bit float WAV file in the project's media folder, and makes the event play a new clip of it; its own fades keep their lengths. When an event fails, the files rendered for the others go | pp. 657, 689 |
 
 MCP and Lua get them from the command registry ([Lua API reference](../api-reference.md), [mcp.md](../mcp.md)).
 
@@ -126,7 +126,9 @@ pitch from there on. The stretcher's latency depends on the pitch, so reading on
 the audio after it early or late by the difference (tested with clicks, an octave up and down). Where it starts over
 while reading on, at a pitch point or at the end of a segment beyond the real-time range (below), the run it ends would
 go on with other audio than the new one starts with: the reader takes 5 ms more of the old run before starting over
-and crossfades them linearly, so sustained audio doesn't step there (#1564, tested with a sine). A seek doesn't fade.
+and crossfades them linearly, so sustained audio doesn't step there (#1564, tested with a sine). A seek doesn't fade. Audio pitch editing
+(#183, [pitch-editing.md](pitch-editing.md)) adds to the pitch map, with points that glide where it straightens a note:
+there the reader plays on.
 
 `Playback` opens such a file through `dsp::WarpReader` (`src/engine/dsp/warp.h`): a real-time `TimeStretcher` whose
 ratio is the slope of the map, fed and read by the disk thread that fills the voice's disk stream, so the audio thread

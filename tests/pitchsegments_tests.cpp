@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Audio pitch editing (#183, docs/features/pitch-editing.md): the pitch map of dsp::WarpReader, finding a clip's notes,
+// moving, quantizing, straightening and resetting them, and how they play, are saved and follow edits of the audio.
+#include "engine/analysis/pitch.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/document/pitchsegments.h"
+#include "engine/dsp/warp.h"
+#include "engine/engine.h"
+#include "testutils/heldjob.h"
+#include "testutils/singing.h"
+#include "testutils/tempfolder.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
+using namespace gnubase;
+using engine::Json;
+using test::sing;
+
+namespace
+{
+	constexpr double g_rate = 48000.0;
+
+	// The middle pitch between two times of audio, 0 without one.
+	double pitchBetween(const std::vector<float>& audio, double from, double to)
+	{
+		const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
+		std::vector<double> pitches;
+		for (auto i = static_cast<size_t>(from * g_rate / curve.hop); i < static_cast<size_t>(to * g_rate / curve.hop);
+			++i)
+			if (const double pitch = curve.notes.at(i); pitch != 0.0)
+				pitches.push_back(pitch);
+		if (pitches.empty())
+			return 0.0;
+		std::sort(pitches.begin(), pitches.end());
+		return pitches[pitches.size() / 2];
+	}
+
+	// How far the pitch between two times is from the pitch given, at most.
+	double deviation(const std::vector<float>& audio, double from, double to, double pitch)
+	{
+		const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
+		double most = 0.0;
+		for (auto i = static_cast<size_t>(from * g_rate / curve.hop); i < static_cast<size_t>(to * g_rate / curve.hop);
+			++i)
+			most = std::max(most, std::abs(curve.notes.at(i) - pitch));
+		return most;
+	}
+
+	// A line sung on an audio track from the project start: a pause of 0.1 s, a sharp C, a D right after it, a pause of
+	// 0.2 s, a G with vibrato and a pause of 0.1 s.
+	struct Fixture
+	{
+		explicit Fixture(const std::vector<float>& line = sing(
+							 {{0.0, 0.1}, {60.3, 0.5}, {62.0, 0.5}, {0.0, 0.2}, {67.0, 0.8, 0.8}, {0.0, 0.1}}))
+			: audio(line)
+		{
+			test::Audio file;
+			file.samples = audio;
+			test::writeWav(dir.path() / "lead.wav", file);
+			call("project.save", {{"path", song()}});
+			call("project.set", {{"sampleRate", 48000}});
+			track = id(call("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}}), "track");
+			const int64_t media = id(call("media.add", {{"path", (dir.path() / "lead.wav").u8string()}}), "media");
+			clip = id(call("clip.add", {{"media", media}}), "clip");
+			event =
+				id(call("audioEvent.add",
+					   {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", audio.size()}}),
+					"event");
+		}
+
+		std::string song() const { return (dir.path() / "song.dawproject").u8string(); }
+
+		static int64_t id(const Json& result, const char* object) { return result.at(object).at("id").get<int64_t>(); }
+
+		Json call(const std::string& command, const Json& parameters = Json::object())
+		{
+			const engine::Result result = client.call(command, parameters);
+			INFO(command << ": " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		std::string fails(const std::string& command, const Json& parameters)
+		{
+			const engine::Result result = client.call(command, parameters);
+			INFO(command << ": " << result.value.dump());
+			REQUIRE(!result.ok());
+			return result.error;
+		}
+
+		Json finish(const Json& parameters)
+		{
+			const Json started = call("clip.detectPitch", parameters);
+			return test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		}
+
+		Json detect()
+		{
+			const Json job = finish({{"event", event}});
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			return job.at("result").at("segments");
+		}
+
+		Json segments() { return call("clip.getPitchSegments", {{"clip", clip}}).at("segments"); }
+
+		std::vector<float> render()
+		{
+			const auto frames = static_cast<int64_t>(audio.size());
+			call("audio.setDevice", {{"blockSize", 256}, {"inputChannels", 0}, {"captureSeconds", 6}});
+			call("transport.stop");
+			call("transport.locate", {{"position", 0}});
+			call("transport.play");
+			call("audio.render", {{"frames", frames}});
+			call("transport.stop");
+			return call("audio.capture", {{"start", 0}, {"frames", frames}, {"channel", 0}})
+				.at("samples")
+				.get<std::vector<float>>();
+		}
+
+		test::TempDir dir;
+		std::vector<float> audio;
+		engine::Engine engine;
+		engine::Client client{engine};
+		int64_t track = 0;
+		int64_t clip = 0;
+		int64_t event = 0;
+	};
+}
+
+TEST_CASE("a warp reader glides through the points of its pitch map without starting over", "[unit]")
+{
+	const test::TempDir dir;
+	const std::vector<float> audio = sing({{60.0, 2.0, 0.8}});
+	test::Audio file;
+	file.samples = audio;
+	test::writeWav(dir.path() / "vibrato.wav", file);
+	const auto frames = static_cast<double>(audio.size());
+	const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
+	std::vector<engine::dsp::PitchPoint> against;
+	against.reserve(curve.notes.size());
+	for (size_t i = 0; i < curve.notes.size(); ++i)
+		against.push_back(
+			{static_cast<double>(i) * curve.hop, curve.notes[i] != 0.0 ? 60.0 - curve.notes[i] : 0.0, i != 0});
+	const auto play = [&](size_t block, int64_t from)
+	{
+		engine::dsp::WarpReader reader(engine::AudioFileReader::open((dir.path() / "vibrato.wav").u8string()),
+			{{0.0, 0.0}, {frames, frames}}, {}, against);
+		reader.seek(from);
+		std::vector<float> output(audio.size() - static_cast<size_t>(from));
+		for (size_t done = 0; done < output.size();)
+			done += reader.read(output.data() + done, std::min(block, output.size() - done));
+		return output;
+	};
+	const std::vector<float> flat = play(4096, 0);
+	CHECK(deviation(audio, 0.2, 1.8, 60.0) > 0.7);
+	CHECK(deviation(flat, 0.2, 1.8, 60.0) < 0.15);
+	CHECK((play(333, 0) == flat)); // whatever the blocks
+	CHECK(deviation(play(4096, 24000), 0.2, 1.3, 60.0) < 0.15);
+}
+
+TEST_CASE("pitch edits add to an event's own pitch map", "[unit]")
+{
+	using Points = std::vector<engine::dsp::PitchPoint>;
+	engine::Clip clip;
+	const auto segment = [&clip](int64_t start, int64_t end, double shift, double straighten = 0.0)
+	{
+		engine::ClipPitchSegment added;
+		added.start = start;
+		added.end = end;
+		added.pitch = 60.0;
+		added.curve = {0, 100, 0};
+		added.shift = shift;
+		added.straighten = straighten;
+		clip.pitchSegments.push_back(added);
+	};
+	const std::vector<engine::dsp::WarpPoint> map{{1000.0, 0.0}, {9000.0, 16000.0}}; // from frame 1000, half as fast
+	segment(0, 500, 1.0);                                                            // before the event
+	segment(500, 2000, 2.0);                                                         // reaches into it
+	segment(2000, 3000, 2.0);                                                        // moves alike: no seam
+	segment(3000, 4000, 0.0);                                                        // as it is
+	segment(5000, 5100, 0.0, 1.0);
+	CHECK(engine::withPitchEdits(clip, map, {}) ==
+		Points{{-1000.0, 2.0, false}, {4000.0, 0.0, false}, {8000.0, 0.0, false}, {8050.0, -0.5, true},
+			{8100.0, -1.0, true}, {8150.0, -0.5, true}, {8200.0, 0.0, false}});
+	CHECK(engine::withPitchEdits(clip, map, {{0.0, 12.0}, {2000.0, 0.0}, {8060.0, 1.0}}) ==
+		Points{{-1000.0, 2.0, false}, {0.0, 14.0, false}, {2000.0, 2.0, false}, {4000.0, 0.0, false},
+			{8000.0, 0.0, false}, {8050.0, -0.5, true}, {8060.0, 0.5, false}, {8100.0, 0.0, true}, {8150.0, 0.5, true},
+			{8200.0, 1.0, false}});
+
+	engine::AudioEvent event;
+	event.offset = 3000;
+	event.length = 2000;
+	CHECK(!engine::playsPitchEdits(clip, event));
+	event.length = 2001;
+	CHECK(engine::playsPitchEdits(clip, event));
+}
+
+TEST_CASE("detecting pitch finds a clip's notes, in the section asked for", "[integration]")
+{
+	Fixture line;
+	CHECK_THAT(line.fails("clip.movePitchSegments", {{"clip", line.clip}, {"semitones", 1}}),
+		ContainsSubstring("detect them first"));
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	const std::vector<double> pitches = {60.3, 62.0, 67.0};
+	const std::vector<double> starts = {0.1, 0.6, 1.3};
+	const std::vector<double> ends = {0.6, 1.1, 2.1};
+	for (size_t i = 0; i < 3; ++i)
+	{
+		INFO(found[i].dump());
+		CHECK(found[i].at("pitch").get<double>() == Approx(pitches[i]).margin(0.2));
+		CHECK(found[i].at("start").get<double>() / g_rate == Approx(starts[i]).margin(0.03));
+		CHECK(found[i].at("end").get<double>() / g_rate == Approx(ends[i]).margin(0.03));
+		CHECK(found[i].at("shift") == 0.0);
+		CHECK(found[i].at("straighten") == 0.0);
+	}
+	CHECK(line.segments() == found);
+
+	// One undo step, and nothing that plays differently.
+	CHECK(line.call("history.get").at("steps").back().at("action") == "Detect pitch");
+	line.call("history.undo");
+	CHECK(line.segments().empty());
+	line.call("history.redo");
+
+	// Analyzing a section again leaves the edits outside it.
+	line.call("clip.movePitchSegments", {{"clip", line.clip}, {"semitones", 2}});
+	const Json job = line.finish({{"clip", line.clip}, {"start", 60000}});
+	REQUIRE(job.at("state") == "done");
+	const Json again = line.segments();
+	REQUIRE(again.size() == 3);
+	CHECK(again[0].at("shift") != 0.0);
+	CHECK(again[1].at("shift") != 0.0);
+	CHECK(again[2].at("shift") == 0.0);
+
+	CHECK_THAT(line.fails("clip.detectPitch", {{"clip", line.clip}, {"start", 5000}, {"end", 5000}}),
+		ContainsSubstring("start must be before end"));
+	CHECK_THAT(line.fails("clip.detectPitch", Json::object()), ContainsSubstring("give a clip"));
+	const Json silent = line.finish({{"clip", line.clip}, {"end", 4000}});
+	CHECK(silent.at("state") == "failed");
+	CHECK_THAT(silent.at("error").get<std::string>(), ContainsSubstring("monophonic"));
+	CHECK(line.segments() == again);
+}
+
+TEST_CASE("a pitch detection is one job at a time, can be cancelled and never reaches another clip", "[integration]")
+{
+	Fixture line;
+	const Json parameters = {{"event", line.event}};
+	Json job = test::whileHeld(line.engine, line.client, "clip.detectPitch", parameters,
+		[&](uint64_t id)
+		{
+			CHECK(line.call("clip.detectPitch", parameters).at("job").at("id") == id);
+			line.call("job.cancel", {{"job", id}});
+		});
+	CHECK(job.at("state") == "cancelled");
+	CHECK(line.segments().empty());
+	job = test::whileHeld(line.engine, line.client, "clip.detectPitch", parameters,
+		[&](uint64_t)
+		{
+			line.call("event.remove", {{"events", {line.event}}});
+			line.call("clip.remove", {{"clip", line.clip}});
+		});
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("no clip"));
+	line.call("history.undo");
+	job = test::whileHeld(line.engine, line.client, "clip.detectPitch", {{"clip", line.clip}},
+		[&](uint64_t) { line.call("project.load", {{"path", line.song()}}); });
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("another project"));
+}
+
+TEST_CASE("pitch segments move by semitones with the snap mode, and quantize to semitones and scales", "[integration]")
+{
+	Fixture line;
+	line.detect();
+	const auto start = [&](size_t index) { return line.segments().at(index).at("start"); };
+	const auto plays = [&](size_t index)
+	{
+		const Json segment = line.segments().at(index);
+		return segment.at("pitch").get<double>() + segment.at("shift").get<double>();
+	};
+	const auto move = [&](double semitones, const char* snap)
+	{
+		line.call("clip.movePitchSegments",
+			{{"event", line.event}, {"segments", {start(0)}}, {"semitones", semitones}, {"snap", snap}});
+	};
+	move(0.25, "off");
+	CHECK(plays(0) == Approx(60.55).margin(0.1));
+	move(1.6, "relative");
+	CHECK(plays(0) == Approx(62.55).margin(0.1));
+	move(-1.0, "absolute");
+	CHECK(plays(0) == Approx(62.0).margin(1e-9));
+	CHECK(line.segments()[1].at("shift") == 0.0); // not one of segments
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {start(0), start(0)}}, {"semitones", 1}}); // given twice, moved once
+	CHECK(plays(0) == Approx(63.0).margin(1e-9));
+	move(-50.0, "off");
+	CHECK(line.segments()[0].at("shift") == -24.0);
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}});
+
+	const auto quantize = [&](Json more)
+	{
+		more["clip"] = line.clip;
+		line.call("clip.quantizePitchSegments", more);
+	};
+	const double sung = plays(0);
+	quantize({{"amount", 50}});
+	CHECK(plays(0) == Approx((sung + 60.0) / 2.0));
+	quantize({});
+	CHECK(plays(0) == Approx(60.0));
+	CHECK(plays(1) == Approx(62.0));
+	quantize({{"scale", {{"root", 3}, {"type", "majorPentatonic"}}}}); // E flat, F, G, B flat and C
+	CHECK(plays(0) == Approx(60.0));
+	CHECK(plays(1) == Approx(63.0));
+	CHECK(plays(2) == Approx(67.0));
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"what", "pitch"}});
+	quantize({{"scale", {{"root", 1}, {"type", "major"}}}, {"snap", "relative"}}); // D flat major has C
+	CHECK(plays(0) == Approx(sung));
+	CHECK(std::abs(plays(1) - 62.0) == Approx(1.0).margin(0.1));
+
+	CHECK_THAT(line.fails("clip.movePitchSegments", {{"clip", line.clip}, {"segments", {17}}, {"semitones", 1}}),
+		ContainsSubstring("no pitch segment at 17"));
+}
+
+TEST_CASE("pitch edits play in tune and in time, the same on any number of threads", "[integration]")
+{
+	Fixture line;
+	const std::vector<float> before = line.render();
+	line.detect();
+	CHECK((line.render() == before)); // segments that aren't edited play the audio as it is
+	const Json found = line.segments();
+	line.call("clip.movePitchSegments", {{"clip", line.clip}, {"segments", {found[0].at("start")}}, {"semitones", 4}});
+	line.call("clip.quantizePitchSegments", {{"clip", line.clip}, {"segments", {found[1].at("start")}}});
+	line.call(
+		"clip.straightenPitchSegments", {{"clip", line.clip}, {"segments", {found[2].at("start")}}, {"amount", 100}});
+	const std::vector<float> played = line.render();
+	CHECK(pitchBetween(played, 0.2, 0.5) == Approx(64.0).margin(0.05));
+	CHECK(pitchBetween(played, 0.7, 1.0) == Approx(62.0).margin(0.05));
+	CHECK(deviation(before, 1.4, 2.0, 67.0) > 0.7);
+	CHECK(deviation(played, 1.4, 2.0, found[2].at("pitch").get<double>()) < 0.2);
+	// The notes stay where they are: the pauses stay silent, up to the notes.
+	const auto loudest = [&](double from, double to)
+	{
+		float most = 0.0F;
+		for (auto i = static_cast<size_t>(from * g_rate); i < static_cast<size_t>(to * g_rate); ++i)
+			most = std::max(most, std::abs(played[i]));
+		return most;
+	};
+	CHECK(loudest(0.0, 0.07) < 0.01F);
+	CHECK(loudest(0.12, 0.14) > 0.2F);
+	CHECK(loudest(1.05, 1.09) > 0.2F);
+	CHECK(loudest(1.13, 1.27) < 0.01F);
+	CHECK(loudest(1.32, 1.34) > 0.2F);
+
+	for (const int threads : {1, 2, 8})
+	{
+		line.call("audio.setProcessing", {{"threads", threads}});
+		CHECK((line.render() == played));
+	}
+
+	// The event's own transposition adds.
+	line.call("audioEvent.set", {{"event", line.event}, {"transpose", 12}});
+	CHECK(pitchBetween(line.render(), 0.2, 0.5) == Approx(76.0).margin(0.05));
+	line.call("history.undo");
+
+	// Flattened, it plays exactly as before, of a clip without segments.
+	line.call("event.flatten", {{"events", {line.event}}});
+	CHECK((line.render() == played));
+	CHECK(line.call("clip.getPitchSegments", {{"event", line.event}}).at("segments").empty());
+	line.call("history.undo");
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}});
+	CHECK((line.render() == before));
+
+	// Another event of the clip that has no edited note, here from the pause before the G on, plays as it was.
+	constexpr size_t pause = 57600;
+	line.call("audioEvent.set", {{"event", line.event}, {"length", pause}});
+	line.call("audioEvent.add",
+		{{"track", line.track}, {"clip", line.clip}, {"position", pause}, {"offset", pause},
+			{"length", line.audio.size() - pause}});
+	const std::vector<float> split = line.render();
+	line.call("clip.movePitchSegments", {{"clip", line.clip}, {"segments", {found[0].at("start")}}, {"semitones", 4}});
+	const std::vector<float> moved = line.render();
+	CHECK((moved != split));
+	CHECK(std::equal(split.begin() + pause, split.end(), moved.begin() + pause));
+}
+
+TEST_CASE("pitch edits play through a clip's warp", "[integration]")
+{
+	Fixture line(sing({{0.0, 0.1}, {60.0, 0.6}, {0.0, 0.2}, {67.0, 0.6}, {0.0, 0.1}}));
+	const Json found = line.detect();
+	REQUIRE(found.size() == 2);
+	line.call("clip.movePitchSegments", {{"clip", line.clip}, {"segments", {found[1].at("start")}}, {"semitones", -3}});
+	// The pause between the notes plays three times as long.
+	line.call("clip.addWarpMarker", {{"clip", line.clip}, {"position", 33600}, {"target", 33600}});
+	line.call("clip.addWarpMarker", {{"clip", line.clip}, {"position", 43200}, {"target", 52800}});
+	const std::vector<float> played = line.render();
+	CHECK(pitchBetween(played, 0.2, 0.6) == Approx(60.0).margin(0.05));
+	CHECK(pitchBetween(played, 1.2, 1.4) == Approx(64.0).margin(0.05));
+}
+
+TEST_CASE("pitch segments are saved and follow edits of the audio", "[integration]")
+{
+	Fixture line;
+	line.detect();
+	line.call("clip.quantizePitchSegments", {{"clip", line.clip}});
+	line.call("clip.straightenPitchSegments", {{"clip", line.clip}, {"amount", 40}});
+	const Json edited = line.segments();
+	line.call("project.save", {{"path", line.song()}});
+	line.call("project.load", {{"path", line.song()}});
+	CHECK(line.segments() == edited);
+
+	// Silence inserted in the first pause moves the notes after it.
+	const Json started = line.call(
+		"sampleEditor.process", {{"event", line.event}, {"operation", "insertSilence"}, {"start", 0}, {"end", 2400}});
+	const Json job = test::waitForJob(line.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json moved = line.call("clip.getPitchSegments", {{"event", line.event}}).at("segments");
+	REQUIRE(moved.size() == 3);
+	for (size_t i = 0; i < 3; ++i)
+	{
+		CHECK(moved[i].at("start").get<int64_t>() == edited[i].at("start").get<int64_t>() + 2400);
+		CHECK(moved[i].at("end").get<int64_t>() == edited[i].at("end").get<int64_t>() + 2400);
+		CHECK(moved[i].at("shift") == edited[i].at("shift"));
+	}
+}
+
+TEST_CASE("pitch segments from elsewhere are checked", "[integration]")
+{
+	Fixture line;
+	const auto set = [&](const Json& segments)
+	{ return line.fails("clip.setPitchSegments", {{"clip", line.clip}, {"segments", segments}}); };
+	const Json good = {{"start", 100}, {"end", 200}, {"pitch", 60}};
+	const auto with = [&](const char* key, const Json& value)
+	{
+		Json changed = good;
+		changed[key] = value;
+		return Json::array({changed});
+	};
+	CHECK_THAT(set({good, good}), ContainsSubstring("not overlap"));
+	CHECK_THAT(set(with("end", 100)), ContainsSubstring("not overlap"));
+	CHECK_THAT(set(with("start", -1)), ContainsSubstring("within start and end"));
+	CHECK_THAT(set(with("end", 10000000)), ContainsSubstring("within start and end"));
+	CHECK_THAT(set(with("pitch", 200)), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("shift", 30)), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("straighten", 2)), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("curve", "5 9999")), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("curve", "-2147483648")), ContainsSubstring("values in range")); // has no absolute value
+	CHECK_THAT(set(with("curve", "5,6")), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("curve", "5 x")), ContainsSubstring("values in range"));
+	line.call("clip.setPitchSegments", {{"clip", line.clip}, {"segments", {good}}});
+	CHECK(line.segments().size() == 1);
+}

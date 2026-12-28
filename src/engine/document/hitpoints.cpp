@@ -12,6 +12,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/audioquantize.h"
 #include "engine/document/document.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -402,17 +403,19 @@ namespace gnubase::engine
 		{
 			const Clip source = project.clips.at(event.clip);
 			const MediaFile& media = project.media.at(source.media);
-			const auto map = warpMap(project, event);
+			const bool processed = warped(source) || playsPitchEdits(source, event);
+			const auto map = playedMap(project, event);
 			const auto edges = warpedClipEdges(source, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};
 			auto reader = AudioFileReader::open(media.path);
-			const dsp::StretchAlgorithm algorithm = stretchAlgorithm(source.warp);
-			if (warped(source))
-				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, algorithm);
+			const dsp::StretchAlgorithm algorithm = playedAlgorithm(source, event, stretchAlgorithm(source.warp));
+			if (processed)
+				reader = std::make_unique<dsp::WarpReader>(
+					std::move(reader), map, algorithm, withPitchEdits(source, map, {}));
 			else
 				reader->seek(event.offset);
-			const auto inputFrames = warped(source) ? reader->info().frames : event.length;
+			const auto inputFrames = processed ? reader->info().frames : event.length;
 			const auto outputFrames =
 				std::llround(static_cast<double>(duration) * media.sampleRate / project.sampleRate);
 			dsp::StretchSettings settings;
