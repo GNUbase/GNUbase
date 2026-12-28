@@ -114,7 +114,10 @@
 			local ok, project = pcall(gnubase.project.get)
 			if not ok then st.document:Close(); return false end
 			st.project = project
-			local sourcesOk, result = pcall(gnubase.ui.sideChainSources, {project = project, slot = st.slot})
+			-- Only what ui::routesTo reads: the whole project would pass track quick controls with empty slots
+			-- (null in JSON, a gap in Lua), which gnubase.ui.sideChainSources refuses to turn back into JSON.
+			local sourcesOk, result = pcall(gnubase.ui.sideChainSources,
+				{project = {channels = project.channels, busses = project.busses, slots = project.slots}, slot = st.slot})
 			if not sourcesOk then st.document:Close(); return false end
 			st.candidates = result.channels or {}
 			return true

@@ -2460,6 +2460,59 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 }
+TEST_CASE("the Side-Chain Routing panel opens when a track has only its second quick control assigned", "[ui]")
+{
+	// project.get writes each track's eight quick controls with nulls for the empty slots; the panel's Lua must
+	// not receive them, or a gap closes the panel at once.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "sidechain.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:sidechain");
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "test:sidechain"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return app.call("plugin.get", {{"slot", slot}}).at("slot").at("status") == "active"; },
+		std::chrono::seconds(30)));
+	app.call("audio.updatePlugins");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.sideChainRouting", {{"slot", slot}}).at("inputs").size() == 1; },
+			std::chrono::seconds(30)));
+	// Only the second quick control, so project.get's quickControls list has a null in its first slot.
+	app.call("quickControl.assign", {{"track", kick.track}, {"slot", 1}, {"target", {{"type", "volume"}}}});
+	REQUIRE(app.appUi().openChannelSettings(bass.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(bass.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string controls = first + " .insert-sidechain";
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, controls);
+			return found.size() == 1 && !has(found[0], "hidden");
+		},
+		std::chrono::seconds(30)));
+	click(app, window, controls + " .insert-sidechain-routing");
+	const std::string dialog = "#sidechain-routing-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json options = test::selectOptions(app, dialog + " #sidechain-add", window);
+			return std::any_of(options.begin(), options.end(),
+				[&](const Json& option) { return option.at("value") == std::to_string(kick.channel); });
+		}));
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
 TEST_CASE("the effect's side-chain controls and routing panel are translated in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
