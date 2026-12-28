@@ -1108,6 +1108,7 @@ namespace gnubase::app
 				{
 					m_videoPlayer.reset(); // its subscriptions and playback watch end with its window
 					m_videoSettingsChanged.reset();
+					m_videoPlayerSettings = engine::Json();
 				}
 				if (m_pannerPanel && m_shell.find(m_pannerWindow) == nullptr)
 				{
@@ -1287,6 +1288,45 @@ namespace gnubase::app
 			"shows the frame of the video that plays at the project cursor, with its timecode. Decoding the pictures "
 			"needs a codec library Kuhbeat doesn't have yet, so the window shows the frame's timecode (video.frameAt).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_shell.post([this] { toggleVideoPlayer(); }); }});
+		m_keys.bind({"F8", "window.videoPlayer"});
+		// The video player window's size items run these UI commands, which send video.set and then resize the window
+		// even when video.set changes nothing because the size is already set (reference manual p. 1533).
+		for (const auto& [command, size, description] :
+			{std::tuple{"video.playerSizeQuarter", "quarter",
+				 "Sets the video player window to a quarter of the video's size."},
+				std::tuple{"video.playerSizeHalf", "half", "Sets the video player window to half the video's size."},
+				std::tuple{"video.playerSizeActual", "actual", "Sets the video player window to the video's own size."},
+				std::tuple{
+					"video.playerSizeDouble", "double", "Sets the video player window to twice the video's size."}})
+		{
+			m_keys.add(
+				{command, description, [this, value = std::string(size)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+					{
+						m_binding.send("video.set", {{"playerSize", value}},
+							[this](const engine::Result& result)
+							{
+								if (result.ok())
+									applyVideoPlayerSize();
+							});
+					}});
+			m_keys.checkWhen(command,
+				[this, value = std::string(size)](const engine::Json&)
+				{
+					return m_videoPlayerSettings.is_object() &&
+						m_videoPlayerSettings.value("playerSize", std::string()) == value;
+				});
+		}
+		m_keys.checkWhen("video.set",
+			[this](const engine::Json& parameters)
+			{
+				if (!m_videoPlayerSettings.is_object() || parameters.empty())
+					return false;
+				for (const auto& item : parameters.items())
+					if (!m_videoPlayerSettings.contains(item.key()) ||
+						m_videoPlayerSettings.at(item.key()) != item.value())
+						return false;
+				return true;
+			});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
@@ -2492,12 +2532,14 @@ namespace gnubase::app
 		m_keys.enableWhen("transport.playProjectRange",
 			[this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
 
-		// Use Pre-roll and Use Post-roll (#583) and Return to Start Position on Stop show whether they are on.
+		// Use Pre-roll and Use Post-roll (#583), Return to Start Position on Stop and Video Follows Editing show
+		// whether they are on.
 		m_keys.checkWhen("transport.toggle",
 			[this](const engine::Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
-				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
+				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart" ||
+						   setting == "videoFollowsEditing") &&
 					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
@@ -3928,10 +3970,13 @@ namespace gnubase::app
 		if (open)
 		{
 			m_videoSettingsChanged.reset();
+			m_docking.saveWindows(); // its bounds as the user left them
 			m_shell.close(m_videoPlayerWindow);
-			m_docking.saveWindows();
+			m_docking.saveWindows(); // that it is closed
+			m_videoPlayerSettings = engine::Json();
 			return nullptr;
 		}
+		const bool savedBounds = m_docking.bounds("videoPlayer").has_value();
 		Rml::ElementDocument& document = openWindow(
 			m_videoPlayerWindow, "videoPlayer", m_strings.text("videoPlayer.title"), {640, 360}, "video-player.rml");
 		document.Show();
@@ -3942,10 +3987,26 @@ namespace gnubase::app
 		m_videoSettingsChanged = m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
-				if (event.data.at("values").contains("video.settings"))
+				const engine::Json& values = event.data.at("values");
+				const auto found = values.find("video.settings");
+				if (found == values.end() || !found->is_object())
+					return;
+				const std::string before = m_videoPlayerSettings.is_object()
+					? m_videoPlayerSettings.value("playerSize", std::string())
+					: std::string();
+				m_videoPlayerSettings = *found;
+				if (!before.empty() && before != m_videoPlayerSettings.value("playerSize", std::string()))
 					applyVideoPlayerSize();
 			});
-		applyVideoPlayerSize();
+		if (savedBounds)
+			m_binding.send("video.get", engine::Json::object(),
+				[this](const engine::Result& result)
+				{
+					if (result.ok() && m_shell.find(m_videoPlayerWindow) != nullptr)
+						m_videoPlayerSettings = result.value;
+				});
+		else
+			applyVideoPlayerSize();
 		m_docking.saveWindows();
 		return m_videoPlayer.get();
 	}
@@ -3959,13 +4020,10 @@ namespace gnubase::app
 			{
 				if (!result.ok() || m_shell.find(m_videoPlayerWindow) == nullptr)
 					return;
+				m_videoPlayerSettings = result.value;
 				const std::string mode = result.value.at("playerSize").get<std::string>();
 				if (mode == "fullscreen")
-				{
-					m_shell.setMaximized(m_videoPlayerWindow, true);
-					return;
-				}
-				m_shell.setMaximized(m_videoPlayerWindow, false);
+					return; // Fullscreen Mode needs a real full screen window (docs/features/video.md)
 				// The playing video's own size at the mode's scale.
 				double scale = 1.0;
 				if (mode == "quarter")

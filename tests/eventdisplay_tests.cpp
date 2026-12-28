@@ -319,7 +319,7 @@ TEST_CASE("video events show as blocks named after their media file", "[unit]")
 {
 	Fixture fixture;
 	const test::TempDir dir;
-	const auto avi = dir.path() / "clip.avi";
+	const auto avi = dir.path() / std::filesystem::u8path(u8"Übung.avi");
 	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
 	const Json media = fixture.call("media.add", {{"path", avi.u8string()}}).at("media");
 	const Json track = fixture.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track");
@@ -334,7 +334,7 @@ TEST_CASE("video events show as blocks named after their media file", "[unit]")
 	auto* names = dynamic_cast<ui::EventNames*>(&fixture.element(".event-area event-names"));
 	REQUIRE(names != nullptr);
 	REQUIRE(fixture.waitUntil([&] { return names->lanes().size() == 1 && names->lanes()[0].names.size() == 1; }));
-	CHECK(names->lanes()[0].names[0].text == "clip.avi");
+	CHECK(names->lanes()[0].names[0].text == u8"Übung.avi");
 	CHECK(names->lanes()[0].names[0].start == Approx(1.0));
 
 	// Moving it follows.

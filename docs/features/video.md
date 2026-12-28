@@ -13,8 +13,9 @@ window shell; see "Not yet" below.
   Thumbnails and Show Frame Numbers (`showThumbnails`, `showFrameNumbers`), all sent with `track.set` (p. 166); a
   project keeps them. The track list shows them, the default `ui.trackControls` for `video` (`mute`, `lock`,
   `showThumbnails`, `showFrameNumbers`), and the event display draws the track's video events as blocks named after the
-  media file ([event-display.md](event-display.md)). A folder's Mute silences the video tracks inside it as their own
-  Mute buttons would, nested folders included (#2726), so a muted video track does not play.
+  media file ([event-display.md](event-display.md)), which the project window can't select or edit yet. A folder's Mute
+  silences the video tracks inside it as their own Mute buttons would, nested folders included (#2726), so a muted video
+  track does not play.
 - **Video events** live in `project.videoEvents`: each has an `id`, a `track`, a `position` and `end` (in the track's
   time base, `positionSamples` and `endSamples` in project samples), a `media` file, an `offset` in frames into the
   video and a `lock` (p. 1534: video events can be copied, trimmed and locked; no draw, glue, mute or fades). Video
@@ -79,24 +80,32 @@ device that uses `outputDevice`, `offsetMs` and `colorSpace` and the color space
 ## The video player window
 
 Studio > Video Player (the UI command `window.videoPlayer`, p. 1533) opens the window (`resources/ui/video-player.rml`,
-the workspace name `videoPlayer`, [workspaces.md](workspaces.md)); running the command again closes it.
-`ui::VideoPlayer` shows the frame of the video that plays at the project cursor — the frame area where the decoded
-picture will go, and the timecode of the frame from `video.frameAt`, shown or hidden and in the corner the video
-settings say — following the cursor and, while it plays, the playback position. Its context menu (right click on the
-frame area) sets the window's size and aspect ratio mode by running `video.set` with `playerSize` and `playerAspect`;
-`AppUi::applyVideoPlayerSize` resizes the window to the playing video's own size at the size mode's scale, and maximizes
-it for `fullscreen`. The Add Track dialog has a Video page (`Name`, `Count`, [add-track.md](add-track.md)).
+the workspace name `videoPlayer`, [workspaces.md](workspaces.md)); F8 also opens and closes it (p. 1562), and running
+the command again closes it. `ui::VideoPlayer` shows the frame of the video that plays at the project cursor — the frame
+area, which says that Kuhbeat can't show the picture yet, and the timecode of the frame from `video.frameAt`, shown or
+hidden and in the corner the video settings say — following the cursor, the playback position while it plays, and the
+project through `history.changed` and `project.reset`, so undo, redo, track changes and relinks show. Its context menu
+(right click on the frame area) shows the size and aspect ratio mode that are set, its size items Quarter, Half, Actual
+and Double Size run UI commands that send `video.set` with `playerSize` and resize the window every time, also when the
+size is already set, and its Aspect Ratio submenu sets `playerAspect` with None, Internal and External (p. 1533).
+`AppUi::applyVideoPlayerSize` resizes the window to the playing video's own size at the size mode's scale when the
+window opens without saved bounds, and only when a size changes, so an aspect ratio item keeps the size the user dragged
+the window to; a reopened window keeps its saved bounds. The Add Track dialog has a Video page (`Name`, `Count`,
+[add-track.md](add-track.md)).
 
 ## Not yet
 
 Decoding the pictures, video export with the audio mixdown, extracting audio from video, File > Import > Video File...
-and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. Studio
-Setup's Video Player page, the Project Setup Get Frame Rate from Video button, the output device, offset and color space
-conversion, and the editing operations Video Follows Editing follows come later. Splitting video events and the range
-commands (Delete Time, Insert Silence, Cut and Paste), which move the music but leave video events where they are, are
-not there yet, nor are dragging, copying and trimming video events in the project window and importing and exporting
-video tracks (pp. 201, 205). Track versions for video tracks come later. Multiple simultaneous video outputs (#1874) are
-a proposal beyond the reference manual's single output and need a maintainer's decision.
+and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. The aspect
+ratio mode has no effect on the window yet, Fullscreen Mode needs a real full screen window, and the video track's
+inspector (Reveal Video Window, Show Frame Numbers, Show Thumbnails, p. 187) and scrubbing in the player window (p.
+1534) come later. Studio Setup's Video Player page, the Project Setup Get Frame Rate from Video button, the output
+device, offset and color space conversion, and the editing operations Video Follows Editing follows come later.
+Splitting video events and the range commands (Delete Time, Insert Silence, Cut and Paste), which move the music but
+leave video events where they are, are not there yet, nor are selecting, dragging, copying and trimming video events in
+the project window and importing and exporting video tracks (pp. 201, 205). Track versions for video tracks come later.
+Multiple simultaneous video outputs (#1874) are a proposal beyond the reference manual's single output and need a
+maintainer's decision.
 
 ## Tests
 
@@ -110,6 +119,12 @@ a proposal beyond the reference manual's single output and need a maintainer's d
   event offset and the project still saving and loading, `media.conform` leaving video files out, video events in ticks
   staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with their
   events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
-- `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window, the timecode at the cursor,
-  the no-video text while the playing track is muted, and the context menu's size and aspect ratio items.
-- `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their media file.
+- `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window and its F8 key, Video Follows
+  Editing's check mark, the no-picture message, the timecode hidden without Show Timecode and visible in the chosen
+  corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the
+  context menu's checked size and aspect ratio items with its Aspect Ratio submenu, the chosen window size, an aspect
+  ratio item keeping it, choosing the same size again after a drag, and a reopened window keeping a dragged size.
+- `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their non-ASCII media
+  file.
+- `tests/eventediting_tests.cpp`: video events drawn but not selectable, with Select All and Delete still editing the
+  audio event and MIDI part beside one.

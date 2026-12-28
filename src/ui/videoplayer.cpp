@@ -3,6 +3,7 @@
 
 #include "ui/stringtable.h"
 
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 
@@ -17,12 +18,9 @@ namespace gnubase::ui
 	{
 		m_area = document.GetElementById("video-area");
 		m_timecode = document.GetElementById("video-timecode");
-		// The frame follows the cursor and, while it plays, the playback position (the watch below), like the
-		// transport bar's time display does.
-		m_subscriptions.push_back(
-			m_binding.on("transport.changed", [this](const engine::Event&) { showFrame(m_playbackPosition()); }));
-		for (const char* name : {"videoEvent.added", "videoEvent.changed", "videoEvent.removed", "track.changed",
-				 "track.removed", "project.reset"})
+		// The frame follows the project, including undo and redo and the steps that change nothing videoEvent.* names,
+		// and the playback position through the watch below.
+		for (const char* name : {"history.changed", "project.reset"})
 			m_subscriptions.push_back(
 				m_binding.on(name, [this](const engine::Event&) { showFrame(m_playbackPosition()); }));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
@@ -36,7 +34,7 @@ namespace gnubase::ui
 			{
 				if (!alive.expired())
 					showFrame(position);
-				return true;
+				return false;
 			});
 		applySettings();
 		showFrame(m_playbackPosition());
@@ -56,11 +54,23 @@ namespace gnubase::ui
 					return;
 				const engine::Json frame = result.value;
 				m_playing = !frame.at("event").is_null();
-				if (!m_playing)
-					m_timecode->SetInnerRML(m_strings.text("videoPlayer.noVideo"));
-				else
-					m_timecode->SetInnerRML(frame.at("timecode").get<std::string>());
-				updateTimecodeClass();
+				const std::string text =
+					m_playing ? frame.at("timecode").get<std::string>() : m_strings.text("videoPlayer.noVideo");
+				bool changed = false;
+				if (!m_textShown || m_timecodeText != text)
+				{
+					m_textShown = true;
+					m_timecodeText = text;
+					m_timecode->SetInnerRML(text);
+					changed = true;
+				}
+				if (updateTimecodeClass())
+					changed = true;
+				if (changed)
+				{
+					if (Rml::Context* context = m_timecode->GetContext())
+						context->RequestNextUpdate(0);
+				}
 			});
 	}
 
@@ -73,20 +83,31 @@ namespace gnubase::ui
 					return;
 				m_showTimecode = result.value.at("showTimecode").get<bool>();
 				m_timecodePosition = result.value.at("timecodePosition").get<std::string>();
-				updateTimecodeClass();
+				const bool changed = updateTimecodeClass();
+				if (changed)
+				{
+					if (Rml::Context* context = m_timecode != nullptr ? m_timecode->GetContext() : nullptr)
+						context->RequestNextUpdate(0);
+				}
 				showFrame(m_playbackPosition());
 			});
 	}
 
-	void VideoPlayer::updateTimecodeClass()
+	bool VideoPlayer::updateTimecodeClass()
 	{
 		if (m_timecode == nullptr)
-			return;
+			return false;
+		std::string className;
 		if (!m_playing)
-			m_timecode->SetAttribute("class", "idle");
+			className = "idle";
 		else if (!m_showTimecode)
-			m_timecode->SetAttribute("class", "hidden");
+			className = "hidden";
 		else
-			m_timecode->SetAttribute("class", m_timecodePosition);
+			className = m_timecodePosition;
+		if (className == m_timecodeClass)
+			return false;
+		m_timecodeClass = std::move(className);
+		m_timecode->SetAttribute("class", m_timecodeClass);
+		return true;
 	}
 }

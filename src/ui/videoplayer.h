@@ -13,8 +13,8 @@
 // The video player window (#198, reference manual p. 1533): Studio > Video Player opens it. It shows the frame of the
 // video that plays at the project cursor, with its timecode when the video settings (video.get) say so, and its
 // context menu sets the window's size and aspect ratio mode. Decoding the pictures needs a codec library Kuhbeat
-// doesn't have yet, so the frame area shows where the picture goes; the frame number and timecode come from
-// video.frameAt. docs/features/video.md describes the feature.
+// doesn't have yet, so the frame area says that the picture can't be shown yet; the frame number and timecode come
+// from video.frameAt. docs/features/video.md describes the feature.
 
 namespace Rml
 {
@@ -42,8 +42,9 @@ namespace gnubase::ui
 		void showFrame(int64_t position);
 		// Reads video.get and applies what the window shows from it: the timecode's visibility and position.
 		void applySettings();
-		// The class the timecode element shows at: hidden, a corner, or idle when no video plays.
-		void updateTimecodeClass();
+		// The class the timecode element shows at: hidden, a corner, or idle when no video plays. Returns whether the
+		// class changed.
+		bool updateTimecodeClass();
 
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
@@ -55,6 +56,9 @@ namespace gnubase::ui
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // callbacks check it: the window may close first
 		bool m_showTimecode = false;
 		bool m_playing = false;
+		bool m_textShown = false;
+		std::string m_timecodeText;
+		std::string m_timecodeClass;
 		std::string m_timecodePosition = "bottomRight";
 	};
 }
