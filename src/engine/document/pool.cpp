@@ -232,6 +232,14 @@ namespace gnubase::engine
 									 }),
 				clip.hitpoints.end());
 			clip.hitpointFilter.minimumLength = rescale(clip.hitpointFilter.minimumLength);
+			for (ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				segment.start = rescale(segment.start);
+				segment.end = std::min(rescale(segment.end), rescale.length);
+			}
+			clip.pitchSegments.erase(std::remove_if(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+										 [](const ClipPitchSegment& segment) { return segment.start >= segment.end; }),
+				clip.pitchSegments.end());
 			clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
 								   [&](ClipRegion& region)
 								   {
@@ -244,21 +252,39 @@ namespace gnubase::engine
 				{ return a.start != b.start ? a.start < b.start : a.id < b.id; });
 		}
 
-		// The processes of a clip whose source file changed: their sections and envelope points are in its frames.
+		// The processes of a clip whose source file changed: their sections and envelope points are in its frames,
+		// scaled without rounding so that a position between two frames stays there.
 		void rescaleProcesses(Clip& clip, const Rescale& rescale)
 		{
-			const auto moved = [&rescale](double frame) { return std::round(frame * rescale.ratio); };
+			const auto moved = [&rescale](double frame) { return frame * rescale.ratio; };
 			const auto length = static_cast<double>(rescale.length);
+			const auto position = [&](OfflinePosition& at)
+			{
+				at.frame = std::clamp(moved(at.frame), 0.0, length);
+				if (at.silence != 0)
+					at.offset = std::max(0.0, moved(at.offset));
+			};
 			for (OfflineProcess& process : clip.processes)
 			{
-				process.start = std::clamp(moved(process.start), 0.0, length - 1.0);
-				process.end = std::clamp(moved(process.end), process.start + 1.0, length);
-				if (process.type != "envelope")
-					continue;
-				Json settings = Json::parse(process.settings);
-				for (Json& point : settings.at("points"))
-					point["position"] = frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
-				process.settings = settings.dump();
+				position(process.start);
+				if (process.type == "insertSilence")
+					process.end = process.start;
+				else
+					position(process.end);
+				if (process.type == "envelope")
+				{
+					Json settings = Json::parse(process.settings);
+					for (Json& point : settings.at("points"))
+					{
+						point["position"] =
+							frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
+						if (const auto silence = point.find("positionSilence");
+							silence != point.end() && silence->is_object() && silence->contains("offset"))
+							silence->at("offset") =
+								frameJson(std::max(0.0, moved(silence->at("offset").get<double>())));
+					}
+					process.settings = settings.dump();
+				}
 			}
 		}
 
@@ -536,8 +562,8 @@ namespace gnubase::engine
 		};
 
 		// The media files that media.conform converts: the ones the media parameter names, each once, or every one
-		// that isn't missing; those at the project's sample rate are left out. A media file given that is missing is
-		// refused.
+		// that isn't missing; those at the project's sample rate, silent video files and files that a video event
+		// plays (whose picture a WAV file would lose) are left out. A media file given that is missing is refused.
 		std::vector<Conversion> conversionsOf(const Project& project, const Json& parameters)
 		{
 			// Each media file once: a second pass would convert the converted file and lose the first ratio.
@@ -546,7 +572,9 @@ namespace gnubase::engine
 			for (const ObjectId id : mediaIds(project, parameters))
 			{
 				const MediaFile& media = project.media.at(id);
-				if (media.sampleRate == project.sampleRate)
+				const bool playsVideo = std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+					[id](const auto& entry) { return entry.second.media == id; });
+				if (media.sampleRate == project.sampleRate || media.channels == 0 || playsVideo)
 					continue;
 				if (missing(media))
 				{
@@ -880,7 +908,9 @@ namespace gnubase::engine
 			const auto media = project.media.find(clip.media);
 			require(source != project.media.end() && media != project.media.end(),
 				"clip " + idText(id) + " has offline processing without its source and rendered media files");
-			require(OfflineFrames(clip.processes, source->second.length).fits(media->second.length),
+			const OfflineMediaMap referenced = offlineMedia(project, clip.processes);
+			require(OfflineFrames(clip.processes, source->second.length, source->second.sampleRate, &referenced)
+						.fits(media->second.length),
 				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
 					" and must be as long as before, as its rendered media file " + idText(clip.media) + " is");
 			require(source->second.sampleRate == media->second.sampleRate,
@@ -1116,6 +1146,8 @@ namespace gnubase::engine
 						usedMedia.insert(clip.media);
 						if (clip.sourceMedia != 0)
 							usedMedia.insert(clip.sourceMedia);
+						for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+							usedMedia.insert(mediaId);
 					}
 					clips.push_back({{"id", id}, {"name", clip.name}, {"folder", clip.folder}, {"media", clip.media},
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
@@ -1125,6 +1157,8 @@ namespace gnubase::engine
 						{"audioEvents", found.events}, {"rootKeysDiffer", found.differ},
 						{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}});
 				}
+				for (const auto& [id, event] : project.videoEvents)
+					usedMedia.insert(event.media);
 				Json folders = Json::array();
 				for (const auto& [id, folder] : project.poolFolders)
 					folders.push_back(toJson(folder));
@@ -1301,9 +1335,10 @@ namespace gnubase::engine
 
 		add(engine,
 			{"pool.removeUnused", 1,
-				"Removes the clips that no audio event or sampler track uses, then the media files that no clip uses, "
-				"from the pool (reference manual p. 747), as one undo step. Clips in the Trash folder stay there. The "
-				"files stay on disk. Returns the ids removed.",
+				"Removes the clips that no audio event or sampler track uses, then the media files that no clip or "
+				"video event uses, from the pool (reference manual p. 747), as one undo step. Clips in the Trash "
+				"folder "
+				"stay there. The files stay on disk. Returns the ids removed.",
 				objectSchema({}), objectSchema({{"clips", ids}, {"media", ids}}, {"clips", "media"}), false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1326,7 +1361,11 @@ namespace gnubase::engine
 					used.insert(clip.media);
 					if (clip.sourceMedia != 0)
 						used.insert(clip.sourceMedia);
+					for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+						used.insert(mediaId);
 				}
+				for (const auto& [id, event] : project.videoEvents)
+					used.insert(event.media);
 				Json media = Json::array();
 				for (auto file = project.media.begin(); file != project.media.end();)
 				{
@@ -1491,6 +1530,8 @@ namespace gnubase::engine
 					continue;
 				}
 				files.insert({clip.media, clip.sourceMedia});
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.insert(mediaId);
 				project.clips.erase(id);
 				context.emit("clip.removed", {{"clip", id}});
 			}
@@ -1498,7 +1539,11 @@ namespace gnubase::engine
 			{
 				files.erase(clip.media);
 				files.erase(clip.sourceMedia);
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.erase(mediaId);
 			}
+			for (const auto& [id, event] : project.videoEvents)
+				files.erase(event.media);
 			files.erase(0); // no source file
 			Json media = Json::array();
 			for (const ObjectId file : files)
@@ -1548,9 +1593,9 @@ namespace gnubase::engine
 
 		add(engine,
 			{"media.removeMissing", 1,
-				"Removes the media files that are missing from the pool with their clips and the audio events that "
-				"play them (reference manual p. 752), as one undo step; sampler tracks that play them are left without "
-				"a sample. Returns the ids removed.",
+				"Removes the media files that are missing from the pool with their clips, the audio events that play "
+				"them and their video events (reference manual p. 752), as one undo step; sampler tracks that play "
+				"them are left without a sample. Returns the ids removed.",
 				objectSchema({}),
 				objectSchema({{"media", ids}, {"clips", ids}, {"events", ids}}, {"media", "clips", "events"}), false},
 			[removeEventsOf](Project& project, CommandContext& context)
@@ -1566,8 +1611,12 @@ namespace gnubase::engine
 				{
 					std::vector<ObjectId> clipIds;
 					for (const auto& [id, clip] : project.clips)
-						if (clip.media == mediaId || clip.sourceMedia == mediaId)
+					{
+						const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+						if (clip.media == mediaId || clip.sourceMedia == mediaId ||
+							std::find(pasted.begin(), pasted.end(), mediaId) != pasted.end())
 							clipIds.push_back(id);
+					}
 					for (const ObjectId clipId : clipIds)
 					{
 						removeEventsOf(project, clipId, context, events);
@@ -1591,6 +1640,16 @@ namespace gnubase::engine
 						context.emit("clip.removed", {{"clip", clipId}});
 						clips.push_back(clipId);
 					}
+					std::vector<ObjectId> videoEvents;
+					for (const auto& [id, event] : project.videoEvents)
+						if (event.media == mediaId)
+							videoEvents.push_back(id);
+					for (const ObjectId eventId : videoEvents)
+					{
+						project.videoEvents.erase(eventId);
+						context.emit("videoEvent.removed", {{"event", eventId}});
+						events.push_back(eventId);
+					}
 					project.media.erase(mediaId);
 					context.emit("media.removed", {{"media", mediaId}});
 					media.push_back(mediaId);
@@ -1603,7 +1662,9 @@ namespace gnubase::engine
 				"Conforms media files to the project's sample rate (Convert Files with New + Replace in Pool, "
 				"reference manual pp. 759-760): writes each one at another sample rate into the media folder as a "
 				"32-bit float WAV file at the project's sample rate and points the media file at it with "
-				"media.relinkResampled, as one undo step. Clip fades, warp data, hitpoints and regions, and the event "
+				"media.relinkResampled, as one undo step. Media files that a video event plays, and silent video "
+				"files, are left out, since converting them would lose the picture. Clip fades, warp data, hitpoints "
+				"and regions, and the event "
 				"offsets, lengths, fades, crossfades, snap "
 				"points and volume curves of what plays it move with the new sample frames, so events play the same "
 				"section. Slice origins and both quantize reset timings move too, in every track version. "

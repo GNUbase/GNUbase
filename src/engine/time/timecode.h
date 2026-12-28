@@ -40,6 +40,17 @@ namespace gnubase::time
 	std::string frameRateName(FrameRate rate);
 	std::optional<FrameRate> frameRateFromName(const std::string& name);
 
+	// The supported project frame rate (reference manual p. 1527) that a true rate of frames per second is: the
+	// closest within 0.2%, pull-down rates included, so a video file's 23.976 is 23.976 and not 24. None for a rate
+	// no supported one follows (a variable frame rate, say).
+	std::optional<FrameRate> frameRateFor(double framesPerSecond);
+
+	// The true rate in frames per second: a pull-down rate runs 0.1% slow.
+	inline double realRate(FrameRate rate)
+	{
+		return rate.framesPerSecond * (rate.pullDown ? 1000.0 / 1001.0 : 1.0);
+	}
+
 	struct Timecode
 	{
 		bool negative = false;

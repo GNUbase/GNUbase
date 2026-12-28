@@ -142,7 +142,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   - Ogg Vorbis (libvorbis) has a variable bit rate that follows `oggQuality`, a whole number from -1 to 10 (default 3), at
     sample rates up to 200 kHz. Surround files store their speakers in Vorbis's order, such as L C R Ls Rs LFE; an LFE
     channel keeps only its low frequencies. A layout that Vorbis doesn't have, such as LRCS, uses the same order, but
-    players take its channels for those of the layout that Vorbis has with as many.
+    players take its channels for those of the layout that Vorbis has with as many. GNUbase doesn't: where the order isn't
+    that layout's, the comment `GNUBASE_CHANNEL_ORDER` has, for each channel of the exported format, the file's channel
+    it is (from 0), and the reader goes by it (#3117). So After Export and a later import play every layout on the speakers
+    it was exported from. Files of such layouts exported before #3117 don't have the comment. A program that changes the
+    channels but keeps the comments leaves a wrong one, and of a file of chained streams only the first stream's counts.
   - `tags` has the texts `title`, `artist`, `album`, `year`, `genre`, `track` and `comment`, for both formats: an
     ID3v2.4 tag with UTF-8 texts in MP3 files, comments (`TITLE`, `DATE`, `TRACKNUMBER` and so on) in Ogg Vorbis files.
     Empty ones are left out. Other formats refuse them.
@@ -247,7 +251,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   once from its first step to its last, and ends there without a tail. The steps' repeats count, their repeat modes
   don't (p. 1481), so a step that pauses or repeats forever plays its repeats and goes on. It is refused as
   `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't be made for the render or
-  fails during it; the error names the plugin and its channel. All 30 seconds of a tail are rendered: the processors'
+  fails during it; the error names the plugin and its channel. Every render fails too if a file it plays isn't read
+  within 30 seconds, naming the file (#3193). All 30 seconds of a tail are rendered: the processors'
   `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
 ## Saved export queue
@@ -506,6 +511,10 @@ fast as it can and in the paced one. The switch-over 30 s before the range is ch
 (`realTimeDue`) alone; no test renders those 30 s in real time. `tests/queuerender_tests.cpp`
 checks a queued range, and `tests/renderinplace_tests.cpp` that render in place leaves the tail out.
 
+The cases of #3193 hold the reads of a file on a fake disk (`Engine::setOpenFile`): a render, an export and a freeze fail
+with the file's name and leave no files, a waiting export can be cancelled, neither opens a file again on that disk
+before the job ends, and an export whose disk answers late has every frame.
+
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme
 may not be before a folder is made. The real-time cases check that an export takes at least as long as its range and
@@ -583,6 +592,7 @@ including disabled controls, preset recall, Custom Settings, queued definitions,
 audio, in Debug and Release.
 
 The MP3 and Ogg Vorbis cases (#2412) in `tests/audiofile_tests.cpp` read files back and compare them with the signal and
-its exact length, and check bit rate, quality and tags in the file. Those in `tests/mixdown_tests.cpp` compare exports with
-the WAV export, check the speaker order of a 5.1 Ogg Vorbis file, and that unsuitable settings are refused before a folder
+its exact length, and check bit rate, quality and tags in the file. Those in `tests/mixdown_tests.cpp` compare exports
+with the WAV export, check the speaker order of a 5.1 Ogg Vorbis file, that After Export plays Ogg Vorbis files of
+twelve formats on the speakers they were exported from (#3117), and that unsuitable settings are refused before a folder
 is made. The one in `tests/mixdown_ui_tests.cpp` sets the options in the dialog, a preset and queued jobs, and exports.

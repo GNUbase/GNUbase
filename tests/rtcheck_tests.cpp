@@ -1821,6 +1821,26 @@ TEST_CASE(
 	run("audio.render", {{"frames", 4800}});
 	run("history.undo", Json::object());
 	run("audio.render", {{"frames", 960}});
+	// An insert and a mute lane on the source, whose parts then reach the layers through sequencers of their own.
+	run("channel.set",
+		{{"channel", sourceChannel},
+			{"midiInserts", {{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+	inject(50, 100);
+	run("audio.render", {{"frames", 4800}});
+	const auto lane =
+		run("automationLane.add", {{"track", source}, {"target", {{"type", "mute"}}}}).at("lane").at("id");
+	run("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", 0.0}}, {{"position", quarter / 8}, {"value", 1.0}},
+					{{"position", quarter / 4}, {"value", 0.0}}}}});
+	run("audio.render", {{"frames", 9600}});
+	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 70}, {"transpose", -5}});
+	inject(50, 0);
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("channel.set", {{"channel", sourceChannel}, {"midiInserts", {{"bypass", true}}}});
+	run("audio.render", {{"frames", 4800}});
 	CHECK(g_violations == 0);
 }
 
@@ -1846,10 +1866,17 @@ TEST_CASE("modulators added, connected, changed and removed while they play pass
 	run("audio.render", {{"frames", 4800}});
 	Json modulator;
 	const Json types = run("modulator.types", Json::object()).at("types");
-	for (size_t i = 0; i < 8; ++i)
+	// A side-chain source for the types that take one, so their audio path runs too.
+	const Json source = run("track.add", {{"type", "audio"}}).at("track");
+	const uint64_t sourceChannel = source.at("channel").get<uint64_t>();
+	for (size_t i = 0; i < types.size(); ++i)
 	{
-		modulator =
-			run("modulator.add", {{"track", track.at("id")}, {"type", types.at(i).at("id")}}).at("modulator").at("id");
+		const std::string id = types.at(i).at("id").get<std::string>();
+		if (i >= 8) // a track has at most 8 modulators
+			run("modulator.remove", {{"modulator", modulator}});
+		modulator = run("modulator.add", {{"track", track.at("id")}, {"type", id}}).at("modulator").at("id");
+		if (id == "envelopeFollower" || id == "sampleHold")
+			run("modulator.set", {{"modulator", modulator}, {"sideChain", {{{"channel", sourceChannel}}}}});
 		run("modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.1}});
 		run("modulator.connect",
 			{{"modulator", modulator}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},

@@ -67,6 +67,7 @@ TEST_CASE("initialize negotiates the protocol version and describes the server",
 	CHECK(result.at("capabilities").contains("tools"));
 	CHECK(result.at("capabilities").contains("resources"));
 	CHECK(result.at("serverInfo").at("name") == "gnubase");
+	CHECK(result.at("serverInfo").at("title") == "Kuhbeat");
 	CHECK(result.at("serverInfo").at("version") == GNUBASE_VERSION);
 
 	// A version the server doesn't know gets the one it speaks.

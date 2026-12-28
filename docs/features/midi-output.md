@@ -9,6 +9,8 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   clears the other, and giving both in one call is refused. Only MIDI channels have it. `project.get` shows it with the
   channel, the project file keeps it in GNUbase's entry, and undo takes it back. A port that isn't connected keeps the
   routing and plays nothing.
+- **MPE.** A port can have an MPE zone (`midi.setPort` `mpeOutput`), in which each note that plays there gets a MIDI
+  channel to itself: [note-expression.md](note-expression.md), "MPE output".
 - **Inspector and track-list choices.** Output Routing lists instrument tracks, visible connected output ports by their
   display names, and installed MIDI devices. Choosing a device clears the track's direct output and port so it plays
   through that device; choosing Not Connected clears all three. Shift+Alt applies the choice to every selected MIDI

@@ -63,6 +63,8 @@ namespace gnubase::engine::graph
 			return "busFader";
 		case NodeKind::ClickBus:
 			return "clickBus";
+		case NodeKind::ClipPlayer:
+			return "clipPlayer";
 		}
 		return "unknown";
 	}
@@ -275,6 +277,14 @@ namespace gnubase::engine::graph
 					graph.channelMaps.push_back({channel.input, entry[i], std::move(single)});
 				}
 			}
+			// The player and the internal feed must reach the strip at the same time. Keep the clips on a separate
+			// input so the strip can still apply the monitor gain to the internal feed alone.
+			if (channel.type == TrackType::Audio && channel.inputMix.kind != RenderTarget::Kind::None)
+			{
+				const int player = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::ClipPlayer, channel.id, channel.format, nullptr});
+				graph.audio.push_back({player, entry[i], 0});
+			}
 			// An audio track records what the channel or the output bus it plays from plays, after that one's fader
 			// (reference manual pp. 472-473): its node reaches the track's first node, and is processed before it.
 			switch (channel.inputMix.kind)
@@ -303,7 +313,8 @@ namespace gnubase::engine::graph
 					break;
 				case RenderTarget::Kind::Channel:
 					if (node >= 0)
-						graph.events.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
+						graph.events.push_back(
+							{node, entry[static_cast<size_t>(channel.output.index)], -1, false, true});
 					break;
 				case RenderTarget::Kind::SideChain: // only an audio channel's
 					break;
@@ -426,6 +437,10 @@ namespace gnubase::engine::graph
 				}
 				if (destination.instrumentSlot)
 					addSideChain(destination.instrumentSlot->sideChain, entry[d]);
+				// A modulator's side-chain sources (#187, pp. 1075-1076): sends into the channel's own first node, at
+				// the ports of the modulators' places, past the instrument's 0.
+				for (const RenderModulator& modulator : destination.modulators)
+					addSideChain(modulator.sideChain, entry[d]);
 			}
 			for (const RenderBus& destination : snapshot.busses)
 				for (const RenderSlot& slot : destination.slots)
@@ -433,15 +448,17 @@ namespace gnubase::engine::graph
 		}
 
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			for (const int output : snapshot.channels[i].midiSendOutputs)
+			for (size_t slot = 0; slot < snapshot.channels[i].midiSendOutputs.size(); ++slot)
 			{
+				const int output = snapshot.channels[i].midiSendOutputs[slot];
 				if (output == -1)
 					continue;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::MidiSend, snapshot.channels[i].id, ChannelFormat::None, nullptr});
+				graph.nodes.back().identity = static_cast<uint32_t>(slot);
 				graph.events.push_back({entry[i], node});
 				if (output >= 0)
-					graph.events.push_back({node, entry[static_cast<size_t>(output)]});
+					graph.events.push_back({node, entry[static_cast<size_t>(output)], -1, false, true});
 			}
 
 		// A drum sound's way to another instrument track (RenderChannel::soundOutputs): one node per channel and
@@ -712,6 +729,114 @@ namespace gnubase::engine::graph
 		std::array<std::atomic<uint64_t>, g_maxThreads> m_busy{}; // per thread, nanoseconds in this block
 	};
 
+	// A routed MIDI connection's events waiting for the instrument's late audio. The destination's processing
+	// thread owns what is queued and what it let through. The notes stay across rebuilds, even when a delay begins.
+	class CompiledGraph::EventDelay
+	{
+	public:
+		EventDelay(bool delaysEvents, std::shared_ptr<RoutedMidiNotes> notes)
+			: m_events(delaysEvents ? 8 * g_maxEventsPerBlock : 0),
+			  m_sysex(delaysEvents ? std::make_unique<SysexRing>(2 * g_maxLinkedSysex, g_maxLinkedSysex) : nullptr),
+			  m_notes(std::move(notes))
+		{
+		}
+
+		bool hasQueue() const noexcept { return !m_events.empty(); }
+		const std::shared_ptr<RoutedMidiNotes>& notes() const noexcept { return m_notes; }
+
+		void addTo(const EventBuffer& input, EventBuffer& output, uint32_t frames, uint32_t delay) noexcept
+		{
+			output.nextSource();
+			if (m_notes)
+				m_notes->started.reset();
+			if (!hasQueue())
+			{
+				for (const ProcessEvent& event : input)
+					deliver(event, output);
+				return;
+			}
+			if (frames != 0)
+				m_sysex->release(m_playedSysex); // the previous block is done with its bytes
+			const uint64_t end = m_frame + frames;
+			while (m_size != 0 && at(0).frame < end)
+			{
+				const LinkEvent& next = at(0);
+				play(next.event, next.frame, output);
+				m_playedSysex = next.sysexEnd;
+				m_read = (m_read + 1) % m_events.size();
+				--m_size;
+			}
+			for (const ProcessEvent& event : input)
+			{
+				// If compensation shrank, keep the already queued events ahead of new ones from this source.
+				const uint64_t due = std::max(m_lastFrame, m_frame + event.offset + delay);
+				if (due < end || (frames == 0 && delay == 0 && m_size == 0))
+					play(event, due, output);
+				else if (!queue(event, due))
+					continue;
+				m_lastFrame = due;
+			}
+			m_frame = end;
+		}
+
+	private:
+		LinkEvent& at(size_t offset) noexcept { return m_events[(m_read + offset) % m_events.size()]; }
+
+		void play(ProcessEvent event, uint64_t due, EventBuffer& output) const noexcept
+		{
+			event.offset = due > m_frame ? static_cast<uint32_t>(due - m_frame) : 0;
+			deliver(event, output);
+		}
+
+		void deliver(const ProcessEvent& event, EventBuffer& output) const noexcept
+		{
+			const bool added = endsNotes(event) ? output.addEnd(event) : output.add(event);
+			using Type = ProcessEvent::Type;
+			if (added && m_notes && (event.type == Type::NoteOn || event.type == Type::NoteOff))
+			{
+				const auto note = static_cast<size_t>(noteKey(event));
+				const bool on = event.type == Type::NoteOn;
+				m_notes->held[note] = on;
+				m_notes->started[note] = on;
+			}
+		}
+
+		bool queue(ProcessEvent event, uint64_t due) noexcept
+		{
+			if (m_size == m_events.size())
+			{
+				if (!endsNotes(event))
+					return false;
+				// Like EventBuffer, make room for a note-off or pedal-up by dropping a non-ending event.
+				size_t replace = m_size;
+				while (replace > 0 && endsNotes(at(replace - 1).event))
+					--replace;
+				if (replace == 0)
+					return false;
+				for (size_t i = replace; i < m_size; ++i)
+					at(i - 1) = at(i);
+				--m_size;
+			}
+			if (event.type == ProcessEvent::Type::SysEx)
+			{
+				event.data = m_sysex->write(event.data, event.size);
+				if (event.data == nullptr)
+					return false;
+			}
+			at(m_size++) = {due, event, m_sysex->written()};
+			return true;
+		}
+
+		std::vector<LinkEvent> m_events;
+		std::unique_ptr<SysexRing> m_sysex;
+		std::shared_ptr<RoutedMidiNotes> m_notes; // direct MIDI routes; the MIDI send tap tracks its own notes
+		uint64_t m_frame = 0;
+		uint64_t m_lastFrame = 0;
+		uint64_t m_playedSysex = 0;
+		size_t m_read = 0;
+		size_t m_size = 0;
+	};
+
 	CompiledGraph::CompiledGraph(
 		const GraphDesc& graph, double sampleRate, uint32_t maxFrames, const CompiledGraph* previous)
 		: m_sampleRate(sampleRate), m_maxFrames(maxFrames), m_order(processingOrder(graph))
@@ -916,6 +1041,7 @@ namespace gnubase::engine::graph
 				m_outputLatency = std::max(m_outputLatency, node.pathLatency);
 		if (m_outputLatency > 0)
 			computeLatencies(m_outputLatency);
+		compileEventDelays(graph, previous);
 
 		// Delay every audio input that arrives earlier than the node's longest one, so all of them line up, the
 		// side-chain inputs with the main ones. The rings are allocated here, once, so the audio thread never
@@ -1018,7 +1144,7 @@ namespace gnubase::engine::graph
 		for (const int index : m_order)
 			(m_nodes[static_cast<size_t>(index)].live ? m_liveOrder : m_prefetchedNodes).push_back(index);
 		m_liveCount = m_liveOrder.size();
-		if (!m_prefetchedNodes.empty())
+		if (prefetching && !m_prefetchedNodes.empty())
 		{
 			// A link for each prefetched node that a live node receives from, or that is linked: audio for what it
 			// sends as audio, events for what it sends as events.
@@ -1070,6 +1196,53 @@ namespace gnubase::engine::graph
 	}
 
 	CompiledGraph::~CompiledGraph() = default;
+
+	std::shared_ptr<const RoutedMidiNotes> CompiledGraph::routedMidiNotes(ObjectId from, ObjectId to) const
+	{
+		const auto route = m_eventDelayStates.find({{NodeKind::Channel, from, 0}, {NodeKind::Channel, to, 0}});
+		return route != m_eventDelayStates.end() ? route->second->notes() : nullptr;
+	}
+
+	void CompiledGraph::compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous)
+	{
+		for (const Connection& connection : graph.events)
+		{
+			if (!connection.compensateEvents)
+				continue;
+			const auto from = static_cast<size_t>(connection.from);
+			const auto to = static_cast<size_t>(connection.to);
+			const Node& sender = m_nodes[from];
+			Node& target = m_nodes[to];
+			const bool direct = sender.kind != NodeKind::MidiSend;
+			// A MIDI send gets the events of its source's sequencer. An instrument's sequencer already plays
+			// behind the transport by its input latency, before the instrument and strip add their own latency.
+			const Node& sequencer = direct ? sender : m_nodes[static_cast<size_t>(sender.eventInputs.front())];
+			const uint32_t delay = target.inputLatency - sequencer.inputLatency;
+			const auto key = std::make_pair(m_senders[from], m_senders[to]);
+			std::shared_ptr<EventDelay> state;
+			if (previous != nullptr)
+				if (const auto old = previous->m_eventDelayStates.find(key); old != previous->m_eventDelayStates.end())
+					state = old->second;
+			if (!state && delay == 0 && !direct)
+				continue;
+			if (!state || (delay != 0 && !state->hasQueue()))
+			{
+				// Keep the notes already sounding if a route starts delaying while they play.
+				auto notes = state ? state->notes() : nullptr;
+				if (direct && !notes)
+					notes = std::make_shared<RoutedMidiNotes>();
+				state = std::make_shared<EventDelay>(delay != 0, std::move(notes));
+			}
+			const size_t input = static_cast<size_t>(
+				std::lower_bound(target.eventInputs.begin(), target.eventInputs.end(), connection.from) -
+				target.eventInputs.begin());
+			target.eventDelays.resize(target.eventInputs.size());
+			target.eventDelays[input] = {delay, state.get()};
+			if (state->notes())
+				target.routedMidiNotes.push_back(state->notes().get());
+			m_eventDelayStates.emplace(key, std::move(state));
+		}
+	}
 
 	void CompiledGraph::assignIdentities()
 	{
@@ -1452,15 +1625,22 @@ namespace gnubase::engine::graph
 		}
 
 		EventBuffer& eventsIn = m_eventsIn[i];
-		for (const int input : node.eventInputs)
-			eventsIn.merge(m_eventsOut[static_cast<size_t>(input)]);
+		for (size_t input = 0; input < node.eventInputs.size(); ++input)
+		{
+			const EventBuffer& events = m_eventsOut[static_cast<size_t>(node.eventInputs[input])];
+			if (!node.eventDelays.empty() && node.eventDelays[input].state != nullptr)
+				node.eventDelays[input].state->addTo(events, eventsIn, frames, node.eventDelays[input].frames);
+			else
+				eventsIn.merge(events);
+		}
 
 		EventBuffer& eventsOut = m_eventsOut[i];
 		eventsOut.clear();
 		if (node.processor != nullptr)
 			node.processor->process({audio, node.channels, frames, eventsIn, eventsOut, transport,
 				node.sideChains.empty() ? nullptr : m_sideChainBuses.data() + node.firstSideChain,
-				static_cast<int>(node.sideChains.size())});
+				static_cast<int>(node.sideChains.size()),
+				node.routedMidiNotes.empty() ? nullptr : &node.routedMidiNotes});
 		else
 			for (const ProcessEvent& event : eventsIn)
 				eventsOut.add(event);

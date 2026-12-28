@@ -41,6 +41,17 @@ strip's switches, slopes and band types, aren't modulated.
 - **Attack Decay** (p. 1057), with Curve and Skew; **Morph LFO** (p. 1058), a blend of two waves; **Wavefold LFO**
   (p. 1059); **Macro Knob** (p. 1060); **Crossfader** (p. 1061), a blend of two inputs, and **Sample & Hold** (p. 1062),
   which takes its input once per cycle: other modulators are connected to these inputs.
+- **Envelope Follower** (pp. 1051-1052): a control signal from the envelope of its audio input. Attack and Release (ms)
+  smooth the level, only levels above the Threshold (dB) are processed, and the Gain scales the output. The input is the
+  side-chain signal while side-chaining is on, else the played-back audio of the modulator's own track (p. 1051).
+
+The **side-chain input** of the Envelope Follower and the Sample & Hold (pp. 1075-1076) is a list of sources, each a
+send from a channel at a level in dB, before or after that channel's fader, summed in their order (`sideChain` of
+`modulator.set`, null or empty for off; only these two types take one, and a MIDI channel or a routing loop is
+refused). In the render graph each source is a side-chain send node into the channel's own first node, at the port of
+the modulator's place among the channel's modulators, past the hosted instrument's side-chain inputs (the ports below
+`g_maxSideChainInputs`), and the player reads it there (`ModulationPlayer::process`'s sideChain buses): with one, the
+Sample & Hold takes the side-chain signal once per cycle instead of its Input parameter (p. 1062).
 
 `syncMode` chooses `frequency` or `note`, from 4/1 to 1/32, straight, triplet and dotted. `retriggerMode` is Free, Sync
 to Project Start, where the phase is the project position's in note values, so that playback from anywhere plays the
@@ -75,6 +86,13 @@ The player keeps the signals of the last steps. Where a parameter's audio arrive
 on a channel fed through one, the parameter gets the signal from that many frames ago (`AutomationDelays`), so that it
 moves the same audio as without the latency.
 
+The modulators run before the source node renders, so that the automation of an instrument's parameter meets the
+modulation of it in the same block, whatever the block size. Only an Envelope Follower without a side-chain source
+waits for the source, to hear what its track plays (p. 1051): it runs after it rendered, together with what it moves.
+The audio it hears is already late by the source's latency, so its targets behind the source get the signal with
+`delays.pre` less. If such a follower moves its own instrument, a delay is unavoidable: those events go to the source
+with the next block, a fixed delay of one block, which the device's block size fixes for the graph.
+
 A track frozen with its inserts has the modulated pre section and pre-fader slots in its freeze file: their parameters
 aren't modulated again.
 
@@ -102,24 +120,62 @@ own values of modulated and automated parameters beside the live state, as a sav
 
 As in the reference (p. 1049), modulation isn't written as automation.
 
+## Presets
+
+A modulator preset (pp. 1066, 1074-1075) is a file `name.modpreset` in `Modulator Presets/<type>` in the settings
+folder, with the type and the settings (parameters by their keys, a shaper's nodes), not the connections.
+`modulator.savePreset` writes one (with `default` also making it the type's default preset), `modulator.presets`
+lists a type's, `modulator.loadPreset` applies one to a modulator of the same type in one undo step,
+`modulator.removePreset` deletes one, and `modulator.setDefaultPreset`, `modulator.clearDefaultPreset` and
+`modulator.defaultPresets` keep the default preset of each type in the user setting `modulators.defaultPresets`,
+which `modulator.add` applies to every new modulator of the type (p. 1075). They change no project or history and
+emit `modulator.presetsChanged`.
+
+## User interface
+
+The Modulators tab (pp. 1064-1073) is a panel of the lower zone; `window.modulators` from the Project menu or a key
+command shows or hides it, and `window.modulatorsWindow` opens it in a window of its own. Its toolbar has Keep track
+(pins the shown track instead of following the selection), Activate Track, Bypass All Modulators of Track and Remove All
+Modulators of Track (one undo step, as one `history.transaction`). The track's 8 slots show the types as tiles while
+empty; a filled one shows its bypass, name and Functions menu (Remove, Duplicate, Load/Save Preset,
+Save/Reset/Remove Default Preset), its parameters, its side-chain routing pane if its type takes one, and its
+connections with destination, depth, polarity, bypass and remove, and Add Connection. The side-chain pane shows every
+source as its own row, with its source, level and pre-fader and one to remove it, and one to add another (eight at
+most); switching side-chaining off and on keeps them. A value field's drag, wheel turns and arrow keys are one undo
+step (`EngineBinding::sendStep`), and the destinations offered are the ones `modulator.connect` takes. A refused change
+shows in the toolbar's message and the real state comes back. It follows `modulators.changed` and sends the
+`modulator.*` commands.
+
 ## Not yet
 
-- The Envelope Follower and the side-chain inputs, and the scripted modulator, which needs Lua kept off the audio thread.
-- Modulators in the user interface: the Modulators tab and window, the control panels and Assign to Modulator.
-- Modulator presets and A/B settings, and automation of the modulators' own parameters.
+- The scripted modulator, which needs Lua kept off the audio thread.
+
+- The modulator control panels in their own windows, modulation connections on plugin panels, and Assign to Modulator
+  in the parameters' context menus (pp. 1064-1073).
+
+- A/B settings of modulators, and automation of the modulators' own parameters.
+
 - Notes played live don't retrigger a modulator; the notes of the parts do.
+
 - `track.loadPreset` leaves a track's modulators as they are.
 
 ## Checks
 
-`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the project sync from any position,
+`tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the sample and hold waveforms
+holding a random value per cycle, the same in every render, the envelope follower's attack, release, threshold, gain
+and side-chain input, what it hears of its own track (a clip, an instrument, not an input the track doesn't monitor),
+the side-chained sample & hold, the project sync from any position,
 hold, retrigger and notes, also around a cycle jump, modulators of modulators, depth, polarity and ranges around an
 automated value, plugins that interpolate; renders of a modulated fader, which match for 1, 2 and 8 processing threads,
 send, drum pad, plugin parameter and pan, and behind latency; trigger tracks that are frozen, soloed out and muted, and
 freezes; every command with undo and redo; saving, loading, duplicating and importing. `tests/pluginstates_tests.cpp`
 saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its knob, switches its A/B settings
 and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`. `tests/rtcheck_tests.cpp` adds,
-connects and removes modulators while they play. `tests/pluginpresets_tests.cpp` checks that presets, copied settings
+connects and removes modulators of every type, with side-chain sources, while they play. A bypassed modulator's
+side-chain source still counts in the routing loop check, in `tests/modulators_tests.cpp` too. The side-chain and preset
+commands, the project sync of both, and a render of an envelope follower side-chained from another track are in
+`tests/modulators_tests.cpp` too; `tests/modulatorspanel_ui_tests.cpp` drives the Modulators tab.
+`tests/pluginpresets_tests.cpp` checks that presets, copied settings
 and FX chain presets of hosted and built-in effects and hosted instruments keep a moved parameter's own value, also
 while the audio device runs in simulated real time with a macro or a flat lane, and that a lane step during a save
 gives the plugin the stepped value afterwards; `tests/pluginparameters_tests.cpp` checks that a hosted plugin's values

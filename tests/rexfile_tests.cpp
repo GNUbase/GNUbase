@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// REX loops (#479, reference manual pp. 363-364): read from the sample files of the library that decodes them, and
-// imported as audio parts with an event for each slice.
+// REX loops (#479, reference manual pp. 363-364): read from the sample files of the library that decodes them,
+// imported as audio parts with an event for each slice, and previewed as their slices at the loop's own tempo
+// (#196, pp. 783-785), with the previewer's speed, transpose and tempo options on other files.
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/rexfile.h"
 #include "engine/engine.h"
@@ -10,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +26,7 @@ using namespace gnubase::engine;
 namespace test = gnubase::test;
 namespace musictime = gnubase::time;
 namespace fs = std::filesystem;
+using Catch::Matchers::ContainsSubstring;
 
 namespace
 {
@@ -40,6 +43,13 @@ namespace
 		INFO(command << " failed: " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
+	}
+
+	std::string reject(Client& client, const std::string& command, Json parameters)
+	{
+		const Result result = client.call(command, std::move(parameters));
+		REQUIRE_FALSE(result.ok());
+		return result.error;
 	}
 
 	Json importLoop(Client& client, Json parameters)
@@ -257,4 +267,253 @@ TEST_CASE("audioEvent.add puts an event into an audio part of its track only", "
 	CHECK(event.at("event").at("part") == part);
 	CHECK(!client.call("audioEvent.add", {{"track", other}, {"clip", clip}, {"position", 200}, {"part", part}}).ok());
 	CHECK(!client.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 200}, {"part", 9999}}).ok());
+}
+
+TEST_CASE("audition.start plays a REX loop's slices at the loop's own tempo", "[integration]")
+{
+	const std::string file = loopFile("120Stereo.rx2"); // a bar at 120 BPM, 44.1 kHz, stereo
+	const RexLoop loop = readRexFile(file);
+	REQUIRE(loop.tempo == 120.0);
+	REQUIRE(loop.slices.size() == 10);
+	const double secondsPerTick = 60.0 / (loop.tempo * musictime::g_ticksPerQuarter);
+	const int64_t length = std::llround(static_cast<double>(loop.length) * secondsPerTick * loop.sampleRate);
+	CHECK(length == 88200); // two seconds
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 44100}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 44100}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 4}});
+	CHECK(run(client, "audition.start", {{"file", file}, {"position", 0}, {"end", length * 10}}).at("file") == file);
+	run(client, "audio.render", {{"frames", length + 2000}});
+	CHECK(run(client, "audition.stop").at("mode") == "off");
+
+	const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", length + 2000}})
+							.at("samples")
+							.get<std::vector<float>>();
+	REQUIRE(output.size() == static_cast<size_t>(length + 2000));
+	// Each slice plays at its place in the bar, where the import places it: the loop's decoded audio there. Where
+	// slices overlap, the later one is in front and the earlier one stops, as the imported events play.
+	std::vector<float> expected(static_cast<size_t>(length), 0.0F);
+	for (size_t i = 0; i < loop.slices.size(); ++i)
+	{
+		const RexSlice& slice = loop.slices[i];
+		if (slice.muted)
+			continue;
+		const int64_t start = std::llround(static_cast<double>(slice.position) * secondsPerTick * 44100.0);
+		const int64_t span = std::llround(static_cast<double>(slice.frames) * 44100.0 / loop.sampleRate);
+		int64_t next = length;
+		for (size_t j = i + 1; j < loop.slices.size(); ++j)
+			if (!loop.slices[j].muted)
+			{
+				next = std::llround(static_cast<double>(loop.slices[j].position) * secondsPerTick * 44100.0);
+				break;
+			}
+		for (int64_t k = 0; k < span && start + k < next && start + k < length; ++k)
+			expected[static_cast<size_t>(start + k)] = loop.samples[static_cast<size_t>(slice.offset + k) * 2];
+	}
+	size_t wrong = 0;
+	for (int64_t at = 0; at < length; ++at)
+		if (std::abs(output[static_cast<size_t>(at)] - expected[static_cast<size_t>(at)]) >= 1e-4F && wrong++ < 5)
+			UNSCOPED_INFO("at " << at << ": " << output[static_cast<size_t>(at)] << " instead of "
+								<< expected[static_cast<size_t>(at)]);
+	CHECK(wrong == 0);
+	// Past the loop's own length, nothing plays.
+	for (int64_t at = length; at < length + 2000; ++at)
+		CHECK(output[static_cast<size_t>(at)] == 0.0f);
+
+	// The previewer's tempo options don't apply to a loop: it plays at its own tempo.
+	CHECK_THAT(reject(client, "audition.start", {{"file", file}, {"position", 0}, {"speed", 2.0}}),
+		ContainsSubstring("own tempo"));
+	CHECK_THAT(reject(client, "audition.start", {{"file", file}, {"position", 0}, {"transpose", 3.0}}),
+		ContainsSubstring("own tempo"));
+	CHECK_THAT(
+		reject(client, "audition.start", {{"file", file}, {"position", 0}, {"linkTempo", true}, {"fileTempo", 90}}),
+		ContainsSubstring("own tempo"));
+}
+
+TEST_CASE(
+	"audition.start plays a file at another speed, transposed, and stretched to the project's tempo", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	// A 440 Hz sine, one second, mono.
+	const int64_t frames = 48000;
+	std::vector<float> samples(static_cast<size_t>(frames));
+	for (int64_t i = 0; i < frames; ++i)
+		samples[static_cast<size_t>(i)] =
+			static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * static_cast<double>(i) / 48000.0));
+	test::writeWav(file, {samples, 1, 48000});
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 48000}, {"tempo", 120.0}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 30}});
+
+	// The last frame that sounds: half speed makes the file twice as long, double speed half as long. Each render
+	// appends to the device's capture, so each one reads from where the one before ended.
+	const auto capturedAt = [&] { return run(client, "audio.get").at("capturedFrames").get<int64_t>(); };
+	const auto lastSounding = [&](const Json& parameters)
+	{
+		const int64_t at = capturedAt();
+		run(client, "audition.start", parameters);
+		run(client, "audio.render", {{"frames", 100000}});
+		run(client, "audition.stop");
+		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at}, {"frames", 100000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		int64_t last = -1;
+		for (size_t i = 0; i < output.size(); ++i)
+			if (output[i] != 0.0f)
+				last = static_cast<int64_t>(i);
+		return last;
+	};
+	const Json plain = {{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}};
+	CHECK(std::abs(lastSounding(plain) - frames) < 2000);
+
+	// The frequency of what plays, with extra parameters, from a later part of the output.
+	const auto frequency = [&](const Json& extra, int64_t from = 4800, int64_t span = 38400)
+	{
+		Json parameters = plain;
+		for (const auto& [key, value] : extra.items())
+			parameters[key] = value;
+		const int64_t at = capturedAt();
+		run(client, "audition.start", parameters);
+		run(client, "audio.render", {{"frames", 48000}});
+		run(client, "audition.stop");
+		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at + from}, {"frames", span}})
+								.at("samples")
+								.get<std::vector<float>>();
+		size_t crossings = 0;
+		for (size_t i = 1; i < output.size(); ++i)
+			if ((output[i - 1] < 0.0f) != (output[i] < 0.0f))
+				++crossings;
+		return static_cast<double>(crossings) / 2.0 * 48000.0 / static_cast<double>(span);
+	};
+
+	// Half and Double Speed stretch the time and keep the pitch (p. 785); the tape-style speed keeps its pitch shift
+	// for Tapemachine Style.
+	const auto withPlain = [&](const Json& extra)
+	{
+		Json parameters = plain;
+		for (const auto& [key, value] : extra.items())
+			parameters[key] = value;
+		return parameters;
+	};
+	const Json half = withPlain({{"speed", 0.5}, {"keepPitch", true}});
+	const Json doubleSpeed = withPlain({{"speed", 2.0}, {"keepPitch", true}});
+	CHECK(std::abs(lastSounding(half) - (frames * 2)) < 3000);
+	CHECK(std::abs(lastSounding(doubleSpeed) - (frames / 2)) < 2000);
+	CHECK(std::abs(frequency(half) - 440.0) < 60.0);
+	CHECK(std::abs(frequency(doubleSpeed, 2400, 16000) - 440.0) < 60.0);
+	CHECK(std::abs(frequency(Json{{"speed", 0.5}}) - 220.0) < 40.0);
+	CHECK(std::abs(frequency(Json{{"speed", 2.0}}, 2400, 16000) - 880.0) < 80.0);
+
+	// Transpose shifts the pitch without changing the length: 440 Hz by an octave up is about 880 Hz.
+	CHECK(std::abs(frequency(Json{{"transpose", 0.0}}) - 440.0) < 30.0);
+	CHECK(std::abs(frequency(Json{{"transpose", 12.0}}) - 880.0) < 60.0);
+	CHECK(std::abs(frequency(Json{{"transpose", -12.0}}) - 220.0) < 30.0);
+
+	// Link to Project Tempo stretches the file from its own tempo to the project's: a file at 60 BPM in a project
+	// at 120 BPM plays twice as fast, so half as long. Without a file tempo of its own the project's tempo stretches
+	// nothing.
+	const Json linked = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}, {"fileTempo", 60.0}};
+	CHECK(std::abs(lastSounding(linked) - (frames / 2)) < 2000);
+	const Json linkedWithoutTempo = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}};
+	CHECK(std::abs(lastSounding(linkedWithoutTempo) - frames) < 2000);
+
+	// Out of range and missing values are refused.
+	CHECK_THAT(reject(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"speed", 0.1}}),
+		ContainsSubstring("speed must be"));
+	CHECK_THAT(reject(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"transpose", 30.0}}),
+		ContainsSubstring("transpose must be"));
+	CHECK_THAT(reject(client, "audition.start", {{"media", 999}, {"position", 0}, {"speed", 2.0}}),
+		ContainsSubstring("no media file 999"));
+}
+
+TEST_CASE("audition.start stretches a file to the project tempo at the cursor", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "tone.wav";
+	const int64_t frames = 48000;
+	test::writeWav(file, {std::vector<float>(static_cast<size_t>(frames), 0.25F), 1, 48000});
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 48000}, {"tempoTrackActive", true}});
+	run(client, "tempo.add", {{"position", 0}, {"bpm", 60.0}, {"ramp", false}});
+	run(client, "tempo.add", {{"position", musictime::g_ticksPerQuarter}, {"bpm", 120.0}, {"ramp", false}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 30}});
+	const auto lastSounding = [&](const Json& parameters)
+	{
+		const int64_t at = run(client, "audio.get").at("capturedFrames").get<int64_t>();
+		run(client, "audition.start", parameters);
+		run(client, "audio.render", {{"frames", 100000}});
+		run(client, "audition.stop");
+		const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", at}, {"frames", 100000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		int64_t last = -1;
+		for (size_t i = 0; i < output.size(); ++i)
+			if (output[i] != 0.0f)
+				last = static_cast<int64_t>(i);
+		return last;
+	};
+	const Json linked = {
+		{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}, {"fileTempo", 60.0}};
+	// At the project start the tempo is 60 BPM, the file's own: nothing is stretched.
+	CHECK(std::abs(lastSounding(linked) - frames) < 2000);
+	// One quarter later, at one second, the tempo is 120 BPM: the file plays twice as fast.
+	run(client, "transport.locate", {{"position", 48000}});
+	CHECK(std::abs(lastSounding(linked) - (frames / 2)) < 2000);
+	// A file without a tempo of its own matches the project's at the cursor.
+	const Json untagged = {{"file", file.u8string()}, {"position", 0}, {"end", frames * 10}, {"linkTempo", true}};
+	CHECK(std::abs(lastSounding(untagged) - frames) < 2000);
+}
+
+TEST_CASE("audition.setLevel changes the level of what plays without restarting it", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "take.wav";
+	test::writeWav(file, {std::vector<float>(96000, 0.25F), 1, 48000});
+
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"sampleRate", 48000}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 4}});
+	run(client, "audition.start", {{"file", file.u8string()}, {"position", 0}, {"level", 1.0}});
+	run(client, "audio.render", {{"frames", 48000}});
+	CHECK(run(client, "audition.setLevel", {{"level", 0.5}}).at("mode") == "play");
+	run(client, "audio.render", {{"frames", 100}});   // the first block ramps the level
+	run(client, "audio.render", {{"frames", 47900}}); // then it plays at the new level
+	run(client, "audition.stop");
+	const auto output = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 96000}})
+							.at("samples")
+							.get<std::vector<float>>();
+	REQUIRE(output.size() == 96000);
+	// The first half plays at the level it started with, the second at the new one, from where it was.
+	float first = 0.0F;
+	float second = 0.0F;
+	for (size_t i = 0; i < 48000; ++i)
+	{
+		first = std::max(first, std::abs(output[i]));
+		if (i >= 100)
+			second = std::max(second, std::abs(output[48000 + i]));
+	}
+	CHECK(std::abs(first - 0.25F) < 1e-4);
+	CHECK(std::abs(second - 0.125F) < 1e-4);
+	// The change runs from the old level to the new one over the first block instead of jumping.
+	CHECK(output[48000] < 0.25F);
+	CHECK(output[48000] > 0.245F);
+	for (size_t i = 1; i < 100; ++i)
+		CHECK(output[48000 + i] <= output[48000 + i - 1] + 1e-6F);
+	CHECK(std::abs(output[48099] - 0.125F) < 1e-5F);
+	// Out of range, and nothing playing, are refused or do nothing.
+	CHECK_THAT(reject(client, "audition.setLevel", {{"level", 2.0}}), ContainsSubstring("level"));
+	CHECK(run(client, "audition.setLevel", {{"level", 0.5}}).at("mode") == "off");
 }

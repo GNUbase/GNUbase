@@ -63,13 +63,15 @@ Format shows Dolby Atmos. Count and Add Objects add that many objects; Add Bed a
 project has one; Remove removes the selected rows; Functions has Create Objects from Selected Tracks, which runs
 `adm.createFromTracks` for the tracks selected in the project window, and Apply Source Track Name, which runs
 `adm.applySourceTrackName` for the selected rows. The list shows each item's kind (Bed or Object), Name, Source Track,
-Object Group and Object ID, in controls that `adm.set` changes: a source track's list has the project's audio, group
-and instrument tracks and None, leaving out tracks that other items use, and the group list has the structure's groups
-and None. Names and Object ID fields commit with Enter or when they lose the focus, and the engine's message shows for
-a command it refuses; a refresh leaves the focused field alone. The script follows `adm.get`, `adm.changed`,
-`project.reset` and track events, keeping the rows and their fields in place when only values change so a focused
-field stays, and refilling a row's lists only when its tracks, their names or the groups change. Track and group names
-in the lists are marked `data-i18n-user`.
+Object Group and Object ID, in controls that `adm.set` changes: a source track's list has the project's audio, group and
+instrument tracks and None, in the project's track order, leaving out tracks that other items use, and the group list
+has the structure's groups and None. Names and Object ID fields commit with Enter or when they lose the focus; an
+unedited field that has the focus follows a change from elsewhere, such as an undo, and leaving it doesn't set its old
+value again, even when making the rows again removes the focused row. The engine's message shows for a command it
+refuses. The script follows `adm.get`, `adm.changed`, `project.reset` and track events, including `track.moved` and
+`track.reordered`, keeping the rows and their fields in place when only values change so a focused field stays, and
+refilling a row's lists only when its tracks, their names, their order or the groups change. Track and group names in
+the lists are marked `data-i18n-user`.
 
 ## Checks
 
@@ -81,14 +83,16 @@ in the lists are marked `data-i18n-user`.
   Tracks and Apply Source Track Name, Source Track, Object Group and Object ID choices with a refused ID's message,
   through the UI automation API.
 - `tests/lua/ui/adm.lua`: the window's list adding, renaming and removing objects and the bed, a name typed letter by
-  letter and undone once, an empty name refused, an object ID of two digits whose first digit is in use, its Add Bed
-  button and Close.
+  letter and undone once, an empty name refused, an object ID of two digits whose first digit is in use, a focused Name
+  or Object ID field following an undo elsewhere without setting its old value again, also when the rows are made again
+  and redo still works, the Source Track lists following a track move, undo and redo, its Add Bed button and Close.
 
 ## Not yet
 
 The setup assistant (pp. 840–842); importing ADM files (p. 1547); the renderer's own panel, object view, loudness,
 trims, downmix and binaural settings and their metadata (pp. 845–852); object size, zones and speaker snap (p. 854),
 also in the exported metadata; objects from surround channels (p. 845); external renderers over object busses, the
-object bus column and auto-connect; the Open/Close Source Track Panner column, the Object Group Editor dialog and
-the Settings dialogs (pp. 851–853); Export ADM File in the window and exporting the saved object structure, as
-`adm.export` still takes its bed and objects parameters.
+object bus column and auto-connect; the Open/Close Source Track Panner column, the Object Group Editor dialog and the
+Settings dialogs (pp. 851–853); Export ADM File in the window and exporting the saved object structure, including how
+beds and stereo sources, which take several renderer inputs, are numbered, as `adm.export` still takes its bed and
+objects parameters.

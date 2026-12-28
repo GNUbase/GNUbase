@@ -228,8 +228,10 @@ namespace gnubase::engine
 		for (const RenderChannel& channel : snapshot.channels)
 		{
 			midiChannels[channel.id] = channel.midiChannel;
+			// Not those of the source's inserts on a layer (midi::g_feedSlots), whose slots the layer doesn't have.
 			for (const RenderAutomationLane& lane : channel.automation)
-				if (lane.target.type != AutomationTargetType::Volume)
+				if (lane.target.type != AutomationTargetType::Volume &&
+					(lane.target.type != AutomationTargetType::MidiEffect || lane.target.number < midi::g_feedSlots))
 					play(played[channel.id], lane, at);
 		}
 		for (const auto& [id, values] : played)

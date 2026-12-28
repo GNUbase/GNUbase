@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Input and output connections (#108, reference manual pp. 35-44, 52-53) and cue mixes (#1865, pp. 40, 522). Edits
-     use the bus, track, channel and cue commands. -->
+<!-- Input and output connections (#108, reference manual pp. 35-44, 52-53) and cue mixes (#1865, pp. 40, 522),
+     and external effects (#1867, pp. 46-51). Edits use the bus, track, channel, cue and externalEffect commands. -->
 <rml>
 <head>
 	<title>Audio Connections</title>
@@ -11,9 +11,11 @@
 		dialog.direction = "input"
 		dialog.collapsed = {}
 		dialog.preset = ""
+		dialog.externalChanges = {} -- by effect name, the values that wait for the next refresh
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
 			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
-			"channel.changed", "cue.added", "cue.changed", "cue.removed", "controlRoom.changed"}
+			"channel.changed", "cue.added", "cue.changed", "cue.removed", "controlRoom.changed",
+			"plugin.added", "plugin.removed", "job.finished"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -191,6 +193,118 @@
 				table.concat(speakers) .. '</div></listitem>'
 		end
 
+		-- The External Effects page (pp. 46-51). Rows and favorites name an effect by its number in
+		-- externalEffect.list's lists. The numbers of the value fields come later (showExternalValues), so that a
+		-- changed one leaves the row, and the field that the user drags in it, as they are.
+		local function externalValues()
+			return {
+				{"delay", gnubase.ui.translate{id="externalEffect.delay"}, 'min="-1000" max="1000" step="0.1" unit="ms"'},
+				{"sendGain", gnubase.ui.translate{id="externalEffect.sendGain"}, 'min="-144" max="24" step="0.5" unit="dB"'},
+				{"returnGain", gnubase.ui.translate{id="externalEffect.returnGain"},
+					'min="-144" max="24" step="0.5" unit="dB"'},
+			}
+		end
+
+		local function externalRow(number, effect)
+			local collapsed = dialog.collapsed["external:" .. effect.name]
+			local fields = {}
+			for _, value in ipairs(externalValues()) do
+				fields[#fields + 1] = '<span>' .. escape(value[2]) .. '</span><valuefield data-i18n-user="" field="' .. value[1] ..
+					'" default="0" decimals="2" ' .. value[3] .. ' title="' .. escape(value[2]) ..
+					'" onchange="AudioConnections.externalValue(' .. number .. ', \'' .. value[1] .. '\', event)"/>'
+			end
+			local speakers = {}
+			for _, side in ipairs({"sendPorts", "returnPorts"}) do
+				for index, port in ipairs(effect[side]) do
+					local label = side == "sendPorts" and
+						gnubase.ui.translate{id="audioConnections.sendChannel", arguments={index=tostring(index)}} or
+						gnubase.ui.translate{id="audioConnections.returnChannel", arguments={index=tostring(index)}}
+					speakers[#speakers + 1] = '<div class="bus-speaker"><span>' .. escape(label) ..
+						'</span><select class="bus-port" side="' .. side .. '" speaker="' .. index ..
+						'" onchange="AudioConnections.externalPort(' .. number .. ", '" .. side .. "', " .. index ..
+						', element)">' .. portOptions(port, side == "returnPorts" and dialog.inputs or dialog.outputPorts) ..
+						'</select></div>'
+				end
+			end
+			return '<listitem class="connection-bus connection-external' .. (collapsed and ' collapsed' or '') ..
+				'" external="' .. escape(effect.name) .. '" value="external' .. number .. '"><div class="bus-heading">' ..
+				'<button onclick="AudioConnections.toggleExternal(' .. number .. ')">' .. (collapsed and '+' or '-') ..
+				'</button><span class="external-name spacer" data-i18n-user="">' .. escape(effect.name) ..
+				'</span><button class="external-measure" onclick="AudioConnections.measureDelay(' .. number .. ')">' ..
+				escape(gnubase.ui.translate{id="externalEffect.measureDelay"}) .. '</button><button class="bus-remove" ' ..
+				'onclick="AudioConnections.removeExternal(' .. number .. ')">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="external-values">' ..
+				table.concat(fields) .. '</div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+		end
+
+		-- An effect that the project uses but that isn't set up here; its context menu connects it (p. 51).
+		local function missingRow(number, name)
+			return '<listitem class="connection-bus connection-external missing" external="' .. escape(name) ..
+				'" value="missing' .. number .. '" contextmenu="connections-missing-menu" ' ..
+				'onmousedown="AudioConnections.missingEffect = ' .. number .. '"><div class="bus-heading">' ..
+				'<span class="external-name" data-i18n-user="">' ..
+				escape(gnubase.ui.translate{id="audioConnections.missingPort", arguments={name=name}}) ..
+				'</span></div></listitem>'
+		end
+
+		local function externalRows()
+			local rows, names = {}, {}
+			for number, effect in ipairs(dialog.external.effects) do
+				rows[#rows + 1] = externalRow(number, effect)
+				names[#names + 1] = effect.name
+			end
+			for number, name in ipairs(dialog.external.missing) do rows[#rows + 1] = missingRow(number, name) end
+			-- The numbers of the selected rows belong to the effects there were.
+			names = table.concat(names, "\n")
+			if names ~= dialog.externalNames then
+				dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
+				dialog.externalNames = names
+			end
+			return rows
+		end
+
+		local function showExternalValues()
+			for number, effect in ipairs(dialog.external.effects) do
+				for _, value in ipairs(externalValues()) do
+					dialog.document:QuerySelector('[value=external' .. number .. '] valuefield[field=' .. value[1] .. ']')
+						:SetAttribute("value", tostring(effect[value[1]]))
+				end
+			end
+		end
+
+		local function showFavorites()
+			local items, removes = {}, {}
+			for number, favorite in ipairs(dialog.external.favorites) do
+				local name = ' data-i18n-user="" onclick="AudioConnections.%s(' .. number .. ')">' ..
+					escape(favorite.name):gsub("%%", "%%%%") .. '</menuitem>'
+				items[number] = '<menuitem class="external-favorite"' .. name:format("applyFavorite")
+				removes[number] = '<menuitem class="external-favorite-remove"' .. name:format("removeFavorite")
+			end
+			local html = '<menuitem id="external-favorite-add" onclick="AudioConnections.saveFavorites()">' ..
+				escape(gnubase.ui.translate{id="audioConnections.addFavorite"}) .. '</menuitem>' .. table.concat(items)
+			if #removes > 0 then
+				html = html .. '<menuitem id="external-favorites-remove" submenu="remove">' ..
+					escape(gnubase.ui.translate{id="audioConnections.removeFavorite"}) .. '<menu>' ..
+					table.concat(removes) .. '</menu></menuitem>'
+			end
+			if html ~= dialog.favoritesHtml then
+				dialog.document:GetElementById("connections-favorites-menu").inner_rml = html
+				dialog.favoritesHtml = html
+			end
+		end
+
+		-- The External Effects page's own part, without reading the project: the effects, their values and favorites.
+		local function showExternal()
+			dialog.external = gnubase.externalEffect.list()
+			local html = table.concat(externalRows())
+			if html ~= dialog.externalHtml then
+				dialog.document:GetElementById("connection-busses").inner_rml = html
+				dialog.externalHtml = html
+			end
+			showExternalValues()
+			showFavorites()
+		end
+
 		local function routeKey(channel)
 			local links = {channel.input, channel.output, channel.format}
 			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
@@ -265,6 +379,7 @@
 			local ports = gnubase.audio.ports()
 			dialog.ports = dialog.direction == "input" and ports.inputs or ports.outputs
 			dialog.inputs = ports.inputs
+			dialog.outputPorts = ports.outputs
 			dialog.room = gnubase.controlRoom.get()
 			dialog.busses = {}
 			dialog.resolved = {}
@@ -305,7 +420,7 @@
 				if dialog.room.enabled then enable:SetAttribute("checked", "") else enable:RemoveAttribute("checked") end
 				local add = dialog.document:GetElementById("connections-add-cue")
 				if #project.cueMixes < 8 then add:RemoveAttribute("disabled") else add:SetAttribute("disabled", "") end
-			else
+			elseif dialog.direction ~= "external" then
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == dialog.direction and bus.parent == 0 then
 						rows[#rows + 1] = busRow(bus, device)
@@ -318,27 +433,45 @@
 			local io = dialog.direction == "input" or dialog.direction == "output"
 			dialog.document:GetElementById("audio-connections"):SetClass("groups", dialog.direction == "groups")
 			dialog.document:GetElementById("audio-connections"):SetClass("cues", dialog.direction == "cues")
+			dialog.document:GetElementById("audio-connections"):SetClass("external", dialog.direction == "external")
 			local view = dialog.document:GetElementById("connection-busses")
-			view.inner_rml = table.concat(rows)
-			if io then view:SetAttribute("contextmenu", "connections-bus-menu")
+			if dialog.direction == "external" then showExternal()
+			else
+				view.inner_rml = table.concat(rows)
+				dialog.externalHtml = nil
+			end
+			if io or dialog.direction == "external" then view:SetAttribute("contextmenu", "connections-bus-menu")
 			else view:RemoveAttribute("contextmenu") end
 			dialog.document:GetElementById("connections-inputs"):SetClass("selected", dialog.direction == "input")
 			dialog.document:GetElementById("connections-outputs"):SetClass("selected", dialog.direction == "output")
 			dialog.document:GetElementById("connections-groups"):SetClass("selected", dialog.direction == "groups")
 			dialog.document:GetElementById("connections-cues"):SetClass("selected", dialog.direction == "cues")
+			dialog.document:GetElementById("connections-external"):SetClass("selected", dialog.direction == "external")
 			if io then dialog.presets() end
 			dialog.updating = false
 		end
 
 		local function call(command, parameters)
+			dialog.sendExternalValues() -- first, so that the command finds them, e.g. for a favorite
 			local ok, result = pcall(command, parameters)
 			dialog.document:GetElementById("connections-message").inner_rml = ok and "" or escape(result)
-			return ok
+			return ok, result
+		end
+
+		function dialog.sendExternalValues()
+			local changes = dialog.externalChanges
+			dialog.externalChanges = {}
+			for name, values in pairs(changes) do
+				values.name = name
+				call(gnubase.externalEffect.set, values)
+			end
 		end
 
 		-- Refresh after the input handler returns, keeping its text field or select alive until then. Several
 		-- events from one command need only one refresh, and the app's posted work keeps it with this document.
-		function dialog.queueRefresh()
+		-- With externalOnly the External Effects page is shown again without reading the project.
+		function dialog.queueRefresh(externalOnly)
+			dialog.refreshAll = dialog.refreshAll or not externalOnly
 			if not dialog.pending then
 				dialog.pending = true
 				gnubase.ui.refreshConnections()
@@ -347,7 +480,14 @@
 
 		function dialog.flush()
 			dialog.pending = false
-			dialog.refresh()
+			if not dialog.document then return end
+			dialog.sendExternalValues()
+			local all = dialog.refreshAll
+			dialog.refreshAll = false
+			if all then return dialog.refresh() end
+			dialog.updating = true
+			showExternal()
+			dialog.updating = false
 		end
 
 		function dialog.show(direction)
@@ -368,6 +508,11 @@
 			for id in pairs(dialog.cueMixes) do dialog.collapsed[id] = not expand end
 			for _, type in ipairs(roomTypes) do
 				for number in ipairs(dialog.room[type[2]]) do dialog.collapsed[type[1] .. number] = not expand end
+			end
+			if dialog.external then
+				for _, effect in ipairs(dialog.external.effects) do
+					dialog.collapsed["external:" .. effect.name] = not expand
+				end
 			end
 			dialog.queueRefresh()
 		end
@@ -399,6 +544,10 @@
 		end
 
 		function dialog.removeSelected()
+			if dialog.direction == "external" then
+				for _, name in ipairs(dialog.selectedEffects()) do call(gnubase.externalEffect.remove, {name = name}) end
+				return
+			end
 			local ids, selected, commands = dialog.selected(), {}, {}
 			for _, id in ipairs(ids) do selected[id] = true end
 			for _, id in ipairs(ids) do
@@ -420,7 +569,8 @@
 			end
 			local target = event.target_element
 			while target and target.id ~= "connection-busses" do
-				if target.tag_name == "input" or target.tag_name == "select" or target.tag_name == "textarea" then
+				if target.tag_name == "input" or target.tag_name == "select" or target.tag_name == "textarea" or
+					target.tag_name == "valuefield" then
 					return
 				end
 				target = target.parent_node
@@ -530,6 +680,78 @@
 			call(gnubase.controlRoom.removeChannel, {type = type, number = number})
 		end
 
+		function dialog.selectedEffects()
+			local names = {}
+			for number in value("connection-busses"):gmatch("external(%d+)") do
+				names[#names + 1] = dialog.external.effects[tonumber(number)].name
+			end
+			return names
+		end
+
+		function dialog.toggleExternal(number)
+			dialog.toggle("external:" .. dialog.external.effects[number].name)
+		end
+
+		function dialog.removeExternal(number)
+			call(gnubase.externalEffect.remove, {name = dialog.external.effects[number].name})
+		end
+
+		function dialog.connectMissing()
+			gnubase.ui.addExternalEffect{name = dialog.external.missing[dialog.missingEffect]}
+		end
+
+		-- Each set writes the settings file, so the steps of a drag wait for the refresh, which sends the newest.
+		function dialog.externalValue(number, field, event)
+			if event.target_element.tag_name ~= "valuefield" then return end -- the field's text while it is typed
+			local name = dialog.external.effects[number].name
+			dialog.externalChanges[name] = dialog.externalChanges[name] or {}
+			dialog.externalChanges[name][field] = event.parameters.value
+			dialog.queueRefresh(true)
+		end
+
+		function dialog.externalPort(number, side, channel, element)
+			if dialog.updating then return end
+			local effect, ports = dialog.external.effects[number], {}
+			for index, port in ipairs(effect[side]) do ports[index] = port end
+			local port = tostring(element:GetAttribute("value") or "")
+			if ports[channel] == port then return end
+			ports[channel] = port
+			if call(gnubase.externalEffect.set, {name = effect.name, [side] = ports}) then effect[side] = ports end
+		end
+
+		-- Check User Delay (p. 48): the job's end brings the new delay with settings.changed, or an error.
+		function dialog.measureDelay(number)
+			local name = dialog.external.effects[number].name
+			local ok, result = call(gnubase.externalEffect.measureDelay, {name = name})
+			if not ok then return end
+			dialog.measuring = result.job.id
+			dialog.document:GetElementById("connections-message").inner_rml =
+				escape(gnubase.ui.translate{id="externalEffect.measuring", arguments={name=name}})
+		end
+
+		function dialog.measured(job)
+			if job.id ~= dialog.measuring then return end
+			dialog.measuring = nil
+			dialog.document:GetElementById("connections-message").inner_rml = job.state == "failed" and escape(job.error) or ""
+		end
+
+		function dialog.saveFavorites()
+			local names = dialog.selectedEffects()
+			if #names == 0 then
+				dialog.document:GetElementById("connections-message").inner_rml =
+					escape(gnubase.ui.translate{id="audioConnections.selectEffect"})
+			end
+			for _, name in ipairs(names) do call(gnubase.externalEffect.saveFavorite, {name = name}) end
+		end
+
+		function dialog.applyFavorite(number)
+			call(gnubase.externalEffect.applyFavorite, {name = dialog.external.favorites[number].name})
+		end
+
+		function dialog.removeFavorite(number)
+			call(gnubase.externalEffect.removeFavorite, {name = dialog.external.favorites[number].name})
+		end
+
 		function dialog.main(id)
 			call(gnubase.bus.set, {bus = id, mainMix = true})
 			dialog.queueRefresh()
@@ -619,6 +841,7 @@
 
 		function dialog.load(document)
 			dialog.document = document
+			dialog.externalHtml, dialog.favoritesHtml, dialog.measuring = nil, nil, nil
 			for _, command in ipairs(gnubase.engine.commands().commands) do
 				if command.name == "controlRoom.addChannel" then
 					dialog.formats = command.parameters.properties.format.enum
@@ -630,6 +853,7 @@
 			document:AddEventListener("keydown", dialog.portModifiers, true)
 			dialog.refresh()
 			dialog.follow = function(event)
+				if event.name == "job.finished" then return dialog.measured(event.data.job) end
 				if event.name == "project.reset" then
 					dialog.document:GetElementById("connection-busses"):SetAttribute("value", "")
 				elseif event.name == "channel.changed" then
@@ -637,16 +861,25 @@
 					local key = routeKey(channel)
 					if dialog.routeKeys[channel.id] == key then return end
 					dialog.routeKeys[channel.id] = key
+				elseif event.name == "plugin.added" or event.name == "plugin.removed" then
+					if dialog.direction == "external" then dialog.queueRefresh(true) end -- which effects are missing
+					return
+				elseif event.name == "settings.changed" then
+					local values = event.data.values or {}
+					if values["audio.busPresets"] == nil then
+						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
+							values["audio.externalEffectFavorites"] ~= nil) then dialog.queueRefresh(true) end
+						return
+					end
 				end
-				if event.name ~= "settings.changed" or (event.data.values or {})["audio.busPresets"] ~= nil then
-					dialog.queueRefresh()
-				end
+				dialog.queueRefresh()
 			end
 			for _, name in ipairs(events) do gnubase.on(name, dialog.follow) end
 		end
 
 		function dialog.close()
 			for _, name in ipairs(events) do gnubase.off(name, dialog.follow) end
+			dialog.sendExternalValues()
 			dialog.document = nil
 		end
 	</script>
@@ -663,6 +896,8 @@
 			<button id="connections-groups" onclick="AudioConnections.show('groups')" data-i18n="audioConnections.groups"/>
 			<button id="connections-cues" onclick="AudioConnections.show('cues')"
 				data-i18n="audioConnections.controlRoom"/>
+			<button id="connections-external" onclick="AudioConnections.show('external')"
+				data-i18n="audioConnections.externalEffects"/>
 			<div class="spacer"/>
 			<button onclick="gnubase.ui.command{command = 'window.studioSetup'}"
 				data-i18n="audioConnections.audioSettings"/>
@@ -682,6 +917,10 @@
 				data-i18n="audioConnections.addChannel"/>
 			<button class="cue-only" id="connections-add-cue" onclick="AudioConnections.addCue()"
 				data-i18n="audioConnections.addCue"/>
+			<button class="external-only" id="connections-add-external" onclick="gnubase.ui.addExternalEffect{}"
+				data-i18n="audioConnections.addExternalEffect"/>
+			<button class="external-only" id="connections-favorites" menu="connections-favorites-menu"
+				data-i18n="audioConnections.favorites"/>
 			<select class="io-only" id="bus-preset" onchange="AudioConnections.applyPreset()"/>
 			<button class="io-only" id="bus-preset-apply"
 				onclick="AudioConnections.applyPreset(true)" data-i18n="audioConnections.applyPreset"/>
@@ -715,6 +954,11 @@
 			<menuitem onclick="AudioConnections.addRoom('talkback')" data-i18n="controlRoom.talkback"/>
 			<menuitem onclick="AudioConnections.addRoom('phones')" data-i18n="controlRoom.phones"/>
 			<menuitem onclick="AudioConnections.addRoom('monitor')" data-i18n="controlRoom.monitor"/>
+		</menu>
+		<menu id="connections-favorites-menu"/>
+		<menu id="connections-missing-menu">
+			<menuitem id="connections-connect-external"
+				onclick="AudioConnections.connectMissing()" data-i18n="audioConnections.connectExternalEffect"/>
 		</menu>
 		<menu id="connections-bus-menu">
 			<menuitem id="connections-remove-menu"

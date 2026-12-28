@@ -1717,14 +1717,14 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 	app.call("tempo.add", {{"position", 2 * bar}, {"bpm", 240.0}});
 	app.call("transport.set", {{"left", 96000}, {"right", 288000}});
 	click(app, "#mixdown-use-locators");
-	CHECK(shows("2.1.1.0", "5.1.1.0"));
+	CHECK(shows("0002.01.01.000", "0005.01.01.000"));
 	type(app, "#mixdown-name", "bars");
 	click(app, "#mixdown-queue-toggle");
 	click(app, "#mixdown-queue-add");
 	click(app, "#mixdown-queue-expand");
 	const auto details = [&] { return element(app, "#mixdown-job-1 .queue-details").value("text", std::string()); };
 	REQUIRE(app.waitUntil([&] { return !elements(app, "#mixdown-job-1 .queue-details").empty(); }));
-	CHECK_THAT(details(), ContainsSubstring("2.1.1.0 - 5.1.1.0"));
+	CHECK_THAT(details(), ContainsSubstring("0002.01.01.000 - 0005.01.01.000"));
 
 	// A typed range exports those samples.
 	type(app, "#mixdown-end", "4");
@@ -1737,9 +1737,9 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 	// The dialog follows the format and the tempo, and keeps samples that the format rounds.
 	app.call("transport.set", {{"left", 96001}, {"right", 288001}});
 	show();
-	CHECK(shows("2.1.1.0", "5.1.1.0"));
+	CHECK(shows("0002.01.01.000", "0005.01.01.000"));
 	app.call("tempo.set", {{"events", {{{"position", 2 * bar}, {"bpm", 120.0}}}}});
-	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "4.1.1.0"); }));
+	REQUIRE(app.waitUntil([&] { return shows("0002.01.01.000", "0004.01.01.000"); }));
 	app.call("project.setTimeFormat", {{"timeFormat", "seconds"}});
 	REQUIRE(app.waitUntil([&] { return shows("0:00:02.000", "0:00:06.000"); }));
 	CHECK_THAT(details(), ContainsSubstring("0:00:02.000 - 0:00:06.000"));
@@ -1754,13 +1754,13 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 	click(app, "#mixdown-job-1");
 	CHECK(elements(app, "#mixdown-queue-update.primary").empty());
 	app.call("project.setTimeFormat", {{"timeFormat", "barsBeats"}});
-	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "4.1.1.0"); }));
+	REQUIRE(app.waitUntil([&] { return shows("0002.01.01.000", "0004.01.01.000"); }));
 	CHECK(elements(app, "#mixdown-queue-update.primary").empty());
 	type(app, "#mixdown-name", "edited");
 	REQUIRE(elements(app, "#mixdown-queue-update.primary").size() == 1);
 	app.call("tempo.set", {{"events", {{{"position", 2 * bar}, {"bpm", 240.0}}}}});
-	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "5.1.1.0"); }));
-	CHECK_THAT(details(), ContainsSubstring("2.1.1.0 - 5.1.1.0"));
+	REQUIRE(app.waitUntil([&] { return shows("0002.01.01.000", "0005.01.01.000"); }));
+	CHECK_THAT(details(), ContainsSubstring("0002.01.01.000 - 0005.01.01.000"));
 	CHECK(elements(app, "#mixdown-queue-update.primary").size() == 1);
 	click(app, "#mixdown-cancel");
 	CHECK(app.call("job.list").at("jobs").size() == 1);

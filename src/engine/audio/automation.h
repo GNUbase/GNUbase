@@ -171,9 +171,7 @@ namespace gnubase::engine
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position);
 
 	// How many frames after the transport the audio that a channel's automation applies to arrives where the automation
-	// is applied (#71): the path latency from the channel's source, or from the graph's sources on a channel or bus
-	// that only sums its inputs, to the processor that takes the lane's events. The lanes of the source itself (the
-	// instrument, MIDI) aren't late.
+	// is applied (#71): the path latency up to the processor that takes the lane's events.
 	struct AutomationDelays
 	{
 		uint32_t frames = 0; // of the block, for which the others are looked up; needed while any of them isn't 0
@@ -181,6 +179,7 @@ namespace gnubase::engine
 		uint32_t strip = 0;  // its other sections
 		uint32_t fader = 0;  // the fader, the panner, the mute and the sends
 		std::array<uint32_t, g_maxSlots> slots{}; // the plugins in the slots, by the slot's index in the program
+		uint32_t instrument = 0; // the instrument's input, also for the MIDI events its track plays into it
 
 		// The delay of a lane, on a plugin lane that of the slot at index slot.
 		uint32_t of(const PlayedLane& lane, size_t slot) const noexcept;
@@ -197,6 +196,11 @@ namespace gnubase::engine
 	{
 	public:
 		AutomationPlayer();
+
+		// The phases that reach a late instrument input, after play() has added the current block to the history.
+		graph::TransportBlock instrumentTransport(const graph::TransportBlock& transport, uint32_t delay,
+			uint32_t frames, double sampleRate,
+			std::array<graph::TransportSegment, TransportHistory::g_capacity>& segments) const noexcept;
 
 		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
 		// the next revision. blocks: the graphs a block may still run, which keep theirs.
@@ -247,11 +251,24 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
-		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
-		// are connected to. processors: those of play (ModulationPlayer::process).
-		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+		// Audio thread, after play with the same events and before the source renders: the track's modulators move
+		// the values of the parameters they are connected to, except the followers that take the track's own audio,
+		// which run in modulateLate, after the source. processors: those of play (ModulationPlayer::process).
+		// sideChain, sideChainCount: the node's side-chain input buses, which arrive with the block. The events for
+		// the source (source) go to it, which takes them in this block.
+		void modulate(const graph::TransportBlock& transport, const graph::AudioBus* sideChain, int sideChainCount,
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, graph::EventBuffer& source,
+			graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+		// Audio thread, after the source rendered, together with what a follower that takes the track's own audio
+		// (audio, audioChannels) moves: its targets behind the source get their events in this block, those on the
+		// source go to `source` with the next block, their offsets inside it. sourceEvents: the block's source
+		// events, which the late targets are moved around (the source has taken them already).
+		void modulateLate(const graph::TransportBlock& transport, const float* const* audio, int audioChannels,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
 			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
-			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+			const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -313,6 +330,8 @@ namespace gnubase::engine
 		std::shared_ptr<const std::vector<float>> decodeGains;
 		// The head tracking orientation that the decoder turns the sound field by while decoderHeadTracking is on.
 		const HeadTracking* headTracking = nullptr;
+		SpeakerStates speakers =
+			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
 
 	class PreFaderTap;
@@ -507,6 +526,12 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
+		// Audio thread: the modulation events for the source (the instrument's own parameters) that a follower
+		// hearing its own track made in the last block. The modulators that don't take the track's own audio run
+		// before the source and their events for it go with this block; only such a follower's come with the next
+		// one (ChannelStrip::process), a fixed delay of one block, which the device's block size fixes for the graph.
+
+		graph::EventBuffer modulatedSource{graph::g_maxEventsPerBlock};
 		// Audio thread: the automation events of the block for the plugins in the slots, from the source node to the
 		// slot nodes (SlotStrip), keyed by the slot's index in the program that plays.
 		graph::EventBuffer pluginEvents{graph::g_maxEventsPerBlock};
@@ -576,8 +601,9 @@ namespace gnubase::engine
 		uint64_t sendsProject = 0; // the command thread's: the project of the destinations (RenderSnapshot::opened)
 		// The gains of the side-chain sources (#74) of the slots on this channel, by the slot's index times
 		// g_maxSideChainSources plus the source's index in the slot; the hosted instrument slot uses the index
-		// g_maxSlots.
-		std::array<SendGain, (g_maxSlots + 1) * g_maxSideChainSources> sideChainSends;
+		// g_maxSlots. A modulator's side-chain sources (#187) come after those, by the modulator's place among the
+		// channel's times g_maxSideChainSources plus the source's index.
+		std::array<SendGain, (g_maxSlots + 1 + g_maxModulators) * g_maxSideChainSources> sideChainSends;
 	};
 
 	// A channel's audio before its fader, after the strip's sections, for its pre-fader sends: the channel's strip
@@ -745,12 +771,11 @@ namespace gnubase::engine
 		}
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
-		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
+		void delayAutomation(const AutomationDelays& delays);
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
-		// Command thread: whether the strip has a source of its own (a track player, a sequencer or an instrument), not
-		// only the sum of its inputs.
-		bool hasSource() const { return m_source != nullptr; }
+		// The graph brings the aligned clip audio on a separate input, independent of the monitor gain.
+		void mixesClips(bool enabled) { m_mixesClips = enabled; }
 		// Command thread, before the graph compiles, MIDI tracks: the project the strip's track is in
 		// (RenderSnapshot::opened). The first strip of another project on the channel's state forgets what the old
 		// track's mute kept and releases the pedals it had down (ChannelState::midiProject).
@@ -798,6 +823,8 @@ namespace gnubase::engine
 		std::shared_ptr<graph::Processor> m_source;
 		Panning m_panning;
 		std::optional<Monitoring> m_monitoring;
+		bool m_mixesClips = false;
+		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;

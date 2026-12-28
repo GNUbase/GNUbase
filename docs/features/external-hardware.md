@@ -1,7 +1,7 @@
 # External hardware
 
 Hardware effects used like plugins, routed through the audio device's outputs and inputs (#1867, reference manual
-pp. 45–53, 563). External instruments and the setup views come later.
+pp. 45–53, 563). External instruments and one view for each piece of hardware come later.
 
 - **Setup** (pp. 46–47). An external effect has a name, a send and a return with one device port per channel (1 for
   mono, 2 for stereo, up to 25), a delay in milliseconds, and a send and a return gain in dB. They belong to the
@@ -9,13 +9,29 @@ pp. 45–53, 563). External instruments and the setup views come later.
   `externalEffect.set` and `externalEffect.remove` change. `externalEffect.list` lists them with `used` (a slot of the
   project has it) and `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive
   (p. 53): effects and busses may share them, and outputs that share a port add up there.
+- **The External Effects page** of the Audio Connections (`#connections-external`, pp. 46–51,
+  [routing.md](routing.md)) sets them up: Add External Effect asks for a name and the send and return configurations, and
+  each effect's row has a Device Port selector per send and return channel, value fields for the delay and the gains,
+  Measure Delay (the reference's Check User Delay), whose failure the message line tells, and Remove. Backspace and the
+  context menu remove the selected effects. An effect's name can't be changed, since projects find it by its name. The
+  setup isn't part of the project, so undo doesn't take it back. The steps of a drag in a value field wait for the
+  page's next refresh, which sends the newest value, and a changed effect refreshes the page without reading the project.
+- **Favorites** (pp. 50–51) keep an effect's settings, by its name, in the user setting `audio.externalEffectFavorites`:
+  Favorites > Add Selected Effect to Favorites (`externalEffect.saveFavorite`), a click on one to set the effect up with
+  them, a new one or in place of its settings (`externalEffect.applyFavorite`), and Remove Favorite
+  (`externalEffect.removeFavorite`). Effects of different names on the same ports keep several configurations of one
+  device. `externalEffect.list` lists them as `favorites`.
 - **In a slot** (p. 47). The plugin id `external:<name>` names one, so `plugin.insert` puts it into an insert slot of
   any channel with audio; on an effect channel it is a send effect. The insert effect selector lists the external
   effects under External Plug-ins. The slot's audio goes to the send ports and what arrives at the return ports goes on
   in the channel. A side with as many channels as the slot connects one to one; a mono send takes the average of the
   slot's channels, a mono return goes to all of them. So a mono track with a stereo effect sends its channel to both
   ports and gets the average of both returns. Slots that name the same effect share the hardware: their sends add up,
-  and each gets the whole return. The safe mode doesn't refuse external effects, as they load no code.
+  and each gets the whole return. The slot's control panel, which opens when one is inserted (p. 48), has Measure Delay,
+  Delay, Send Gain and Return Gain instead of presets and A/B settings: they are the effect's, for every slot that uses
+  it, and apply while playing. The slot's own switches bypass and activate it, and its edit button opens the panel, as
+  there is no other editor. While a drag changes a value, the newest one waits for the command before, as each writes
+  the settings file, and the field shows it meanwhile. The safe mode doesn't refuse external effects, as they load no code.
 - **Delay compensation** (pp. 45, 994). A slot reports the device's input and output latency plus the effect's `delay` as
   its latency, so the graph delays the other paths by as much, a bypassed slot too, and `channel.latency` shows it. The
   reference compensates only effects with a MIDI device; GNUbase always does. When the device's latency, the delay or a
@@ -26,8 +42,9 @@ pp. 45–53, 563). External instruments and the setup views come later.
   reports its latency wrong gets a delay that corrects it, also a negative one. It fails if nothing louder than -54 dBFS
   comes back or the device stops.
 - **Missing effects** (p. 51). A project names its external effects. Where one isn't set up, its slot is kept, its status
-  is `unavailable` and it passes the audio on; `externalEffect.list` names it in `missing`. Setting up an effect of that
-  name connects it again at once.
+  is `unavailable` and it passes the audio on; `externalEffect.list` names it in `missing`, and its control panel says
+  so. The External Effects page lists it as "(Missing)", and Connect External Effect in its context menu opens Add
+  External Effect with its name. Setting up an effect of that name connects it again at once.
 
 ## In the engine
 
@@ -49,9 +66,7 @@ earlier, which is the latency it reports.
   also when that channel gets a file too. So a track with an external effect after the fader can be frozen, and still
   plays through it. Rendering in real time over the device is left.
 - External instruments (pp. 48–50): return busses with a MIDI device, on instrument tracks.
-- The Audio Connections pages: until then external effects are set up with the commands, through MCP or Lua. Also the
-  effect's control panel with its delay and gains, favorites (pp. 50–51), a MIDI device for an effect, and one view for
-  each piece of hardware with its ports and sync.
+- A MIDI device for an effect (pp. 46, 48), and one view for each piece of hardware with its ports and sync.
 
 ## Checks
 
@@ -60,5 +75,8 @@ with another track, with one and with four threads, and bypassed; delay, gains a
 mono effect in a stereo slot and a stereo one in a mono slot; an effect channel that a send feeds; two slots with the
 same effect; Measure Delay finding a second round trip, nothing coming back, a second measurement meanwhile and a device
 that stops; the commands, the user setting and a project whose effect isn't set up; and the refused exports, previews,
-freezes and renders in place, and those that don't need the effect. `tests/inserts_ui_tests.cpp`: the insert effect
-selector listing external effects, also as favorites, and inserting one.
+freezes and renders in place, those that don't need the effect, and favorites. `tests/inserts_ui_tests.cpp`: the insert
+effect selector listing external effects, also as favorites, and inserting one; the control panel's values, a drag,
+Measure Delay with its errors, and an effect that isn't set up. `tests/audioconnections_ui_tests.cpp`: the External
+Effects page, its favorites and connecting a missing effect. `tests/localizeddialogs_ui_tests.cpp` audits the page and
+the add dialog in pseudo mode.

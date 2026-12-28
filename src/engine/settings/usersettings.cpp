@@ -6,10 +6,12 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/media/video.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
 #include "engine/midi/mpeinput.h"
+#include "engine/midi/mpeoutput.h"
 #include "platform/files.h"
 
 #include <algorithm>
@@ -34,11 +36,10 @@ namespace gnubase::engine::settings
 			return path.empty() ? Json(nullptr) : Json(path.u8string());
 		}
 
-		// midi.portSettings' mpe: every member that midi.setPort takes, by its type only, so that a later GNUbase's
-		// values stay.
-		Json mpeSettingSchema()
+		// midi.portSettings' mpe and mpeOutput, from midi.setPort's schema: every member it takes, by its type only, so
+		// that a later GNUbase's values stay.
+		Json mpeSettingSchema(const Json& mpe)
 		{
-			const Json mpe = midi::mpeSchema();
 			Json properties = Json::object();
 			for (const auto& member : mpe.at("properties").items())
 				properties[member.key()] = {{"type", member.value().at("type")}};
@@ -872,6 +873,13 @@ namespace gnubase::engine::settings
 					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
 					"change them.",
 					externalEffectsSchema(), Json::object()},
+				{"audio.externalEffectFavorites",
+					"The favorites of the external effects (reference manual pp. 50-51), by the effect's name: "
+					"settings as "
+					"in audio.externalEffects, which externalEffect.saveFavorite keeps and "
+					"externalEffect.applyFavorite "
+					"sets up again.",
+					externalEffectsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
@@ -1399,7 +1407,7 @@ namespace gnubase::engine::settings
 					"The MIDI ports' settings (midi.setPort), by backend/in or out/port id, also for ports that aren't "
 					"connected: the name shown (showAs), whether it is visible, and for inputs whether it belongs to "
 					"all MIDI inputs (inAllInputs) and its MPE input (mpe: the whole setup once a member differs from "
-					"the defaults or the detected device's preset). Ports "
+					"the defaults or the detected device's preset), and for outputs their MPE zone (mpeOutput). Ports "
 					"without an entry show their system name, are visible, belong to all MIDI inputs and have no MPE "
 					"input, but for a detected MPE device's input (mpeDevice in midi.ports), which has the device's "
 					"preset. Members of an entry that this GNUbase doesn't know, from a later one, stay.",
@@ -1408,7 +1416,9 @@ namespace gnubase::engine::settings
 							{{"type", "object"},
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}},
-										{"inAllInputs", {{"type", "boolean"}}}, {"mpe", mpeSettingSchema()}}}}}},
+										{"inAllInputs", {{"type", "boolean"}}},
+										{"mpe", mpeSettingSchema(midi::mpeSchema())},
+										{"mpeOutput", mpeSettingSchema(midi::mpeOutputSchema())}}}}}},
 					Json::object()},
 				{"midi.latencyCompensationDefault",
 					"ASIO Latency Compensation Active by Default (reference manual p. 1616): the initial state of the "
@@ -1459,6 +1469,11 @@ namespace gnubase::engine::settings
 					"settings and the tracks' MIDI inputs and outputs have to be chosen again. Experimental, so off "
 					"by default. midi.ports tells which of the two is used. Windows only.",
 					Json{{"type", "boolean"}}, false},
+				{"modulators.defaultPresets",
+					"The default preset of each modulator type (Save as Default Preset, reference manual p. 1075), by "
+					"modulator type: the preset's name in Modulator Presets. modulator.add applies it to every new "
+					"modulator of the type; modulator.setDefaultPreset and modulator.clearDefaultPreset change it.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"preferences.presets",
 					"The preferences dialog's presets (reference manual pp. 1593-1595), by name: each the values of "
 					"the user settings it sets, all of them or only some (preferences.savePreset). Applying one is "
@@ -1725,6 +1740,20 @@ namespace gnubase::engine::settings
 				{"transport.returnToStart",
 					"Whether the cursor returns to where playback started on stop (transport.set returnToStart).",
 					Json{{"type", "boolean"}}, false},
+				{"transport.videoFollowsEditing",
+					"Whether Video Follows Editing is on (transport.set videoFollowsEditing, reference manual p. "
+					"1534): the "
+					"project cursor and the video follow each edit.",
+					Json{{"type", "boolean"}}, false},
+				{"video.settings",
+					"The video output and player settings (video.get and video.set, reference manual pp. 1531-1533), "
+					"the "
+					"same in every project: the active video output device, the video offset in milliseconds, the "
+					"color spaces "
+					"of the output device and of the project's video files, whether the video player window shows the "
+					"timecode "
+					"and where, and the window's size and aspect ratio mode.",
+					videoSettingsSchema(), toJson(VideoSettings{})},
 				{"transport.startMode", "Where playback starts (transport.set startMode).",
 					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},
 					"cursor"},
@@ -1892,12 +1921,17 @@ namespace gnubase::engine::settings
 					"recording.",
 					Json{{"type", "boolean"}}, true},
 				{"ui.mediaPreview",
-					"The media rack's previewer (reference manual p. 784): loop, whether it repeats the file; "
-					"autoPlay, "
-					"whether it plays a file once it is selected; and level, its linear gain.",
+					"The media rack's previewer (reference manual pp. 783-785): loop, whether it repeats the file; "
+					"autoPlay, whether it plays a file once it is selected; waitForPlay, whether the transport's "
+					"play starts the preview and its stop ends it; linkTempo, whether the file plays stretched from "
+					"its own tempo to the project's; speed, its tape-style speed from 0.25 to 4; transpose, its pitch "
+					"shift in semitones from -24 to 24; and level, its linear gain.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"loop", {{"type", "boolean"}}}, {"autoPlay", {{"type", "boolean"}}},
+								{"waitForPlay", {{"type", "boolean"}}}, {"linkTempo", {{"type", "boolean"}}},
+								{"speed", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
+								{"transpose", {{"type", "number"}, {"minimum", -24}, {"maximum", 24}}},
 								{"level", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
 					Json::object()},
 				{"ui.noWorkspaceLayout",

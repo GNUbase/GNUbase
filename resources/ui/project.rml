@@ -246,7 +246,7 @@
 		<span id="silent-device" class="status-field hidden"/>
 		<span id="missing-input" class="status-field hidden"/>
 	</div>
-	<div id="transport-bar" class="strip transport" strip="transportBar" default="hidden" sections="transport" fit="room" contextmenu="transport-setup"/>
+	<div id="transport-bar" class="strip transport" strip="transportBar" sections="transport" fit="room" contextmenu="transport-setup"/>
 
 	<menu id="file-menu">
 		<menuitem command="file.new" data-i18n="menu.file.newProject">New Project</menuitem>
@@ -508,6 +508,8 @@
 		<menuitem command="window.sampler" data-i18n="menu.project.showSampler">Show Sampler</menuitem>
 		<!-- The drum machine (reference manual p. 938, docs/features/drum-track.md) -->
 		<menuitem command="window.drumMachine" data-i18n="menu.project.showDrumMachine">Show Drum Machine</menuitem>
+		<!-- The modulators (reference manual pp. 1064-1073, docs/features/modulators.md) -->
+		<menuitem command="window.modulators" data-i18n="menu.project.showHideModulators">Show/Hide Modulators</menuitem>
 		<!-- The automation panel (reference manual pp. 882-894, docs/features/automation-panel.md) -->
 		<menuitem command="window.automation" data-i18n="menu.project.automation">Automation</menuitem>
 		<menuseparator/>
@@ -929,6 +931,9 @@
 		<menuitem id="link-start-stop" command="link.toggleStartStopSync" data-i18n="menu.transport.linkStartStopSync">Ableton Link Start Stop Sync</menuitem>
 		<menuseparator/>
 		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
+		<menuseparator/>
+		<menuitem type="toggle" toggle="transportBar" key-command="window.transportBar" data-i18n="windowLayout.transportBar"/>
+		<menuitem command="window.transportPanel" data-i18n="menu.transport.transportPanel">Transport Panel</menuitem>
 	</menu>
 	<menu id="studio-menu">
 		<menuitem command="window.audioConnections" data-i18n="menu.studio.audioConnections">Audio Connections...</menuitem>

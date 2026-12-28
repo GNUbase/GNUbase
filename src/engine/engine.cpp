@@ -11,6 +11,7 @@
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
 #include "engine/media/medialibrary.h"
+#include "engine/media/video.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
@@ -221,6 +222,7 @@ namespace gnubase::engine
 		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
+		registerVideoSettingCommands(*this, *m_settings); // video.get, video.set (#198)
 		settings::registerProfileCommands(*this, m_profileDirectory);
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
@@ -273,7 +275,7 @@ namespace gnubase::engine
 			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
-		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
+		m_project->setSlotEditors({[this](ObjectId slot, bool floating, std::optional<double> scale)
 			{ return m_audio->openSlotEditor(slot, floating, scale); },
 			[this](ObjectId slot) { return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, bool shown)
 			{ return m_audio->setSlotEditorShown(slot, shown); }, [this](ObjectId slot, uint32_t width, uint32_t height)
@@ -308,6 +310,9 @@ namespace gnubase::engine
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
 		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
+		m_audio->setWaitsForFaderWrites([this] { return m_project->waitsForFaderWrites(); });
+		m_project->setFaderWritePosition([this](ObjectId channel, const Json& transport)
+			{ return m_audio->faderWritePosition(channel, transport); });
 		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
@@ -704,6 +709,16 @@ namespace gnubase::engine
 	void Engine::setOfflineSampleWait(std::chrono::milliseconds wait)
 	{
 		m_audio->setOfflineSampleWait(wait);
+	}
+
+	void Engine::setOfflineStreamWait(std::chrono::milliseconds wait)
+	{
+		m_audio->setOfflineStreamWait(wait);
+	}
+
+	void Engine::setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open)
+	{
+		m_audio->setOpenFile(std::move(open));
 	}
 
 	void Engine::setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook)

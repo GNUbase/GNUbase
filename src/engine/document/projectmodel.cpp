@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/audiofile/videoinfo.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/admstructure.h"
 #include "engine/document/audiofunctions.h"
@@ -29,6 +30,7 @@
 #include "engine/document/mixerviews.h"
 #include "engine/document/modulators.h"
 #include "engine/document/offlineprocessing.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
@@ -117,6 +119,7 @@ namespace gnubase::engine
 			{TrackType::Arranger, "arranger", "Arranger"},
 			{TrackType::Transpose, "transpose", "Transpose"},
 			{TrackType::Chord, "chord", "Chord"},
+			{TrackType::Video, "video", "Video"},
 		};
 
 		const TrackTypeName& trackTypeEntry(TrackType type)
@@ -662,6 +665,17 @@ namespace gnubase::engine
 				event.position = time::rebase(event.position, base, project.tempo, project.sampleRate);
 			context.emit("transpose.changed", transposeJson(project));
 		}
+		if (track.type == TrackType::Video)
+		{
+			for (auto& [id, event] : project.videoEvents)
+				if (event.track == track.id)
+				{
+					event.position = time::rebase(event.position, base, project.tempo, project.sampleRate);
+					event.end = time::rebase(event.end, base, project.tempo, project.sampleRate);
+					keepMinimumLength(project, event); // rounding may have left it shorter than a sample
+					context.emit("videoEvent.changed", {{"event", toJson(event)}});
+				}
+		}
 		if (track.type == TrackType::Chord)
 		{
 			for (std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
@@ -781,6 +795,17 @@ namespace gnubase::engine
 		}
 		if (context != nullptr && arranged)
 			context->emit("arranger.changed", arrangerJson(project));
+		for (auto& [id, event] : project.videoEvents)
+		{
+			const bool linear = event.position.base == time::TimeBase::Linear;
+			if (linear)
+			{
+				event.position.value = rescale(event.position.value, factor);
+				event.end.value = rescale(event.end.value, factor);
+			}
+			if ((keepMinimumLength(project, event) || linear) && context != nullptr)
+				context->emit("videoEvent.changed", {{"event", toJson(event)}});
+		}
 		bool transposed = false;
 		for (TransposeEvent& event : project.transpose.events)
 			if (event.position.base == time::TimeBase::Linear)
@@ -2188,10 +2213,15 @@ namespace gnubase::engine
 				require(parent == 0, "the chord track can't be inside a folder");
 				require(countTracks(project, TrackType::Chord) == 0, "a project has one chord track at most");
 			}
+			if (type == TrackType::Video)
+			{
+				require(countTracks(project, TrackType::Video) < g_maxVideoTracks,
+					"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
+			}
 			const bool hasChannel =
 				(type != TrackType::Folder && type != TrackType::Marker && type != TrackType::Ruler &&
 					type != TrackType::Tempo && type != TrackType::Signature && type != TrackType::Arranger &&
-					type != TrackType::Transpose && type != TrackType::Chord) ||
+					type != TrackType::Transpose && type != TrackType::Chord && type != TrackType::Video) ||
 				groupChannel;
 			const bool hasAudio = hasChannel && type != TrackType::Midi && type != TrackType::Vca;
 			require(type != TrackType::Vca ||
@@ -2579,10 +2609,13 @@ namespace gnubase::engine
 				setGroupChannel(project, track, parameters.at("groupChannel").get<bool>(), context);
 			if (parameters.contains("mute") || parameters.contains("solo"))
 			{
-				require(track.type == TrackType::Folder, "only folder tracks have their own mute and solo");
+				require(track.type == TrackType::Folder ||
+						(track.type == TrackType::Video && parameters.contains("mute") && !parameters.contains("solo")),
+					"only folder tracks have their own mute and solo, and video tracks a mute");
 				require(track.channel == 0, "a folder with a group channel mutes and solos with the channel");
 				track.mute = parameters.value("mute", track.mute);
-				track.solo = parameters.value("solo", track.solo);
+				if (track.type == TrackType::Folder)
+					track.solo = parameters.value("solo", track.solo);
 			}
 			if (parameters.contains("groupEditing"))
 			{
@@ -2592,13 +2625,23 @@ namespace gnubase::engine
 			if (parameters.contains("lock"))
 			{
 				require(canLock(track.type),
-					"only audio, instrument, MIDI, group, effect, tempo and signature tracks have a lock");
+					"only audio, instrument, MIDI, group, effect, tempo, signature and video tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
 			{
 				require(track.type == TrackType::Signature, "only the signature track shows click patterns");
 				track.showClickPatterns = parameters.at("showClickPatterns").get<bool>();
+			}
+			if (parameters.contains("showThumbnails"))
+			{
+				require(track.type == TrackType::Video, "only video tracks show thumbnails");
+				track.showThumbnails = parameters.at("showThumbnails").get<bool>();
+			}
+			if (parameters.contains("showFrameNumbers"))
+			{
+				require(track.type == TrackType::Video, "only video tracks show frame numbers");
+				track.showFrameNumbers = parameters.at("showFrameNumbers").get<bool>();
 			}
 			if (parameters.contains("writeAutomation"))
 			{
@@ -2631,9 +2674,10 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
-		// folder parent; returns the copy, not yet among parent's tracks. channels, slots and groups map each copied
-		// channel, slot and group of events (#2908) to its copy. The copied hosted plugins get the originals' states.
+		// Copies a track with its channel, events, parts, markers, video events and automation, and the tracks inside
+		// it, into the folder parent; returns the copy, not yet among parent's tracks. channels, slots and groups map
+		// each copied channel, slot and group of events (#2908) to its copy. The copied hosted plugins get the
+		// originals' states.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
 			std::map<ObjectId, ObjectId>& slots, std::map<ObjectId, ObjectId>& groups,
 			const plugins::SlotInstances::LiveStates& states, std::vector<std::pair<std::string, Json>>& added)
@@ -2647,7 +2691,11 @@ namespace gnubase::engine
 					group->second = project.newId();
 				copied.group = group->second;
 			};
-			Track copy = project.trackById.at(id);
+			const Track& source = project.trackById.at(id);
+			if (source.type == TrackType::Video)
+				require(countTracks(project, TrackType::Video) < g_maxVideoTracks,
+					"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
+			Track copy = source;
 			copy.id = project.newId();
 			copy.parent = parent;
 			// A copy follows the chord track as its original does.
@@ -2789,6 +2837,17 @@ namespace gnubase::engine
 				project.markers[marker.id] = marker;
 				added.emplace_back("marker.added", Json{{"marker", toJson(marker)}});
 			}
+			std::vector<VideoEvent> videoEvents;
+			for (const auto& [eventId, event] : project.videoEvents)
+				if (event.track == id)
+					videoEvents.push_back(event);
+			for (VideoEvent& event : videoEvents)
+			{
+				event.id = project.newId();
+				event.track = copy.id;
+				project.videoEvents[event.id] = event;
+				added.emplace_back("videoEvent.added", Json{{"event", toJson(event)}});
+			}
 			std::vector<AutomationLane> lanes;
 			for (const auto& [laneId, lane] : project.automation)
 				if (lane.track == id)
@@ -2879,6 +2938,8 @@ namespace gnubase::engine
 			require(track.type != TrackType::Arranger, "a project has one arranger track at most");
 			require(track.type != TrackType::Transpose, "a project has one transpose track at most");
 			require(track.type != TrackType::Chord, "a project has one chord track at most");
+			require(track.type != TrackType::Video || countTracks(project, TrackType::Video) < g_maxVideoTracks,
+				"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
 			const ObjectId parent = track.parent;
 			std::map<ObjectId, ObjectId> channels;
 			std::map<ObjectId, ObjectId> slots;
@@ -2981,6 +3042,8 @@ namespace gnubase::engine
 					part = part->second.track == removed ? project.midiParts.erase(part) : std::next(part);
 				for (auto marker = project.markers.begin(); marker != project.markers.end();)
 					marker = marker->second.track == removed ? project.markers.erase(marker) : std::next(marker);
+				for (auto event = project.videoEvents.begin(); event != project.videoEvents.end();)
+					event = event->second.track == removed ? project.videoEvents.erase(event) : std::next(event);
 				for (auto lane = project.automation.begin(); lane != project.automation.end();)
 					lane = lane->second.track == removed ? project.automation.erase(lane) : std::next(lane);
 				if (gone.type == TrackType::Arranger)
@@ -3046,7 +3109,7 @@ namespace gnubase::engine
 			return Json::object();
 		}
 
-		// The tracks track.removeEmpty removes (docs/features/track-list.md): audio, instrument, MIDI and marker
+		// The tracks track.removeEmpty removes (docs/features/track-list.md): audio, instrument, MIDI, video and marker
 		// tracks without events, parts, markers, automation or other versions, and folders without tracks, unless a
 		// channel of another track plays or sends into theirs. Plugins in a channel's slots and an instrument track's
 		// instrument don't keep a track. Group and effect tracks are where others play through, VCA tracks control
@@ -3066,6 +3129,7 @@ namespace gnubase::engine
 			hold(project.audioParts);
 			hold(project.midiParts);
 			hold(project.markers);
+			hold(project.videoEvents);
 			hold(project.automation);
 			holding.merge(layeredTracks(project)); // a layered instrument's tracks, whose layers have no parts
 			for (const auto& [id, track] : project.trackById)
@@ -3096,7 +3160,7 @@ namespace gnubase::engine
 				{
 					const bool kind = track.type == TrackType::Audio || track.type == TrackType::Instrument ||
 						track.type == TrackType::Midi || track.type == TrackType::Marker ||
-						track.type == TrackType::Folder;
+						track.type == TrackType::Video || track.type == TrackType::Folder;
 					if (kind && holding.count(id) == 0 && filled.count(id) == 0 &&
 						(track.channel == 0 || played.count(track.channel) == 0))
 						gone.insert(id);
@@ -3383,6 +3447,11 @@ namespace gnubase::engine
 				for (const ObjectId other : quick)
 					if (Channel& to = follower(other); to.format != ChannelFormat::None)
 						to.panBypass = channel.panBypass;
+			// Cue Sends Bypass (p. 512) as it is now, like the pan bypass: Q-Link only.
+			if (parameters.contains("cueSendsBypass"))
+				for (const ObjectId other : quick)
+					if (Channel& to = follower(other); to.format != ChannelFormat::None)
+						to.cueSendsBypass = channel.cueSendsBypass;
 			// A MIDI channel's pan: by as much as it moved while both have one, else as it is now.
 			if (parameters.contains("midiPan") && channel.midiPan != before.midiPan)
 				for (const ObjectId other : quick)
@@ -3395,13 +3464,15 @@ namespace gnubase::engine
 					else
 						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
 				}
-			for (const char* key : {"pre", "eq", "strip", "surround", "sends"})
+			for (const char* key : {"pre", "eq", "strip", "surround", "speakerStates", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
-				const bool pre = std::string(key) == "pre";
-				// The surround panner links with the pan.
-				for (const ObjectId other : pre ? quick : targets(std::string(key) == "surround" ? "pan" : key))
+				const std::string name(key);
+				const bool pre = name == "pre";
+				// The surround panner and its speakers link with the pan.
+				const std::string linkTarget = name == "surround" || name == "speakerStates" ? "pan" : name;
+				for (const ObjectId other : pre ? quick : targets(linkTarget))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -3410,8 +3481,13 @@ namespace gnubase::engine
 					Channel trial = to;
 					try
 					{
-						if (std::string(key) == "sends")
+						if (name == "sends")
 							setLinkedSends(project, before, channel, parameters.at(key), trial, absolute);
+						else if (name == "speakerStates")
+							trial.sections.speakers = absolute
+								? channel.sections.speakers
+								: sectionsFromJson(Json{{"speakerStates", parameters.at(key)}}, trial.sections)
+									  .speakers;
 						else
 							moveSectionOn(before.sections, channel.sections, trial.sections, key, absolute);
 					}
@@ -3737,10 +3813,10 @@ namespace gnubase::engine
 			}
 			changed.notes = parameters.value("notes", changed.notes);
 			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
-				parameters.contains("surround"))
+				parameters.contains("surround") || parameters.contains("speakerStates"))
 			{
 				require(changed.format != ChannelFormat::None,
-					"a MIDI channel has no pre, eq or strip section and no surround panner");
+					"a MIDI channel has no pre, eq or strip section, surround panner or speaker states");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -3812,6 +3888,11 @@ namespace gnubase::engine
 				setSends(project, changed, parameters.at("sends"));
 			if (parameters.contains("cueSends"))
 				setCueSends(project, changed, parameters.at("cueSends"));
+			if (parameters.contains("cueSendsBypass"))
+			{
+				require(changed.format != ChannelFormat::None, "a MIDI channel has no cue sends");
+				changed.cueSendsBypass = parameters.at("cueSendsBypass").get<bool>();
+			}
 			if (parameters.contains("directRouting"))
 			{
 				setDirectRouting(project, changed, parameters.at("directRouting"));
@@ -4200,6 +4281,77 @@ namespace gnubase::engine
 			return Json::object();
 		}
 
+		// cue.applyToSends: one of the cue mix context menu's functions (reference manual pp. 530-532), on the cue
+		// sends of the given channels, for one cue mix (cue) or all of them (allCues).
+		Json applyToSends(Project& project, CommandContext& context)
+		{
+			const Json& parameters = context.parameters();
+			const std::vector<ObjectId> channels = parameters.at("channels").get<std::vector<ObjectId>>();
+			require(!channels.empty(), "no channels given");
+			const std::string action = parameters.at("action").get<std::string>();
+			std::vector<int64_t> slots;
+			if (parameters.value("allCues", false))
+			{
+				for (const CueMix& cue : project.cueMixes)
+					slots.push_back(cue.slot);
+			}
+			else
+			{
+				require(parameters.contains("cue"), "cue or allCues is required");
+				const int64_t slot = parameters.at("cue").get<int64_t>();
+				require(std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+							[slot](const CueMix& cue) { return cue.slot == slot; }),
+					"no cue mix in slot " + std::to_string(slot));
+				slots.push_back(slot);
+			}
+			const bool relative = parameters.value("relative", false);
+			const double level = parameters.value("level", 0.0);
+			Json changed = Json::array();
+			for (const ObjectId id : channels)
+			{
+				const auto found = project.channels.find(id);
+				require(found != project.channels.end(), "no channel " + idText(id));
+				Channel& channel = found->second;
+				if (channel.format == ChannelFormat::None)
+					continue; // a MIDI or VCA channel has no cue sends
+				for (const int64_t slot : slots)
+				{
+					CueSend& send = channel.cueSends[static_cast<size_t>(slot - 1)];
+					if (action == "changeLevels")
+					{
+						send.level = relative ? std::clamp(send.level + level, g_minChannelVolume, project.maxVolume)
+											  : std::clamp(level, g_minChannelVolume, project.maxVolume);
+					}
+					else if (action == "useMixLevels") // the fader's level, pre-fader, so the mix doesn't move it
+					{
+						send.level = std::clamp(channel.volume, g_minChannelVolume, project.maxVolume);
+						send.preFader = true;
+					}
+					else if (action == "usePanSettings")
+					{
+						send.pan = std::clamp(channel.pan, -1.0, 1.0);
+					}
+					else if (action == "activate")
+					{
+						send.on = true;
+					}
+					else if (action == "deactivate")
+					{
+						send.on = false;
+					}
+					else // reset
+					{
+						send.on = false;
+						send.level = 0.0;
+						send.preFader = false;
+					}
+				}
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				changed.push_back(id);
+			}
+			return {{"channels", std::move(changed)}};
+		}
+
 		// The names bus.rename gives: the name as given, then counting up its number or its capital letter.
 		std::vector<std::string> nameSeries(const std::string& name, size_t count)
 		{
@@ -4551,6 +4703,7 @@ namespace gnubase::engine
 				[&parameters](const char* name) { return parameters.contains(name); });
 			require(given == 0 || given == 3,
 				"give sampleRate, channels and length together, or none of them to read them from the file");
+			bool silent = false; // a video file with no audio stream
 			if (given == 3)
 			{
 				media.sampleRate = parameters.at("sampleRate").get<double>();
@@ -4568,11 +4721,41 @@ namespace gnubase::engine
 				}
 				catch (const AudioFileError& error)
 				{
-					throw CommandError(error.what());
+					// Silent picture is common in film work: a file with a video stream and no audio it can read.
+					std::optional<VideoStream> video;
+					try
+					{
+						video = detail::readVideoStream(media.path);
+					}
+					catch (const AudioFileError&)
+					{
+						video.reset();
+					}
+					if (!video)
+						throw CommandError(error.what());
+					media.sampleRate = project.sampleRate;
+					media.channels = 0;
+					media.length = 0;
+					media.video = video;
+					silent = true;
+				}
+			}
+			// The file's video stream, when it has one (#198): read from its headers even when the audio values were
+			// given, as for a file that is still being recorded; a file that can't be opened has none.
+			if (!silent)
+			{
+				try
+				{
+					media.video = detail::readVideoStream(media.path);
+				}
+				catch (const AudioFileError&)
+				{
+					media.video = std::nullopt; // a file that can't be read has no video stream
 				}
 			}
 			require(media.sampleRate > 0.0, "sampleRate must be positive");
-			requireRange(media.channels, 1, g_maxAudioChannels, "channels");
+			if (!silent)
+				requireRange(media.channels, 1, g_maxAudioChannels, "channels");
 			require(media.length >= 0, "length must not be negative");
 			withinLongest(project, time::TimeBase::Linear, media.length, "length");
 			if (copy)
@@ -4657,38 +4840,97 @@ namespace gnubase::engine
 				MediaFile& media = find(project.media, id, "media file");
 				// An entry with length is skipped, not refused, if its file went or doesn't fit (any more).
 				const bool checked = entry.contains("length");
-				AudioFileInfo info;
+				std::optional<VideoStream> video;
 				try
 				{
-					info = AudioFileReader::open(path)->info();
+					video = detail::readVideoStream(path);
 				}
-				catch (const AudioFileError& error)
+				catch (const AudioFileError&)
 				{
-					if (!checked)
-						throw CommandError(error.what());
+					video = std::nullopt;
+				}
+				std::optional<AudioFileInfo> info;
+				if (media.channels == 0)
+				{
+					if (checked)
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					require(video.has_value(), path + " has no video stream");
+				}
+				else
+				{
+					AudioFileInfo audioInfo;
+					try
+					{
+						audioInfo = AudioFileReader::open(path)->info();
+					}
+					catch (const AudioFileError& error)
+					{
+						if (!checked)
+							throw CommandError(error.what());
+						skipped.push_back(id);
+						continue;
+					}
+					if (checked &&
+						(audioInfo.frames <= 0 || audioInfo.sampleRate != media.sampleRate ||
+							audioInfo.channels != media.channels ||
+							audioInfo.frames != entry.at("length").get<int64_t>()))
+					{
+						skipped.push_back(id);
+						continue;
+					}
+					require(audioInfo.frames > 0, path + " has no sample frames");
+					require(audioInfo.sampleRate == media.sampleRate && audioInfo.channels == media.channels,
+						path + " has " + std::to_string(audioInfo.channels) + " channels at " +
+							std::to_string(std::llround(audioInfo.sampleRate)) + " Hz, media file " + idText(id) + " " +
+							std::to_string(media.channels) + " at " + std::to_string(std::llround(media.sampleRate)) +
+							" Hz");
+					info = audioInfo;
+				}
+				bool playsVideo = false;
+				for (const auto& [eventId, event] : project.videoEvents)
+				{
+					if (event.media != id)
+						continue;
+					playsVideo = true;
+					if (!video)
+					{
+						if (!checked)
+							throw CommandError(path + " has no video stream");
+						playsVideo = false;
+						break;
+					}
+					if (event.offset >= video->frames)
+					{
+						if (!checked)
+							throw CommandError(path + " has " + std::to_string(video->frames) +
+								" frames, too few for video event " + idText(eventId) + " starting at frame " +
+								std::to_string(event.offset));
+						playsVideo = false;
+						break;
+					}
+				}
+				if (!playsVideo && checked &&
+					std::any_of(project.videoEvents.begin(), project.videoEvents.end(),
+						[id](const auto& entry) { return entry.second.media == id; }))
+				{
 					skipped.push_back(id);
 					continue;
 				}
-				if (checked &&
-					(info.frames <= 0 || info.sampleRate != media.sampleRate || info.channels != media.channels ||
-						info.frames != entry.at("length").get<int64_t>()))
-				{
-					skipped.push_back(id);
-					continue;
-				}
-				require(info.frames > 0, path + " has no sample frames");
-				require(info.sampleRate == media.sampleRate && info.channels == media.channels,
-					path + " has " + std::to_string(info.channels) + " channels at " +
-						std::to_string(std::llround(info.sampleRate)) + " Hz, media file " + idText(id) + " " +
-						std::to_string(media.channels) + " at " + std::to_string(std::llround(media.sampleRate)) +
-						" Hz");
 				media.path = path;
-				// A file within media.locate's tolerance has another length than project.xml gave (#506); what played
-				// past a shorter file's end is trimmed, so that the events stay within their clips.
-				const time::Samples length = withinLongest(project, time::TimeBase::Linear, info.frames, "length");
-				if (length < media.length)
-					shortened.insert(id);
-				media.length = length;
+				media.video = video;
+				if (info)
+				{
+					// A file within media.locate's tolerance has another length than project.xml gave (#506); what
+					// played past a shorter file's end is trimmed, so that the events stay within their clips.
+					const time::Samples length = withinLongest(project, time::TimeBase::Linear, info->frames, "length");
+					if (length < media.length)
+						shortened.insert(id);
+					media.sampleRate = info->sampleRate;
+					media.length = length;
+				}
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
@@ -4826,8 +5068,14 @@ namespace gnubase::engine
 			const ObjectId id = context.parameters().at("media").get<ObjectId>();
 			find(project.media, id, "media file");
 			for (const auto& [clipId, clip] : project.clips)
-				require(clip.media != id && clip.sourceMedia != id,
+			{
+				const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+				require(clip.media != id && clip.sourceMedia != id &&
+						std::find(pasted.begin(), pasted.end(), id) == pasted.end(),
 					"media file " + idText(id) + " is used by clip " + idText(clipId));
+			}
+			for (const auto& [eventId, event] : project.videoEvents)
+				require(event.media != id, "media file " + idText(id) + " is used by video event " + idText(eventId));
 			project.media.erase(id);
 			context.emit("media.removed", {{"media", id}});
 			return Json::object();
@@ -5403,6 +5651,12 @@ namespace gnubase::engine
 			for (auto& [id, slot] : project.slots)
 				if (lower(slot.sideChain))
 					context.emit("plugin.changed", {{"slot", toJson(slot)}});
+			// The modulators' side-chain levels come down to it too (#187, pp. 1075-1076).
+			bool modulatorsLowered = false;
+			for (Modulator& modulator : project.modulators)
+				modulatorsLowered = lower(modulator.sideChain) || modulatorsLowered;
+			if (modulatorsLowered)
+				context.emit("modulators.changed", {{"modulators", modulatorsJson(project)}});
 			for (auto& [id, channel] : project.channels)
 			{
 				const Channel before = channel;
@@ -5489,12 +5743,17 @@ namespace gnubase::engine
 			{"cue.add", "Add cue mix"},
 			{"cue.set", "Change cue mix"},
 			{"cue.remove", "Remove cue mix"},
+			{"cue.applyToSends", "Apply to Cue Sends"},
 			{"track.add", "Add track"},
 			{"track.set", "Change track"},
 			{"track.move", "Move track"},
 			{"track.remove", "Remove track"},
 			{"track.removeEmpty", "Remove empty tracks"},
 			{"track.duplicate", "Duplicate track"},
+			{"videoEvent.add", "Add video event"},
+			{"videoEvent.set", "Change video event"},
+			{"videoEvent.remove", "Remove video event"},
+			{"video.adoptFrameRate", "Adopt frame rate from video"},
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
@@ -6123,7 +6382,7 @@ namespace gnubase::engine
 	void ProjectModel::releaseChangedChannelAutomation(
 		Project& project, CommandContext& context, const Json& parameters)
 	{
-		if (m_automationPasses.empty())
+		if (m_automationPasses.empty() && m_pendingFaderWrites.empty())
 			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
@@ -6208,6 +6467,23 @@ namespace gnubase::engine
 		AutomationLane* lane = laneOf(project, trackId, target);
 		if (lane == nullptr)
 			return;
+		Json transport;
+		FaderWritePosition at;
+		if (write == nullptr && target.type == AutomationTargetType::Volume)
+		{
+			transport = context.call("transport.get");
+			at = faderWritePosition(project, trackId, transport);
+			if (at.delay != 0)
+				endLappedPasses(project, context, transport, lane->id);
+		}
+		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
+		if (const auto pending = m_pendingFaderWrites.find(lane->id); pending != m_pendingFaderWrites.end())
+		{
+			if (mode == AutomationWriteMode::Touch || !pending->second.resume)
+				m_pendingFaderWrites.erase(pending);
+			else
+				pending->second.write.held = false;
+		}
 		const auto pass = m_automationPasses.find(lane->id);
 		if (pass == m_automationPasses.end())
 			return;
@@ -6217,11 +6493,18 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 			if (mode == AutomationWriteMode::Touch)
-				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
+			{
+				if (transport.is_null())
+					transport = context.call("transport.get");
+				if (at.position >= 0)
+					transport["position"] = at.position;
+				punchOutLane(project, context, *lane, pass->second, transport, false, write);
+			}
 			else
+			{
 				pass->second.held = false;
+			}
 		}
 		else if (pass->second.blocked)
 		{
@@ -6232,6 +6515,73 @@ namespace gnubase::engine
 	bool ProjectModel::isStaleStamp(const TransportStamp& stamp, const Json& transport)
 	{
 		return stamp.locates < transport.value("locates", uint64_t{0});
+	}
+
+	FaderWritePosition ProjectModel::faderWritePosition(
+		const Project& project, ObjectId owner, const Json& transport) const
+	{
+		if (!m_faderWritePosition)
+			return {};
+		const auto track = project.trackById.find(owner);
+		return m_faderWritePosition(track != project.trackById.end() ? track->second.channel : owner, transport);
+	}
+
+	void ProjectModel::deferFaderWrite(
+		ObjectId lane, double value, const Json& transport, const AutomationWrite& write, bool resume)
+	{
+		PendingFaderWrite& pending = m_pendingFaderWrites[lane];
+		pending.stamp = {true, -1, transport.at("laps").get<uint64_t>(), transport.at("arrangerJumps").get<uint64_t>(),
+			transport.at("locates").get<uint64_t>()};
+		pending.write = write;
+		pending.value = value;
+		pending.resume = resume;
+		m_waitsForFaderWrites = true;
+	}
+
+	bool ProjectModel::resumeFaderWrites(Project& project, CommandContext& context, const Json& transport)
+	{
+		bool wrote = false;
+		for (auto it = m_pendingFaderWrites.begin(); it != m_pendingFaderWrites.end();)
+		{
+			PendingFaderWrite& pending = it->second;
+			const auto lane = project.automation.find(it->first);
+			const bool playing = transport.at("playing").get<bool>();
+			const bool sameRun = playing && !isStaleStamp(pending.stamp, transport) &&
+				pending.stamp.lap == transport.at("laps").get<uint64_t>() &&
+				pending.stamp.arrangerJumps == transport.at("arrangerJumps").get<uint64_t>();
+			if (sameRun && lane != project.automation.end())
+			{
+				const ObjectId owner = lane->second.bus != 0 ? lane->second.bus : lane->second.track;
+				const FaderWritePosition at = faderWritePosition(project, owner, transport);
+				if (at.delay != 0 && at.position < 0)
+				{
+					++it;
+					continue;
+				}
+				if (pending.resume)
+				{
+					pending.stamp.position = at.delay != 0 ? at.start : transport.at("position").get<int64_t>();
+					pending.write.stamp = pending.stamp;
+					wrote = writeAutomationPoint(project, context, owner, lane->second.target, pending.value, transport,
+								pending.write) ||
+						wrote;
+				}
+			}
+			it = m_pendingFaderWrites.erase(it);
+		}
+		m_waitsForFaderWrites = !m_pendingFaderWrites.empty();
+		return wrote;
+	}
+
+	void ProjectModel::punchOutJumpedFader(Project& project, CommandContext& context, AutomationLane& lane,
+		const Json& where, const Json& destination, bool resumes)
+	{
+		AutomationPass& pass = m_automationPasses.at(lane.id);
+		const bool held = pass.held;
+		const double last = pass.lastValue;
+		punchOutLane(project, context, lane, pass, where, held && resumes, nullptr, true);
+		if (held && resumes)
+			deferFaderWrite(lane.id, last, destination, {}, true);
 	}
 
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
@@ -6268,9 +6618,27 @@ namespace gnubase::engine
 		}
 		if (lane == nullptr || !(lane->write || writesAll) || lane->suspendWrite)
 			return false;
-		const int64_t at = stamp != nullptr && stamp->position >= 0
-			? time::rebase({time::TimeBase::Linear, stamp->position}, track.timeBase, project.tempo, project.sampleRate)
-				  .value
+		FaderWritePosition fader;
+		if (playing && stamp == nullptr && target.type == AutomationTargetType::Volume)
+		{
+			fader = faderWritePosition(project, trackId, transport);
+			if (fader.delay != 0)
+			{
+				endLappedPasses(project, context, transport, lane->id);
+				if (fader.position < 0)
+				{
+					const auto pass = m_automationPasses.find(lane->id);
+					const bool blocked = pass != m_automationPasses.end() && pass->second.blocked;
+					deferFaderWrite(lane->id, value, transport, write, !blocked);
+					return false;
+				}
+				if (!m_pendingFaderWrites.empty())
+					resumeFaderWrites(project, context, transport);
+			}
+		}
+		const int64_t sample = stamp != nullptr ? stamp->position : fader.position;
+		const int64_t at = sample >= 0
+			? time::rebase({time::TimeBase::Linear, sample}, track.timeBase, project.tempo, project.sampleRate).value
 			: cursorInBase(project, track, transport);
 		// The cycle jumped or the arranger chain turned since the pass's last write: playback jumped, where the pass
 		// punched out (reference manual pp. 885, 894). Unless Continue Writing on Transport Jump is on, a lane whose
@@ -6402,7 +6770,10 @@ namespace gnubase::engine
 		context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
 		if (crossed)
 		{
-			punchOutLane(project, context, *lane, pass, transport);
+			Json where = transport;
+			if (fader.position >= 0)
+				where["position"] = fader.position;
+			punchOutLane(project, context, *lane, pass, where);
 		}
 		else if (stamp != nullptr && stamp->playing && !transport.at("playing").get<bool>())
 		{
@@ -6414,7 +6785,7 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::punchOutLane(Project& project, CommandContext& context, AutomationLane& lane,
-		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write)
+		AutomationPass& pass, const Json& transport, bool held, const AutomationWrite* write, bool keepLast)
 	{
 		if (!pass.active)
 			return;
@@ -6511,10 +6882,10 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
-		// held.
+		// On/off switches like the mute always latch (p. 887). A held control or delayed fader jumping away also
+		// keeps its last value through the punch out, so the end of the audio already on its way keeps that value.
 		const AutomationWriteMode mode =
-			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
+			held || keepLast ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)
@@ -6691,7 +7062,7 @@ namespace gnubase::engine
 	}
 
 	std::vector<ObjectId> ProjectModel::punchOutPasses(
-		Project& project, CommandContext& context, const Json& transport, bool held)
+		Project& project, CommandContext& context, const Json& transport, bool held, const Json* destination)
 	{
 		std::vector<ObjectId> running;
 		for (const auto& [id, pass] : m_automationPasses)
@@ -6706,14 +7077,20 @@ namespace gnubase::engine
 			// The pass ends keeping the last value, without the fill options, only where its own control is still
 			// held, and playback jumped with Continue Writing on Transport Jump.
 			const bool passHeld = m_automationPasses.at(id).held;
-			punchOutLane(
-				project, context, project.automation.at(id), m_automationPasses.at(id), transport, held && passHeld);
+			AutomationLane& lane = project.automation.at(id);
+			const ObjectId owner = lane.bus != 0 ? lane.bus : lane.track;
+			if (destination != nullptr && lane.target.type == AutomationTargetType::Volume &&
+				faderWritePosition(project, owner, *destination).delay != 0)
+				punchOutJumpedFader(project, context, lane, transport, *destination, held);
+			else
+				punchOutLane(project, context, lane, m_automationPasses.at(id), transport, held && passHeld);
 		}
 		return running;
 	}
 
 	void ProjectModel::endPassOfLane(Project& project, CommandContext& context, ObjectId laneId)
 	{
+		m_pendingFaderWrites.erase(laneId);
 		const auto pass = m_automationPasses.find(laneId);
 		if (pass == m_automationPasses.end())
 			return;
@@ -7179,10 +7556,17 @@ namespace gnubase::engine
 		// may still wait on the audio thread: write them before the passes punch out, so the take keeps them and they
 		// join the pass this command ends (#70).
 		const Project old = m_project;
+		const bool hadPending = !m_pendingFaderWrites.empty();
+		m_pendingFaderWrites.clear();
+		m_waitsForFaderWrites = false;
 		bool wrote = writeControllerAutomation(m_project, context, before);
 		wrote = flushPluginChanges(m_project, context, before) || wrote;
 		if (m_automationPasses.empty())
-			return; // nothing ran, and a write always starts a pass
+		{
+			if (hadPending)
+				publishAsSaved();
+			return;
+		}
 		// Playback stopped, or jumped: every running write pass punches out where playback was, not where the
 		// cursor went (the start position with returnToStart, the locate's target; reference manual p. 885). The
 		// points join this transport command's undo step.
@@ -7205,7 +7589,9 @@ namespace gnubase::engine
 			for (const auto& [id, pass] : m_automationPasses)
 				if (pass.active)
 					held[id] = pass.held;
-			ended = punchOutPasses(m_project, context, where, continues && !context.parameters().contains("by"));
+			const bool forwardOrRewind = context.parameters().contains("by");
+			ended = punchOutPasses(
+				m_project, context, where, continues && !forwardOrRewind, forwardOrRewind ? nullptr : &transport);
 			if (!continues)
 				for (const auto& [id, passHeld] : held)
 					if (passHeld)
@@ -7216,6 +7602,10 @@ namespace gnubase::engine
 			record("Punch out automation write", old, std::nullopt, context);
 			publish();
 		}
+		else if (hadPending)
+		{
+			publishAsSaved();
+		}
 		announceWriting(context);
 	}
 
@@ -7224,6 +7614,10 @@ namespace gnubase::engine
 		// A lane removed while its pass ran (automationLane.remove, track.remove) takes its pass with it.
 		for (auto pass = m_automationPasses.begin(); pass != m_automationPasses.end();)
 			pass = m_project.automation.count(pass->first) != 0 ? std::next(pass) : m_automationPasses.erase(pass);
+		for (auto pending = m_pendingFaderWrites.begin(); pending != m_pendingFaderWrites.end();)
+			pending = m_project.automation.count(pending->first) != 0 ? std::next(pending)
+																	  : m_pendingFaderWrites.erase(pending);
+		m_waitsForFaderWrites = !m_pendingFaderWrites.empty();
 		std::vector<ObjectId> writing;
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
@@ -7246,13 +7640,13 @@ namespace gnubase::engine
 		return deltas;
 	}
 
-	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport)
+	bool ProjectModel::endLappedPasses(Project& project, CommandContext& context, const Json& transport, ObjectId only)
 	{
 		// A pass whose lane saw the cycle lap or the arranger turn since its last write punches out where playback was,
 		// and a held control blocks the lane until it is released, as the lane's next write would (p. 894).
 		std::vector<ObjectId> lapped;
 		for (const auto& [id, pass] : m_automationPasses)
-			if (pass.active &&
+			if ((only == 0 || id == only) && pass.active &&
 				(pass.lap != transport.at("laps").get<uint64_t>() ||
 					pass.arrangerJumps != transport.at("arrangerJumps").get<uint64_t>()))
 				lapped.push_back(id);
@@ -7260,7 +7654,14 @@ namespace gnubase::engine
 		{
 			AutomationPass& pass = m_automationPasses.at(id);
 			const bool held = pass.held;
-			punchOutLane(project, context, project.automation.at(id), pass, transport, false);
+			AutomationLane& lane = project.automation.at(id);
+			const ObjectId owner = lane.bus != 0 ? lane.bus : lane.track;
+			if (lane.target.type == AutomationTargetType::Volume &&
+				faderWritePosition(project, owner, transport).delay != 0)
+				punchOutJumpedFader(
+					project, context, lane, transport, transport, project.automationSettings.continueOnTransportJump);
+			else
+				punchOutLane(project, context, lane, pass, transport, false);
 			if (!project.automationSettings.continueOnTransportJump && held)
 				m_automationPasses[id].blocked = true;
 		}
@@ -7543,6 +7944,7 @@ namespace gnubase::engine
 				};
 				const ResetRender resetRender{m_applyingRender, applying};
 				Project before = m_project;
+				const size_t pendingFaders = m_pendingFaderWrites.size();
 				// automation.set in a transaction changes these: a failed one puts them back.
 				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
@@ -7559,6 +7961,8 @@ namespace gnubase::engine
 					if (context.unchanged())
 					{
 						m_project = std::move(before);
+						if (pendingFaders != m_pendingFaderWrites.size())
+							publishAsSaved(); // restore a fader's reading after a cancelled or blocked write
 						keepAutomationUserSettings(engine, context, automationSettings);
 						return result;
 					}
@@ -7909,7 +8313,13 @@ namespace gnubase::engine
 	void ProjectModel::compileAndPublish()
 	{
 		m_project.cycle = m_cycle;
-		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
+		// A fader moved while the old audio drains still controls that audio. Its recorded curve stays intact.
+		std::map<ObjectId, double> liveFaders;
+		for (const auto& [id, pending] : m_pendingFaderWrites)
+			if (const auto lane = m_project.automation.find(id); lane != m_project.automation.end())
+				liveFaders.emplace(lane->second.track, pending.value);
+		m_waitsForFaderWrites = !liveFaders.empty();
+		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision, {}, liveFaders));
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto plays = [](const auto& each) { return !each.automation.empty(); };
 		m_playsAutomation = !snapshot.faders.empty() ||
@@ -7971,6 +8381,8 @@ namespace gnubase::engine
 
 		const std::string timeFormat = m_project.setup.timeFormat;
 		m_automationPasses.clear(); // a write pass belongs to the points it wrote, which undo and redo move
+		m_pendingFaderWrites.clear();
+		m_waitsForFaderWrites = false;
 		announceWriting(context);
 		// Only what announceWarpedEvents reads: a copy of the whole project made undo slow in large projects (#1266).
 		Project before;
@@ -8292,7 +8704,7 @@ namespace gnubase::engine
 		const Json positionSchema = {{"type", {"integer", "string"}}}; // ticks or samples, or "cursor"
 		const Json noResult = Json::object();
 		const Json trackTypes = enumSchema({"audio", "instrument", "rackInstrument", "midi", "folder", "group",
-			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
+			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord", "video"});
 		const Json timeBases = enumSchema({"musical", "linear"});
 		const Json eventTypes = enumSchema({"midiPart", "pattern"}); // a track's Event Type (#1122)
 		const Json timeFormats =
@@ -8669,6 +9081,14 @@ namespace gnubase::engine
 				resultSchema({"bus"}), false},
 			addBus);
 		const std::array<Json, 4> sections = sectionSchemas();
+		// The panner window's speaker states (reference manual p. 829), by speaker name ("L", "LFE", "ACN0" and so
+		// on): each speaker's solo, mute and disabled, of which only the given flags change. Not automatable.
+		const Json speakersSchema = {{"type", "object"},
+			{"additionalProperties",
+				objectSchema({{"solo", booleanSchema}, {"mute", booleanSchema}, {"disabled", booleanSchema}})},
+			{"description",
+				"The destination speakers' solo, mute and disable, keyed by speaker name; only the flags given "
+				"change. Not automatable."}};
 		const Json sendsSchema =
 			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
@@ -8862,6 +9282,26 @@ namespace gnubase::engine
 				objectSchema({{"slot", cueSlot}}, {"slot"}), noResult, false},
 			removeCue);
 
+		add(engine,
+			{"cue.applyToSends", 1,
+				"Applies one of the cue mix context menu's functions (reference manual pp. 530-532) to the cue sends "
+				"of the given channels, in one undo step, and announces each changed channel as channel.changed. cue "
+				"is the cue mix's slot, or allCues true for every cue mix; one of them is required. action is one of: "
+				"changeLevels, which sets each send's level to level in dB, or adds level to it with relative "
+				"(default false), clamped like the fader; useMixLevels, which sets each send's level to its "
+				"channel's fader level and its preFader on, so changes in the main mix do not affect the cue sends; "
+				"usePanSettings, which copies the channel's pan to each send; activate and deactivate, which switch "
+				"the sends on or off; reset, which switches them off, sets their level to 0 dB and preFader off. "
+				"Channels without cue sends (MIDI and VCA channels) are left alone. Returns the changed channels.",
+				objectSchema({{"channels", arraySchema(idSchema)}, {"cue", cueSlot}, {"allCues", booleanSchema},
+								 {"action",
+									 enumSchema({"changeLevels", "useMixLevels", "usePanSettings", "activate",
+										 "deactivate", "reset"})},
+								 {"level", numberSchema}, {"relative", booleanSchema}},
+					{"channels", "action"}),
+				objectSchema({{"channels", arraySchema(idSchema)}}, {"channels"}), false},
+			applyToSends);
+
 		addEdit(engine,
 			{"instrument.createRack", 1,
 				"Creates a rack instrument in an instance folder under the top-level Rack Instruments folder, "
@@ -8927,7 +9367,8 @@ namespace gnubase::engine
 				"edits the project's tempo (tempo.*), the signature track its time signatures (signature.*), the "
 				"arranger track its arranger events (arranger.*), the transpose track its transpose events "
 				"(transpose.*), the chord track its chord and scale events (chord.*): a project has one of each at "
-				"most, without a channel, at the top level. "
+				"most, without a channel, at the top level. Video tracks (video) hold the video events (videoEvent.*; "
+				"reference manual pp. 166, 1526-1542): they have no channel either, and a project has at most two. "
 
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
@@ -9009,7 +9450,11 @@ namespace gnubase::engine
 				"own settings, its channel and its automation can still change. For the tempo and signature tracks, "
 				"it is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
-				"track's events (tempo track) or the time signature events (signature track) is refused. "
+				"track's events (tempo track) or the time signature events (signature track) is refused; a video "
+				"track's Lock refuses every change to its video events (videoEvent.*). "
+				"showThumbnails and showFrameNumbers are a video track's Show Thumbnails and Show Frame Numbers "
+				"(reference "
+				"manual p. 166), saved with the project. "
 				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
 				"signature event's click pattern, saved with "
 				"the project. eventType is a MIDI or "
@@ -9025,7 +9470,9 @@ namespace gnubase::engine
 				"its own (reference manual pp. 888, 894), saved with the project: while it or automation.set's trim "
 				"is on, write passes on the track's volume lanes trim them; with automation.set's freezeTrim "
 				"onLeavingTrimMode, the track leaving trim mode (its trimAutomation off while trim is off) freezes "
-				"its trim curves in this undo step. mute and solo, for a folder without a group channel, are its own "
+				"its trim curves in this undo step. mute on a video track is its Mute Video Track button (reference "
+				"manual p. 166) and decides whether its video plays (video.list, video.frameAt). mute and solo, for a "
+				"folder without a group channel, are its own "
 				"buttons (reference manual p. 221), saved with the project: while mute is on, every track inside it, "
 				"nested folders included, is silent as if its own mute button were on, and while solo is on, they "
 				"are heard as if each were soloed, with the other soloed channels (channel.set); the tracks' own "
@@ -9053,6 +9500,7 @@ namespace gnubase::engine
 											objectSchema({{"velocity", integerSchema}, {"volume", integerSchema},
 												{"controller", integerSchema}})}}}})},
 						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
+						{"showThumbnails", booleanSchema}, {"showFrameNumbers", booleanSchema},
 						{"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
 						{"eventType", eventTypes}},
 					{"track"}),
@@ -9096,8 +9544,9 @@ namespace gnubase::engine
 			removeTrack);
 		add(engine,
 			{"track.removeEmpty", 1,
-				"Removes the empty tracks (Remove Empty Tracks, reference manual p. 213): audio, instrument, MIDI and "
-				"marker tracks without events, parts, markers or automation, and folders without tracks, unless "
+				"Removes the empty tracks (Remove Empty Tracks, reference manual p. 213): audio, instrument, MIDI, "
+				"video "
+				"and marker tracks without events, parts, markers or automation, and folders without tracks, unless "
 				"another track's channel plays or sends into theirs (an instrument track a MIDI track plays, a "
 				"folder's group channel). Plugins in a channel's slots and an instrument track's instrument don't keep "
 				"a track. Group, effect, VCA, ruler, tempo and signature tracks stay. The channels of the tracks it "
@@ -9115,7 +9564,8 @@ namespace gnubase::engine
 		add(engine,
 			{"track.duplicate", 1,
 				"Duplicates a track below it: its channel with every setting, its events, parts, patterns, markers and "
-				"automation, and for a folder the tracks inside it, whose channels play through the copies of the "
+				"video events, and automation, and for a folder the tracks inside it, whose channels play through the "
+				"copies of the "
 				"group channels they played through. Hosted plugins are copied as they are now, with what "
 				"was changed in their editors. Returns the copy.",
 				objectSchema({{"track", idSchema}}, {"track"}), resultSchema({"track"}), false},
@@ -9159,13 +9609,17 @@ namespace gnubase::engine
 				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
 				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
 				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
-				"sourceSize how diffuse the source is in Ambisonics. On a speaker destination an Ambisonics channel "
-				"has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, decoderFlipFrontBack, "
-				"decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, decoderOffFocus, decoderSize, "
-				"decoderFollowHead, decoderAzimuth and decoderElevation shape the decoded sound, while "
-				"decoderHeadTracking "
-				"turns the field by the head tracking orientation and decoderYaw, decoderPitch and decoderRoll turn it "
-				"by those degrees instead (see docs/features/surround.md). Wider channels are converted. Automation of "
+				"sourceSize how diffuse the source is in Ambisonics. speakerStates (audio channels only) changes the "
+				"panner window's speaker states (reference manual p. 829), keyed by speaker name (\"L\", \"LFE\", "
+				"\"ACN0\" and so on): each speaker's solo, mute and disabled, of which only the flags given change; a "
+				"disabled speaker's share goes to the other speakers at constant power, and while any speaker is "
+				"soloed only the soloed ones play. Solo and mute cannot be automated. On a speaker destination an "
+				"Ambisonics channel has the Ambisonics decoder, whose surround fields decoderFlipLeftRight, "
+				"decoderFlipFrontBack, decoderFlipTopBottom, decoderLfe, decoderOutput, decoderFrontFocus, "
+				"decoderOffFocus, decoderSize, decoderFollowHead, decoderAzimuth and decoderElevation shape the "
+				"decoded sound, while decoderHeadTracking turns the field by the head tracking orientation and "
+				"decoderYaw, decoderPitch and decoderRoll turn it by those degrees instead (see "
+				"docs/features/surround.md). Wider channels are converted. Automation of "
 				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
@@ -9277,7 +9731,9 @@ namespace gnubase::engine
 				"the "
 				"fader and the mute button, after the strip's sections, default after the fader). A cue send starts "
 				"off, "
-				"at 0 dB, centered and after the fader. "
+				"at 0 dB, centered and after the fader. cueSendsBypass (audio channels only, default false) bypasses "
+				"all of the channel's cue sends: while it is on, none of them plays (Cue Sends Bypass, reference "
+				"manual p. 512). "
 				"directRouting (audio channels only; each object changes only what it has, as project.get shows it) "
 				"changes the channel's direct routing after the fader and panner: summing (default false: one slot "
 				"plays; true: all active slots play together), routes [{slot (1 to 8), destination (slot 1 mirrors "
@@ -9319,7 +9775,8 @@ namespace gnubase::engine
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
 				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass, "
-				"midiPan and cueSends, which no group links. A group that links the routing, and quickLink, pass "
+				"cueSendsBypass, midiPan and cueSends, which no group links. A group that links the routing, and "
+				"quickLink, pass "
 				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
@@ -9344,7 +9801,8 @@ namespace gnubase::engine
 						{"listen", booleanSchema}, {"notes", stringSchema}, {"linked", booleanSchema},
 						{"absolute", booleanSchema}, {"quickLink", arraySchema(idSchema)}, {"released", booleanSchema},
 						{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
-						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
+						{"speakerStates", speakersSchema}, {"modifiers", {{"type", "object"}}},
+						{"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -9362,12 +9820,13 @@ namespace gnubase::engine
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
 								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
-								{"surround", sections[3]}})},
+								{"surround", sections[3]}, {"speakerStates", speakersSchema}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},
 												 {"pan", numberSchema}, {"preFader", booleanSchema}},
 									{"cue"}))},
+						{"cueSendsBypass", booleanSchema},
 						{"directRouting",
 							{{"type", "object"},
 								{"properties",
@@ -9485,8 +9944,9 @@ namespace gnubase::engine
 
 		add(engine,
 			{"media.add", 1,
-				"Adds an audio file. Its sample rate, channel count and length in sample frames (at most 2^48) are "
-				"read from the file, or taken as given, for a file that is still being recorded. With copy, a file "
+				"Adds an audio file, or a video file with no audio stream (as the project's sample rate, 0 channels "
+				"and length 0). Its sample rate, channel count and length in sample frames (at most 2^48) are read "
+				"from the file, or taken as given, for a file that is still being recorded. With copy, a file "
 				"from outside the project folder is also copied into its media folder (see project.location), "
 				"which the project must have. The copy runs as a job, returned as job (null without one), with the "
 				"result that media.prepareArchive's job has: the media file is added at once where it is, and when the "
@@ -9513,12 +9973,15 @@ namespace gnubase::engine
 			{"media.relink", 1,
 				"Points media files at other files, such as copies, as one undo step. Each new file must be an audio "
 				"file with sample frames and the media file's sample rate and channel count; the media file takes its "
-				"length. Clip fades, warp data, hitpoints, regions and audio events that extend past a shorter file's "
+				"length. A media file a video event plays takes a new file with a video stream whose frames go past "
+				"every event's offset, and a video file without audio (0 channels) takes one with a video stream. Clip "
+				"fades, warp data, hitpoints, regions and audio events that extend past a shorter file's "
 				"end are trimmed to it or removed if they no longer fit. Events' slice origins and both quantize "
 				"reset timings are trimmed too, in every track version, so resetting stays within the file. An entry "
 				"with from applies only if the media file is still there and still points at from; one with length "
-				"only if its new file can be read, fits and has that many sample frames (not none); otherwise it is "
-				"skipped. With "
+				"only if its new file can be read, fits, has that many sample frames (not none) and, for a video "
+				"event's "
+				"media, the video frames its events need; otherwise it is skipped. With "
 				"project, every entry is skipped unless that project is still open (project.revision's project). "
 				"Returns the media files it relinked and the ones it skipped.",
 				objectSchema({{"files",
@@ -9583,7 +10046,7 @@ namespace gnubase::engine
 				resultSchema({"media"}), false},
 			stretchMedia);
 		add(engine,
-			{"media.remove", 1, "Removes an audio file that no clip uses.",
+			{"media.remove", 1, "Removes an audio file that no clip or video event uses.",
 				objectSchema({{"media", idSchema}}, {"media"}), noResult, false},
 			removeMedia);
 		add(engine,
@@ -9803,6 +10266,7 @@ namespace gnubase::engine
 
 		registerMidiEditCommands(engine);
 		registerMarkerCommands(engine);
+		registerVideoCommands(engine);
 		registerArrangerCommands(engine);
 		registerTransposeCommands(engine);
 		registerChordCommands(engine);
@@ -9859,6 +10323,7 @@ namespace gnubase::engine
 		registerLayeredCommands(*this, engine);
 		registerModulatorCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
+		registerPitchSegmentCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
 		registerAudioFunctionCommands(*this, engine, jobs);
@@ -10334,7 +10799,8 @@ namespace gnubase::engine
 				"fill options "
 				"(automation.set): in touch mode the parameter returns to the previously set value, in latch and "
 				"crossover mode the last value is kept, and with virgin territory a pass that ends inside a gap ends "
-				"with a terminator point (reference manual pp. 885-887, 881). This is the control released in touch "
+				"with a terminator point (reference manual pp. 885-887, 881). Cancels a waiting fader write on the "
+				"lane. This is the control released in touch "
 				"mode, or Write clicked while automation is written (p. 885); it also lets a lane write again that a "
 				"locate or the cycle punched out while its control was held, as the released of channel.set and "
 				"parameter.set does on the mouse button up. Passes also punch out when playback "
@@ -10435,7 +10901,7 @@ namespace gnubase::engine
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
 				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}},
-				{"changed", {{"type", "boolean"}}}},
+				{"changed", {{"type", "boolean"}}}, {"set", {{"type", {"number", "null"}}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
@@ -10457,7 +10923,8 @@ namespace gnubase::engine
 				"which "
 				"keep theirs, unless the rescan marks them changed: their read value differs from the one the plugin "
 				"was last given, so they are the plugin's own change, such as a preset it loaded and told only by "
-				"asking for a rescan. A parameter's interpolated says whether the "
+				"asking for a rescan. set is the value that was set for the slot when the plugin's was read, null for "
+				"none: a value set since then stays. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
 				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
 				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
@@ -10511,11 +10978,19 @@ namespace gnubase::engine
 					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
 					std::vector<bool> changedValues;
+					std::vector<bool> outdated; // a value was set for the slot since the plugin's was read
+					const bool builtin = processors::findBuiltinPlugin(
+											 instrumentSlot ? hosted->instrument : project.slots.at(id).plugin) !=
+						nullptr; // gets the values set with its automation, so a rescan doesn't know them
 					for (const Json& each : slot.at("parameters"))
 					{
 						PluginParameter parameter;
 						changedValues.push_back(each.value("changed", false));
 						parameter.id = each.at("id").get<uint32_t>();
+						const auto setNow = setValues.find(parameter.id);
+						const auto setThen = each.find("set");
+						outdated.push_back(!builtin && setThen != each.end() && setNow != setValues.end() &&
+							(setThen->is_null() || setThen->get<double>() != setNow->second));
 						parameter.name = each.at("name").get<std::string>();
 						parameter.module = each.at("module").get<std::string>();
 						parameter.unit = each.at("unit").get<std::string>();
@@ -10547,8 +11022,10 @@ namespace gnubase::engine
 						PluginParameter& parameter = parameters[i];
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
 						// back to it. But a modulated one is where the signal moved it, unless the plugin changed it
-						// itself, which the rescan's changed says.
-						const bool fresh = rescan && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
+						// itself, which the rescan's changed says. Nor do they replace a value set after the plugin's
+						// was read, such as by an undo, which the plugin gets later.
+						const bool fresh =
+							rescan && !outdated[i] && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
 						parameter.fromPlugin = parameter.fromPlugin || fresh;
 						if (fresh || old == project.pluginParameters.end())
 							continue;
@@ -10659,7 +11136,8 @@ namespace gnubase::engine
 				"was, and blocks the lane of one whose control is still held until it is released, as the lane's next "
 				"write would. Until then automation.get's writingLanes, the event automation.writing and the W buttons "
 				"showed the lane as writing. The engine posts this command itself when the audio thread played a lap "
-				"or turn, so clients need not call it. One undo step, and none when no pass ended.",
+				"or turn, or when a delayed fader is waiting to start a new pass. One undo step when a pass ends or "
+				"a delayed write starts, and none otherwise.",
 				objectSchema({}), noResult, false},
 			[this](Project& project, CommandContext& context)
 			{
@@ -10668,6 +11146,7 @@ namespace gnubase::engine
 				bool wrote = writeControllerAutomation(project, context, transport);
 				wrote = flushPluginChanges(project, context, transport) || wrote;
 				wrote = endLappedPasses(project, context, transport) || wrote;
+				wrote = resumeFaderWrites(project, context, transport) || wrote;
 				if (!wrote)
 				{
 					context.markUnchanged(); // nothing ended: no modified project without an undo step

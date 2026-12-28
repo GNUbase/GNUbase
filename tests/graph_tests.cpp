@@ -1320,7 +1320,7 @@ TEST_CASE("the graph of a render snapshot routes channels to busses, groups and 
 	CHECK(graph.nodes[2].object == 10);
 	CHECK(graph.nodes[4].format == ChannelFormat::None);
 	CHECK(graph.audio == std::vector<Connection>{{0, 2, -1, true}, {2, 3}, {3, 1}, {5, 1}});
-	CHECK(graph.events == std::vector<Connection>{{4, 5}});
+	CHECK(graph.events == std::vector<Connection>{{4, 5, -1, false, true}});
 
 	// The input reaches the output through the audio track and the group.
 	const CompiledGraph compiled(graph, g_sampleRate, g_maxFrames);

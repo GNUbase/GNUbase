@@ -1163,6 +1163,27 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
         ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
         ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
+        # The panner's views (#188, docs/features/surround.md): the room's outline in the border color, the overview
+        # lines and the position a source outside the room plays at in the muted color, the position handle in the
+        # accent, a stereo source's sides in the warning and danger colors, and the speaker buttons lit by their
+        # state (p. 829): soloed in the accent, muted in the warning, disabled muted
+        ("panner", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("panner curve.panner-room", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("panner curve.panner-overview-lines", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("panner .panner-handle", {"background-color": c["accent"]}),
+        ("panner .panner-side.left", {"background-color": c["warning"]}),
+        ("panner .panner-side.right", {"background-color": c["danger"]}),
+        ("panner .panner-effective", {"background-color": c["textMuted"]}),
+        ("panner .panner-speaker", {"color": c["text"], "background-color": c["surfaceRaised"],
+                                    "border-width": f"{widths['hairline']}dp", "border-color": c["border"],
+                                    "border-radius": f"{theme['radii']['small']}dp",
+                                    "font-size": f"{sizes['micro']}dp"}),
+        ("panner .panner-speaker.solo", {"color": c["background"], "background-color": c["accent"],
+                                         "border-color": c["accent"]}),
+        ("panner .panner-speaker.muted", {"color": c["background"], "background-color": c["warning"],
+                                          "border-color": c["warning"]}),
+        ("panner .panner-speaker.disabled", {"color": c["textMuted"], "background-color": c["surfaceRaised"],
+                                             "border-color": c["border"], "opacity": ".6"}),
         # The faders' and the meter scales' marks, small enough that each fits between its neighbors
         (".mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span",
          {"font-size": f"{sizes['micro']}dp"}),
@@ -1373,6 +1394,15 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["textMuted"] + "66"}),
         # Its warp markers (docs/features/warp.md)
         (".se-warp-marker-line, .se-warp-marker-handle", {"background-color": c["accent2"]}),
+        # Its pitch segments (docs/features/pitch-editing.md): edited ones filled more, the selected ones framed
+        (".se-pitch-segment", {"border-width": f"{widths['hairline']}dp", "border-color": c["accent"],
+                               "background-color": mix(c["surface"], c["accent"], .3)}),
+        (".se-pitch-segment.edited", {"background-color": mix(c["surface"], c["accent"], .6)}),
+        (".se-pitch-segment.selected", {"border-width": f"{widths['focus']}dp", "border-color": c["text"]}),
+        (".se-pitch-segment.dragged", {"background-color": c["accent"]}),
+        (".se-pitch-name", {"color": c["text"]}),
+        (".se-pitch-curve", {"color": c["accent2"], "stroke-color": c["accent2"],
+                             "stroke-width": f"{widths['focus']}dp"}),
         # The sampler panel (docs/features/sampler-track.md): the display with the audio outside the start and end
         # shaded, the loop, the start and end markers in the accent and the loop's in the second accent, the one
         # dragged lit, and the keyboard with the root key in the accent and the keys outside the key range dimmed
@@ -1431,6 +1461,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".drum-pad-note, .drum-label", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         (".drum-group.selected, .drum-page-tab.selected", {"color": c["accent"]}),
         (".drum-message.error", {"color": c["danger"]}),
+        (".modulators-message.error", {"color": c["danger"]}),
         # The audio functions (docs/features/audio-functions.md): Detect Silence's sections along the event, the
         # Spectrum Analyzer's bars with the one D is measured from in the second accent, the Statistics' headings
         (".ds-display, .sa-graph", {"background-color": c["surface"]}),
@@ -1481,6 +1512,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".docking [zone]", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".docking .zone-frame", {"border-width": f"{widths['focus']}dp", "border-color": c["accent"]}),
         (".docking .strip", {"background-color": c["surface"]}),
+        # The line between a strip and the zones
+        (".docking .strip, .docking .toolbar", {"border-color": mix(c["border"], c["textMuted"], .35)}),
         # A movable strip's grip, and the drop indicator where a dragged strip goes
         (".docking .strip-grip", {"background-color": c["border"]}),
         (".docking .strip-grip:hover", {"background-color": c["textMuted"]}),
@@ -1522,6 +1555,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".media-list span.detail", {"color": c["textMuted"]}),
         (".media-list listitem.folder.scanned span.name", {"color": c["accent"]}),
         (".media-message.error", {"color": c["danger"]}),
+        # The previewer's selection range over the waveform (reference manual p. 785), like the tools' one
+        (".media-rack .media-selection", {"border-width": f"{widths['hairline']}dp", "border-color": c["text"],
+                                          "background-color": c["text"] + "33"}),
         # The edit history (docs/features/edit-history.md): undone steps dimmed, and the separator after the done ones
         (".history tr.undone, .history tr.undone input.text", {"color": c["textMuted"]}),
         (".history .history-separator", {"background-color": c["accent"]}),
@@ -1550,7 +1586,14 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("menubar", {"background-color": c["surface"]}),
         ("menubar button", {"decorator": "none", "color": c["text"]}),
         ("menubar button:hover", {"decorator": skin("menu-item-hover")}),
+        # The transport's locators, punch points and amounts smaller than its positions, so that all sections fit 1280 dp
+        # and so are the ruler tracks' offsets, to fit the track list's default controls area, and the list
+        # editor's positions, to leave its value display room in the editor window's default size
+        (".transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, "
+         ".list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]",
+         {"font-size": f"{sizes['small']}dp"}),
         ("menuitem .menu-keys", {"color": c["textMuted"]}),
+        (".name-tag", {"color": c["textMuted"], "border-color": c["border"], "font-size": f"{sizes['extraSmall']}dp"}),
         ("menuitem > .menu-arrow", {"decorator": skin("dropdown-arrow")}),
     ]
     # The time display window's digits at each of its sizes (docs/features/transport-bar.md), a line twice as high.
