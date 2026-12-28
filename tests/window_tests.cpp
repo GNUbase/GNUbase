@@ -706,6 +706,54 @@ TEST_CASE("mouse input reaches the document of the window it happened in", "[ui]
 	CHECK(near(at(gpu.screenshot(window, "hover-after"), window.dpRatio(), 60.0F, 45.0F), g_green));
 }
 
+TEST_CASE("the click that gives a window the focus acts once, on what is under it", "[ui]")
+{
+	struct Counter final : Rml::EventListener
+	{
+		void ProcessEvent(Rml::Event& event) override
+		{
+			++count;
+			x = event.GetParameter("mouse_x", 0.0F);
+		}
+		int count = 0;
+		float x = 0.0F;
+	};
+
+	Gpu gpu;
+	// SDL throws that click away unless it is told not to.
+	CHECK(SDL_GetHintBoolean(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, false));
+	const ui::Window& window = gpu.open("boxes.rml");
+	gpu.shell->step(milliseconds(0));
+	Counter pressed;
+	Counter clicked;
+	Rml::Element* box = window.context().GetDocument(0)->GetElementById("box");
+	box->AddEventListener(Rml::EventId::Mousedown, &pressed);
+	box->AddEventListener(Rml::EventId::Click, &clicked);
+
+	// The mouse was last seen outside the box, before another window had the focus. The click brings its own position.
+	SDL_Event motion = windowEvent(SDL_EVENT_MOUSE_MOTION, window);
+	motion.motion.x = toWindowCoordinates(window, 200.0F * window.dpRatio());
+	motion.motion.y = toWindowCoordinates(window, 100.0F * window.dpRatio());
+	push(motion);
+	push(windowEvent(SDL_EVENT_WINDOW_FOCUS_LOST, window));
+	push(windowEvent(SDL_EVENT_WINDOW_FOCUS_GAINED, window));
+	for (const Uint32 type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP})
+	{
+		SDL_Event button = windowEvent(type, window);
+		button.button.button = SDL_BUTTON_LEFT;
+		button.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+		button.button.x = toWindowCoordinates(window, 60.0F * window.dpRatio());
+		button.button.y = toWindowCoordinates(window, 45.0F * window.dpRatio());
+		push(button);
+	}
+	gpu.shell->step(milliseconds(0));
+	CHECK(pressed.count == 1);
+	CHECK(std::abs(pressed.x - (60.0F * window.dpRatio())) <= 1.0F); // where a drag starts
+	CHECK(clicked.count == 1);
+	box->RemoveEventListener(Rml::EventId::Mousedown, &pressed);
+	box->RemoveEventListener(Rml::EventId::Click, &clicked);
+}
+
 TEST_CASE("a wheel turned across scrolls the project window across, also with Shift as macOS turns it", "[ui]")
 {
 	test::UiApp app({1024, 600});
