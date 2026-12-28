@@ -199,10 +199,15 @@ namespace gnubase::plugin::remote
 	bool PluginStub::scaleEditor(Gui& gui, double scale)
 	{
 		m_scale = scale;
-		const bool taken = gui.guiSetScale(m_frame ? scale * m_frame->scale() : scale);
-		if (m_frame && !m_framed)
-			m_frame->setScales(taken);
-		return taken;
+		const double whole = m_frame ? scale * m_frame->scale() : scale;
+		const bool taken = gui.guiSetScale(whole);
+		if (!m_frame || m_framed || !m_frame->setScales(taken))
+			return taken;
+		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
+		// is made again as the frame is. If that fails, it can't be shown.
+		gui.guiDestroy();
+		const std::shared_ptr<void> context = editorContext();
+		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(whole);
 	}
 
 	void PluginStub::fitFrame(const Gui& gui)

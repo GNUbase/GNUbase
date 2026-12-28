@@ -44,6 +44,7 @@ namespace
 	constexpr uint32_t g_height = 3;
 	constexpr uint32_t g_attachTime = 9;
 	constexpr uint32_t g_scale = 10; // 0 takes a scale and keeps its size, 1 follows it, 2 refuses
+	constexpr uint32_t g_early = 11; // 1 makes the view in guiCreate, not in its parent, 2 too, but only once
 
 	// The engine's side of the editor: what the host process reports.
 	class EditorHost final : public plugin::Host, public plugin::HostGui
@@ -754,6 +755,43 @@ TEST_CASE("an editor that takes a scale draws in its monitor's pixels and follow
 	REQUIRE(f.gui->guiSetSize(800, 600));
 	CHECK(awareness(view) == 1);
 	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+}
+
+TEST_CASE("an editor that makes its view before it has a parent shows it in its frame", "[integration]")
+{
+	Options options = testOptions();
+	options.deadlines.query = 500ms;
+	Fixture f("test:editor", options);
+	const auto awareness = [](HWND window) { return GetWindowDpiAwarenessContext(window); };
+	for (const double scale : {0.0, 1.0, 2.0}) // takes it, follows it, refuses
+	{
+		CAPTURE(scale);
+		const bool takes = scale < 2.0;
+		f.set({{g_scale, scale}, {g_early, 1.0}, {g_attachTime, takes ? 700.0 : 0.0}}); // longer than a query
+		REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(f.gui->guiSetScale(1.25) == takes);
+		CHECK(f.gui->guiSetScale(1.25) == takes); // again changes nothing
+		REQUIRE(f.gui->guiShow());
+		HWND frame = frameOf(*f.remote);
+		REQUIRE(frame != nullptr);
+		HWND view = FindWindowExW(frame, nullptr, L"Static", nullptr);
+		REQUIRE(view != nullptr);
+		CHECK(IsWindowVisible(view) != FALSE);
+		CHECK(AreDpiAwarenessContextsEqual(awareness(view), awareness(frame)) != FALSE);
+		CHECK(AreDpiAwarenessContextsEqual(awareness(frame),
+				  takes ? DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 : DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE);
+		CHECK(contentOf(view) == contentOf(frame));
+		f.gui->guiDestroy();
+		CHECK(IsWindow(view) == FALSE);
+	}
+
+	// It can't be made again as aware as the frame: it doesn't open, rather than with an empty frame.
+	f.set({{g_scale, 1.0}, {g_early, 2.0}, {g_attachTime, 0.0}});
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!f.gui->guiSetScale(1.25));
+	CHECK(!f.gui->guiShow());
+	f.gui->guiDestroy();
+	CHECK(frameOf(*f.remote) == nullptr);
 }
 
 TEST_CASE("the host process answers the engine while Windows moves a frame", "[integration]")

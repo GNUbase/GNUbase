@@ -18,6 +18,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -490,6 +491,8 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
 		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
 		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
+		// Where it makes its view: 0 in its parent, 1 in guiCreate, 2 there too, but only once.
+		constexpr uint32_t g_editorEarlyId = 11;
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -575,7 +578,8 @@ namespace gnubase::testformat
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
-					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0)};
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0),
+					param(g_editorEarlyId, "Early view", 2.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -1803,6 +1807,18 @@ namespace gnubase::testformat
 			{
 				if (m_guiCreated || !guiIsApiSupported(api, floating))
 					return false;
+#ifdef _WIN32
+				const double early = editorParam(g_editorEarlyId);
+				if (early > 1.5 && std::exchange(m_viewMade, true))
+					return false;
+				if (early > 0.5 && !floating)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(editorParam(g_editorAttachId))));
+					m_view = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, static_cast<int>(m_guiWidth),
+						static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr, nullptr);
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
+#endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
 				m_guiApi = api;
@@ -1813,15 +1829,15 @@ namespace gnubase::testformat
 			{
 				m_guiCreated = false;
 #ifdef _WIN32
+				if (m_view != nullptr)
+					DestroyWindow(m_view);
 				m_view = nullptr;
 #endif
 			}
 
 			bool guiSetScale(double scale) override
 			{
-				double kind = 0.0;
-				if (m_entry.create == &createEditorRequests)
-					m_core->paramValue(g_editorScaleId, kind);
+				const double kind = editorParam(g_editorScaleId);
 				if (!m_guiCreated || !(scale > 0.0) || kind > 1.5)
 					return false;
 				if (kind > 0.5)
@@ -1867,9 +1883,21 @@ namespace gnubase::testformat
 			bool guiSetParent(const WindowHandle& parent) override
 			{
 				const bool taken = m_guiCreated && !m_guiFloating && validWindow(parent);
-				double attachTime = 0.0;
-				if (m_entry.create == &createEditorRequests && m_core->paramValue(g_editorAttachId, attachTime))
-					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(attachTime)));
+#ifdef _WIN32
+				// As a plugin does that makes its view in guiCreate: Windows refuses a parent of another DPI awareness.
+				if (m_view != nullptr && editorParam(g_editorEarlyId) > 0.5)
+				{
+					auto* const frame = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
+					SetWindowLongPtrW(m_view, GWL_STYLE, WS_CHILD);
+					if (!taken || SetParent(m_view, frame) == nullptr)
+						return false;
+					SetWindowPos(m_view, nullptr, 0, 0, static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight),
+						SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+					noteAwareness();
+					return true;
+				}
+#endif
+				std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(editorParam(g_editorAttachId))));
 #ifdef _WIN32
 				// A view for tests to find in a real window, as large as that; the parent destroys it with itself.
 				if (auto* const window = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
@@ -2191,6 +2219,15 @@ namespace gnubase::testformat
 			}
 #endif
 
+			// The value of one of test:editor's parameters; 0 for the other plugins.
+			double editorParam(uint32_t id) const
+			{
+				double value = 0.0;
+				if (m_entry.create == &createEditorRequests)
+					m_core->paramValue(id, value);
+				return value;
+			}
+
 			bool validWindow(const WindowHandle& window) const
 			{
 				if (window.api != m_guiApi)
@@ -2296,7 +2333,8 @@ namespace gnubase::testformat
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.
 #ifdef _WIN32
-			HWND m_view = nullptr; // the editor's, in its parent
+			HWND m_view = nullptr;   // the editor's, in its parent
+			bool m_viewMade = false; // the one that is made only once
 #endif
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;

@@ -321,15 +321,16 @@ namespace gnubase::pluginhost
 				return static_cast<double>(horizontal) / USER_DEFAULT_SCREEN_DPI;
 			}
 
-			void setScales(bool scales) override
+			bool setScales(bool scales) override
 			{
 				if (scales == m_scales)
-					return;
+					return false;
 				HWND window = create(scales); // a window can't change it
 				if (window == nullptr)
-					return;
+					return false;
 				destroy(std::exchange(m_window, window));
 				m_scales = scales;
+				return true;
 			}
 
 			std::shared_ptr<void> threadContext() const override { return std::make_shared<ThreadDpi>(m_scales); }

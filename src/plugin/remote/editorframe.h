@@ -60,7 +60,8 @@ namespace gnubase::plugin::remote
 		virtual double scale() const { return 1.0; }
 		// Whether the editor draws at the scale it was given, so that its sizes are the monitor's pixels; otherwise
 		// the OS scales the frame as a whole. Before window() becomes the editor's parent, as it changes the window.
-		virtual void setScales(bool /*scales*/) {}
+		// Returns whether threadContext() is another one now, which an editor made before doesn't fit.
+		virtual bool setScales(bool /*scales*/) { return false; }
 		// While it lives, this thread sees windows and sizes as the frame does: around calls of the plugin, which
 		// makes its windows in them.
 		virtual std::shared_ptr<void> threadContext() const { return {}; }

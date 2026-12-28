@@ -62,11 +62,17 @@ by the scale of the frame's monitor and gives that to the editor (`guiSetScale`)
   sharp in the monitor's pixels and its sizes, also those the engine has, are in them. When the frame comes to a
   monitor with another scale (`WM_DPICHANGED`), the editor gets the new one, the frame takes the size the editor then
   has, and `plugin.editorResized` follows.
+  A plug-in may make its window in `guiCreate`, before the frame is aware, and Windows refuses a parent of another
+  awareness for it (`SetParent`). So once the editor took the scale, the host process makes it again in the frame's
+  awareness and gives it the scale again, which is why `guiSetScale` has the deadline of a job. If the editor can't be
+  made again, it doesn't open.
 - **It doesn't**, as VST3 editors without `IPlugViewContentScaleSupport` and all FST editors: Windows scales the frame
   as a whole, so it has the right size but is blurred, and the UI scale has no effect.
 
 Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
-engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`), so that what a plug-in opens in its frame is as aware as that.
+engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`) while there is
+one, so that what a plug-in opens in its frame is as aware as that. The first `guiCreate` and `guiSetScale` run unaware,
+as the frame isn't aware before the editor took the scale.
 A new UI scale counts for the editors opened after it. An LV2 editor always takes the scale, as LV2 has no way to say
 whether it did: one that ignores it is small on a monitor with a higher scale.
 
@@ -118,7 +124,7 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
   requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
   the view painted, and none of a hidden or a floating editor. Also the keys the editor doesn't use, that the frames
   hide and show with GNUbase's windows, and the frame of an editor that takes a scale, on a monitor with another one
-  too, and of one that refuses.
+  too, and of one that refuses, also when the editor makes its view in `guiCreate`.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a

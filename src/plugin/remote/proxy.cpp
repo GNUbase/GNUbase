@@ -1785,7 +1785,8 @@ namespace gnubase::plugin::remote
 			return false;
 		Writer writer;
 		writer.f64(scale);
-		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.query);
+		// A job, as the host process may make the editor again for it.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiSetScale, writer.data(), m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}
