@@ -261,9 +261,9 @@ specification (M1-100-UM, version 1.1):
   its channels and the lower one gets at most the rest, as with MPE input (below). A MIDI channel plays in the zone that
   it belongs to at the device: 16 and the upper zone's member channels in the upper zone, all others in the lower one,
   also those that belong to neither. So a track set to channel 16 plays in the upper zone and one set to 1 in the lower
-  one, and what an MPE input with both zones of the same size played or recorded, which keeps its MIDI channels, comes
-  out in the zone it came in. Each zone has its manager channel, chooses among its own member channels and shares only
-  those; the pitch range is the port's, for both. The lower zone is configured first, then the upper one, each with its
+  one, and what an MPE input with both zones of the same size played or recorded comes, as long as the track keeps its
+  MIDI channels, out in the zone it came in. Each zone has its manager channel, chooses among its own member channels
+  and shares only those; the pitch range is the port's, for both. The lower zone is configured first, then the upper one, each with its
   number: a device takes channels from one zone when the other's message claims them, and the second message puts that
   right. A zone that is no more is turned off before the other one takes its channels.
 - **Jumps, cycles and stops** end the notes with playback's own note-offs, a track that leaves the port ends its own, and
