@@ -8,10 +8,13 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace gnubase::ui
 {
@@ -133,6 +136,72 @@ namespace gnubase::ui
 		return grid;
 	}
 
+	void emphasizeEditorGrid(EditorGrid& grid, const time::SignatureMap& signatures, const time::TempoMap& tempo,
+		double sampleRate, const engine::metronome::PatternTable& patterns)
+	{
+		using Accents = std::array<std::vector<time::Ticks>, 4>;
+		grid.accents = {};
+		const size_t rows = std::max<size_t>(grid.steps.size(), 1);
+		for (auto& accent : grid.accents)
+			accent.resize(rows);
+		const auto sampleOf = [&tempo, sampleRate](time::Ticks ticks) { return tempo.toSamples(ticks, sampleRate); };
+		time::Samples first = 0;
+		time::Samples last = 0;
+		bool any = false;
+		const auto include = [&](time::Ticks line)
+		{
+			const time::Samples sample = sampleOf(line);
+			if (!any || sample < first)
+				first = sample;
+			if (!any || sample > last)
+				last = sample;
+			any = true;
+		};
+		for (const time::Ticks line : grid.bars)
+			include(line);
+		for (const time::Ticks line : grid.beats)
+			include(line);
+		for (const auto& row : grid.steps)
+			for (const time::Ticks line : row)
+				include(line);
+		if (!any)
+			return;
+		std::map<time::Samples, int> clicks;
+		const engine::metronome::ProjectTimeline timeline{tempo, signatures, sampleRate};
+		engine::metronome::clicksIn(timeline, patterns, first, last + 1,
+			[&clicks](time::Samples position, int accent) { clicks.emplace(position, accent); });
+		const auto split = [&clicks, &sampleOf](std::vector<time::Ticks>& lines)
+		{
+			Accents accented;
+			std::vector<time::Ticks> plain;
+			for (const time::Ticks line : lines)
+			{
+				const auto click = clicks.find(sampleOf(line));
+				if (click != clicks.end() && click->second >= 1 && click->second <= 4)
+					accented.at(static_cast<size_t>(click->second - 1)).push_back(line);
+				else
+					plain.push_back(line);
+			}
+			lines = std::move(plain);
+			return accented;
+		};
+		const Accents bars = split(grid.bars);
+		const Accents beats = split(grid.beats);
+		std::vector<Accents> steps(grid.steps.size());
+		for (size_t row = 0; row < grid.steps.size(); ++row)
+			steps[row] = split(grid.steps[row]);
+		for (size_t accent = 0; accent < grid.accents.size(); ++accent)
+			for (size_t row = 0; row < rows; ++row)
+			{
+				std::vector<time::Ticks>& lines = grid.accents[accent][row];
+				lines.insert(lines.end(), bars[accent].begin(), bars[accent].end());
+				lines.insert(lines.end(), beats[accent].begin(), beats[accent].end());
+				if (row < steps.size())
+					lines.insert(lines.end(), steps[row][accent].begin(), steps[row][accent].end());
+				std::sort(lines.begin(), lines.end());
+			}
+	}
+
 	void placeEditorGrid(
 		Rml::Element& layer, const EditorGrid& grid, time::Ticks from, time::Ticks to, const time::TempoMap* tempo)
 	{
@@ -142,9 +211,12 @@ namespace gnubase::ui
 			return tempo != nullptr ? tempo->toSecondsExact(exact) : exact;
 		};
 		const std::pair<double, double> axis{unit(from), unit(to)};
-		show(layer.QuerySelector(".grid-steps"), grid.steps, grid.steps.size() > 1 ? grid.rowHeight : g_wholeHeight,
-			axis, tempo);
+		const float stepsHeight = grid.steps.size() > 1 ? grid.rowHeight : g_wholeHeight;
+		show(layer.QuerySelector(".grid-steps"), grid.steps, stepsHeight, axis, tempo);
 		show(layer.QuerySelector(".grid-beats"), {grid.beats}, g_wholeHeight, axis, tempo);
 		show(layer.QuerySelector(".grid-bars"), {grid.bars}, g_wholeHeight, axis, tempo);
+		for (size_t accent = 0; accent < grid.accents.size(); ++accent)
+			show(layer.QuerySelector(".grid-accents.accent-" + std::to_string(accent + 1)), grid.accents[accent],
+				stepsHeight, axis, tempo);
 	}
 }
