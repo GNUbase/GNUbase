@@ -55,6 +55,11 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
 | Envelopes | Each of the three envelopes' node count, sustain node and up to 512 nodes' time (s) and level (0 to 1), as
   parameters with ids from 1024 on, in strides of one per envelope (pitch, filter, amp) | pp. 722-727 |
 
+The sample loader keeps why a file has no sample, or not all of it: its file is missing, or it couldn't be opened or
+read to the length its header gives (#3222). Offline renders fail naming such a file for a sampler or drum pad they
+play, while a sample missing from the start plays as silence and the job names it in `missingFiles`; playback on a
+device plays silence as before.
+
 How it plays:
 
 - A note plays the sample from Start to End, transposed by its distance from the root key (none with Fixed pitch),
@@ -383,7 +388,8 @@ note-off and an input outside all MIDI inputs don't light; `tests/sampler_tests.
 Controllers, which also forgets the held keys, and `sampler.zeroCrossings`, reversed too.
 #1343 added the warnings at every round of an offline render's wait for a sample and the error after the last of its
 20 rounds, tested with rounds of 20 ms instead of 30 s (`Engine::setOfflineSampleWait`), and checks that starting
-playback and recording from stop answer only after the held read is released.
+playback and recording from stop answer only after the held read is released. #3222 added the loader's states for
+missing and unreadable samples to `tests/sampler_tests.cpp`.
 #1122 then added to `tests/sampler_tests.cpp` the pool folder Sampler Tracks that files loaded into samplers, and
 imported samplers' samples, go into, and to `tests/sampler_ui_tests.cpp` the ruler with its format and the zoom
 sliders, with a marker's drag while zoomed in. Then `sampler.create`'s `midiInput` went into `tests/sampler_tests.cpp`,

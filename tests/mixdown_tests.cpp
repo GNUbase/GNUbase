@@ -3742,6 +3742,16 @@ namespace
 	{
 		project.addTrack("Later", 20000);
 	}
+
+	void addSamplerNotes(Client& client, ObjectId track, int pitch)
+	{
+		const int64_t quarter = gnubase::time::g_ticksPerQuarter;
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 16 * quarter}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"pitch", pitch}, {"position", 0}, {"length", quarter}, {"velocity", 1.0}}}}});
+	}
 }
 
 TEST_CASE("an offline render fails when a read of a file fails or the file ends early (#3195)", "[integration]")
@@ -3860,6 +3870,76 @@ TEST_CASE("a render plays files that were missing before it as silence and names
 	run(client, "transport.locate", {{"position", 19000}});
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 4096}});
+}
+
+TEST_CASE("an export fails when a sampler's or drum pad's sample can't be read (#3222)", "[integration]")
+{
+	const bool sampler = GENERATE(true, false);
+	const bool truncated = GENERATE(false, true);
+	CAPTURE(sampler, truncated);
+	Session project;
+	Client& client = project.client;
+	const std::string name = truncated ? "sample.flac" : "sample.wav";
+	const fs::path file = project.media.path() / name;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(6000, 0.25f);
+	if (truncated)
+	{
+		WriteOptions options;
+		options.format = AudioFormat::Flac;
+		options.sampleFormat = SampleFormat::Int16;
+		options.channels = 1;
+		options.sampleRate = 48000.0;
+		const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(file.u8string(), options);
+		writer->write(audio.samples.data(), audio.samples.size());
+		writer->close();
+	}
+	else
+	{
+		gnubase::test::writeWav(file, audio);
+	}
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	gnubase::test::settlePeaks(client);
+	// A file ended early, or one that is no audio at all.
+	fs::resize_file(file, truncated ? fs::file_size(file) / 2 : 10);
+	if (sampler)
+	{
+		const Json created = run(client, "sampler.create", {{"clip", clip}});
+		addSamplerNotes(client, created.at("track").at("id").get<ObjectId>(), 60);
+	}
+	else
+	{
+		const Json created = run(client, "drum.create", {{"kit", false}});
+		const auto track = created.at("track").at("id").get<ObjectId>();
+		run(client, "drum.loadPad", {{"track", track}, {"pad", 36}, {"clip", clip}});
+		addSamplerNotes(client, track, 36);
+	}
+	const std::string error = reject(client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000}});
+	CHECK_THAT(error, ContainsSubstring("couldn't read"));
+	CHECK_THAT(error, ContainsSubstring(name));
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("an export names a sampler's missing sample in missingFiles and goes on (#3222)", "[integration]")
+{
+	Session project;
+	Client& client = project.client;
+	const std::string gone = (project.media.path() / "gone.wav").u8string();
+	const Json media =
+		run(client, "media.add", {{"path", gone}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	const Json created = run(client, "sampler.create", {{"clip", clip}});
+	addSamplerNotes(client, created.at("track").at("id").get<ObjectId>(), 60);
+	const Json result = run(client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000}});
+	CHECK(result.at("missingFiles") == Json::array({gone}));
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(fs::exists(result.at("files").at(0).at("path").get<std::string>()));
 }
 
 TEST_CASE("playback on a device goes on when a file can't be read any further (#3195)", "[integration]")

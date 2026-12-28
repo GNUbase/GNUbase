@@ -195,6 +195,13 @@ namespace gnubase::engine::processors
 			return true;
 		}
 
+		std::shared_ptr<const Sample> emptySample(SampleStatus status)
+		{
+			auto sample = std::make_shared<Sample>();
+			sample->status = status;
+			return sample;
+		}
+
 		std::shared_ptr<const Sample> loadSample(const std::string& path)
 		{
 			auto sample = std::make_shared<Sample>();
@@ -203,8 +210,9 @@ namespace gnubase::engine::processors
 				const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
 				const AudioFileInfo& info = reader->info();
 				const auto channels = static_cast<size_t>(std::max(info.channels, 1));
-				std::vector<float> interleaved(static_cast<size_t>(info.frames) * channels);
-				const size_t frames = reader->read(interleaved.data(), static_cast<size_t>(info.frames));
+				const auto framesInFile = static_cast<size_t>(std::max<int64_t>(info.frames, 0));
+				std::vector<float> interleaved(framesInFile * channels);
+				const size_t frames = reader->read(interleaved.data(), framesInFile);
 				sample->sampleRate = info.sampleRate;
 				sample->left.resize(frames);
 				if (channels > 1)
@@ -215,10 +223,13 @@ namespace gnubase::engine::processors
 					if (channels > 1)
 						sample->right[i] = interleaved[(i * channels) + 1];
 				}
+				if (frames < framesInFile || reader->padded())
+					sample->status = SampleStatus::Unreadable;
 			}
 			catch (const std::exception&)
 			{
-				return std::make_shared<const Sample>(); // a missing or unreadable file plays nothing
+				// A file that is damaged plays nothing, and a render fails instead of writing silence.
+				return emptySample(SampleStatus::Unreadable);
 			}
 			return sample;
 		}
@@ -287,7 +298,7 @@ namespace gnubase::engine::processors
 		const fs::file_time_type written = fs::last_write_time(file, error);
 		const uintmax_t size = error ? 0 : fs::file_size(file, error);
 		if (error)
-			return std::make_shared<const Sample>();
+			return emptySample(SampleStatus::Missing);
 		std::promise<std::shared_ptr<const Sample>> promise;
 		{
 			std::unique_lock lock(mutex);

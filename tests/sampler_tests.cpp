@@ -1299,6 +1299,45 @@ TEST_CASE("sharedSample reads a file once while something uses its sample", "[un
 	CHECK(processors::sharedSample((folder.path() / "missing.wav").u8string())->frames() == 0);
 }
 
+TEST_CASE("a sample tells whether its file is loaded, missing or can't be read (#3222)", "[unit]")
+{
+	const gnubase::test::TempDir folder;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path good = folder.path() / "good.wav";
+	gnubase::test::writeWav(good, audio);
+	const std::shared_ptr<const Sample> loaded = processors::sharedSample(good.u8string());
+	REQUIRE(loaded->frames() == 4800);
+	CHECK(loaded->status == processors::SampleStatus::Loaded);
+
+	const std::shared_ptr<const Sample> missing = processors::sharedSample((folder.path() / "missing.wav").u8string());
+	CHECK(missing->frames() == 0);
+	CHECK(missing->status == processors::SampleStatus::Missing);
+
+	const std::filesystem::path damaged = folder.path() / "damaged.wav";
+	gnubase::test::writeWav(damaged, audio);
+	std::filesystem::resize_file(damaged, 10);
+	const std::shared_ptr<const Sample> broken = processors::sharedSample(damaged.u8string());
+	CHECK(broken->status == processors::SampleStatus::Unreadable);
+
+	const std::filesystem::path early = folder.path() / "early.flac";
+	WriteOptions options;
+	options.format = AudioFormat::Flac;
+	options.sampleFormat = SampleFormat::Int16;
+	options.channels = 1;
+	options.sampleRate = 48000.0;
+	{
+		const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(early.u8string(), options);
+		writer->write(audio.samples.data(), audio.samples.size());
+		writer->close();
+	}
+	std::filesystem::resize_file(early, std::filesystem::file_size(early) / 2);
+	const std::shared_ptr<const Sample> cut = processors::sharedSample(early.u8string());
+	CHECK(cut->status == processors::SampleStatus::Unreadable);
+	CHECK(cut->frames() < 4800);
+}
+
 TEST_CASE("the sample loader reads each file once on a thread of its own", "[unit]")
 {
 	std::mutex mutex;
@@ -1395,9 +1434,11 @@ TEST_CASE("a read that throws leaves the sample loader running with an empty sam
 	const std::shared_ptr<const Sample> bad = loader.sample("bad.wav");
 	REQUIRE(bad != nullptr);
 	CHECK(bad->frames() == 0);
+	CHECK(bad->status == processors::SampleStatus::Unreadable);
 	const std::shared_ptr<const Sample> good = loader.sample("good.wav");
 	REQUIRE(good != nullptr);
 	CHECK(good->frames() == 8);
+	CHECK(good->status == processors::SampleStatus::Loaded);
 }
 
 TEST_CASE("a file asked for again while its callback runs, after it was let go, is read again", "[unit]")

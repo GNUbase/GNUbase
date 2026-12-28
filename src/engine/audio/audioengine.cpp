@@ -973,6 +973,38 @@ namespace gnubase::engine
 				throw CommandError("the render gave up waiting for the samplers' samples to be read: " + files);
 			logging::warning("The render still waits for the samplers' samples to be read: {}", files);
 		}
+		{
+			// A sample that couldn't be read would be silence in the file: the render fails instead (#3222). One whose
+			// file is missing from the start plays as silence, as audio files do, and the job names it.
+			std::set<std::string> unread;
+			for (const auto& entry : m_instruments)
+			{
+				const Instrument& instrument = entry.second;
+				for (size_t slot = 0; slot < instrument.samples.size() && slot < instrument.states.size(); ++slot)
+				{
+					const std::string& path = instrument.samples[slot];
+					if (path.empty() || slot >= instrument.loaded.size() || instrument.loaded[slot] != path)
+						continue;
+					if (instrument.states[slot] == processors::SampleStatus::Missing)
+					{
+						if (m_renderJob != nullptr)
+							m_renderJob->missingFile(path);
+					}
+					else if (instrument.states[slot] == processors::SampleStatus::Unreadable)
+					{
+						unread.insert(path);
+					}
+				}
+			}
+			if (!unread.empty())
+			{
+				std::string files;
+				for (const std::string& file : unread)
+					files += (files.empty() ? "" : ", ") + file;
+				throw CommandError(
+					"the render couldn't read audio files, so it would have silence in their place: " + files);
+			}
+		}
 		// Frames that a disk doesn't deliver in time would be silence in the file: the render fails instead (#3193).
 		const auto waitForStreams = [this](auto& streams)
 		{
@@ -2609,6 +2641,7 @@ namespace gnubase::engine
 				{
 					instrument.player->collect();
 					instrument.loaded.resize(channel.samples.size());
+					instrument.states.resize(channel.samples.size());
 					for (size_t slot = 0; slot < channel.samples.size(); ++slot)
 					{
 						const std::string& sample = channel.samples[slot];
@@ -2617,6 +2650,7 @@ namespace gnubase::engine
 						{
 							instrument.player->setSample(slot, std::make_shared<const processors::Sample>());
 							loaded.clear();
+							instrument.states[slot] = processors::SampleStatus::Loaded;
 						}
 						if (sample != loaded)
 							(m_renderSamples != nullptr ? *m_renderSamples : m_sampleLoader).request(sample);
@@ -2826,8 +2860,11 @@ namespace gnubase::engine
 				if (std::shared_ptr<const processors::Sample> sample =
 						(m_renderSamples != nullptr ? *m_renderSamples : m_sampleLoader).sample(path))
 				{
+					const processors::SampleStatus state = sample->status;
 					instrument.player->setSample(slot, std::move(sample));
 					instrument.loaded[slot] = path;
+					instrument.states.resize(instrument.loaded.size());
+					instrument.states[slot] = state;
 				}
 				else
 				{

@@ -20,12 +20,22 @@
 
 namespace gnubase::engine::processors
 {
+	// Why a sample has no frames, or not all of them: its file is missing, or it couldn't be read (opened, decoded,
+	// or read to the length its header gives).
+	enum class SampleStatus : uint8_t
+	{
+		Loaded,
+		Missing,
+		Unreadable,
+	};
+
 	// The audio a sampler plays (#180): one or two channels at the file's sample rate. Mono samples have right empty.
 	struct Sample
 	{
 		double sampleRate = 48000.0;
 		std::vector<float> left;
 		std::vector<float> right;
+		SampleStatus status = SampleStatus::Loaded;
 
 		int64_t frames() const { return static_cast<int64_t>(left.size()); }
 	};
