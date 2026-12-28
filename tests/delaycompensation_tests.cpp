@@ -753,6 +753,27 @@ namespace
 			return track;
 		}
 
+		Track addSideChainInstrument(ObjectId source)
+		{
+			run(client, "channel.set", {{"channel", source}, {"output", 0}});
+			plugin::Descriptor descriptor;
+			descriptor.id = "test:sidechaininstrument";
+			descriptor.format = "test";
+			descriptor.formatId = "org.gnubase.test.sidechaininstrument";
+			descriptor.name = "GNUbase Test Side-chain Instrument";
+			descriptor.vendor = "GNUbase";
+			descriptor.version = "1";
+			descriptor.features = {"instrument"};
+			engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+			const Json added = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
+			const Track track{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+			run(client, "channel.set", {{"channel", track.channel}, {"instrument", descriptor.id}});
+			run(client, "audio.updatePlugins");
+			run(client, "instrument.setSideChain",
+				{{"channel", track.channel}, {"sideChain", {{{"input", 0}, {"channel", source}, {"level", 0.0}}}}});
+			return track;
+		}
+
 		// Puts test:latency in a slot of channel, as plugin.insert takes built-ins only: saves, changes the slot's
 		// plugin in the project's GNUbase entry, loads it back and waits until it plays.
 		ObjectId addLatency(ObjectId channel, int index = 0)
@@ -888,21 +909,9 @@ TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integ
 	RenderSession project;
 	Client& client = project.client;
 	const auto source = project.addTrack("Side-chain source");
-	run(client, "channel.set", {{"channel", source.channel}, {"output", 0}});
-	plugin::Descriptor descriptor;
-	descriptor.id = "test:sidechaininstrument";
-	descriptor.format = "test";
-	descriptor.formatId = "org.gnubase.test.sidechaininstrument";
-	descriptor.name = "GNUbase Test Side-chain Instrument";
-	descriptor.vendor = "GNUbase";
-	descriptor.version = "1";
-	descriptor.features = {"instrument"};
-	project.engine.pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
-	const Json destination = run(client, "track.add", {{"type", "instrument"}, {"timeBase", "linear"}});
-	const ObjectId track = destination.at("track").at("id").get<ObjectId>();
-	const ObjectId channel = destination.at("channel").at("id").get<ObjectId>();
-	run(client, "channel.set", {{"channel", channel}, {"instrument", descriptor.id}});
-	run(client, "audio.updatePlugins");
+	const auto destination = project.addSideChainInstrument(source.channel);
+	const ObjectId track = destination.track;
+	const ObjectId channel = destination.channel;
 	const Json lane =
 		run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "instrument"}, {"parameter", 1}}}})
 			.at("lane")
@@ -930,8 +939,6 @@ TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integ
 					{"velocity", 0.5}}}}});
 	run(client, "controller.add",
 		{{"part", part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
-	run(client, "instrument.setSideChain",
-		{{"channel", channel}, {"sideChain", {{{"input", 0}, {"channel", source.channel}, {"level", 0.0}}}}});
 	const Json range = {{"start", g_eventStart}, {"end", 3000}};
 	const auto expected = project.exported(range, "beforeLatency");
 	REQUIRE(silent(expected, 0, 800));
@@ -960,6 +967,65 @@ TEST_CASE("an instrument's MIDI plays in time with its late side-chain", "[integ
 	CHECK(pedals() == std::vector<int>{127});
 	run(client, "transport.stop");
 	checkSame(project.exported(range, "sideChainLatency"), expected);
+}
+
+TEST_CASE("rerouting a MIDI track ends notes whose note-offs are still in the delay", "[integration]")
+{
+	const bool stays = GENERATE(false, true);
+	CAPTURE(stays);
+	RenderSession project;
+	Client& client = project.client;
+	const auto source = project.addTrack("Side-chain source");
+	const auto instrument = project.addSideChainInstrument(source.channel);
+	const auto routeNote = [&](int64_t start, int64_t end)
+	{
+		const Json added = run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}});
+		const Json track = added.at("track").at("id");
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", instrument.channel}});
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 12000}}).at("part").at("id");
+		run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", gnubase::test::ticks(start)}, {"length", gnubase::test::ticks(end - start)},
+						{"pitch", 60}, {"velocity", 0.5}}}}});
+		return channel;
+	};
+	constexpr int64_t noteEnd = 2300;
+	const ObjectId departing = routeNote(1400, noteEnd);
+	if (stays)
+		routeNote(1450, noteEnd + 25);
+	project.addLatency(source.channel);
+
+	const auto notes = [&]
+	{
+		std::vector<int> statuses;
+		const Json capture = run(client, "midi.capture");
+		REQUIRE(capture.at("dropped") == 0);
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == instrument.channel && (bytes.at(0) == 0x90 || bytes.at(0) == 0x80) &&
+				bytes.at(1) == 60)
+				statuses.push_back(bytes.at(0));
+		return statuses;
+	};
+	constexpr int64_t rerouteAt = noteEnd + 32;
+	run(client, "midi.capture", {{"start", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", rerouteAt}});
+	REQUIRE(notes() == std::vector<int>(stays ? 2 : 1, 0x90));
+	run(client, "channel.set", {{"channel", departing}, {"output", 0}});
+	run(client, "audio.render", {{"frames", 16}});
+	CHECK(run(client, "transport.get").at("playing") == true);
+	if (!stays)
+	{
+		CHECK(notes() == std::vector<int>{0x80});
+		return;
+	}
+	CHECK(notes().empty()); // the staying track still holds the note at the instrument
+	run(client, "audio.render", {{"frames", g_testLatency}});
+	CHECK(notes() == std::vector<int>{0x80});
 }
 
 TEST_CASE("the project preview skips the main mix's plugin latency", "[integration]")
