@@ -10433,7 +10433,7 @@ namespace gnubase::engine
 				{"default", numberSchema}, {"stepCount", {{"type", "integer"}}}, {"stepped", booleanSchema},
 				{"automatable", booleanSchema}, {"hidden", booleanSchema}, {"readOnly", booleanSchema},
 				{"file", booleanSchema}, {"value", numberSchema}, {"interpolated", {{"type", "boolean"}}},
-				{"changed", {{"type", "boolean"}}}},
+				{"changed", {{"type", "boolean"}}}, {"set", {{"type", {"number", "null"}}}}},
 			{"id", "value"});
 		const Json slotParameters = objectSchema(
 			{{"slot", idSchema}, {"generation", {{"type", "integer"}, {"minimum", 0}}},
@@ -10455,7 +10455,8 @@ namespace gnubase::engine
 				"which "
 				"keep theirs, unless the rescan marks them changed: their read value differs from the one the plugin "
 				"was last given, so they are the plugin's own change, such as a preset it loaded and told only by "
-				"asking for a rescan. A parameter's interpolated says whether the "
+				"asking for a rescan. set is the value that was set for the slot when the plugin's was read, null for "
+				"none: a value set since then stays. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
 				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
 				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
@@ -10509,11 +10510,19 @@ namespace gnubase::engine
 					const bool rescan = slot.value("rescan", false);
 					std::vector<PluginParameter> parameters;
 					std::vector<bool> changedValues;
+					std::vector<bool> outdated; // a value was set for the slot since the plugin's was read
+					const bool builtin = processors::findBuiltinPlugin(
+											 instrumentSlot ? hosted->instrument : project.slots.at(id).plugin) !=
+						nullptr; // gets the values set with its automation, so a rescan doesn't know them
 					for (const Json& each : slot.at("parameters"))
 					{
 						PluginParameter parameter;
 						changedValues.push_back(each.value("changed", false));
 						parameter.id = each.at("id").get<uint32_t>();
+						const auto setNow = setValues.find(parameter.id);
+						const auto setThen = each.find("set");
+						outdated.push_back(!builtin && setThen != each.end() && setNow != setValues.end() &&
+							(setThen->is_null() || setThen->get<double>() != setNow->second));
 						parameter.name = each.at("name").get<std::string>();
 						parameter.module = each.at("module").get<std::string>();
 						parameter.unit = each.at("unit").get<std::string>();
@@ -10545,8 +10554,10 @@ namespace gnubase::engine
 						PluginParameter& parameter = parameters[i];
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
 						// back to it. But a modulated one is where the signal moved it, unless the plugin changed it
-						// itself, which the rescan's changed says.
-						const bool fresh = rescan && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
+						// itself, which the rescan's changed says. Nor do they replace a value set after the plugin's
+						// was read, such as by an undo, which the plugin gets later.
+						const bool fresh =
+							rescan && !outdated[i] && (modulated.count({id, parameter.id}) == 0 || changedValues[i]);
 						parameter.fromPlugin = parameter.fromPlugin || fresh;
 						if (fresh || old == project.pluginParameters.end())
 							continue;
