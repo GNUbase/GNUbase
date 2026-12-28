@@ -2391,10 +2391,9 @@ namespace gnubase::engine
 
 	std::string ProjectModel::remoteMovement(const Json& parameters)
 	{
-		constexpr double pause = 500.0; // ms
 		const double time = parameters.value("time",
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		if (std::abs(time - m_remoteTime) > pause)
+		if (std::abs(time - m_remoteTime) > g_remoteMovementPause)
 			++m_remoteMovement;
 		m_remoteTime = time;
 		return "remote control " + std::to_string(m_remoteMovement);

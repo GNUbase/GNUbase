@@ -309,6 +309,9 @@ namespace gnubase::engine
 		"the project since or its time, when its messages came in, in ms on any steady clock (left out, now), is more "
 		"than 500 ms later.";
 
+	// The pause that ends a movement of the remote controls (ProjectModel::remoteMovement), in ms.
+	constexpr double g_remoteMovementPause = 500.0;
+
 	class ProjectModel
 	{
 	public:

@@ -40,8 +40,9 @@ page is `resources/ui/mackie-control.lua`.
   - A **V-pot** is a control change 16 to 23: bit 6 of the value is the direction, the lower six bits the number of
     clicks. It changes what its mode assigns to it (below): each click is a step of a stepped parameter, else 1/64 of the
     parameter's range, which is the mixer's fader scale for volumes and send levels and logarithmic for frequencies.
-    While automation plays the parameter, a click starts from the played value, which the ring and the display show, as
-    the controls on the screen do.
+    While automation plays the parameter, the first click of a movement starts from the played value, which the ring and
+    the display show, as the controls on the screen do; the next ones go on from there, until a pause of 500 ms. A
+    fader's movement moves the linked channels from the played value in the same way.
     A V-pot's push (notes 32 to 39) switches its channel's monitoring in the pan mode (p. 12).
   - The **REC, SOLO, MUTE and SELECT** buttons (notes 0 to 7, 8 to 15, 16 to 23, 24 to 31) switch the channel's record
     arm, solo, mute, or select it (pp. 11–12); the buttons act on their press, not their release. SHIFT and PROJECT (77)

@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // What the Mackie Control devices show and control (#194, docs/features/mackie-control.md): the channel set, the
@@ -154,6 +155,10 @@ namespace gnubase::engine::midi::mackie
 		double woundAt = 0.0;         // ms: up to when the held button has wound
 		double now = 0.0;             // ms: when the last input or refresh came
 		std::map<int, double> edited; // the V-pots that were just moved: until when (ms) the display shows the value
+		// The parameters that the current movement has changed, by channel and target, and when (ms) it last changed
+		// one.
+		std::set<std::pair<ObjectId, std::string>> moved;
+		double movedAt = 0.0;
 
 		size_t width() const { return g_strips * devices.size(); }
 		void setMode(Mode to);

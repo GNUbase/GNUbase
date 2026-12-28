@@ -1149,13 +1149,19 @@ TEST_CASE("the Mackie Control's V-pots and display go by the value that the auto
 
 	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
 	const auto down = [&](int clicks) { return volumeAt(volumePosition(-6.0, maximum) - (clicks / 64.0), maximum); };
-	unit.turn(0, -1);
+	unit.turn(0, -1, 1000.0);
+	CHECK(unit.value(0, level) == Approx(down(1)));
+	// The clicks of one movement add up; after a pause, the next one starts from the played value again.
+	unit.turn(0, -1, 1400.0);
+	unit.turn(0, -1, 1800.0);
+	CHECK(unit.value(0, level) == Approx(down(3)));
+	unit.turn(0, -1, 2400.0);
 	CHECK(unit.value(0, level) == Approx(down(1)));
 	// The clicks of one batch add up, whether a button stands between them or not.
 	const Json click = message(0xB0, 0, 16, 0x41);
-	input(client, Json::array({click, click}));
+	inputAt(client, 3000.0, Json::array({click, click}));
 	CHECK(unit.value(0, level) == Approx(down(2)));
-	input(client, Json::array({click, message(0x90, 0, 89, 127), click}));
+	inputAt(client, 4000.0, Json::array({click, message(0x90, 0, 89, 127), click}));
 	CHECK(unit.value(0, level) == Approx(down(2)));
 
 	// Linked channels move by as much as the played value did, not by as much as the static one.
@@ -1164,10 +1170,22 @@ TEST_CASE("the Mackie Control's V-pots and display go by the value that the auto
 	const Json fader = run(client, "automationLane.add", {{"track", track.track}, {"target", volume}}).at("lane");
 	run(client, "automationPoint.add",
 		{{"lane", fader.at("id")}, {"points", {{{"position", 0}, {"value", -20.0}, {"shape", "step"}}}}});
-	const int at = static_cast<int>(std::lround(volumePosition(-20.0, maximum) * 16383));
-	inputAt(client, 0.0, Json::array({message(0xE0, 0, at & 0x7F, at >> 7)}));
-	CHECK(unit.value(0, volume) == Approx(-20.0).margin(0.01));
+	const auto moveFader = [&](double decibels, double time)
+	{
+		const int at = static_cast<int>(std::lround(volumePosition(decibels, maximum) * 16383));
+		inputAt(client, time, Json::array({message(0xE0, 0, at & 0x7F, at >> 7)}));
+		CHECK(unit.value(0, volume) == Approx(decibels).margin(0.01));
+	};
+	moveFader(-20.0, 5000.0);
 	CHECK(unit.value(1, volume) == Approx(0.0).margin(0.01));
+	// A movement of several inputs moves them by its whole way once, not by the way from the played value each time.
+	moveFader(-22.0, 6000.0);
+	moveFader(-24.0, 6400.0);
+	moveFader(-26.0, 6800.0);
+	CHECK(unit.value(1, volume) == Approx(-6.0).margin(0.02));
+	// After a pause, the next movement counts from the played value again.
+	moveFader(-24.0, 7400.0);
+	CHECK(unit.value(1, volume) == Approx(-10.0).margin(0.02));
 }
 
 TEST_CASE("the Mackie Control's transport section runs the transport, the locators and the markers", "[integration]")
@@ -1247,8 +1265,10 @@ TEST_CASE("the Mackie Control's transport section runs the transport, the locato
 	run(client, "mackieControl.set", {{"device", unit.id}, {"input", ""}});
 	run(client, "mackieControl.refresh", {{"time", 12000.0}});
 	CHECK(transport("position") == 48000);
-	unit.press({91}, 12000.0); // without SHIFT
-	CHECK(transport("position") == 0);
+	run(client, "transport.locate", {{"position", 96000}});
+	unit.press({91}, 12000.0); // without SHIFT, which would go to the project's start
+	CHECK(transport("position") == 48000);
+	run(client, "transport.locate", {{"position", 0}});
 	const int second = addDevice(client);
 	inputAt(client, 13000.0, Json::array({message(0x90, 0, 92, 127)}));
 	run(client, "mackieControl.remove", {{"device", second}});

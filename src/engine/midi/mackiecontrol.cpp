@@ -279,7 +279,6 @@ namespace gnubase::engine::midi
 			CommandContext& m_context;
 			const Project& m_project;
 			Json m_pending = Json::array();
-			std::set<std::pair<ObjectId, std::string>> m_moved; // the automated parameters this input has changed
 		};
 
 		void Input::flush()
@@ -331,14 +330,17 @@ namespace gnubase::engine::midi
 		}
 
 		// Changes a parameter from the value that its automation plays, which the device shows, as the controls on the
-		// screen do. Only the first change of one input: the next ones go on from the value that it set, as the played
-		// values are announced after the command.
+		// screen do. Only the first change of a movement, which comes in many inputs: the next ones go on from the
+		// value that it set, as the played value stays the same while the automation is read and not written.
 		void Input::change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount)
 		{
 			Json target = toJson(parameter.target);
-			const bool first = parameter.played && m_moved.emplace(channel, target.dump()).second;
+			if (std::abs(m_surface.now - m_surface.movedAt) > g_remoteMovementPause)
+				m_surface.moved.clear();
+			m_surface.movedAt = m_surface.now;
+			const bool first = m_surface.moved.emplace(channel, target.dump()).second;
 			Json change = {{"channel", channel}, {"target", std::move(target)}, {"mode", mode}, {"amount", amount}};
-			if (first)
+			if (first && parameter.played)
 				change["from"] = parameter.value;
 			m_pending.push_back(std::move(change));
 		}
