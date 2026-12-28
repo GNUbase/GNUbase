@@ -777,11 +777,16 @@ namespace gnubase::engine
 				lane.hostedInstrument = true;
 				lanes.push_back(std::move(lane));
 			}
-		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer.
+		// The parameters of the MIDI effects in its MIDI insert and send slots, for its sequencer, and of the inserts
+		// of the source that feeds it as a layer.
 		if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
-			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
+			for (uint8_t number = 0; number < midi::g_feedSlots + midi::g_effectSlots; ++number)
 			{
-				const midi::EffectSlot& slot = (number < midi::g_effectSlots ? channel.midiInserts : channel.midiSends)
+				if (number >= midi::g_feedSlots && !channel.layerFeed)
+					break;
+				const midi::EffectRack& sendsOrFeed =
+					number >= midi::g_feedSlots ? channel.layerFeed->midiInserts : channel.midiSends;
+				const midi::EffectSlot& slot = (number < midi::g_effectSlots ? channel.midiInserts : sendsOrFeed)
 												   .slots[number % midi::g_effectSlots];
 				if (const processors::BuiltinInfo* info = processors::findMidiEffect(slot.effect))
 					for (const processors::ParameterInfo& parameter : info->parameters)
@@ -1500,7 +1505,8 @@ namespace gnubase::engine
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
 			if (surround && moved)
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
-					panning.bypass ? SurroundPan{} : settings, gains);
+					panning.bypass ? SurroundPan{} : settings, gains,
+					panning.bypass ? SpeakerStates{} : panning.speakers);
 			moved = moves;
 			if (decoder && decoderMoved)
 			{

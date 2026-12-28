@@ -3746,6 +3746,23 @@ menuitem svg.effect-favorite
 	margin-bottom: 6dp;
 }
 
+/* Its MIDI channels: two rows of eight. */
+.inspector-layer-channels
+{
+	display: flex;
+	flex-wrap: wrap;
+	flex: 1 1 0;
+}
+
+.inspector-layer-channel
+{
+	box-sizing: border-box;
+	width: 12.5%;
+	min-width: 0;
+	padding: 0;
+	text-align: center;
+}
+
 /* The Arranger Track section (docs/features/arranger.md): Open Arranger Editor beside its header, and its lists' rows,
    a step's arrow, name and repeats, an event's arrow and name. The row playing (.arranger-row.current) is the theme's. */
 .inspector-section-title

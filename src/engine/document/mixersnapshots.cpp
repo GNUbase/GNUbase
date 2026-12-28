@@ -209,6 +209,7 @@ namespace gnubase::engine
 				channel.panRight = saved.panRight;
 				channel.panBypass = saved.panBypass;
 				channel.sections.surround = saved.sections.surround;
+				channel.sections.speakers = saved.sections.speakers;
 			}
 			recallSections(channel.sections, saved.sections, what);
 			if (what.sends)

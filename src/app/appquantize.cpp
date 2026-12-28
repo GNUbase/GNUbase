@@ -71,8 +71,8 @@ namespace gnubase::app
 							quantizeTarget(window != nullptr ? *window : m_main, nullptr),
 							gesture != 0 ? "quantize auto apply " + std::to_string(gesture) : std::string());
 					});
-				panel->showHitpointTracks(hitpointTracks());
 				m_quantizePanel = panel;
+				refreshHitpointTracks();
 				return panel;
 			}});
 		m_keys.add(
@@ -260,11 +260,16 @@ namespace gnubase::app
 		if (zone != nullptr && zone->GetAttribute<Rml::String>("focuszone", "") == "lower" &&
 			m_docking.showing("editor"))
 			return ofEditor("lower", false);
-		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first.
+		// From no zone (the quantize panel, Lua, MCP): an open editor's selected notes first, the lower zone's only
+		// while its tab shows.
 		if (zone == nullptr)
 			for (const char* editor : {"window", "lower"})
+			{
+				if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+					continue;
 				if (QuantizeTarget target = ofEditor(editor, true); !target.parts.empty() || !target.events.empty())
 					return target;
+			}
 		QuantizeTarget target;
 		for (const uint64_t part : selected("midiParts"))
 			target.parts.emplace_back(part, std::vector<uint64_t>());
@@ -291,8 +296,40 @@ namespace gnubase::app
 		return target;
 	}
 
+	std::optional<std::pair<std::string, std::vector<uint64_t>>> AppUi::audioEditorSelection() const
+	{
+		for (const char* editor : {"window", "lower"})
+		{
+			if (std::string(editor) == "lower" && !m_docking.showing("editor"))
+				continue;
+			const auto found = m_editorViews.find(editor);
+			if (found == m_editorViews.end() || !found->value("open", false) ||
+				found->value("content", std::string()) != "audioPart")
+				continue;
+			std::vector<uint64_t> events;
+			for (const Json& event : found->value("eventSelection", Json::array()))
+				events.push_back(event.get<uint64_t>());
+			if (!events.empty())
+				return std::make_pair(std::string(editor), std::move(events));
+		}
+		return std::nullopt;
+	}
+
+	void AppUi::followQuantizeSelection()
+	{
+		// The panel's Hitpoint Tracks and cutting positions follow the audio part editor's selection too, as they do
+		// the project window's; only when its selection changed, not for every change of every editor.
+		const auto selection = audioEditorSelection();
+		if (selection == m_audioEditorSelection)
+			return;
+		m_audioEditorSelection = selection;
+		refreshHitpointTracks();
+	}
+
 	std::vector<uint64_t> AppUi::selectedAudioEvents() const
 	{
+		if (const auto editor = audioEditorSelection())
+			return editor->second;
 		std::vector<uint64_t> events = selected("audioEvents");
 		const std::vector<uint64_t> parts = selected("audioParts");
 		if (!m_eventDisplay || parts.empty())
@@ -303,6 +340,15 @@ namespace gnubase::app
 				if (std::find(parts.begin(), parts.end(), event.value("part", uint64_t{0})) != parts.end())
 					events.push_back(event.at("id").get<uint64_t>());
 		return events;
+	}
+
+	void AppUi::refreshHitpointTracks()
+	{
+		const Json tracks = hitpointTracks();
+		if (const std::shared_ptr<ui::QuantizePanel> panel = m_quantizePanel.lock())
+			panel->showHitpointTracks(tracks);
+		if (const std::shared_ptr<FloatingToolbar> floating = m_floatingToolbar.lock(); floating && floating->quantize)
+			floating->quantize->showHitpointTracks(tracks);
 	}
 
 	Json AppUi::hitpointTracks() const
@@ -338,8 +384,10 @@ namespace gnubase::app
 
 	void AppUi::quantizeAudioTracks(const std::string& command, Json parameters)
 	{
-		const std::vector<uint64_t> parts = selected("audioParts");
-		const std::vector<uint64_t> events = selectedAudioEvents();
+		const auto editorSelection = audioEditorSelection();
+		const std::string editor = editorSelection ? editorSelection->first : std::string();
+		const std::vector<uint64_t> parts = editor.empty() ? selected("audioParts") : std::vector<uint64_t>{};
+		const std::vector<uint64_t> events = editorSelection ? editorSelection->second : selectedAudioEvents();
 		// The cutting positions (p. 378): where Slice would cut the selected events, shown in the project window.
 		if (command == "quantize.slicePositions")
 		{
@@ -370,20 +418,28 @@ namespace gnubase::app
 			return;
 		}
 		// Every slice is selected, so that Quantize and Crossfade go on with all of them (p. 371). Selected parts stay
-		// selected for the slices in them, which the project window shows only as the parts' waveforms.
+		// selected for the slices in them, which the project window shows only as the parts' waveforms. In an audio
+		// part editor, its selection becomes every slice instead.
 		m_binding.send(command, std::move(parameters),
-			[this, parts](const engine::Result& result)
+			[this, parts, editor](const engine::Result& result)
 			{
 				if (!result.ok())
 				{
 					logging::warning("Slicing audio events failed: {}", result.error);
 					return;
 				}
+				std::vector<uint64_t> slices;
+				for (const Json& event : result.value.at("events"))
+					slices.push_back(event.get<uint64_t>());
+				if (!editor.empty())
+				{
+					m_binding.send("editor.set", {{"editor", editor}, {"eventSelection", slices}});
+					return;
+				}
 				if (!m_eventDisplay)
 					return;
 				std::vector<uint64_t> selection = parts;
-				for (const Json& event : result.value.at("events"))
-					selection.push_back(event.get<uint64_t>());
+				selection.insert(selection.end(), slices.begin(), slices.end());
 				m_eventDisplay->select(std::move(selection));
 			});
 	}

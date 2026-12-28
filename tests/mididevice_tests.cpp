@@ -80,7 +80,7 @@ namespace
 	{
 	public:
 		// Room for what tests send: receivers may run in real-time code, which doesn't allocate.
-		Inbox() { m_messages.reserve(64); }
+		Inbox() { m_messages.reserve(256); }
 
 		Receiver receiver()
 		{
@@ -1258,6 +1258,98 @@ TEST_CASE("the ALSA sequencer backend keeps the port contract and notices ports 
 		checkContract(*backend, through, through);
 	else
 		WARN("snd-seq-dummy isn't loaded: the Midi Through loopback isn't checked");
+}
+
+// The order matters where one message sets up the next: a bank select and its program change, the parts of an RPN, a
+// pitch bend and its note (#3147).
+TEST_CASE("the ALSA sequencer backend sends messages due at the same time in the order they were sent", "[integration]")
+{
+	needSequencer();
+	const std::unique_ptr<Backend> backend = makeAlsaSeqBackend();
+	const std::string name = "GNUbase test order";
+	const std::string id = name + ":" + name;
+	const SeqLoopback loopback(name.c_str());
+	REQUIRE(eventually([&] { return hasPort(*backend, name); }));
+	Inbox inbox;
+	const auto input = backend->openInput(id, inbox.receiver());
+	auto output = backend->openOutput(id);
+
+	// Fewer than a client's input pool holds (200 events), as they all leave at once.
+	std::vector<MidiMessage> burst;
+	for (uint8_t i = 0; i < 16; ++i)
+		for (const auto& [size, bytes] : std::vector<std::pair<uint8_t, std::array<uint8_t, 3>>>{{3, {0xb0, 0, i}},
+				 {3, {0xb0, 32, i}}, {2, {0xc0, i, 0}},                                           // bank, program
+				 {3, {0xb0, 101, 0}}, {3, {0xb0, 100, 0}}, {3, {0xb0, 6, i}}, {3, {0xb0, 38, 0}}, // RPN
+				 {3, {0xe0, 0, i}}, {3, {0x90, static_cast<uint8_t>(40 + i), 100}}})              // bend, note
+		{
+			MidiMessage message;
+			message.size = size;
+			std::copy(bytes.begin(), bytes.end(), message.bytes.begin());
+			burst.push_back(message);
+		}
+	size_t arrived = 0;
+	// Compares what arrived since the last call.
+	const auto checkArrived = [&inbox, &arrived](const std::vector<MidiMessage>& expected)
+	{
+		REQUIRE(inbox.waitFor(arrived + expected.size()));
+		const auto received = inbox.messages();
+		REQUIRE(received.size() == arrived + expected.size());
+		size_t others = 0;
+		for (size_t i = 0; i < expected.size(); ++i)
+			if (received[arrived + i].first.bytes != expected[i].bytes)
+				++others;
+		CHECK(others == 0);
+		arrived = received.size();
+	};
+
+	// Due ahead, so that the queue's timer ticks while they are sent; some rounds end late on a slow machine.
+	for (int round = 0; round < 5; ++round)
+	{
+		INFO("round " << round);
+		const HostTime due = hostTime() + (20 * g_ms);
+		for (const MidiMessage& message : burst)
+			output->send(message, due);
+		checkArrived(burst);
+		CHECK(inbox.messages().back().second >= due - g_ms);
+		if (round == 2)
+		{
+			output.reset();
+			output = backend->openOutput(id);
+		}
+	}
+
+	// Sent the moment the queued one is due, when the queue's timer may not have got there: right behind it.
+	for (uint8_t i = 0; i < 20; ++i)
+	{
+		INFO("late message " << static_cast<int>(i));
+		const HostTime due = hostTime() + (2 * g_ms);
+		output->send(noteOn(i), due);
+		while (hostTime() < due)
+			std::this_thread::yield();
+		output->send(noteOff(i), due - g_ms);
+		output->send(noteOn(i), hostTime() + g_ms);
+		output->send(noteOff(i), 0);
+		// The last one is late from the start, so it may leave before the one that is due after it.
+		REQUIRE(inbox.waitFor(arrived + 4));
+		const auto received = inbox.messages();
+		CHECK(received[arrived].first.bytes == noteOn(i).bytes);
+		CHECK(received[arrived + 1].first.bytes == noteOff(i).bytes);
+		arrived = received.size();
+	}
+
+	// One that is due earlier than one sent before it still leaves at its own time.
+	const HostTime far = hostTime() + (500 * g_ms);
+	output->send(noteOn(100), far);
+	output->send(noteOn(101), hostTime() + (10 * g_ms));
+	const bool inTime = hostTime() < far; // not on a machine that stood still in between
+	REQUIRE(inbox.waitFor(arrived + 2));
+	const auto received = inbox.messages();
+	if (inTime)
+	{
+		CHECK(received[arrived].first.bytes == noteOn(101).bytes);
+		CHECK(received[arrived + 1].first.bytes == noteOn(100).bytes);
+	}
+	CHECK(received.back().second >= far - g_ms);
 }
 
 // Sequencer clients send 14-bit controllers and RPN and NRPN changes as single events, which stand for two or four

@@ -29,7 +29,7 @@ namespace gnubase::ui
 		bool isMidiFile(const std::string& file)
 		{
 			const std::string extension = text::asciiLower(std::filesystem::u8path(file).extension().u8string());
-			return extension == ".mid" || extension == ".midi" || extension == ".smf";
+			return extension == ".mid" || extension == ".midi" || extension == ".smf" || extension == ".midiloop";
 		}
 
 		// The checked attribute gives a widget the state class .checked, disabled the pseudo-class :disabled.
