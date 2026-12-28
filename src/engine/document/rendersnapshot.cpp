@@ -1735,6 +1735,149 @@ namespace gnubase::engine
 						source.enabled ? static_cast<float>(volumeGain(source.level)) : 0.0f, source.preFader});
 			return sideChain;
 		}
+
+		// Whether a track's own events and parts play: a frozen track's don't, its freeze file does.
+		bool playsTrack(const Project& project, ObjectId track)
+		{
+			const Track& found = project.trackById.at(track);
+			return found.enabled && !found.frozen;
+		}
+
+		// The layers whose source's parts play through its MIDI inserts below the divider (those above it play its
+		// input alone) or a mute lane: RenderChannel::layerFeed, by the layer's track. Before the channels have parts.
+		using LayerFeeds = std::map<ObjectId, std::shared_ptr<RenderChannel>>;
+		LayerFeeds makeLayerFeeds(
+			const Project& project, const RenderSnapshot& snapshot, const std::map<ObjectId, int>& trackChannel)
+		{
+			LayerFeeds layerFeeds;
+			const auto playsMuteLane = [&project](ObjectId track)
+			{
+				return !folderHas(project, track, &Track::mute) &&
+					std::any_of(project.automation.begin(), project.automation.end(),
+						[&project, track](const auto& each)
+						{
+							const AutomationLane& lane = each.second;
+							return lane.bus == 0 && lane.track == track &&
+								lane.target.type == AutomationTargetType::Mute && !lane.points.empty() &&
+								readsAutomation(lane, project.automationSettings);
+						});
+			};
+			for (const LayeredInstrument& layered : project.layered)
+			{
+				const RenderChannel& source = snapshot.channels[static_cast<size_t>(trackChannel.at(layered.source))];
+				midi::EffectRack inserts = source.midiInserts;
+				for (size_t slot = 0; slot < inserts.divider && slot < inserts.slots.size(); ++slot)
+					inserts.slots[slot] = midi::EffectSlot();
+				const bool changes = !inserts.bypass &&
+					std::any_of(inserts.slots.begin(), inserts.slots.end(),
+						[](const midi::EffectSlot& slot) { return slot.on && !slot.effect.empty(); });
+				if (!changes && !playsMuteLane(layered.source))
+					continue;
+				inserts.divider = 0;
+				for (const InstrumentLayer& layer : layered.layers)
+				{
+					const RenderChannel& to = snapshot.channels[static_cast<size_t>(trackChannel.at(layer.track))];
+					if (to.layerOf < 0 || !playsTrack(project, layer.track))
+						continue;
+					// The source's channel, which has no parts or lanes yet, without what isn't its own events' way to
+					// the layer: its sends, its drum sounds' outputs and what its input has been through already.
+					auto feed = std::make_shared<RenderChannel>(source);
+					feed->midiInserts = inserts;
+					feed->midiSends = {};
+					feed->midiSendOutputs = RenderChannel().midiSendOutputs;
+					feed->soundOutputs.clear();
+					for (LiveDrumNote& drum : feed->drumInput)
+						drum.output = 0;
+					feed->expressionInputs = {};
+					feed->expressesMidi = feed->overdubsExpression = feed->latchesExpression = false;
+					feed->delay += to.delay;
+					layerFeeds[layer.track] = std::move(feed);
+				}
+			}
+			return layerFeeds;
+		}
+
+		// What an automation lane of a layered instrument's source plays on a layer, through its filter, or nothing.
+		// fed: the layer has a feed, which has the source's inserts and its mute.
+		std::optional<AutomationTarget> layerTarget(AutomationTarget target, const InstrumentLayer& layer, bool fed)
+		{
+			switch (target.type)
+			{
+			case AutomationTargetType::PolyPressure:
+				if (const int key = target.number + layer.transpose; key >= 0 && key <= 127)
+					target.number = static_cast<uint8_t>(key);
+				else
+					return std::nullopt;
+				[[fallthrough]];
+			case AutomationTargetType::Controller:
+			case AutomationTargetType::PitchBend:
+			case AutomationTargetType::ChannelPressure:
+				if (!passesChannel(layer, target.channel))
+					return std::nullopt;
+				break;
+			case AutomationTargetType::MidiEffect:
+				if (!fed || target.number >= midi::g_effectSlots)
+					return std::nullopt;
+				target.number = static_cast<uint8_t>(target.number + midi::g_feedSlots);
+				break;
+			case AutomationTargetType::Mute:
+				if (!fed)
+					return std::nullopt;
+				break;
+			default:
+				return std::nullopt;
+			}
+			return target;
+		}
+
+		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
+		void finishChannel(const Project& project, RenderChannel& channel, bool early)
+		{
+			if (channel.delay != 0)
+				moveAudio(channel.audioEvents, channel.delay);
+			if (early)
+				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+					startAtZero(*controllers);
+			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
+				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
+			// At one sample key switches come first (#175): at the project's start one can't come a sample before.
+			// They keep the order the track sent them in, whatever their pitch, so that the instrument ends in the
+			// slot the track sent last (#1521).
+			for (std::vector<RenderNote>* notes : {&channel.notes, &channel.preNotes})
+				std::stable_sort(notes->begin(), notes->end(),
+					[](const RenderNote& a, const RenderNote& b)
+					{
+						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch, -a.held) <
+							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch, -b.held);
+					});
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				std::stable_sort(controllers->begin(), controllers->end(),
+					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
+			addInitialExpressions(channel.notes, channel.expressions);
+			addInitialExpressions(channel.preNotes, channel.preExpressions);
+			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
+				std::stable_sort(expressions->begin(), expressions->end(),
+					[](const RenderExpression& a, const RenderExpression& b) { return a.position < b.position; });
+			// The parts by start; their controller events keep pointing at them.
+			std::vector<size_t> byStart(channel.midiParts.size());
+			std::iota(byStart.begin(), byStart.end(), size_t{0});
+			std::stable_sort(byStart.begin(), byStart.end(),
+				[&channel](size_t a, size_t b) { return channel.midiParts[a].start < channel.midiParts[b].start; });
+			std::vector<int32_t> moved(byStart.size());
+			std::vector<RenderPart> parts;
+			parts.reserve(byStart.size());
+			for (size_t i = 0; i < byStart.size(); ++i)
+			{
+				moved[byStart[i]] = static_cast<int32_t>(i);
+				parts.push_back(channel.midiParts[byStart[i]]);
+			}
+			channel.midiParts = std::move(parts);
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+				for (RenderController& controller : *controllers)
+					if (controller.part >= 0)
+						controller.part = moved[static_cast<size_t>(controller.part)];
+			mergeControllerAutomation(project, channel);
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
@@ -2234,12 +2377,7 @@ namespace gnubase::engine
 			}
 		}
 
-		// A frozen track's events and parts don't play: its freeze file does.
-		const auto plays = [&project](ObjectId track)
-		{
-			const Track& found = project.trackById.at(track);
-			return found.enabled && !found.frozen;
-		};
+		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
 		const bool midiSoloed = soloes(project, true);
 		for (const auto& [id, event] : project.audioEvents)
@@ -2306,52 +2444,7 @@ namespace gnubase::engine
 				played = std::move(looped);
 			return played;
 		};
-		// The layers whose source's parts play through its MIDI inserts below the divider (those above it play its
-		// input alone) or a mute lane: RenderChannel::layerFeed, by the layer's track.
-		std::map<ObjectId, std::shared_ptr<RenderChannel>> layerFeeds;
-		const auto playsMuteLane = [&project](ObjectId track)
-		{
-			return !folderHas(project, track, &Track::mute) &&
-				std::any_of(project.automation.begin(), project.automation.end(),
-					[&project, track](const auto& each)
-					{
-						const AutomationLane& lane = each.second;
-						return lane.bus == 0 && lane.track == track && lane.target.type == AutomationTargetType::Mute &&
-							!lane.points.empty() && readsAutomation(lane, project.automationSettings);
-					});
-		};
-		for (const LayeredInstrument& layered : project.layered)
-		{
-			const RenderChannel& source = snapshot->channels[static_cast<size_t>(trackChannel.at(layered.source))];
-			midi::EffectRack inserts = source.midiInserts;
-			for (size_t slot = 0; slot < inserts.divider && slot < inserts.slots.size(); ++slot)
-				inserts.slots[slot] = midi::EffectSlot();
-			const bool changes = !inserts.bypass &&
-				std::any_of(inserts.slots.begin(), inserts.slots.end(),
-					[](const midi::EffectSlot& slot) { return slot.on && !slot.effect.empty(); });
-			if (!changes && !playsMuteLane(layered.source))
-				continue;
-			inserts.divider = 0;
-			for (const InstrumentLayer& layer : layered.layers)
-			{
-				const RenderChannel& to = snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))];
-				if (to.layerOf < 0 || !plays(layer.track))
-					continue;
-				// The source's channel, which has no parts or lanes yet, without what isn't its own events' way to the
-				// layer: its sends, its drum sounds' outputs and what its input has been through already.
-				auto feed = std::make_shared<RenderChannel>(source);
-				feed->midiInserts = inserts;
-				feed->midiSends = {};
-				feed->midiSendOutputs = RenderChannel().midiSendOutputs;
-				feed->soundOutputs.clear();
-				for (LiveDrumNote& drum : feed->drumInput)
-					drum.output = 0;
-				feed->expressionInputs = {};
-				feed->expressesMidi = feed->overdubsExpression = feed->latchesExpression = false;
-				feed->delay += to.delay;
-				layerFeeds[layer.track] = std::move(feed);
-			}
-		}
+		LayerFeeds layerFeeds = makeLayerFeeds(project, *snapshot, trackChannel);
 		std::map<ObjectId, std::vector<SlotNote>> slotNotes;      // by track
 		std::map<ObjectId, std::vector<SlotNote>> layerSlotNotes; // the source's, by the layer's track
 		std::set<ObjectId> early;                                 // the layers' channels that play earlier by a delay
@@ -2452,40 +2545,16 @@ namespace gnubase::engine
 			for (const LayeredInstrument& layered : project.layered)
 				for (const InstrumentLayer& layer : layered.layers)
 				{
-					RenderChannel& to = snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))];
-					if (layered.source != source || to.layerOf < 0 || !plays(layer.track))
+					const auto index = static_cast<size_t>(trackChannel.at(layer.track));
+					if (layered.source != source || snapshot->channels[index].layerOf < 0 || !plays(layer.track))
 						continue;
 					const auto feed = layerFeeds.find(layer.track);
-					RenderChannel& on = feed != layerFeeds.end() ? *feed->second : to;
-					AutomationTarget target = lane.target;
-					switch (target.type)
-					{
-					case AutomationTargetType::PolyPressure:
-						if (const int key = target.number + layer.transpose; key >= 0 && key <= 127)
-							target.number = static_cast<uint8_t>(key);
-						else
-							continue;
-						[[fallthrough]];
-					case AutomationTargetType::Controller:
-					case AutomationTargetType::PitchBend:
-					case AutomationTargetType::ChannelPressure:
-						if (!passesChannel(layer, target.channel))
-							continue;
-						break;
-					case AutomationTargetType::MidiEffect:
-						if (feed == layerFeeds.end() || target.number >= midi::g_effectSlots)
-							continue;
-						target.number = static_cast<uint8_t>(target.number + midi::g_feedSlots);
-						break;
-					case AutomationTargetType::Mute:
-						if (feed == layerFeeds.end())
-							continue;
-						break;
-					default:
+					const bool fed = feed != layerFeeds.end();
+					const std::optional<AutomationTarget> target = layerTarget(lane.target, layer, fed);
+					if (!target)
 						continue;
-					}
-					layerLanes.emplace_back(&on, lane);
-					layerLanes.back().second.target = target;
+					layerLanes.emplace_back(fed ? feed->second.get() : &snapshot->channels[index], lane);
+					layerLanes.back().second.target = *target;
 				}
 		};
 		for (const auto& [id, lane] : project.automation)
@@ -2584,59 +2653,11 @@ namespace gnubase::engine
 		applyVcaFaders(project, vcaCurves, *snapshot);
 
 		renderChordTrack(project, *snapshot);
-		// Moves by the delay, sorts and merges what a channel plays.
-		const auto finish = [&project, &early](RenderChannel& channel)
-		{
-			if (channel.delay != 0)
-				moveAudio(channel.audioEvents, channel.delay);
-			if (channel.delay < 0 || early.count(channel.id) != 0)
-				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-					startAtZero(*controllers);
-			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
-				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
-			// At one sample key switches come first (#175): at the project's start one can't come a sample before.
-			// They keep the order the track sent them in, whatever their pitch, so that the instrument ends in the
-			// slot the track sent last (#1521).
-			for (std::vector<RenderNote>* notes : {&channel.notes, &channel.preNotes})
-				std::stable_sort(notes->begin(), notes->end(),
-					[](const RenderNote& a, const RenderNote& b)
-					{
-						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch, -a.held) <
-							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch, -b.held);
-					});
-			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-				std::stable_sort(controllers->begin(), controllers->end(),
-					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
-			addInitialExpressions(channel.notes, channel.expressions);
-			addInitialExpressions(channel.preNotes, channel.preExpressions);
-			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
-				std::stable_sort(expressions->begin(), expressions->end(),
-					[](const RenderExpression& a, const RenderExpression& b) { return a.position < b.position; });
-			// The parts by start; their controller events keep pointing at them.
-			std::vector<size_t> byStart(channel.midiParts.size());
-			std::iota(byStart.begin(), byStart.end(), size_t{0});
-			std::stable_sort(byStart.begin(), byStart.end(),
-				[&channel](size_t a, size_t b) { return channel.midiParts[a].start < channel.midiParts[b].start; });
-			std::vector<int32_t> moved(byStart.size());
-			std::vector<RenderPart> parts;
-			parts.reserve(byStart.size());
-			for (size_t i = 0; i < byStart.size(); ++i)
-			{
-				moved[byStart[i]] = static_cast<int32_t>(i);
-				parts.push_back(channel.midiParts[byStart[i]]);
-			}
-			channel.midiParts = std::move(parts);
-			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-				for (RenderController& controller : *controllers)
-					if (controller.part >= 0)
-						controller.part = moved[static_cast<size_t>(controller.part)];
-			mergeControllerAutomation(project, channel);
-		};
 		for (RenderChannel& channel : snapshot->channels)
-			finish(channel);
+			finishChannel(project, channel, channel.delay < 0 || early.count(channel.id) != 0);
 		for (auto& [track, feed] : layerFeeds)
 		{
-			finish(*feed);
+			finishChannel(project, *feed, feed->delay < 0);
 			// The mute stays with the feed; the layer's own strip plays the others.
 			RenderChannel& layer = snapshot->channels[static_cast<size_t>(trackChannel.at(track))];
 			const auto mute = std::stable_partition(feed->automation.begin(), feed->automation.end(),
