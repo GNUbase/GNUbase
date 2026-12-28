@@ -799,7 +799,7 @@ TEST_CASE("audio shorter than a window stretches offline", "[unit]")
 			stretcher.study(&in, frames, true);
 			stretcher.process(&in, frames, true);
 			std::vector<float> output(1000);
-			float* out = output.data();
+			float* const out = output.data();
 			const size_t got = stretcher.retrieve(&out, std::min(stretcher.available(), output.size()));
 			CHECK(got >= frames);
 			CHECK(std::all_of(output.begin(), output.end(), [](float sample) { return std::isfinite(sample); }));
@@ -940,10 +940,10 @@ TEST_CASE("media.stretch stretches extremely short files", "[integration]")
 			options.sampleRate = g_rate;
 			options.channels = static_cast<int>(channels);
 			const auto writer = AudioFileWriter::create(input, options);
-			std::vector<float> samples(frames * channels);
-			for (size_t i = 0; i < samples.size(); ++i)
-				samples[i] = static_cast<float>(
-					0.5 * std::cos(2.0 * g_pi * 1000.0 * static_cast<double>(i / channels) / g_rate));
+			std::vector<float> samples;
+			for (size_t i = 0; i < frames; ++i)
+				samples.insert(samples.end(), channels,
+					static_cast<float>(0.5 * std::cos(2.0 * g_pi * 1000.0 * static_cast<double>(i) / g_rate)));
 			writer->write(samples.data(), frames);
 			writer->close();
 		}
