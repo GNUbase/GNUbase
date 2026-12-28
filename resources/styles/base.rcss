@@ -3363,6 +3363,13 @@ splitter.column .splitter-grip-horizontal
 	flex-shrink: 0;
 }
 
+/* A label longer than the others' column. */
+.inspector-row[row=extension] .inspector-label
+{
+	width: auto;
+	margin-right: 4dp;
+}
+
 .inspector-row select, .inspector-row valuefield, .inspector-row textdisplay
 {
 	flex: 1 1 0;

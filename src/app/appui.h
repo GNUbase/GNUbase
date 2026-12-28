@@ -619,7 +619,8 @@ namespace gnubase::app
 		void openExtension(ui::WindowId window, uint64_t event, uint64_t clip = 0);
 		bool anyExtension(ui::Window& window, Rml::Element* zone);
 		void addExtensions();
-		// Make Extension Permanent on the clips of audio events that have one: only these events change.
+		// Make Extension Permanent on the clips of audio events that have one, for all events that play them, or only
+		// for these events where the extension is also that of a track that plays the clip.
 		void makeExtensionsPermanent(ui::WindowId window, const ProcessTarget& target);
 		// What the info line's Extension field and the inspector's Select Extension chose (ui::ExtensionChoices).
 		void chooseEventExtension(const std::string& choice);
@@ -629,7 +630,8 @@ namespace gnubase::app
 		std::shared_ptr<void> createExtensionPanel(Rml::Element& element);
 		std::optional<ui::Rect> desktopArea(Rml::Element& element);
 		void showExtensionPanel();
-		void followExtensions();
+		// True while an editor lies over the panel, which has to follow the windows' order.
+		bool followExtensions();
 		ui::SelectedExtension selectedExtension(const std::vector<uint64_t>& events) const;
 		// After a drag took events from a track with an extension to one without: asks whether to bounce them (p. 707).
 		void leftExtension(std::vector<uint64_t> events);

@@ -8,9 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,31 +30,35 @@ namespace gnubase::app
 			return !processes.empty() && processes.back().at("type") == "extension";
 		}
 
-		// How many of the project's audio events play each clip.
-		std::map<uint64_t, int> usersOf(const Json& project)
-		{
-			std::map<uint64_t, int> users;
-			for (const Json& event : project.at("audioEvents"))
-				++users[event.at("clip").get<uint64_t>()];
-			return users;
-		}
-
-		// Only the event changes: one whose clip others play gets a new version of it.
-		void keepOthers(std::map<uint64_t, int>& users, const Json& event, Json& parameters)
-		{
-			if (int& left = users[event.at("clip").get<uint64_t>()]; left > 1)
-			{
-				parameters["sharedCopies"] = "newVersion";
-				--left;
-			}
-		}
-
 		const Json* find(const Json& project, const char* kind, const Json& id)
 		{
 			for (const Json& each : project.at(kind))
 				if (each.at("id") == id)
 					return &each;
 			return nullptr;
+		}
+
+		// Whether the clip's extension is that of a track that plays it, also in an inactive version: it changes for
+		// the whole track, or for an event elsewhere in a new version of the clip.
+		bool ofTrack(const Json& project, const Json& clip)
+		{
+			const Json& plugin = clip.at("processes").back().at("settings").at("plugin");
+			const auto plays = [&](const Json& events)
+			{
+				return std::any_of(events.begin(), events.end(),
+					[&](const Json& event)
+					{
+						if (event.at("clip") != clip.at("id") || event.value("part", uint64_t{0}) != 0)
+							return false;
+						const Json* track = find(project, "tracks", event.at("track"));
+						return track != nullptr && !track->at("extension").is_null() &&
+							track->at("extension").at("plugin") == plugin;
+					});
+			};
+			const Json& versions = project.at("versionContents");
+			return plays(project.at("audioEvents")) ||
+				std::any_of(versions.begin(), versions.end(),
+					[&](const Json& version) { return plays(version.at("audioEvents")); });
 		}
 	}
 
@@ -69,7 +73,6 @@ namespace gnubase::app
 		if (m_extensionRun.running || !m_eventDisplay || !m_eventDisplay->project().is_object())
 			return; // one after the other: a running job fails when the project changes
 		const Json& project = m_eventDisplay->project();
-		std::map<uint64_t, int> users = usersOf(project);
 		const std::vector<const Json*> clips = processClips(target);
 		m_extensionRun = {window.id(), {}, 0, 0, 0, !plugin.empty(), false};
 		for (const Json& event : project.at("audioEvents"))
@@ -84,10 +87,10 @@ namespace gnubase::app
 			const bool has = extended(**clip);
 			if (plugin.empty() ? !has : has && (*clip)->at("processes").back().at("settings").at("plugin") == plugin)
 				continue;
-			Json parameters = {{"event", id}};
+			// Only the event changes: one whose clip others play too gets a new version of it.
+			Json parameters = {{"event", id}, {"sharedCopies", "newVersion"}};
 			if (!plugin.empty())
 				parameters["plugin"] = plugin;
-			keepOthers(users, event, parameters);
 			m_extensionRun.steps.push_back(std::move(parameters));
 		}
 		if (m_extensionRun.steps.empty() && !plugin.empty() && !target.events.empty())
@@ -183,23 +186,25 @@ namespace gnubase::app
 		if (!m_eventDisplay || !m_eventDisplay->project().is_object())
 			return;
 		const Json& project = m_eventDisplay->project();
-		std::map<uint64_t, int> users = usersOf(project);
+		std::set<uint64_t> clips = {target.clips.begin(), target.clips.end()};
 		Json commands = Json::array();
 		const auto add = [&commands](Json parameters)
 		{ commands.push_back({{"command", "clip.makeProcessingPermanent"}, {"parameters", std::move(parameters)}}); };
-		for (const uint64_t clip : target.clips)
-			if (const Json* found = find(project, "clips", clip); found != nullptr && extended(*found))
-				add({{"clip", clip}});
 		for (const uint64_t id : target.events)
 		{
 			const Json* event = find(project, "audioEvents", id);
 			const Json* clip = event != nullptr ? find(project, "clips", event->at("clip")) : nullptr;
 			if (clip == nullptr || !extended(*clip))
 				continue;
-			Json parameters = {{"event", id}};
-			keepOthers(users, *event, parameters);
-			add(std::move(parameters));
+			if (ofTrack(project, *clip))
+				add({{"event", id}, {"sharedCopies", "newVersion"}});
+			else
+				clips.insert(clip->at("id").get<uint64_t>());
 		}
+		// The other events that play a clip play its edits too (reference manual p. 705).
+		for (const uint64_t clip : clips)
+			if (const Json* found = find(project, "clips", clip); found != nullptr && extended(*found))
+				add({{"clip", clip}});
 		m_binding.send("history.transaction",
 			{{"description", "Make extension permanent"}, {"commands", std::move(commands)}},
 			[this, window](const engine::Result& result)
@@ -278,13 +283,16 @@ namespace gnubase::app
 				if (front == nullptr)
 					return std::nullopt;
 			}
+		if (!m_shell.fileDialogs().empty())
+			return std::nullopt; // the OS shows it in front of the window
 		// From the window's pixels to the desktop's, which some systems count apart.
 		const ui::Rect bounds = m_shell.bounds(window.id());
 		const float x = static_cast<float>(bounds.width) / static_cast<float>(pixels.width);
 		const float y = static_cast<float>(bounds.height) / static_cast<float>(pixels.height);
 		const auto whole = [](float value) { return static_cast<int>(std::lround(value)); };
-		return ui::Rect{bounds.x + whole(at.x * x), bounds.y + whole(at.y * y), std::max(whole(size.x * x), 1),
+		const ui::Rect area{bounds.x + whole(at.x * x), bounds.y + whole(at.y * y), std::max(whole(size.x * x), 1),
 			std::max(whole(size.y * y), 1)};
+		return m_shell.covered(window.id(), area) ? std::nullopt : std::optional(area);
 	}
 
 	ui::SelectedExtension AppUi::selectedExtension(const std::vector<uint64_t>& events) const
@@ -350,10 +358,10 @@ namespace gnubase::app
 			});
 	}
 
-	void AppUi::followExtensions()
+	bool AppUi::followExtensions()
 	{
 		if (!m_eventDisplay || !m_eventDisplay->project().is_object())
-			return;
+			return false;
 		const Json& project = m_eventDisplay->project();
 		if (!m_leftExtension.empty() &&
 			std::all_of(m_leftExtension.begin(), m_leftExtension.end(),
@@ -367,13 +375,16 @@ namespace gnubase::app
 			askExtensionBounce();
 		const std::shared_ptr<ui::ExtensionPanel> panel = m_extensionPanel.lock();
 		if (!panel)
-			return;
+			return false;
 		std::vector<uint64_t> tracks = m_trackList ? m_trackList->selection() : std::vector<uint64_t>();
 		const std::vector<uint64_t>& events = m_eventDisplay->selection();
 		const bool selected = events != m_extensionEvents;
-		// Add Event and Remove Event (reference manual pp. 704-705) wait for the last change to be done.
-		if (selected && panel->mode() != ui::ExtensionPanel::Mode::None && m_extensionRun.running)
-			return;
+		// Add Event and Remove Event (reference manual pp. 704-705) act while the panel shows, and wait for the last
+		// change to be done.
+		const bool showing = m_docking.showing(g_panel);
+		const ui::ExtensionPanel::Mode mode = showing ? panel->mode() : ui::ExtensionPanel::Mode::None;
+		if (selected && mode != ui::ExtensionPanel::Mode::None && m_extensionRun.running)
+			return showing && panel->docked();
 		if (selected || tracks != m_extensionTracks || m_eventDisplay->answers() != m_extensionAnswers)
 		{
 			if (selected || tracks != m_extensionTracks)
@@ -383,14 +394,19 @@ namespace gnubase::app
 			m_extensionAnswers = m_eventDisplay->answers();
 			m_selectedExtension = selectedExtension(events);
 		}
-		if (selected && !events.empty() && panel->mode() != ui::ExtensionPanel::Mode::None)
+		if (selected && !events.empty() && mode != ui::ExtensionPanel::Mode::None)
 		{
 			const ProcessTarget target = processTarget(m_main, nullptr);
-			const bool add = panel->mode() == ui::ExtensionPanel::Mode::Add;
+			const bool add = mode == ui::ExtensionPanel::Mode::Add;
 			if (!target.events.empty() && (!add || !panel->plugin().empty()))
 				changeExtensions(m_main, target, add ? panel->plugin() : std::string());
 		}
+		// An extension that is being removed doesn't open its editor; the project read after that says what is
+		// selected.
+		if (m_extensionRun.running && !m_extensionRun.open)
+			m_selectedExtension = {};
 		panel->update(m_selectedExtension);
+		return showing && panel->docked();
 	}
 
 	void AppUi::addExtensions()

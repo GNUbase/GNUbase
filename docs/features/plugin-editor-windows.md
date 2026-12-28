@@ -35,12 +35,16 @@ aren't supported, so only plug-ins with floating editors open one, and an embedd
 ## Docked editors
 
 `plugin::GuiDock`, which the proxy offers as it does `GuiCapture`, puts an open editor's frame over an area of the
-desktop, so that the editor shows inside one of GNUbase's windows, such as an [extension](extensions.md)'s in the lower
+desktop, so that the editor shows inside one of Kuhbeat's windows, such as an [extension](extensions.md)'s in the lower
 zone. The frame can't be a child of that window, since that would tie the two processes' input queues together: a
-hanging plug-in would then hang GNUbase. Instead it loses its title bar and borders, and whoever docked it moves it
+hanging plug-in would then hang Kuhbeat. Instead it loses its title bar and borders, and whoever docked it moves it
 along with the area. The area is in the desktop's own pixels, also for a host process whose windows Windows scales. An
 editor that can be resized gets the area's size, another one is cut off at the area's edges. The editor's own resize
 requests leave the frame as it is, until it is undocked. Only the frames on Windows can do this so far.
+
+The frame stays in front of all of Kuhbeat's windows, as every frame does (below). So whoever docked it puts it off the
+desktop while the window under it is minimized or another of Kuhbeat's windows covers the area (`ui::Shell::covered`,
+which asks Windows for the order of the windows).
 
 ## Windows
 

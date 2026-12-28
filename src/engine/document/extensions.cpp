@@ -72,8 +72,8 @@ namespace gnubase::engine
 			return *ref;
 		}
 
-		// [plugin job thread] Gives a new plugin its audio and, if there are any, its edits.
-		void openSource(plugin::Plugin& plugin, const MediaFile& input, const std::vector<uint8_t>& edits)
+		// [plugin job thread] Gives a new plugin its audio, which nobody edited yet.
+		void openSource(plugin::Plugin& plugin, const MediaFile& input)
 		{
 			auto* access = plugin::extension<plugin::RandomAccess>(plugin);
 			if (access == nullptr)
@@ -82,6 +82,11 @@ namespace gnubase::engine
 			if (!access->openAudioSource({"audio", std::filesystem::u8path(input.path).stem().u8string(), input.path,
 					input.sampleRate, static_cast<uint32_t>(input.channels), static_cast<uint64_t>(input.length)}))
 				throw std::runtime_error("the extension can't open the audio");
+		}
+
+		// [plugin job thread] Gives a plugin with its audio the edits, if there are any.
+		void loadEdits(plugin::Plugin& plugin, const std::vector<uint8_t>& edits)
+		{
 			if (edits.empty())
 				return;
 			// Without them it would play, and an editor save, the audio as if nobody had edited it.
@@ -213,7 +218,8 @@ namespace gnubase::engine
 			.run(
 				[&]
 				{
-					openSource(plugin, input, edits);
+					openSource(plugin, input);
+					loadEdits(plugin, edits);
 					if (auto* state = plugin::extension<plugin::State>(plugin); edits.empty() && state != nullptr)
 						static_cast<void>(state->saveState(edits, plugin::StateContext::Project));
 					// A plugin that keeps its stereo ports plays mono audio on both sides.
@@ -282,15 +288,9 @@ namespace gnubase::engine
 			std::vector<OfflineProcess> before; // the clip's processes before the extension
 			std::vector<std::string> temporary; // what they render, while the instance lives
 
-			// What the plugin saves before anyone edited anything, for settings without edits.
-			std::vector<uint8_t> unedited() const
-			{
-				const std::scoped_lock lock(mutex);
-				return none;
-			}
-
-			mutable std::mutex mutex;
-			std::vector<uint8_t> none;
+			// What the plugin saves before anyone edited anything, which settings without edits mean. The first
+			// instance fills it on the plugin job thread (make): read it only there, in a later job, or after one.
+			std::shared_ptr<std::vector<uint8_t>> unedited = std::make_shared<std::vector<uint8_t>>();
 		};
 
 		std::mutex mutex;
@@ -314,15 +314,12 @@ namespace gnubase::engine
 			}
 			std::unique_ptr<plugin::remote::RemotePlugin> plugin =
 				engine.pluginHosts().loadHere(pluginOf(engine, input->settings), &host);
-			const std::vector<uint8_t> edits = editsOf(input->settings);
-			openSource(*plugin, file, edits);
-			if (auto* state = plugin::extension<plugin::State>(*plugin); edits.empty() && state != nullptr)
-			{
-				std::vector<uint8_t> none;
-				static_cast<void>(state->saveState(none, plugin::StateContext::Project));
-				const std::scoped_lock lock(input->mutex);
-				input->none = std::move(none);
-			}
+			openSource(*plugin, file);
+			// Before the edits, as an undo can take them all away while the editor is open.
+			if (auto* state = plugin::extension<plugin::State>(*plugin); state != nullptr && input->unedited->empty())
+				if (!state->saveState(*input->unedited, plugin::StateContext::Project))
+					input->unedited->clear();
+			loadEdits(*plugin, editsOf(input->settings));
 			return plugin;
 		}
 	};
@@ -392,13 +389,10 @@ namespace gnubase::engine
 		return m_instances->openEditor(clip.id, false, scale, area);
 	}
 
-	void ExtensionEditors::place(ObjectId clip, const std::optional<plugin::EditorArea>& area, bool shown)
+	void ExtensionEditors::place(ObjectId clip, const std::optional<plugin::EditorArea>& area)
 	{
-		if (m_sessions.count(clip) == 0)
-			return;
-		if (shown)
+		if (m_sessions.count(clip) != 0)
 			m_instances->dockEditor(clip, area);
-		static_cast<void>(m_instances->setEditorShown(clip, shown));
 	}
 
 	bool ExtensionEditors::has(ObjectId clip, uint64_t instance) const
@@ -457,7 +451,7 @@ namespace gnubase::engine
 						throw std::runtime_error("the extension can't save its edits");
 					const std::string text = toBase64(state.data);
 					// A clip that nobody edited yet, on a track with an extension, has no edits stored.
-					if (text != stored && !(stored.empty() && state.data == input->unedited()))
+					if (text != stored && !(stored.empty() && state.data == *input->unedited))
 					{
 						{
 							const std::scoped_lock lock(saved->mutex);
@@ -558,10 +552,11 @@ namespace gnubase::engine
 			session.stored = state;
 			const std::scoped_lock lock(session.saved->mutex);
 			if (state != session.saved->state) // an undo or redo, rather than the plugin's own edit
+				// The plugin may not be made yet, and what it saves without edits not known: the job reads that.
 				m_instances->restoreState(session.slot.id,
-					std::make_shared<const std::vector<uint8_t>>(state.empty()
-							? session.input->unedited()
-							: fromBase64(state).value_or(std::vector<uint8_t>())));
+					state.empty() ? session.input->unedited
+								  : std::make_shared<const std::vector<uint8_t>>(
+										fromBase64(state).value_or(std::vector<uint8_t>())));
 			session.saved->state.reset();
 		}
 		if (ended)
@@ -576,9 +571,10 @@ namespace gnubase::engine
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
 		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
 		const Json clipOnly = objectSchema({{"clip", integer}}, {"clip"});
+		const Json boolean = {{"type", "boolean"}};
 		const Json editorSchema = objectSchema(
-			{{"clip", integer}, {"width", integer}, {"height", integer}, {"docked", {{"type", "boolean"}}}},
-			{"clip", "width", "height", "docked"});
+			{{"clip", integer}, {"width", integer}, {"height", integer}, {"docked", boolean}, {"open", boolean}},
+			{"clip", "width", "height", "docked", "open"});
 		const Json size = {{"type", "integer"}, {"minimum", 1}, {"maximum", 100000}};
 		const Json place = {{"type", "integer"}, {"minimum", -1000000}, {"maximum", 1000000}};
 		const Json areaSchema = objectSchema(
@@ -654,7 +650,8 @@ namespace gnubase::engine
 				"a "
 				"job extension.edit and an undo step; undo and redo give the plugin the edits back that the project "
 				"then "
-				"has. The job's result is the editor's size, and extension.editorOpened follows; an editor that is "
+				"has. The job's result is the editor's size, and open, false if it closed before it was open, as when "
+				"the extension was removed meanwhile; else extension.editorOpened follows; an editor that is "
 				"open "
 				"stays, without the event. The editor closes when its window is closed (extension.editorClosed), the "
 				"extension or its clip is gone or another project opens. With area, a part of the desktop in its "
@@ -681,9 +678,10 @@ namespace gnubase::engine
 					{
 						const plugins::SlotInstances::EditorResult editor = opening->get();
 						Json parameters = {{"clip", id}, {"width", editor.width}, {"height", editor.height},
-							{"docked", editor.docked}};
+							{"docked", editor.docked}, {"open", true}};
 						if (editor.ok && !editor.changed)
 							return parameters;
+						parameters.erase("open");
 						parameters["instance"] = instance;
 						parameters["error"] = editor.ok ? "" : editor.error;
 						return job.command("extension.finishOpenEditor", parameters);
@@ -694,9 +692,9 @@ namespace gnubase::engine
 			{"extension.finishOpenEditor", 1,
 				"Internal end of extension.openEditor's job: announces extension.editorOpened, or "
 				"with an error ends the "
-				"plugin and fails with it. Engine-posted work only.",
+				"plugin and fails with it, unless the editor was closed meanwhile. Engine-posted work only.",
 				objectSchema({{"clip", integer}, {"instance", integer}, {"width", integer}, {"height", integer},
-								 {"docked", {{"type", "boolean"}}}, {"error", {{"type", "string"}}}},
+								 {"docked", boolean}, {"error", {{"type", "string"}}}},
 					{"clip", "instance", "width", "height", "docked", "error"}),
 				editorSchema, false},
 			[&model](CommandContext& context)
@@ -709,13 +707,13 @@ namespace gnubase::engine
 				const bool current = model.extensionEditors().has(clip, editor.at("instance").get<uint64_t>());
 				editor.erase("error");
 				editor.erase("instance");
-				if (!error.empty())
+				if (current && !error.empty())
 				{
-					const std::string problem = current ? model.extensionEditors().problem(clip) : std::string();
-					if (current)
-						model.extensionEditors().close(clip, true);
+					const std::string problem = model.extensionEditors().problem(clip);
+					model.extensionEditors().close(clip, true);
 					throw CommandError(problem.empty() ? error : problem);
 				}
+				editor["open"] = current;
 				if (current)
 					context.emit("extension.editorOpened", editor);
 				return editor;
@@ -726,16 +724,15 @@ namespace gnubase::engine
 				"Puts the open editor of a clip's extension over an area of the desktop, in its pixels, without a "
 				"title "
 				"bar or borders, as the project window's lower zone does (reference manual pp. 707-708), or without "
-				"area makes it a window of its own again; shown false hides it, where it is. An editor that can be "
-				"resized gets the area's size. Does nothing if the editor isn't open or can't be docked "
+				"area makes it a window of its own again. An editor that can be resized gets the area's size. Does "
+				"nothing if the editor isn't open or can't be docked "
 				"(extension.openEditor's docked).",
-				objectSchema({{"clip", integer}, {"area", areaSchema}, {"shown", {{"type", "boolean"}}}}, {"clip"}),
-				clipOnly, false},
+				objectSchema({{"clip", integer}, {"area", areaSchema}}, {"clip"}), clipOnly, false},
 			[&model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const auto clip = parameters.at("clip").get<ObjectId>();
-				model.extensionEditors().place(clip, areaOf(parameters), parameters.value("shown", true));
+				model.extensionEditors().place(clip, areaOf(parameters));
 				return Json{{"clip", clip}};
 			});
 

@@ -298,8 +298,8 @@ namespace gnubase::ui
 		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
 		// by the app, which also brings an open sample editor window to the front.
 		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
-		// Called with the events that a drag moved or copied to other tracks, once it is done, if some came from a
-		// track with an extension that their new track doesn't have (#185, reference manual p. 707).
+		// Called with the events that a drag moved or copied from a track with an extension to one that doesn't have
+		// it, once it is done, if there are any (#185, reference manual p. 707).
 		void onLeftExtension(std::function<void(std::vector<uint64_t>)> listener)
 		{
 			m_leftExtension = std::move(listener);

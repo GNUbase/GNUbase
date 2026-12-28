@@ -921,6 +921,10 @@ TEST_CASE("processing by event: the only user needs no choice, and locks count f
 	const Json byEvent = {{"event", f.event}, {"type", "reverse"}};
 	CHECK(f.run("clip.addProcess", byEvent).at("clip") == f.clip);
 	CHECK(f.clipOf(f.event) == f.clip);
+	Json alone = byEvent; // nor does it need a new version
+	alone["sharedCopies"] = "newVersion";
+	CHECK(f.run("clip.addProcess", alone).at("clip") == f.clip);
+	CHECK(f.clipOf(f.event) == f.clip);
 
 	CHECK_THAT(f.fails("clip.addProcess", {{"type", "reverse"}}), ContainsSubstring("give a clip"));
 	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"event", f.event}, {"type", "reverse"}}),

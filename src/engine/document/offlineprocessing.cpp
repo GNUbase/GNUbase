@@ -613,15 +613,17 @@ namespace gnubase::engine
 
 		// Commands
 
-		// The event that a command's sharedCopies wants a new version of the clip for, or 0 for all that play it.
+		// The event that a command's sharedCopies wants a new version of the clip for, or 0 for all that play it, also
+		// if only the event does.
 		ObjectId newVersionFor(const Project& project, const Clip& clip, const Json& given)
 		{
 			const std::string sharedCopies = given.value("sharedCopies", std::string());
 			require(sharedCopies != "newVersion" || given.contains("event"),
 				"a new version is for one audio event: give the event");
-			require(!given.contains("event") || !sharedCopies.empty() || clipUsers(project, clip.id) <= 1,
-				"choose sharedCopies: newVersion or all");
-			return sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
+			const bool shared = clipUsers(project, clip.id) > 1;
+			require(
+				!given.contains("event") || !sharedCopies.empty() || !shared, "choose sharedCopies: newVersion or all");
+			return shared && sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
 		}
 
 		std::vector<OfflineProcess>::iterator processOf(Clip& clip, const Json& parameters)
@@ -1010,7 +1012,9 @@ namespace gnubase::engine
 			"sampler track or drum pad uses the clip (reference manual pp. 387-388, 575): newVersion gives this "
 			"event a new version of the clip with the processing, whose id is the result's clip and whose processes "
 			"have ids of their own; all processes the clip for all its users. In a shared copy of an audio part, the "
-			"event's counterparts in the other copies get the new version too. A locked event or part or a frozen "
+			"event's counterparts in the other copies get the new version too. The clip's only user keeps it, also "
+			"with "
+			"newVersion. A locked event or part or a frozen "
 			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
 			"counterparts change also in a locked part or on a frozen track. When the clip's length changes, by "
 			"resample, timeStretch or a pitch shift without time correction, the events that play the clip, its "

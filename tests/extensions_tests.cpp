@@ -551,6 +551,117 @@ TEST_CASE("an audio track's extension is that of all its events, also of later o
 	CHECK(same(song.played(clip), times(song.audio, 0.5F)));
 }
 
+TEST_CASE("an undo to no edits in an editor that was opened again leaves nothing to save", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	song.edit(song.clip);
+	song.close(song.clip);
+	const Json edited = song.item("clips", song.clip);
+
+	int undone = 1;
+	SECTION("after the plugin's next edit")
+	{
+		song.edit(song.clip);
+		undone = 2;
+		song.call("history.undo", {{"steps", undone}});
+	}
+	SECTION("before the plugin is there")
+	{
+		std::promise<void> release;
+		static_cast<void>(
+			song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); }));
+		song.call("extension.openEditor", {{"clip", song.clip}});
+		song.call("history.undo");
+		release.set_value();
+		REQUIRE(test::waitForEvent(song.client, "extension.editorOpened"));
+	}
+	const Json history = song.call("history.get");
+	song.close(song.clip);
+	CHECK(song.call("history.get") == history);
+	CHECK(song.item("clips", song.clip).at("media") == song.original);
+	song.call("history.redo", {{"steps", undone}});
+	CHECK(same(song.played(song.clip), times(song.audio, undone == 2 ? 0.25F : 0.5F)));
+	song.call("history.undo", {{"steps", undone - 1}});
+	CHECK(song.item("clips", song.clip) == edited);
+}
+
+TEST_CASE("an event's own other extension stays when its track's is removed", "[integration]")
+{
+	Song song;
+	const std::string own = song.scan("ara");
+	const std::string plugin = song.scan("ara", "vst3");
+	REQUIRE(own != plugin);
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	// It comes from another track, and a process before its extension would have to be rendered without that.
+	const Json other = song.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const auto clip = song.call("clip.add", {{"media", song.original}}).at("clip").at("id").get<int64_t>();
+	const Json event = song.call("audioEvent.add",
+							   {{"track", other}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}})
+						   .at("event")
+						   .at("id");
+	song.run("clip.addProcess", {{"clip", clip}, {"type", "invertPhase"}});
+	song.run("extension.set", {{"clip", clip}, {"plugin", own}});
+	song.edit(clip);
+	song.close(clip);
+	song.call("event.move", {{"events", {event}}, {"track", song.track}});
+	const Json before = song.item("clips", clip);
+	REQUIRE(before.at("processes").at(1).at("settings").at("plugin") == own);
+
+	song.run("extension.setTrack", {{"track", song.track}});
+	CHECK(song.item("clips", clip) == before);
+	CHECK(same(song.played(clip), times(song.audio, -0.5F)));
+	CHECK(song.item("clips", song.clip).at("processes").empty());
+}
+
+TEST_CASE("an extension's editor opens over an area, moves, and becomes a window and back", "[integration]")
+{
+#ifdef _WIN32
+	constexpr bool docks = true;
+#else
+	constexpr bool docks = false; // it is a window of its own
+#endif
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	Json area = {{"x", 100}, {"y", 200}, {"width", 640}, {"height", 320}};
+	const Json editor = song.run("extension.openEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(editor.at("docked") == docks);
+	CHECK(editor.at("open") == true);
+	const auto docked = [&] { return song.run("extension.openEditor", {{"clip", song.clip}}).at("docked"); };
+	CHECK(docked() == docks);
+	area["x"] = 300;
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(docked() == docks);
+	song.call("extension.placeEditor", {{"clip", song.clip}});
+	CHECK(docked() == false);
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(docked() == docks);
+	song.close(song.clip);
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}}); // does nothing without an editor
+	area["width"] = 0;
+	song.fails("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+}
+
+TEST_CASE("opening an editor says when the extension went before the editor was there", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	const EditorCounts editors(song.engine);
+	std::promise<void> release;
+	static_cast<void>(song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); }));
+	const auto job = song.call("extension.openEditor", {{"clip", song.clip}}).at("job").at("id").get<uint64_t>();
+	song.call("history.undo");
+	release.set_value();
+	const Json done = test::waitForJob(song.client, job);
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("open") == false);
+	CHECK(editors.opened == 0);
+}
+
 TEST_CASE("an extension of a track keeps the processes before it, and its edits become permanent", "[integration]")
 {
 	Song song;

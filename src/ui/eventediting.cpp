@@ -2346,25 +2346,28 @@ namespace gnubase::ui
 		std::map<uint64_t, Json> extensions;
 		for (const Json& track : m_project.at("tracks"))
 			extensions[track.at("id").get<uint64_t>()] = track.at("extension");
-		const auto& audio = m_project.at("audioEvents");
-		const bool leaves = std::any_of(audio.begin(), audio.end(),
-			[&](const Json& event)
-			{
-				const Json& extension = extensions[event.at("track").get<uint64_t>()];
-				return !extension.is_null() && event.value("part", uint64_t{0}) == 0 &&
-					std::any_of(byTrack.begin(), byTrack.end(),
-						[&](const auto& onto)
-						{
-							return std::find(onto.second.begin(), onto.second.end(), event.at("id").get<uint64_t>()) !=
-								onto.second.end() &&
-								extensions[onto.first] != extension;
-						});
-			});
+		// The places in events of those that leave a track with an extension, which the result keeps.
+		std::vector<size_t> leaving;
+		for (const Json& event : m_project.at("audioEvents"))
+		{
+			const auto& events = shift.at("events");
+			const auto found = std::find(events.begin(), events.end(), event.at("id"));
+			if (found == events.end() || event.value("part", uint64_t{0}) != 0)
+				continue;
+			const auto place = static_cast<size_t>(found - events.begin());
+			const Json& extension = extensions[event.at("track").get<uint64_t>()];
+			if (!extension.is_null() && extensions[shift.at("tracks").at(place).get<uint64_t>()] != extension)
+				leaving.push_back(place);
+		}
 		edit(command, std::move(shift), copy,
-			[this, leaves](const Json& result)
+			[this, leaving = std::move(leaving)](const Json& result)
 			{
-				if (leaves && m_leftExtension)
-					m_leftExtension(result.at("events").get<std::vector<uint64_t>>());
+				std::vector<uint64_t> left;
+				left.reserve(leaving.size());
+				for (const size_t place : leaving)
+					left.push_back(result.at("events").at(place).get<uint64_t>());
+				if (!left.empty() && m_leftExtension)
+					m_leftExtension(std::move(left));
 			});
 	}
 

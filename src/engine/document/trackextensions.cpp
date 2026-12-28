@@ -67,6 +67,15 @@ namespace gnubase::engine
 			return Json::parse(extension.settings).at("state").get_ref<const std::string&>().empty();
 		}
 
+		// Whether the clip has an extension that the track's new one takes away: another plugin replaces every one, and
+		// none only takes the one the track had, as an event's own other extension stays (p. 707).
+		bool loses(const Clip& clip, const Track& track, const std::string& plugin)
+		{
+			const OfflineProcess* old = extensionOf(clip);
+			return old != nullptr &&
+				(plugin.empty() ? pluginOf(*old) == track.extension.plugin : pluginOf(*old) != plugin);
+		}
+
 		bool playsProcesses(const Clip& clip)
 		{
 			return std::any_of(clip.processes.begin(), clip.processes.end(),
@@ -165,8 +174,7 @@ namespace gnubase::engine
 			TrackExtension extension{
 				parameters.at("plugin").get<std::string>(), parameters.at("name").get<std::string>()};
 			for (const auto& [id, events] : clipsOn(project, track.id))
-				if (const OfflineProcess* old = extensionOf(project.clips.at(id));
-					old != nullptr && pluginOf(*old) != extension.plugin)
+				if (loses(project.clips.at(id), track, extension.plugin))
 				{
 					const auto file = files.find(id);
 					changeClip(project, context, id, events,
@@ -227,7 +235,8 @@ namespace gnubase::engine
 				"for single events (extension.set, extension.remove): an event dragged to another track keeps it as "
 				"its own. plugin is an ARA plugin from plugins.get (its features have ara:supported). Replaces the "
 				"events' other extensions; removing it takes its edits away, and the events play what their other "
-				"processes make of the audio again. Until its first edit in its editor (extension.openEditor) a clip "
+				"processes make of the audio again, while an event's own other extension stays. Until its first edit "
+				"in its editor (extension.openEditor) a clip "
 				"plays the audio it played. Runs as a cancellable job whose result has the track, as one undo step; a "
 				"change of the project meanwhile makes it fail, and a locked event or a frozen track refuses it. Emits "
 				"track.changed, and clip.changed or clip.added and audioEvent.changed.",
@@ -263,8 +272,8 @@ namespace gnubase::engine
 					const Clip& clip = project.clips.at(clipId);
 					for (const ObjectId event : events)
 						requireEditable(project, clip, event);
-					const OfflineProcess* old = extensionOf(clip);
-					if (old == nullptr || pluginOf(*old) == extension.plugin || unedited(*old) || !playsProcesses(clip))
+					if (!loses(clip, found->second, extension.plugin) || unedited(*extensionOf(clip)) ||
+						!playsProcesses(clip))
 						continue;
 					renders.push_back({clipId, project.media.at(clip.sourceMedia), clip.processes});
 					renders.back().stack.pop_back();

@@ -38,10 +38,10 @@ namespace gnubase::ui
 	// it away) and Open in Separate Window, or Open in Lower Zone while the editor is there
 	// (button[control=separateWindow]); and below it the area (.extension-area) that the plugin's editor covers. The
 	// editor is a window of its plugin host process: the panel tells the engine where the area is on the desktop
-	// (extension.placeEditor), and to put the editor off the desktop while something else shows there. On a system
-	// where an editor can't do that, it opens in a window of its own, which the panel says. One editor is open at a
-	// time, that of the clip selected last that has an extension. Use it on the UI thread; the binding and the strings
-	// must outlive it.
+	// (extension.placeEditor), and to put the editor off the desktop while something else shows there, when the area
+	// has the class covered. On a system where an editor can't do that, it opens in a window of its own, which the
+	// panel says. One editor is open at a time, that of the clip selected last that has an extension. Use it on the UI
+	// thread; the binding and the strings must outlive it.
 	class ExtensionPanel final : private Rml::EventListener
 	{
 	public:
@@ -58,6 +58,9 @@ namespace gnubase::ui
 		void update(const SelectedExtension& selected);
 		// Opens the editor of the selection's extension again if the user closed it.
 		void show() { m_dismissed = false; }
+		// Whether an editor covers the area, which then has to follow what no event tells of, such as the order of the
+		// windows.
+		bool docked() const { return m_open && !m_separate && m_docks; }
 
 		// Which of Add Event and Remove Event is on.
 		enum class Mode : uint8_t

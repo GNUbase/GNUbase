@@ -51,6 +51,7 @@ namespace gnubase::ui
 		void restore(WindowId window) override;
 		bool maximized(WindowId window) const override;
 		void setMaximized(WindowId window, bool maximized) override;
+		bool covered(WindowId window, const Rect& area) const override;
 		Size pixelSize(WindowId window) const override;
 		float scale(WindowId window) const override;
 		void setInputTarget(WindowId window, Rml::Context* context) override;

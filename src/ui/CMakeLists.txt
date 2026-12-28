@@ -219,7 +219,8 @@ target_link_libraries(gnubase-ui
 	PUBLIC gnubase-engine RmlUi::RmlUi
 	PRIVATE Freetype::Freetype gnubase-ui-thirdparty lunasvg::lunasvg SDL3::SDL3)
 if(WIN32)
-	target_link_libraries(gnubase-ui PRIVATE comctl32) # SetWindowSubclass, for the system menu's Show Menu Bar
+	# SetWindowSubclass, for the system menu's Show Menu Bar, and a window's visible bounds
+	target_link_libraries(gnubase-ui PRIVATE comctl32 dwmapi)
 elseif(APPLE)
 	target_sources(gnubase-ui PRIVATE macmenubar.h macmenubar.mm)
 	set_source_files_properties(macmenubar.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)

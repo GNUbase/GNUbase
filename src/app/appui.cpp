@@ -1060,7 +1060,7 @@ namespace gnubase::app
 					logging::warning("A Lua event handler of the UI failed: {}", *error);
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
-				const bool follows = m_binding.update();
+				bool follows = m_binding.update();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
 				{
 					if (!it->second.document || it->second.document->GetParentNode() == nullptr ||
@@ -1153,7 +1153,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
-				followExtensions();
+				follows = followExtensions() || follows;
 				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());

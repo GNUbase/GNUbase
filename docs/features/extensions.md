@@ -36,7 +36,8 @@ A track's extension (`Track::extension`, saved with the project) is that of ever
 versions, but not of the events in audio parts (p. 706). `src/engine/document/trackextensions.cpp` keeps it so: after
 every edit, `extendTrackClips` gives the extension to the clips of events that came to the track, such as recorded,
 pasted, imported or moved ones, in the edit's own undo step. A clip that events elsewhere play too gets a new version. An
-event that brings another extension of its own keeps that.
+event that brings another extension of its own keeps that, also when the track's is removed; only another extension for
+the track replaces it.
 
 An extension nobody edited yet plays the audio as it is, so it renders nothing: the clip keeps its file, and the
 extension's `state` is empty until the first edit. Only taking an edited extension away can render, for a clip with
@@ -92,9 +93,12 @@ Audio > Extensions, and Extensions in the event display's context menu, work on 
 Processes (`src/app/appextensions.cpp`):
 
 - An item for each installed extension (`ui::ExtensionsMenu`) activates it for the events and opens its editor. An event
-  whose clip others play too gets a new version of it, so that only the selected events change.
+  whose clip others play too gets a new version of it, so that only the selected events change. The engine decides that
+  (`sharedCopies: newVersion`), as inactive track versions and sampler tracks count too.
 - Open Extension Editor, Make Extension Permanent and Remove Extension from Selected Events, with the key commands
-  `audio.openExtension`, `audio.makeExtensionPermanent` and `audio.removeExtension`.
+  `audio.openExtension`, `audio.makeExtensionPermanent` and `audio.removeExtension`. Making it permanent changes the clip
+  for every event that plays it (p. 705), unless the extension is also that of a track that plays the clip: then the
+  selected event gets a new version.
 
 An event with an extension has a mark in its upper right corner, a track with one before its name. A failed edit shows
 why in a dialog.
@@ -104,11 +108,12 @@ why in a dialog.
 - The inspector's Extension in the Basics section is an audio track's Select Extension, with the same choices.
 - The lower zone's Extension tab (`ui::ExtensionPanel`), which opens with an extension's editor, shows the editor of the
   first selected audio event that has an extension, or else that of the first event of the selected track. One editor is
-  open at a time. While Add Event or Remove Event is on, selecting events in the project window gives them the extension
-  or takes theirs away. Open in Separate Window makes the editor a window of its own, Open in Lower Zone puts it back.
-  While a menu or a dialog shows in front of the panel, or the panel doesn't show, the editor waits off the desktop.
-- After a drag of events from a track with an extension to one without, a question follows (pp. 705, 707): Yes makes the
-  edits permanent, No removes the extension. Escape leaves the events their extension.
+  open at a time. While Add Event or Remove Event is on and the tab shows, selecting events in the project window gives
+  them the extension or takes theirs away. Open in Separate Window makes the editor a window of its own, Open in Lower Zone puts it back.
+  While a menu, a dialog or another window shows in front of the panel, the window is minimized, or the panel doesn't
+  show, the editor waits off the desktop.
+- After a drag of events from a track with an extension to one without, a question about these events follows (pp. 705,
+  707): Yes makes the edits permanent, No removes the extension. Escape leaves the events their extension.
 
 ## Tests
 

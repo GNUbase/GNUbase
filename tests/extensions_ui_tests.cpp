@@ -13,6 +13,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -163,6 +164,22 @@ namespace
 			return !elements(".part-mark.extension[part='" + std::to_string(event) + "']").empty();
 		}
 
+		static std::string row(uint64_t track) { return "#track-list listitem[value='" + std::to_string(track) + "']"; }
+
+		// Drags the event, with the others selected, from one track down or up to another.
+		void drag(uint64_t event, uint64_t from, uint64_t to)
+		{
+			// Left of the mark in the event's upper right corner.
+			const Json mark = elements(".part-mark.extension[part='" + std::to_string(event) + "']").at(0).at("box");
+			const auto middle = [&](uint64_t onto)
+			{
+				const Json box = elements(row(onto)).at(0).at("box");
+				return box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+			};
+			const int x = mark.at("x").get<int>() - 30;
+			app.ui().drag(std::nullopt, {"", 0, ui::Point{x, middle(from)}}, {"", 0, ui::Point{x, middle(to)}}, {});
+		}
+
 		size_t steps() { return app.call("history.get").at("steps").size(); }
 
 		test::TempDir dir;
@@ -254,6 +271,27 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	CHECK(window.text(".extension-message") == "The editor is open in a window of its own.");
 	window.click(separate);
 	REQUIRE(app.waitUntil([&] { return window.text(separate) == "Open in Separate Window"; }));
+
+	// It goes away while another window lies over the panel, or the project window is minimized.
+	const auto covered = [&] { return !window.elements(".extension-area.covered").empty(); };
+	REQUIRE(app.waitUntil([&] { return !covered(); }));
+	ui::Shell& shell = app.shell();
+	const ui::Rect whole = shell.bounds(app.main().id());
+	ui::WindowSpec over;
+	over.hidden = true;
+	over.bounds = whole;
+	const ui::WindowId second = shell.open(over).id();
+	REQUIRE(app.waitUntil(covered));
+	shell.setBounds(second, {whole.x, whole.y, whole.width, whole.height / 4}); // above the lower zone
+	REQUIRE(app.waitUntil([&] { return !covered(); }));
+	shell.setBounds(second, whole);
+	REQUIRE(app.waitUntil(covered));
+	shell.close(second);
+	REQUIRE(app.waitUntil([&] { return !covered(); }));
+	shell.minimize(app.main().id());
+	REQUIRE(app.waitUntil(covered));
+	shell.restore(app.main().id());
+	REQUIRE(app.waitUntil([&] { return !covered(); }));
 #else
 	// No editor can be in the panel on this system.
 	REQUIRE(app.waitUntil(
@@ -272,10 +310,33 @@ TEST_CASE("the Extension panel shows the selected event's editor, in the lower z
 	CHECK(!window.elements(add).at(0).at("attributes").contains("checked"));
 	// Its editor's edit first, which a job makes.
 	REQUIRE(app.waitUntil([&] { return window.steps() == before + 4; }));
+	// But not while the panel is hidden.
+	app.appUi().docking().setVisible("project", "lower", false);
+	window.display.select({});
+	app.shell().step(std::chrono::milliseconds(0));
+	window.display.select({window.events[1]});
+	CHECK(!app.waitUntil([&] { return !window.marked(window.events[1]); }, std::chrono::milliseconds(500)));
+	app.appUi().docking().setVisible("project", "lower", true);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.steps() == before + 4);
+	std::atomic<int> opened{0};
+	const engine::Listener listener(app.engine(),
+		[&opened](const engine::Event& event)
+		{
+			if (event.name == "job.finished" && event.data.at("job").at("kind") == "extension.openEditor")
+				++opened;
+		});
 	window.display.select({window.events[0]});
 	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
 	CHECK(window.marked(window.events[1]));
 	window.click(remove);
+	// The editor of the extension it removed didn't open, and does once the event has one again.
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "No Extension"; }));
+	CHECK(opened == 0);
+	const size_t removed = window.steps();
+	window.pick(field, window.plugin);
+	REQUIRE(app.waitUntil([&] { return window.steps() == removed + 2; })); // with the edit in its editor
+	REQUIRE(app.waitUntil([&] { return opened == 1; }));
 
 	// Make Extension Permanent in the info line.
 	window.display.select({window.events[1]});
@@ -293,7 +354,7 @@ TEST_CASE(
 	window.scan();
 	app.appUi().docking().setVisible("project", "left", true);
 	const uint64_t other = window.addTrack();
-	const auto row = [](uint64_t track) { return "#track-list listitem[value='" + std::to_string(track) + "']"; };
+	const auto row = [](uint64_t track) { return Window::row(track); };
 	REQUIRE(app.waitUntil([&] { return !window.elements(row(other)).empty(); }));
 	window.click(row(window.track) + " .track-name");
 	const std::string list = ".inspector select[control=extension]";
@@ -321,16 +382,7 @@ TEST_CASE(
 	// Dragged to the track without it, the events keep the edits or lose them, as the user says.
 	const auto dragAway = [&](uint64_t event)
 	{
-		// Left of the mark in the event's upper right corner, half a track down.
-		const Json mark = window.elements(".part-mark.extension[part='" + std::to_string(event) + "']").at(0).at("box");
-		const auto middle = [&](uint64_t track)
-		{
-			const Json box = window.elements(row(track)).at(0).at("box");
-			return box.at("y").get<int>() + (box.at("height").get<int>() / 2);
-		};
-		const int x = mark.at("x").get<int>() - 30;
-		app.ui().drag(
-			std::nullopt, {"", 0, ui::Point{x, middle(window.track)}}, {"", 0, ui::Point{x, middle(other)}}, {});
+		window.drag(event, window.track, other);
 		REQUIRE(app.waitUntil([&] { return window.visible("#bounce-extension-dialog"); }));
 		CHECK(window.item("audioEvents", event).at("track") == other);
 		CHECK(window.visible("#bounce-extension-dialog .message"));
@@ -348,4 +400,89 @@ TEST_CASE(
 	window.pick(list, "");
 	REQUIRE(app.waitUntil([&] { return window.item("tracks", window.track).at("extension").is_null(); }));
 	REQUIRE(app.waitUntil([&] { return !window.visible(row(window.track) + " .track-extension"); }));
+}
+
+TEST_CASE("Make Extension Permanent is for every event that plays the clip, a new extension for one", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	window.showInfoLine();
+	const std::string field = "#info-line select[field=extension]";
+	const auto job = [&](const std::string& command, const Json& parameters)
+	{
+		const uint64_t id = app.call(command, parameters).at("job").at("id").get<uint64_t>();
+		REQUIRE(app.waitUntil([&] { return app.call("job.get", {{"job", id}}).at("job").at("state") == "done"; }));
+	};
+	const auto clipOf = [&](uint64_t event) { return window.item("audioEvents", event).at("clip").get<uint64_t>(); };
+
+	// Two events play one clip with an extension (reference manual p. 705).
+	job("extension.set", {{"clip", window.clip}, {"plugin", window.plugin}});
+	const Json rendered = window.item("clips", window.clip).at("media");
+	window.display.select({window.events[0]});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "GNUbase Test ARA"; }));
+	window.pick(field, "permanent");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]) && !window.marked(window.events[1]); }));
+	for (const uint64_t event : window.events)
+	{
+		CHECK(clipOf(event) == window.clip);
+		CHECK(window.processesOf(event).empty());
+	}
+	CHECK(window.item("clips", window.clip).at("media") == rendered);
+
+	// An event whose clip only an inactive version plays too gets a new version of it, without a question.
+	const auto lone = window.addTrack();
+	const Json media = window.item("clips", window.clip).at("media");
+	const uint64_t clip = app.call("clip.add", {{"media", media}}).at("clip").at("id").get<uint64_t>();
+	const uint64_t event =
+		app.call("audioEvent.add", {{"track", lone}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 48000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	app.call("trackVersion.duplicate", {{"tracks", {lone}}});
+	uint64_t active = 0;
+	const Json project = app.call("project.get");
+	for (const Json& each : project.at("audioEvents"))
+		if (each.at("track") == lone)
+			active = each.at("id").get<uint64_t>();
+	REQUIRE(active != 0);
+	CHECK(active != event);
+	REQUIRE(app.waitUntil([&] { return window.display.audioEventSpans().size() == 3; }));
+	window.display.select({active});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, field) == "No Extension"; }));
+	window.pick(field, window.plugin);
+	REQUIRE(app.waitUntil([&] { return window.marked(active); }));
+	CHECK(clipOf(active) != clip);
+	CHECK(window.item("clips", clip).at("processes").empty());
+}
+
+TEST_CASE("the question after a drag is only for the events that left a track with an extension", "[ui]")
+{
+	Window window;
+	test::UiApp& app = window.app;
+	window.scan();
+	const uint64_t second = window.addTrack();
+	const uint64_t third = window.addTrack();
+	const uint64_t own = window.addEvent(second, 0);
+	const auto job = [&](const std::string& command, const Json& parameters)
+	{
+		const uint64_t id = app.call(command, parameters).at("job").at("id").get<uint64_t>();
+		REQUIRE(app.waitUntil([&] { return app.call("job.get", {{"job", id}}).at("job").at("state") == "done"; }));
+	};
+	job("extension.set", {{"event", own}, {"plugin", window.plugin}, {"sharedCopies", "newVersion"}});
+	job("extension.setTrack", {{"track", window.track}, {"plugin", window.plugin}});
+	REQUIRE(app.waitUntil([&] { return window.marked(own) && window.marked(window.events[0]); }));
+	REQUIRE(app.waitUntil([&] { return !window.elements(Window::row(third)).empty(); }));
+
+	window.display.select({window.events[0], own});
+	app.shell().step(std::chrono::milliseconds(0));
+	window.drag(window.events[0], window.track, second);
+	REQUIRE(app.waitUntil([&] { return window.visible("#bounce-extension-dialog"); }));
+	CHECK(window.item("audioEvents", window.events[0]).at("track") == second);
+	CHECK(window.item("audioEvents", own).at("track") == third);
+	window.click("#bounce-extension-dialog button[result=no]");
+	REQUIRE(app.waitUntil([&] { return !window.marked(window.events[0]); }));
+	CHECK(window.processesOf(window.events[0]).empty());
+	CHECK(!app.waitUntil([&] { return !window.marked(own); }, std::chrono::milliseconds(300)));
+	CHECK(window.processesOf(own).size() == 1);
 }

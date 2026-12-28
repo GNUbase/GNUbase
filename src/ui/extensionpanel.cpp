@@ -97,7 +97,8 @@ namespace gnubase::ui
 		const bool same = selected.clip == m_shown.clip && selected.plugin == m_shown.plugin;
 		if (selected.clip != 0 && area && (!same || (!m_open && !m_dismissed)))
 			open(selected, *area);
-		if (!m_open || m_separate || !m_docks)
+		place->SetClass("covered", docked() && !area);
+		if (!docked())
 			return;
 		// Something shows in front of the panel, or the panel is hidden: the editor waits off the desktop, since
 		// hiding it would make some plugins build their view anew.
@@ -149,7 +150,8 @@ namespace gnubase::ui
 		if (m_job == 0 || job.at("id") != m_job || job.at("state") == "running")
 			return;
 		m_job = 0;
-		if (job.at("state") != "done")
+		// An editor can close before it opened, as when the extension is removed: no event tells of that.
+		if (job.at("state") != "done" || job.at("result").at("open") != true)
 			failed(m_shown.clip);
 	}
 
@@ -187,9 +189,9 @@ namespace gnubase::ui
 			flag(button, "disabled", !m_open || !m_docks);
 		}
 		if (Rml::Element* message = element(".extension-message"))
-			message->SetInnerRML(m_open && !window ? Rml::String()
-												   : Rml::StringUtilities::EncodeRml(m_strings.text(
-														 m_open ? "extension.inWindow" : "extension.selectEvent")));
+			message->SetInnerRML(docked() ? Rml::String()
+										  : Rml::StringUtilities::EncodeRml(m_strings.text(
+												m_open ? "extension.inWindow" : "extension.selectEvent")));
 	}
 
 	void ExtensionPanel::ProcessEvent(Rml::Event& event)

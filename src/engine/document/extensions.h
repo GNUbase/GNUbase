@@ -75,9 +75,8 @@ namespace gnubase::engine
 		// With an area of the desktop, a new editor is docked over it if its host process can.
 		plugins::SlotInstances::PendingEditor open(
 			const Clip& clip, double scale, const std::optional<plugin::EditorArea>& area);
-		// Docks the clip's open editor over the area, or without one makes it a window of its own, and shows or hides
-		// it.
-		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area, bool shown);
+		// Docks the clip's open editor over the area, or without one makes it a window of its own.
+		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area);
 		// Whether that instance is still the clip's.
 		bool has(ObjectId clip, uint64_t instance) const;
 		// Why the clip's plugin couldn't be made, or an empty string.
