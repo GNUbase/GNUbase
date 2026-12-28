@@ -784,7 +784,8 @@ namespace gnubase::engine
 			OfflinePlugin(Engine& engine, const std::string& id, uint32_t channels) : m_hosts(engine.pluginHosts())
 			{
 				const std::optional<plugins::PluginRef> ref = engine.pluginManager().ref(id);
-				require(ref.has_value(), "plugin " + id + " isn't installed");
+				if (!ref)
+					throw CommandError("plugin " + id + " isn't installed");
 				if (processors::findBuiltinPlugin(id) != nullptr)
 				{
 					m_plugin = processors::BuiltinFactory(channels).create(id, m_host);
@@ -804,7 +805,7 @@ namespace gnubase::engine
 					if (m_plugin != nullptr)
 					{
 						m_plugin->deactivate();
-						m_plugin.reset();
+						m_plugin = nullptr;
 					}
 				};
 				try
@@ -890,7 +891,7 @@ namespace gnubase::engine
 		{
 			const std::string id = settings.at("plugin").get<std::string>();
 			const auto channels = static_cast<uint32_t>(stage.channels());
-			const size_t channelCount = static_cast<size_t>(channels);
+			const auto channelCount = static_cast<size_t>(channels);
 			OfflinePlugin holder(engine, id, channels);
 			plugin::Plugin& plugin = holder.plugin();
 			const std::vector<uint8_t> state =
@@ -930,9 +931,11 @@ namespace gnubase::engine
 			require(outputs.ports[outputs.main].buffer.channelCount >= channels,
 				"the plugin " + id + " doesn't play " + std::to_string(channels) + " channels");
 			std::vector<plugin::AudioBuffer> inputBuffers;
+			inputBuffers.reserve(inputs.ports.size());
 			for (PluginPort& port : inputs.ports)
 				inputBuffers.push_back({port.channels.data(), port.buffer.channelCount, 0});
 			std::vector<plugin::AudioBuffer> outputBuffers;
+			outputBuffers.reserve(outputs.ports.size());
 			for (PluginPort& port : outputs.ports)
 				outputBuffers.push_back({port.channels.data(), port.buffer.channelCount, 0});
 
@@ -951,10 +954,10 @@ namespace gnubase::engine
 			plugin::EventList eventsOut(64);
 			plugin::TransportSegment segment;
 			segment.transport.flags = plugin::Transport::Playing;
-			plugin::AudioBuffer* const inputArray = inputBuffers.data();
+			const plugin::AudioBuffer* const inputArray = inputBuffers.data();
 			plugin::AudioBuffer* const outputArray = outputBuffers.data();
 			require(plugin.startProcessing(), "the plugin " + id + " can't start processing");
-			time::Samples skipped = static_cast<time::Samples>(latency);
+			auto skipped = static_cast<time::Samples>(latency);
 			time::Samples collected = 0;
 			std::vector<float> read;
 			for (time::Samples fed = 0; fed < totalFeed;)
@@ -964,8 +967,9 @@ namespace gnubase::engine
 				for (PluginPort& port : inputs.ports)
 					for (uint32_t c = 0; c < port.buffer.channelCount; ++c)
 						std::fill(port.channels[c], port.channels[c] + count, 0.0F);
-				const time::Samples real =
-					fed < sectionFrames ? std::min<time::Samples>(sectionFrames - fed, count) : 0;
+				const time::Samples real = fed < sectionFrames
+					? std::min<time::Samples>(sectionFrames - fed, static_cast<time::Samples>(count))
+					: 0;
 				if (real > 0)
 				{
 					read.resize(static_cast<size_t>(real) * channelCount);
@@ -2076,9 +2080,9 @@ namespace gnubase::engine
 				Json settings = normalizedSettings(
 					process.type, parameters.value("settings", Json::object()), media.channels, media.length, &project);
 				checkPluginProcess(engine, process.type, settings);
-				require(!(hasExtend && process.type == "plugin" && settings.at("tail").get<double>() > 0.0 &&
-							parameters.at("extend").get<double>() > 0.0),
-					"a tail and an extended process range can't be used together");
+				const bool tailed = hasExtend && process.type == "plugin" && settings.at("tail").get<double>() > 0.0 &&
+					parameters.at("extend").get<double>() > 0.0;
+				require(!tailed, "a tail and an extended process range can't be used together");
 				if (process.type == "envelope")
 				{
 					std::vector<Json> points;

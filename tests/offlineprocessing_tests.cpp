@@ -2069,7 +2069,7 @@ TEST_CASE("a plugin process renders its audio with its parameters and state", "[
 	CHECK(process.at("end") == g_frames);
 	CHECK(process.at("inputLength") == g_frames);
 	CHECK(process.at("outputLength") == g_frames);
-	const float minusSix = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	const auto minusSix = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
 	CHECK(near(f.played(), times(audio, minusSix), 1e-6F));
 
 	// A state sets the plugin's values first, then the parameters on top of it.
@@ -2185,7 +2185,7 @@ TEST_CASE("a process on an event takes the event's section, and extend widens it
 		CHECK(process.at("inputLength") == end - start);
 		CHECK(process.at("outputLength") == end - start);
 	};
-	const float factor = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+	const auto factor = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
 
 	SECTION("by default only the event's section is processed")
 	{
