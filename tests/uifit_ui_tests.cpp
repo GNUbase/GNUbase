@@ -102,23 +102,14 @@ namespace
 	// The tooltip's text with the mouse resting on the element.
 	std::string tooltip(test::UiApp& app, const std::string& selector)
 	{
-		app.ui().move(std::nullopt, {"#menu-bar", 0, ui::Point{1, 1}});
-		step(app);
-		const auto shown = [&app]() -> std::string
+		app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+		const auto shown = [&app]
 		{
-			for (const Json& each : app.ui().dom(std::nullopt, "tooltip.shown", 0).at("elements"))
-				return each.value("text", std::string());
-			return {};
+			const Json found = app.ui().dom(std::nullopt, "tooltip", 0).at("elements");
+			return !found.empty() && found.at(0).at("visible") == true;
 		};
-		CHECK(app.waitUntil(
-			[&]
-			{
-				// Again in every step: what arrives late can move the element from under the mouse. A move over the
-				// same element doesn't start its tooltip's wait anew.
-				app.ui().move(std::nullopt, {selector, 0, std::nullopt});
-				return !shown().empty();
-			}));
-		return shown();
+		REQUIRE(app.waitUntil(shown));
+		return app.ui().dom(std::nullopt, "tooltip", 0).at("elements").at(0).at("text").get<std::string>();
 	}
 
 	void openSections(test::UiApp& app)
@@ -298,8 +289,9 @@ TEST_CASE("the labels and lists of the inspector show on one line, cut off ones 
 	one(app, select).ScrollIntoView();
 	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, select).find(name) != std::string::npos; }));
 	step(app);
+	// RmlUi lays out a list's selected text when it draws the list, and only then is the text cut off.
+	app.screenshot("uifit-inspector-" + language + (dpRatio > 1.0F ? "-150" : ""), {600, 400});
 	CHECK_THAT(tooltip(app, select), ContainsSubstring(name));
-	app.screenshot("uifit-inspector-" + language + (dpRatio > 1.0F ? "-150" : ""), {1000, 684});
 }
 
 TEST_CASE("zero-padded positions fit their displays (#3162)", "[ui]")
