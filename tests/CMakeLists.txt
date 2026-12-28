@@ -28,10 +28,8 @@ target_compile_definitions(gnubase-testutils PRIVATE
 	$<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 gnubase_target_defaults(gnubase-testutils)
 
-# Tests, and the app they start, keep their user settings in the build, never in the user's own settings folder, and
-# never scan the machine's installed plugins, which the app would do at its start.
-set(settingsEnvironment
-	"GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output/settings;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1")
+# Tests, and the app they start, keep their user settings in the build, never in the user's own settings folder.
+set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output/settings")
 
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
@@ -509,7 +507,7 @@ endif()
 # Every tests/lua/*.lua is a ctest test that the app runs headless; its test cases use gnubase.test (the Lua API
 # reference, docs/api-reference.md). They run in the source folder, so a failure names tests/lua/<file>.lua and the
 # line. Sanitizer builds run them too, with the app built under the same sanitizers, so building gnubase-tests builds
-# the app.
+# the app. As in gnubase-tests (testutils.cpp), the machine's installed plugins are never scanned.
 add_dependencies(gnubase-tests gnubase)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/output")
 file(GLOB luaTests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lua/*.lua")
@@ -517,7 +515,7 @@ foreach(luaTest IN LISTS luaTests)
 	file(RELATIVE_PATH script "${PROJECT_SOURCE_DIR}" "${luaTest}")
 	add_test(NAME "${script}" COMMAND gnubase --headless --script "${script}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 	set_tests_properties("${script}" PROPERTIES LABELS "integration;lua" TIMEOUT 300 ENVIRONMENT
-		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;${settingsEnvironment}")
+		"GNUBASE_GOLDEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/golden;GNUBASE_TEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/output;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1;${settingsEnvironment}")
 endforeach()
 
 # Every tests/lua/ui/*.lua is a UI test in Lua (#208), which gnubase-tests runs in the app's UI (tests/uiapp_tests.cpp),
