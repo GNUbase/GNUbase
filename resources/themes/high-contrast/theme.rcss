@@ -2335,7 +2335,7 @@
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
-	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
 	{
 		font-size: 11dp;
 	}

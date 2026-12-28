@@ -1541,6 +1541,8 @@ TEST_CASE("a move of an unselected event with a Focus filter on released outside
 TEST_CASE("a press anywhere in the window ends a gesture whose mouseup never came, without its effect", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	const int outside = f.middle(".midi-editor-toolbar");
 	const ui::Point grip = f.grip(f.low);
 	const int spare = f.spare();
@@ -2711,6 +2713,8 @@ TEST_CASE("the list editor's toolbar quantizes the selected notes and chooses th
 TEST_CASE("the list editor's event display snaps to the project's snap settings while snap is on", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	// A two-bar part, so that the event display shows two bars and a drag of half its width is a bar.
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
 	REQUIRE(f.app.waitUntil(

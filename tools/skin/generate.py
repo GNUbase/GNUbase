@@ -1553,8 +1553,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("menubar button", {"decorator": "none", "color": c["text"]}),
         ("menubar button:hover", {"decorator": skin("menu-item-hover")}),
         # The transport's locators, punch points and amounts smaller than its positions, so that all sections fit 1280 dp
-        # and so are the ruler tracks' offsets, to fit the track list's default controls area
-        (".transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset",
+        # and so are the ruler tracks' offsets, to fit the track list's default controls area, and the list
+        # editor's positions, to leave its value display room in the editor window's default size
+        (".transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, "
+         ".list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]",
          {"font-size": f"{sizes['small']}dp"}),
         ("menuitem .menu-keys", {"color": c["textMuted"]}),
         (".name-tag", {"color": c["textMuted"], "border-color": c["border"], "font-size": f"{sizes['extraSmall']}dp"}),
