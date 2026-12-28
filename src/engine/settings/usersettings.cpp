@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/media/video.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/controllernames.h"
 #include "engine/midi/devices.h"
@@ -1723,6 +1724,20 @@ namespace gnubase::engine::settings
 				{"transport.returnToStart",
 					"Whether the cursor returns to where playback started on stop (transport.set returnToStart).",
 					Json{{"type", "boolean"}}, false},
+				{"transport.videoFollowsEditing",
+					"Whether Video Follows Editing is on (transport.set videoFollowsEditing, reference manual p. "
+					"1534): the "
+					"project cursor and the video follow each edit.",
+					Json{{"type", "boolean"}}, false},
+				{"video.settings",
+					"The video output and player settings (video.get and video.set, reference manual pp. 1531-1533), "
+					"the "
+					"same in every project: the active video output device, the video offset in milliseconds, the "
+					"color spaces "
+					"of the output device and of the project's video files, whether the video player window shows the "
+					"timecode "
+					"and where, and the window's size and aspect ratio mode.",
+					videoSettingsSchema(), toJson(VideoSettings{})},
 				{"transport.startMode", "Where playback starts (transport.set startMode).",
 					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},
 					"cursor"},

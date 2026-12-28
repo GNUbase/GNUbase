@@ -366,6 +366,8 @@ namespace gnubase::engine
 					media.erase(clip.media);
 					media.erase(clip.sourceMedia);
 				}
+			for (const auto& [id, event] : m_project.videoEvents)
+				media.erase(event.media);
 			media.erase(0); // no source file
 			return media;
 		};
