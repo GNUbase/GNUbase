@@ -4058,6 +4058,8 @@ namespace gnubase::app
 										video = &item.at("video");
 								if (video == nullptr)
 									return;
+								m_shell.setMaximized(
+									m_videoPlayerWindow, false); // a maximized window ignores set bounds
 								ui::Rect bounds = m_shell.bounds(m_videoPlayerWindow);
 								bounds.width = static_cast<int>(video->at("width").get<double>() * scale);
 								bounds.height = static_cast<int>(video->at("height").get<double>() * scale);

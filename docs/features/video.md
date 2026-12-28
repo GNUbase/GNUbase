@@ -90,8 +90,8 @@ and Double Size run UI commands that send `video.set` with `playerSize` and resi
 size is already set, and its Aspect Ratio submenu sets `playerAspect` with None, Internal and External (p. 1533).
 `AppUi::applyVideoPlayerSize` resizes the window to the playing video's own size at the size mode's scale when the
 window opens without saved bounds, and only when a size changes, so an aspect ratio item keeps the size the user dragged
-the window to; a reopened window keeps its saved bounds. The Add Track dialog has a Video page (`Name`, `Count`,
-[add-track.md](add-track.md)).
+the window to; a reopened window keeps its saved bounds. It restores a maximized window before it sets the size. The Add
+Track dialog has a Video page (`Name`, `Count`, [add-track.md](add-track.md)).
 
 ## Not yet
 
@@ -123,7 +123,9 @@ maintainer's decision.
   Editing's check mark, the no-picture message, the timecode hidden without Show Timecode and visible in the chosen
   corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the
   context menu's checked size and aspect ratio items with its Aspect Ratio submenu, the chosen window size, an aspect
-  ratio item keeping it, choosing the same size again after a drag, and a reopened window keeping a dragged size.
+  ratio item keeping it, choosing the same size again after a drag, a reopened window keeping a dragged size, a
+  maximized window restored when a size is chosen, and the window, its title and its context menu translated in pseudo
+  mode.
 - `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their non-ASCII media
   file.
 - `tests/eventediting_tests.cpp`: video events drawn but not selectable, with Select All and Delete still editing the

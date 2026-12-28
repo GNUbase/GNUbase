@@ -1365,6 +1365,7 @@
 	"help.transportTimeDisplays": "The project cursor position in two time formats. Choose a format, or exchange the two.",
 	"help.transportTimeFormat": "Chooses the format of this time display: bars and beats, seconds, timecode, samples or frames.",
 	"help.unlockRecord": "Unlocks recording, so that stopping and punching out don't ask first.",
+	"help.videoFollowsEditing": "Switches Video Follows Editing on or off, so that the video follows the edit position.",
 	"help.videoPlayer": "The video player window shows the video that plays at the project cursor and the frame's timecode when the video settings (video.get) say so; right-click the frame area for the window's size and aspect ratio mode.",
 	"help.windowLayoutMenu": "Shows or hides the window's menu bar, its zones, and its info, overview and status lines and transport bar.",
 	"help.zoom": "Zooms the project window: in, out, to the whole project or to the selection, and back through the zoom history.",

@@ -8,9 +8,11 @@
 
 #include "engine/engine.h"
 #include "testutils/moviefiles.h"
+#include "testutils/pseudoaudit.h"
 #include "testutils/tempfolder.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/pseudolocale.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -238,6 +240,30 @@ TEST_CASE("the video player window resizes to the chosen size, keeps it when the
 	CHECK(app.shell().bounds(app.appUi().videoPlayerWindow()).size() == ui::Size{500, 300});
 }
 
+TEST_CASE("choosing a video player size restores a maximized window and applies the size (#198)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const auto avi = dir.path() / "clip.avi";
+	test::writeBytes(avi, test::makeAvi(320, 240, 1, 25, 100));
+	const uint64_t media = app.call("media.add", {{"path", avi.u8string()}}).at("media").at("id").get<uint64_t>();
+	const uint64_t track =
+		app.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	app.call("videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}});
+	app.keys().run("window.videoPlayer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().videoPlayerWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().videoPlayerWindow();
+	REQUIRE(app.waitUntil([&] { return app.shell().bounds(window).size() == ui::Size{320, 240}; }));
+	// A maximized window ignores new bounds until it is restored, so choosing a size restores it first.
+	app.shell().setMaximized(window, true);
+	if (!app.shell().maximized(window))
+		SKIP("this window system cannot maximize windows");
+	chooseVideoMenuItem(app, window, "#video-menu menuitem[command='video.playerSizeDouble']");
+	REQUIRE(app.waitUntil(
+		[&] { return !app.shell().maximized(window) && app.shell().bounds(window).size() == ui::Size{640, 480}; }));
+}
+
 TEST_CASE("undoing videoEvent.add shows the no-video text in the video player window (#198)", "[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -268,6 +294,43 @@ TEST_CASE("undoing videoEvent.add shows the no-video text in the video player wi
 			const Json found = elements(app, window, "#video-timecode");
 			return found.size() == 1 && found[0].value("text", std::string()) == "No video plays at the project cursor";
 		}));
+}
+
+TEST_CASE("the video player window and its menu have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1000, 700}, true);
+	app.appUi().showProject();
+	app.keys().run("window.videoPlayer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().videoPlayerWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().videoPlayerWindow();
+	const auto translated = [&](const std::string& selector)
+	{
+		const Json found = elements(app, window, selector);
+		REQUIRE(found.size() == 1);
+		INFO(found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#video-picture-missing");
+			return found.size() == 1 &&
+				found[0].value("text", std::string()) == ui::pseudoLocalize("Kuhbeat can't show the picture yet");
+		}));
+	translated("#video-area");
+	const ui::Window* opened = app.shell().find(window);
+	REQUIRE(opened != nullptr);
+	CHECK(opened->title().find(ui::pseudoLocalize("Video Player")) != std::string::npos);
+	openVideoMenu(app, window);
+	app.ui().move(window, {"#video-aspect-submenu", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#video-menu menuitem[parameters*='external']");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	translated("#video-menu");
 }
 
 TEST_CASE("a video track's controls in the track list set its mute, lock, thumbnails and frame numbers (#198)", "[ui]")

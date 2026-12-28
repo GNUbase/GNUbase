@@ -932,7 +932,7 @@
 		<menuitem id="link-toggle" command="link.toggle" data-i18n="menu.transport.link">Ableton Link</menuitem>
 		<menuitem id="link-start-stop" command="link.toggleStartStopSync" data-i18n="menu.transport.linkStartStopSync">Ableton Link Start Stop Sync</menuitem>
 		<menuseparator/>
-		<menuitem id="video-follows-editing" command="transport.toggle" parameters='{"setting": "videoFollowsEditing"}' data-i18n="menu.transport.videoFollowsEditing">Video Follows Editing</menuitem>
+		<menuitem id="video-follows-editing" data-i18n-help="help.videoFollowsEditing" command="transport.toggle" parameters='{"setting": "videoFollowsEditing"}' data-i18n="menu.transport.videoFollowsEditing">Video Follows Editing</menuitem>
 		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
 		<menuseparator/>
 		<menuitem type="toggle" toggle="transportBar" key-command="window.transportBar" data-i18n="windowLayout.transportBar"/>
