@@ -511,9 +511,9 @@
 	"notices.missingMedia": "Fehlende Mediendateien",
 	"nudge.linkGrid": "Mit Raster verknüpfen",
 	"nudge.linkPrimaryTimeFormat": "Mit primärem Zeitformat verknüpfen",
+	"plugin.builtIn": "Integriert",
 	"preferences.language": "Sprache (nach einem Neustart)",
 	"preferences.linkSendPanners": "Panner-Verknüpfung für neue Spuren einschalten",
-	"plugin.builtIn": "Integriert",
 	"project.window": "Projekt",
 	"projectError.title": "Projektfehler",
 	"selection.tracks": {
