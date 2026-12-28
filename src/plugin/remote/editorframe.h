@@ -24,6 +24,10 @@ namespace gnubase::plugin::remote
 		virtual void frameResized(uint32_t width, uint32_t height) = 0;
 		// The user closed the frame, which stays until its owner destroys it.
 		virtual void frameClosed() = 0;
+		// The frame is now on a monitor of this scale. Only of a frame that setScales(true) made.
+		virtual void frameScaled(double scale) = 0;
+		// A key press or release that the editor doesn't use.
+		virtual void frameKey(const KeyEvent& key) = 0;
 
 	protected:
 		~EditorFrameListener() = default;
@@ -55,6 +59,16 @@ namespace gnubase::plugin::remote
 		// own again; it stays hidden or shown. width and height become the content's size. False if the system can't:
 		// only Windows' frames do so far.
 		virtual bool dock(const EditorArea* /*area*/, uint32_t& /*width*/, uint32_t& /*height*/) { return false; }
+
+		// The scale of the monitor it is on, for an editor that draws at a scale: 1.0 where the OS scales the views.
+		virtual double scale() const { return 1.0; }
+		// Whether the editor draws at the scale it was given, so that its sizes are the monitor's pixels; otherwise
+		// the OS scales the frame as a whole. Before window() becomes the editor's parent, as it changes the window.
+		// Returns whether threadContext() is another one now, which an editor made before doesn't fit.
+		virtual bool setScales(bool /*scales*/) { return false; }
+		// While it lives, this thread sees windows and sizes as the frame does: around calls of the plugin, which
+		// makes its windows in them.
+		virtual std::shared_ptr<void> threadContext() const { return {}; }
 	};
 
 	// Makes a hidden frame with a title for an editor of a window API; null if the host has none for it.
