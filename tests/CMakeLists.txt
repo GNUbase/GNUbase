@@ -9,6 +9,7 @@ add_library(gnubase-testutils STATIC
 	testutils/moviefiles.h
 	testutils/pseudoaudit.h
 	testutils/schemaguards.h
+	testutils/singing.h
 	testutils/slowframe.h
 	testutils/stopandjoin.h
 	testutils/tempfolder.cpp testutils/tempfolder.h
@@ -244,6 +245,7 @@ add_executable(gnubase-tests
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	pitchsegments_tests.cpp
 	playback_tests.cpp
 	plugin_api_tests.cpp
 	pointers_ui_tests.cpp

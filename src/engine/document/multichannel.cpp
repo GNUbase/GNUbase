@@ -10,6 +10,7 @@
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -486,6 +487,8 @@ namespace gnubase::engine
 							require(event.part == 0, "the tracks' events must not be in audio parts");
 							require(!warped(project.clips.at(event.clip)),
 								"the tracks' events must not be warped: in musical mode or with warp markers");
+							require(!playsPitchEdits(project.clips.at(event.clip), event),
+								"the tracks' events must not have pitch edits: flatten them first");
 							auto& events = positions[{
 								event.lane, time::toSamples(event.position, project.tempo, project.sampleRate)}];
 							events.resize(count);

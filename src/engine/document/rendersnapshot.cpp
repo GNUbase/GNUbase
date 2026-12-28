@@ -8,6 +8,7 @@
 #include "engine/document/chordtrack.h"
 #include "engine/document/layered.h"
 #include "engine/document/modulators.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
@@ -731,17 +732,16 @@ namespace gnubase::engine
 			return pitch;
 		}
 
-		// An event of a warped clip, or one that global transposition shifts, plays a media file of its own
-		// (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve where its
-		// audio plays.
-		// ponytail: its own fades keep their length in clip frames, whatever the stretch there.
+		// An event of a warped clip, or one that global transposition or its clip's pitch edits shift, plays a file of
+		// its own (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve
+		// where its audio plays. ponytail: its own fades keep their length in clip frames, whatever the stretch there.
 		void warpEvent(const Project& project, const AudioEvent& event, std::vector<dsp::WarpPoint> map,
 			std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot, RenderAudioEvent& render)
 		{
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				stretchAlgorithm(clip.warp), std::move(pitch)};
+				playedAlgorithm(clip, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -2238,15 +2238,13 @@ namespace gnubase::engine
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
-			if (warped(clip) || mayShift(project, event))
+			const bool pitchEdits = playsPitchEdits(clip, event);
+			if (warped(clip) || pitchEdits || mayShift(project, event))
 			{
-				// An event that plays as it is maps its clip's frames from its offset onto its own.
-				const auto offset = static_cast<double>(event.offset);
-				const auto length = static_cast<double>(std::max<time::Samples>(event.length, 1));
-				std::vector<dsp::WarpPoint> map = warped(clip)
-					? warpMap(project, event)
-					: std::vector<dsp::WarpPoint>{{offset, 0.0}, {offset + length, length}};
+				std::vector<dsp::WarpPoint> map = playedMap(project, event);
 				std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
+				if (pitchEdits)
+					pitch = withPitchEdits(clip, map, pitch);
 				if (warped(clip) || !pitch.empty())
 					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
 			}

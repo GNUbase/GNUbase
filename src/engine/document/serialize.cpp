@@ -9,6 +9,7 @@
 #include "engine/document/hitpoints.h"
 #include "engine/document/layered.h"
 #include "engine/document/modulators.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/stripparameters.h"
 
 #include "engine/document/linkgroups.h"
@@ -1262,6 +1263,12 @@ namespace gnubase::engine
 			result["fadedIn"] = true;
 		if (clip.fadedOut)
 			result["fadedOut"] = true;
+		if (!clip.pitchSegments.empty())
+		{
+			Json& segments = result["pitchSegments"] = Json::array();
+			for (const ClipPitchSegment& segment : clip.pitchSegments)
+				segments.push_back(toJson(segment));
+		}
 		return result;
 	}
 
@@ -4381,7 +4388,8 @@ namespace gnubase::engine
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
-				item.value("trash", false), item.value("fadedIn", false), item.value("fadedOut", false)};
+				item.value("trash", false), item.value("fadedIn", false), item.value("fadedOut", false),
+				pitchSegmentsFromJson(item.value("pitchSegments", Json::array()), length)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.

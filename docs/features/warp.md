@@ -126,7 +126,9 @@ pitch from there on. The stretcher's latency depends on the pitch, so reading on
 the audio after it early or late by the difference (tested with clicks, an octave up and down). Where it starts over
 while reading on, at a pitch point or at the end of a segment beyond the real-time range (below), the run it ends would
 go on with other audio than the new one starts with: the reader takes 5 ms more of the old run before starting over
-and crossfades them linearly, so sustained audio doesn't step there (#1564, tested with a sine). A seek doesn't fade.
+and crossfades them linearly, so sustained audio doesn't step there (#1564, tested with a sine). A seek doesn't fade. Audio pitch editing
+(#183, [pitch-editing.md](pitch-editing.md)) adds to the pitch map, with points that glide where it straightens a note:
+there the reader plays on.
 
 `Playback` opens such a file through `dsp::WarpReader` (`src/engine/dsp/warp.h`): a real-time `TimeStretcher` whose
 ratio is the slope of the map, fed and read by the disk thread that fills the voice's disk stream, so the audio thread

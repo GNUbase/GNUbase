@@ -6,6 +6,7 @@
 
 #include "engine/audio/playback.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -209,12 +210,12 @@ namespace gnubase::engine
 		// Renders what the event plays of its clip, warped as it plays and with the clip's fades where playback puts
 		// them (warpedClipEdges), into a 32-bit float WAV file.
 		AudioFileInfo renderWarped(const MediaFile& media, const Clip& clip, std::vector<dsp::WarpPoint> map,
-			const dsp::StretchAlgorithm& algorithm, const fs::path& path)
+			const dsp::StretchAlgorithm& algorithm, const std::vector<dsp::PitchPoint>& pitch, const fs::path& path)
 		{
 			const WarpedClipEdges edges = warpedClipEdges(clip, media.length, map);
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, clip.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, clip.fadeOut, true};
-			dsp::WarpReader reader(AudioFileReader::open(media.path), std::move(map), algorithm);
+			dsp::WarpReader reader(AudioFileReader::open(media.path), std::move(map), algorithm, pitch);
 			const AudioFileInfo& info = reader.info();
 			fs::create_directories(path.parent_path());
 			WriteOptions options;
@@ -735,6 +736,15 @@ namespace gnubase::engine
 		return map;
 	}
 
+	std::vector<dsp::WarpPoint> playedMap(const Project& project, const AudioEvent& event)
+	{
+		if (warped(project.clips.at(event.clip)))
+			return warpMap(project, event);
+		const auto offset = static_cast<double>(event.offset);
+		const auto length = static_cast<double>(std::max<time::Samples>(event.length, 1));
+		return {{offset, 0.0}, {offset + length, length}};
+	}
+
 	WarpedClipEdges warpedClipEdges(const Clip& clip, time::Samples length, const std::vector<dsp::WarpPoint>& map)
 	{
 		const auto at = [&map](time::Samples frame)
@@ -1144,14 +1154,16 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.flatten", 1,
 				"Flattens the real-time processing of audio events (Flatten Real Time Processing, reference manual p. "
-				"657): renders what each event of a warped clip plays, as it plays it now, into a 32-bit float WAV "
+				"657, 689): renders what each event of a warped clip, or one with pitch edits (clip.detectPitch), "
+				"plays, "
+				"as it plays it now, into a 32-bit float WAV "
 				"file in the project's media folder (for a project without a file, the folder its recordings go to, "
 				"and refused without that folder) "
 				"with the algorithm preset (default the clip's; refused where its range is too narrow for the clip's "
 				"warp), named after the clip with Flattened, and makes the "
 				"event play a new clip of it from its start, with its volume curve and snap point where its audio "
-				"is. It then no longer follows tempo changes or warp edits. Events of clips that aren't warped stay; "
-				"fails if none is. Emits media.added, clip.added and audioEvent.changed. Returns the events "
+				"is. It then no longer follows tempo changes, warp or pitch edits. Events without either stay; "
+				"fails if none has one. Emits media.added, clip.added and audioEvent.changed. Returns the events "
 				"flattened and their new media files and clips. Clears slice and quantize origins from the old clip. "
 				"A failed outer transaction or late render-lock check also removes the rendered files.",
 				objectSchema({{"events", ids}, {"preset", preset}}, {"events"}),
@@ -1162,9 +1174,10 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				std::vector<ObjectId> events;
 				for (const ObjectId id : eventList(project, parameters))
-					if (warped(project.clips.at(project.audioEvents.at(id).clip)))
+					if (const AudioEvent& event = project.audioEvents.at(id);
+						warped(project.clips.at(event.clip)) || playsPitchEdits(project.clips.at(event.clip), event))
 						events.push_back(id);
-				require(!events.empty(), "none of the events plays a warped clip");
+				require(!events.empty(), "none of the events plays a warped clip or pitch edits");
 				const fs::path folder = writeFolder();
 				require(!folder.empty(), "there is no folder to flatten into: save the project first");
 				Json flattened = Json::array();
@@ -1174,9 +1187,9 @@ namespace gnubase::engine
 				{
 					AudioEvent& event = project.audioEvents.at(id);
 					const Clip& source = project.clips.at(event.clip);
-					const std::vector<dsp::WarpPoint> map = warpMap(project, event);
+					const std::vector<dsp::WarpPoint> map = playedMap(project, event);
 					const dsp::StretchAlgorithm algorithm =
-						stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp));
+						playedAlgorithm(source, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
 					ClipWarp warp = source.warp;
 					warp.preset = dsp::toString(algorithm.preset);
 					checkRatios(warp, mediaOf(project, source).length, realtimeLimits(source.warp));
@@ -1190,7 +1203,8 @@ namespace gnubase::engine
 						});
 					try
 					{
-						const AudioFileInfo info = renderWarped(mediaOf(project, source), source, map, algorithm, path);
+						const AudioFileInfo info = renderWarped(
+							mediaOf(project, source), source, map, algorithm, withPitchEdits(source, map, {}), path);
 						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
 							std::nullopt};
 					}

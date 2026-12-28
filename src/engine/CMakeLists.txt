@@ -375,6 +375,7 @@ add_library(gnubase-engine STATIC
 	document/offlineprocessing.cpp document/offlineprocessing.h
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
+	document/pitchsegments.cpp document/pitchsegments.h
 	document/pool.cpp
 	document/poolfiles.cpp
 	document/projectfiles.cpp
