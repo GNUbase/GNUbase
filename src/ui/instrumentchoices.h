@@ -16,6 +16,8 @@
 // (docs/features/instrument-rack.md).
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// An instrument that the selectors offer: the id channel.set takes for it, and its name.
 	struct OfferedInstrument
 	{
@@ -39,6 +41,9 @@ namespace gnubase::ui
 		// The choices of an instrument list: none for No Instrument (value ""), the active instrument collection's
 		// offered instruments in its order, and the loaded one if they don't have it.
 		widgets::Options instruments(const std::string& none, const std::string& loaded) const;
+
+		// The formats of all instruments as tags of those choices (#3165).
+		widgets::OptionTags formats(const StringTable& strings) const;
 
 		// The choices of an instrument track's Programs (reference manual p. 194): No Program, then the programs of
 		// the channel's instrument by name, with the value: the program whose values the channel's instrument

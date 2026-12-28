@@ -1020,18 +1020,49 @@ namespace gnubase::engine
 		case Kind::Midi:
 		case Kind::Program:
 		case Kind::MidiEffect:
-			return 0;
+			return instrument;
 		}
 		return 0;
 	}
 
 	bool AutomationDelays::operator==(const AutomationDelays& other) const noexcept
 	{
-		return pre == other.pre && strip == other.strip && fader == other.fader && slots == other.slots;
+		return pre == other.pre && strip == other.strip && fader == other.fader && slots == other.slots &&
+			instrument == other.instrument;
 	}
 
 	AutomationPlayer::AutomationPlayer() : m_automation(std::make_unique<const ChannelAutomation>())
 	{
+	}
+
+	graph::TransportBlock AutomationPlayer::instrumentTransport(const graph::TransportBlock& transport, uint32_t delay,
+		uint32_t frames, double sampleRate,
+		std::array<graph::TransportSegment, TransportHistory::g_capacity>& segments) const noexcept
+	{
+		graph::TransportBlock source = transport;
+		source.segments = segments.data();
+		source.segmentCount = 0;
+		source.recording = false;
+		source.countInFrames = 0;
+		m_history.before(delay, frames,
+			[&](const TransportHistory::Part& part)
+			{
+				if (part.offset == 0)
+					source.position = part.position;
+				if (!part.playing)
+					return;
+				graph::TransportSegment& segment = segments[source.segmentCount++];
+				segment = part.stamp;
+				segment.offset = part.offset;
+				segment.frames = part.frames;
+				segment.position = part.position;
+				segment.lap = segment.lap && part.moved;
+				source.recording = source.recording || segment.recording;
+			});
+		source.playing = source.segmentCount != 0;
+		if (source.tempoMap != nullptr)
+			source.tempo = source.tempoMap->bpmAt(source.tempoMap->toTicks(source.position, sampleRate));
+		return source;
 	}
 
 	void AutomationPlayer::setAutomation(std::unique_ptr<ChannelAutomation> automation, rt::BlockGenerations blocks)
@@ -2097,11 +2128,23 @@ namespace gnubase::engine
 		}
 
 		if (m_source)
+		{
+			const graph::TransportBlock source = m_instrumentSegments && context.frames > 0
+				? m_state->automation.instrumentTransport(
+					  context.transport, m_delays.instrument, context.frames, m_sampleRate, *m_instrumentSegments)
+				: context.transport;
 			m_source->process({context.audio, context.channels, context.frames, m_sourceEvents, context.eventsOut,
-				context.transport, context.sideChain, context.sideChainCount});
+				source, context.sideChain, context.sideChainCount, context.routedMidiNotes});
+		}
 		else
+		{
+			if (m_mixesClips && context.sideChainCount > 0)
+				for (int c = 0; c < context.channels; ++c)
+					for (uint32_t i = 0; i < context.frames; ++i)
+						context.audio[c][i] += context.sideChain[0].audio[c][i];
 			for (const graph::ProcessEvent& event : m_sourceEvents)
 				context.eventsOut.add(event);
+		}
 		// A follower without a side-chain source hears what its track plays (#187, pp. 1051-1052): the audio after
 		// the source and the monitoring gain, before the pre section, so an input the track doesn't monitor isn't
 		// heard. It runs here, together with what it moves: its targets behind the source get their events in this
@@ -2158,6 +2201,14 @@ namespace gnubase::engine
 	{
 		if (static_cast<const graph::Processor*>(instrument.get()) == m_source.get())
 			m_instrument = std::move(instrument);
+	}
+
+	void ChannelStrip::delayAutomation(const AutomationDelays& delays)
+	{
+		m_delays = delays;
+		if (delays.instrument != 0)
+			m_instrumentSegments =
+				std::make_unique<std::array<graph::TransportSegment, TransportHistory::g_capacity>>();
 	}
 
 	void ChannelStrip::noteMidiActivity(const graph::EventBuffer& played, uint32_t frames) noexcept

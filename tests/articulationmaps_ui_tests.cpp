@@ -1492,6 +1492,7 @@ TEST_CASE("the info line's pop-up menu changes only the selected notes of tracks
 {
 	// #1658, reference manual p. 1290.
 	Editor f;
+	f.app.setDpRatio(0.8F); // the info line's last field fits CI's 1024 pixels
 	const auto other = f.app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
 	const auto part = f.app.call("midiPart.add", {{"track", other}, {"position", 0}, {"length", g_bar}})
 						  .at("part")
@@ -1600,6 +1601,7 @@ TEST_CASE("the info line's and the list editor's pop-up menus choose the map's a
 {
 	// #1580, reference manual pp. 1290-1291.
 	Editor f;
+	f.app.setDpRatio(0.8F); // the info line's last field fits CI's 1024 pixels
 	const auto choose = [&f](const ui::Target& opener, ui::MouseButton button, const std::string& item)
 	{
 		f.app.ui().click(f.window, opener, button, 1, {});

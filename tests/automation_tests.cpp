@@ -5413,6 +5413,209 @@ namespace
 	};
 }
 
+TEST_CASE("a fader writes and releases at the position of its delayed audio", "[integration]")
+{
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}});
+	run(pass.client, "channel.set",
+		{{"channel", pass.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	constexpr int64_t delay = 48; // the limiter's 1 ms look-ahead at 48 kHz
+	pass.render(1024);
+	const int64_t movedAt = pass.cursor();
+	pass.write(-3.0);
+	pass.render(512);
+	const int64_t releasedAt = pass.cursor();
+	pass.release();
+	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(points.size() == 4);
+	CHECK(points[1].position == movedAt - delay);
+	CHECK(points[1].value == -3.0);
+	CHECK(points[2].position == releasedAt - delay);
+	CHECK(points[2].value == -6.0);
+}
+
+TEST_CASE("a fader waits for the audio of a locate or cycle jump before writing again", "[integration]")
+{
+	const bool cycle = GENERATE(false, true);
+	const bool continues = GENERATE(false, true);
+	const bool retouch = GENERATE(false, true);
+	CAPTURE(cycle, continues, retouch);
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", continues}});
+	const ObjectId slot =
+		idOf(run(pass.client, "plugin.insert", {{"channel", pass.channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(pass.client, slot);
+	constexpr int64_t left = 512;
+	constexpr int64_t jumpFrom = 2048;
+	const int64_t target = cycle ? left : 4096;
+	if (cycle)
+		run(pass.client, "transport.set", {{"left", left}, {"right", jumpFrom}, {"cycle", true}});
+	pass.render(1024);
+	pass.write(-3.0);
+	pass.render(jumpFrom - pass.cursor());
+	if (!cycle)
+		run(pass.client, "transport.locate", {{"position", target}});
+	pass.render(16);
+	REQUIRE(pass.cursor() == target + 16);
+
+	if (!continues || retouch)
+		pass.write(-9.0);
+	CHECK(!writing(pass.client, pass.lane));
+	const auto punched = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(punched.size() == 4);
+	CHECK(punched[2].position == jumpFrom);
+	CHECK(punched[2].value == -3.0);
+	if (!continues && retouch)
+	{
+		pass.release();
+		pass.write(-15.0); // a new touch while the previous position's audio is still at the fader
+		CHECK(!writing(pass.client, pass.lane));
+	}
+	pass.render(64);
+	if (!continues && !retouch)
+	{
+		pass.write(-15.0);
+		CHECK(!writing(pass.client, pass.lane));
+		CHECK(writtenPoints(pass.client, pass.track, pass.lane).size() == punched.size());
+		return;
+	}
+	CHECK(writing(pass.client, pass.lane)); // no extra move is needed to start the pass
+	const auto resumed = writtenPoints(pass.client, pass.track, pass.lane);
+	const double continued = retouch ? -9.0 : -3.0;
+	const double expected = continues ? continued : -15.0;
+	CHECK(std::any_of(resumed.begin(), resumed.end(),
+		[&](const Written& point) { return point.position == target && point.value == expected; }));
+}
+
+TEST_CASE("ending a waiting fader touch leaves the previous curve in place", "[integration]")
+{
+	OfflinePass pass;
+	pass.previousCurve();
+	run(pass.client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", true}});
+	const ObjectId slot =
+		idOf(run(pass.client, "plugin.insert", {{"channel", pass.channel}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(pass.client, slot);
+	const auto release = [&]
+	{ run(pass.client, "automation.release", {{"controls", {{{"channel", pass.channel}, {"volume", true}}}}}); };
+	SECTION("the drag is released during the next cycle's wait")
+	{
+		run(pass.client, "transport.set", {{"left", 512}, {"right", 2048}, {"cycle", true}});
+		pass.render(1024);
+		pass.write(-3.0);
+		pass.render(1040);
+		REQUIRE(pass.cursor() == 528);
+		release();
+	}
+	SECTION("one command changes and releases the fader as playback starts")
+	{
+		pass.render(16);
+		run(pass.client, "channel.set", {{"channel", pass.channel}, {"volume", -3.0}, {"released", true}});
+	}
+	SECTION("an explicit punch out during the wait")
+	{
+		pass.render(16);
+		pass.write(-3.0);
+		run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
+	}
+	REQUIRE(!writing(pass.client, pass.lane));
+	const auto before = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(before.size() >= 2);
+	pass.render(256);
+	run(pass.client, "automation.syncLaps");
+	CHECK(!writing(pass.client, pass.lane));
+	const auto after = writtenPoints(pass.client, pass.track, pass.lane);
+	REQUIRE(after.size() == before.size());
+	for (size_t i = 0; i < before.size(); ++i)
+	{
+		CHECK(after[i].position == before[i].position);
+		CHECK(after[i].value == before[i].value);
+	}
+	CHECK(after.front().value == -6.0);
+	CHECK(after.back().value == -18.0);
+}
+
+TEST_CASE("releasing a fader that waits after a locate restores automation playback", "[integration]")
+{
+	const auto capture = [](bool gesture)
+	{
+		Mixer mixer(64);
+		Client& client = mixer.client;
+		const auto lane = mixer.lane({{"type", "volume"}});
+		// The first touch holds its value through the locate's origin. The curve has a point beyond that pass.
+		mixer.add(lane, {{0, -18.0, "step"}, {3000, -18.0, "step"}});
+		run(client, "automationLane.set", {{"lane", lane}, {"write", true}});
+		run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", false}});
+		run(client, "channel.set",
+			{{"channel", mixer.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 1024}});
+		if (gesture)
+			run(client, "channel.set", {{"channel", mixer.channel}, {"volume", -3.0}});
+		run(client, "audio.render", {{"frames", 1024}});
+		run(client, "transport.locate", {{"position", 4096}});
+		run(client, "audio.render", {{"frames", 16}});
+		if (gesture)
+		{
+			run(client, "channel.set", {{"channel", mixer.channel}, {"volume", 0.0}});
+			run(client, "automation.release", {{"controls", {{{"channel", mixer.channel}, {"volume", true}}}}});
+		}
+		run(client, "audio.render", {{"frames", 1024}});
+		return mixer.capture(0, 3088);
+	};
+	const auto expected = capture(false);
+	const auto released = capture(true);
+	REQUIRE(loudest(expected, 2560, 3088) > 0.01F);
+	CHECK(loudest(released, 2560, 3088) == Catch::Approx(loudest(expected, 2560, 3088)).margin(1.e-6));
+}
+
+TEST_CASE("a live fader waiting for delayed audio follows its VCA fader", "[integration]")
+{
+	const bool automated = GENERATE(false, true);
+	CAPTURE(automated);
+	const auto capture = [automated](bool vca)
+	{
+		Mixer mixer(64);
+		Client& client = mixer.client;
+		const auto lane = mixer.lane({{"type", "volume"}});
+		const double trim = vca ? 0.0 : -10.0;
+		run(client, "channel.set", {{"channel", mixer.channel}, {"volume", -12.0 + trim}});
+		mixer.add(lane, {{0, -6.0 + trim, "step"}});
+		run(client, "automationLane.set", {{"lane", lane}, {"write", true}});
+		run(client, "automation.set", {{"writeMode", "touch"}, {"continueOnTransportJump", false}});
+		if (vca)
+		{
+			const Json added = run(client, "track.add", {{"type", "vca"}});
+			const ObjectId fader = idOf(added, "channel");
+			run(client, "channel.set", {{"channel", fader}, {"volume", automated ? -20.0 : -10.0}});
+			run(client, "linkGroup.add", {{"channels", {mixer.channel}}, {"vca", fader}});
+			if (automated)
+			{
+				const auto vcaLane = idOf(run(client, "automationLane.add",
+											  {{"track", idOf(added, "track")}, {"target", {{"type", "volume"}}}}),
+					"lane");
+				run(client, "automationPoint.add",
+					{{"lane", vcaLane}, {"points", {{{"position", 0}, {"value", -10.0}}}}});
+			}
+		}
+		run(client, "channel.set",
+			{{"channel", mixer.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 2048}});
+		run(client, "transport.locate", {{"position", 4096}});
+		run(client, "audio.render", {{"frames", 16}});
+		run(client, "channel.set", {{"channel", mixer.channel}, {"volume", trim}});
+		CHECK(!writing(client, lane));
+		run(client, "audio.render", {{"frames", 32}});
+		return mixer.capture(0, 2096);
+	};
+	const auto expected = capture(false);
+	const auto actual = capture(true);
+	REQUIRE(loudest(expected, 2064, 2096) > 0.01F);
+	CHECK(loudest(actual, 2064, 2096) == Catch::Approx(loudest(expected, 2064, 2096)).margin(1.e-6));
+}
+
 TEST_CASE("automation write passes record parameter gestures per write mode", "[integration]")
 {
 	SECTION("touch returns to the previously set value at the punch out")

@@ -2298,8 +2298,8 @@ namespace gnubase::ui
 				const std::string loaded = channel->value("instrument", std::string());
 				if (Rml::Element* select = element("select[control=instrument]"))
 				{
-					widgets::fill(
-						*select, m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded);
+					widgets::fill(*select, m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded),
+						loaded, m_instruments.formats(m_strings));
 					setDisabled(*select, frozen);
 				}
 				if (Rml::Element* select = element("select[control=program]"))

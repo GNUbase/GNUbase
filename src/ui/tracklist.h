@@ -292,8 +292,11 @@ namespace gnubase::ui
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
-		// Starts dragging an automation track's height when y, in the window's pixels, is at its row's lower edge.
-		bool automationHeightDown(Rml::Element* target, float y);
+		// What a press on the target at y, in the window's pixels, sizes: the row of the automation track or the
+		// listitem of the track whose lower edge is there, null where a press does something else.
+		Rml::Element* heightEdge(Rml::Element* target, float y) const;
+		// Gives the element whose lower edge is under the mouse the resize cursor (setPointer).
+		void showHeightEdge(Rml::Element* edge);
 		void mouseMove(Rml::Event& event);
 		void mouseUp(Rml::Event& event);
 		// Where a drag at y (window pixels) drops: the folder to go into and the track to go before (0: the end).
@@ -445,6 +448,7 @@ namespace gnubase::ui
 		uint64_t m_dragLane = 0;                  // the automation track whose lower edge drags, its lane
 		double m_dragHeight = 0.0;                // the track's height then, before zoom
 		bool m_dragAll = false;                   // Ctrl: every track's height
+		Rml::ObserverPtr<Rml::Element> m_edge;    // what showHeightEdge gave the resize cursor
 		std::map<uint64_t, double> m_dragHeights; // the engine's heights, from when a height drag started and since
 		std::set<uint64_t> m_dragTracks;          // the tracks whose heights it set; empty unless m_drag is Height
 		uint64_t m_dropParent = 0;                // where a move drops

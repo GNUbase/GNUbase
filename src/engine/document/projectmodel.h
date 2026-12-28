@@ -320,7 +320,8 @@ namespace gnubase::engine
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
 		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
-		// movement, a new one after a pause. Only on the command thread, once for each call that changed something.
+		// movement, a new one after a pause. Only on the command thread, for each call that changed something or turned
+		// a control by less than a step.
 		std::string remoteMovement(const Json& parameters);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
@@ -505,6 +506,11 @@ namespace gnubase::engine
 		void announceAutomationValues(CommandContext& context);
 		// Any thread: whether a lane plays, so that the values are worth announcing while playback runs.
 		bool playsAutomation() const { return m_playsAutomation; }
+		bool waitsForFaderWrites() const { return m_waitsForFaderWrites; }
+		void setFaderWritePosition(std::function<FaderWritePosition(ObjectId, const Json&)> position)
+		{
+			m_faderWritePosition = std::move(position);
+		}
 		// Engine wires the audio engine's MIDI remote control input here: the track quick controls' remote control
 		// listens on the input port with this key (backend/in/id), or on none for "" (#195).
 		void setQuickControlRemoteInput(std::function<void(const std::string&)> setter)
@@ -567,8 +573,11 @@ namespace gnubase::engine
 		std::optional<double> playedValue(ObjectId channel, const Json& target) const;
 		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
 		// automation.values last announced it, else the static value. named is the parameter's target as
-		// parameter.list names it; nothing for one the channel lacks.
+		// parameter.list names it; nothing for one the channel lacks, such as a MIDI channel's volume and pan.
 		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
+		// The same for a MIDI channel's volume and pan (MidiFader), as a share of 0 to 127: not a share of the volume
+		// parameter's decibels, so only for a control that shows shares of any range. Nothing for other targets.
+		std::optional<double> midiFaderPosition(const Channel& channel, const Json& named) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -627,7 +636,9 @@ namespace gnubase::engine
 		// plugin job thread.
 		struct SlotEditors
 		{
-			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
+			std::function<plugins::SlotInstances::PendingEditor(
+				ObjectId slot, bool floating, std::optional<double> scale)>
+				open; // without a scale at the user's UI scale
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
@@ -1028,6 +1039,22 @@ namespace gnubase::engine
 			bool blocked = false;
 		};
 		std::map<ObjectId, AutomationPass> m_automationPasses;
+		struct PendingFaderWrite
+		{
+			TransportStamp stamp;
+			AutomationWrite write;
+			double value = 0.0;
+			bool resume = false;
+		};
+		std::map<ObjectId, PendingFaderWrite> m_pendingFaderWrites;
+		std::atomic<bool> m_waitsForFaderWrites{false};
+		std::function<FaderWritePosition(ObjectId, const Json&)> m_faderWritePosition;
+		FaderWritePosition faderWritePosition(const Project& project, ObjectId owner, const Json& transport) const;
+		void deferFaderWrite(
+			ObjectId lane, double value, const Json& transport, const AutomationWrite& write, bool resume);
+		bool resumeFaderWrites(Project& project, CommandContext& context, const Json& transport);
+		void punchOutJumpedFader(Project& project, CommandContext& context, AutomationLane& lane, const Json& where,
+			const Json& destination, bool resumes);
 		// Announces automation.writing with automation.get's writingLanes when the lanes a write pass runs on changed
 		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
 		void announceWriting(CommandContext& context);
@@ -1044,7 +1071,7 @@ namespace gnubase::engine
 		Json m_announcedDeltas = Json::array();
 		// Punches out the passes that a cycle lap or an arranger turn ended since their last write, as their next
 		// write would (automation.syncLaps); returns whether a lane changed.
-		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport);
+		bool endLappedPasses(Project& project, CommandContext& context, const Json& transport, ObjectId only = 0);
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;
@@ -1126,7 +1153,7 @@ namespace gnubase::engine
 		// playback jumped with Continue Writing on Transport Jump, so the pass ends keeping the last value, without the
 		// fill options.
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
-			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
+			const Json& transport, bool held = false, const AutomationWrite* write = nullptr, bool keepLast = false);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
 		// suspended, punches a running pass out (reference manual pp. 885, 892-893).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
@@ -1138,8 +1165,8 @@ namespace gnubase::engine
 		bool inTrimMode(const Track& track) const { return m_automationSettings.trim || track.trimAutomation; }
 		// Ends every running write pass at the project cursor (see punchOutLane), as part of the command that called
 		// this; the lanes whose passes ended.
-		std::vector<ObjectId> punchOutPasses(
-			Project& project, CommandContext& context, const Json& transport, bool held = false);
+		std::vector<ObjectId> punchOutPasses(Project& project, CommandContext& context, const Json& transport,
+			bool held = false, const Json* destination = nullptr);
 		std::shared_ptr<const RangeClipboard> m_clipboard;
 		// The controller lanes' clipboard: controller.copy and controller.cut, and the notes range.copy and range.cut
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.

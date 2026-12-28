@@ -98,14 +98,15 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   output.md)); without an output it sends nothing and says so (`sent`). The panel keeps the value either way until
   GNUbase quits: `midiDevice.panelValues` returns the values of a device's controls, their defaults before the first
   move, and the event `midiDevice.controlChanged` announces each move, so every view of a panel shows the same. Export
-  Setup and Import Setup take the panels along as `<Panel name channel width height>`s with their `<Control name kind
-  controller min max default x y width height color>`s. The manager's Open Device (p. 1115) opens the selected device's
-  panels (`resources/ui/midi-device-panel.rml`, the Lua function `gnubase.ui.openDevicePanel`) in a window of their own
-  beside the project, which shows another device when that one is opened: one panel at a time, chosen from its panels by
-  name, at its size when it has one, each control at its place when the panel places it, as a knob, a fader, a value
-  field or a check box for a switch, at the value it has, which shows below it, and each background as a rectangle of
-  its color. Every change of a control sends it; the panel says so when the device has no output, and follows
-  `settings.changed`. GNUbase's panels are a format of its own, as the reference's panel files have no published schema.
+  Setup and Import Setup take the panels, structure, SysEx messages and snapshots along, panels as `<Panel name
+  channel width height>`s with their `<Control name kind controller min max default parameter node x y width height color>`s. The
+  manager's Open Device (p. 1115) opens the selected device's panels (`resources/ui/midi-device-panel.rml`, the Lua
+  function `gnubase.ui.openDevicePanel`) in a window of their own beside the project, which shows another device when
+  that one is opened: one panel at a time, chosen from its panels by name, at its size when it has one, each control
+  at its place when the panel places it, as a knob, a fader, a value field or a check box for a switch, at the value
+  it has, which shows below it, and each background as a rectangle of its color. Every change of a control sends it;
+  the panel says so when the device has no output, and follows `settings.changed`. GNUbase's panels are a format of
+  its own, as the reference's panel files have no published schema.
 
 - **Device Panel sections** (p. 1116). The inspector of a MIDI track with a device and the mixer's strips (hidden there
   until Set up Window Layout shows it) have the section `devicePanel`, which `ui::DevicePanels` fills: a list of the
@@ -131,6 +132,52 @@ program and bank it sends to its instrument (#136, reference manual pp. 1108–1
   nothing); the panel window follows the change. Numbers that aren't whole are refused before the call. The window works
   on a copy until Apply, and doesn't follow other changes to the setting.
 
+- **The device structure** (MIDI Devices pp. 7–9). A device's `nodes` (`midiDevice.set`, kept when left out) are a flat
+  list of nodes by `path`, `/` between nested ones, whose parents are nodes too; the empty path is the device itself.
+  A node has a MIDI `channel` (its parent's when left out, 1 without any), `variables` (whole numbers by name, which
+  count for the nodes below it too) and `parameters`: each a name, a range (`min` 0, `max` 127), a `default` (`min`)
+  and either the `controller` it sends on the node's channel or `sysex`, the name of a SysEx message of the device.
+  With `sameAs` a node shares the parameters of another one, with variables, a channel and values of its own: these are
+  the reference's identical channels and the subnodes that Create Multiple makes. `midiDevice.setParameter` sends a
+  parameter's value to the device's `output` and keeps it until GNUbase quits (`midiDevice.parameterValues`);
+  `midiDevice.parameterMessage` returns the bytes without sending them. The code is
+  `src/engine/midi/deviceparameters.cpp` (schemas, checks, messages) and `src/engine/audio/midiportsdevices.cpp` (values
+  and commands).
+- **SysEx parameters** (pp. 23–32). `sysexMessages` are messages by name: `bytes` from F0 to F7, at most 32 as
+  `audio::MidiMessage` holds, `checksum` `roland` for Roland's in the byte before F7, over the bytes from `checksumFrom`
+  on (5: after manufacturer, device, model and command, for models with a longer id set it), and `values`, the bits that
+  parameters define: `byte`, where the lowest bits go, `bits` (7), `bitsPerByte` (7; the higher bits go into the bytes
+  before, or after with `lowFirst`) and `bitOffset` (0). That covers the reference's Normal and Generic value types; two
+  values can share a byte but not a bit, and the bits of a byte that no value has stay as in `bytes`. A parameter's
+  `values` are a formula for each: whole numbers, variables, `channel` (1 to 16), parameters of the node by name (at the
+  value they have) and `x`, the parameter's own value, with `+`, `-`, `*` and parentheses. Without a formula the last
+  value is `x` and the others are 0. A name that isn't there yet is accepted, as in the reference, but sending fails,
+  as it does for a result that the value's bits can't hold; the parameter then keeps its old value.
+- **Controls with parameters** (pp. 10–11). A panel's control has a `parameter` and its `node` in place of a controller
+  and a range. Controls with the same one move together: `midiDevice.controlChanged` comes for each.
+  `midiDevice.set` refuses a control whose parameter isn't there.
+- **Snapshots** (pp. 21–22). `midiDevice.storeSnapshot` keeps the values that the parameters, and the controls with a
+  controller of their own, have now, or with `node` only those of the parameters in and below a node (a channel's
+  snapshot), as one of the device's `snapshots`; `midiDevice.recallSnapshot` sets and sends them. A value that has left
+  its range since is left out, and when a formula fails, nothing is sent and every old value stays. The reference decides
+  once, when a device is made, whether it can have snapshots; GNUbase's always can. The panel window's first row lists
+  them: choosing one recalls it, the plus button stores one with the name typed or a numbered one, the minus button
+  removes the one chosen. After a control moved, here or elsewhere, it shows No Snapshot, as it does when recalling
+  fails.
+- **The Device Structure window** (pp. 7–8, 28–32): the panel window's Edit Device opens it
+  (`resources/ui/midi-device-structure.rml`, the Lua function `gnubase.ui.openDeviceStructure{device}`). Its tree has
+  the nodes with their parameters, and beside it are the properties of the one selected. Add Subnode and Add Parameter
+  add to the node selected, Remove, or Delete or Backspace in the tree, removes the selection (a node with what is below
+  it; parameters that others share stay with them), and Move takes a parameter to another node, where the reference drags it. Create SysEx gives the
+  parameter a new message, whose bytes are typed as hexadecimal numbers and whose values are rows below them; Message
+  shows what the parameter sends since the last Apply, or why it can't. Unlike in the reference, a message can be
+  edited later, for every parameter that sends it; Apply drops messages that none sends. Create Multiple makes the
+  selection once for each value of a variable's range: nodes that share the parameters, each with its value of the
+  variable (or its MIDI channel, for the variable `channel`), but without the subnodes, which only the first keeps, or
+  parameters in whose formulas the value replaces the variable. Panels' controls and snapshots follow nodes and
+  parameters that are renamed or moved here, and snapshots lose the values of those removed. Like the Edit
+  Panel window, whose rows assign a parameter to a control (Parameter), it works on a copy until Apply.
+
 The track list's MIDI-only `output` control offers installed devices in Output Routing (p. 1113), alongside ports and
 instruments. A device choice uses its configured output and patch names; Shift+Alt routes the selected MIDI tracks in
 one undo step when the row whose chooser is used is selected; an unselected row is routed alone, as in the mixer
@@ -141,13 +188,19 @@ and undo.
 
 - Preset events other than bank select MSB and LSB and program change (p. 1112), and the reference's other device
   scripts (XG and the instruments').
-- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): the device structure with its nodes, variables and
-  parameters apart from controls, subpanels and templates (and with them Ctrl/Cmd-click on Open Device Panels), SysEx
-  parameters, snapshots, importing bitmaps as backgrounds, and the MIDI Device Automation track that Write Automation
-  writes from the panel.
+- More of device panels (pp. 1115–1117, MIDI Devices pp. 7–35): panels of nodes, subpanels and templates (and with them
+  Ctrl/Cmd-click on Open Device Panels), folders in the list of snapshots and storing a node's snapshot from the UI,
+  importing bitmaps as backgrounds, and the MIDI Device Automation track that Write Automation writes from the panel.
 
 ## Checks
 
+- `tests/deviceparameters_tests.cpp`: parameters sending controllers and SysEx messages with formulas, variables, shared
+  parameters and Roland's checksum to the device's output, values over several bytes and several in one, everything
+  that `midiDevice.set` refuses, controls with one parameter moving together, snapshots stored, replaced and recalled,
+  and Export Setup writing all of it. `tests/mididevices_ui_tests.cpp`: the Device Structure window building nodes and
+  SysEx parameters with Create Multiple, assigning one to a control, the snapshots' row (also with moves elsewhere,
+  recalls that fail and another device), an Apply that is refused after a Remove, and nodes and parameters renamed,
+  moved and removed, which controls and snapshots follow.
 - `tests/mididevices_ui_tests.cpp`: New Panel, Add Control, Edit Panel, Remove and Remove Panel writing a device's
   panels, the controls' fields lining up with their column headers, and what the Edit Panel window refuses (a number
   that isn't whole, a name used twice, a panel renamed elsewhere); the Output chooser assigns the selected device's

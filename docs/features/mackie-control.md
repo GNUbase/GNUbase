@@ -51,7 +51,7 @@ pp. 1078–1082) drive the mixer's channels, the transport and the main mix bus.
   single-dot mode, positions 1 to 11 around the center, with the center LED, bit 6, lit at the center) follow the pans;
   and the buttons' LEDs (notes on with velocity 127, off with 0) follow the record arm, solo, mute and the selected
   channel, which the surface keeps by its id. A strip without a channel or a pan gets fader 0 and ring 0, as the LEDs
-  do. The faders are a closed servo loop (the protocol's MIDI implementation): the host sends each fader message back,
+  do, and so does a MIDI track's, whose volume and pan are MIDI controllers and not these parameters. The faders are a closed servo loop (the protocol's MIDI implementation): the host sends each fader message back,
   or the fader returns to its old place, so a fader that just moved is sent the position its channel really has, also
   when the command changed nothing, and a fader whose strip has no channel is sent 0. A channel set shift, a setup
   change, `mackieControl.reset` and a `midi.changed` (the device may have been away) send everything again.
@@ -79,7 +79,8 @@ devices as one surface; the MIDI input through the dummy backend while the engin
 on a dummy MIDI output (changes from anywhere, undo, the channel set's shift, reset, a removed device); the fader
 messages echoed back (a strip, the master, and a fader whose strip has no channel going back to 0); SELECT announcing
 every press and following the project window's selection (`mackieControl.select`), with its LED following the channel
-when tracks around it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a
+when tracks around it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a MIDI
+track's strip at fader 0 and ring 0, whatever its volume and pan are; a
 refused button losing none of its batch; fader touch with Enable Auto Select; one movement as one undo step.
 `tests/studiosetup_tests.cpp` drives the page: add, set ports,
 name and Enable Auto Select, apply, reset, remove and OK.

@@ -2226,6 +2226,10 @@
 	{
 		background-color: #000000;
 	}
+	.docking .strip, .docking .toolbar
+	{
+		border-color: #ececec;
+	}
 	.docking .strip-grip
 	{
 		background-color: #ffffff;
@@ -2400,9 +2404,19 @@
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
+	{
+		font-size: 11dp;
+	}
 	menuitem .menu-keys
 	{
 		color: #c8c8c8;
+	}
+	.name-tag
+	{
+		color: #c8c8c8;
+		border-color: #ffffff;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{

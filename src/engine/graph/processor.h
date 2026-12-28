@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace gnubase::time
 {
@@ -14,6 +15,8 @@ namespace gnubase::time
 
 namespace gnubase::engine::graph
 {
+	struct RoutedMidiNotes;
+
 	// Frames of a block that play consecutive project positions.
 	struct TransportSegment
 	{
@@ -96,6 +99,8 @@ namespace gnubase::engine::graph
 		// node's audio. None for a node without side-chain connections.
 		const AudioBus* sideChain = nullptr;
 		int sideChainCount = 0;
+		// The instrument's direct MIDI routes, whose holds it clears at a stop or reset.
+		const std::vector<RoutedMidiNotes*>* routedMidiNotes = nullptr;
 	};
 
 	// Processes a node's audio and events on the audio thread: GNUbase's built-in processors (#20) and, until plugin
