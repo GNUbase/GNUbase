@@ -300,12 +300,16 @@ TEST_CASE("measuring an external effect's delay finds what the hardware adds to 
 	run(rig.client, "channel.set",
 		{{"channel", box.at("channel").at("id")}, {"input", in.at("bus").at("id")}, {"output", out.at("bus").at("id")},
 			{"monitor", true}});
+	run(rig.client, "midiDevice.install", {{"name", "Rack"}});
 	run(rig.client, "externalEffect.add",
-		{{"name", "Box"}, {"sendPorts", {rig.outputs.at(2)}}, {"returnPorts", {rig.inputs.at(3)}}});
+		{{"name", "Box"}, {"sendPorts", {rig.outputs.at(2)}}, {"returnPorts", {rig.inputs.at(3)}},
+			{"midiDevice", "Rack"}});
 	CHECK_THAT(reject(rig.client, missing, {{"name", "Box"}}), ContainsSubstring("isn't running"));
 
 	run(rig.client, "audio.start");
 	Json job = run(rig.client, "externalEffect.measureDelay", {{"name", "Box"}}).at("job");
+	CHECK(gnubase::test::waitForEvent(rig.client, "externalEffect.measuring") ==
+		Json{{"name", "Box"}, {"midiDevice", "Rack"}});
 	job = gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>());
 	INFO(job.dump());
 	REQUIRE(job.at("state") == "done");
@@ -382,6 +386,34 @@ TEST_CASE("external effects are kept in the user settings, and a project keeps o
 	rig.addEffect("Plate");
 	waitForPlugin(client, slot);
 	CHECK(rig.play().at(g_roundTrip + 500) == ramp(500));
+}
+
+TEST_CASE(
+	"an external effect keeps the MIDI device it is associated with in its settings and favorites", "[integration]")
+{
+	Rig rig;
+	Client& client = rig.client;
+	run(client, "midiDevice.install", {{"name", "Rack"}});
+	const Json added = run(client, "externalEffect.add", {{"name", "Box"}, {"midiDevice", "Rack"}}).at("effect");
+	CHECK(added.at("midiDevice") == "Rack");
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "Rack");
+
+	// Favorites keep the MIDI device, and recalling one sets it up again.
+	const Json kept = run(client, "externalEffect.saveFavorite", {{"name", "Box"}}).at("effect");
+	CHECK(kept.at("midiDevice") == "Rack");
+	run(client, "externalEffect.set", {{"name", "Box"}, {"midiDevice", ""}});
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "");
+	CHECK(run(client, "externalEffect.applyFavorite", {{"name", "Box"}}).at("effect").at("midiDevice") == "Rack");
+
+	// An association stays when its MIDI device is removed.
+	run(client, "midiDevice.remove", {{"name", "Rack"}});
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "Rack");
+
+	// Settings entries from before the association still load, with no MIDI device.
+	const Json old = {
+		{"sendPorts", {""}}, {"returnPorts", {""}}, {"delay", 0.0}, {"sendGain", 0.0}, {"returnGain", 0.0}};
+	run(client, "settings.set", {{"key", "audio.externalEffects"}, {"value", {{"Box", old}}}});
+	CHECK(run(client, "externalEffect.list").at("effects").at(0).at("midiDevice") == "");
 }
 
 TEST_CASE("an external effect's settings are kept as a favorite and set up again from it", "[integration]")

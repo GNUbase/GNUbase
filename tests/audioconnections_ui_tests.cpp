@@ -739,6 +739,71 @@ TEST_CASE("Audio Connections sets up, connects, measures and removes external ef
 	CHECK(effects().empty());
 }
 
+TEST_CASE(
+	"Audio Connections associates an external effect with a MIDI device and Measure Delay opens its window", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.call("audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100}, {"outputLatency", 156},
+			{"loopback", true}});
+	app.call("midiDevice.install", {{"name", "Synth"}});
+	app.call("midiDevice.install", {{"name", "Rack"}});
+	open(app);
+	click(app, "#connections-external");
+	settle(app);
+	const auto effects = [&app] { return app.call("externalEffect.list").at("effects"); };
+
+	// Add External Effect offers the installed devices by name.
+	click(app, "#connections-add-external");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
+	const Json choices = test::selectOptions(app, "#bus-midi-device");
+	REQUIRE(choices.size() == 3);
+	CHECK(choices[0].at("value") == "");
+	CHECK(choices[0].at("text") == "None");
+	CHECK(choices[1].at("value") == "Rack");
+	CHECK(choices[2].at("value") == "Synth");
+	type(app, "#bus-name", "Tank");
+	choose(app, "#bus-midi-device", "Rack");
+	click(app, "#bus-create");
+	REQUIRE(app.waitUntil([&] { return effects().size() == 1; }));
+	CHECK(effects()[0].at("midiDevice") == "Rack");
+
+	// The page's row changes the association and shows a device that is no longer installed.
+	const std::string row = ".connection-external[value=external1]";
+	const std::string device = row + " select.external-midi-device";
+	REQUIRE(app.waitUntil([&] { return elements(app, device).size() == 1; }));
+	settle(app);
+	CHECK(test::selectedOption(app, device) == "Rack");
+	choose(app, device, "Synth");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Synth"; }));
+	settle(app);
+	app.call("midiDevice.remove", {{"name", "Synth"}});
+	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, device) == "Synth (not installed)"; }));
+	CHECK(effects()[0].at("midiDevice") == "Synth");
+	choose(app, device, "");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == ""; }));
+	settle(app);
+	choose(app, device, "Rack");
+	REQUIRE(app.waitUntil([&] { return effects()[0].at("midiDevice") == "Rack"; }));
+	settle(app);
+
+	// Measure Delay opens the associated MIDI device's window.
+	app.call("externalEffect.set", {{"name", "Tank"}, {"sendPorts", {"Output 3"}}, {"returnPorts", {"Input 3"}}});
+	app.call("audio.start");
+	settle(app);
+	click(app, row + " .external-measure");
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().devicePanelWindow()) != nullptr; }));
+	const ui::WindowId panel = app.appUi().devicePanelWindow();
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json title = app.ui().dom(panel, "#device-panel-title", 0).at("elements");
+			return title.size() == 1 && title[0].at("text") == "Rack";
+		}));
+	app.call("audio.stop");
+	settle(app);
+}
+
 TEST_CASE("Audio Connections keeps external effects as favorites and recalls them", "[ui]")
 {
 	test::UiApp app({1000, 680});

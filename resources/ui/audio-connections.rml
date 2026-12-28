@@ -86,6 +86,23 @@
 			return table.concat(options)
 		end
 
+		local function midiDeviceOptions(current, devices)
+			local names, found = {}, current == ""
+			for name in pairs(devices or {}) do names[#names + 1] = name end
+			table.sort(names)
+			local options = {option("", gnubase.ui.translate{id="externalEffect.noMidiDevice"}, current == "")}
+			for _, name in ipairs(names) do
+				local selected = name == current
+				found = found or selected
+				options[#options + 1] = option(name, name, selected, true)
+			end
+			if not found then
+				options[#options + 1] = option(current,
+					gnubase.ui.translate{id="audioConnections.missingMidiDevice", arguments={name=current}}, true, true)
+			end
+			return table.concat(options)
+		end
+
 		local function busRow(bus, device)
 			local inherited = bus.parent ~= 0
 			local collapsed = dialog.collapsed[bus.id]
@@ -234,7 +251,11 @@
 				escape(gnubase.ui.translate{id="externalEffect.measureDelay"}) .. '</button><button class="bus-remove" ' ..
 				'onclick="AudioConnections.removeExternal(' .. number .. ')">' ..
 				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="external-values">' ..
-				table.concat(fields) .. '</div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
+				table.concat(fields) .. '</div><div class="external-values"><span>' ..
+				escape(gnubase.ui.translate{id="audioConnections.midiDevice"}) ..
+				'</span><select class="external-midi-device" onchange="AudioConnections.externalDevice(' .. number ..
+				', element)">' .. midiDeviceOptions(effect.midiDevice or "", dialog.devices) ..
+				'</select></div><div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
 		end
 
 		-- An effect that the project uses but that isn't set up here; its context menu connects it (p. 51).
@@ -296,6 +317,7 @@
 		-- The External Effects page's own part, without reading the project: the effects, their values and favorites.
 		local function showExternal()
 			dialog.external = gnubase.externalEffect.list()
+			dialog.devices = gnubase.settings.get{key = "midi.devices"}.value or {}
 			local html = table.concat(externalRows())
 			if html ~= dialog.externalHtml then
 				dialog.document:GetElementById("connection-busses").inner_rml = html
@@ -719,6 +741,16 @@
 			if call(gnubase.externalEffect.set, {name = effect.name, [side] = ports}) then effect[side] = ports end
 		end
 
+		function dialog.externalDevice(number, element)
+			if dialog.updating then return end
+			local effect = dialog.external.effects[number]
+			local device = tostring(element:GetAttribute("value") or "")
+			if (effect.midiDevice or "") == device then return end
+			if call(gnubase.externalEffect.set, {name = effect.name, midiDevice = device}) then
+				effect.midiDevice = device
+			end
+		end
+
 		-- Check User Delay (p. 48): the job's end brings the new delay with settings.changed, or an error.
 		function dialog.measureDelay(number)
 			local name = dialog.external.effects[number].name
@@ -868,7 +900,9 @@
 					local values = event.data.values or {}
 					if values["audio.busPresets"] == nil then
 						if dialog.direction == "external" and (values["audio.externalEffects"] ~= nil or
-							values["audio.externalEffectFavorites"] ~= nil) then dialog.queueRefresh(true) end
+							values["audio.externalEffectFavorites"] ~= nil or values["midi.devices"] ~= nil) then
+							dialog.queueRefresh(true)
+						end
 						return
 					end
 				end
