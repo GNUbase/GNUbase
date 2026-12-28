@@ -5,6 +5,7 @@
 #include "ui/canvas.h"
 #include "ui/enginebinding.h"
 #include "ui/rmlui.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Event.h>
@@ -28,6 +29,8 @@ namespace gnubase::ui
 		constexpr double g_highestQ = 12.0;
 		constexpr int g_pieces = 180;        // that the curve is drawn with
 		constexpr float g_grabRadius = 8.0F; // dp around a point where a press takes it
+
+		const StringTable* g_strings = nullptr;
 
 		constexpr std::array<Rml::EventId, 5> g_events = {Rml::EventId::Mousedown, Rml::EventId::Drag,
 			Rml::EventId::Dragend, Rml::EventId::Mouseup, Rml::EventId::Dblclick};
@@ -190,10 +193,16 @@ namespace gnubase::ui
 
 	void EqDisplay::showLabels()
 	{
-		for (const auto& [frequency, text] : {std::pair{100.0, "100"}, {1000.0, "1k"}, {10000.0, "10k"}})
+		const auto kilo = [](const char* value)
+		{
+			return g_strings != nullptr ? g_strings->text("eqDisplay.kilo", {{"value", value}})
+										: std::string(value) + "k";
+		};
+		for (const auto& [frequency, text] :
+			{std::pair{100.0, std::string("100")}, std::pair{1000.0, kilo("1")}, std::pair{10000.0, kilo("10")}})
 		{
 			Rml::Element* label = widgets::appendPart(*this, "eq-frequency");
-			label->SetInnerRML(text);
+			label->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
 			label->SetProperty("left", percent(across(frequency)));
 		}
 		for (const auto& [gain, text] : {std::pair{20.0, "+20"}, {-20.0, "-20"}})
@@ -348,8 +357,9 @@ namespace gnubase::ui
 		DispatchEvent(Rml::EventId::Change, parameters);
 	}
 
-	void registerEqDisplay(RmlUi& rmlui)
+	void registerEqDisplay(RmlUi& rmlui, const StringTable& strings)
 	{
+		g_strings = &strings;
 		rmlui.registerElement<EqDisplay>("eqdisplay");
 	}
 }

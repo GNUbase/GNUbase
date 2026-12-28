@@ -84,8 +84,13 @@ namespace gnubase::ui
 	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
 	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
+	// The same with the fixed entries from the string table, as the mixer strips and the channel settings window list
+	// them (#52).
+	widgets::Options outputChoices(
+		const engine::Json& project, const std::string& type, uint64_t channel, const StringTable& strings);
 	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+	widgets::Options inputChoices(const engine::Json& project, uint64_t channel, const StringTable& strings);
 	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
 	// bus "id:channel", and such a value as channel.set's input and inputChannel.
 	std::string inputChoice(const engine::Json& channel);
@@ -95,6 +100,8 @@ namespace gnubase::ui
 	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
 	// or a route already, on channels whose audio doesn't come back to it.
 	void addSideChainChoices(widgets::Options& choices, const engine::Json& project, uint64_t channel);
+	void addSideChainChoices(
+		widgets::Options& choices, const engine::Json& project, uint64_t channel, const StringTable& strings);
 
 	// The MIDI output ports of a midi.ports answer, as a chooser of them lists them (the inspector's Output
 	// routing, the drum sound list's and the Drum Map Setup's Output): each visible, present output port with its

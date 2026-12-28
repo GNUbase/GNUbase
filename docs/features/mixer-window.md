@@ -504,3 +504,6 @@ workspaces ([workspaces.md](workspaces.md)).
   slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
 - `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
   panel is in a window of its own, and its description says so.
+- `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
+  menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
+  channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.
