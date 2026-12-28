@@ -47,6 +47,19 @@ namespace gnubase::ui
 			return engine::ambisonicsOrder(destination) > 0;
 		}
 
+		bool hasTopSpeakers(const engine::ChannelFormat& destination)
+		{
+			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
+			return std::any_of(layout.begin(), layout.end(),
+				[](engine::Speaker speaker) { return engine::speakerPosition(speaker).z > 0.0; });
+		}
+
+		bool hasLfe(const engine::ChannelFormat& destination)
+		{
+			const std::vector<engine::Speaker>& layout = engine::speakers(destination);
+			return std::find(layout.begin(), layout.end(), engine::Speaker::Lfe) != layout.end();
+		}
+
 		bool miniature(const Rml::Element& element)
 		{
 			return !element.IsClassSet("panner-view");
@@ -1112,7 +1125,12 @@ namespace gnubase::ui
 						static_cast<float>(std::max(std::abs(state.pan), std::abs(state.settings.front)) * 100.0)));
 		}
 		// The knobs for the pan and the panner's settings (pp. 816-817): the pan and surround values, and the bypass
-		// button.
+		// button. The settings without effect on the channel's format and destination are disabled (pp. 816-818).
+		const bool mono = m_channelData.at("format").get<std::string>() == "mono";
+		const bool speakerDestination = m_destination.has_value() && !ambisonics(*m_destination);
+		const bool ambisonicsDestination = m_destination.has_value() && ambisonics(*m_destination);
+		const bool topSpeakers = speakerDestination && hasTopSpeakers(*m_destination);
+		const bool lfe = m_destination.has_value() && hasLfe(*m_destination);
 		Rml::ElementList controls;
 		root.QuerySelectorAll(controls, ".panner-controls [param]");
 		for (Rml::Element* control : controls)
@@ -1131,6 +1149,7 @@ namespace gnubase::ui
 				continue;
 			}
 			double number = 0.0;
+			bool disabled = false;
 			if (param == "pan")
 			{
 				number = state.pan;
@@ -1141,10 +1160,30 @@ namespace gnubase::ui
 				if (field == nullptr)
 					continue;
 				number = state.settings.*field->member;
+				if (param == "surround.width" || param == "surround.rotation")
+					disabled = mono;
+				else if (param == "surround.centerDistribution" || param == "surround.frontDivergence" ||
+					param == "surround.sideDivergence" || param == "surround.rearDivergence")
+					disabled = ambisonicsDestination;
+				else if (param == "surround.height")
+					disabled = speakerDestination && !topSpeakers;
+				else if (param == "surround.heightDivergence")
+					disabled = !topSpeakers;
+				else if (param == "surround.lfe")
+					disabled = !lfe;
+				else if (param == "surround.sourceSize")
+					disabled = speakerDestination;
 			}
 			else
 			{
 				continue;
+			}
+			if (disabled != control->HasAttribute("disabled"))
+			{
+				if (disabled)
+					control->SetAttribute("disabled", "");
+				else
+					control->RemoveAttribute("disabled");
 			}
 			const std::string text = widgets::format(static_cast<float>(number));
 			if (attribute(*control, "value") != text)

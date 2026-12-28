@@ -2223,6 +2223,122 @@ TEST_CASE("the panner window's knobs, Reset and Bypass change the panner's setti
 	REQUIRE(app.waitUntil([&] { return channelJson(app, channel).at("panBypass") == true; }));
 }
 
+TEST_CASE("the panner window disables the settings the channel and destination have no effect for", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Json monoAdded = app.call("track.add", {{"type", "audio"}, {"name", "Mono"}, {"format", "mono"}});
+	const uint64_t monoChannel = monoAdded.at("channel").at("id").get<uint64_t>();
+	const Json stereoAdded = app.call("track.add", {{"type", "audio"}, {"name", "Stereo"}, {"format", "stereo"}});
+	const uint64_t stereoChannel = stereoAdded.at("channel").at("id").get<uint64_t>();
+	const uint64_t room51 = app.call("bus.add", {{"direction", "output"}, {"name", "Room 5.1"}, {"format", "5.1"}})
+								.at("bus")
+								.at("id")
+								.get<uint64_t>();
+	const uint64_t room714 = app.call("bus.add", {{"direction", "output"}, {"name", "Room 7.1.4"}, {"format", "7.1.4"}})
+								 .at("bus")
+								 .at("id")
+								 .get<uint64_t>();
+	const uint64_t ambi = app.call("bus.add", {{"direction", "output"}, {"name", "Ambi"}, {"format", "1OA"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	app.call("channel.set", {{"channel", monoChannel}, {"output", room51}});
+	const size_t windowsBefore = app.shell().windows().size();
+	REQUIRE(app.appUi().openPanner(monoChannel) != nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().windows().size() == windowsBefore + 1; }));
+	const Window pannerWindow = app.shell().windows().back()->id();
+	REQUIRE(app.waitUntil([&] { return elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 6; }));
+	const auto disabled = [&](const char* key)
+	{ return element(app, pannerWindow, std::string("#panner-") + key).at("attributes").contains("disabled"); };
+	const auto visible = [&](const char* key)
+	{ return element(app, pannerWindow, std::string("#panner-") + key).at("visible").get<bool>(); };
+
+	// The pan and the two position axes always count. Rear-Front Pan and Bottom-Top Pan show two decimals
+	// (pp. 816-817).
+	CHECK(!disabled("pan"));
+	CHECK(!disabled("front"));
+	CHECK(!element(app, pannerWindow, "#panner-front").at("attributes").contains("decimals"));
+	CHECK(!element(app, pannerWindow, "#panner-height").at("attributes").contains("decimals"));
+
+	// A mono channel has no sides to spread or rotate (pp. 816-817); on 5.1, which has no top speakers, Bottom-Top
+	// Pan and Height Divergence do nothing (p. 818), and a speaker destination has no Ambisonics source size.
+	CHECK(disabled("width"));
+	CHECK(disabled("rotation"));
+	CHECK(disabled("height"));
+	CHECK(disabled("heightDivergence"));
+	CHECK(disabled("sourceSize"));
+	CHECK(!disabled("centerDistribution"));
+	CHECK(!disabled("frontDivergence"));
+	CHECK(!disabled("sideDivergence"));
+	CHECK(!disabled("rearDivergence"));
+	CHECK(!disabled("lfe"));
+
+	// The extended display hides Bottom-Top Pan and Height Divergence too (pp. 815, 818-820).
+	CHECK(visible("height"));
+	CHECK(visible("heightDivergence"));
+	click(app, pannerWindow, "[control=extended]");
+	REQUIRE(app.waitUntil([&] { return !visible("height") && !visible("heightDivergence"); }));
+	CHECK(visible("front"));
+	CHECK(visible("lfe"));
+	click(app, pannerWindow, "[control=extended]");
+	REQUIRE(app.waitUntil([&] { return visible("height") && visible("heightDivergence"); }));
+
+	// Changing the output while the window is open updates the knobs: 7.1.4 has top speakers and LFE.
+	app.call("channel.set", {{"channel", monoChannel}, {"output", room714}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !disabled("height") && !disabled("heightDivergence") &&
+				elements(app, pannerWindow, "#panner-top .panner-speaker").size() == 12;
+		}));
+	CHECK(disabled("width"));
+	CHECK(disabled("rotation"));
+	CHECK(disabled("sourceSize"));
+	CHECK(!disabled("lfe"));
+	CHECK(!disabled("centerDistribution"));
+
+	// An Ambisonics destination has no LFE, speaker divergences or center distribution; it does use height and the
+	// source size.
+	app.call("channel.set", {{"channel", monoChannel}, {"output", ambi}});
+	REQUIRE(app.waitUntil([&] { return !disabled("sourceSize") && disabled("centerDistribution"); }));
+	CHECK(disabled("width"));
+	CHECK(disabled("rotation"));
+	CHECK(!disabled("height"));
+	CHECK(disabled("heightDivergence"));
+	CHECK(disabled("frontDivergence"));
+	CHECK(disabled("sideDivergence"));
+	CHECK(disabled("rearDivergence"));
+	CHECK(disabled("centerDistribution"));
+	CHECK(disabled("lfe"));
+
+	// A stereo channel on 7.1.4 can use every setting but the Ambisonics source size.
+	app.call("channel.set", {{"channel", stereoChannel}, {"output", room714}});
+	app.appUi().openPanner(stereoChannel);
+	REQUIRE(app.waitUntil([&] { return !disabled("width") && disabled("sourceSize"); }));
+	for (const char* key : {"pan", "front", "height", "width", "rotation", "centerDistribution", "frontDivergence",
+			 "sideDivergence", "rearDivergence", "heightDivergence", "lfe"})
+	{
+		INFO(key);
+		CHECK(!disabled(key));
+	}
+
+	// On an Ambisonics bus, a stereo channel still has both sides, height and the source size, and loses the speaker
+	// divergences, center distribution and LFE (pp. 817-818, 857).
+	app.call("channel.set", {{"channel", stereoChannel}, {"output", ambi}});
+	REQUIRE(app.waitUntil([&] { return !disabled("sourceSize") && disabled("centerDistribution"); }));
+	CHECK(!disabled("width"));
+	CHECK(!disabled("rotation"));
+	CHECK(!disabled("height"));
+	CHECK(!disabled("front"));
+	CHECK(disabled("frontDivergence"));
+	CHECK(disabled("sideDivergence"));
+	CHECK(disabled("rearDivergence"));
+	CHECK(disabled("heightDivergence"));
+	CHECK(disabled("centerDistribution"));
+	CHECK(disabled("lfe"));
+}
+
 TEST_CASE("the panner's drags apply the restrictions, the jump and the middle button", "[ui]")
 {
 	test::UiApp app({1200, 900});

@@ -125,9 +125,13 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   miniature opens the panner's window (p. 815): `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window,
   with the top and rear views and the movement restriction, overview, extended display, orbit, counter shot and radius
   controls, a knob for the pan and each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click
-  resets in one undo step (p. 816), and Bypass Effect (p. 821). The window keeps only its channel and destination,
-  fills the views and the knobs when the project was read or changed, and follows the automation's pan and surround
-  values as the mixer's miniatures do.
+  resets in one undo step (p. 816), and Bypass Effect (p. 821). The knobs without effect are disabled from the channel's
+  format and its destination: Signal Width and Rotate Signal on a mono channel, Bottom-Top Pan and Height Divergence
+  without top speakers, LFE Level without LFE, Source Size on a speaker destination, and Center Distribution, the
+  divergences and LFE Level in Ambisonics (pp. 816-818); the extended display hides Bottom-Top Pan and Height Divergence
+  along with the rear view (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and
+  the knobs when the project was read or changed or the channel's output changes, and follows the automation's pan and
+  surround values as the mixer's miniatures do.
 - **Speaker buttons** (p. 829). Around the pan area in the panner window and the inspector's miniature, one per
   destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
   Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click
@@ -178,9 +182,10 @@ decoder and the decoder as an insert effect, and remote control of a 360-degree 
   source, which shows the room, its restriction buttons and the Orbit Center knob, and follows the channel and the
   automation; the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front
   drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
-  Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the
-  bottom, a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the
-  panner window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
-  Alt/Opt-click in one undo step and Bypass.
+  Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the bottom,
+  a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the panner
+  window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
+  Alt/Opt-click in one undo step and Bypass, its settings disabled from the channel and the destination and following
+  the output, and the extended display hiding Bottom-Top Pan and Height Divergence.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.
