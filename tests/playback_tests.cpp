@@ -627,6 +627,43 @@ TEST_CASE("a cue leaves the voice alone of a track that reads ahead and is long 
 	CHECK(playback.dropouts() == 0);
 }
 
+TEST_CASE("a cue leaves both voices alone of a track that reads a clip twice at once ahead", "[integration]")
+{
+	// As above, where two layers play the same frames of a clip, as where it crossfades with itself.
+	const gnubase::test::TempDir dir;
+	constexpr ObjectId channel = 1;
+	PlaylistEntry entry;
+	entry.end = 48000;
+	entry.media = 2;
+	Playlist layers;
+	layers.layers = {{entry}, {entry}};
+	const auto playlist = std::make_shared<const Playlist>(std::move(layers));
+	Playback playback(4);
+	playback.setTracks({{channel, playlist}}, {{2, writeRamp(dir, "ramp", 1, 48000)}}, 48000.0);
+	constexpr uint32_t blockSize = 256;
+	Blocks blocks(playlist, channel, playback, blockSize);
+	playback.setReadAhead({{channel, {[&blocks] { return blocks.position - blockSize; }, 4096, blockSize}}});
+
+	Playback::Cue cue;
+	cue.window = 4800;
+	playback.cue(cue);
+	REQUIRE(playback.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	for (int i = 0; i < 3; ++i)
+		blocks.play();
+	REQUIRE(playback.waitUntilBuffered(gnubase::test::g_waitTimeout));
+	for (int i = 0; i < 3; ++i) // the device's, which play what ran ahead
+	{
+		playback.beginBlock();
+		playback.endBlock();
+	}
+	cue.position = blockSize;
+	cue.playing = true;
+	playback.cue(cue);
+	CHECK(blocks.readyAhead());
+	blocks.play();
+	CHECK(playback.dropouts() == 0);
+}
+
 TEST_CASE("an exact cue while playback runs on elsewhere leaves the voices waiting ahead of it alone", "[integration]")
 {
 	// Playback reaches the start of the next entry before it goes where the exact cue is: the voice waiting there for

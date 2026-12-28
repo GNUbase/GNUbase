@@ -1014,8 +1014,11 @@ namespace gnubase::engine
 				(everyTrack.playing || playsOn) && (cue.arranger == nullptr || !cue.arranger->plays()))
 			{
 				const time::Samples got = source->second.position();
-				// Its voices read on from there, or up to a block further while it is still processing that block.
+				// Its voices read on from there, or from a block further while it is still processing that block: one
+				// for each entry, the one read last. Those of earlier entries that play the same part of the clip may
+				// have ended at the same frame.
 				const time::Samples read = got + source->second.block;
+				std::vector<bool> given(m_voices.size(), false);
 				for (size_t l = 0; got >= 0 && l < playlist.layers.size(); ++l)
 				{
 					const PlaylistLayer& layer = playlist.layers[l];
@@ -1023,12 +1026,20 @@ namespace gnubase::engine
 						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
 					for (; entry != layer.end() && entry->start <= read; ++entry)
 					{
-						const time::Samples first = entry->frame + (std::max(got, entry->start) - entry->start);
-						const time::Samples last = entry->frame + (std::min(read, entry->end) - entry->start);
+						const auto readsOn = [&](size_t i)
+						{
+							const time::Samples at = entry->start + (states[i].next - entry->frame);
+							return states[i].started && !given[i] && m_voices[i]->media == entry->media &&
+								((at == got && entry->start <= got) || (at == read && read < entry->end));
+						};
+						size_t last = m_voices.size();
 						for (const size_t i : mine)
-							reading[i] = reading[i] ||
-								(states[i].started && m_voices[i]->media == entry->media && states[i].next >= first &&
-									states[i].next <= last);
+							if (readsOn(i) && (last == m_voices.size() || states[i].lastBlock > states[last].lastBlock))
+								last = i;
+						if (last == m_voices.size())
+							continue;
+						given[last] = true;
+						reading[last] = true;
 					}
 				}
 				if (got > readsAt && got - readsAt <= source->second.most)

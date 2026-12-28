@@ -371,15 +371,17 @@ namespace
 
 TEST_CASE("events that repeat a clip and short cycles don't run out of voices ahead of the device", "[integration]")
 {
+	// Also events and a cycle shorter than a block.
 	const auto [length, right] = GENERATE(std::pair<int64_t, int64_t>(4000, 0), std::pair<int64_t, int64_t>(1000, 0),
-		std::pair<int64_t, int64_t>(4000, 5000), std::pair<int64_t, int64_t>(60000, 5000));
+		std::pair<int64_t, int64_t>(100, 0), std::pair<int64_t, int64_t>(4000, 5000),
+		std::pair<int64_t, int64_t>(60000, 5000), std::pair<int64_t, int64_t>(4000, 100));
 	CAPTURE(length, right);
 	// More than 16 events, the voices of a track.
-	const int64_t frames = right > 0 ? 60000 : 24 * length;
+	const int64_t frames = right > 0 ? std::min<int64_t>(60000, 40 * right) : 24 * length;
 	const auto play = [length = length, right = right, frames](const char* level)
 	{
 		Song song;
-		repeat(song, length, static_cast<int>(120000 / length));
+		repeat(song, length, static_cast<int>(std::min<int64_t>(120000 / length, 40)));
 		song.setLevel(level);
 		song.engine.waitForPrefetch(true);
 		if (right > 0)

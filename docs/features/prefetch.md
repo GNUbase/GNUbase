@@ -58,7 +58,8 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   or in the device's block, so it needs its voices no sooner than without prefetching. The cue thread cues each such
   track from where its chain has got to (`Playback::setReadAhead`, `PrefetchStream::readTo`), the others from the
   cursor. That is where the chain's last finished block ended, and the block it is processing has read on from there
-  already, so a voice up to a block further stays where it is too, however long the block takes.
+  already, so a voice that is a block further stays where it is too, however long the block takes. Each event keeps
+  one voice that way, the one read last: the voices of earlier events that play the same part of the clip are free.
 - **Offline.** `audio.render`, exports and previews process chains in the blocks: how far ahead of a stop a thread got
   must not show in a file.
 - **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without
