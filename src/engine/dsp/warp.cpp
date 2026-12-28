@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -51,7 +53,7 @@ namespace gnubase::engine::dsp
 		if (m_map.size() < 2)
 			throw std::invalid_argument("a warp map needs two points at least");
 		for (const PitchPoint& point : pitch)
-			m_pitch.emplace_back(std::llround(point.target), point.semitones);
+			m_pitch.push_back({std::llround(point.target), point.semitones, point.glide});
 		m_info = m_source->info();
 		m_info.frames = std::max<time::Samples>(0, std::llround(m_map.back().target)) + tail;
 		StretchSettings settings;
@@ -61,6 +63,7 @@ namespace gnubase::engine::dsp
 		settings.preset = algorithm.preset;
 		settings.spectral = algorithm.spectral;
 		settings.formantShift = algorithm.formantShift;
+		settings.preserveFormants = algorithm.preserveFormants;
 		settings.maxBlockFrames = g_blockFrames;
 		m_stretcher = std::make_unique<TimeStretcher>(settings);
 		const auto channels = static_cast<size_t>(m_info.channels);
@@ -96,20 +99,21 @@ namespace gnubase::engine::dsp
 		m_stretcher->setRatio(ratio(segmentOf(m_map, source, &WarpPoint::source)));
 		// The stretcher's latency depends on the pitch: it starts over at each pitch point, so that the latency it
 		// drops is the one of the pitch it plays.
-		double semitones = 0.0;
-		m_restartAt = m_info.frames;
-		for (const auto& [at, shift] : m_pitch)
-		{
-			if (at > frame)
-			{
-				m_restartAt = std::min(at, m_info.frames);
-				break;
-			}
-			semitones = shift;
-		}
-		m_stretcher->setPitch(semitones, 0.0);
+		const auto next = std::upper_bound(
+			m_pitch.begin(), m_pitch.end(), frame, [](time::Samples at, const Shift& shift) { return at < shift.at; });
+		m_nextPitch = static_cast<size_t>(next - m_pitch.begin());
+		const auto stop = std::find_if(next, m_pitch.end(), [](const Shift& shift) { return !shift.glide; });
+		m_restartAt = stop != m_pitch.end() ? std::min(stop->at, m_info.frames) : m_info.frames;
+		const double semitones = next != m_pitch.begin() ? std::prev(next)->semitones : 0.0;
+		// Its latency goes on changing with a pitch that glides from there: the run is in time at its middle pitch.
+		const double glided = std::accumulate(
+			next, stop, semitones, [](double sum, const Shift& shift) { return sum + shift.semitones; });
+		m_stretcher->setPitch(glided / static_cast<double>(1 + std::distance(next, stop)), 0.0);
 		m_input = std::llround(source) - static_cast<time::Samples>(m_stretcher->startPad());
 		m_drop = m_stretcher->latency();
+		m_stretcher->setPitch(semitones, 0.0);
+		m_output = frame - static_cast<time::Samples>(m_drop);
+		m_chunk = 0;
 		m_position = frame;
 		m_final = false;
 		m_faded = m_fade;
@@ -133,6 +137,14 @@ namespace gnubase::engine::dsp
 		const size_t s = segmentOf(m_map, at, &WarpPoint::source);
 		const WarpPoint& b = m_map[s + 1];
 		m_stretcher->setRatio(ratio(s));
+		// A pitch is heard from about a chunk after the next frame the stretcher puts out, as it resamples its output
+		// (measured: docs/features/pitch-editing.md); the spectral presets shift the spectra, half a window ahead.
+		const StretchPreset preset = m_stretcher->settings().preset;
+		const bool spectral = preset == StretchPreset::Spectral || preset == StretchPreset::Smear;
+		const auto heard = m_output + static_cast<time::Samples>(spectral ? m_stretcher->latency() : m_chunk);
+		for (; m_nextPitch < m_pitch.size() && m_pitch[m_nextPitch].glide && m_pitch[m_nextPitch].at <= heard;
+			++m_nextPitch)
+			m_stretcher->setPitch(m_pitch[m_nextPitch].semitones, 0.0);
 		size_t frames = std::clamp<size_t>(m_stretcher->inputRequired(), 1, g_blockFrames);
 		if (at < b.source && s + 2 < m_map.size())
 			frames = std::min(frames, static_cast<size_t>(std::ceil(b.source - at)));
@@ -172,12 +184,15 @@ namespace gnubase::engine::dsp
 				if (m_final)
 					break;
 				feed();
+				if (const size_t made = m_stretcher->available(); made > 0)
+					m_chunk = made;
 				continue;
 			}
 			const size_t got =
 				m_stretcher->retrieve(m_pointers.data(), std::min({available, g_blockFrames, m_drop + frames - done}));
 			const size_t dropped = std::min(got, m_drop);
 			m_drop -= dropped;
+			m_output += static_cast<time::Samples>(got);
 			for (size_t f = dropped; f < got; ++f)
 				for (size_t c = 0; c < channels; ++c)
 					buffer[((done + f - dropped) * channels) + c] = m_planar[c][f];

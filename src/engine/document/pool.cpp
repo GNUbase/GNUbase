@@ -232,6 +232,14 @@ namespace gnubase::engine
 									 }),
 				clip.hitpoints.end());
 			clip.hitpointFilter.minimumLength = rescale(clip.hitpointFilter.minimumLength);
+			for (ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				segment.start = rescale(segment.start);
+				segment.end = std::min(rescale(segment.end), rescale.length);
+			}
+			clip.pitchSegments.erase(std::remove_if(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+										 [](const ClipPitchSegment& segment) { return segment.start >= segment.end; }),
+				clip.pitchSegments.end());
 			clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
 								   [&](ClipRegion& region)
 								   {

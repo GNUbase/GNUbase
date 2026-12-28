@@ -1023,6 +1023,11 @@ TEST_CASE("media.conform converts files to the project's sample rate and keeps w
 	const uint64_t slow = song.clip(song.library / "slow.wav");
 	const uint64_t fine = song.clip(song.library / "fine.wav");
 	run(song.client, "clip.setFades", {{"clip", slow}, {"fadeIn", {{"length", 4410}}}});
+	run(song.client, "clip.setPitchSegments",
+		{{"clip", slow},
+			{"segments",
+				{{{"start", 4410}, {"end", 8820}, {"pitch", 60}, {"curve", "0 10 -10"}, {"shift", 2}},
+					{{"start", 8820}, {"end", 44100}, {"pitch", 62}, {"straighten", 0.5}}}}});
 	const auto track = run(song.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
 	const auto event = run(song.client, "audioEvent.add",
 		{{"track", track}, {"clip", slow}, {"position", 1000}, {"offset", 4410}, {"length", 22050}})
@@ -1058,6 +1063,14 @@ TEST_CASE("media.conform converts files to the project's sample rate and keeps w
 	CHECK(played.at("offset") == 4800);
 	CHECK(played.at("length") == 24000);
 	CHECK(byId(project.at("clips"), slow).at("fadeIn").at("length") == 4800);
+	const Json segments = run(song.client, "clip.getPitchSegments", {{"clip", slow}}).at("segments");
+	REQUIRE(segments.size() == 2);
+	CHECK(segments[0] ==
+		Json{{"start", 4800}, {"end", 9600}, {"pitch", 60.0}, {"curve", "0 10 -10"}, {"shift", 2.0},
+			{"straighten", 0.0}});
+	CHECK(segments[1].at("start") == 9600);
+	CHECK(segments[1].at("end") == 48000);
+	CHECK(segments[1].at("straighten") == 0.5);
 
 	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Conform files");
 	run(song.client, "history.undo");
