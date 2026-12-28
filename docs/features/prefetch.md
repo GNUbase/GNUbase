@@ -14,8 +14,9 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   levels, on how many `channels` inserts may run ahead, and the `dropouts`.
 - **What runs ahead.** A chain is an audio track's source node (its events, the automation, the pre section) and its
   pre-fader inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's
-  block, so a fader or mute button on them is late only as far as the track's automation events are, which travel with
-  the audio. A track keeps its chain in the device's block while it monitors or is record-enabled, one of its insert
+  block. The fader's automation events, also those of a moved fader or the mute button, come from the source node, so
+  they travel with the audio and are heard as late as the chain is ahead. A track keeps its chain in the device's block
+  while it monitors or is record-enabled, one of its insert
   editors is open, it has modulators, a side-chain input, a split insert, an external effect or automation of its
   sends or direct routes, or while meters measure the input (`meter.position`). Instrument tracks, groups and busses
   aren't processed ahead yet.
@@ -42,7 +43,8 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
 - **Threads.** `PrefetchThreads` are as many as process the graph (`audio.setProcessing`), with real-time priority
   below theirs: the "Audio" task on Windows, the user-interactive quality of service on macOS, SCHED_FIFO's lowest
   priority on Linux. Each takes the chain that is furthest behind. They follow the real-time rules and sleep between
-  the device's blocks; the audio thread wakes them after each.
+  the device's blocks; the audio thread wakes them after each. `audio.performance` measures the device's block, so
+  what they do isn't in its load.
 - **New graphs, voices and timelines** (`PrefetchStream`). While the threads have a graph, the audio thread keeps it
   between the blocks. It takes a new program, the disk streams' new voices, or a new timeline only at a moment when no
   thread is at work: it asks them to pause, plays on with what it has, and tries again in the next block. It never
