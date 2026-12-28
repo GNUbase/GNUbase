@@ -107,7 +107,7 @@ namespace
 						if (event.offset >= at && event.offset < at + g_modulationInterval)
 						{
 							CHECK(event.parameter == 3);
-							CHECK(event.key == (plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0));
+							CHECK(event.key == (route() == ModulationRoute::Plugin ? 1 : 0));
 							last = event.parameterValue;
 						}
 					result.push_back(last);
@@ -117,10 +117,13 @@ namespace
 			return result;
 		}
 
+		// The first target's route. A plan without targets still sends plugins the values they go back to.
+		ModulationRoute route() const { return plan.targets.empty() ? ModulationRoute::Plugin : plan.targets[0].route; }
+
 		// The buffer of the target's route: what the strip gives the source, the fader or the plugins.
 		graph::EventBuffer& targetBuffer()
 		{
-			switch (plan.targets[0].route)
+			switch (route())
 			{
 			case ModulationRoute::Source:
 				return source;
@@ -210,7 +213,7 @@ namespace
 			graph::ProcessEvent event;
 			event.type = graph::ProcessEvent::Type::Parameter;
 			event.parameter = 3;
-			event.key = plan.targets[0].route == ModulationRoute::Plugin ? 1 : 0;
+			event.key = route() == ModulationRoute::Plugin ? 1 : 0;
 			event.offset = offset;
 			event.parameterValue = value;
 			event.ramp = glide;
