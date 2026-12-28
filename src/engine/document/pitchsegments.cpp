@@ -605,8 +605,8 @@ namespace gnubase::engine
 
 		edit("clip.splitPitchSegments",
 			"Splits pitch segments at clip frame at (reference manual p. 669): each chosen segment that spans at "
-			"becomes "
-			"two notes meeting there. Each part's average pitch and curve are recalculated from the audio's pitch, and "
+			"becomes two notes meeting there. Each part's pitch is recalculated as the median of the segment's "
+			"pitch and curve over it, and its curve from that; "
 			"the edits stay. " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
 			{{"segments", starts}, {"at", integer}}, {"at"}, resultSchema, "Split pitch",
@@ -644,8 +644,11 @@ namespace gnubase::engine
 		edit("clip.gluePitchSegments",
 			"Glues pitch segments (reference manual p. 670): one chosen segment joins the next one, or with direction "
 			"previous the one before it; several chosen segments must be contiguous and become one. The glued segment "
-			"spans from the first's start to the last's end, its average pitch and curve are recalculated from the "
-			"audio's pitch, and its edits are the first's. " +
+			"spans from the first's start to the last's end, and its edits are the first's. Its pitch is recalculated "
+			"as the median of the joined segments' stored pitches and curves over that span, with the last value "
+			"carried through gaps, and its curve from that; no audio is read. A curve holds values at most 7 "
+			"semitones from its segment's pitch, so gluing a long note at 60 to a shorter one at 76 and splitting them "
+			"again gives 67 for the second; clip.detectPitch with start and end finds such a stretch's pitch anew. " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
 			{{"segments", starts}, {"direction", {{"type", "string"}, {"enum", {"previous", "next"}}}}}, {},
 			resultSchema, "Glue pitch",
@@ -711,11 +714,12 @@ namespace gnubase::engine
 
 		edit("clip.resizePitchSegments",
 			"Moves the start and end of one pitch segment (reference manual p. 671): start and end are new clip "
-			"frames, "
-			"either or both; they stop at the clip's bounds and at the neighbours' ends, so that segments don't "
-			"overlap. "
-			"The average pitch and curve are recalculated from the audio's pitch over the new range, and the edits "
-			"stay. segments names the one segment. " +
+			"frames, either or both; they stop at the clip's bounds and at the neighbours' ends, so that segments "
+			"don't overlap. segments names the one segment. Its pitch is recalculated as the median of the segment's "
+			"stored pitch and curve over the new range, and its curve from that; the edits stay. No audio is read: a "
+			"part added on either side carries the segment's first or last value on, also where the audio has a pitch "
+			"or the end was moved in and out again; clip.detectPitch with start and end finds such a stretch's pitch "
+			"anew. " +
 				clipText + "Emits clip.changed. " + resultText,
 			{{"segments", starts}, {"start", integer}, {"end", integer}}, {}, resultSchema, "Resize pitch",
 			[](Project& project, Clip& clip, const Json& parameters)

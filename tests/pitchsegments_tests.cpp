@@ -345,7 +345,7 @@ TEST_CASE("pitch segments split, glue and delete, recalculating their pitch", "[
 	const int64_t firstEnd = found[0].at("end").get<int64_t>();
 	const int64_t at = firstStart + ((firstEnd - firstStart) / 2);
 
-	// Split makes two notes of the selected one, each with the average pitch of its part; the edits stay.
+	// Split makes two notes of the selected one, each with the median pitch of its part; the edits stay.
 	line.call(
 		"clip.movePitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"semitones", 2}, {"snap", "off"}});
 	line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"at", at}});
@@ -494,6 +494,79 @@ TEST_CASE(
 	CHECK_THAT(line.fails("clip.resizePitchSegments",
 				   {{"clip", line.clip}, {"segments", {firstStart, secondStart}}, {"start", firstStart + 4800}}),
 		ContainsSubstring("one pitch segment"));
+}
+
+TEST_CASE("pitch is recalculated from the stored curves across notes, not from the audio", "[integration]")
+{
+	const auto curveValues = [](const Json& segment)
+	{
+		const std::string text = segment.at("curve").get<std::string>();
+		return text.empty() ? size_t{0} : static_cast<size_t>(std::count(text.begin(), text.end(), ' ')) + 1;
+	};
+	const auto expectedValues = [](int64_t length)
+	{
+		const auto steps = static_cast<size_t>(std::max(1L, std::lround(static_cast<double>(length) / g_rate / 0.01)));
+		return steps + 1;
+	};
+
+	Fixture line;
+	const Json found = line.detect();
+	REQUIRE(found.size() == 3);
+	const int64_t cStart = found[0].at("start").get<int64_t>();
+	const int64_t boundary = found[0].at("end").get<int64_t>();
+	REQUIRE(found[1].at("start") == boundary);
+	const int64_t dEnd = found[1].at("end").get<int64_t>();
+
+	// Gluing the C and the D makes one note whose pitch is the median across both and whose curve spans both.
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}});
+	Json segments = line.segments();
+	REQUIRE(segments.size() == 2);
+	CHECK(segments[0].at("start") == cStart);
+	CHECK(segments[0].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(61.19).margin(0.1));
+	CHECK(curveValues(segments[0]) == expectedValues(dEnd - cStart));
+
+	// Splitting them where they meet gives the two notes their own pitches back.
+	line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {cStart}}, {"at", boundary}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 3);
+	CHECK(segments[0].at("start") == cStart);
+	CHECK(segments[0].at("end") == boundary);
+	CHECK(segments[1].at("start") == boundary);
+	CHECK(segments[1].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(60.3).margin(0.2));
+	CHECK(segments[1].at("pitch").get<double>() == Approx(62.0).margin(0.2));
+	CHECK(curveValues(segments[0]) == expectedValues(boundary - cStart));
+	CHECK(curveValues(segments[1]) == expectedValues(dEnd - boundary));
+
+	// Gluing them again and moving the start into the D gives the pitch of the D.
+	line.call("clip.gluePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}});
+	const int64_t intoD = boundary + ((dEnd - boundary) / 2);
+	line.call("clip.resizePitchSegments", {{"clip", line.clip}, {"segments", {cStart}}, {"start", intoD}});
+	segments = line.segments();
+	REQUIRE(segments.size() == 2);
+	CHECK(segments[0].at("start") == intoD);
+	CHECK(segments[0].at("end") == dEnd);
+	CHECK(segments[0].at("pitch").get<double>() == Approx(62.0).margin(0.2));
+	CHECK(curveValues(segments[0]) == expectedValues(dEnd - intoD));
+
+	// When the two have different edits, gluing keeps the first's.
+	Fixture edited;
+	const Json notes = edited.detect();
+	REQUIRE(notes.size() == 3);
+	const int64_t first = notes[0].at("start").get<int64_t>();
+	const int64_t second = notes[1].at("start").get<int64_t>();
+	edited.call(
+		"clip.movePitchSegments", {{"clip", edited.clip}, {"segments", {second}}, {"semitones", -3}, {"snap", "off"}});
+	edited.call("clip.straightenPitchSegments", {{"clip", edited.clip}, {"segments", {second}}, {"amount", 50}});
+	edited.call(
+		"clip.movePitchSegments", {{"clip", edited.clip}, {"segments", {first}}, {"semitones", 2}, {"snap", "off"}});
+	edited.call("clip.straightenPitchSegments", {{"clip", edited.clip}, {"segments", {first}}, {"amount", 25}});
+	edited.call("clip.gluePitchSegments", {{"clip", edited.clip}, {"segments", {first}}});
+	const Json merged = edited.segments();
+	REQUIRE(merged.size() == 2);
+	CHECK(merged[0].at("shift") == 2.0);
+	CHECK(merged[0].at("straighten") == 0.25);
 }
 
 TEST_CASE("pitch edits play in tune and in time, the same on any number of threads", "[integration]")
