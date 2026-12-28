@@ -264,15 +264,15 @@ specification (M1-100-UM, version 1.1):
   one, and what an MPE input with both zones of the same size played or recorded comes, as long as the track keeps its
   MIDI channels, out in the zone it came in. Each zone has its manager channel, chooses among its own member channels
   and shares only those; the pitch range is the port's, for both. The lower zone is configured first, then the upper
-  one, each with its number: a device takes channels from one zone when the other's message claims them, and the second message puts that
-  right. A zone that is no more is turned off before the other one takes its channels.
+  one, each with its number: a device takes channels from one zone when the other's message claims them, and the second
+  message puts that right. A zone that is no more is turned off before the other one takes its channels.
 - **Jumps, cycles and stops** end the notes with playback's own note-offs, a track that leaves the port ends its own, and
   closing the port ends all.
 
 The audio thread allocates the channels after the graph, from all that plays to the port in the order of time, so the
 result doesn't depend on the number of processing threads. It allocates no memory: 256 notes can sound at a port with
-MPE output, in both zones together, and one more ends the oldest. A note-off that finds no room in the output queue comes in the next block, also when its track
-has left the port. A note that doesn't find room for its three values and its note-on doesn't play. Other messages
+MPE output, in both zones together, and one more ends the oldest. A note-off that finds no room in the output queue
+comes in the next block, also when its track has left the port. A note that doesn't find room for its three values and its note-on doesn't play. Other messages
 without room are lost, as on ports without a zone. A MIDI 2.0 port gets the same messages as MIDI 2.0 packets, the setup
 as Registered Controllers, as its receivers should ignore the control changes of RPNs (M2-104-UM, 7.4.6 and 7.4.7); the
 control changes 101 and 100 before and after them go out too. Off suits such a port better, as MIDI 2.0 has per-note
