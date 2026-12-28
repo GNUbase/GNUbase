@@ -5,6 +5,7 @@ add_library(gnubase-testutils STATIC
 	testutils/goldenimage.cpp testutils/goldenimage.h
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
 	testutils/heldjob.cpp testutils/heldjob.h
+	testutils/layoutprobe.h
 	testutils/library.h
 	testutils/moviefiles.h
 	testutils/pseudoaudit.h

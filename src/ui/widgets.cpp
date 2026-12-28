@@ -136,28 +136,31 @@ namespace gnubase::ui
 			}
 			const auto width = static_cast<float>(Rml::ElementUtilities::GetStringWidth(shown, text));
 			const auto before = static_cast<float>(Rml::ElementUtilities::GetStringWidth(shown, shown->GetText()));
-			float left = 0.0F; // of the line, from where the layout put the text
-			if (lays && width != before)
+			// A block is as wide as what it is in, not as its text: a text that fits it aligns itself.
+			const float space = element.GetBox().GetSize().x - width;
+			const bool fits = element.GetComputedValues().display() == Rml::Style::Display::Block && space >= 0.0F;
+			if (lays && width != before && !fits)
 			{
-				// A block is as wide as what it is in, not as its text: a text that fits it aligns itself.
-				const float space = element.GetBox().GetSize().x - width;
-				if (element.GetComputedValues().display() != Rml::Style::Display::Block || space < 0.0F)
-				{
-					element.SetInnerRML(Rml::StringUtilities::EncodeRml(text));
-					return;
-				}
+				element.SetInnerRML(Rml::StringUtilities::EncodeRml(text));
+				return;
+			}
+			// The line's place, from where the last layout put the text. That was another text, perhaps of another
+			// width, also when this one is as wide as the one before. The renderer rounds both places to pixels.
+			float left = 0.0F;
+			if (lays && fits)
+			{
 				const Rml::Style::TextAlign align = element.GetComputedValues().text_align();
 				if (align == Rml::Style::TextAlign::Right)
 					left = space;
 				else if (align == Rml::Style::TextAlign::Center)
 					left = space / 2.0F;
-				left -= shown->GetAbsoluteOffset(Rml::BoxArea::Content).x -
-					element.GetAbsoluteOffset(Rml::BoxArea::Content).x;
+				left = std::round(element.GetAbsoluteOffset(Rml::BoxArea::Content).x + left) -
+					std::round(shown->GetAbsoluteOffset(Rml::BoxArea::Content).x);
 			}
 			shown->SuppressAutoLayout(); // of this text only: the next one that needs a layout is a new element
 			shown->SetText(text);
 			shown->ClearLines();
-			shown->AddLine({std::round(left), 0.0F}, text);
+			shown->AddLine({left, 0.0F}, text);
 		}
 
 		std::string tagRml(const std::string& text)

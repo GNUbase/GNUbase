@@ -3047,7 +3047,8 @@ namespace gnubase::ui
 			const std::optional<double> peak = engine::analysis::decibels(largest);
 			values.push_back(peak ? decibels(*peak) : "-inf");
 			values.emplace_back(largest >= 1.0f ? "clipped" : ""); // 0 dBFS reached since the last reset
-			// The strip modules' gain reductions as their bars' widths, none for a module that is off.
+			// The strip modules' gain reductions as their bars' left edges, which the track crops: a width would have
+			// RmlUi lay out the window for every new one (#3177). None for a module that is off.
 			const engine::ReductionReading reductions = m_meterReader.reductions(id);
 			std::array<float, engine::StripModuleCount>& bars = m_reductions[id];
 			for (size_t module = 0; module < bars.size(); ++module)
@@ -3058,7 +3059,7 @@ namespace gnubase::ui
 				bar = reduction
 					? std::clamp(std::max(*reduction, bar - static_cast<float>(fallen)), 0.0F, g_fullReduction)
 					: 0.0F;
-				values.push_back(widgets::format(bar / g_fullReduction * 100.0F, 1) + "%");
+				values.push_back(widgets::format((bar / g_fullReduction * 100.0F) - 100.0F, 1) + "%");
 			}
 			shown.push_back(std::move(values));
 		}
@@ -3108,7 +3109,7 @@ namespace gnubase::ui
 			for (size_t module = 0; module < g_modules.size(); ++module)
 				if (Rml::Element* bar = strip->second->QuerySelector(
 						std::string(".mixer-reduction[module=") + g_modules.at(module) + "] .mixer-reduction-bar"))
-					bar->SetProperty("width", values[tail + 2 + module]);
+					bar->SetProperty("left", values[tail + 2 + module]);
 		}
 	}
 

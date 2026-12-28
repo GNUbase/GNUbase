@@ -553,9 +553,11 @@ TEST_CASE("the shell records how long the frames it drew took", "[unit]")
 	ui.shell.requestRender();
 	ui.shell.step(milliseconds(0));
 	REQUIRE(ui.shell.frameTimes().count() == 2);
-	const ui::FrameTimes::Frame& frame = ui.shell.frameTimes().frames().back();
-	CHECK(frame.update >= 0.0);
-	CHECK(frame.period >= frame.input + frame.tasks);
+	// A frame's own work comes after its period, which is no shorter than the work of the frame before.
+	const ui::FrameTimes::Frame& before = ui.shell.frameTimes().frames().front();
+	CHECK(before.update >= 0.0);
+	CHECK(ui.shell.frameTimes().frames().back().period >=
+		Catch::Approx(before.input + before.tasks + before.update + before.draw));
 	ui.shell.frameTimes().clear();
 	CHECK(ui.shell.frameTimes().count() == 0);
 }

@@ -2,6 +2,7 @@
 // The mixer's value controls in the channel settings window (docs/features/mixer-window.md), driven with
 // ui::Automation as MCP's UI tools drive them: the volume scale of faders and send levels, the values that knobs show
 // and take typed, the equalizer's curve display and the gain reduction bars.
+#include "testutils/layoutprobe.h"
 #include "ui/automation.h"
 #include "ui/mixer.h"
 #include "uiapp.h"
@@ -65,6 +66,18 @@ namespace
 
 		std::string text(const std::string& selector) { return element(selector).at("text").get<std::string>(); }
 		double value(const std::string& selector) { return test::controlValue(app, window, selector); }
+
+		// How much of a strip module's gain reduction bar shows, in pixels.
+		double reduction(const std::string& module)
+		{
+			const std::string shown = ".mixer-reduction[module=" + module + "]";
+			const auto end = [this](const std::string& selector)
+			{
+				const Json box = element(selector).at("box");
+				return box.at("x").get<double>() + box.at("width").get<double>();
+			};
+			return end(shown + " .mixer-reduction-bar") - element(shown).at("box").at("x").get<double>();
+		}
 
 		void set(Json parameters)
 		{
@@ -529,13 +542,6 @@ TEST_CASE("the equalizer's curve display follows other clients and draws the cur
 TEST_CASE("the strip's gain reduction bars move while playing and clear when a module is off", "[ui]")
 {
 	Settings f;
-	const auto width = [&f](const std::string& module)
-	{
-		return f.element(".mixer-reduction[module=" + module + "] .mixer-reduction-bar")
-			.at("box")
-			.at("width")
-			.get<double>();
-	};
 	const double full = f.element(".mixer-reduction[module=limiter]").at("box").at("width").get<double>();
 	const auto plays = [&](const std::string& module, double decibels)
 	{
@@ -543,15 +549,15 @@ TEST_CASE("the strip's gain reduction bars move while playing and clear when a m
 			[&]
 			{
 				f.app.call("audio.render", {{"frames", 4800}});
-				return width(module) == Approx(full * decibels / 30.0).margin(1.5);
+				return f.reduction(module) == Approx(full * decibels / 30.0).margin(1.5);
 			});
 	};
 	for (const std::string module : {"gate", "compressor", "limiter"})
-		CHECK(width(module) == 0.0);
+		CHECK(f.reduction(module) == 0.0);
 	// The input's sine is at -6 dB.
 	f.set({{"strip", {{"limiter", {{"on", true}, {"threshold", -21.0}}}}}});
 	CHECK(plays("limiter", 15.0));
-	CHECK(width("gate") == 0.0);
+	CHECK(f.reduction("gate") == 0.0);
 	f.set({{"strip", {{"limiter", {{"threshold", -9.0}}}}}}); // it falls back
 	CHECK(plays("limiter", 3.0));
 	f.set({{"strip", {{"gate", {{"on", true}, {"threshold", -1.0}, {"range", -24.0}}}}}});
@@ -561,20 +567,50 @@ TEST_CASE("the strip's gain reduction bars move while playing and clear when a m
 	CHECK(plays("limiter", 0.0));
 }
 
+TEST_CASE("a gain reduction bar moves without a layout of the channel settings window", "[ui]")
+{
+	Settings f;
+	const double full = f.element(".mixer-reduction[module=limiter]").at("box").at("width").get<double>();
+	const auto renderUntil = [&](double decibels)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				f.app.call("audio.render", {{"frames", 4800}});
+				return f.reduction("limiter") == Approx(full * decibels / 30.0).margin(1.5);
+			});
+	};
+	// The input's sine is at -6 dB. It plays without the limiter first, so that the highest peak, whose text takes the
+	// room it needs, stays the same afterwards.
+	f.app.call("audio.render", {{"frames", 48000}});
+	REQUIRE(f.app.waitUntil([&] { return f.text(".mixer-peak") != "-inf"; }));
+	f.set({{"strip", {{"limiter", {{"on", true}, {"threshold", -21.0}}}}}});
+	REQUIRE(renderUntil(15.0));
+	f.app.call("settings.set", {{"key", "meter.fallback"}, {"value", 10.0}});
+	f.set({{"strip", {{"limiter", {{"threshold", -9.0}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("[param=\"strip.limiter.threshold\"]") == -9.0; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const test::LayoutProbe probe(f.app.shell().find(*f.window)->context(), ".mixer-reduction");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(test::LayoutProbe::take() > 0);
+	REQUIRE(renderUntil(3.0)); // it falls back
+	CHECK(test::LayoutProbe::take() == 0);
+}
+
 TEST_CASE("a gate's gain reduction bar falls from the end of its scale as soon as the gate opens", "[ui]")
 {
 	Settings f;
 	// At 1 dB per second, a bar that fell from the closed gate's 80 dB would stay full for 50 s.
 	f.app.call("settings.set", {{"key", "meter.fallback"}, {"value", 1.0}});
-	const auto width = [&f](const std::string& selector)
+	const auto width = [&f]
 	{
 		f.app.call("audio.render", {{"frames", 4800}});
-		return f.element(".mixer-reduction[module=gate]" + selector).at("box").at("width").get<double>();
+		return f.reduction("gate");
 	};
-	const double full = width("");
+	const double full = f.element(".mixer-reduction[module=gate]").at("box").at("width").get<double>();
 	// The input's sine is at -6 dB.
 	f.set({{"strip", {{"gate", {{"on", true}, {"threshold", -1.0}, {"range", -80.0}}}}}});
-	REQUIRE(f.app.waitUntil([&] { return width(" .mixer-reduction-bar") == Approx(full).margin(1.5); }));
+	REQUIRE(f.app.waitUntil([&] { return width() == Approx(full).margin(1.5); }));
 	f.set({{"strip", {{"gate", {{"threshold", -40.0}}}}}});
-	CHECK(f.app.waitUntil([&] { return width(" .mixer-reduction-bar") < full * 0.95; }, std::chrono::seconds(25)));
+	CHECK(f.app.waitUntil([&] { return width() < full * 0.95; }, std::chrono::seconds(25)));
 }

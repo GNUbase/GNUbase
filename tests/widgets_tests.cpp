@@ -4,6 +4,7 @@
 // data models bound to it.
 #include "uiapp.h"
 
+#include "testutils/layoutprobe.h"
 #include "ui/automation.h"
 #include "ui/datamodel.h"
 #include "ui/rmlui.h"
@@ -14,11 +15,9 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
-#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Input.h>
 #include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
@@ -52,37 +51,6 @@ namespace
 	{
 		return {"", 0, ui::Point{x, y}};
 	}
-
-	// Counts the layouts of the document it is put into: RmlUi lays out a document as a whole (#3177).
-	class LayoutProbe
-	{
-	public:
-		explicit LayoutProbe(Rml::ElementDocument& document)
-		{
-			static Rml::ElementInstancerGeneric<Counter> instancer;
-			Rml::Factory::RegisterElementInstancer("layoutprobe", &instancer);
-			document.AppendChild(document.CreateElement("layoutprobe"))->SetProperty("display", "block");
-		}
-
-		// The layouts since the last call.
-		static int take() { return std::exchange(count(), 0); }
-
-	private:
-		static int& count()
-		{
-			static int layouts = 0;
-			return layouts;
-		}
-
-		class Counter final : public Rml::Element
-		{
-		public:
-			using Rml::Element::Element;
-
-		protected:
-			void OnLayout() override { ++count(); }
-		};
-	};
 
 	// The one element that the selector matches, as MCP's ui_dom shows it.
 	Json element(test::UiApp& app, const std::string& selector)
@@ -617,13 +585,13 @@ TEST_CASE("meters show the level and the peak in dB", "[ui]")
 	// A meter without a level shows none; values arrive as attributes, e.g. once a frame from the engine.
 	const auto up = [&page, bottom](const std::string& bar) { return bottom - page.box(bar).at("y").get<int>(); };
 	CHECK(up("#right .meter-level") == 0);
-	const LayoutProbe probe(*page.document);
+	const test::LayoutProbe probe(*page.document);
 	const ui::Image silent = app.ui().screenshot(std::nullopt, at("#right"));
-	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::LayoutProbe::take() > 0);
 	page.document->GetElementById("right")->SetAttribute("value", "0");
 	page.document->GetElementById("right")->SetAttribute("peak", "0");
 	CHECK(app.waitUntil([&up] { return up("#right .meter-level") == 109; }));
-	CHECK(LayoutProbe::take() == 0); // once a frame for every meter, so without laying out the document (#3177)
+	CHECK(test::LayoutProbe::take() == 0); // once a frame for every meter, so without laying out the document (#3177)
 	CHECK_FALSE(test::compareImages(app.ui().screenshot(std::nullopt, at("#right")), silent, {8}).equal);
 
 	// The RMS level shows over the level up to its height, and only with an rms attribute.
@@ -638,7 +606,7 @@ TEST_CASE("a text that fits the space of the one before changes without a layout
 {
 	test::UiApp app;
 	const ValuesPage page(app);
-	const LayoutProbe probe(*page.document);
+	const test::LayoutProbe probe(*page.document);
 	Rml::Element* position = page.document->GetElementById("position");
 	const auto show = [&](const std::string& text)
 	{
@@ -646,11 +614,11 @@ TEST_CASE("a text that fits the space of the one before changes without a layout
 		return app.ui().screenshot(std::nullopt, at("#position"));
 	};
 	const ui::Image wide = show("888.8.8.888");
-	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::LayoutProbe::take() > 0);
 	const ui::Image narrow = show("111.1.1.111"); // narrower where the digits' widths differ, right-aligned still
 	CHECK(element(app, "#position .textdisplay-text").at("text") == "111.1.1.111");
 	const ui::Image back = show("888.8.8.888");
-	CHECK(LayoutProbe::take() == 0);
+	CHECK(test::LayoutProbe::take() == 0);
 	CHECK(test::compareImages(back, wide, {8}).equal);
 	CHECK_FALSE(test::compareImages(narrow, wide, {8}).equal);
 
@@ -658,14 +626,31 @@ TEST_CASE("a text that fits the space of the one before changes without a layout
 	show("111.1.1.111");
 	page.document->GetElementById("pan")->SetProperty("margin-bottom", "1dp");
 	const ui::Image placed = app.ui().screenshot(std::nullopt, at("#position"));
-	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::LayoutProbe::take() > 0);
 	CHECK(test::compareImages(placed, narrow, {8}).equal);
+
+	// So does a text of another length than the one that was laid out, and the next one, as wide as it.
+	for (const char* align : {"right", "center"})
+	{
+		CAPTURE(align);
+		position->SetProperty("text-align", align);
+		show("0");
+		CHECK(test::LayoutProbe::take() > 0);
+		show("2352");
+		const ui::Image next = show("2532");
+		CHECK(test::LayoutProbe::take() == 0);
+		page.document->GetElementById("pan")->SetProperty(
+			"margin-bottom", align == std::string("right") ? "2dp" : "3dp");
+		const ui::Image same = app.ui().screenshot(std::nullopt, at("#position"));
+		CHECK(test::LayoutProbe::take() > 0);
+		CHECK(test::compareImages(same, next, {8}).equal);
+	}
 
 	// One that doesn't fit, or has spaces, which may wrap, is laid out.
 	show("88888888.8.8.888");
-	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::LayoutProbe::take() > 0);
 	show("1 bar");
-	CHECK(LayoutProbe::take() > 0);
+	CHECK(test::LayoutProbe::take() > 0);
 	CHECK(element(app, "#position .textdisplay-text").at("text") == "1 bar");
 }
 
@@ -677,7 +662,7 @@ TEST_CASE("playback moves the project cursor and the time without laying out the
 	if (document == nullptr)
 		document = app.main().context().GetFocusElement()->GetOwnerDocument();
 	REQUIRE(document != nullptr);
-	const LayoutProbe probe(*document);
+	const test::LayoutProbe probe(*document);
 	Rml::Element* cursor = document->QuerySelector(".project-cursor");
 	REQUIRE(cursor != nullptr);
 	const auto play = [&](int blocks)
@@ -692,10 +677,10 @@ TEST_CASE("playback moves the project cursor and the time without laying out the
 	};
 	app.call("transport.play");
 	play(12);
-	const int before = LayoutProbe::take(); // what starting changes, and texts wider than all before
+	const int before = test::LayoutProbe::take(); // what starting changes, and texts wider than all before
 	CHECK(before < 12);
 	play(12);
-	CHECK(LayoutProbe::take() <= 1);
+	CHECK(test::LayoutProbe::take() <= 1);
 }
 
 namespace
@@ -1473,17 +1458,17 @@ TEST_CASE("moving from one open menu of a menu bar to the next lays out the docu
 	// Each layout comes with a restyle of the whole document, which showed as a delay in the project window (#3175).
 	test::UiApp app;
 	Rml::ElementDocument& document = app.show("popups.rml");
-	const LayoutProbe probe(document);
+	const test::LayoutProbe probe(document);
 	click(app, "#plain");
 	click(app, "#file-title");
 	REQUIRE(visible(app, "#file"));
-	LayoutProbe::take();
+	test::LayoutProbe::take();
 	Rml::Context& context = app.main().context();
 	const Json title = element(app, "#view-title").at("box");
 	context.ProcessMouseMove(title.at("x").get<int>() + 2, title.at("y").get<int>() + 2, 0);
 	CHECK(document.GetElementById("view")->IsClassSet("open"));
 	CHECK(!document.GetElementById("file")->IsClassSet("open"));
-	CHECK(LayoutProbe::take() == 1);
+	CHECK(test::LayoutProbe::take() == 1);
 	CHECK(context.GetFocusElement() == document.GetElementById("view"));
 	// It gives the focus back to what had it before the first menu.
 	app.ui().key(std::nullopt, "Escape");
