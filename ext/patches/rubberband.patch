@@ -55,6 +55,25 @@ index 153f9cc..96a6747 100644
      }
  }
  
+diff --git a/src/common/StretchCalculator.cpp b/src/common/StretchCalculator.cpp
+index d9a3d4e..dcfda02 100644
+--- a/src/common/StretchCalculator.cpp
++++ b/src/common/StretchCalculator.cpp
+@@ -681,9 +681,13 @@ StretchCalculator::findPeaks(const std::vector<float> &rawDf)
+         if (index == sorted.size()-1 && index > 0) --index;
+         float thresh = sorted[index];
+ 
++        // GNUbase: with a single studied chunk the window ends at the
++        // middle; what follows it counts as 0, as past the end of df
++        float next = (middle + 1 < mediansize ? medianwin[middle+1] : 0.f);
++
+         if (medianwin[middle] > thresh &&
+             medianwin[middle] > medianwin[middle-1] &&
+-            medianwin[middle] > medianwin[middle+1] &&
++            medianwin[middle] > next &&
+             softPeakAmnesty == 0) {
+ 
+             size_t maxindex = middle;
 diff --git a/src/faster/CompoundAudioCurve.cpp b/src/faster/CompoundAudioCurve.cpp
 index 233df51..5384713 100644
 --- a/src/faster/CompoundAudioCurve.cpp
@@ -109,7 +128,7 @@ index 1f15295..6c1dca3 100644
  
  }
 diff --git a/src/faster/R2Stretcher.cpp b/src/faster/R2Stretcher.cpp
-index 52737a4..f74af6c 100644
+index 52737a4..71996aa 100644
 --- a/src/faster/R2Stretcher.cpp
 +++ b/src/faster/R2Stretcher.cpp
 @@ -227,6 +227,10 @@ R2Stretcher::reset()
@@ -154,6 +173,27 @@ index 52737a4..f74af6c 100644
  
      delete m_silentAudioCurve;
      m_silentAudioCurve = new SilentAudioCurve
+@@ -995,12 +1016,18 @@ R2Stretcher::study(const float *const *input, size_t samples, bool final)
+ 
+     std::vector<float> optionalFoldBuffer;
+     
+-    while (consumed < samples) {
++    // GNUbase: a final call without samples still has to study the
++    // rest of the audio, which the calls before it left in the buffer
++    bool flush = (final && samples == 0);
++
++    while (consumed < samples || flush) {
+ 
+ 	size_t writable = inbuf.getWriteSpace();
+ 	writable = min(writable, samples - consumed);
+ 
+-	if (writable == 0) {
++	if (flush) {
++            flush = false;
++	} else if (writable == 0) {
+             // warn
+             m_log.log(0, "WARNING: writable == 0: consumed, samples",
+                       consumed, samples);
 diff --git a/src/faster/StretcherChannelData.cpp b/src/faster/StretcherChannelData.cpp
 index 8d76f41..20a0640 100644
 --- a/src/faster/StretcherChannelData.cpp
@@ -214,6 +254,28 @@ index f0958d1..3f8da94 100644
      }
      
      void advance(process_t *const *outPhase,
+diff --git a/src/finer/R3Stretcher.cpp b/src/finer/R3Stretcher.cpp
+index ed7d56b..8a39ac4 100644
+--- a/src/finer/R3Stretcher.cpp
++++ b/src/finer/R3Stretcher.cpp
+@@ -1104,11 +1104,15 @@ R3Stretcher::consume(bool final)
+             writeCount = resampledCount;
+         }
+         if (!isRealTime()) {
++            // GNUbase: the start skip is written, too, but dropped
++            // below, so it doesn't count towards the target; else audio
++            // shorter than a hop came out silent
++            size_t target = m_totalTargetDuration + m_startSkip;
+             if (m_totalTargetDuration > 0 &&
+-                m_totalOutputDuration + writeCount > m_totalTargetDuration) {
++                m_totalOutputDuration + writeCount > target) {
+                 m_log.log(1, "writeCount would take output beyond target",
+                           m_totalOutputDuration, m_totalTargetDuration);
+-                auto reduced = m_totalTargetDuration - m_totalOutputDuration;
++                auto reduced = target - m_totalOutputDuration;
+                 m_log.log(1, "reducing writeCount from and to", writeCount, reduced);
+                 writeCount = reduced;
+             }
 diff --git a/src/finer/R3Stretcher.h b/src/finer/R3Stretcher.h
 index 91fdb74..3d11d6a 100644
 --- a/src/finer/R3Stretcher.h

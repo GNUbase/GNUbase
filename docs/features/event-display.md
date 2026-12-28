@@ -137,7 +137,7 @@ project keeps it ([snap.md](snap.md)). `ui::rulerScale` puts labels at least the
   `5.2.3.60`. Minor ticks mark beats, sixteenths or parts of the step.
 - **Seconds** in steps from 1 ms to an hour (`0:00:05`, `0:00:01.020`), **timecode** in steps of frames, then of
   seconds and minutes (`00:01:00:00`, `;` before the frames at drop-frame rates), **samples** in decimal steps.
-- `ui::formatTime` writes a position the way position displays do (`1.1.1.0`, `0:00:01.500`, `00:00:01:12`, `72000`),
+- `ui::formatTime` writes a position the way position displays do (`0001.01.01.000`, `0:00:01.500`, `00:00:01:12`, `72000`),
   exactly as the engine converts it (`engine/time`).
 
 **Time format menu** (`#ruler-format-menu`): the arrow button at the ruler's right end (`.ruler-format`, in the

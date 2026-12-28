@@ -44,8 +44,37 @@ aren't supported, so only plug-ins with floating editors open one, and an embedd
   host process learns of that from Windows (`EVENT_SYSTEM_FOREGROUND`), so nothing passes between the processes. This
   covers floating editors too. The windows keep their order among each other, and none goes in front of the active one:
   a frame that opens while another application is active starts right behind its window.
-- A frame shows without taking the keyboard focus, so key commands go on working in GNUbase.
-- The host process isn't aware of the monitors' scales: Windows scales its windows as a whole.
+- A frame shows without taking the keyboard focus, so key commands go on working in GNUbase. The keys an editor with the
+  focus doesn't use reach GNUbase too ([plugin-editor-keys.md](plugin-editor-keys.md)).
+- While GNUbase is minimized, that is every window it shows, the host process hides its windows, floating editors too,
+  and shows them again when GNUbase is restored. It hears of that from Windows (`EVENT_SYSTEM_MINIMIZESTART` and
+  `EVENT_SYSTEM_MINIMIZEEND` of the engine's process). The engine isn't told: its `shown` is what the user and the
+  plug-in asked for, and an editor in a frame that is shown or hidden meanwhile comes back that way. A floating editor
+  that is hidden meanwhile shows again, since the host process doesn't know which windows are its. There is no picture
+  of an editor while GNUbase is minimized. A host process that starts meanwhile looks whether GNUbase is minimized.
+
+### Scaling
+
+`plugin.openEditor` has the UI scale (`scale`, the user setting `ui.scale` by default). The host process multiplies it
+by the scale of the frame's monitor and gives that to the editor (`guiSetScale`) before the editor gets its frame:
+
+- **The editor takes it:** its frame is aware of the monitors' scales (per monitor, version 2), so the editor draws
+  sharp in the monitor's pixels and its sizes, also those the engine has, are in them. When the frame comes to a
+  monitor with another scale (`WM_DPICHANGED`), the editor gets the new one, the frame takes the size the editor then
+  has, and `plugin.editorResized` follows.
+  A plug-in may make its window in `guiCreate`, before the frame is aware, and Windows refuses a parent of another
+  awareness for it (`SetParent`). So once the editor took the scale, the host process makes it again in the frame's
+  awareness and gives it the scale again, which is why `guiSetScale` has the deadline of a job. If the editor can't be
+  made again, it doesn't open.
+- **It doesn't**, as VST3 editors without `IPlugViewContentScaleSupport` and all FST editors: Windows scales the frame
+  as a whole, so it has the right size but is blurred, and the UI scale has no effect.
+
+Windows runs a thread's code with the awareness of the window whose message it handles. For everything else, the
+engine's requests and the idle passes, the stub sets it to the frame's (`EditorFrame::threadContext`) while there is
+one, so that what a plug-in opens in its frame is as aware as that. The first `guiCreate` and `guiSetScale` run unaware,
+as the frame isn't aware before the editor took the scale.
+A new UI scale counts for the editors opened after it. An LV2 editor always takes the scale, as LV2 has no way to say
+whether it did: one that ignores it is small on a monitor with a higher scale.
 
 Only the app with its windows shows the frames (`HostManager::setVisibleEditors`, `--editors visible` for the host
 process). Headless runs and tests open the same frames where no monitor shows them. A floating editor is the plug-in's
@@ -93,7 +122,9 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
   offers while the user drags its border, an editor that takes long to build its view, its place in front of GNUbase's
   windows but not of another application's, the editor the user activates in front of the others, and the engine's
   requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
-  the view painted, and none of a hidden or a floating editor.
+  the view painted, and none of a hidden or a floating editor. Also the keys the editor doesn't use, that the frames
+  hide and show with GNUbase's windows, and the frame of an editor that takes a scale, on a monitor with another one
+  too, and of one that refuses, also when the editor makes its view in `guiCreate`.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/au_adapter_tests.mm` (macOS) opens the frame of an Audio Unit's view in a host process and checks its size, a
@@ -115,6 +146,7 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
 - Frames on X11 and Wayland.
-- The host process's event loop finding the keys an editor didn't handle and forwarding them
-  ([plugin-editor-keys.md](plugin-editor-keys.md)).
-- The editor header, sharp scaling on HiDPI monitors and the UI scale, and minimizing with GNUbase.
+- The editor header.
+- Allow Window to be Resized, per plug-in (reference manual p. 565), for an editor that takes the scale but doesn't
+  draw at it, and User Interface Scaling per editor.
+- On macOS, hiding the editors while GNUbase is minimized, and the keys an editor didn't use.

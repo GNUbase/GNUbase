@@ -606,7 +606,9 @@ namespace gnubase::engine
 		m_pointClipboard.reset();      // and this one
 		m_touchedParameters.clear();   // and the last touched parameters' ids
 		m_automationPasses.clear();    // and its write passes
-		m_announcedWriting.clear();    // which the reset ends without an announcement
+		m_pendingFaderWrites.clear();
+		m_waitsForFaderWrites = false;
+		m_announcedWriting.clear(); // which the reset ends without an announcement
 		m_announcedDeltas = Json::array();
 		m_selectionSoloActive = false; // and a selection solo playback's saved states
 		m_selectionSoloBefore.clear();
