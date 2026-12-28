@@ -384,6 +384,7 @@ namespace gnubase::engine
 		case TrackType::Arranger:
 		case TrackType::Transpose:
 		case TrackType::Chord:
+		case TrackType::Video:
 			break;
 		}
 		return "group";

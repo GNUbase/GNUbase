@@ -275,8 +275,8 @@ namespace gnubase::engine
 	{
 		return !settingsBefore && !timeFormatBefore && tracks.empty() && channels.empty() && slots.empty() &&
 			pluginParameters.empty() && media.empty() && clips.empty() && poolFolders.empty() && audioEvents.empty() &&
-			audioParts.empty() && midiParts.empty() && markers.empty() && automation.empty() && linkGroups.empty() &&
-			drumMaps.empty() && articulationMaps.empty() && patterns.empty();
+			audioParts.empty() && midiParts.empty() && markers.empty() && videoEvents.empty() && automation.empty() &&
+			linkGroups.empty() && drumMaps.empty() && articulationMaps.empty() && patterns.empty();
 	}
 
 	ProjectChange difference(const Project& before, const Project& after)
@@ -309,6 +309,7 @@ namespace gnubase::engine
 		change.audioEvents = differences(before.audioEvents, after.audioEvents);
 		change.audioParts = differences(before.audioParts, after.audioParts);
 		change.markers = differences(before.markers, after.markers);
+		change.videoEvents = differences(before.videoEvents, after.videoEvents);
 		change.linkGroups = differences(before.linkGroups, after.linkGroups);
 		change.drumMaps = differences(before.drumMaps, after.drumMaps);
 		change.articulationMaps = differences(before.articulationMaps, after.articulationMaps);
@@ -411,6 +412,7 @@ namespace gnubase::engine
 		applyObjects(project.audioEvents, change.audioEvents, direction);
 		applyObjects(project.audioParts, change.audioParts, direction);
 		applyObjects(project.markers, change.markers, direction);
+		applyObjects(project.videoEvents, change.videoEvents, direction);
 		applyObjects(project.linkGroups, change.linkGroups, direction);
 		applyObjects(project.drumMaps, change.drumMaps, direction);
 		applyObjects(project.articulationMaps, change.articulationMaps, direction);
@@ -548,8 +550,9 @@ namespace gnubase::engine
 		// marker or another object, so no mixer parameter change.
 		if (!change.tracks.empty() || !change.media.empty() || !change.clips.empty() || !change.poolFolders.empty() ||
 			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
-			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
-			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			!change.markers.empty() || !change.videoEvents.empty() || !change.automation.empty() ||
+			!change.linkGroups.empty() || !change.drumMaps.empty() || !change.articulationMaps.empty() ||
+			!change.patterns.empty())
 			return false;
 		if (!change.channels.empty() || !change.slots.empty())
 			return true; // volume, pan, routing, the pre section, EQ, the strip, sends and inserts
@@ -572,8 +575,9 @@ namespace gnubase::engine
 		if (change.channels.size() != 1 || change.settingsBefore || change.timeFormatBefore ||
 			change.stepPositionBefore || !change.tracks.empty() || !change.slots.empty() ||
 			!change.audioEvents.empty() || !change.audioParts.empty() || !change.midiParts.empty() ||
-			!change.markers.empty() || !change.automation.empty() || !change.linkGroups.empty() ||
-			!change.drumMaps.empty() || !change.articulationMaps.empty() || !change.patterns.empty())
+			!change.markers.empty() || !change.videoEvents.empty() || !change.automation.empty() ||
+			!change.linkGroups.empty() || !change.drumMaps.empty() || !change.articulationMaps.empty() ||
+			!change.patterns.empty())
 			return 0;
 		// Loading a sample into a project without a sampler pool folder adds the folder, which is no other change.
 		for (const ObjectChange<PoolFolder>& each : change.poolFolders)
