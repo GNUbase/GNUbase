@@ -180,6 +180,13 @@ namespace gnubase::ui
 				control == "showScales";
 		}
 
+		// The video track's controls (reference manual p. 166), besides Mute and Switch Time Base: Lock, Show
+		// Thumbnails and Show Frame Numbers.
+		bool videoControl(const std::string& control)
+		{
+			return control == "lock" || control == "showThumbnails" || control == "showFrameNumbers";
+		}
+
 		// The arranger track's controls (reference manual p. 164), besides Switch Time Base: Select Active Arranger
 		// Chain, Current Item, Current Repeat, Activate Arranger Mode and Open Arranger Editor.
 		bool arrangerControl(const std::string& control)
@@ -303,6 +310,10 @@ namespace gnubase::ui
 			const bool signatureControl = control == "signatureLock" || control == "signatureOptions";
 			if (type == "signature" || signatureControl)
 				return type == "signature" && signatureControl;
+			// A video track has no channel (#198): Mute, Switch Time Base, Lock, Show Thumbnails and Show Frame
+			// Numbers. Show Thumbnails and Show Frame Numbers are its controls only.
+			if (type == "video" || control == "showThumbnails" || control == "showFrameNumbers")
+				return type == "video" && (control == "mute" || videoControl(control) || control == "timeBase");
 			if (!hasChannel)
 			{
 				// A folder without a group channel has Mute and Solo of its own (#2726).
@@ -381,6 +392,10 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.chordMute");
 			if (control == "showScales")
 				return strings.text("trackControls.control.showScales");
+			if (control == "showThumbnails")
+				return strings.text("trackControls.control.showThumbnails");
+			if (control == "showFrameNumbers")
+				return strings.text("trackControls.control.showFrameNumbers");
 			if (control == "arrangerMode")
 				return strings.text("trackControls.control.arrangerMode");
 			if (control == "arrangerEditor")
@@ -431,6 +446,10 @@ namespace gnubase::ui
 				return strings.text("trackControls.chordMuteShort");
 			if (control == "showScales")
 				return strings.text("trackControls.showScalesShort");
+			if (control == "showThumbnails")
+				return strings.text("trackControls.showThumbnailsShort");
+			if (control == "showFrameNumbers")
+				return strings.text("trackControls.showFrameNumbersShort");
 			if (control == "arrangerMode")
 				return strings.text("trackControls.arrangerModeShort");
 			if (control == "arrangerEditor")
@@ -521,8 +540,9 @@ namespace gnubase::ui
 				{"keepInOctave", {"", true}}, {"transposeLock", {"", true}}, {"signatureLock", {"", true}},
 				{"tempoLock", {"", true}},
 				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
-				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"arrangerMode", {"", true}},
-				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
+				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"showThumbnails", {"", true}},
+				{"showFrameNumbers", {"", true}}, {"arrangerMode", {"", true}}, {"arrangerEditor", {"", true}},
+				{"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
 				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
 				{"channelConfiguration", {"2", false}},
 				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
@@ -1829,10 +1849,13 @@ namespace gnubase::ui
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
-		// Mute and solo are always there (reference manual p. 191), on folders without a channel too (#2726).
-		for (const char* always : {"mute", "solo"})
-			if ((hasChannel || row.type == "folder") && std::find(chosen.begin(), chosen.end(), always) == chosen.end())
-				shown.emplace_back(always);
+		// Mute and solo are always there (reference manual p. 191), on folders and video tracks without a channel
+		// too (#2726, #198); solo only where it applies.
+		if ((hasChannel || row.type == "folder" || row.type == "video") &&
+			std::find(chosen.begin(), chosen.end(), "mute") == chosen.end())
+			shown.emplace_back("mute");
+		if ((hasChannel || row.type == "folder") && std::find(chosen.begin(), chosen.end(), "solo") == chosen.end())
+			shown.emplace_back("solo");
 		for (const Json& control : chosen)
 			if (control.is_string() && applies(control.get<std::string>(), row.type, hasChannel))
 				shown.push_back(control.get<std::string>());
@@ -2211,6 +2234,10 @@ namespace gnubase::ui
 					on = track.value("groupEditing", false);
 				else if (name == "lock" || name == "signatureLock" || name == "tempoLock")
 					on = track.value("lock", false);
+				else if (name == "showThumbnails")
+					on = track.value("showThumbnails", true);
+				else if (name == "showFrameNumbers")
+					on = track.value("showFrameNumbers", false);
 				else if (name == "activateMarkerTrack")
 					on = markers.active == row.id;
 				else if (name == "arrangerMode")
@@ -3342,7 +3369,7 @@ namespace gnubase::ui
 			return;
 		}
 		if (name == "timeOffsetOn" || name == "groupEditing" || name == "lock" || name == "signatureLock" ||
-			name == "tempoLock")
+			name == "tempoLock" || name == "showThumbnails" || name == "showFrameNumbers")
 		{
 			const std::string key = name == "signatureLock" || name == "tempoLock" ? "lock" : name;
 			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, showClick(button, row.id, name, !on));
@@ -3357,7 +3384,7 @@ namespace gnubase::ui
 		}
 		if (channelOf(row) == nullptr)
 		{
-			if (row.type == "folder" && (name == "mute" || name == "solo"))
+			if ((row.type == "folder" && (name == "mute" || name == "solo")) || (row.type == "video" && name == "mute"))
 				m_binding.send("track.set", {{"track", row.id}, {name, !on}}, showClick(button, row.id, name, !on));
 			return;
 		}

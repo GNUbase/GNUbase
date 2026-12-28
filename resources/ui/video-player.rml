@@ -1,0 +1,81 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The video player window (#198, reference manual p. 1533): Studio > Video Player opens it (window.videoPlayer).
+     ui::VideoPlayer sets #video-timecode's text to the timecode of the frame that plays at the project cursor
+     (video.frameAt) and its class by the video settings (video.get): shown or hidden, and where. The context
+     menu of #video-area (video-menu) sets the window's size and aspect ratio mode (video.set's playerSize and
+     playerAspect). Decoding the pictures needs a codec library Kuhbeat doesn't have yet, so #video-area shows where
+     the picture goes. docs/features/video.md. -->
+<rml>
+<head>
+	<title data-i18n-document-title="videoPlayer.title">Video Player</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#video-area
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+		}
+
+		#video-timecode
+		{
+			position: absolute;
+			padding: 2dp 6dp;
+		}
+
+		#video-timecode.hidden
+		{
+			display: none;
+		}
+
+		#video-timecode.topLeft
+		{
+			left: 8dp;
+			top: 8dp;
+		}
+
+		#video-timecode.topRight
+		{
+			right: 8dp;
+			top: 8dp;
+		}
+
+		#video-timecode.bottomLeft
+		{
+			left: 8dp;
+			bottom: 8dp;
+		}
+
+		#video-timecode.bottomRight
+		{
+			right: 8dp;
+			bottom: 8dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.videoPlayer">
+	<div id="video-area" contextmenu="video-menu"/>
+	<div id="video-timecode" class="hidden"/>
+	<menu id="video-menu">
+		<menuitem command="video.set" parameters='{"playerSize": "fullscreen"}' data-i18n="videoPlayer.sizeFullscreen">Fullscreen Mode</menuitem>
+		<menuitem command="video.set" parameters='{"playerSize": "quarter"}' data-i18n="videoPlayer.sizeQuarter">Quarter Size</menuitem>
+		<menuitem command="video.set" parameters='{"playerSize": "half"}' data-i18n="videoPlayer.sizeHalf">Half Size</menuitem>
+		<menuitem command="video.set" parameters='{"playerSize": "actual"}' data-i18n="videoPlayer.sizeActual">Actual Size</menuitem>
+		<menuitem command="video.set" parameters='{"playerSize": "double"}' data-i18n="videoPlayer.sizeDouble">Double Size</menuitem>
+		<menuseparator/>
+		<menuitem command="video.set" parameters='{"playerAspect": "none"}' data-i18n="videoPlayer.aspectNone">Aspect Ratio: None</menuitem>
+		<menuitem command="video.set" parameters='{"playerAspect": "internal"}' data-i18n="videoPlayer.aspectInternal">Aspect Ratio: Internal</menuitem>
+		<menuitem command="video.set" parameters='{"playerAspect": "external"}' data-i18n="videoPlayer.aspectExternal">Aspect Ratio: External</menuitem>
+	</menu>
+</body>
+</rml>

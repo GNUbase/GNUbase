@@ -1,10 +1,9 @@
-# Video tracks, video events and video settings
+# Video tracks, video events and the video player
 
 Video (#198, reference manual pp. 166, 1526–1542): video tracks with their video events, the playback mapping of the
-project position to the video's frames, the video output settings and Video Follows Editing. Decoding the pictures
-themselves needs a codec library GNUbase doesn't have yet, so this describes the model and the commands; the video
-player window and the rest of the UI are not there yet, and Video Follows Editing and the output settings are only
-stored so far (see "Not yet" below).
+project position to the video's frames, the video output and player settings and the video player window. Decoding the
+pictures themselves needs a codec library Kuhbeat doesn't have yet, so this describes the model, the commands and the
+window shell; see "Not yet" below.
 
 ## Video tracks and video events in the engine
 
@@ -12,8 +11,10 @@ stored so far (see "Not yet" below).
   (`g_maxVideoTracks`, p. 1530). `track.add` takes `type` `video` like the other channel-less types and refuses a third
   one. Duplicating a video track copies its video events and respects the limit. Video tracks have Mute, Lock, Show
   Thumbnails and Show Frame Numbers (`showThumbnails`, `showFrameNumbers`), all sent with `track.set` (p. 166); a
-  project keeps them. A folder's Mute silences the video tracks inside it as their own Mute buttons would, nested
-  folders included (#2726), so a muted video track does not play. The event display's video blocks wait for the UI part.
+  project keeps them. The track list shows them, the default `ui.trackControls` for `video` (`mute`, `lock`,
+  `showThumbnails`, `showFrameNumbers`), and the event display draws the track's video events as blocks named after the
+  media file ([event-display.md](event-display.md)). A folder's Mute silences the video tracks inside it as their own
+  Mute buttons would, nested folders included (#2726), so a muted video track does not play.
 - **Video events** live in `project.videoEvents`: each has an `id`, a `track`, a `position` and `end` (in the track's
   time base, `positionSamples` and `endSamples` in project samples), a `media` file, an `offset` in frames into the
   video and a `lock` (p. 1534: video events can be copied, trimmed and locked; no draw, glue, mute or fades). Video
@@ -24,12 +25,12 @@ stored so far (see "Not yet" below).
   `detail::readVideoStream` (`src/engine/audiofile/videoinfo.cpp`). For MOV and MP4 the rate divides all the frames by
   their whole duration, so rounded frame durations such as 33, 33 and 34 ticks at 30 fps read as 30 fps; durations that
   differ by more than rounding mark the rate variable. A file without a readable video stream gets no `video`.
-  `media.add` also accepts a video file with no audio stream, as the project's sample rate with 0 channels and length
-  0. `media.relink` reads the video stream of the new file too: it refuses a new file without one while a video event
-  plays it, one whose video has fewer frames than an event's offset needs, and one without a video stream for a media
-  file that has no audio; an entry with `length` is skipped instead, as for a file without a video. `media.conform`
-  leaves out files that a video event plays, and silent video files, since replacing them with a WAV file would lose
-  the picture. Video events are saved in the project file (`serialize.cpp`) and rebased with their track.
+  `media.add` also accepts a video file with no audio stream, as the project's sample rate with 0 channels and length 0.
+  `media.relink` reads the video stream of the new file too: it refuses a new file without one while a video event plays
+  it, one whose video has fewer frames than an event's offset needs, and one without a video stream for a media file
+  that has no audio; an entry with `length` is skipped instead, as for a file without a video. `media.conform` leaves
+  out files that a video event plays, and silent video files, since replacing them with a WAV file would lose the
+  picture. Video events are saved in the project file (`serialize.cpp`) and rebased with their track.
 - **Commands** (all with descriptions and schemas, so MCP and Lua reach them too):
   - `videoEvent.add` (media, track optional: the lowest video track, or a new one when the project has none),
     `position` (default: the cursor), `end` (default: the rest of the video from `offset`) and `offset`. Emits
@@ -39,8 +40,8 @@ stored so far (see "Not yet" below).
     `track.remove` and emptying the tracks remove the track's events too.
   - `videoEvent.list` and `project.get` list them (`videoEvents`).
   - `video.list` lists the project's video tracks in track list order from top to bottom and which one plays now
-    (`playing`): the lowest video track with video events that is not muted, in itself or in a folder around it
-    (p. 1530).
+    (`playing`): the lowest video track with video events that is not muted, in itself or in a folder around it (p.
+    1530).
   - `video.frameAt` maps a project position (`position` in samples, the cursor by default) to the frame that plays:
     the event covering the position on the playing track, the frame number in the video (`offset` plus the frames the
     position is into the event at the video's own `framesPerSecond`), the video's true `framesPerSecond`, the
@@ -48,22 +49,22 @@ stored so far (see "Not yet" below).
     p. 1527), and the frame's `timecode` label at that rate. `track`, `event`, `frame`, `framesPerSecond`, `frameRate`
     and `timecode` are null when no video plays at the position: where the playing track has a gap with no event, and
     past the video's last frame.
-  - `video.adoptFrameRate` sets the project's frame rate to a video file's (`media`'s `framesPerSecond`, by default the
-    first video event's on the upper video track, p. 1529), refused for a rate the project doesn't support and for a
+  - `video.adoptFrameRate` sets the project's frame rate to a video file's (`media`'s `framesPerSecond`, by default
+    the first video event's on the upper video track, p. 1529), refused for a rate the project doesn't support and for a
     variable frame rate; emits `project.changed`, `snap.changed` and `history.changed`.
 - **Frame rates** (p. 1527): 23.976, 24, 24.975, 25, 29.97 and 29.97 drop-frame, 30 and 30 drop-frame, 50, 59.94 and
-  60. `time::frameRateFor` maps a video's true rate to the project frame rate that counts its frames the same way
-  (29.97 fps counts at 29.97, not 30); a variable frame rate video is not supported, and `video.adoptFrameRate` refuses
-  one even when its average is a supported rate. `time::realRate` gives the rate a frame rate name counts at.
+  60. `time::frameRateFor` maps a video's true rate to the project frame rate that counts its frames the same way (29.97
+  fps counts at 29.97, not 30); a variable frame rate video is not supported, and `video.adoptFrameRate` refuses one
+  even when its average is a supported rate. `time::realRate` gives the rate a frame rate name counts at.
 
 ## Transport: Video Follows Editing
 
 `TransportSettings::videoFollowsEditing` (p. 1534): a user setting (`transport.videoFollowsEditing`), switched by
-`transport.set` and `transport.toggle` with `{"setting": "videoFollowsEditing"}`, and applied and remembered like the
-other transport modes ([transport-bar.md](transport-bar.md)). It is only stored so far: the editing operations the
-video follows come with the video player and the UI part.
+`transport.set`, `transport.toggle` with `{"setting": "videoFollowsEditing"}` and the Transport menu's Video Follows
+Editing item ([main-menu.md](main-menu.md)), and applied and remembered like the other transport modes
+([transport-bar.md](transport-bar.md)). It is only stored so far: the editing operations the video follows come later.
 
-## The video output settings
+## The video output and player settings
 
 `video.get` and `video.set` (reference manual pp. 1531–1533) read and change the video settings, one user setting
 `video.settings` (`VideoSettings` in `src/engine/media/video.h`): the active `outputDevice` (`onscreen`), the video
@@ -71,22 +72,31 @@ video follows come with the video player and the UI part.
 settings, p. 1532), the `colorSpace` of the output device and `filesColorSpace` of the project's video files (`auto`,
 `srgb`, `p3d65` or `none`), whether the player window shows the `timecode` (`showTimecode`) and `timecodePosition` where
 (`topLeft`, `topRight`, `bottomLeft`, `bottomRight`), and the window's `playerSize` (`quarter`, `half`, `actual`,
-`double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533). What isn't given stays. They are
-only stored so far: the output device, color space conversion and player window that use them come with the UI part.
-`video.set` saves the settings file and emits `video.changed` and `settings.changed` with the new values.
+`double`, `fullscreen`) and `playerAspect` (`none`, `internal`, `external`, p. 1533). What isn't given stays.
+`video.set` saves the settings file and emits `video.changed` and `settings.changed` with the new values. The output
+device that uses `outputDevice`, `offsetMs` and `colorSpace` and the color space conversion come later.
+
+## The video player window
+
+Studio > Video Player (the UI command `window.videoPlayer`, p. 1533) opens the window (`resources/ui/video-player.rml`,
+the workspace name `videoPlayer`, [workspaces.md](workspaces.md)); running the command again closes it.
+`ui::VideoPlayer` shows the frame of the video that plays at the project cursor — the frame area where the decoded
+picture will go, and the timecode of the frame from `video.frameAt`, shown or hidden and in the corner the video
+settings say — following the cursor and, while it plays, the playback position. Its context menu (right click on the
+frame area) sets the window's size and aspect ratio mode by running `video.set` with `playerSize` and `playerAspect`;
+`AppUi::applyVideoPlayerSize` resizes the window to the playing video's own size at the size mode's scale, and maximizes
+it for `fullscreen`. The Add Track dialog has a Video page (`Name`, `Count`, [add-track.md](add-track.md)).
 
 ## Not yet
 
 Decoding the pictures, video export with the audio mixdown, extracting audio from video, File > Import > Video File...
-and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. Video
-Follows Editing and the video output settings (output device, offset, color spaces and player window size and aspect)
-are stored but have no effect yet. Splitting video events and the range commands (Delete Time, Insert Silence, Cut and
-Paste), which move the music but leave video events where they are, are not there yet, nor are importing and exporting
-video tracks (pp. 201, 205). The video player window (`window.videoPlayer`), its context menu, the video player settings
-page, the Project Setup Get Frame Rate from Video button, the Add Track dialog's Video page, the track list's video
-controls, the Transport menu's Video Follows Editing item and dragging, copying and trimming video events in the
-project window come in the UI part. Track versions for video tracks come later. Multiple simultaneous video outputs
-(#1874) are a proposal beyond the reference manual's single output and need a maintainer's decision.
+and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. Studio
+Setup's Video Player page, the Project Setup Get Frame Rate from Video button, the output device, offset and color space
+conversion, and the editing operations Video Follows Editing follows come later. Splitting video events and the range
+commands (Delete Time, Insert Silence, Cut and Paste), which move the music but leave video events where they are, are
+not there yet, nor are dragging, copying and trimming video events in the project window and importing and exporting
+video tracks (pp. 201, 205). Track versions for video tracks come later. Multiple simultaneous video outputs (#1874) are
+a proposal beyond the reference manual's single output and need a maintainer's decision.
 
 ## Tests
 
@@ -94,10 +104,12 @@ project window come in the UI part. Track versions for video tracks come later. 
   MOV/MP4 files (then none from a wave file), the rate from all MOV/MP4 frame durations and the variable-rate flag with
   `video.adoptFrameRate`'s refusal, `media.add` of a movie with no audio stream, the two-video-track limit and the track
   controls, folder mute silencing a video track, video events added, listed, moved, trimmed, locked, copied with their
-  track, moved between tracks and removed, undo and redo of video edits, the playing track and `video.frameAt`'s
-  mapping including the video's own rate, gaps on the playing track, frames past the video's end, pull-down rates and
-  timecode labels, `video.adoptFrameRate`, removing tracks with their events, `media.relink` refusing a video too
-  short for an event offset and the project still saving and loading, `media.conform` leaving video files out,
-  video events in ticks staying at least one sample long through tempo, time base and sample rate changes,
-  `video.get`/`video.set` with their events, the Video Follows Editing transport setting, and a save/load round trip
-  of video tracks and events.
+  track, moved between tracks and removed, undo and redo of video edits, the playing track and `video.frameAt`'s mapping
+  including the video's own rate, gaps on the playing track, frames past the video's end, pull-down rates and timecode
+  labels, `video.adoptFrameRate`, removing tracks with their events, `media.relink` refusing a video too short for an
+  event offset and the project still saving and loading, `media.conform` leaving video files out, video events in ticks
+  staying at least one sample long through tempo, time base and sample rate changes, `video.get`/`video.set` with their
+  events, the Video Follows Editing transport setting, and a save/load round trip of video tracks and events.
+- `tests/videotrack_ui_tests.cpp`: Studio > Video Player opening and closing the window, the timecode at the cursor,
+  the no-video text while the playing track is muted, and the context menu's size and aspect ratio items.
+- `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their media file.

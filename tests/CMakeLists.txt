@@ -351,6 +351,7 @@ add_executable(gnubase-tests
 	uithemes_tests.cpp
 	uitools_tests.cpp
 	videotrack_tests.cpp
+	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp
