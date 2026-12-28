@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audiofile/audiofile.h"
 #include "engine/time/tempomap.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,7 @@ namespace gnubase::engine
 	{
 		double sampleRate = 44100.0;
 		int channels = 1;
+		double tempo = 0.0; // its own playback tempo in BPM, 0 when the file doesn't say
 		time::Ticks length = 0;
 		std::vector<RexSlice> slices;
 		std::vector<float> samples; // the slices one after another, interleaved
@@ -33,4 +36,8 @@ namespace gnubase::engine
 
 	// Throws AudioFileError.
 	RexLoop readRexFile(const std::string& path);
+
+	// An AudioFileReader over a loop's decoded slices in memory, as the previewer plays them: the file the import
+	// writes for the loop, without writing it. The reader keeps the loop alive.
+	std::unique_ptr<AudioFileReader> rexLoopReader(std::shared_ptr<const RexLoop> loop);
 }

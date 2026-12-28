@@ -597,6 +597,50 @@ TEST_CASE("the Mackie Control's output follows the channels: faders, rings and L
 	CHECK(device.sent().empty());
 }
 
+TEST_CASE("a MIDI track's strip on the Mackie Control stays at fader 0 and ring 0", "[integration]")
+{
+	// Its volume and pan are MIDI controllers (0 to 127), not the channel parameters that the strips show (#3084).
+	Device device;
+	Client& client = *device.client;
+	const TestTrack audio = addTrack(client);
+	const Json midi = run(client, "track.add", {{"type", "midi"}});
+	const auto channel = midi.at("channel").at("id").get<ObjectId>();
+	const int unit = addDevice(client, "dummy/in/Keys", "dummy/out/Lights");
+
+	// The MIDI track is the second strip: its fader and its ring among everything that goes out.
+	const Bytes fader{0xE1, 0, 0};
+	const Bytes ring{0xB0, 49, 0};
+	const auto checkStrip = [&](const std::string& when)
+	{
+		INFO(when);
+		const std::vector<Bytes> all = device.sent();
+		CHECK(std::count(all.begin(), all.end(), fader) == 1);
+		CHECK(std::count(all.begin(), all.end(), ring) == 1);
+		// Nor any other value for them.
+		CHECK(std::count_if(all.begin(), all.end(), [](const Bytes& sent) { return sent[0] == 0xE1; }) == 1);
+		CHECK(std::count_if(
+				  all.begin(), all.end(), [](const Bytes& sent) { return sent[0] == 0xB0 && sent[1] == 49; }) == 1);
+	};
+	checkStrip("without a value");
+
+	// A change of its volume or pan moves neither, and everything sent again shows them at 0, too.
+	run(client, "channel.set", {{"channel", channel}, {"midiVolume", 64}});
+	CHECK(device.sent().empty());
+	run(client, "channel.set", {{"channel", channel}, {"midiPan", 100}});
+	CHECK(device.sent().empty());
+	run(client, "mackieControl.reset", {{"device", unit}});
+	checkStrip("with a volume and a pan");
+
+	// The strip's own fader changes nothing and goes back to 0, next to an audio track's, which stays where it is.
+	input(client, Json::array({message(0xE0, 1, 0, 64), message(0xE0, 0, 0, 64)}));
+	const std::vector<Bytes> moved = device.sent();
+	CHECK(std::count(moved.begin(), moved.end(), fader) == 1);
+	CHECK(std::count(moved.begin(), moved.end(), Bytes{0xE0, 0, 64}) == 1);
+	CHECK(volumeOf(client, audio) == Approx(volumeAt(8192.0 / 16383.0, volumeMax(client, audio))));
+	CHECK(channelOf(client, 1).at("midiVolume") == 64);
+	CHECK(channelOf(client, 1).at("midiPan") == 100);
+}
+
 TEST_CASE("touching a fader selects its channel when the device has Enable Auto Select", "[unit]")
 {
 	Engine engine(gnubase::audio::makeBackends());

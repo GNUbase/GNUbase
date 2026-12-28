@@ -244,21 +244,39 @@ namespace gnubase::engine
 				{ return a.start != b.start ? a.start < b.start : a.id < b.id; });
 		}
 
-		// The processes of a clip whose source file changed: their sections and envelope points are in its frames.
+		// The processes of a clip whose source file changed: their sections and envelope points are in its frames,
+		// scaled without rounding so that a position between two frames stays there.
 		void rescaleProcesses(Clip& clip, const Rescale& rescale)
 		{
-			const auto moved = [&rescale](double frame) { return std::round(frame * rescale.ratio); };
+			const auto moved = [&rescale](double frame) { return frame * rescale.ratio; };
 			const auto length = static_cast<double>(rescale.length);
+			const auto position = [&](OfflinePosition& at)
+			{
+				at.frame = std::clamp(moved(at.frame), 0.0, length);
+				if (at.silence != 0)
+					at.offset = std::max(0.0, moved(at.offset));
+			};
 			for (OfflineProcess& process : clip.processes)
 			{
-				process.start = std::clamp(moved(process.start), 0.0, length - 1.0);
-				process.end = std::clamp(moved(process.end), process.start + 1.0, length);
-				if (process.type != "envelope")
-					continue;
-				Json settings = Json::parse(process.settings);
-				for (Json& point : settings.at("points"))
-					point["position"] = frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
-				process.settings = settings.dump();
+				position(process.start);
+				if (process.type == "insertSilence")
+					process.end = process.start;
+				else
+					position(process.end);
+				if (process.type == "envelope")
+				{
+					Json settings = Json::parse(process.settings);
+					for (Json& point : settings.at("points"))
+					{
+						point["position"] =
+							frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
+						if (const auto silence = point.find("positionSilence");
+							silence != point.end() && silence->is_object() && silence->contains("offset"))
+							silence->at("offset") =
+								frameJson(std::max(0.0, moved(silence->at("offset").get<double>())));
+					}
+					process.settings = settings.dump();
+				}
 			}
 		}
 
@@ -882,7 +900,9 @@ namespace gnubase::engine
 			const auto media = project.media.find(clip.media);
 			require(source != project.media.end() && media != project.media.end(),
 				"clip " + idText(id) + " has offline processing without its source and rendered media files");
-			require(OfflineFrames(clip.processes, source->second.length).fits(media->second.length),
+			const OfflineMediaMap referenced = offlineMedia(project, clip.processes);
+			require(OfflineFrames(clip.processes, source->second.length, source->second.sampleRate, &referenced)
+						.fits(media->second.length),
 				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
 					" and must be as long as before, as its rendered media file " + idText(clip.media) + " is");
 			require(source->second.sampleRate == media->second.sampleRate,
@@ -1118,6 +1138,8 @@ namespace gnubase::engine
 						usedMedia.insert(clip.media);
 						if (clip.sourceMedia != 0)
 							usedMedia.insert(clip.sourceMedia);
+						for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+							usedMedia.insert(mediaId);
 					}
 					clips.push_back({{"id", id}, {"name", clip.name}, {"folder", clip.folder}, {"media", clip.media},
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
@@ -1331,6 +1353,8 @@ namespace gnubase::engine
 					used.insert(clip.media);
 					if (clip.sourceMedia != 0)
 						used.insert(clip.sourceMedia);
+					for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+						used.insert(mediaId);
 				}
 				for (const auto& [id, event] : project.videoEvents)
 					used.insert(event.media);
@@ -1498,6 +1522,8 @@ namespace gnubase::engine
 					continue;
 				}
 				files.insert({clip.media, clip.sourceMedia});
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.insert(mediaId);
 				project.clips.erase(id);
 				context.emit("clip.removed", {{"clip", id}});
 			}
@@ -1505,6 +1531,8 @@ namespace gnubase::engine
 			{
 				files.erase(clip.media);
 				files.erase(clip.sourceMedia);
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					files.erase(mediaId);
 			}
 			for (const auto& [id, event] : project.videoEvents)
 				files.erase(event.media);
@@ -1575,8 +1603,12 @@ namespace gnubase::engine
 				{
 					std::vector<ObjectId> clipIds;
 					for (const auto& [id, clip] : project.clips)
-						if (clip.media == mediaId || clip.sourceMedia == mediaId)
+					{
+						const std::vector<ObjectId> pasted = offlineMediaIds(clip.processes);
+						if (clip.media == mediaId || clip.sourceMedia == mediaId ||
+							std::find(pasted.begin(), pasted.end(), mediaId) != pasted.end())
 							clipIds.push_back(id);
+					}
 					for (const ObjectId clipId : clipIds)
 					{
 						removeEventsOf(project, clipId, context, events);

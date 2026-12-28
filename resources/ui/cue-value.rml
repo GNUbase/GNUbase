@@ -1,0 +1,180 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The cue value dialog (reference manual pp. 462, 531-532): what a cue value is asked for in. With the document's
+     attribute mode "sends", Change Cue Sends Levels (pp. 531-532) for the cue sends of the channels selected in the
+     mixers, of the cue mix in the attribute slot, or of all of them with all "true": OK sends cue.applyToSends
+     changeLevels with the level in #cue-value-field and the Relative Mode, which moves the existing levels by it
+     instead of setting them. With mode "channel", a cue channel's level or its click's pan (p. 524) from the mixers'
+     Functions menu's Control Room Cue Channels (p. 462), for the cue mix in the attribute number: OK sends
+     controlRoom.setChannel with the field in the attribute field. The opener sets the attributes and shows the
+     document, as app::AppUi::openDialog shows its dialogs, or ui::Mixer loads it next to its own document. Without
+     Relative Mode the level's maximum is the project's maximum volume, as for the cue send knobs in the mixer; with
+     Relative Mode it moves the levels, up to 12 dB. -->
+<rml>
+<head>
+	<title>Cue Value</title>
+	<style>
+		dialog
+		{
+			width: 280dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row.hidden
+		{
+			display: none;
+		}
+
+		.row > span
+		{
+			flex: 1;
+		}
+
+		#cue-value-field
+		{
+			width: 100dp;
+		}
+
+		#cue-value-message
+		{
+			flex: 1;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		CueValue = {}
+		local dialog = CueValue
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function translate(id, arguments)
+			return escape(gnubase.ui.translate{id = id, arguments = arguments})
+		end
+
+		-- The project's maximum volume, as the cue send knobs in the mixer go up to it.
+		local function maxVolume()
+			return tonumber(gnubase.project.get().maxVolume) or 6.0
+		end
+
+		-- Without Relative Mode the level goes up to the project's maximum volume, so that a typed value isn't clamped
+		-- by the engine; with Relative Mode it is a move, up to 12 dB.
+		local function setMaximum(document)
+			local relative = document:GetElementById("cue-value-relative"):HasAttribute("checked")
+			document:GetElementById("cue-value-field"):SetAttribute("max", relative and "12" or tostring(maxVolume()))
+		end
+
+		function dialog.relative(document, event)
+			setMaximum(document)
+		end
+
+		function dialog.load(document)
+			local mode = document:GetAttribute("mode") or "channel"
+			local field = document:GetElementById("cue-value-field")
+			if mode == "sends" then
+				-- Change Cue Sends Levels (pp. 531-532), with its Relative Mode.
+				document.title = gnubase.ui.translate{id = "controlRoom.changeLevelsTitle"}
+				document:GetElementById("cue-value-title").inner_rml = translate("controlRoom.changeLevelsTitle")
+				document:GetElementById("cue-value-label").inner_rml = translate("controlRoom.level")
+				field:SetAttribute("min", "-144")
+				field:SetAttribute("step", "0.5")
+				field:SetAttribute("decimals", "1")
+				field:SetAttribute("unit", gnubase.ui.translate{id = "controlRoom.decibels"})
+				field:SetAttribute("value", "0")
+				setMaximum(document)
+			else
+				-- A cue channel's level, up to 6 dB as in the Control Room window, or its click's pan (p. 524).
+				local number = tonumber(document:GetAttribute("number")) or 1
+				local what = document:GetAttribute("field") or "level"
+				local cue = gnubase.controlRoom.get().cues[tostring(number)] or {}
+				if what == "level" then
+					document.title = gnubase.ui.translate{id = "mixer.cueValueLevel"}
+					document:GetElementById("cue-value-title").inner_rml = translate("mixer.cueValueLevel")
+					document:GetElementById("cue-value-label").inner_rml = translate("controlRoom.level")
+					field:SetAttribute("min", "-144")
+					field:SetAttribute("max", "6")
+					field:SetAttribute("step", "0.5")
+					field:SetAttribute("decimals", "1")
+					field:SetAttribute("unit", gnubase.ui.translate{id = "controlRoom.decibels"})
+					field:SetAttribute("value", tostring(cue.level or 0.0))
+				else
+					document.title = gnubase.ui.translate{id = "mixer.cueValueClickPan"}
+					document:GetElementById("cue-value-title").inner_rml = translate("mixer.cueValueClickPan")
+					document:GetElementById("cue-value-label").inner_rml = translate("controlRoom.clickPan")
+					field:SetAttribute("min", "-1")
+					field:SetAttribute("max", "1")
+					field:SetAttribute("step", "0.05")
+					field:SetAttribute("decimals", "2")
+					field:SetAttribute("unit", "")
+					field:SetAttribute("value", tostring(cue.clickPan or 0.0))
+				end
+				document:GetElementById("cue-value-relative-row"):SetClass("hidden", true)
+			end
+		end
+
+		function dialog.ok(document)
+			local value = tonumber(document:GetElementById("cue-value-field"):GetAttribute("value")) or 0.0
+			local mode = document:GetAttribute("mode") or "channel"
+			local ok, failure
+			if mode == "sends" then
+				local selected = gnubase.ui.projectSelection().channels
+				if selected ~= nil and #selected > 0 then
+					local parameters = {channels = selected, action = "changeLevels", level = value,
+						relative = document:GetElementById("cue-value-relative"):HasAttribute("checked")}
+					if document:GetAttribute("all") == "true" then
+						parameters.allCues = true
+					else
+						parameters.cue = tonumber(document:GetAttribute("slot"))
+					end
+					ok, failure = pcall(gnubase.cue.applyToSends, parameters)
+				else
+					ok = true -- nothing selected: the menu's other functions do nothing either
+				end
+			else
+				local parameters = {type = "cue", number = tonumber(document:GetAttribute("number")) or 1}
+				parameters[document:GetAttribute("field") or "level"] = value
+				ok, failure = pcall(gnubase.controlRoom.setChannel, parameters)
+			end
+			if ok then
+				document:Close()
+			else
+				document:GetElementById("cue-value-message").inner_rml = escape(failure)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.cueValue" onshow="CueValue.load(document)">
+	<dialog id="cue-value-dialog">
+		<div class="dialog-titlebar" id="cue-value-title"/>
+		<div class="row" id="cue-value-relative-row">
+			<span data-i18n="controlRoom.relativeMode">Relative Mode</span>
+			<button type="toggle" id="cue-value-relative" class="toggle text" data-i18n="controlRoom.on"
+				data-i18n-title="controlRoom.relativeModeTip" onchange="CueValue.relative(document, event)">On</button>
+		</div>
+		<div class="row">
+			<span id="cue-value-label"/>
+			<valuefield id="cue-value-field" autofocus="autofocus"/>
+		</div>
+		<div class="row buttons">
+			<div id="cue-value-message"/>
+			<button id="cue-value-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="cue-value-ok" class="primary" onclick="CueValue.ok(document)" data-i18n="common.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

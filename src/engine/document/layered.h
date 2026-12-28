@@ -25,6 +25,12 @@ namespace gnubase::engine
 	// Reads layeredJson's array into project.layered, after the tracks: what doesn't fit the tracks is left out.
 	void layeredFromJson(Project& project, const Json& json);
 
+	// Whether a layer's filter lets a MIDI channel (0 to 15) pass.
+	inline bool passesChannel(const InstrumentLayer& layer, int channel)
+	{
+		return (layer.channels >> (channel & 15) & 1) != 0;
+	}
+
 	// Whether a layer plays a note: its key and its MIDI 1.0 velocity are in the layer's ranges and its MIDI channel
 	// (0 to 15) passes.
 	bool layerPasses(const InstrumentLayer& layer, int key, int velocity, int channel);

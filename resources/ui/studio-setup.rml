@@ -263,6 +263,38 @@
 			width: 200dp;
 		}
 
+		/* Room for the zones' names, on both MPE pages. */
+		select.mpe-mode
+		{
+			width: 220dp;
+		}
+
+		/* The MIDI Port Setup page's MPE output: the selected output's settings. */
+		.mpe-outputs
+		{
+			margin-top: 8dp;
+		}
+
+		.mpe-outputs .field .label
+		{
+			width: 200dp;
+		}
+
+		.mpe-output
+		{
+			display: none;
+		}
+
+		.mpe-output.shown
+		{
+			display: block;
+		}
+
+		.mpe-output input.text
+		{
+			width: 60dp;
+		}
+
 		/* The MIDI Activity display: the input's last messages, the newest at the bottom. */
 		.mpe-activity
 		{
@@ -700,6 +732,50 @@
 				"element:GetAttribute('value'))\">" .. table.concat(inputs) .. "</select>") .. table.concat(fields)
 		end
 
+		-- The MIDI Port Setup page's MPE output (#1516), below its ports: the list selects an output, whose MPE zones
+		-- (mpeOutput in midi.ports) show below it, as an input's do on the Note Expression Input page.
+		local function mpeOutputs(ports)
+			local shownKey = nil
+			for _, port in ipairs(ports) do
+				if not port.input and (shownKey == nil or portKey(port) == setup.mpeOutputShown) then
+					shownKey = portKey(port)
+				end
+			end
+			if shownKey == nil then
+				return ""
+			end
+			local modes = {}
+			for _, mode in ipairs(mpeModes) do
+				if mode[1] ~= "rotation" then
+					modes[#modes + 1] = mode
+				end
+			end
+			local outputs, fields = {}, {}
+			for index, port in ipairs(ports) do
+				if not port.input then
+					local mpe = port.mpeOutput
+					local off = mpe.mode == "off"
+					local shown = portKey(port) == shownKey
+					outputs[#outputs + 1] = option(index, port.showAs, shown, true)
+					fields[#fields + 1] = '<div class="mpe-output' .. (shown and " shown" or "") .. '" index="' .. index ..
+						'">' ..
+						field(gnubase.ui.translate{id="studioSetup.multiChannelOutputMode"},
+							named("mpe-mode", modes, mpe.mode, ' onchange="StudioSetup.mpeOutputModeChanged(element)"')) ..
+						field(gnubase.ui.translate{id="studioSetup.memberChannels"},
+							numbered("mpe-channels", 15, mpe.channels, off)) ..
+						field(gnubase.ui.translate{id="studioSetup.upperZoneChannels"},
+							numbered("mpe-upper-channels", 13, mpe.upperChannels, mpe.mode ~= "both")) ..
+						field(gnubase.ui.translate{id="studioSetup.pitchRange"},
+							'<input type="text" class="mpe-pitch-range" value="' .. mpe.pitchRange .. '"' ..
+							(off and " disabled" or "") .. "/>") .. "</div>"
+				end
+			end
+			return '<div class="mpe-outputs">' .. field(gnubase.ui.translate{id="studioSetup.mpeOutput"},
+				'<select id="mpe-output" onchange="StudioSetup.showMpeOutput(document, ' ..
+				"element:GetAttribute('value'))\">" .. table.concat(outputs) .. "</select>") .. table.concat(fields) ..
+				"</div>"
+		end
+
 		-- The quick controls' remote pages (reference manual pp. 1088-1090): the MIDI input its control changes come
 		-- from, pick-up mode, Learn and the 8 slots, each showing the control change learned for it. global is true for
 		-- the Global Quick Controls page, false for the Track Quick Controls page.
@@ -839,7 +915,8 @@
 				return control.id
 			end
 			local element = control.parent_node
-			while not element:IsClassSet("port") and not element:IsClassSet("mpe-port") do
+			while not element:IsClassSet("port") and not element:IsClassSet("mpe-port") and
+				not element:IsClassSet("mpe-output") do
 				element = element.parent_node
 			end
 			local name
@@ -852,12 +929,12 @@
 			return name .. " " .. control.class_name
 		end
 
-		-- The controls of a page, by their key. The MIDI Input list of the Note Expression Input page is none: it only
-		-- chooses what shows.
+		-- The controls of a page, by their key. The MIDI Input list of the Note Expression Input page and the MPE Output
+		-- list are none: they only choose what shows.
 		local function controlsOf(document, page)
 			local controls = {}
 			for _, control in ipairs(document:QuerySelectorAll("#page-" .. page .. " select, #page-" .. page .. " input")) do
-				if control.id ~= "mpe-input" then
+				if control.id ~= "mpe-input" and control.id ~= "mpe-output" then
 					controls[controlKey(control)] = control
 				end
 			end
@@ -975,7 +1052,8 @@
 			end
 			-- setup.midiPorts changes along with the rows that point into it: MIDI Activity may arrive while the texts are
 			-- translated.
-			local midi, mpe = midiPage(ports, listed.windowsMidiServices), mpePage(ports)
+			local midi = midiPage(ports, listed.windowsMidiServices) .. mpeOutputs(ports)
+			local mpe = mpePage(ports)
 			local remote = remotePage(setup.remote, ports, false)
 			local globalRemote = remotePage(setup.globalRemote, ports, true)
 			setup.midiPorts = ports
@@ -1246,6 +1324,30 @@
 			end
 		end
 
+		-- Shows the selected MIDI output's MPE settings.
+		function setup.showMpeOutput(document, index)
+			setup.mpeOutputShown = portKey(setup.midiPorts[tonumber(index)])
+			for _, fields in ipairs(document:QuerySelectorAll(".mpe-output")) do
+				fields:SetClass("shown", fields:GetAttribute("index") == tostring(index))
+			end
+		end
+
+		-- Off uses no channels and no pitch range, and Upper Zone Channels is only for both zones. While the page is
+		-- built, the mode's select reports its value before they exist.
+		function setup.mpeOutputModeChanged(element)
+			local mode = element:GetAttribute("value")
+			local fields = element.parent_node.parent_node
+			for selector, enabled in pairs{["select.mpe-channels"] = mode ~= "off",
+				["select.mpe-upper-channels"] = mode == "both", ["input.mpe-pitch-range"] = mode ~= "off"} do
+				local control = fields:QuerySelector(selector)
+				if control ~= nil and enabled then
+					control:RemoveAttribute("disabled")
+				elseif control ~= nil then
+					control:SetAttribute("disabled", "")
+				end
+			end
+		end
+
 		-- Use for Tuning sets X's Note Expression Assignment to tuning (reference manual p. 1297), which it keeps
 		-- while on; off, X plays its own assignment again (the select's own attribute, #1749).
 		function setup.mpeTuningChanged(element)
@@ -1456,6 +1558,28 @@
 					if changed then
 						call(errors, gnubase.midi.setPort, {backend = port.backend, id = port.id, input = true, mpe = mpe})
 					end
+				end
+			end
+			for _, fields in ipairs(document:QuerySelectorAll(".mpe-output")) do
+				local port = setup.midiPorts[tonumber(fields:GetAttribute("index"))]
+				local mpe = {mode = valueOf(fields:QuerySelector("select.mpe-mode"))}
+				local valid = true
+				-- Off, the other fields are disabled and stay as the engine has them.
+				if mpe.mode ~= "off" then
+					mpe.channels = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-channels"))))
+					mpe.upperChannels = math.tointeger(tonumber(valueOf(fields:QuerySelector("select.mpe-upper-channels"))))
+					mpe.pitchRange = math.tointeger(tonumber(valueOf(fields:QuerySelector("input.mpe-pitch-range"))))
+					valid = mpe.pitchRange ~= nil and mpe.pitchRange >= 1 and mpe.pitchRange <= 96
+				end
+				local changed = false
+				for name, value in pairs(mpe) do
+					changed = changed or port.mpeOutput[name] ~= value
+				end
+				if not valid then
+					errors[#errors + 1] = gnubase.ui.translate{id="studioSetup.pitchRangeInvalid"}
+				elseif changed then
+					call(errors, gnubase.midi.setPort,
+						{backend = port.backend, id = port.id, input = false, mpeOutput = mpe})
 				end
 			end
 			local remoteInput = valueOf(document:GetElementById("remote-input")) or ""

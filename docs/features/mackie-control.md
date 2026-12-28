@@ -102,8 +102,9 @@ page is `resources/ui/mackie-control.lua`.
     channels' volumes and what the automation plays (`ProjectModel::controlledParameters`), on the mixer's fader scale.
     They are a closed servo loop (the protocol's MIDI implementation): the host sends each fader message back, or the
     fader returns to its old place, so a fader that just moved is sent the position its channel really has, also when the
-    command changed nothing, and a fader whose strip has no channel is sent 0. MOTORS stops them, and on again they move
-    to where they belong (p. 9).
+    command changed nothing, and a fader whose strip has no channel is sent 0. So is a MIDI track's, whose volume and
+    pan are MIDI controllers and not these parameters; its ring stays at 0 in the `pan` mode, too. MOTORS stops the
+    faders, and on again they move to where they belong (p. 9).
   - The V-pots' **LED rings** (control changes 48 to 55, positions 1 to 11) show the assigned parameters: the pan as a
     single dot, with the center LED, bit 6, lit at the center; a parameter around zero from the center; everything else
     from the left; 0 for nothing.
@@ -152,6 +153,7 @@ on a dummy MIDI output (changes from anywhere, undo, the channel set's shift, re
 messages echoed back (a strip, the master, and a fader whose strip has no channel going back to 0); SELECT announcing
 every press and following the project window's selection (`mackieControl.select`), with its LED following the channel
 when tracks around it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a
+MIDI track's strip at fader 0 and ring 0, whatever its volume and pan are; a
 refused button losing none of its batch; fader touch with Enable Auto Select; one movement as one undo step; the
 displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes; clicks and the display while automation
 plays another value than the static one; FLIP, also with a plugin parameter in Hz, and MOTORS; the transport section with

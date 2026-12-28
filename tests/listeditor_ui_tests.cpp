@@ -311,9 +311,9 @@ TEST_CASE("Open List Editor lists every event of the selected parts in playback 
 			"note", "controller", "note", "program", "pitchBend", "channelPressure", "polyPressure", "sysEx"});
 	const std::string note = row("note", f.low);
 	CHECK(f.elements(note + " .list-type").at(0).value("text", "") == "Note");
-	CHECK(f.cell(note, "start") == "1.1.1.0");
-	CHECK(f.cell(note, "end") == "1.2.1.0");
-	CHECK(f.cell(note, "length") == "0.1.0.0");
+	CHECK(f.cell(note, "start") == "0001.01.01.000");
+	CHECK(f.cell(note, "end") == "0001.02.01.000");
+	CHECK(f.cell(note, "length") == "0000.01.00.000");
 	CHECK(f.cell(note, "subtype") == "C3");
 	CHECK(f.cell(note, "value") == "64");
 	CHECK(f.cell(note, "secondary") == "64");
@@ -989,7 +989,7 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	CHECK(f.elements(".list-editor-header .list-event-lane").at(0).value("text", "") == "");
 	CHECK(f.elements(".list-editor-header .list-ruler-format").at(0).at("attributes").value("title", "") ==
 		"Ruler Time Format");
-	CHECK(f.cell(row("note", f.low), "start") == "1.1.1.0");
+	CHECK(f.cell(row("note", f.low), "start") == "0001.01.01.000");
 	CHECK(f.elements("#list-ruler-format-menu menuitem[list-format=barsBeats]")
 			.at(0)
 			.at("attributes")
@@ -1029,7 +1029,7 @@ TEST_CASE("the ruler time format menu sets the times the ruler, the columns and 
 	// The engine API sets the format too; "project" follows the project's primary time format again (p. 69).
 	f.app.call("editor.set", {{"editor", "window"}, {"timeFormat", "project"}});
 	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "barsBeats"; }));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "1.4.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "0001.04.01.000"; }));
 	f.app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	REQUIRE(f.app.waitUntil([&] { return ruler().value("format", "") == "samples"; }));
 	REQUIRE(f.app.waitUntil([&] { return f.cell(row("note", f.high), "start") == "72000"; })); // 1.5 s at 48000 Hz
@@ -1541,6 +1541,8 @@ TEST_CASE("a move of an unselected event with a Focus filter on released outside
 TEST_CASE("a press anywhere in the window ends a gesture whose mouseup never came, without its effect", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	const int outside = f.middle(".midi-editor-toolbar");
 	const ui::Point grip = f.grip(f.low);
 	const int spare = f.spare();
@@ -2613,16 +2615,18 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 	// Nudges in a row each go a step on, also before the rows show the one before.
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.3.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "0001.03.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=left]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.2.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "0001.02.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.2.0.0"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.cell(low, "start") == "0001.01.01.000" && f.cell(low, "length") == "0000.02.00.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "length") == "0.3.0.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "length") == "0000.03.00.000"; }));
 	// Nudge Start at the part's start keeps the start at 0 and the end where it is (p. 1246): only the start moves.
 	f.click(of("#list-nudge-commands button[list-nudge=startLeft]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(low, "start") == "1.1.1.0" && f.cell(low, "length") == "0.3.0.0"; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.cell(low, "start") == "0001.01.01.000" && f.cell(low, "length") == "0000.03.00.000"; }));
 	CHECK(f.event("notes", f.low).at("length") == 3 * g_quarter);
 	// A controller event moves too, and Nudge Start and Nudge End leave it alone, as it has no length.
 	f.click(of(controller + " .list-type"));
@@ -2633,7 +2637,7 @@ TEST_CASE("the list editor's toolbar nudges the selected events by a step of the
 			return selection.size() == 1 && selection.at(0).value("controller", uint64_t{0}) == f.events[0];
 		}));
 	f.click(of("#list-nudge-commands button[list-nudge=right]"));
-	REQUIRE(f.app.waitUntil([&] { return f.cell(controller, "start") == "1.2.1.0"; }));
+	REQUIRE(f.app.waitUntil([&] { return f.cell(controller, "start") == "0001.02.01.000"; }));
 	f.click(of("#list-nudge-commands button[list-nudge=endRight]"));
 	CHECK(f.event("controllers", f.events[0]).at("position") == g_quarter);
 }
@@ -2709,6 +2713,8 @@ TEST_CASE("the list editor's toolbar quantizes the selected notes and chooses th
 TEST_CASE("the list editor's event display snaps to the project's snap settings while snap is on", "[ui]")
 {
 	Fixture f;
+	f.app.setDpRatio(0.8F); // a wide event display in CI's 1024 pixels
+	f.app.shell().step(std::chrono::milliseconds(0));
 	// A two-bar part, so that the event display shows two bars and a drag of half its width is a bar.
 	f.app.call("midiPart.set", {{"part", f.part}, {"length", 2 * g_bar}});
 	REQUIRE(f.app.waitUntil(
