@@ -93,6 +93,7 @@ namespace
 	constexpr uint32_t g_editorCharacter = 6; // test:editor, its character
 	constexpr uint32_t g_editorModifiers = 7; // test:editor, its modifiers
 	constexpr uint32_t g_editorKeyFlags = 8;  // test:editor, 1 for a key release, 2 for a repeat
+	constexpr uint32_t g_editorScale = 10;    // 1: its size follows its scale
 
 	plugins::HostManager::Options testOptions()
 	{
@@ -1958,6 +1959,16 @@ TEST_CASE("a plugin's editor requests resize, show, hide and close its editor", 
 		setParameter(g_editorScancode, 44.0);
 		render();
 	}
+
+	// Without a scale of its own, plugin.openEditor gives the editor the user's UI scale.
+	setParameter(g_editorScale, 1.0);
+	render();
+	run("settings.set", {{"key", "ui.scale"}, {"value", 1.5}});
+	const Json scaled = run("plugin.openEditor", {{"slot", slot}, {"floating", true}});
+	const Json scaledDone = test::waitForJob(client, scaled.at("job").at("id").get<uint64_t>());
+	REQUIRE(scaledDone.at("state") == "done");
+	CHECK(scaledDone.at("result").at("width") == 960);
+	CHECK(scaledDone.at("result").at("height") == 720);
 }
 
 TEST_CASE("plugin editor events arrive in the order the open and close commands were sent", "[integration]")

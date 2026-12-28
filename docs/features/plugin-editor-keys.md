@@ -5,6 +5,26 @@ space bar wouldn't start playback ([plugin-api.md](../plugin-api.md), "Key comma
 a key press or release it didn't handle through `HostGui::guiKeyUnhandled`, a `KeyEvent` with the USB HID scancode
 SDL uses, the character, the modifiers (Shift 1, Control 2, Alt 4, Command 8), `down` and `repeat`.
 
+## Finding them on Windows
+
+A plug-in's views get their keys from the host process's message loop, which looks at each one first
+(`pluginhost::EditorFrames::pump`):
+
+- It asks the view with the focus which keys it wants, as Windows' dialogs do (`WM_GETDLGCODE`). A text field wants them
+  all, and so do the views of common plug-in frameworks, which send the keys they didn't use on to their parent
+  window: the frame. GNUbase gets each key that arrives there.
+- GNUbase gets every key of a view that doesn't want them. The view gets it as well, since it may use it without saying
+  so, except for keys with Alt, which would open the frame's menu.
+- Modifiers alone and Alt+F4, which closes the frame, stay in the host process. GNUbase gets a key's release only if it
+  got the press, and when another window becomes the active one, the releases of the keys that are still down, so that a
+  held command such as Forward ends.
+- The scancode comes from the key's place on the keyboard, and the character is the one on the key in the keyboard's
+  layout, without the modifiers.
+
+The host process needs no list of the keys that are bound to commands: GNUbase ignores the others. VST3's
+`IPlugView::onKeyDown` isn't called, since a VST3 view on Windows gets its keys from the message loop too, and would get
+them twice. Keys of a floating editor, or of a window that a plug-in opens besides its editor, stay there.
+
 ## Across processes
 
 In a plug-in host process the stub keeps the keys in order, at most 64 until its next idle pass, and sends each as a
@@ -25,6 +45,9 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 
 ## Tests
 
+- `tests/editorframes_tests.cpp` (`the keys an editor doesn't use reach the engine`, Windows): keys to a view that
+  doesn't want them, one that uses them and one that sends them on to the frame, each once, and the release of a key that
+  is down when another window becomes the active one.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
@@ -39,6 +62,5 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
 
 ## Not yet
 
-- The host process's own event loop that finds the keys a plug-in's editor didn't handle and forwards them, on
-  Windows in `EditorFrames::pump`: today the test format's plug-in sends keys through `HostGui` directly, and VST3's
-  `IPlugView::onKeyDown` does not forward them yet.
+- Finding the keys on macOS, where a key that travels the responder chain up to the frame is unused, and on Linux, whose
+  host process has no frames yet.

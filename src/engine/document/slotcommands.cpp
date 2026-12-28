@@ -2721,8 +2721,8 @@ namespace gnubase::engine
 				"and shows the editor in its host process; floating asks for a window of the plugin's own instead of "
 				"one "
 				"that the host process makes for it, a plugin that only has the other kind opens that, and scale is "
-				"the UI "
-				"scale (1 by default). On success plugin.editorOpened follows with the slot, whether it is floating, "
+				"the UI scale (the user setting ui.scale by default), on top of the scale of the monitor. On success "
+				"plugin.editorOpened follows with the slot, whether it is floating, "
 				"its size, whether it can be resized and whether the plugin has it shown (shown is false while the "
 				"plugin hid its editor), and the job's result is the same editor. If the slot's editor is already "
 				"open this is a no-op that calls neither the plugin nor emits plugin.editorOpened, and the job's "
@@ -2737,8 +2737,12 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const EditorSlot slot = findEditorSlot(m_project, parameters);
 				const bool floating = parameters.value("floating", false);
-				const double scale = parameters.value("scale", 1.0);
-				require(std::isfinite(scale) && scale > 0.0, "scale must be positive");
+				std::optional<double> scale;
+				if (parameters.contains("scale"))
+				{
+					scale = parameters.at("scale").get<double>();
+					require(std::isfinite(*scale) && *scale > 0.0, "scale must be positive");
+				}
 				const ObjectId slotId = slot.slot;
 				const std::string plugin = slot.plugin;
 				const auto open = m_slotEditors.open;

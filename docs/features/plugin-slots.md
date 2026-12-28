@@ -418,7 +418,8 @@ and a third-party plugin in the safe mode. It emits `channel.changed`, `automati
 
 `plugin.openEditor` opens a slot's plugin editor as a background job and returns its job. The slot's plugin provides
 its editor through the `Gui` extension; the proxy forwards each call over the control connection to the plugin in its
-host process. `floating` asks for a floating window and `scale` (1 by default) is the UI scale. On success the job's
+host process. `floating` asks for a floating window and `scale` is the UI scale, the user setting `ui.scale` by
+default ([plugin-editor-windows.md](plugin-editor-windows.md#scaling)). On success the job's
 result and a `plugin.editorOpened` event carry the slot, `floating`, `width`, `height`, `canResize` and `shown` (false
 while the plugin hid its editor). The engine tracks the open editor of each slot: opening a slot whose editor is
 already open is a no-op that calls neither create nor emits `plugin.editorOpened`, and its job's result is the current

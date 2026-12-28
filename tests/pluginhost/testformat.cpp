@@ -489,6 +489,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
 		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
+		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -574,7 +575,7 @@ namespace gnubase::testformat
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
-					param(g_editorAttachId, "Attach time", 10000.0, 0.0)};
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -1810,7 +1811,20 @@ namespace gnubase::testformat
 
 			void guiDestroy() override { m_guiCreated = false; }
 
-			bool guiSetScale(double scale) override { return m_guiCreated && scale > 0.0; }
+			bool guiSetScale(double scale) override
+			{
+				double kind = 0.0;
+				if (m_entry.create == &createEditorRequests)
+					m_core->paramValue(g_editorScaleId, kind);
+				if (!m_guiCreated || !(scale > 0.0) || kind > 1.5)
+					return false;
+				if (kind > 0.5)
+				{
+					m_guiWidth = static_cast<uint32_t>(std::lround(640.0 * scale));
+					m_guiHeight = static_cast<uint32_t>(std::lround(480.0 * scale));
+				}
+				return true;
+			}
 
 			bool guiSize(uint32_t& width, uint32_t& height) const override
 			{
@@ -2099,7 +2113,9 @@ namespace gnubase::testformat
 #ifdef _WIN32
 			// The view's window procedure. It paints an orange area with a blue square in its bottom right corner, for
 			// tests of the editor's picture. On WM_APP it runs a message loop until the view is gone, as Windows does
-			// while the user moves a window; the property "loop" tells tests that it runs.
+			// while the user moves a window; the property "loop" tells tests that it runs. Tests set the property
+			// "keys" to have it want every key, as plugin frameworks do: it uses the keys with 1 and sends them on to
+			// its parent with 2.
 			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
 			{
 				if (message == WM_PAINT)
@@ -2116,6 +2132,15 @@ namespace gnubase::testformat
 					fill(area, RGB(255, 128, 0));
 					fill({area.right - 32, area.bottom - 32, area.right, area.bottom}, RGB(0, 64, 255));
 					EndPaint(view, &paint);
+					return 0;
+				}
+				const HANDLE keys = GetPropW(view, L"keys");
+				if (message == WM_GETDLGCODE && keys != nullptr)
+					return DLGC_WANTALLKEYS;
+				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != nullptr)
+				{
+					if (reinterpret_cast<uintptr_t>(keys) == 2)
+						PostMessageW(GetParent(view), message, wParam, lParam);
 					return 0;
 				}
 				if (message != WM_APP)
