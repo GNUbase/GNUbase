@@ -722,12 +722,18 @@ TEST_CASE("the quantize panel's audio sections use the audio part editor's selec
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
 	CHECK(f.positionsAre(f.tracks[1], {2000, 3100, 27100, 49100, 75100}));
 	// Every slice is selected in the editor, so that Apply and Crossfade act on all of them.
-	REQUIRE(f.app.waitUntil(
-		[&]
-		{
-			return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 5 &&
-				f.app.ui().dom(f.app.appUi().editorWindowId(), ".ape-event.selected", 0).at("elements").size() == 5;
-		}));
+	// The panel takes the selection that the UI has, which follows the engine's a moment later: wait for both.
+	const auto editorSelects = [&f](size_t events)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == events &&
+					f.app.ui().dom(f.app.appUi().editorWindowId(), ".ape-event.selected", 0).at("elements").size() ==
+					events;
+			});
+	};
+	REQUIRE(editorSelects(5));
 	f.click("#quantize-apply");
 	CHECK(f.positionsAre(f.tracks[1], {0, 0, 24000, 48000, 72000}));
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
@@ -746,19 +752,16 @@ TEST_CASE("the quantize panel's audio sections use the audio part editor's selec
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
 	// Reset took the new slices out of the editor's selection and announced it, keeping the original event
 	// selected: Slice cuts it again instead of sending the gone slices.
-	REQUIRE(f.app.waitUntil(
-		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 1; }));
+	REQUIRE(editorSelects(1));
 	f.click("#quantize-slice");
 	CHECK(f.positionsAre(f.tracks[1], {2000, 3100, 27100, 49100, 75100}));
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
-	REQUIRE(f.app.waitUntil(
-		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 5; }));
+	REQUIRE(editorSelects(5));
 
 	// Undoing the slices takes them out of the editor's selection too, and Slice cuts again.
 	f.app.call("history.undo");
 	CHECK(f.positionsAre(f.tracks[1], {2000}));
-	REQUIRE(f.app.waitUntil(
-		[&] { return f.app.call("editor.get", {{"editor", "window"}}).at("eventSelection").size() == 1; }));
+	REQUIRE(editorSelects(1));
 	f.click("#quantize-slice");
 	CHECK(f.positionsAre(f.tracks[1], {2000, 3100, 27100, 49100, 75100}));
 	CHECK(f.positions(f.tracks[0]) == std::vector<int64_t>{2000});
