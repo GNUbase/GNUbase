@@ -56,9 +56,9 @@ The sampler's settings are its parameters (`processor.list`, `parameter.set`, au
   parameters with ids from 1024 on, in strides of one per envelope (pitch, filter, amp) | pp. 722-727 |
 
 The sample loader keeps why a file has no sample, or not all of it: its file is missing, or it couldn't be opened or
-read to the length its header gives (#3222). Offline renders fail naming such a file for a sampler or drum pad they
-play, while a sample missing from the start plays as silence and the job names it in `missingFiles`; playback on a
-device plays silence as before.
+read to the length its header gives (#3222), and reads it again once its file changes if that read failed. Offline
+renders fail naming such a file for a sampler or drum pad they play, while a sample missing from the start plays as
+silence and the job names it in `missingFiles`; playback on a device plays silence as before.
 
 How it plays:
 

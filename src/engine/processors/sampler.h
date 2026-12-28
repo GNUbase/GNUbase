@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -254,6 +255,17 @@ namespace gnubase::engine::processors
 		virtual void setSample(size_t slot, std::shared_ptr<const Sample> sample) = 0;
 		// Command thread: lets go of the samples played before the last setSample once the audio thread has moved on.
 		virtual void collect() = 0;
+		// Any thread but the audio thread: the slots a note started a voice on since the last call (#3222).
+		std::vector<size_t> takePlayed();
+
+	protected:
+		// slots: the sampler's one, the drum machine's one per pad.
+		explicit SamplePlayer(size_t slots);
+		// Audio thread: notes that a voice started on a slot, before an empty sample turns the note away (#3222).
+		void notePlayed(size_t slot) noexcept;
+
+	private:
+		std::vector<std::atomic<uint8_t>> m_played; // per slot: a note started a voice on it since takePlayed
 	};
 
 	// The sampler track's instrument (#180, reference manual pp. 712-735): plays a sample chromatically from its root

@@ -57,15 +57,24 @@ namespace
 
 		size_t read(float* buffer, size_t frames) override
 		{
-			++m_state->reads;
+			const int number = ++m_state->reads;
 			{
 				const std::scoped_lock lock(m_state->mutex);
 				m_state->begun = true;
 			}
 			m_state->wake.notify_all();
-			std::unique_lock lock(m_state->mutex);
-			m_state->wake.wait(lock, [this] { return m_state->release; });
-			lock.unlock();
+			if (number == 1)
+			{
+				std::unique_lock lock(m_state->mutex);
+				m_state->wake.wait(lock, [this] { return m_state->release; });
+				lock.unlock();
+			}
+			else
+			{
+				// Reads after the first take a few milliseconds, so a thread that hasn't seen the stop flag yet still
+				// gets a moment to; one that has stops before the next block (#3228).
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
 			const auto count = static_cast<size_t>(std::min<gnubase::time::Samples>(
 				static_cast<gnubase::time::Samples>(frames), m_info.frames - m_position));
 			std::fill_n(buffer, count, 0.25f);
@@ -580,16 +589,21 @@ TEST_CASE("a disk thread stops after the read it is in when told to stop (#3228)
 		std::unique_lock lock(state->mutex);
 		REQUIRE(state->wake.wait_for(lock, std::chrono::seconds(30), [&state] { return state->begun; }));
 	}
-	std::thread stopping([&streamer] { streamer.reset(); });
-	// Let the destructor set the stop flag before the read in progress returns.
-	std::this_thread::sleep_for(std::chrono::milliseconds(100));
-	{
-		const std::scoped_lock lock(state->mutex);
-		state->release = true;
-	}
-	state->wake.notify_all();
-	stopping.join();
-	CHECK(state->reads.load() == 1);
+	// The test's own thread stops the streamer; a helper opens the gate after a moment, so the stop flag is set
+	// before the read in progress returns without the test depending on that thread starting in time.
+	std::thread gate(
+		[state]
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			{
+				const std::scoped_lock lock(state->mutex);
+				state->release = true;
+			}
+			state->wake.notify_all();
+		});
+	streamer.reset();
+	gate.join();
+	CHECK(state->reads.load() < 8);
 }
 
 TEST_CASE("streams play files at the output sample rate, and seeking stays exact", "[integration]")

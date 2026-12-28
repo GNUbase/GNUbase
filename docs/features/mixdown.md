@@ -254,13 +254,14 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   fails during it; the error names the plugin and its channel. Every render fails too if a file it plays isn't read
   within 30 seconds, naming the file (#3193), or can't be opened, or can't be read to the length its header gives
   (#3195): the audio thread notes where it plays silence for such a file (`Playback::takeSilenced`), so only frames that
-  the render plays count. Samplers and drum pads count too: a sample that can't be opened, decoded or read to its
-  length fails the render naming it (#3222), while one whose file was missing before the job plays silence and is
-  named in `missingFiles`. Files that were missing before a job started play as silence, as they do live, since the
-  project may be opened without them (p. 750); the job's result names them in `missingFiles`, and the project window
-  says so. A job opens its files on threads of their own (`AudioEngine::openInRenderJob`), so that it can be
-  cancelled, or give up after the same 30 seconds, while a disk doesn't answer. All 30 seconds of a tail are rendered:
-  the processors' `tail()` could end it sooner, but instruments and samplers don't report their release in it.
+  the render plays count. Samplers and drum pads count too: a sample a note plays, through the sampler or a drum pad,
+  that can't be opened, decoded or read to its length fails the render naming it (#3222), while one whose file was
+  missing before the job plays silence and is named in `missingFiles`. Files that were missing before a job started
+  play as silence, as they do live, since the project may be opened without them (p. 750); the job's result names
+  them in `missingFiles`, and the project window says so. A job opens its files on threads of their own
+  (`AudioEngine::openInRenderJob`), so that it can be cancelled, or give up after the same 30 seconds, while a disk
+  doesn't answer. All 30 seconds of a tail are rendered: the processors' `tail()` could end it sooner, but instruments
+  and samplers don't report their release in it.
 
 ## Saved export queue
 
@@ -522,11 +523,13 @@ The cases of #3193 hold the reads of a file on a fake disk (`Engine::setOpenFile
 fail with the file's name and leave no files, a waiting export can be cancelled, neither opens a file again on that disk
 before the job ends, and an export whose disk answers late has every frame. Those of #3195 have a file whose reads
 fail, that ends early, that can't be opened or whose opening hangs, and one that was missing from the start. Those of
-#3222 have a sampler track and a drum pad whose file is damaged or ends early fail an export naming the file and leave
-no files, and a sampler whose file is missing is done and names it in `missingFiles`; `tests/sampler_tests.cpp` checks
-the sample loader's states. #3228's case stops a streamer with several streams whose reads are counted and held, and
-checks that only the read in progress ended; `tests/streaming_tests.cpp` also checks what a stream tells about lost
-frames, also when it is resampled or warped, and `tests/projectfiles_tests.cpp` the message about missing files.
+#3222 have a sampler track and a drum pad whose file is damaged or ends early: their exports fail naming the file and
+leave no files, a sampler whose file is missing is done and names it in `missingFiles`, and damaged samples that no
+note in the range plays don't fail an export; `tests/sampler_tests.cpp` checks the sample loader's states and that a
+failed read is read again once the file is good. #3228's case stops a streamer with several streams whose reads are
+counted and held, and checks that it stops before a stream's eight blocks are filled; `tests/streaming_tests.cpp`
+also checks what a stream tells about lost frames, also when it is resampled or warped, and
+`tests/projectfiles_tests.cpp` the message about missing files.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

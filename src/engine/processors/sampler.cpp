@@ -278,6 +278,27 @@ namespace gnubase::engine::processors
 		return sample;
 	}
 
+	SamplePlayer::SamplePlayer(size_t slots) : m_played(slots)
+	{
+		for (std::atomic<uint8_t>& played : m_played)
+			played.store(0, std::memory_order_relaxed);
+	}
+
+	void SamplePlayer::notePlayed(size_t slot) noexcept
+	{
+		if (slot < m_played.size())
+			m_played[slot].store(1, std::memory_order_release);
+	}
+
+	std::vector<size_t> SamplePlayer::takePlayed()
+	{
+		std::vector<size_t> slots;
+		for (size_t slot = 0; slot < m_played.size(); ++slot)
+			if (m_played[slot].exchange(0, std::memory_order_acquire) != 0)
+				slots.push_back(slot);
+		return slots;
+	}
+
 	std::shared_ptr<const Sample> sharedSample(const std::string& path)
 	{
 		namespace fs = std::filesystem;
@@ -308,7 +329,10 @@ namespace gnubase::engine::processors
 			const auto found = cache.find(path);
 			if (found != cache.end() && found->second.written == written && found->second.size == size)
 			{
-				if (std::shared_ptr<const Sample> sample = found->second.sample.lock())
+				// Only a sample that read counts: one whose read failed is read again, so that an export recovers
+				// once the drive answers (#3222).
+				if (std::shared_ptr<const Sample> sample = found->second.sample.lock();
+					sample != nullptr && sample->status == SampleStatus::Loaded)
 					return sample;
 				if (found->second.reading.valid())
 				{
@@ -339,7 +363,8 @@ namespace gnubase::engine::processors
 	}
 
 	Sampler::Sampler()
-		: m_sample(std::make_unique<const PlayedSample>(PlayedSample{std::make_shared<const Sample>(), 0, 0})),
+		: SamplePlayer(1),
+		  m_sample(std::make_unique<const PlayedSample>(PlayedSample{std::make_shared<const Sample>(), 0, 0})),
 		  m_modulations(std::make_unique<const std::shared_ptr<const Modulations>>(
 			  std::make_shared<const Modulations>(modulationsFrom({}))))
 	{
@@ -617,7 +642,7 @@ namespace gnubase::engine::processors
 			noteOff(channel, note);
 			return;
 		}
-		if (m_trim.frames == 0 || note >= m_heldSince.size())
+		if (note >= m_heldSince.size())
 			return;
 		const bool slices = m_values[PlaybackMode] >= 0.5;
 		const auto root = static_cast<int>(std::round(m_values[RootKey]));
@@ -632,6 +657,9 @@ namespace gnubase::engine::processors
 		{
 			return;
 		}
+		notePlayed(0);
+		if (m_trim.frames == 0)
+			return;
 
 		// A note retriggers the LFOs (p. 729): each note, or the first one while no other key is held.
 		const bool firstNote =

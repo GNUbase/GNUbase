@@ -25,7 +25,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1297,6 +1299,41 @@ TEST_CASE("sharedSample reads a file once while something uses its sample", "[un
 	first.reset();
 	CHECK(kept.expired());
 	CHECK(processors::sharedSample((folder.path() / "missing.wav").u8string())->frames() == 0);
+}
+
+TEST_CASE("sharedSample reads a file again after a failed read when it is good again (#3222)", "[unit]")
+{
+	const gnubase::test::TempDir folder;
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(4800, 0.5f);
+	const std::filesystem::path file = folder.path() / "sample.wav";
+	gnubase::test::writeWav(file, audio);
+	const auto bytes = [&file]
+	{
+		std::ifstream stream(file, std::ios::binary);
+		return std::vector<char>(std::istreambuf_iterator<char>(stream), {});
+	};
+	const std::vector<char> good = bytes();
+	REQUIRE(good.size() > 10);
+	const std::filesystem::file_time_type written = std::filesystem::last_write_time(file);
+	{
+		const std::vector<char> damaged(good.size(), 0);
+		std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+		stream.write(damaged.data(), static_cast<std::streamsize>(damaged.size()));
+	}
+	std::filesystem::last_write_time(file, written);
+	const std::shared_ptr<const Sample> broken = processors::sharedSample(file.u8string());
+	REQUIRE(broken->status == processors::SampleStatus::Unreadable);
+	{
+		std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+		stream.write(good.data(), static_cast<std::streamsize>(good.size()));
+	}
+	std::filesystem::last_write_time(file, written);
+	const std::shared_ptr<const Sample> loaded = processors::sharedSample(file.u8string());
+	CHECK(loaded != broken);
+	CHECK(loaded->status == processors::SampleStatus::Loaded);
+	CHECK(loaded->frames() == 4800);
 }
 
 TEST_CASE("a sample tells whether its file is loaded, missing or can't be read (#3222)", "[unit]")

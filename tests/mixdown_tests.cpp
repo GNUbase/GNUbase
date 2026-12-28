@@ -3743,14 +3743,14 @@ namespace
 		project.addTrack("Later", 20000);
 	}
 
-	void addSamplerNotes(Client& client, ObjectId track, int pitch)
+	void addSamplerNotes(Client& client, ObjectId track, int pitch, int64_t at = 0)
 	{
 		const int64_t quarter = gnubase::time::g_ticksPerQuarter;
 		const Json part =
 			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 16 * quarter}}).at("part");
 		run(client, "note.add",
 			{{"part", part.at("id")},
-				{"notes", {{{"pitch", pitch}, {"position", 0}, {"length", quarter}, {"velocity", 1.0}}}}});
+				{"notes", {{{"pitch", pitch}, {"position", at}, {"length", quarter}, {"velocity", 1.0}}}}});
 	}
 }
 
@@ -3938,6 +3938,53 @@ TEST_CASE("an export names a sampler's missing sample in missingFiles and goes o
 	const Json result = run(client, "mixdown.export",
 		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000}});
 	CHECK(result.at("missingFiles") == Json::array({gone}));
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(fs::exists(result.at("files").at(0).at("path").get<std::string>()));
+}
+
+TEST_CASE("an export is done when a damaged sample is on a drum pad that no note plays (#3222)", "[integration]")
+{
+	Session project;
+	Client& client = project.client;
+	const fs::path file = project.media.path() / "sample.wav";
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(6000, 0.25f);
+	gnubase::test::writeWav(file, audio);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	gnubase::test::settlePeaks(client);
+	fs::resize_file(file, 10);
+	const Json created = run(client, "drum.create", {{"kit", true}});
+	const auto track = created.at("track").at("id").get<ObjectId>();
+	run(client, "drum.loadPad", {{"track", track}, {"pad", 36}, {"clip", clip}});
+	addSamplerNotes(client, track, 38); // the snare synth plays, the damaged pad 36 doesn't
+	const Json result = run(client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000}});
+	CHECK(!result.contains("missingFiles"));
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(fs::exists(result.at("files").at(0).at("path").get<std::string>()));
+}
+
+TEST_CASE("an export is done when a damaged sample is only played after its range (#3222)", "[integration]")
+{
+	Session project;
+	Client& client = project.client;
+	const fs::path file = project.media.path() / "sample.wav";
+	gnubase::test::Audio audio;
+	audio.channels = 1;
+	audio.samples.assign(6000, 0.25f);
+	gnubase::test::writeWav(file, audio);
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	gnubase::test::settlePeaks(client);
+	fs::resize_file(file, 10);
+	const Json created = run(client, "sampler.create", {{"clip", clip}});
+	const int64_t late = 4 * gnubase::time::g_ticksPerQuarter;
+	addSamplerNotes(client, created.at("track").at("id").get<ObjectId>(), 60, late);
+	const Json result = run(client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", 6000}});
+	CHECK(!result.contains("missingFiles"));
 	REQUIRE(result.at("files").size() == 1);
 	CHECK(fs::exists(result.at("files").at(0).at("path").get<std::string>()));
 }
