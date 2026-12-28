@@ -18,6 +18,9 @@ namespace gnubase::engine::midi
 	// The parameter events of the MIDI effects' automation for the track's sequencer: g_effectEvents, plus the slot
 	// (0 to 3 the inserts, 4 to 7 the sends) times 256, plus the parameter's id.
 	inline constexpr uint32_t g_effectEvents = 0x4D450000;
+	// On a layered instrument's layer (#1854): the slots from here on are the inserts of the layer's source, which play
+	// the source's parts on their way to the layer (RenderChannel::layerFeed).
+	inline constexpr uint8_t g_feedSlots = 8;
 
 	struct EffectSlot
 	{

@@ -34,7 +34,11 @@ Lua reaches the engine only through the engine API, like every other client.
   keys, menu items and buttons (#669): a command that doesn't exist, parameters that aren't a table with keys (a list
   such as `{1, 2}`, or a string), parameters an engine command doesn't take or has of the wrong type, parameters for a
   UI command, and anything but `command` and `parameters` in its table raise a Lua error at the call, in users'
-  scripts too, and nothing runs. The app also adds `gnubase.ui.formatTimecode` and
+  scripts too, and nothing runs. The app also adds `gnubase.ui.openDialog`, which opens a `<dialog>` document
+  (`resources/ui/<name>.rml`) over the calling document, as `AppUi::openDialog` shows its dialogs, with the table's
+  other members as the document's attributes for its Lua, each a string, a number or a boolean:
+  `gnubase.ui.openDialog{name = "cue-value.rml", mode = "sends", slot = "1", all = "false"}` opens the cue value
+  dialog ([control-room.md](control-room.md)). The name is a file in resources/ui, not a path. The app also adds `gnubase.ui.formatTimecode` and
   `gnubase.ui.parseTimecode`, which the project setup dialog converts timecodes with
   ([project-setup.md](project-setup.md)), and `gnubase.ui.parseTime`, which the add track dialog reads a ruler track's
   time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.formatPosition` and

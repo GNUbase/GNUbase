@@ -11,6 +11,7 @@
 #include "engine/media/backup.h"
 #include "engine/media/diskspace.h"
 #include "engine/media/medialibrary.h"
+#include "engine/media/video.h"
 #include "engine/metronome/metronomecommands.h"
 #include "engine/metronome/patternlibrary.h"
 #include "engine/midi/controllernames.h"
@@ -221,6 +222,7 @@ namespace gnubase::engine
 		registerMediaLibraryCommands(*this, *m_jobs, *m_project);
 		settings::registerCommands(*this, *m_settings,
 			[this](CommandContext& context, const std::vector<std::string>& keys) { settingsChanged(context, keys); });
+		registerVideoSettingCommands(*this, *m_settings); // video.get, video.set (#198)
 		settings::registerProfileCommands(*this, m_profileDirectory);
 		m_audio = std::make_unique<AudioEngine>(
 			m_project->snapshots(), *m_settings, std::move(backends), std::move(midiBackends));
@@ -711,6 +713,16 @@ namespace gnubase::engine
 	void Engine::setOfflineSampleWait(std::chrono::milliseconds wait)
 	{
 		m_audio->setOfflineSampleWait(wait);
+	}
+
+	void Engine::setOfflineStreamWait(std::chrono::milliseconds wait)
+	{
+		m_audio->setOfflineStreamWait(wait);
+	}
+
+	void Engine::setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open)
+	{
+		m_audio->setOpenFile(std::move(open));
 	}
 
 	void Engine::setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook)

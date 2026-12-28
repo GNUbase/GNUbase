@@ -5,14 +5,14 @@
 }
 
 #audio-connections .connections-row, #audio-connections .bus-heading, #audio-connections .bus-speaker,
-#audio-connections .connection-group, #add-bus .connections-row
+#audio-connections .connection-group, #audio-connections .external-values, #add-bus .connections-row
 {
 	display: flex;
 	align-items: center;
 }
 
 #audio-connections .connections-row, #audio-connections .bus-heading, #audio-connections .connection-group,
-#add-bus .connections-row
+#audio-connections .external-values, #add-bus .connections-row
 {
 	column-gap: 6dp;
 }
@@ -79,6 +79,16 @@
 	width: 190dp;
 }
 
+#audio-connections .external-values
+{
+	margin: 4dp 0dp 0dp 30dp;
+}
+
+#audio-connections .external-values > valuefield
+{
+	width: 90dp;
+}
+
 #audio-connections .bus-port
 {
 	width: 360dp;
@@ -89,7 +99,7 @@
 	margin-left: 24dp;
 }
 
-#audio-connections .collapsed .bus-speaker + .bus-speaker
+#audio-connections .collapsed .bus-speaker + .bus-speaker, #audio-connections .collapsed .external-values
 {
 	display: none;
 }
@@ -109,15 +119,22 @@
 	width: 230dp;
 }
 
-#audio-connections .group-only, #audio-connections .cue-only, #audio-connections.groups .io-only,
-#audio-connections.cues .io-only
+#audio-connections .group-only, #audio-connections .cue-only, #audio-connections .external-only,
+#audio-connections.groups .io-only, #audio-connections.cues .io-only, #audio-connections.external .io-only,
+#add-bus .external-only, #add-bus.external .bus-only
 {
 	display: none;
 }
 
-#audio-connections.groups .group-only, #audio-connections.cues .cue-only
+#audio-connections.groups .group-only, #audio-connections.cues .cue-only,
+#audio-connections.external .external-only, #add-bus.external span.external-only
 {
 	display: block;
+}
+
+#add-bus.external .connections-row.external-only
+{
+	display: flex;
 }
 
 #add-bus #child-mapping
