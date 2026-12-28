@@ -240,7 +240,7 @@ namespace gnubase::engine::graph
 		size_t size() const { return m_nodes.size(); }
 		const std::vector<int>& order() const { return m_order; }
 
-		using MidiNoteHolds = std::bitset<16 * 128>; // channel * 128 + pitch
+		using MidiNoteHolds = std::bitset<size_t{16} * 128>; // channel * 128 + pitch
 		// Command thread: keeps a direct route's delivered notes alive for an instrument's release. Only the audio
 		// thread reads the notes, after the last block of that route.
 		std::shared_ptr<const MidiNoteHolds> routedMidiNotes(ObjectId from, ObjectId to) const;

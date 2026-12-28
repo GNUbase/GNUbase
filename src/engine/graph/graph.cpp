@@ -1200,7 +1200,7 @@ namespace gnubase::engine::graph
 	{
 		for (const auto& entry : m_eventDelayStates)
 			if (const auto& notes = entry.second->notes())
-				notes->reset();
+				(*notes).reset();
 	}
 
 	void CompiledGraph::compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous)
