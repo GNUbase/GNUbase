@@ -9,8 +9,15 @@
 #include "platform/midi/dummyport.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
+#include "ui/stringtable.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementUtilities.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -386,6 +393,117 @@ TEST_CASE("the Note Expression Input page sets up both MPE zones, each with its 
 	choose(app, fields + "select.mpe-mode", 1); // Channel Rotation
 	CHECK(element(app, fields + "select.mpe-upper-channels").at("attributes").contains("disabled"));
 	CHECK_FALSE(element(app, fields + "select.mpe-first-channel").at("attributes").contains("disabled"));
+}
+
+TEST_CASE("the MIDI Port Setup page sets up the MPE zones of a MIDI output", "[ui]")
+{
+	test::UiApp app({1024, 600}, keyboards());
+	openDialog(app);
+	click(app, "#devices-midi");
+	// The outputs only, each with its own fields.
+	CHECK(test::selectOptions(app, "#mpe-output").size() == 2);
+	pick(app, "mpe-output", "Keys");
+	const std::string fields = ".mpe-output.shown ";
+	const std::string mode = fields + "select.mpe-mode";
+	const std::string channels = fields + "select.mpe-channels";
+	const std::string upperChannels = fields + "select.mpe-upper-channels";
+	const std::string range = fields + "input.mpe-pitch-range";
+	const auto enabled = [&app](const std::string& selector)
+	{ return !element(app, selector).at("attributes").contains("disabled"); };
+	const auto output = [&app](const std::string& id)
+	{ return port(app.call("midi.ports"), id, false).at("mpeOutput"); };
+	CHECK(element(app, mode).at("value") == "off");
+	CHECK(element(app, channels).at("value") == "15");
+	CHECK(element(app, range).at("value") == "48");
+	CHECK(!enabled(channels));
+	CHECK(!enabled(upperChannels));
+	CHECK(!enabled(range));
+
+	choose(app, mode, -1); // MPE's lower zone
+	CHECK(enabled(channels));
+	CHECK(!enabled(upperChannels));
+	CHECK(enabled(range));
+	choose(app, channels, 3); // 12
+	type(app, range, 0, "24");
+	pick(app, "mpe-output", "Pads");
+	CHECK(element(app, mode).at("value") == "off");
+	choose(app, mode, -3); // both zones, the last
+	CHECK(enabled(upperChannels));
+	choose(app, upperChannels, -2);            // 9
+	CHECK(output("Keys").at("mode") == "off"); // nothing is sent before Apply
+	click(app, "#apply");
+
+	// Each output has what its fields had, the lower zone of two the rest of 14, and Pads still shows.
+	CHECK(output("Keys") == Json{{"mode", "lower"}, {"channels", 12}, {"upperChannels", 7}, {"pitchRange", 24}});
+	CHECK(output("Pads") == Json{{"mode", "both"}, {"channels", 5}, {"upperChannels", 9}, {"pitchRange", 48}});
+	CHECK(selected(app, "mpe-output") == "Pads");
+	CHECK(element(app, channels).at("value") == "5");
+
+	// A pitch range out of range is an error and sends nothing, but not that of zones that are turned off.
+	type(app, range, 0, "97");
+	click(app, "#apply");
+	CHECK_THAT(element(app, "#studio-setup-message").at("text").get<std::string>(), ContainsSubstring("Pitch Range"));
+	CHECK(output("Pads").at("pitchRange") == 48);
+	type(app, range, 0, "97");
+	choose(app, mode, 3);
+	CHECK(!enabled(range));
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(output("Pads") == Json{{"mode", "off"}, {"channels", 5}, {"upperChannels", 9}, {"pitchRange", 48}});
+	CHECK(output("Keys").at("mode") == "lower");
+}
+
+TEST_CASE("the MIDI Port Setup page's MPE output fits in every theme and language", "[ui]")
+{
+	test::UiApp app({1024, 600}, keyboard());
+	const std::filesystem::path strings = std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings";
+	const ui::StringTable english(strings / "en.json");
+	ui::StringTable german(strings / "en.json");
+	german.translate(strings / "de.json");
+	for (const char* theme : {"gnubase", "dark", "light"})
+	{
+		INFO(theme);
+		app.call("settings.set", {{"key", "ui.theme"}, {"value", theme}});
+		openDialog(app);
+		click(app, "#devices-midi");
+		choose(app, ".mpe-output.shown select.mpe-mode", -3); // scrolls it into view
+		const auto x = [](const Json& found) { return found.at("box").at("x").get<double>(); };
+		const auto width = [](const Json& found) { return found.at("box").at("width").get<double>(); };
+		const Json page = element(app, "#page-midi");
+		const Json labels = elements(app, ".mpe-outputs .label");
+		const Json controls = elements(app, ".mpe-outputs select, .mpe-outputs input");
+		REQUIRE(labels.size() == 5);
+		REQUIRE(controls.size() == 5);
+		for (size_t i = 0; i < labels.size(); ++i)
+		{
+			CHECK(x(labels[i]) + width(labels[i]) <= x(controls[i]));
+			CHECK(x(controls[i]) + width(controls[i]) <= x(page) + width(page));
+		}
+		// Each text has room on one line. A list needs 24 dp for its arrow, 6 dp of padding and 2 dp of border beside
+		// its text; the window is at a dp ratio of 1.
+		Rml::Element* list = nullptr;
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments() && list == nullptr; ++i)
+			list = context.GetDocument(i)->GetElementById("mpe-output");
+		REQUIRE(list != nullptr);
+		for (const ui::StringTable* table : std::vector<const ui::StringTable*>{&english, &german})
+		{
+			const auto textWidth = [list, table](const std::string& id)
+			{
+				INFO(table->text(id));
+				CHECK(table->contains(id));
+				return Rml::ElementUtilities::GetStringWidth(list, table->text(id));
+			};
+			for (const char* id : {"studioSetup.mpeOutput", "studioSetup.multiChannelOutputMode",
+					 "studioSetup.memberChannels", "studioSetup.upperZoneChannels", "studioSetup.pitchRange"})
+				CHECK(textWidth(id) <= width(labels[0]));
+			for (const char* id :
+				{"studioSetup.mpeOff", "studioSetup.mpeLower", "studioSetup.mpeUpper", "studioSetup.mpeBoth"})
+				CHECK(textWidth(id) + 32 <= width(controls[1]));
+		}
+		click(app, "#cancel");
+		REQUIRE(closed(app));
+	}
 }
 
 TEST_CASE("the Note Expression Input page sets each dimension's MIDI Message and Note Expression Assignment", "[ui]")

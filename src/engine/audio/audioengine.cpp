@@ -3676,10 +3676,16 @@ namespace gnubase::engine
 			ControlBits live{};
 			for (const std::shared_ptr<MidiSequencer>& source : port.sources)
 				source->liveControls()->addTo(live, true);
-			// In an MPE zone all of them share the manager channel.
+			// In an MPE zone all of them share its manager channel.
 			if (port.mpe->on())
 				for (uint16_t& bits : live)
-					bits = static_cast<uint16_t>(bits != 0 ? 1U << port.mpe->controlChannel(0) : 0U);
+				{
+					uint32_t managers = 0;
+					for (uint8_t channel = 0; channel < 16; ++channel)
+						if ((bits & (1U << channel)) != 0)
+							managers |= 1U << port.mpe->controlChannel(channel);
+					bits = static_cast<uint16_t>(managers);
+				}
 			for (const size_t index : port.outputs)
 			{
 				const PortOutput& output = program.midiOutputs[index];
