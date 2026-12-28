@@ -8,5 +8,6 @@ Exec=kuhbeat %f
 MimeType=application/x-dawproject;
 Icon=kuhbeat
 Terminal=false
+StartupWMClass=gnubase
 Categories=AudioVideo;Audio;Midi;Mixer;Sequencer;Recorder;
 Keywords=DAW;audio;MIDI;music;recording;

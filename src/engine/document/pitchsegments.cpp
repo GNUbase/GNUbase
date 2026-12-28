@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Audio pitch editing (#183): docs/features/pitch-editing.md. A job finds the notes of a clip's audio, the commands
+// change how far each plays from its pitch, and the render snapshot turns that into the pitch map of dsp::WarpReader.
+#include "engine/document/pitchsegments.h"
+
+#include "engine/analysis/pitch.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/document/offlineprocessing.h"
+#include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
+#include "engine/engine.h"
+#include "engine/jobs/jobs.h"
+#include "engine/midi/functions.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		constexpr double g_curveSeconds = 0.01; // between two values of a segment's curve
+		// Semitones from its middle that a note's pitch can be: a slide from another note is cut in its middle, and
+		// what is further off is a harmonic that the detection took for the pitch.
+		constexpr double g_mostDeviation = 7.0;
+		constexpr double g_glideStep = 0.01; // semitones between two points of a straightened segment's pitch map
+		constexpr double g_mostShift = dsp::g_maxRealtimePitchSemitones;
+
+		void require(bool condition, const std::string& message)
+		{
+			if (!condition)
+				throw CommandError(message);
+		}
+
+		Json objectSchema(Json properties, const std::vector<std::string>& required = {})
+		{
+			return {{"type", "object"}, {"properties", std::move(properties)}, {"required", required},
+				{"additionalProperties", false}};
+		}
+
+		// A curve as text, its values with spaces between them: a clip can have ten thousands of them, and each
+		// project.get and saved file has them all.
+		std::string curveText(const std::vector<int>& curve)
+		{
+			std::string text;
+			for (const int value : curve)
+				text += (text.empty() ? "" : " ") + std::to_string(value);
+			return text;
+		}
+
+		// None for text that isn't a curve.
+		std::optional<std::vector<int>> curveFromText(const std::string& text)
+		{
+			std::vector<int> curve;
+			const char* const end = text.data() + text.size();
+			for (const char* at = text.data(); at != end;)
+			{
+				int value = 0;
+				const auto [next, error] = std::from_chars(at, end, value);
+				if (error != std::errc() || (next != end && *next != ' '))
+					return std::nullopt;
+				curve.push_back(value);
+				at = next != end ? next + 1 : next;
+			}
+			return curve;
+		}
+
+		// How far the audio's pitch is from the segment's at a clip frame, in semitones.
+		double deviation(const ClipPitchSegment& segment, double frame)
+		{
+			if (segment.curve.empty())
+				return 0.0;
+			const auto last = static_cast<double>(segment.curve.size() - 1);
+			const double position = std::clamp(
+				(frame - static_cast<double>(segment.start)) * last / static_cast<double>(segment.end - segment.start),
+				0.0, last);
+			const auto index = static_cast<size_t>(position);
+			const double before = segment.curve[index];
+			const double after = segment.curve[std::min(index + 1, segment.curve.size() - 1)];
+			return (before + ((after - before) * (position - static_cast<double>(index)))) / 100.0;
+		}
+
+		std::vector<int> curveOf(const analysis::PitchCurve& pitch, const analysis::PitchSegment& note, double rate)
+		{
+			const auto length = static_cast<double>(note.end - note.start);
+			const auto steps = static_cast<size_t>(std::max(1L, std::lround(length / rate / g_curveSeconds)));
+			std::vector<std::optional<int>> found;
+			for (size_t i = 0; i <= steps; ++i)
+			{
+				const double at =
+					static_cast<double>(note.start) + (length * static_cast<double>(i) / static_cast<double>(steps));
+				const double value = pitch.at(at);
+				const bool there = value != 0.0 && std::abs(value - note.pitch) <= g_mostDeviation;
+				found.push_back(
+					there ? std::optional(static_cast<int>(std::lround((value - note.pitch) * 100.0))) : std::nullopt);
+			}
+			// Where the audio has no pitch, the curve goes on as it was, and before the first pitch as that starts.
+			const auto first =
+				std::find_if(found.begin(), found.end(), [](const auto& value) { return value.has_value(); });
+			int last = first != found.end() ? first->value_or(0) : 0;
+			std::vector<int> curve;
+			curve.reserve(found.size());
+			for (const std::optional<int>& value : found)
+			{
+				last = value.value_or(last);
+				curve.push_back(last);
+			}
+			return curve;
+		}
+
+		// Whether a segment fits a clip of length frames, behind a frame.
+		bool valid(const ClipPitchSegment& segment, time::Samples after, time::Samples length)
+		{
+			constexpr int most = static_cast<int>(g_mostDeviation * 100.0);
+			return segment.start >= after && segment.start < segment.end && segment.end <= length &&
+				segment.pitch >= 0.0 && segment.pitch <= 127.0 && std::abs(segment.shift) <= g_mostShift &&
+				segment.straighten >= 0.0 && segment.straighten <= 1.0 &&
+				std::all_of(
+					segment.curve.begin(), segment.curve.end(),
+					[](int cents) { return cents >= -most && cents <= most; });
+		}
+
+		const char* const g_kind = "clip.detectPitch";
+
+		// The segments of the clip frames from start to end, which the job's subject names.
+		Json detect(const MediaFile& media, const Json& subject, JobContext& job)
+		{
+			const auto start = subject.at("start").get<time::Samples>();
+			const auto frames = static_cast<size_t>(subject.at("end").get<time::Samples>() - start);
+			job.progress(0.0, media.path);
+			// ponytail: the whole section in memory, 11 MB a minute; the editor asks for an event's section only.
+			std::vector<float> mono;
+			mono.reserve(frames);
+			try
+			{
+				const auto reader = AudioFileReader::open(media.path);
+				const auto channels = static_cast<size_t>(std::max(reader->info().channels, 1));
+				reader->seek(start);
+				constexpr size_t block = 65536;
+				std::vector<float> buffer(block * channels);
+				while (mono.size() < frames)
+				{
+					job.checkCancelled();
+					const size_t got = reader->read(buffer.data(), std::min(block, frames - mono.size()));
+					if (got == 0)
+						break;
+					for (size_t i = 0; i < got; ++i)
+					{
+						float sum = 0.0F;
+						for (size_t c = 0; c < channels; ++c)
+							sum += buffer[(i * channels) + c];
+						mono.push_back(sum);
+					}
+				}
+			}
+			catch (const AudioFileError& error)
+			{
+				throw CommandError("can't read " + media.path + ": " + error.what());
+			}
+			const analysis::PitchCurve curve = analysis::pitchCurve(
+				mono, media.sampleRate, [&job] { job.checkCancelled(); },
+				[&](double part) { job.progress(part, media.path); });
+			Json segments = Json::array();
+			for (const analysis::PitchSegment& note : analysis::pitchSegments(curve, static_cast<int64_t>(mono.size())))
+			{
+				ClipPitchSegment segment;
+				segment.start = start + note.start;
+				segment.end = start + note.end;
+				segment.pitch = note.pitch;
+				segment.curve = curveOf(curve, note, media.sampleRate);
+				segments.push_back(toJson(segment));
+			}
+			require(!segments.empty(), "no notes found: pitch editing needs monophonic audio");
+			job.checkCancelled(); // the last time
+			Json parameters = subject;
+			parameters["segments"] = std::move(segments);
+			return job.command("clip.setPitchSegments", std::move(parameters));
+		}
+
+		Clip& changeable(Project& project, const Json& parameters)
+		{
+			return project.clips.at(clipOf(project, parameters).id);
+		}
+
+		// The segments a command works on: those that start at its segments, or all.
+		std::vector<ClipPitchSegment*> chosen(Clip& clip, const Json& parameters)
+		{
+			require(!clip.pitchSegments.empty(),
+				"clip " + std::to_string(clip.id) + " has no pitch segments: detect them first (clip.detectPitch)");
+			std::vector<ClipPitchSegment*> segments;
+			if (!parameters.contains("segments"))
+			{
+				for (ClipPitchSegment& segment : clip.pitchSegments)
+					segments.push_back(&segment);
+				return segments;
+			}
+			for (const Json& start : parameters.at("segments"))
+			{
+				const auto found = std::find_if(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+					[at = start.get<time::Samples>()](const ClipPitchSegment& segment) { return segment.start == at; });
+				require(found != clip.pitchSegments.end(),
+					"clip " + std::to_string(clip.id) + " has no pitch segment at " + start.dump());
+				if (std::find(segments.begin(), segments.end(), &*found) == segments.end())
+					segments.push_back(&*found);
+			}
+			return segments;
+		}
+
+		// Moves a segment to a pitch, as far as the stretcher can shift it and MIDI has notes.
+		void moveTo(ClipPitchSegment& segment, double pitch)
+		{
+			segment.shift = std::clamp(std::clamp(pitch, 0.0, 127.0) - segment.pitch, -g_mostShift, g_mostShift);
+		}
+
+		// The pitch closest to a pitch: a semitone, or one of the scale.
+		double nearestPitch(double pitch, const std::optional<midi::Scale>& scale)
+		{
+			const int around = static_cast<int>(std::lround(pitch));
+			if (!scale)
+				return around;
+			int nearest = midi::nearestInScale(around, *scale);
+			for (int candidate = around - 6; candidate <= around + 6; ++candidate)
+				if (midi::nearestInScale(candidate, *scale) == candidate &&
+					std::abs(candidate - pitch) < std::abs(nearest - pitch))
+					nearest = candidate;
+			return nearest;
+		}
+
+		Json segmentsResult(const Clip& clip)
+		{
+			Json segments = Json::array();
+			for (const ClipPitchSegment& segment : clip.pitchSegments)
+				segments.push_back(toJson(segment));
+			return {{"clip", clip.id}, {"segments", std::move(segments)}};
+		}
+
+		Json changed(const Project& project, const Clip& clip, CommandContext& context)
+		{
+			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+			return segmentsResult(clip);
+		}
+	}
+
+	bool edited(const ClipPitchSegment& segment)
+	{
+		return segment.shift != 0.0 || segment.straighten != 0.0;
+	}
+
+	bool playsPitchEdits(const Clip& clip, const AudioEvent& event)
+	{
+		return std::any_of(clip.pitchSegments.begin(), clip.pitchSegments.end(),
+			[&event](const ClipPitchSegment& segment)
+			{ return edited(segment) && segment.start < event.offset + event.length && segment.end > event.offset; });
+	}
+
+	double movedPitch(double pitch, double semitones, const std::string& snap)
+	{
+		if (snap == "absolute")
+			return std::round(pitch + semitones);
+		return pitch + (snap == "relative" ? std::round(semitones) : semitones);
+	}
+
+	std::vector<dsp::PitchPoint> withPitchEdits(
+		const Clip& clip, const std::vector<dsp::WarpPoint>& map, const std::vector<dsp::PitchPoint>& pitch)
+	{
+		// What the segments add, from each point on.
+		std::vector<dsp::PitchPoint> edits;
+		const ClipPitchSegment* previous = nullptr;
+		for (const ClipPitchSegment& segment : clip.pitchSegments)
+		{
+			const auto start = static_cast<double>(segment.start);
+			const auto end = static_cast<double>(segment.end);
+			if (!edited(segment) || start >= map.back().source || end <= map.front().source)
+				continue;
+			const bool joined = previous != nullptr && previous->end == segment.start;
+			if (joined)
+				edits.pop_back(); // the end of the one before, which this one's start stands for
+			const auto shiftAt = [&segment](double frame)
+			{ return segment.shift - (segment.straighten * deviation(segment, frame)); };
+			// Notes that move alike play on without a seam between them.
+			if (!joined || previous->straighten != 0.0 || segment.straighten != 0.0 || previous->shift != segment.shift)
+				edits.push_back({dsp::warpTarget(map, start), shiftAt(start), false});
+			previous = &segment;
+			if (segment.straighten != 0.0 && segment.curve.size() > 1)
+			{
+				const size_t steps = 2 * (segment.curve.size() - 1); // two between two values of the curve
+				for (size_t i = 1; i < steps; ++i)
+				{
+					const double frame = start + ((end - start) * static_cast<double>(i) / static_cast<double>(steps));
+					if (const double shift = shiftAt(frame); std::abs(shift - edits.back().semitones) >= g_glideStep)
+						edits.push_back({dsp::warpTarget(map, frame), shift, true});
+				}
+			}
+			edits.push_back({dsp::warpTarget(map, end), 0.0, false});
+		}
+		if (edits.empty() || pitch.empty())
+			return edits.empty() ? pitch : edits;
+
+		std::vector<dsp::PitchPoint> both;
+		both.reserve(edits.size() + pitch.size());
+		double added = 0.0;
+		double own = 0.0;
+		for (size_t e = 0, p = 0; e < edits.size() || p < pitch.size();)
+		{
+			const bool ownNext = p < pitch.size() && (e == edits.size() || pitch[p].target <= edits[e].target);
+			const dsp::PitchPoint& next = ownNext ? pitch[p++] : edits[e++];
+			(ownNext ? own : added) = next.semitones;
+			both.push_back({next.target, own + added, next.glide});
+		}
+		return both;
+	}
+
+	dsp::StretchAlgorithm playedAlgorithm(const Clip& clip, const AudioEvent& event, dsp::StretchAlgorithm algorithm)
+	{
+		algorithm.preserveFormants = algorithm.preserveFormants || playsPitchEdits(clip, event);
+		return algorithm;
+	}
+
+	Json toJson(const ClipPitchSegment& segment)
+	{
+		return {{"start", segment.start}, {"end", segment.end}, {"pitch", segment.pitch},
+			{"curve", curveText(segment.curve)}, {"shift", segment.shift}, {"straighten", segment.straighten}};
+	}
+
+	std::vector<ClipPitchSegment> pitchSegmentsFromJson(const Json& json, time::Samples length)
+	{
+		std::vector<ClipPitchSegment> read;
+		for (const Json& item : json)
+			if (std::optional<std::vector<int>> curve = curveFromText(item.value("curve", std::string())))
+				read.push_back({item.at("start").get<time::Samples>(), item.at("end").get<time::Samples>(),
+					item.at("pitch").get<double>(), std::move(*curve), item.value("shift", 0.0),
+					item.value("straighten", 0.0)});
+		std::sort(read.begin(), read.end(),
+			[](const ClipPitchSegment& a, const ClipPitchSegment& b) { return a.start < b.start; });
+		std::vector<ClipPitchSegment> segments;
+		for (ClipPitchSegment& segment : read)
+			if (valid(segment, segments.empty() ? 0 : segments.back().end, length))
+				segments.push_back(std::move(segment));
+		return segments;
+	}
+
+	void registerPitchSegmentCommands(ProjectModel& model, Engine& engine, Jobs& jobs)
+	{
+		const Json integer = {{"type", "integer"}};
+		const Json number = {{"type", "number"}};
+		const Json text = {{"type", "string"}};
+		const Json starts = {{"type", "array"}, {"items", integer}};
+		const Json amount = {{"type", "number"}, {"minimum", 0}, {"maximum", 100}};
+		const Json segmentSchema = objectSchema({{"start", integer}, {"end", integer}, {"pitch", number},
+													{"curve", text}, {"shift", number}, {"straighten", number}},
+			{"start", "end", "pitch"});
+		const Json segmentsSchema = {{"type", "array"}, {"items", segmentSchema}};
+		const Json resultSchema = objectSchema({{"clip", integer}, {"segments", segmentsSchema}}, {"clip", "segments"});
+		const std::string clipText = "Takes the clip, or an audio event that plays it; every event of the clip plays "
+									 "the change. ";
+		const std::string chosenText = "segments are the segments' starts, default all. ";
+		const std::string resultText =
+			"Returns the clip's segments by start: each with start and end in clip frames, its audio's pitch as a MIDI "
+			"note with fractions, curve (how far the audio's pitch is from that, in cents, as text: evenly spaced "
+			"values from start to end), shift (the semitones it plays higher) and straighten (0 to 1, how much of the "
+			"curve is taken out). It plays at pitch + shift.";
+		const auto edit = [&model, &engine](const char* name, const std::string& description, Json properties,
+							  const std::vector<std::string>& required, const Json& result, const char* action,
+							  void (*change)(Clip&, const Json&))
+		{
+			properties["clip"] = {{"type", "integer"}};
+			properties["event"] = {{"type", "integer"}};
+			model.addEdit(engine, {name, 1, description, objectSchema(std::move(properties), required), result, false},
+				action,
+				[change](Project& project, CommandContext& context)
+				{
+					Clip& clip = changeable(project, context.parameters());
+					change(clip, context.parameters());
+					return changed(project, clip, context);
+				});
+		};
+
+		engine.registerCommand(
+			{g_kind, 1,
+				"Finds the notes of a clip with monophonic audio, such as a voice, and makes them its pitch segments "
+				"(Edit, and Reanalyze Audio, reference manual pp. 662-663, 686), in place of those between start and "
+				"end (clip frames; default the event's section, or for a clip all of it). A note has a steady pitch "
+				"between 50 and 1200 Hz, or vibrato around one; breath, consonants and silence between the notes are "
+				"in no segment and play as they are. Takes the clip, or an audio event that plays it. A job, whose "
+				"result is clip.setPitchSegments', one undo step; job.cancel stops it. Fails without any note, and if "
+				"the clip is removed or gets another file, or another project is opened, while it runs. Returns the "
+				"running job if one already does the same. Not usable inside history.transaction.",
+				objectSchema({{"clip", integer}, {"event", integer}, {"start", integer}, {"end", integer}}),
+				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
+			[&model, &jobs](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Project& project = model.project();
+				const Clip& clip = clipOf(project, parameters);
+				const MediaFile& media = project.media.at(clip.media);
+				time::Samples start = 0;
+				time::Samples end = media.length;
+				if (parameters.contains("event"))
+				{
+					const AudioEvent& event = project.audioEvents.at(parameters.at("event").get<ObjectId>());
+					start = event.offset;
+					end = event.offset + event.length;
+				}
+				start = std::max<time::Samples>(0, parameters.value("start", start));
+				end = std::min(parameters.value("end", end), media.length);
+				require(start < end, "start must be before end, within the clip");
+				const Json subject = {{"clip", clip.id}, {"start", start}, {"end", end},
+					{"project", model.openedRevision()}, {"path", media.path}};
+				if (std::optional<Json> running = jobs.running(g_kind, subject))
+					return Json{{"job", std::move(*running)}};
+				return Json{{"job",
+					jobs.start(
+						g_kind, [media = media, subject](JobContext& job) { return detect(media, subject, job); }, {},
+						subject, clip.id)}};
+			});
+
+		model.addEdit(engine,
+			{"clip.setPitchSegments", 1,
+				"Makes segments a clip's pitch segments, in place of those that reach into the clip frames from start "
+				"to end (default the whole clip): what clip.detectPitch found, or segments from elsewhere. They must "
+				"be within start and end and not overlap. With project (project.revision's) it fails if another "
+				"project was opened since, and with path if the clip has another file now. Emits clip.changed. " +
+					resultText,
+				objectSchema({{"clip", integer}, {"start", integer}, {"end", integer}, {"project", integer},
+								 {"path", text}, {"segments", segmentsSchema}},
+					{"clip", "segments"}),
+				resultSchema, false},
+			"Detect pitch",
+			[&model](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				require(!parameters.contains("project") ||
+						parameters.at("project").get<uint64_t>() == model.openedRevision(),
+					"another project was opened meanwhile");
+				Clip& clip = changeable(project, {{"clip", parameters.at("clip")}});
+				const MediaFile& media = project.media.at(clip.media);
+				require(!parameters.contains("path") || parameters.at("path").get<std::string>() == media.path,
+					"clip " + std::to_string(clip.id) + " got another media file meanwhile");
+				const auto start = parameters.value("start", time::Samples{0});
+				const time::Samples end = std::min(parameters.value("end", media.length), media.length);
+				std::vector<ClipPitchSegment> segments = pitchSegmentsFromJson(parameters.at("segments"), end);
+				require(segments.size() == parameters.at("segments").size() &&
+						(segments.empty() || segments.front().start >= start),
+					"the segments must be within start and end, not overlap, and have values in range");
+				for (ClipPitchSegment& segment : clip.pitchSegments)
+					if (segment.end <= start || segment.start >= end)
+						segments.push_back(std::move(segment));
+				std::sort(segments.begin(), segments.end(),
+					[](const ClipPitchSegment& a, const ClipPitchSegment& b) { return a.start < b.start; });
+				clip.pitchSegments = std::move(segments);
+				return changed(project, clip, context);
+			});
+
+		engine.registerCommand(
+			{"clip.getPitchSegments", 1,
+				"A clip's pitch segments. Takes the clip, or an audio event that plays it. " + resultText,
+				objectSchema({{"clip", integer}, {"event", integer}}), resultSchema, true},
+			[&model](CommandContext& context)
+			{ return segmentsResult(clipOf(model.project(), context.parameters())); });
+
+		const Json snap = {{"type", "string"}, {"enum", {"off", "absolute", "relative"}}};
+		edit("clip.movePitchSegments",
+			"Raises or lowers pitch segments by semitones, with fractions (reference manual pp. 674-675). snap is the "
+			"Pitch Snap Mode: absolute (default) ends each on the semitone closest to where it goes, relative moves "
+			"by whole semitones and keeps its deviation in cents, off moves freely. A segment plays at most 24 "
+			"semitones from its audio's pitch, with its formants kept. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"semitones", number}, {"snap", snap}}, {"semitones"}, resultSchema, "Move pitch",
+			[](Clip& clip, const Json& parameters)
+			{
+				const auto semitones = parameters.at("semitones").get<double>();
+				const std::string mode = parameters.value("snap", std::string("absolute"));
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					moveTo(*segment, movedPitch(segment->pitch + segment->shift, semitones, mode));
+			});
+
+		const Json scale = objectSchema({{"root", {{"type", "integer"}, {"minimum", 0}, {"maximum", 11}}},
+											{"type", {{"type", "string"}, {"enum", midi::scaleTypeNames()}}}},
+			{"root", "type"});
+		edit("clip.quantizePitchSegments",
+			"Moves pitch segments to the nearest semitone (Correct Pitch, reference manual pp. 676-677), or with scale "
+			"to the nearest pitch of a scale (Quantize Pitches, p. 677): root 0 is C, type as midi.transpose's. amount "
+			"is how much of the way they go, in percent (default 100). With snap relative they keep their deviation in "
+			"cents from the semitone they are nearest to; absolute (default) puts them on the pitch. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"amount", amount}, {"scale", scale},
+				{"snap", {{"type", "string"}, {"enum", {"absolute", "relative"}}}}},
+			{}, resultSchema, "Quantize pitch",
+			[](Clip& clip, const Json& parameters)
+			{
+				std::optional<midi::Scale> to;
+				if (parameters.contains("scale"))
+				{
+					const Json& given = parameters.at("scale");
+					const auto type = midi::scaleTypeFromName(given.at("type").get<std::string>());
+					require(type.has_value(), "scale.type is not a scale type");
+					to = midi::Scale{given.at("root").get<int>(), type.value_or(midi::ScaleType::Major)};
+				}
+				const double part = parameters.value("amount", 100.0) / 100.0;
+				const bool relative = parameters.value("snap", std::string("absolute")) == "relative";
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+				{
+					const double pitch = segment->pitch + segment->shift;
+					const double nearest = relative ? nearestPitch(std::round(pitch), to) + pitch - std::round(pitch)
+													: nearestPitch(pitch, to);
+					moveTo(*segment, pitch + (part * (nearest - pitch)));
+				}
+			});
+
+		edit("clip.straightenPitchSegments",
+			"Straightens the pitch curves of pitch segments (Straighten Curve, reference manual p. 681): amount, in "
+			"percent, of what each moves around its pitch, such as vibrato, is taken out; 0 plays the curve as it is, "
+			"100 leaves a level pitch. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"amount", amount}}, {"amount"}, resultSchema, "Straighten pitch",
+			[](Clip& clip, const Json& parameters)
+			{
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					segment->straighten = parameters.at("amount").get<double>() / 100.0;
+			});
+
+		edit("clip.resetPitchSegments",
+			"Resets pitch segments to their audio (reference manual p. 686): what is pitch (Reset Pitch Changes), "
+			"curve (Reset Pitch Curve Changes) or all (default). " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"what", {{"type", "string"}, {"enum", {"pitch", "curve", "all"}}}}}, {},
+			resultSchema, "Reset pitch",
+			[](Clip& clip, const Json& parameters)
+			{
+				const std::string what = parameters.value("what", std::string("all"));
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+				{
+					if (what != "curve")
+						segment->shift = 0.0;
+					if (what != "pitch")
+						segment->straighten = 0.0;
+				}
+			});
+	}
+}

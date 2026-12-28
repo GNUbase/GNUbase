@@ -6,6 +6,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -239,7 +240,12 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 
 	// Add Connection connects the modulator to the chosen destination (p. 1071).
 	const std::string destination = "#modulators-slots .modulator select[action=destination]";
-	REQUIRE(window.wait([&] { return window.elements(destination).size() == 1; }));
+	REQUIRE(window.wait(
+		[&]
+		{
+			const Json lists = window.elements(destination);
+			return lists.size() == 1 && !lists[0].at("options").empty();
+		}));
 	window.click("#modulators-slots .modulator-add-connection button[action=addConnection]");
 	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("connections").size() == 1; }));
 	const Json connection = window.modulators(track).at(0).at("connections").at(0);
@@ -264,21 +270,27 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 	window.click(toggle);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 1; }));
 	CHECK(window.modulators(track).at(0).at("sideChain").at(0).at("channel") == sourceChannel);
+	// A click changes the routing that the pane shows, so each one waits until the pane shows the one before.
 	const std::string level = "#modulators-slots .modulator-sidechain valuefield[action=sidechainLevel]";
+	REQUIRE(window.wait([&] { return window.elements(level).size() == 1; }));
 	window.click(level, 2);
 	window.type("-6");
 	window.key("Enter");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0; }));
-	window.click("#modulators-slots .modulator-sidechain button[action=sidechainPre]");
+	const std::string pre = "#modulators-slots .modulator-sidechain button[action=sidechainPre]";
+	window.click(pre);
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
+	REQUIRE(window.wait([&] { return window.elements(pre + "[checked]").size() == 1; }));
 	// Another source adds as its own row, and one of them removes (a modulator can have eight, pp. 1075-1076).
 	window.click("#modulators-slots .modulator-sidechain button[action=sidechainAdd]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 2; }));
 	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").size() == 2; }));
 	window.click("#modulators-slots .sidechain-source[data-index=\"1\"] button[action=sidechainRemove]");
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").size() == 1; }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").size() == 1; }));
 	window.click(toggle); // off again
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("sideChain").empty(); }));
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .sidechain-source").empty(); }));
 	// On again: the source and its level come back, not lost (pp. 1075-1076).
 	window.click(toggle);
 	CHECK(window.wait(
@@ -289,6 +301,37 @@ TEST_CASE("the Modulators tab sets a modulator's connections and side-chain rout
 				sideChain.at(0).at("level") == -6.0 && sideChain.at(0).at("preFader") == true;
 		}));
 	(void)follower;
+}
+
+TEST_CASE("a side-chain change right after another one keeps it", "[ui]")
+{
+	test::CommandHolds holds; // declared before the window: its engine's command thread waits in hold()
+	Window window;
+	const test::ReleaseHolds releaseHolds{holds};
+	window.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	const uint64_t track = window.addTrack("audio");
+	const Json source = window.call("track.add", {{"type", "audio"}}).at("track").at("channel");
+	const Json modulator =
+		window.call("modulator.add", {{"track", track}, {"type", "envelopeFollower"}}).at("modulator").at("id");
+	window.call("modulator.set", {{"modulator", modulator}, {"sideChain", Json::array({Json{{"channel", source}}})}});
+	window.select(track);
+	window.openModulators();
+	const std::string row = "#modulators-slots .sidechain-source ";
+	REQUIRE(window.wait([&] { return window.elements(row).size() == 1; }));
+
+	// The engine answers the level's change only after Pre was clicked.
+	engine::Client holder(window.app.engine(), "holder");
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	window.click(row + "valuefield[action=sidechainLevel]", 2);
+	window.type("-6");
+	window.key("Enter");
+	window.click(row + "button[action=sidechainPre]");
+	holds.release(1);
+	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("sideChain").at(0).at("preFader") == true; }));
+	CHECK(window.modulators(track).at(0).at("sideChain").at(0).at("level") == -6.0);
 }
 
 TEST_CASE("the Modulators tab saves, loads and defaults modulator presets", "[ui]")

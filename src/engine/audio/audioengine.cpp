@@ -391,6 +391,8 @@ namespace gnubase::engine
 				auto activityTaken = std::chrono::steady_clock::now();
 				auto valuesTaken = activityTaken;
 				auto metersTaken = activityTaken;
+				auto displayTaken = activityTaken;
+				time::Samples displayed = -1;
 				Json metersPosted;
 				while (m_cueing)
 				{
@@ -460,6 +462,17 @@ namespace gnubase::engine
 						if (m_playsAutomation())
 							m_engine->post("automation.syncValues");
 					}
+					// The Mackie Control devices' displays follow the cursor (#194), as often.
+					if (const midi::RemoteDisplay display = m_remoteDisplay.load(std::memory_order_relaxed);
+						m_engine != nullptr && display != midi::RemoteDisplay::Off)
+						if (const auto now = std::chrono::steady_clock::now(); now - displayTaken >= g_valuesInterval)
+						{
+							displayTaken = now;
+							const time::Samples position = m_transport.position();
+							if (display == midi::RemoteDisplay::Always || position != displayed)
+								m_engine->post("mackieControl.refresh");
+							displayed = position;
+						}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
 					if (const auto now = std::chrono::steady_clock::now();
@@ -976,7 +989,10 @@ namespace gnubase::engine
 			retimeTransport(0); // what no new graph brought, as without a device
 		updateRecorder();
 		m_link.sync(m_snapshots.latest(), m_transport.position());
-		m_sync.setProjectRate(m_snapshots.latest().frameRate);
+		{
+			const RenderSnapshot& latest = m_snapshots.latest();
+			m_sync.setProject(latest.frameRate, latest.sampleRate, latest.startTime);
+		}
 	}
 
 	TransportState AudioEngine::transportState() const
@@ -3814,7 +3830,8 @@ namespace gnubase::engine
 		}
 		m_playback.beginBlock();
 		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
-		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
+		m_sync.follow(m_midi.timecode(), block.inputs, format.inputChannels, format.sampleRate,
+			static_cast<int64_t>(block.position), block.frames, m_inputLatency.load(std::memory_order_relaxed),
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
 			program.startTime, arranger);
 		if (!m_offline)
@@ -4415,6 +4432,7 @@ namespace gnubase::engine
 					engine->post("audio.updateLatency");
 			});
 		m_recordOffset = recordOffset();
+		m_inputLatency = m_device->latency().input;
 		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
 		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
@@ -4428,6 +4446,7 @@ namespace gnubase::engine
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
 		m_inputPorts = portNames(info.inputs, m_device->format().inputChannels, "Input ");
 		m_outputPorts = portNames(info.outputs, m_device->format().outputChannels, "Output ");
+		m_sync.setAudioInputs(m_inputPorts);
 		m_device->onReset(
 			[engine = m_engine]
 			{
@@ -4711,6 +4730,7 @@ namespace gnubase::engine
 		const bool silence = silenceReason != m_silenceReason;
 		m_silenceReason = std::move(silenceReason);
 		// The audio thread takes it at its next block, for the MIDI output.
+		m_inputLatency.store(m_device->latency().input, std::memory_order_relaxed);
 		const uint32_t outputLatency = m_device->latency().output;
 		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
 		m_midiLatency.store(
@@ -6021,8 +6041,8 @@ namespace gnubase::engine
 		if (starts && m_sync.mmcMaster())
 		{
 			// MMC master (reference manual p. 1513): the machine gets a locate to where playback starts and play.
-			// While following MIDI timecode, playback then starts where the timecode locks, not on the internal
-			// clock; with the source internal it starts here as well.
+			// While following timecode, playback then starts where the timecode locks, not on the internal clock; with
+			// the source internal it starts here as well.
 			const RenderSnapshot& snapshot = m_snapshots.latest();
 			if (!m_sync.mmcLocate(
 					m_transport.startPosition(from), snapshot.sampleRate, snapshot.frameRate, snapshot.startTime) ||

@@ -727,6 +727,12 @@ TEST_CASE("track.splitToMono and track.mergeToMultiChannel refuse what they can'
 	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("warped"));
 	run(song.client, "history.undo");
 
+	// Clips with pitch edits.
+	run(song.client, "clip.setPitchSegments",
+		{{"clip", clip}, {"segments", {{{"start", 200}, {"end", 400}, {"pitch", 60}, {"shift", 1}}}}});
+	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("pitch edits"));
+	run(song.client, "history.undo");
+
 	// Files of different sample rates at one position.
 	run(song.client, "audioEvent.set", {{"event", event}, {"clip", song.clip("slow", 1, 44100.0)}});
 	CHECK_THAT(reject(song.client, "track.mergeToMultiChannel", {{"tracks", pair}}), ContainsSubstring("sample rate"));

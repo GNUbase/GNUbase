@@ -25,7 +25,7 @@ now also keeps the app's top-level windows under `windows`, by name, next to the
 
 - **Windows** (`ui::Docking::addWindow`): `project` (the main window), `mixer1` to `mixer4`, `markers`,
   `onScreenKeyboard`, `tempoTrack`, `arranger`, `offlineProcessing` ([offline-processing.md](offline-processing.md)),
-  `controlRoom`, `transportPanel`, `timeDisplay`, `maxRecordTime`, `scriptConsole` (the script console,
+  `controlRoom`, `transportPanel`, `timeDisplay`, `maxRecordTime`, `mmcMaster` ([sync.md](sync.md)), `scriptConsole` (the script console,
   [scripts.md](scripts.md)) and `settings` ([settings-window.md](settings-window.md), which also keeps its category and
   page as `page`) have `open`, `bounds` and `monitor`; `channelSettings`, `devicePanel` (a MIDI device's panels,
   [midi-devices.md](midi-devices.md)), `editor` and

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The OMF import and export options dialogs and the question before the import (docs/features/omf.md): layout only.
+/* The AAF and OMF import and export options dialogs and the question before the import (docs/features/aaf.md,
+   docs/features/omf.md): layout only.
    Every document loads this sheet (ui::Themes), so its rules stay within .exchange-dialog. */
 
 .exchange-dialog
@@ -23,6 +24,11 @@
 {
 	flex: 1;
 	margin-left: 0;
+}
+
+.exchange-dialog .row label.exchange-info
+{
+	margin: 0 6dp 0 0;
 }
 
 .exchange-dialog .row select, .exchange-dialog .row input.text

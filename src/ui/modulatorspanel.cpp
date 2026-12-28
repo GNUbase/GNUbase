@@ -1131,6 +1131,10 @@ namespace gnubase::ui
 			{
 				return; // the fill of the list echoing the shown routing, not a change
 			}
+			// The next change builds on this one, also when it comes before the engine's answer to this one.
+			for (Json& each : m_modulators)
+				if (each.at("id").get<uint64_t>() == id)
+					each["sideChain"] = sideChain;
 			const std::string what = m_steps + "modulator " + std::to_string(id) + " sideChain " + name;
 			sendStepped(gesture, what, "Change Side-Chain Input", "modulator.set",
 				{{"modulator", id}, {"sideChain", std::move(sideChain)}});

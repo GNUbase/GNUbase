@@ -30,6 +30,7 @@
 #include "engine/document/mixerviews.h"
 #include "engine/document/modulators.h"
 #include "engine/document/offlineprocessing.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/sampleeditor.h"
@@ -10320,6 +10321,7 @@ namespace gnubase::engine
 		registerLayeredCommands(*this, engine);
 		registerModulatorCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
+		registerPitchSegmentCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
 		registerAudioFunctionCommands(*this, engine, jobs);
