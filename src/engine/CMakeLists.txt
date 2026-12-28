@@ -280,7 +280,10 @@ gnubase_target_defaults(gnubase-audiofile)
 
 add_library(gnubase-engine STATIC
 	aaf/aaf.cpp aaf/aaf.h
+	aaf/aafdefinitions.h
+	aaf/aafwriter.cpp aaf/aafwriter.h
 	aaf/cfb.cpp aaf/cfb.h
+	aaf/cfbwriter.cpp aaf/cfbwriter.h
 	analysis/analysis.cpp analysis/analysis.h
 	analysis/fft.h
 	analysis/onsets.cpp analysis/onsets.h
@@ -464,6 +467,7 @@ add_library(gnubase-engine STATIC
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
+	omf/exchangeexport.h
 	omf/omf.cpp omf/omf.h
 	omf/omfwriter.cpp omf/omfwriter.h
 	peaks/peakcache.cpp peaks/peakcache.h
