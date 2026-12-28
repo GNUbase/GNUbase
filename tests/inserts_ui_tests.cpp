@@ -2390,7 +2390,7 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			ui::Mixer* settings = app.appUi().channelSettings();
+			const ui::Mixer* settings = app.appUi().channelSettings();
 			return settings != nullptr && settings->track() == kick.track;
 		}));
 
