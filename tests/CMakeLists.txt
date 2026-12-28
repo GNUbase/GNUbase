@@ -28,8 +28,10 @@ target_compile_definitions(gnubase-testutils PRIVATE
 	$<$<CXX_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 gnubase_target_defaults(gnubase-testutils)
 
-# Tests, and the app they start, keep their user settings in the build, never in the user's own settings folder.
-set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output/settings")
+# Tests, and the app they start, keep their user settings in the build, never in the user's own settings folder, and
+# never scan the machine's installed plugins, which the app would do at its start.
+set(settingsEnvironment
+	"GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output/settings;GNUBASE_NO_STANDARD_PLUGIN_FOLDERS=1")
 
 # One file per line, sorted, so that pull requests adding tests rarely touch the same lines.
 add_executable(gnubase-tests
