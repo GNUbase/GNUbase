@@ -92,15 +92,10 @@ namespace gnubase::engine
 			time::Samples start = 0;
 			time::Samples end = 0;
 			time::Samples length = 0; // the section's afterwards
-			time::Samples tail = 0;   // frames a plug-in effect appends after its section, the section itself unchanged
 			ObjectId process = 0;     // the process's id, for an Insert Silence
 
 			bool insertion() const { return end == start; }
-			bool appended() const { return tail > 0; }
-			double ratio() const
-			{
-				return appended() ? 1.0 : static_cast<double>(length) / static_cast<double>(end - start);
-			}
+			double ratio() const { return static_cast<double>(length) / static_cast<double>(end - start); }
 		};
 
 		OfflineFrames(const std::vector<OfflineProcess>& processes, time::Samples sourceLength, double rate,

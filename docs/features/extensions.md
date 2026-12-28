@@ -79,11 +79,11 @@ An event with an extension has a mark in its upper right corner. A failed edit s
 - `tests/randomaccess_tests.cpp`: the ARA test plug-in ([README](../../tests/plugins/README.md)) through both adapters,
   in the test process and in host processes: opening, editing, saving, restoring and playing a file, a move to another
   process. The plug-in's ARA library checks every call of the host.
-- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension,
-  shared clips, saving and opening the project with and without the plug-in, and making the edits permanent; edits that
-  a lock or a frozen track refuses, or that come during a job; an editor opened right after another one of the clip,
-  after a crash, or for edits the plug-in doesn't take. An extension receives the full output of a length-changing
-  process and preserves its new length when applied, edited or removed.
+- `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension (a
+  plug-in effect's process among them), shared clips, saving and opening the project with and without the plug-in, and
+  making the edits permanent; edits that a lock or a frozen track refuses, or that come during a job; an editor opened
+  right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension receives the
+  full output of a length-changing process and preserves its new length when applied, edited or removed.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark.
 
 ## Not yet

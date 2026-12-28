@@ -264,6 +264,18 @@ TEST_CASE("an extension edits the whole clip after a length-changing process", "
 	CHECK(same(song.played(song.clip), resampled));
 }
 
+TEST_CASE("an extension after a plug-in effect's process opens its editor", "[integration]")
+{
+	Song song;
+	const std::string gain = song.scan("gain");
+	const std::string plugin = song.scan("ara");
+	song.run("clip.addProcess",
+		{{"clip", song.clip}, {"type", "plugin"}, {"settings", {{"plugin", gain}, {"name", "Test gain"}}}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	CHECK(same(song.played(song.clip), times(song.audio, 0.5F)));
+}
+
 TEST_CASE("only a known plugin with ARA is an extension, and a shared clip asks which events get it", "[integration]")
 {
 	Song song;

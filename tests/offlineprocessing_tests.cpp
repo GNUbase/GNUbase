@@ -2132,7 +2132,7 @@ TEST_CASE("a plugin process's tail extends the rendered clip and its events", "[
 	CHECK(process.at("clipEnd") == g_frames + tailFrames);
 	CHECK(f.item("audioEvents", f.event).at("length") == g_frames + tailFrames);
 
-	// A tail starts after the event's section, even when the clip goes on behind it.
+	// A tail starts after the event's section, mixes with the audio behind it, and leaves the audio in place.
 	const test::Audio shortAudio = ramp();
 	Fixture g(shortAudio);
 	const int64_t other =
@@ -2143,16 +2143,80 @@ TEST_CASE("a plugin process's tail extends the rendered clip and its events", "[
 			.get<int64_t>();
 	g.run("clip.addProcess",
 		{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "plugin"},
-			{"settings", {{"plugin", "builtin:gainPan"}, {"tail", 50.0}}}});
+			{"settings",
+				{{"plugin", "builtin:delay"},
+					{"parameters",
+						{{{"parameter", 0}, {"value", 10.0}}, {{"parameter", 3}, {"value", 0.0}},
+							{{"parameter", 4}, {"value", 100.0}}}},
+					{"tail", 50.0}}}});
 	const int64_t version = g.clipOf(other);
 	CHECK(g.item("clips", version).at("media") != g.original);
 	const test::Audio versionAudio = g.playedBy(version);
-	REQUIRE(versionAudio.frames() == g_frames + 2400); // 50 ms at 48 kHz
-	CHECK(g.item("audioEvents", other).at("length") == 1000 + 2400);
-	// The section keeps its audio, the tail follows it, and the audio behind the section has moved by the tail.
-	CHECK(versionAudio.samples.at(2999) == Catch::Approx(shortAudio.samples.at(2999)).margin(1e-6F));
-	CHECK(std::fabs(versionAudio.samples.at(5399)) < 1e-6F);
-	CHECK(versionAudio.samples.at(5400) == Catch::Approx(shortAudio.samples.at(3000)).margin(1e-6F));
+	REQUIRE(versionAudio.frames() == g_frames); // the tail fits behind the section
+	CHECK(g.item("audioEvents", other).at("length") == 1000);
+	// The section is delayed by 10 ms (480 frames), wet only, without feedback.
+	for (int i = 0; i < 480; i += 17)
+		CHECK(std::fabs(versionAudio.samples.at(static_cast<size_t>(2000 + i))) < 1e-6F);
+	for (int i = 480; i < 1000; i += 17)
+		CHECK(versionAudio.samples.at(static_cast<size_t>(2000 + i)) ==
+			Catch::Approx(shortAudio.samples.at(static_cast<size_t>(1520 + i))).margin(1e-5F));
+	// The tail is added to the audio behind the section, which keeps its place, until the tail ends.
+	for (int i = 0; i < 480; i += 17)
+		CHECK(versionAudio.samples.at(static_cast<size_t>(3000 + i)) ==
+			Catch::Approx(shortAudio.samples.at(static_cast<size_t>(3000 + i)) +
+				shortAudio.samples.at(static_cast<size_t>(2520 + i)))
+				.margin(1e-5F));
+	for (int i = 480; i < 2400; i += 97)
+		CHECK(versionAudio.samples.at(static_cast<size_t>(3000 + i)) ==
+			Catch::Approx(shortAudio.samples.at(static_cast<size_t>(3000 + i))).margin(1e-6F));
+
+	// A tail that goes past the clip's end grows the clip only by the frames past its end, and the event ending there.
+	Fixture h(shortAudio);
+	h.add("plugin", {{"plugin", "builtin:gainPan"}, {"tail", 50.0}},
+		{{"start", g_frames - 2000}, {"end", g_frames - 1000}});
+	const test::Audio grown = h.played();
+	REQUIRE(grown.frames() == g_frames + 1400); // 2400 frames of tail, 1000 of them behind the section
+	CHECK(h.item("audioEvents", h.event).at("length") == g_frames + 1400);
+	CHECK(grown.samples.at(g_frames - 1000) == Catch::Approx(shortAudio.samples.at(g_frames - 1000)).margin(1e-6F));
+	CHECK(grown.samples.at(g_frames - 1) == Catch::Approx(shortAudio.samples.at(g_frames - 1)).margin(1e-6F));
+}
+
+TEST_CASE("a process whose plug-in isn't installed can be bypassed, and another process added", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	const std::string file = (f.dir.path() / "unknown.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	std::map<std::string, std::string> entries = test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& clips = extension.at("project").at("clips");
+	Json* edited = nullptr;
+	for (Json& clip : clips)
+		if (clip.at("id") == f.clip)
+			edited = &clip;
+	REQUIRE(edited != nullptr);
+	(*edited)["sourceMedia"] = f.original;
+	(*edited)["processes"] = Json::array({{{"id", 0}, {"type", "plugin"},
+		{"settings",
+			{{"plugin", "missing:plugin"}, {"name", "Missing"}, {"state", ""}, {"parameters", Json::array()},
+				{"tail", 0.0}}}}});
+	entries["gnubase.json"] = extension.dump();
+	test::writeZip(file, entries);
+
+	f.call("project.new");
+	const Json loaded = f.call("project.load", {{"path", file}});
+	CHECK(loaded.at("warnings").empty());
+	REQUIRE(f.clipJson().at("processes").size() == 1);
+	const int64_t id = f.processId(0);
+	CHECK_THAT(
+		f.fails("clip.setProcess", {{"clip", f.clip}, {"process", id}, {"settings", {{"plugin", "missing:plugin"}}}}),
+		ContainsSubstring("isn't installed"));
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", id}, {"bypass", true}});
+	CHECK(f.clipJson().at("processes").at(0).at("bypass") == true);
+	CHECK(f.played().samples == audio.samples);
+	f.add("gain", {{"gain", -6.0}});
+	CHECK(f.clipJson().at("processes").size() == 2);
+	CHECK(near(f.played(), times(audio, static_cast<float>(std::pow(10.0, -6.0 / 20.0)))));
 }
 
 TEST_CASE("a plugin process compensates its latency", "[integration]")

@@ -28,12 +28,13 @@ own lock, part and track count.
 
 ## Processes that change the length
 
-Resample, Time Stretch, Pitch Shift without time correction, a plug-in effect's tail and the sample editor's Cut,
-Delete, Insert Silence and Paste processes make the clip longer or shorter, which moves the audio behind them. What lies
-on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which the sample editor's edits
-use too): the offsets and lengths of all events that play the clip, their fades, volume curves and snap points, and the
-clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its position and at least one frame;
-events after it on the track stay where they are. Quantize origins go.
+Resample, Time Stretch, Pitch Shift without time correction and the sample editor's Cut, Delete, Insert Silence and
+Paste processes make the clip longer or shorter, which moves the audio behind them. A plug-in effect's tail mixes with
+the audio behind its section and grows the clip only by the frames that go past its end; events that end at the clip's
+end grow with it. What lies on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which
+the sample editor's edits use too): the offsets and lengths of all events that play the clip, their fades, volume curves
+and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its position and
+at least one frame; events after it on the track stay where they are. Quantize origins go.
 
 The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`, on the heard map `heardMap`): a warp marker's
 position is a frame of the audio, but its target is where that audio plays, so targets move with the section as the
@@ -118,14 +119,15 @@ needs no choice.
 | `insertSilence` | `length`, frames to insert, and `sampleRate`; its section is empty at its position | pp. 580, 619-620 |
 | `paste` | `media`: the id of a media file whose audio replaces the section, converted as `sampleEditor.process` converts the clipboard | p. 580 |
 | `draw` | `channel`, `sampleRate`, `length` and `samples` (base64 of 32-bit little-endian floats): replaces one channel's samples | pp. 580, 634 |
-| `plugin` | `plugin`: the id of an installed plug-in effect (see `plugins.get`), `name`, `state` (base64 of its saved state), `parameters`: `[{parameter, value}]` set on top of the state, and `tail`: milliseconds of output the effect adds after its section, 0 to 600000 (0), only for plug-in effects | pp. 580, 586 |
+| `plugin` | `plugin`: the id of an installed plug-in effect (see `plugins.get`), `name`, `state` (base64 of its saved state), `parameters`: `[{parameter, value}]` set on top of the state before the effect activates, and `tail`: milliseconds of tail the effect adds after its section, mixed with the audio behind it and growing the clip only by the frames that go past its end, 0 to 600000 (0), only for plug-in effects | pp. 580, 586 |
 
 A `plugin` process renders its section through the plug-in in its host process (third-party plug-ins) or inside the
-engine for a built-in one. Its latency is compensated by skipping the first frames it outputs, and its `parameters`
-reach it at the start of its first block on top of its `state`. A `tail` adds that many milliseconds of output after the
-section, extending the clip and the events that play it; only plug-in effects take one. With `clip.addProcess` and an
-`event`, the section defaults to the part of the clip the event plays, and `extend` (milliseconds) widens it on both
-sides as far as the clip goes (pp. 585-586); `extend` and a `tail` can't be used together.
+engine for a built-in one. Its latency is compensated by skipping the first frames it outputs, and its `parameters` are
+set after its `state` and before it activates, so that effects that smooth them start with them. A `tail` adds that many
+milliseconds of output after the section: it is mixed with the audio behind the section and only grows the clip by what
+goes past its end; events that end at the clip's end grow with it. Only plug-in effects take one. With `clip.addProcess`
+and an `event`, the section defaults to the part of the clip the event plays, and `extend` (milliseconds) widens it on
+both sides as far as the clip goes (pp. 585-586); `extend` and a `tail` can't be used together.
 
 `sampleEditor.process` adds the sample editor's edits as these processes, after those the clip has, with the warp, grid,
 event and fade rules of [sample-editor.md](sample-editor.md). Paste keeps its audio in a media file of the project, in
@@ -296,6 +298,7 @@ inside and across inserted silence, a section that an earlier process took away,
 it is bypassed, removed or moved behind, envelope points inside inserted silence rendered, saved and conformed, deleting
 a whole clip or a section with events, and conforming sections between source frames without rounding. It also checks
 plug-in effects as processes, through a built-in effect and one in a host process: parameters on top of a saved state,
-saving and loading, latency compensation, a tail extending the clip and its events, the event's part of the clip by
-default and `extend`, and the refusals, including missing or instrument plug-ins, bad settings, a tail on a built-in
-process, `extend` without an event or with a start, and a tail with `extend`.
+saving and loading, latency compensation, a tail mixed with the audio behind its section and growing the clip only past
+its end, bypassing a process whose plug-in isn't installed, the event's part of the clip by default and `extend`, and
+the refusals, including missing or instrument plug-ins, bad settings, a tail on a built-in process, `extend` without an
+event or with a start, and a tail with `extend`.

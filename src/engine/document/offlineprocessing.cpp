@@ -793,7 +793,11 @@ namespace gnubase::engine
 					return;
 				}
 				m_remote = true;
-				m_hosts.run([this, ref = *ref] { m_plugin = m_hosts.loadHere(ref, &m_host, true); }).get();
+				const auto load = [this, ref = *ref] { m_plugin = m_hosts.loadHere(ref, &m_host, true); };
+				if (m_hosts.onJobThread())
+					load();
+				else
+					m_hosts.run(load).get();
 			}
 
 			~OfflinePlugin()
@@ -810,7 +814,7 @@ namespace gnubase::engine
 				};
 				try
 				{
-					if (m_remote)
+					if (m_remote && !m_hosts.onJobThread())
 						m_hosts.run(finish).get();
 					else
 						finish();
@@ -828,7 +832,7 @@ namespace gnubase::engine
 
 			template <typename Call> void onMain(Call&& call)
 			{
-				if (!m_remote)
+				if (!m_remote || m_hosts.onJobThread())
 				{
 					call();
 					return;
@@ -885,9 +889,9 @@ namespace gnubase::engine
 		}
 
 		// Renders the section start to end of the input, and any tail it makes, through a plug-in effect, skipping its
-		// latency so that the audio stays in place.
-		void renderPlugin(Engine& engine, Stage& stage, const Json& settings, time::Samples start, time::Samples end,
-			time::Samples outputLength, const MediaFile& input)
+		// latency so that the audio stays in place. Calls emit for the output frames from start on.
+		template <typename Emit> void renderPlugin(Engine& engine, Stage& stage, const Json& settings,
+			time::Samples start, time::Samples end, time::Samples outputLength, const MediaFile& input, Emit emit)
 		{
 			const std::string id = settings.at("plugin").get<std::string>();
 			const auto channels = static_cast<uint32_t>(stage.channels());
@@ -897,6 +901,15 @@ namespace gnubase::engine
 			const std::vector<uint8_t> state =
 				fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
 			const Json& parameters = settings.at("parameters");
+			plugin::EventList parameterEvents(parameters.empty() ? 0 : parameters.size(), 0, 0);
+			for (const Json& item : parameters)
+			{
+				plugin::Event event;
+				event.type = plugin::EventType::ParamValue;
+				event.param = static_cast<uint32_t>(item.at("parameter").get<int64_t>());
+				event.value = item.at("value").get<double>();
+				static_cast<void>(parameterEvents.push(event));
+			}
 
 			PluginPorts inputs;
 			PluginPorts outputs;
@@ -919,6 +932,11 @@ namespace gnubase::engine
 									{false, 0, 1, plugin::ChannelLayout::Mono, 0}}));
 					require(plugin.setProcessMode(plugin::ProcessMode::Offline),
 						"the plugin " + id + " can't process offline");
+					if (auto* params = plugin::extension<plugin::Params>(plugin); params != nullptr)
+					{
+						plugin::EventList ignored(64);
+						params->flushParams(parameterEvents, ignored);
+					}
 					require(plugin.activate(input.sampleRate, 1, g_pluginBlock),
 						"the plugin " + id + " can't be activated");
 					if (auto* reported = plugin::extension<plugin::Latency>(plugin); reported != nullptr)
@@ -942,15 +960,7 @@ namespace gnubase::engine
 			const time::Samples sectionFrames = end - start;
 			require(outputLength >= sectionFrames, "the plugin process's output is shorter than its section");
 			const time::Samples totalFeed = outputLength + static_cast<time::Samples>(latency);
-			plugin::EventList eventsIn(parameters.empty() ? 0 : parameters.size(), 0, 0);
-			for (const Json& item : parameters)
-			{
-				plugin::Event event;
-				event.type = plugin::EventType::ParamValue;
-				event.param = static_cast<uint32_t>(item.at("parameter").get<int64_t>());
-				event.value = item.at("value").get<double>();
-				static_cast<void>(eventsIn.push(event));
-			}
+			const plugin::EventList eventsIn;
 			plugin::EventList eventsOut(64);
 			plugin::TransportSegment segment;
 			segment.transport.flags = plugin::Transport::Playing;
@@ -992,7 +1002,6 @@ namespace gnubase::engine
 					plugin::ProcessMode::Offline, inputArray, static_cast<uint32_t>(inputBuffers.size()), outputArray,
 					static_cast<uint32_t>(outputBuffers.size()), eventsIn, eventsOut, &segment, 1};
 				const plugin::ProcessStatus status = plugin.process(process);
-				eventsIn.clear();
 				if (status == plugin::ProcessStatus::Error)
 					throw std::runtime_error("the plugin " + id + " failed while it processed the audio");
 				const auto skip =
@@ -1009,7 +1018,7 @@ namespace gnubase::engine
 						for (size_t i = 0; i < take; ++i)
 							frames[(i * channelCount) + c] = main.channels[source][skip + i];
 					}
-					stage.append(frames.data(), take);
+					emit(frames.data(), take, start + collected);
 					collected += static_cast<time::Samples>(take);
 				}
 				fed += static_cast<time::Samples>(count);
@@ -1068,8 +1077,41 @@ namespace gnubase::engine
 			stage.copy(0, start);
 			if (type == "plugin")
 			{
-				renderPlugin(engine, stage, settings, start, end, section.length, input);
-				stage.copy(end, input.length);
+				const time::Samples tail = section.length - (end - start);
+				std::vector<float> behind;
+				const auto emit = [&](const float* frames, size_t count, time::Samples at)
+				{
+					size_t offset = 0;
+					if (at < end)
+					{
+						const auto processed =
+							static_cast<size_t>(std::min<time::Samples>(end - at, static_cast<time::Samples>(count)));
+						stage.append(frames, processed);
+						offset = processed;
+					}
+					if (offset == count)
+						return;
+					const time::Samples position = at + static_cast<time::Samples>(offset);
+					const size_t rest = count - offset;
+					size_t mixed = 0;
+					if (position < input.length)
+						mixed = static_cast<size_t>(
+							std::min<time::Samples>(input.length - position, static_cast<time::Samples>(rest)));
+					if (mixed > 0)
+					{
+						behind.resize(mixed * channels);
+						const size_t got = stage.readFrames(position, behind.data(), mixed);
+						require(got == mixed, "file ends before the requested range");
+						for (size_t i = 0; i < mixed * channels; ++i)
+							behind[i] += frames[(offset * channels) + i];
+						stage.append(behind.data(), mixed);
+					}
+					if (rest > mixed)
+						stage.append(frames + ((offset + mixed) * channels), rest - mixed);
+				};
+				renderPlugin(engine, stage, settings, start, end, section.length, input, emit);
+				if (end + tail < input.length)
+					stage.copy(end + tail, input.length);
 				stage.close();
 				return;
 			}
@@ -1665,6 +1707,22 @@ namespace gnubase::engine
 		if (process.type == g_extensionProcess)
 			return; // an extension renders the whole input at its existing length
 		Change change = section(process);
+		if (process.type == "plugin")
+		{
+			// A plug-in effect's tail mixes with the audio behind its section and grows the clip only by the frames
+			// that go past its end, which are appended there like an inserted silence.
+			const time::Samples tail = change.length - (change.end - change.start);
+			if (tail > 0)
+			{
+				const time::Samples grown = std::max<time::Samples>(length, change.end + tail);
+				if (grown > length)
+				{
+					changes.push_back({length, length, grown - length, 0});
+					length = grown;
+				}
+			}
+			return;
+		}
 		if (change.length == change.end - change.start)
 			return;
 		change.process = process.id;
@@ -1694,10 +1752,7 @@ namespace gnubase::engine
 			return {0, 0, 0}; // the processes before it took the section away
 		const time::Samples start = std::clamp<time::Samples>(std::llround(startPosition), 0, length - 1);
 		const time::Samples end = std::clamp<time::Samples>(std::llround(endPosition), start + 1, length);
-		Change change{start, end, sectionLength(process, end - start, sourceSampleRate, media)};
-		if (process.type == "plugin")
-			change.tail = change.length - (change.end - change.start);
-		return change;
+		return {start, end, sectionLength(process, end - start, sourceSampleRate, media)};
 	}
 
 	std::optional<double> OfflineFrames::resolve(const OfflinePosition& position) const
@@ -1708,8 +1763,6 @@ namespace gnubase::engine
 			if (change.insertion())
 				return frame >= start ? frame + static_cast<double>(change.length) : frame;
 			const auto end = static_cast<double>(change.end);
-			if (change.appended())
-				return frame >= end ? frame + static_cast<double>(change.tail) : frame;
 			if (frame >= end)
 				return frame + static_cast<double>(change.length) - (end - start);
 			if (frame > start)
@@ -1747,19 +1800,7 @@ namespace gnubase::engine
 					continue;
 				}
 				if (frame >= start)
-					return {toSource(start, i - 1), change.process, frame - start};
-				continue;
-			}
-			if (change.appended())
-			{
-				const auto end = static_cast<double>(change.end);
-				if (frame >= end + static_cast<double>(change.tail))
-				{
-					frame -= static_cast<double>(change.tail);
-					continue;
-				}
-				if (frame >= end)
-					return {toSource(end, i - 1), 0, 0.0};
+					return {toSource(start, i - 1), change.process, change.process != 0 ? frame - start : 0.0};
 				continue;
 			}
 			if (frame >= start + now)
@@ -1782,12 +1823,6 @@ namespace gnubase::engine
 				continue;
 			}
 			const auto end = static_cast<double>(change.end);
-			if (change.appended())
-			{
-				if (frame >= end)
-					frame += static_cast<double>(change.tail);
-				continue;
-			}
 			if (frame >= end)
 				frame += static_cast<double>(change.length) - (end - start);
 			else if (frame > start)
@@ -1816,15 +1851,6 @@ namespace gnubase::engine
 					frame = start;
 				continue;
 			}
-			if (change.appended())
-			{
-				const auto end = static_cast<double>(change.end);
-				if (frame >= end + static_cast<double>(change.tail))
-					frame -= static_cast<double>(change.tail);
-				else if (frame > end)
-					frame = end;
-				continue;
-			}
 			if (frame >= start + now)
 				frame += static_cast<double>(change.end - change.start) - now;
 			else if (frame > start)
@@ -1846,7 +1872,7 @@ namespace gnubase::engine
 	{
 		return std::equal(changes.begin(), changes.end(), other.changes.begin(), other.changes.end(),
 			[](const Change& a, const Change& b)
-			{ return std::tie(a.start, a.end, a.length, a.tail) == std::tie(b.start, b.end, b.length, b.tail); });
+			{ return std::tie(a.start, a.end, a.length) == std::tie(b.start, b.end, b.length); });
 	}
 
 	bool OfflineFrames::fits(time::Samples renderedLength) const
@@ -1966,8 +1992,9 @@ namespace gnubase::engine
 			"sampleRate}; paste {media: the id of a media file whose audio replaces its section}; draw {channel, "
 			"sampleRate, samples: base64 of 32-bit little-endian floats, length}; plugin {plugin: the id of an "
 			"installed plug-in effect (see plugins.get), name, state: base64 of its saved state, parameters: "
-			"[{parameter, value}] set on top of the state, tail: milliseconds of tail the effect adds after its "
-			"section, 0 to 600000, only for plug-in effects}. ";
+			"[{parameter, value}] set on top of the state before the effect activates, tail: milliseconds of tail "
+			"the effect adds after its section, mixed with the audio behind it and growing the clip only by what goes "
+			"past its end, 0 to 600000, only for plug-in effects}. ";
 		const std::string jobText =
 			"Renders the clip's processes, in order, from its source file into one new 32-bit float WAV file in the "
 			"media folder (the folder of recordings for a project without a file: save it first if there is none) "
@@ -1980,11 +2007,11 @@ namespace gnubase::engine
 			"event's counterparts in the other copies get the new version too. A locked event or part or a frozen "
 			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
 			"counterparts change also in a locked part or on a frozen track. When the clip's length changes, by "
-			"resample, timeStretch, a pitch shift without time correction or a plug-in effect's tail, the events that "
-			"play the clip, its regions, hitpoints, fades, snap points, volume curves and warp follow the audio, and "
-			"the events lose "
-			"their "
-			"quantize origins. A process in the project has its start, end and envelope points in frames of the source "
+			"resample, timeStretch or a pitch shift without time correction, the events that play the clip, its "
+			"regions, hitpoints, fades, snap points, volume curves and warp follow the audio, and the events lose "
+			"their quantize origins. A plug-in effect's tail mixes with the audio behind its section and grows the "
+			"clip only by the frames that go past its end; events that end at the clip's end grow with it. A process "
+			"in the project has its start, end and envelope points in frames of the source "
 			"file, fractions of one inside stretched audio, so it stays on its audio whatever the others do; in an "
 			"inserted silence a position also names that Insert Silence process and its offset (startSilence, "
 			"endSilence, positionSilence); clipStart and clipEnd are where its section is in the clip as it plays now, "
@@ -2135,11 +2162,13 @@ namespace gnubase::engine
 						sectionOrdered(process.start, process.end, insertion),
 					"start and end must be within the source file (0 to " + std::to_string(media.length) +
 						"), start before end");
-				Json settings = normalizedSettings(process.type,
-					parameters.contains("settings") ? parameters.at("settings") : Json::parse(process.settings),
-					media.channels, media.length, &model.project());
-				checkPluginProcess(engine, process.type, settings);
-				process.settings = settings.dump();
+				if (parameters.contains("settings"))
+				{
+					Json settings = normalizedSettings(
+						process.type, parameters.at("settings"), media.channels, media.length, &model.project());
+					checkPluginProcess(engine, process.type, settings);
+					process.settings = settings.dump();
+				}
 				return startProcessing(model, engine, context, clip, clip.processes);
 			});
 
