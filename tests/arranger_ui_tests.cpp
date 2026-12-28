@@ -746,9 +746,9 @@ TEST_CASE("the info line shows the arranger events selected on the lane and rena
 	CHECK_FALSE(window.hasClass("#info-line", "markers"));
 	CHECK(label("name") == "Name");
 	CHECK(label("start") == "Start");
-	CHECK(shows("start", "1.1.1.0"));
-	CHECK(shows("end", "3.1.1.0"));
-	CHECK(shows("length", "2.0.0.0"));
+	CHECK(shows("start", "0001.01.01.000"));
+	CHECK(shows("end", "0003.01.01.000"));
+	CHECK(shows("length", "0002.00.00.000"));
 	CHECK(window.hasClass("#info-line [info-field=mute]", "unavailable"));
 	CHECK_FALSE(window.hasClass("#info-line [info-field=end]", "unavailable"));
 
@@ -759,14 +759,14 @@ TEST_CASE("the info line shows the arranger events selected on the lane and rena
 	type("end", "2.1.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[0].at("end") == 4 * g_quarter; }));
 	// The info line edits from the events it shows, which follow the engine's a step or more later (#929).
-	REQUIRE(shows("end", "2.1.1.0"));
+	REQUIRE(shows("end", "0002.01.01.000"));
 	type("start", "1.3.1.0");
 	REQUIRE(window.app.waitUntil([&] { return window.events()[0].at("position") == 2 * g_quarter; }));
 	CHECK(window.events()[0].at("end") == 6 * g_quarter);
 	CHECK(window.app.call("history.get").at("steps").size() == steps + 3);
 
 	// With B selected too, a name goes to both in one undo step.
-	REQUIRE(shows("start", "1.3.1.0"));
+	REQUIRE(shows("start", "0001.03.01.000"));
 	click(window.at(5.0), {"ctrl"});
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass("#info-line", "multiple"); }));
 	type("name", "Chorus");

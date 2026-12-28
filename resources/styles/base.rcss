@@ -307,6 +307,7 @@ select
 	nav: auto;
 }
 
+/* The selected text is one line, shortened with an ellipsis where it doesn't fit; its tooltip shows all of it (#3169). */
 select selectvalue
 {
 	width: auto;
@@ -314,6 +315,9 @@ select selectvalue
 	margin-right: 24dp;
 	padding: 4dp 0 0 6dp;
 	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 select selectarrow
@@ -755,8 +759,8 @@ valuefield.editing .valuefield-text
 
 .docking .strip.transport > .transport-section
 {
-	margin-left: 6dp;
-	margin-right: 6dp;
+	margin-left: 3dp;
+	margin-right: 3dp;
 }
 
 .transport-section
@@ -791,9 +795,18 @@ valuefield.editing .valuefield-text
 	min-width: 24dp;
 }
 
+/* Narrow sides, so that the zero-padded locators (#3162) leave all sections room in 1280 dp too. */
 .transport textdisplay
 {
+	padding-left: 4dp;
+	padding-right: 4dp;
 	min-width: 72dp;
+}
+
+/* As wide as 99/16. */
+.transport textdisplay[field=signature]
+{
+	min-width: 48dp;
 }
 
 /* The external sync's status keeps the width of the longest, Lock 29.97dfps, while it changes (docs/features/sync.md). */
@@ -2255,6 +2268,12 @@ meter .meter-peak
 	width: 4dp;
 }
 
+/* At the lower edge of a track's own lane or of an automation track, which a press there drags (#3167). */
+.track-list [pointer=resizeVertical]
+{
+	cursor: ns-resize;
+}
+
 /* The name and the controls area: code gives each the width of the user setting ui.trackWidths. The controls go onto
    more lines when they don't fit the controls area; in a row too narrow for both, e.g. deep in folders, the name gives
    way. */
@@ -2272,11 +2291,14 @@ meter .meter-peak
 	display: none;
 }
 
+/* The field is as high as the name: its line fills it, so that the name is centred and keeps its descenders (#3166). */
 .track-list listitem.renaming .track-name-field
 {
 	display: block;
 	flex: 0 1 auto;
 	height: 18dp;
+	line-height: 18dp;
+	padding: 0 4dp;
 }
 
 /* The Track Versions pop-up menu's arrow, at the right end of the name of a track with versions
@@ -2374,6 +2396,15 @@ meter .meter-peak
 {
 	width: 44dp;
 	padding: 0 2dp;
+}
+
+/* Lists of a few short words: as much of the word as there is room for, without an ellipsis in its place. */
+.track-list .track-controls select.marker-menu selectvalue, .track-list .track-controls select.midi-channel selectvalue,
+.track-list .track-controls select.signature-options selectvalue, .track-list .track-controls select.tempo-type selectvalue
+{
+	margin-right: 20dp;
+	padding-left: 2dp;
+	text-overflow: clip;
 }
 
 /* The signature track's Signature Track Options (docs/features/signature-track.md), next to Lock. */
@@ -2547,6 +2578,7 @@ meter .meter-peak
 	padding: 0 4dp;
 	overflow: hidden;
 	white-space: nowrap;
+	text-overflow: ellipsis;
 	text-align: left;
 }
 
@@ -2643,6 +2675,9 @@ menuitem:disabled
 menuitem > menu
 {
 	left: 100%;
+	/* The item is its containing block, whose width would be the most a submenu gets: the margin gives it more, so that
+	   it is as wide as its longest label and its widest keys (#3164). */
+	margin-right: -2000dp;
 	top: -4dp;
 	clip: none; /* also beside a menu that scrolls */
 }
@@ -2707,6 +2742,15 @@ menu.toolbox svg.icon
 	display: block;
 	width: 20dp;
 	height: 20dp;
+}
+
+/* A plugin's format beside its name, where a plugin is picked (#3165). */
+.name-tag
+{
+	margin-left: 4dp;
+	padding: 0 3dp;
+	border-width: 1dp;
+	border-radius: 2dp;
 }
 
 menuitem .menu-keys
@@ -3081,6 +3125,19 @@ splitter.column .splitter-grip-horizontal
 	height: 24dp;
 }
 
+/* A line sets a strip apart from the zones (#3163): on its lower side above them, on its upper side below them. */
+.docking .strip, .docking .toolbar
+{
+	box-sizing: border-box;
+	border-bottom-width: 1dp;
+}
+
+.docking .zones ~ .strip, .docking .zones ~ .toolbar
+{
+	border-top-width: 1dp;
+	border-bottom-width: 0;
+}
+
 /* A movable strip's grip in its left padding, which a drag moves the strip by, and the drop indicator at the window's
    top or bottom edge that shows where it goes (docs/features/docking.md, #1322). Both are out of the flow, so the
    strip's content keeps its place. */
@@ -3239,6 +3296,13 @@ splitter.column .splitter-grip-horizontal
 	margin-right: 6dp;
 }
 
+/* Narrow sides, as zero-padded positions are long (#3162). */
+.info-line .info-field textdisplay
+{
+	padding-left: 4dp;
+	padding-right: 4dp;
+}
+
 .info-line textdisplay[field=name]
 {
 	min-width: 120dp;
@@ -3298,6 +3362,12 @@ splitter.column .splitter-grip-horizontal
 	margin-left: 4dp;
 }
 
+/* Narrower than a text button, so that the instrument's name has room beside its label. */
+.inspector-row .inspector-edit-instrument
+{
+	min-width: 24dp;
+}
+
 /* The track's color swatch before its name (#1316), which only the default theme shows. */
 .inspector-color
 {
@@ -3352,10 +3422,17 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
+/* The labels' column grows to 88 dp in every row that has the room, so that it is the same in all of them; a longer label
+   ends in an ellipsis, and its tooltip shows all of it (#3170). */
 .inspector-label
 {
-	width: 56dp;
-	flex-shrink: 0;
+	flex: 1 0 56dp;
+	max-width: 88dp;
+	margin-right: 4dp;
+	box-sizing: border-box;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .inspector-row select, .inspector-row valuefield, .inspector-row textdisplay
@@ -3392,7 +3469,7 @@ splitter.column .splitter-grip-horizontal
 .inspector-row.quick-control > select
 {
 	flex: 0 1 auto;
-	width: 128dp;
+	width: 118dp;
 	margin-right: 2dp;
 }
 
@@ -3644,7 +3721,8 @@ splitter.column .splitter-grip-horizontal
 
 .insert .insert-split .inspector-label
 {
-	width: 12dp;
+	flex: 0 0 12dp;
+	margin-right: 0;
 	text-align: center;
 }
 

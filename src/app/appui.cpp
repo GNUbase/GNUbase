@@ -3855,7 +3855,7 @@ namespace gnubase::app
 		}
 		ui::WindowSpec spec;
 		spec.title = m_strings.text("markers.title");
-		spec.size = {720, 360};
+		spec.size = {800, 360};
 		spec.bounds = m_docking.bounds("markers");
 		spec.hidden = m_hidden;
 		const ui::Window& window = m_shell.open(spec);

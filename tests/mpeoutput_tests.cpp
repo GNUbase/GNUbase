@@ -126,11 +126,13 @@ namespace
 			set(channels, pitchRange, mode);
 			port.take();
 		}
-		void set(int channels, int pitchRange = 48, MpeOutputSetup::Mode mode = MpeOutputSetup::Mode::Lower)
+		void set(int channels, int pitchRange = 48, MpeOutputSetup::Mode mode = MpeOutputSetup::Mode::Lower,
+			int upperChannels = 7)
 		{
 			MpeOutputSetup setup;
 			setup.mode = mode;
 			setup.channels = channels;
+			setup.upperChannels = upperChannels;
 			setup.pitchRange = pitchRange;
 			output->set(setup);
 			follow();
@@ -211,6 +213,29 @@ TEST_CASE("messages for a whole channel go to an MPE zone's manager channel", "[
 		Lines{manager + "cc7=64", manager + "bend 8192", manager + "press 64", manager + "program 7"});
 	// The upper zone's notes are on channels 15 and down.
 	CHECK(zone.channels({on(60), on(61), on(62)}) == (upper ? std::vector{15, 14, 13} : std::vector{2, 3, 4}));
+}
+
+TEST_CASE(
+	"both MPE zones of a port play the MIDI channels that are theirs, the lower one also those of neither", "[unit]")
+{
+	Zone zone;
+	zone.set(2, 48, MpeOutputSetup::Mode::Both, 3); // the notes on 2 and 3, and on 15, 14 and 13
+	zone.port.take();
+	CHECK(zone.channels({on(60, 0, 0), on(60, 0, 11), on(60, 0, 12), on(61, 0, 14), on(62, 0, 15)}) ==
+		std::vector{2, 3, 15, 14, 13});
+	// Each zone shares its own channels only, though the other one has fewer notes.
+	CHECK(zone.play({{off(60, 0, 12), off(61, 0, 14)}}) == Lines{"15 off 60", "14 off 61"});
+	CHECK(zone.play({{on(64, 0, 4)}}).back() == "2 on 64");
+	CHECK(zone.play({{tuning(12, 64, 0, 4), tuning(12, 62, 0, 15)}}) == Lines{"2 bend 10240", "13 bend 10240"});
+	// What is for a whole channel goes to its zone's manager channel.
+	std::vector<ProcessEvent> pedals;
+	for (const int channel : {0, 11, 12, 15})
+	{
+		ProcessEvent pedal = note(Type::Controller, 64, 0, static_cast<uint8_t>(channel));
+		pedal.value = 0xFFFFFFFFU;
+		pedals.push_back(pedal);
+	}
+	CHECK(zone.play({pedals}) == Lines{"1 cc64=127", "1 cc64=127", "16 cc64=127", "16 cc64=127"});
 }
 
 TEST_CASE("an MPE zone gives a note the channel that was free for longest, or that played its key last", "[unit]")
@@ -352,6 +377,50 @@ TEST_CASE("an MPE zone is configured by its message and a pitch bend range on ev
 	CHECK(zone.play({{off(60)}}).empty()); // it has ended
 }
 
+TEST_CASE("both MPE zones of a port are configured one after the other, the lower one first", "[unit]")
+{
+	using Mode = MpeOutputSetup::Mode;
+	const auto message = [](const std::string& manager, int channels)
+	{
+		return Lines{manager + " cc101=0", manager + " cc100=6", manager + " cc6=" + std::to_string(channels),
+			manager + " cc101=127", manager + " cc100=127"};
+	};
+	const auto range = [](const std::string& member)
+	{ return Lines{member + " cc101=0", member + " cc100=0", member + " cc6=48"}; };
+	const auto joined = [](const std::vector<Lines>& parts)
+	{
+		Lines lines;
+		for (const Lines& part : parts)
+			lines.insert(lines.end(), part.begin(), part.end());
+		return lines;
+	};
+	Zone zone(1);
+	zone.play({{on(60)}});
+	zone.set(1, 48, Mode::Both, 2);
+	CHECK(zone.port.take() ==
+		joined({{"2 off 60", "2 bend 8192", "2 press 0", "2 cc74=64"}, message("1", 1), range("2"), message("16", 2),
+			range("15"), range("14")}));
+	// A zone that grows takes channels from the other one at the device, which then hears its own number too.
+	zone.set(2, 48, Mode::Both, 1);
+	CHECK(zone.port.take() == joined({message("1", 2), range("2"), range("3"), message("16", 1), range("15")}));
+	// The zone that goes is turned off before the other one takes its channels.
+	SECTION("the lower one stays")
+	{
+		zone.set(1, 48, Mode::Lower);
+		CHECK(zone.port.take() == joined({message("16", 0), message("1", 1), range("2")}));
+	}
+	SECTION("the upper one stays, with channels as its number")
+	{
+		zone.set(1, 48, Mode::Upper);
+		CHECK(zone.port.take() == joined({message("1", 0), message("16", 1), range("15")}));
+	}
+	SECTION("neither")
+	{
+		zone.set(1, 48, Mode::Off);
+		CHECK(zone.port.take() == joined({message("1", 0), message("16", 0)}));
+	}
+}
+
 TEST_CASE("an MPE zone's messages without room leave no note hanging", "[unit]")
 {
 	Zone zone;
@@ -421,11 +490,19 @@ TEST_CASE("an MPE output setup reads, clamps and packs", "[unit]")
 {
 	const MpeOutputSetup setup =
 		MpeOutputSetup::fromJson({{"mode", "upper"}, {"channels", 40}, {"pitchRange", 0}, {"later", 1}});
-	CHECK(setup.toJson() == Json{{"mode", "upper"}, {"channels", 15}, {"pitchRange", 1}});
+	CHECK(setup.toJson() == Json{{"mode", "upper"}, {"channels", 15}, {"upperChannels", 7}, {"pitchRange", 1}});
 	CHECK(MpeOutputSetup::unpack(setup.pack()).toJson() == setup.toJson());
-	const Json widest = {{"mode", "lower"}, {"channels", 1}, {"pitchRange", 96}};
+	const Json widest = {{"mode", "lower"}, {"channels", 1}, {"upperChannels", 13}, {"pitchRange", 96}};
 	CHECK(MpeOutputSetup::unpack(MpeOutputSetup::fromJson(widest).pack()).toJson() == widest);
-	CHECK(MpeOutputSetup::fromJson({{"mode", "both"}}).toJson() == MpeOutputSetup().toJson()); // a later GNUbase's
+	CHECK(MpeOutputSetup::fromJson({{"mode", "later"}}).toJson() == MpeOutputSetup().toJson()); // a later GNUbase's
+	// Both zones have 14 member channels together, of which the upper one keeps its own.
+	for (const auto& [upper, kept, lower] : {std::array{7, 7, 7}, std::array{40, 13, 1}, std::array{0, 1, 13}})
+	{
+		const MpeOutputSetup both = MpeOutputSetup::fromJson({{"mode", "both"}, {"upperChannels", upper}});
+		CHECK(
+			both.toJson() == Json{{"mode", "both"}, {"channels", lower}, {"upperChannels", kept}, {"pitchRange", 48}});
+		CHECK(MpeOutputSetup::unpack(both.pack()).toJson() == both.toJson());
+	}
 }
 
 namespace
@@ -680,6 +757,55 @@ TEST_CASE("one track's control reset leaves what another track holds in an MPE z
 		CHECK(count(lines, "1 cc64=0") == 0);
 		CHECK(count(lines, "1 bend 8192") == 0);
 	}
+	SECTION("a jump with both zones, where each track has a zone of its own")
+	{
+		song.zone({{"mode", "both"}});
+		song.track(0, controls(g_quarter));
+		song.track(15, controls(0));
+		run(song.client, "transport.play");
+		song.render(28672); // past both
+		song.take();
+		run(song.client, "transport.locate", {{"position", 12000}}); // between them
+		song.render(4096);
+		const Lines lines = song.take();
+		for (const std::string& rest : Lines{"cc64=0", "cc66=0", "cc69=0", "bend 8192"})
+		{
+			INFO(rest);
+			CHECK(count(lines, "1 " + rest) == 1);
+			CHECK(count(lines, "16 " + rest) == 0);
+		}
+	}
+	SECTION("a stop with both zones, with a pedal held live in the upper one")
+	{
+		song.zone({{"mode", "both"}});
+		song.track(0, controls(0));
+		song.track(15, controls(0));
+		const ObjectId live = song.track({});
+		run(song.client, "transport.play");
+		song.inject(live, {{0xBE, 64, 127}}); // on one of the upper zone's member channels
+		song.render(4096);
+		song.take();
+		run(song.client, "transport.stop");
+		song.render(4096);
+		const Lines lines = song.take();
+		CHECK(count(lines, "1 cc64=0") == 1);
+		CHECK(count(lines, "16 cc64=0") == 0);
+		CHECK(count(lines, "16 cc66=0") == 1);
+	}
+	SECTION("the zones' border moved, after which a track's controls go to the other one")
+	{
+		song.zone({{"mode", "both"}});
+		song.track(9, controls(0)); // channel 10, the upper zone's with 7 channels, but not with 3
+		run(song.client, "transport.play");
+		song.render(4096);
+		song.take();
+		song.zone({{"upperChannels", 3}});
+		song.render(512);
+		const Lines lines = song.take();
+		REQUIRE(lines.size() > 5);
+		CHECK(Lines(lines.begin(), lines.begin() + 5) ==
+			Lines{"16 cc64=0", "16 cc66=0", "16 cc69=0", "16 cc1=0", "16 bend 8192"});
+	}
 	SECTION("a stop, with the other track's pedal held live")
 	{
 		song.zone({{"mode", "lower"}});
@@ -865,22 +991,32 @@ TEST_CASE("midi.setPort sets an output's MPE zone, which midi.ports lists", "[in
 				return port;
 		return Json();
 	};
-	const Json usual = {{"mode", "off"}, {"channels", 15}, {"pitchRange", 48}};
+	const Json usual = {{"mode", "off"}, {"channels", 15}, {"upperChannels", 7}, {"pitchRange", 48}};
 	CHECK(output().at("mpeOutput") == usual);
 	CHECK(!output().contains("mpe"));
 	song.zone({{"mode", "upper"}});
 	song.zone({{"pitchRange", 12}}); // the rest stays
-	const Json changed = {{"mode", "upper"}, {"channels", 15}, {"pitchRange", 12}};
+	const Json changed = {{"mode", "upper"}, {"channels", 15}, {"upperChannels", 7}, {"pitchRange", 12}};
 	CHECK(output().at("mpeOutput") == changed);
 	CHECK(run(song.client, "settings.get", {{"key", "midi.portSettings"}})
 			  .at("value")
 			  .at("dummy/out/Synth")
 			  .at("mpeOutput") == changed);
+	song.zone({{"mode", "both"}, {"upperChannels", 4}}); // the lower zone gets the rest of 14
+	CHECK(
+		output().at("mpeOutput") == Json{{"mode", "both"}, {"channels", 10}, {"upperChannels", 4}, {"pitchRange", 12}});
+	// What an earlier GNUbase kept has no upperChannels.
+	run(song.client, "settings.set",
+		{{"key", "midi.portSettings"},
+			{"value",
+				{{"dummy/out/Synth", {{"mpeOutput", {{"mode", "upper"}, {"channels", 15}, {"pitchRange", 12}}}}}}}});
+	CHECK(output().at("mpeOutput") == changed);
 	song.zone(usual); // the default leaves no entry
 	CHECK(!run(song.client, "settings.get", {{"key", "midi.portSettings"}}).at("value").contains("dummy/out/Synth"));
 
 	for (const Json& refused : {Json{{"input", true}, {"mpeOutput", {{"mode", "lower"}}}},
-			 Json{{"input", false}, {"mpeOutput", {{"mode", "both"}}}},
+			 Json{{"input", false}, {"mpeOutput", {{"mode", "rotation"}}}},
+			 Json{{"input", false}, {"mpeOutput", {{"upperChannels", 14}}}},
 			 Json{{"input", false}, {"mpeOutput", {{"channels", 16}}}},
 			 Json{{"input", false}, {"mpeOutput", {{"pitchRange", 97}}}}})
 	{

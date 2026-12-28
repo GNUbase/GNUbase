@@ -9,6 +9,7 @@
 // instrument into its parameters. The quickControl.* commands (#195, docs/features/quick-controls.md) assign those
 // parameters to a track's quick control slots and change their values.
 #include "engine/document/document.h"
+#include "engine/document/midifader.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
@@ -1830,7 +1831,8 @@ namespace gnubase::engine
 				"target; the values in them are ignored, and so are channels and busses that are gone. In touch mode "
 				"this punches their running write passes out at the project cursor, in latch and cross-over mode they "
 				"go on without a held control, and a lane that a jump punched out while its control was held writes "
-				"again from the next touch (reference manual pp. 885, 894). In a history.transaction with the merge "
+				"again from the next touch (reference manual pp. 885, 894). A waiting touch write is cancelled, "
+				"and its lane plays again. In a history.transaction with the merge "
 				"key "
 				"of the drag's steps, it joins their undo step. No undo step when no pass ended.",
 				objectSchema({{"controls", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"controls"}),
@@ -2307,6 +2309,19 @@ namespace gnubase::engine
 					global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged", remoteToJson(remote));
 			}
 		}
+	}
+
+	std::optional<double> ProjectModel::midiFaderPosition(const Channel& channel, const Json& named) const
+	{
+		const std::optional<MidiFader> midi = midiFader(m_project, channel, named);
+		if (!midi)
+			return std::nullopt;
+		int shown = midi->of(channel);
+		// What their lanes play is in shown, as channel.set names it.
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", ObjectId{0}) == channel.id)
+				shown = played.at("shown").value(midi->key, shown);
+		return static_cast<double>(shown) / g_midiFaderMaximum;
 	}
 
 	std::optional<double> ProjectModel::controlPosition(const Channel& channel, const Json& named) const
