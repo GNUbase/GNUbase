@@ -152,7 +152,8 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
   grid start beyond the new end moves to its last frame; negative grid starts rescale without being clamped to zero.
   Rounding collisions drop later hitpoints and anchors, keeping their positions strictly increasing. A crossfade's
   `length` is in the frames of the event it goes into and its `outLength` in those of the event it comes from, so
-  each scales with its own file. A media file given twice in `media` is conformed once; one given that is missing is
+  each scales with its own file. Media files that a video event plays, and silent video files, are left out, since a
+  WAV file would lose their picture. A media file given twice in `media` is conformed once; one given that is missing is
   refused. The originals stay on disk; it needs a saved project and is one undo step. Converting runs as a job (see
   below); `media.relinkResampled` then points the media files at the new files and scales what plays them. That command
   takes the new file's sample rate and length, refuses a file of another channel count or without sample frames and a

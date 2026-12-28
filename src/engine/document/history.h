@@ -103,6 +103,7 @@ namespace gnubase::engine
 		std::vector<ObjectChange<AudioPart>> audioParts;
 		std::vector<MidiPartChange> midiParts;
 		std::vector<ObjectChange<Marker>> markers;
+		std::vector<ObjectChange<VideoEvent>> videoEvents;
 		std::vector<AutomationLaneChange> automation;
 		std::vector<ObjectChange<LinkGroup>> linkGroups;
 		std::vector<ObjectChange<DrumMap>> drumMaps;
