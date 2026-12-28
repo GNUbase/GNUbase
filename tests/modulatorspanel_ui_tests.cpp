@@ -15,6 +15,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -270,6 +271,71 @@ TEST_CASE("the Modulators tab follows the track selection unless Keep track pins
 	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").empty(); }));
 }
 
+TEST_CASE("the Modulators tab shows nothing of a project that another one replaced", "[ui]")
+{
+	Window window;
+	const uint64_t track = window.addTrack("audio");
+	window.call("modulator.add", {{"track", track}, {"type", "macro"}});
+	window.select(track);
+	window.openModulators();
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator").size() == 1; }));
+	window.click("#modulators-keep"); // pinned
+	REQUIRE(window.wait([&] { return window.hasClass("#modulators-keep", "checked"); }));
+
+	window.call("project.new");
+	CHECK(window.wait([&] { return window.elements("#modulators-slots .modulator").empty(); }));
+	CHECK(!window.hasClass("#modulators-keep", "checked"));
+	// The new project's track has the id of the old one's: its own modulators and destinations show.
+	const uint64_t next = window.addTrack("audio");
+	REQUIRE(next == track);
+	window.call("modulator.add", {{"track", next}, {"type", "lfo"}});
+	window.select(next);
+	REQUIRE(window.wait(
+		[&] { return window.elements("#modulators-slots .modulator valuefield[data-key=frequency]").size() == 1; }));
+	window.addConnection("Volume");
+	CHECK(window.wait([&] { return window.modulators(next).at(0).at("connections").size() == 1; }));
+}
+
+TEST_CASE("the Modulators tab lists the parameters of the track's new instrument", "[ui]")
+{
+	Window window;
+	const Json added = window.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}}).at("track");
+	const uint64_t track = added.at("id").get<uint64_t>();
+	window.call("modulator.add", {{"track", track}, {"type", "macro"}});
+	window.select(track);
+	window.openModulators();
+	const auto instrumentParameters = [&]
+	{
+		std::vector<std::string> names;
+		const Json listed = window.call("parameter.list", {{"channel", added.at("channel")}}).at("parameters");
+		for (const Json& parameter : listed)
+			if (parameter.at("target").at("type") == "instrument")
+				names.push_back(parameter.at("name").get<std::string>());
+		return names;
+	};
+	const std::vector<std::string> before = instrumentParameters();
+	const std::string add = "#modulators-slots .modulator-add-connection";
+	const auto lists = [&](const std::string& name)
+	{
+		return window.wait(
+			[&]
+			{
+				if (window.destination(name).empty())
+					window.click(add);
+				return !window.destination(name).empty();
+			});
+	};
+	REQUIRE(!before.empty());
+	REQUIRE(lists(before.front()));
+	window.call("channel.set", {{"channel", added.at("channel")}, {"instrument", "sampler"}});
+	std::vector<std::string> after = instrumentParameters();
+	after.erase(std::remove_if(after.begin(), after.end(), [&](const std::string& name)
+					{ return std::find(before.begin(), before.end(), name) != before.end(); }),
+		after.end());
+	REQUIRE(!after.empty());
+	CHECK(lists(after.front()));
+}
+
 TEST_CASE("the Modulators tab sets a modulator's connections and side-chain routing", "[ui]")
 {
 	Window window;
@@ -389,6 +455,10 @@ TEST_CASE("a connection shows its destination's own value, and takes another des
 	REQUIRE(window.wait([&] { return window.has("#modulator-destinations-menu.open"); }));
 	window.click("#modulator-destinations-menu menuitem[action=learnDestination]");
 	CHECK(window.wait([&] { return window.hasClass(target, "checked"); }));
+	// Its name stays lit while a change by another client builds the slots anew.
+	window.call("modulator.set", {{"modulator", macro}, {"name", "Knob"}});
+	REQUIRE(window.wait([&] { return window.text(target) == "Knob: Value"; }));
+	CHECK(window.hasClass(target, "checked"));
 	window.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
 	CHECK(window.wait([&] { return connections(0).at(0).at("target") == Json{{"type", "pan"}}; }));
 	CHECK(window.wait([&] { return !window.hasClass(target, "checked"); }));
@@ -448,12 +518,17 @@ TEST_CASE("the Functions menu replaces and moves a modulator and copies its sett
 	CHECK(window.wait([&] { return window.modulators(track).at(0).at("parameters").at("frequency") == 7.0; }));
 	CHECK(names().at(0) == "Two");
 
-	// Replace by takes the settings and connections along, in one undo step, and pasting needs the same type.
+	// Replace by removes the modulator with its settings and connections and adds one of the type in its place, in one
+	// undo step. Pasting needs the same type.
+	window.call("modulator.connect",
+		{{"modulator", window.modulators(track).at(0).at("id")}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	REQUIRE(window.wait([&] { return window.elements("#modulators-slots .modulator-connection").size() == 1; }));
 	const Json position = window.call("history.get").at("position");
 	window.openFunctions("replace");
 	window.click("#modulator-functions-menu menuitem[action=replace][data-type=macro]");
 	REQUIRE(window.wait([&] { return window.modulators(track).at(0).at("type") == "macro"; }));
 	CHECK(names() == std::vector<std::string>{"Macro Knob", "Three", "One"});
+	CHECK(window.modulators(track).at(0).at("connections").empty());
 	CHECK(window.call("history.get").at("position").get<int>() == position.get<int>() + 1);
 	REQUIRE(window.wait([&] { return window.has("#modulators-slots .modulator valuefield[data-key=value]"); }));
 	window.openFunctions();

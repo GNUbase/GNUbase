@@ -1041,6 +1041,10 @@ namespace gnubase::ui
 		root.QuerySelectorAll(controls, "[section=sends] [control]");
 		for (Rml::Element* control : controls)
 			control->SetAttribute("contextmenu", "inspector-send-menu");
+		controls.clear();
+		root.QuerySelectorAll(controls, "[contextmenu=inspector-parameter-menu]");
+		for (Rml::Element* control : controls)
+			m_modulatedControls.push_back(control->GetObserverPtr());
 		// The Current Arranger Chain list's context menu (p. 409) and the Retrospective Recording pop-up menu
 		// (pp. 354-356), in the body, so that no container clips them.
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
@@ -1903,6 +1907,11 @@ namespace gnubase::ui
 		const std::string type = track->at("type").get<std::string>();
 		const bool vca = channel != nullptr && type == "vca";            // a VCA fader: a fader and buttons
 		const bool audio = channel != nullptr && type != "midi" && !vca; // a MIDI channel has no audio
+		// The menu has only Assign to Modulator, so a channel without modulators, such as a VCA fader's, has none.
+		const std::string parameterMenu = hasAudio() ? "inspector-parameter-menu" : "";
+		for (const Rml::ObserverPtr<Rml::Element>& control : m_modulatedControls)
+			if (control && control->GetAttribute<Rml::String>("contextmenu", "") != parameterMenu)
+				control->SetAttribute("contextmenu", parameterMenu);
 		const auto element = [&root](const std::string& selector) { return root.QuerySelector(selector); };
 		const auto available = [&element](const std::string& selector, bool yes)
 		{
@@ -3356,6 +3365,11 @@ namespace gnubase::ui
 			m_insertRack->setModulatorActions(std::move(actions));
 	}
 
+	bool Inspector::hasAudio() const
+	{
+		return m_channel.is_object() && m_channel.value("format", "none") != "none";
+	}
+
 	void Inspector::showModulatorMenu(const Rml::Element& pressed)
 	{
 		const Rml::Element* owner = pressed.HasAttribute("contextmenu") ? &pressed : pressed.Closest("[contextmenu]");
@@ -3366,7 +3380,7 @@ namespace gnubase::ui
 		if (menu == nullptr)
 			return;
 		const Json* track = findIn(m_project, "tracks", m_track);
-		const bool audio = track != nullptr && m_channel.is_object() && m_channel.value("format", "none") != "none";
+		const bool audio = track != nullptr && hasAudio();
 		menu->show(audio ? m_track : 0, audio ? track->at("name").get<std::string>() : std::string(),
 			modulationTarget(modulatedParam(*owner)));
 	}

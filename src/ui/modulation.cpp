@@ -173,8 +173,9 @@ namespace gnubase::ui
 			setAttribute(control, "checked", connection.at("bypass").get<bool>());
 	}
 
-	bool changeConnection(EngineBinding& binding, const std::string& steps, const Json& modulators,
-		const Rml::Element& control, const Rml::Event& event, const std::function<void(const engine::Result&)>& done)
+	bool changeConnection(EngineBinding& binding, const StringTable& strings, const std::string& steps,
+		const Json& modulators, const Rml::Element& control, const Rml::Event& event,
+		const std::function<void(const engine::Result&)>& done)
 	{
 		const auto action = control.GetAttribute<Rml::String>("action", "");
 		const Rml::Element* row = control.Closest("[data-connection]");
@@ -207,7 +208,7 @@ namespace gnubase::ui
 		const Json step = {
 			{"command", "modulator.setConnection"}, {"parameters", {{"connection", id}, {"depth", value}}}};
 		binding.sendStep(event.GetParameter<int>("gesture", 0), steps + "connection " + std::to_string(id) + " depth",
-			"Change Modulation Depth", Json::array({step}), done);
+			strings.text("undo.changeModulationDepth"), Json::array({step}), done);
 		return true;
 	}
 
@@ -265,10 +266,10 @@ namespace gnubase::ui
 	{
 		if (!m_item)
 			return;
-		m_track = track;
+		const bool offered = track != 0 && target.is_object() && modulationDestination(target);
+		m_track = offered ? track : 0; // an answer that comes after the menu was for another thing fills nothing
 		m_target = target;
 		m_modulators = Json();
-		const bool offered = track != 0 && target.is_object() && modulationDestination(target);
 		m_item->SetClass("hidden", !offered);
 		if (!offered)
 			return;

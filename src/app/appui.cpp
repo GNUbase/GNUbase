@@ -897,8 +897,13 @@ namespace gnubase::app
 				[this, track]
 				{
 					m_docking.open("modulators");
-					if (const std::shared_ptr<ui::ModulatorsPanel> panel = m_modulators.lock())
-						panel->showTrack(track);
+					// The tab follows the selection. If another track is pinned, that one's stay (p. 1073).
+					const std::shared_ptr<ui::ModulatorsPanel> panel = m_modulators.lock();
+					if (m_trackList == nullptr || (panel != nullptr && panel->pinned()))
+						return;
+					const std::vector<uint64_t> selected = m_trackList->selection();
+					if (selected.empty() || selected.front() != track)
+						m_trackList->select({track});
 				});
 		};
 		actions.moveModulators = [this](bool window)
@@ -1098,6 +1103,14 @@ namespace gnubase::app
 				  m_openPluginEditors.clear();
 				  m_editorJobs.clear();
 				  m_pluginWindowsHidden = false;
+				  // The modulators' control panels go with their project. Later in the step: they listen to this event.
+				  m_shell.post(
+					  [this]
+					  {
+						  for (const auto& panel : std::exchange(m_modulatorPanels, {}))
+							  if (m_shell.find(panel.first) != nullptr)
+								  m_shell.close(panel.first);
+					  });
 				  showMissingFiles();
 				  showMissingPorts();
 			  })),

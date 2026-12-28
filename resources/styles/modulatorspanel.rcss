@@ -165,8 +165,7 @@
 
 .sidechain-meter
 {
-	width: 40dp;
-	height: 6dp;
+	height: 32dp; /* the level's fill grows upwards */
 }
 
 .modulation

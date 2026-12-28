@@ -136,7 +136,7 @@ emit `modulator.presetsChanged`.
 The Modulators tab (pp. 1064-1067, `ui::ModulatorsPanel`) is a panel of the lower zone; `window.modulators` from the
 Project menu or a key command shows or hides it, and `window.modulatorsWindow` opens it in a window of its own, as does
 the button at the end of its toolbar, which there brings it back into the lower zone. The toolbar also has Keep track
-(pins the shown track instead of following the selection), Activate Track, Read and Write Automation of the track as the
+(pins the shown track instead of following the selection, until another project is opened), Activate Track, Read and Write Automation of the track as the
 inspector has them, Bypass All Modulators of Track and Remove All Modulators of Track (one undo step, as one
 `history.transaction`). The track's modulators fill the slots from the first on, without gaps, and the first empty slot
 shows the types as tiles.
@@ -167,7 +167,7 @@ keeps them.
 
 **Control panels** (p. 1068): Open in Separate Window and Open Destination open one modulator in a window of its own
 (`resources/ui/modulator-panel.rml`), the same view with one slot and without the track's tools. It closes with its
-modulator.
+modulator or project.
 
 **Assign to Modulator** (p. 1072, `ui::ModulatorMenu`) is in the context menus of the parameters: the fader, pan, send
 levels and the channel strip's knobs in the mixer, the channel settings and the inspector, and the parameters on the
@@ -177,9 +177,9 @@ step with `modulator.add`'s `connections`, or connects one that the track has.
 **Modulation connections on control panels** (pp. 1073-1074, `ui::ModulationConnections`): the panels of insert effects,
 instruments and modulators have Modulation Connections, which is lit while modulators move one of the panel's
 parameters. It shows them with their modulator, whose control panel it opens, their parameter, depth, polarity, bypass
-and removal; Bypass All and Remove All for the panel's connections, each one undo step; Show Modulators, which shows the
-track's in the lower zone; and a new connection from a modulator of the track, or a new one, to a parameter that is
-chosen or learned.
+and removal; Bypass All and Remove All for the panel's connections, each one undo step; Show Modulators, which opens the
+Modulators tab and selects the panel's track, unless another track is pinned there; and a new connection from a
+modulator of the track, or a new one, to a parameter of the panel that is chosen or learned.
 
 ## Not yet
 
@@ -192,6 +192,10 @@ chosen or learned.
 
 - Dragging a modulator to another slot or out of the panel (pp. 1072, 1077), and the modulator slots of the inspector and
   the mixer (p. 1068).
+
+- Choosing another destination in the connections of a control panel (p. 1073), as in the tab's.
+
+- A control panel's event received indicator, previous and next program and preset browser (p. 1069).
 
 - Learn mode doesn't notice the channel strip's pre, equalizer and dynamics settings, which `automation.touched` leaves
   out; their context menus and the list of destinations have them.

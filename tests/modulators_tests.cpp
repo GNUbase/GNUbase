@@ -1368,6 +1368,15 @@ TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")
 		run(track.client, "modulator.add", {{"track", other}, {"type", "lfo"}}).at("modulator").at("id");
 	refused("modulator.add", {{"track", midi}, {"type", "lfo"}}, "audio channel");
 	refused("modulator.add", {{"track", track.track}, {"type", "wobble"}}, "wobble");
+	// With a refused connection, after one that is taken, it adds nothing (Assign to Modulator > Add Modulator).
+	const Json before = track.list();
+	const Json position = run(track.client, "history.get").at("position");
+	refused("modulator.add",
+		{{"track", track.track}, {"type", "random"},
+			{"connections", Json::array({{{"target", {{"type", "pan"}}}}, {{"target", {{"type", "mute"}}}}})}},
+		"target.type");
+	CHECK(track.list() == before);
+	CHECK(run(track.client, "history.get").at("position") == position);
 	refused("modulator.set", {{"modulator", track.modulator}, {"parameters", {{"frequency", 100.0}}}}, "frequency");
 	refused("modulator.set", {{"modulator", track.modulator}, {"parameters", {{"speed", 1.0}}}}, "speed");
 	refused("modulator.set", {{"modulator", track.modulator}, {"nodes", Json::array()}}, "shaper");

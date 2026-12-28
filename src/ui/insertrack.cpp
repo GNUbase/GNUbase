@@ -477,9 +477,9 @@ namespace gnubase::ui
 
 	void InsertRack::showModulation(Rml::Element& panel, uint64_t channel, uint64_t slot)
 	{
-		const uint64_t track = trackOfChannel(channel); // a bus has none, so no modulators
+		const uint64_t track = m_openPanels.count(slot) == 0 ? 0 : trackOfChannel(channel);
 		Rml::Element* place = panel.QuerySelector(".insert-modulation");
-		if (track == 0 || place == nullptr || m_openPanels.count(slot) == 0)
+		if (track == 0 || place == nullptr) // a bus has no track, so no modulators
 		{
 			m_modulation.erase(slot);
 			return;
@@ -569,8 +569,11 @@ namespace gnubase::ui
 				const auto current = m_parameters.find(channel);
 				const bool changed = current == m_parameters.end() || current->second != parameters;
 				m_parameters[channel] = std::move(parameters);
-				if (changed)
-					showAgain();
+				if (!changed)
+					return;
+				for (const auto& shown : m_modulation)
+					shown.second->parametersChanged();
+				showAgain();
 			});
 	}
 
@@ -592,9 +595,11 @@ namespace gnubase::ui
 	{
 		if (m_project == nullptr || !m_project->is_object())
 			return 0;
-		for (const Json& track : m_project->value("tracks", Json::array()))
-			if (track.value("channel", Json()) == channel)
-				return track.at("id").get<uint64_t>();
+		// By reference: value would copy the whole list.
+		if (const auto tracks = m_project->find("tracks"); tracks != m_project->end())
+			for (const Json& track : *tracks)
+				if (track.value("channel", Json()) == channel)
+					return track.at("id").get<uint64_t>();
 		return 0;
 	}
 

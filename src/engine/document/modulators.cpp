@@ -1006,8 +1006,7 @@ namespace gnubase::engine
 				"type (an id from modulator.types), named name (default: the type's name), at index among the track's "
 				"(default: last), with the changes that modulator.set takes. copy instead of track and type duplicates "
 				"a modulator of that id behind it, without its connections (Duplicate, p. 1066). connections connects "
-				"it "
-				"to parameters in the same undo step (Assign to Modulator > Add Modulator, p. 1072), each as "
+				"it to parameters in the same undo step (Assign to Modulator > Add Modulator, p. 1072), each as "
 				"modulator.connect takes it; without, it changes nothing until modulator.connect connects it. Emits "
 				"modulators.changed. Returns the modulator.",
 				schema({{"track", integer}, {"type", text}, {"copy", integer}, {"name", text}, {"index", integer},

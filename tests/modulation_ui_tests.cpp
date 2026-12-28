@@ -5,6 +5,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/commandholds.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -15,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -73,6 +75,23 @@ namespace
 		}
 
 		Json add(const Json& track) { return call("track.add", track); }
+
+		void select(uint64_t track)
+		{
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					app.appUi().trackList()->select({track});
+					return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+				}));
+		}
+
+		// The name of the track that the inspector shows.
+		std::string shownTrack()
+		{
+			const Json name = elements(".inspector textdisplay.inspector-name");
+			return name.empty() ? std::string() : name.at(0).at("attributes").value("value", std::string());
+		}
 
 		Json modulators(uint64_t track) { return call("modulator.list", {{"track", track}}).at("modulators"); }
 
@@ -195,16 +214,23 @@ TEST_CASE("Assign to Modulator in a mixer strip's and the inspector's context me
 	app.assignExisting(stripOf + "[param=\"pre.gain\"]", "#mixer-parameter-menu", macro, window);
 	REQUIRE(app.wait([&] { return app.targets(track, 0).size() == 3; }));
 	CHECK(app.targets(track, 0).at(2) == strip(0));
+	// A send's level, in the send's own menu.
+	app.assignExisting(stripOf + "[param=\"sends.1.level\"]", "#mixer-send-slot-menu", macro, window);
+	REQUIRE(app.wait([&] { return app.targets(track, 0).size() == 4; }));
+	CHECK(app.targets(track, 0).at(3) == Json{{"type", "sendLevel"}, {"number", 1}});
 
-	// And from the inspector's volume.
+	// And from the inspector's volume, but not a VCA fader's, which has no modulators and so no menu.
+	const auto fader = app.add({{"type", "vca"}, {"name", "Fader"}}).at("track").at("id").get<uint64_t>();
 	app.app.appUi().docking().open("inspector");
-	app.app.waitUntil(
-		[&]
-		{
-			app.app.appUi().trackList()->select({track});
-			return app.app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
-		});
-	app.assignNew(".inspector valuefield[control=volume]", "#inspector-parameter-menu", "random");
+	const std::string volume = ".inspector valuefield[control=volume]";
+	app.select(fader);
+	REQUIRE(app.wait([&] { return app.shownTrack() == "Fader"; }));
+	app.click(volume, {}, ui::MouseButton::Right);
+	app.step();
+	CHECK(app.elements("#inspector-parameter-menu.open").empty());
+	app.select(track);
+	REQUIRE(app.wait([&] { return app.shownTrack() == "Drums"; }));
+	app.assignNew(volume, "#inspector-parameter-menu", "random");
 	REQUIRE(app.wait([&] { return app.targets(track, 1) == std::vector<Json>{{{"type", "volume"}}}; }));
 	CHECK(app.modulators(track).at(1).at("type") == "random");
 }
@@ -272,24 +298,100 @@ TEST_CASE("an insert effect's control panel shows and changes the modulation con
 	CHECK(app.wait([&] { return app.targets(track, 0) == std::vector<Json>{{{"type", "pan"}}}; }));
 	CHECK(app.call("history.get").at("position").get<int>() == position.get<int>() + 1);
 	CHECK(app.wait([&] { return !lit(); }));
+	// Without connections there is nothing to bypass.
+	const auto bypassAll = [&]
+	{ return app.elements(section + "button[action=bypassAll]", window).at(0).at("attributes"); };
+	CHECK(bypassAll().contains("disabled"));
+	app.click(section + "button[action=bypassAll]", window);
+	CHECK(!bypassAll().contains("checked"));
 
-	// Learn mode takes the parameter that is moved next.
+	// Learn mode takes the panel's parameter that is moved next, not another one of the track's.
 	app.click(section + "button[action=learn]", window);
+	app.call("channel.set", {{"channel", channel}, {"volume", -5.0}});
+	app.step();
+	CHECK(app.targets(track, 0).size() == 1);
 	app.call("parameter.set", {{"channel", channel}, {"target", gain}, {"value", -3.0}});
 	CHECK(app.wait([&] { return app.targets(track, 0).size() == 2 && app.targets(track, 0).at(1) == gain; }));
 	app.call("parameter.set", {{"channel", channel}, {"target", gain}, {"value", -4.0}});
 	app.step();
 	CHECK(app.targets(track, 0).size() == 2);
 
+	CHECK(!bypassAll().contains("disabled"));
+
 	// Show Modulators in Lower Zone.
 	app.click(section + "button[action=showModulators]", window);
 	CHECK(app.wait([&] { return app.elements("#modulators-slots .modulator").size() == 1; }));
 }
 
+TEST_CASE("a context menu opened for something else before the modulators were read offers no modulator", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	App app;
+	const test::ReleaseHolds releaseHolds{holds};
+	app.app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.app.engine(), "holder");
+	const Json added = app.add({{"type", "audio"}, {"name", "Keys"}}).at("track");
+	const auto track = added.at("id").get<uint64_t>();
+	app.call("plugin.insert", {{"channel", added.at("channel")}, {"plugin", "builtin:gainPan"}});
+	app.call("modulator.add", {{"track", track}, {"type", "lfo"}});
+	REQUIRE(app.app.appUi().openChannelSettings(track) != nullptr);
+	const WindowId window = app.app.appUi().channelSettingsWindow();
+	const std::string first =
+		".mixer-channel[channel=\"" + added.at("channel").dump() + "\"] [section=inserts] .insert[slot=0] ";
+	app.click(first + ".insert-name", window);
+	const std::string parameter = first + "valuefield[control=inserts-0-parameter-0]";
+	REQUIRE(app.wait([&] { return !app.elements(parameter, window).empty(); }));
+
+	// A right click on the effect's parameter, then on its name, while modulator.list waits.
+	const ui::EngineBinding& binding = app.app.appUi().binding();
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.click(parameter, window, ui::MouseButton::Right);
+	REQUIRE(binding.waiting("modulator.list") != 0);
+	app.app.ui().key(window, "Escape");
+	app.click(first + ".insert-name", window, ui::MouseButton::Right);
+	holds.release(1);
+	CHECK(app.wait([&] { return binding.waiting("modulator.list") == 0; }));
+	CHECK(app.elements("#mixer-insert-menu .assign-modulator", window).at(0).at("visible") == false);
+}
+
+TEST_CASE("Open Destination of an insert effect's parameter opens its control panel", "[ui]")
+{
+	// Reference manual p. 1067. A built-in effect's panel is in the channel settings window.
+	App app;
+	const Json added = app.add({{"type", "audio"}, {"name", "Keys"}}).at("track");
+	const auto track = added.at("id").get<uint64_t>();
+	const auto insert = [&]
+	{
+		return app.call("plugin.insert", {{"channel", added.at("channel")}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id");
+	};
+	insert();
+	const Json second = insert();
+	const Json target = {{"type", "plugin"}, {"slot", second}, {"parameter", 0}};
+	app.call("modulator.add",
+		{{"track", track}, {"type", "lfo"}, {"connections", Json::array({{{"target", target}, {"depth", 0.5}}})}});
+	app.select(track);
+	app.app.keys().run("window.modulators", Json::object(), app.app.main(), nullptr);
+	app.click("#modulators-slots button[action=openDestination]");
+	REQUIRE(app.wait([&] { return app.app.appUi().channelSettings() != nullptr; }));
+	CHECK(app.app.appUi().channelSettings()->track() == track);
+	const WindowId window = app.app.appUi().channelSettingsWindow();
+	const auto panel = [&](int slot)
+	{ return app.elements("[section=inserts] .insert[slot=" + std::to_string(slot) + "].open .insert-panel", window); };
+	CHECK(app.wait([&] { return !panel(1).empty(); }));
+	CHECK(panel(0).empty());
+}
+
 TEST_CASE("a modulator's control panel shows it alone, with the connections that move it", "[ui]")
 {
 	App app;
-	const auto track = app.add({{"type", "audio"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	const Json added = app.add({{"type", "audio"}, {"name", "Keys"}}).at("track");
+	const auto track = added.at("id").get<uint64_t>();
+	const Json& channel = added.at("channel");
 	const auto add = [&](const char* type)
 	{ return app.call("modulator.add", {{"track", track}, {"type", type}}).at("modulator").at("id"); };
 	const Json lfo = add("lfo");
@@ -297,12 +399,7 @@ TEST_CASE("a modulator's control panel shows it alone, with the connections that
 	app.call("modulator.connect",
 		{{"modulator", macro}, {"depth", 0.5},
 			{"target", {{"type", "modulator"}, {"modulator", lfo}, {"parameter", "frequency"}}}});
-	app.app.waitUntil(
-		[&]
-		{
-			app.app.appUi().trackList()->select({track});
-			return app.app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
-		});
+	app.select(track);
 	app.app.keys().run("window.modulators", Json::object(), app.app.main(), nullptr);
 
 	// Open Destination of the macro knob's connection opens the LFO's panel (p. 1067).
@@ -326,6 +423,55 @@ TEST_CASE("a modulator's control panel shows it alone, with the connections that
 	app.click(section + "button[action=modulation]", window);
 	REQUIRE(app.wait([&] { return app.text(section + ".modulation-source", window) == "Macro Knob"; }));
 	CHECK(app.text(section + ".connection-target", window) == "LFO: Frequency");
+	// Learn takes the panel's own parameter that is moved next, and no other one of the track's (p. 1074).
+	const std::string learn = section + "button[action=learn]";
+	const auto learning = [&]
+	{
+		const Json classes = app.elements(learn, window).at(0).value("classes", Json::array());
+		return std::find(classes.begin(), classes.end(), "checked") != classes.end();
+	};
+	app.click(learn, window);
+	REQUIRE(learning());
+	app.call("channel.set", {{"channel", channel}, {"volume", -5.0}});
+	app.step();
+	CHECK(learning());
+	const std::string phase = ".modulator valuefield[data-key=phase]";
+	REQUIRE(app.wait([&] { return !app.elements(phase, window).empty(); }));
+	app.app.ui().click(window, {phase, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	app.app.ui().text(window, "0.5");
+	app.app.ui().key(window, "Enter");
+	REQUIRE(app.wait([&] { return app.targets(track, 1).size() == 2; }));
+	CHECK(app.targets(track, 1).at(1) == Json{{"type", "modulator"}, {"modulator", lfo}, {"parameter", "phase"}});
+	CHECK(!learning());
+
+	// Show Modulators in Lower Zone selects the panel's track, so the tab goes on following the selection (p. 1073).
+	const std::string show = section + "button[action=showModulators]";
+	const auto other = app.add({{"type", "audio"}, {"name", "Other"}}).at("track").at("id").get<uint64_t>();
+	const auto shown = [&] { return app.elements("#modulators-slots .modulator").size(); };
+	const std::string keep = "#modulators-keep";
+	const auto pinned = [&] { return app.elements(keep).at(0).at("attributes").contains("checked"); };
+	app.select(other);
+	REQUIRE(app.wait([&] { return shown() == 0; }));
+	app.click(show, window);
+	CHECK(app.wait([&] { return shown() == 2; }));
+	CHECK(!pinned());
+	CHECK(app.app.appUi().trackList()->selection() == std::vector<uint64_t>{track});
+	app.select(other);
+	CHECK(app.wait([&] { return shown() == 0; }));
+	// If the tab is pinned to another track, it stays there.
+	app.click(keep);
+	REQUIRE(app.wait(pinned));
+	app.click(show, window);
+	for (int i = 0; i < 3; ++i) // the click's action, and what it would send
+	{
+		app.step();
+		app.call("engine.version");
+	}
+	app.step();
+	CHECK(pinned());
+	CHECK(shown() == 0);
+	CHECK(app.app.appUi().trackList()->selection() == std::vector<uint64_t>{other});
+
 	const size_t windows = app.app.shell().windows().size();
 	app.click(section + ".modulation-source", window);
 	REQUIRE(app.wait([&] { return app.app.shell().windows().size() == windows + 1; }));
@@ -336,6 +482,10 @@ TEST_CASE("a modulator's control panel shows it alone, with the connections that
 	const WindowId left = app.windowWith("#modulator-panel");
 	REQUIRE(left.has_value());
 	CHECK(app.elements(".modulator-slot .modulator", left).at(0).at("attributes").at("data-id") == macro.dump());
+
+	// And with its project, whose modulators' ids the next one's get again.
+	app.call("project.new");
+	CHECK(app.wait([&] { return !app.windowWith("#modulator-panel").has_value(); }));
 }
 
 TEST_CASE("an instrument's control panel assigns its parameters to modulators and shows the connections", "[ui]")
@@ -349,12 +499,7 @@ TEST_CASE("an instrument's control panel assigns its parameters to modulators an
 								{"connections", Json::array({{{"target", target}, {"depth", 0.5}}})}})
 						 .at("modulator")
 						 .at("id");
-	app.app.waitUntil(
-		[&]
-		{
-			app.app.appUi().trackList()->select({track});
-			return app.app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
-		});
+	app.select(track);
 	app.app.keys().run("window.modulators", Json::object(), app.app.main(), nullptr);
 	app.click("#modulators-slots button[action=openDestination]");
 	WindowId window;
@@ -374,4 +519,29 @@ TEST_CASE("an instrument's control panel assigns its parameters to modulators an
 
 	app.click("#instrument-modulation button[action=modulation]", window);
 	CHECK(app.wait([&] { return app.elements("#instrument-modulation .modulation-row", window).size() == 3; }));
+
+	// Another instrument in the open panel has other parameters.
+	const auto offered = [&]
+	{
+		std::vector<std::string> names;
+		for (const Json& option :
+			test::selectOptions(app.app, "#instrument-modulation select[action=parameter]", window))
+			names.push_back(option.at("text").get<std::string>());
+		return names;
+	};
+	const auto parameters = [&]
+	{
+		std::vector<std::string> names;
+		const Json listed = app.call("parameter.list", {{"channel", synth.at("track").at("channel")}}).at("parameters");
+		for (const Json& parameter : listed)
+			if (parameter.at("target").at("type") == "instrument" && !parameter.value("file", false))
+				names.push_back(parameter.at("name").get<std::string>());
+		return names;
+	};
+	const std::vector<std::string> before = parameters();
+	REQUIRE(app.wait([&] { return offered() == before; }));
+	app.call("channel.set", {{"channel", synth.at("track").at("channel")}, {"instrument", "sampler"}});
+	const std::vector<std::string> after = parameters();
+	REQUIRE(after != before);
+	CHECK(app.wait([&] { return offered() == after; }));
 }

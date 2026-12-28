@@ -48,8 +48,9 @@ namespace gnubase::ui
 	void showConnection(Rml::Element& control, const engine::Json& connection);
 	// Does what a control of connectionControlsRml asks for with a click or a change; false for another control. steps
 	// begins the names of the view's undo steps, and modulators is what the view shows.
-	bool changeConnection(EngineBinding& binding, const std::string& steps, const engine::Json& modulators,
-		const Rml::Element& control, const Rml::Event& event, const std::function<void(const engine::Result&)>& done);
+	bool changeConnection(EngineBinding& binding, const StringTable& strings, const std::string& steps,
+		const engine::Json& modulators, const Rml::Element& control, const Rml::Event& event,
+		const std::function<void(const engine::Result&)>& done);
 
 	// Learn mode (p. 1066): the first parameter of a track that is moved after start, in any window or a plugin's
 	// editor, is the destination. Use it on the UI thread; the binding must outlive it.

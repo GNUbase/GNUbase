@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace gnubase::ui
 {
@@ -21,8 +22,8 @@ namespace gnubase::ui
 	// while the track's modulators move one of the panel's parameters, and below it Bypass All and Remove All
 	// Connections, Show Modulators in Lower Zone, a row per connection with its modulator, which opens it, its
 	// parameter, depth, polarity, bypass and removal, and a new connection from an existing or a new modulator to a
-	// parameter that is chosen or moved (learn mode). It fills an element of the panel; use it on the UI thread, and
-	// the binding and the strings must outlive it.
+	// parameter of the panel that is chosen or moved (learn mode). It fills an element of the panel; use it on the UI
+	// thread, and the binding and the strings must outlive it.
 	class ModulationConnections final : private Rml::EventListener
 	{
 	public:
@@ -39,6 +40,11 @@ namespace gnubase::ui
 		// The element it fills, null once that is gone.
 		const Rml::Element* element() const { return m_root.get(); }
 		bool isOpen() const { return m_open; }
+		// The panel's parameters may be others now, as with another preset of a plugin: reads them again.
+		void parametersChanged();
+		// A parameter of the panel was moved in a way that automation.touched doesn't tell, a modulator's: learn mode
+		// takes it.
+		void moved(const engine::Json& target);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -46,6 +52,7 @@ namespace gnubase::ui
 		void requestParameters();
 		void show();
 		void click(const Rml::Element& control);
+		void learn(bool on);
 		void connect(const engine::Json& target); // the chosen modulator to it
 		std::string rowRml(const engine::Json& modulator, const engine::Json& connection) const;
 		bool mine(const engine::Json& target) const; // a parameter of the panel
@@ -67,9 +74,12 @@ namespace gnubase::ui
 		engine::Json m_types = engine::Json::array();      // modulator.types
 		engine::Json m_modulators = engine::Json::array(); // modulator.list of the track
 		engine::Json m_parameters = engine::Json::array(); // the panel's
-		std::string m_shown;                               // the connections and modulators the rows show
+		bool m_parametersStale = true;                     // m_parameters are to be read, once the connections show
+		std::string m_instrument; // the channel's, on an instrument's panel, once a change told it
+		std::string m_shown;      // the connections and modulators the rows show
 		ModulationLearn m_learn;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		Subscription m_changed;
+		std::vector<Subscription> m_instrumentChanged;
 	};
 }

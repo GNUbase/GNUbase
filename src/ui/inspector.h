@@ -135,6 +135,7 @@ namespace gnubase::ui
 		void setMidiParameterMenu(const Rml::Element& target);
 		// Assign to Modulator (reference manual p. 1072) in the context menu of the control pressed.
 		void showModulatorMenu(const Rml::Element& pressed);
+		bool hasAudio() const; // the shown channel, so that its track can have modulators
 		// The Note Expression section (pp. 1300-1302): shows the channel's noteExpression with the expression selected
 		// (m_expression) in Parameter Details, and sends a change of that one's input (noteExpression.set).
 		void showNoteExpression(const engine::Json& setup);
@@ -358,9 +359,10 @@ namespace gnubase::ui
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::string m_signatureRows; // the Signature Track section's rows, rebuilt only when they change
 		std::unique_ptr<InsertRack> m_insertRack;
-		Rml::ObserverPtr<Rml::Element> m_parameterMenu;     // of the controls that modulators move
-		std::unique_ptr<ModulatorMenu> m_modulatorMenu;     // in m_parameterMenu
-		std::unique_ptr<ModulatorMenu> m_sendModulatorMenu; // in m_sendMenu
+		Rml::ObserverPtr<Rml::Element> m_parameterMenu;                  // of the controls that modulators move
+		std::vector<Rml::ObserverPtr<Rml::Element>> m_modulatedControls; // those controls
+		std::unique_ptr<ModulatorMenu> m_modulatorMenu;                  // in m_parameterMenu
+		std::unique_ptr<ModulatorMenu> m_sendModulatorMenu;              // in m_sendMenu
 		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
 			{
 				if (m_openDevicePanel)

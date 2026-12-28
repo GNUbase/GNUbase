@@ -34,14 +34,14 @@ namespace gnubase::ui
 			return rml + "</button>";
 		}
 
-		void setChecked(Rml::Element* element, bool on)
+		void setAttribute(Rml::Element& element, const char* attribute, bool set)
 		{
-			if (element == nullptr || element->HasAttribute("checked") == on)
+			if (element.HasAttribute(attribute) == set)
 				return;
-			if (on)
-				element->SetAttribute("checked", "");
+			if (set)
+				element.SetAttribute(attribute, "");
 			else
-				element->RemoveAttribute("checked");
+				element.RemoveAttribute(attribute);
 		}
 	}
 
@@ -52,6 +52,25 @@ namespace gnubase::ui
 		  m_steps(binding.stepOwner("modulation")), m_learn(binding),
 		  m_changed(binding.on("modulators.changed", [this](const engine::Event&) { request(); }))
 	{
+		if (m_target.at("type") == "instrument")
+		{
+			m_instrumentChanged.push_back(binding.on("channel.changed",
+				[this](const engine::Event& event)
+				{
+					const Json& changed = event.data.at("channel");
+					if (changed.at("id") != m_channel)
+						return;
+					const std::string instrument = changed.value("instrument", std::string());
+					if (std::exchange(m_instrument, instrument) != instrument)
+						parametersChanged();
+				}));
+			m_instrumentChanged.push_back(binding.on("instrument.parametersChanged",
+				[this](const engine::Event& event)
+				{
+					if (event.data.at("channel") == m_channel && event.data.at("metadata") == true)
+						parametersChanged();
+				}));
+		}
 		element.SetClass("modulation", true);
 		std::string rml = button(strings, "modulation", "modulation.show");
 		rml += R"(<div class="modulation-body"><div class="modulation-tools">)";
@@ -111,7 +130,7 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok())
 					return;
 				m_modulators = result.value.at("modulators");
-				if (m_open && m_target.at("type") != "modulator" && m_parameters.empty())
+				if (m_open && m_target.at("type") != "modulator" && m_parametersStale)
 					requestParameters();
 				show();
 			});
@@ -120,6 +139,7 @@ namespace gnubase::ui
 	void ModulationConnections::requestParameters()
 	{
 		// Only once the connections show: parameter.list asks a plugin for the text of every parameter.
+		m_parametersStale = false;
 		m_binding.send("parameter.list", {{"channel", m_channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -132,6 +152,13 @@ namespace gnubase::ui
 				m_shown.clear();
 				show();
 			});
+	}
+
+	void ModulationConnections::parametersChanged()
+	{
+		m_parametersStale = true;
+		if (m_open)
+			request();
 	}
 
 	bool ModulationConnections::mine(const Json& target) const
@@ -196,7 +223,11 @@ namespace gnubase::ui
 			bypassed = bypassed && connection.at("bypass") == true;
 			key += ";" + connection.at("id").dump() + connection.at("target").dump();
 		}
-		setChecked(m_root->QuerySelector("[action=bypassAll]"), bypassed);
+		if (Rml::Element* bypassAll = m_root->QuerySelector("[action=bypassAll]"))
+		{
+			setAttribute(*bypassAll, "checked", bypassed);
+			setAttribute(*bypassAll, "disabled", connections.empty()); // a click would light it and change nothing
+		}
 		if (key == m_shown)
 		{
 			for (const Json& each : connections)
@@ -261,6 +292,29 @@ namespace gnubase::ui
 				whenRefused());
 	}
 
+	void ModulationConnections::learn(bool on)
+	{
+		if (on)
+			m_learn.start(m_track,
+				[this](const Json& target)
+				{
+					learn(true); // until it is one of the panel's: this section shows no other's connections
+					moved(target);
+				});
+		else
+			m_learn.stop();
+		if (Rml::Element* button = m_root ? m_root->QuerySelector("[action=learn]") : nullptr)
+			button->SetClass("checked", on);
+	}
+
+	void ModulationConnections::moved(const Json& target)
+	{
+		if (!m_learn.active() || !mine(target))
+			return;
+		learn(false);
+		connect(target);
+	}
+
 	void ModulationConnections::sendAll(const char* description, const char* command, const Json& change)
 	{
 		Json commands = Json::array();
@@ -282,7 +336,7 @@ namespace gnubase::ui
 		{
 			m_open = !m_open;
 			if (!m_open)
-				m_learn.stop();
+				learn(false);
 			m_root->SetClass("open", m_open);
 			request();
 		}
@@ -315,19 +369,7 @@ namespace gnubase::ui
 		}
 		else if (action == "learn")
 		{
-			Rml::Element* learn = m_root->QuerySelector("[action=learn]");
-			if (m_learn.active())
-				m_learn.stop();
-			else
-				m_learn.start(m_track,
-					[this](const Json& target)
-					{
-						if (Rml::Element* lit = m_root ? m_root->QuerySelector("[action=learn]") : nullptr)
-							lit->SetClass("checked", false);
-						connect(target);
-					});
-			if (learn != nullptr)
-				learn->SetClass("checked", m_learn.active());
+			learn(!m_learn.active());
 		}
 	}
 
@@ -339,7 +381,7 @@ namespace gnubase::ui
 		if (control == nullptr || !m_root || !m_root->Contains(const_cast<Rml::Element*>(control)))
 			return;
 		event.StopPropagation(); // the panel around it has controls with actions of its own
-		if (changeConnection(m_binding, m_steps, m_modulators, *control, event, whenRefused()))
+		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, *control, event, whenRefused()))
 			return;
 		if (event == Rml::EventId::Click)
 			click(*control);

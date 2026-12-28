@@ -125,7 +125,19 @@ namespace gnubase::ui
 				  m_presets.clear(); // a save, load, remove or default change: read the types' lists again
 				  requestPresets();
 			  })),
-		  m_projectChanged(binding.on("history.changed", [this](const engine::Event&) { requestValues(); }))
+		  m_projectChanged(binding.on("history.changed", [this](const engine::Event&) { requestValues(); })),
+		  m_projectReset(binding.on("project.reset", [this](const engine::Event&) { forgetProject(); })),
+		  m_instrumentChanged(binding.on("instrument.parametersChanged",
+			  [this](const engine::Event& event)
+			  {
+				  const auto shown = m_trackChannels.find(m_track);
+				  if (shown == m_trackChannels.end() || event.data.at("channel") != shown->second ||
+					  event.data.at("metadata") != true)
+					  return;
+				  m_destinationsKey.clear(); // its plugin has other parameters now
+				  if (m_project != nullptr)
+					  fillDestinations(*m_project);
+			  }))
 	{
 		// A control panel, which shows one modulator, has only the tools for a track that it needs.
 		element.SetInnerRML(std::string(R"(<div class="modulators)") + (only != 0 ? " single" : "") +
@@ -197,10 +209,10 @@ namespace gnubase::ui
 	}
 
 	void ModulatorsPanel::sendStepped(
-		int gesture, const std::string& what, const char* description, const std::string& command, Json parameters)
+		int gesture, const std::string& what, const char* textId, const std::string& command, Json parameters)
 	{
 		const Json step = {{"command", command}, {"parameters", std::move(parameters)}};
-		m_binding.sendStep(gesture, what, description, Json::array({step}), answered());
+		m_binding.sendStep(gesture, what, m_strings.text(textId), Json::array({step}), answered());
 	}
 
 	void ModulatorsPanel::refused(const engine::Result& result)
@@ -258,11 +270,28 @@ namespace gnubase::ui
 			return;
 		}
 		m_binding.send("modulator.list", {{"track", m_track}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, track = m_track, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired() && result.ok())
+				if (!alive.expired() && result.ok() && track == m_track)
 					show(result.value.at("modulators"));
 			});
+	}
+
+	void ModulatorsPanel::forgetProject()
+	{
+		if (m_only != 0) // the app closes the control panels
+			return;
+		learn(false);
+		m_track = 0; // the next update with a selected track shows that one
+		m_followed = 0;
+		m_keep = false;
+		if (Rml::Element* keep = m_root ? m_root->QuerySelector("#modulators-keep") : nullptr)
+			setChecked(*keep, false);
+		m_destinations = Json::array();
+		m_destinationsKey.clear();
+		m_values.clear();
+		m_sideChain.clear();
+		request();
 	}
 
 	void ModulatorsPanel::update(uint64_t track, const engine::Json& project, uint64_t loads, uint64_t /*read*/)
@@ -447,7 +476,7 @@ namespace gnubase::ui
 						  {"parameters", {{target.at("parameter").get<std::string>(), value}}}}
 					: Json{{"channel", channel->second}, {"target", target}, {"value", value}};
 				sendStepped(event.GetParameter<int>("gesture", 0), m_steps + "value " + std::to_string(id),
-					"Change Destination Parameter", ofModulator ? "modulator.set" : "parameter.set", parameters);
+					"undo.changeDestinationParameter", ofModulator ? "modulator.set" : "parameter.set", parameters);
 				return;
 			}
 	}
@@ -512,20 +541,23 @@ namespace gnubase::ui
 		if (m_track == 0 || found == m_trackChannels.end())
 			return;
 		const uint64_t channel = found->second;
-		// The key of the channel's slots and their plugins: another plugin reports other parameters, so the list is
-		// read again then, and only then.
+		// The key of the channel's instrument, its slots and their plugins: another plugin reports other parameters, so
+		// the list is read again then, and only then.
 		std::string key = std::to_string(channel);
 		if (const Json* one = findIn(project, "channels", Json(channel)); one != nullptr)
+		{
+			key += ":" + one->value("instrument", std::string());
 			for (const Json& slotId : one->value("slots", Json::array()))
 				if (const Json* slot = findIn(project, "slots", slotId); slot != nullptr)
 					key += ";" + slot->at("id").dump() + ":" + slot->at("plugin").get<std::string>();
+		}
 		if (key == m_destinationsKey)
 			return;
 		m_destinationsKey = key;
 		m_binding.send("parameter.list", {{"channel", channel}},
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& parameters)
+			[this, key, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& parameters)
 			{
-				if (alive.expired() || !parameters.ok())
+				if (alive.expired() || !parameters.ok() || key != m_destinationsKey)
 					return;
 				// Offer only what the engine takes as a destination (modulator.connect).
 				m_destinations = Json::array();
@@ -674,6 +706,9 @@ namespace gnubase::ui
 
 	std::string ModulatorsPanel::connectionsRml(const Json& modulator) const
 	{
+		// Learn mode's light, also when the slots are built anew while it is on.
+		const auto learns = [&](uint64_t connection)
+		{ return m_learn.active() && m_learnFor == modulator.at("id") && m_learnConnection == connection; };
 		std::string rml = R"(<div class="modulator-connections">)";
 		for (const Json& connection : modulator.at("connections"))
 		{
@@ -681,7 +716,9 @@ namespace gnubase::ui
 			const std::string type = target.at("type").get<std::string>();
 			rml += R"(<div class="modulator-connection" data-connection=")";
 			rml += connection.at("id").dump();
-			rml += R"("><button class="connection-target" action="changeDestination" data-i18n-user="" title=")";
+			rml += R"("><button class="connection-target)";
+			rml += learns(connection.at("id").get<uint64_t>()) ? " checked" : "";
+			rml += R"(" action="changeDestination" data-i18n-user="" title=")";
 			rml += encode(m_strings.text("modulators.changeDestinationTip"));
 			rml += R"(">)";
 			rml += encode(targetText(target));
@@ -699,9 +736,8 @@ namespace gnubase::ui
 			rml += connectionControlsRml(m_strings, connection);
 			rml += R"(</div>)";
 		}
-		const bool learning = m_learn.active() && m_learnFor == modulator.at("id") && m_learnConnection == 0;
 		rml += R"(<button class="modulator-add-connection)";
-		rml += learning ? " checked" : "";
+		rml += learns(0) ? " checked" : "";
 		rml += R"(" action="addConnection" title=")";
 		rml += encode(m_strings.text("modulators.addConnectionTip"));
 		rml += R"(">)";
@@ -1228,7 +1264,7 @@ namespace gnubase::ui
 	{
 		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
-		if (changeConnection(m_binding, m_steps, m_modulators, target, event, answered()))
+		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, target, event, answered()))
 			return;
 		if (name == "keep")
 		{
@@ -1263,7 +1299,7 @@ namespace gnubase::ui
 				commands.push_back(
 					{{"command", "modulator.set"}, {"parameters", {{"modulator", each.at("id")}, {"bypass", !all}}}});
 			send("history.transaction",
-				{{"description", "Bypass All Modulators of Track"}, {"commands", std::move(commands)}});
+				{{"description", m_strings.text("undo.bypassAllModulators")}, {"commands", std::move(commands)}});
 		}
 		else if (name == "removeAll")
 		{
@@ -1439,7 +1475,7 @@ namespace gnubase::ui
 		const auto name = target.GetAttribute<Rml::String>("action", "");
 		const uint64_t modulator = idOf(target);
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		if (changeConnection(m_binding, m_steps, m_modulators, target, event, answered()))
+		if (changeConnection(m_binding, m_strings, m_steps, m_modulators, target, event, answered()))
 			return;
 		if (name == "value")
 		{
@@ -1471,12 +1507,15 @@ namespace gnubase::ui
 				for (const Json& each : m_modulators)
 					if (each.at("id").get<uint64_t>() == modulator && each.at("parameters").value(key, value) == value)
 						return; // the fill of the list echoing the shown value, not a change
+				const Json moved = {{"type", "modulator"}, {"modulator", modulator}, {"parameter", key}};
 				if (m_learn.active() && modulator != m_learnFor)
-					assign({{"type", "modulator"}, {"modulator", modulator}, {"parameter", key}});
+					assign(moved);
+				if (m_connections != nullptr) // a control panel's, whose learn mode takes this modulator's
+					m_connections->moved(moved);
 				// A drag, wheel turns or held arrow keys are one undo step (the change's gesture), as in the insert
 				// rack.
 				sendStepped(gesture, m_steps + "modulator " + std::to_string(modulator) + " parameter " + key,
-					"Change Modulator Parameter", "modulator.set",
+					"undo.changeModulatorParameter", "modulator.set",
 					{{"modulator", modulator}, {"parameters", {{key, value}}}});
 			}
 		}
@@ -1576,7 +1615,7 @@ namespace gnubase::ui
 				return; // the fill of the list echoing the shown routing, not a change
 			}
 			const std::string what = m_steps + "modulator " + std::to_string(id) + " sideChain " + name;
-			sendStepped(gesture, what, "Change Side-Chain Input", "modulator.set",
+			sendStepped(gesture, what, "undo.changeSideChainInput", "modulator.set",
 				{{"modulator", id}, {"sideChain", std::move(sideChain)}});
 		}
 		else if (name == "track" || name == "rename")

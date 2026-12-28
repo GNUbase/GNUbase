@@ -56,16 +56,18 @@ namespace gnubase::ui
 		void update(uint64_t track, const engine::Json& project, uint64_t loads, uint64_t read);
 		// The track it shows, 0 for none.
 		uint64_t track() const { return m_track; }
-		// Shows the track's modulators and pins them (Show Modulators in Lower Zone, p. 1073).
-		void showTrack(uint64_t track);
+		// Whether Keep track or a choice in Activate Track pins it.
+		bool pinned() const { return m_keep; }
 		// Whether the modulator of a control panel is no more, so that its window can close.
 		bool gone() const { return m_gone; }
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
 		void request();
+		void forgetProject(); // another project takes its place, whose tracks and modulators may have the same ids
 		void requestTypes();
 		void requestPresets();
+		void showTrack(uint64_t track); // shows the track's modulators and pins them (Activate Track)
 		void show(const engine::Json& modulators);
 		// What the slots contain: each modulator's id with its connections' and side-chain sources' ids.
 		static std::string slotsKey(const engine::Json& modulators);
@@ -83,8 +85,8 @@ namespace gnubase::ui
 		void change(Rml::Element& target, const Rml::Event& event);
 		void send(const std::string& command, engine::Json parameters);
 		// Sends a command as a step of the widget's gesture (EngineBinding::sendStep), so that a drag, wheel turns
-		// or held arrow keys are one undo step.
-		void sendStepped(int gesture, const std::string& what, const char* description, const std::string& command,
+		// or held arrow keys are one undo step, whose name textId is in the string table.
+		void sendStepped(int gesture, const std::string& what, const char* textId, const std::string& command,
 			engine::Json parameters);
 		std::function<void(const engine::Result&)> answered(); // what they do with the result
 		// A refused command: the message shows, and the real state comes back.
@@ -166,5 +168,7 @@ namespace gnubase::ui
 		Subscription m_changed;
 		Subscription m_presetsChanged;
 		Subscription m_projectChanged; // history.changed, for the destinations' own values
+		Subscription m_projectReset;
+		Subscription m_instrumentChanged; // instrument.parametersChanged, for the destinations
 	};
 }
