@@ -124,8 +124,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   settings window's miniatures have no speaker buttons (p. 821); the inspector's miniature does. A double click on a
   miniature opens the panner's window (p. 815): `AppUi::openPanner` shows `resources/ui/panner.rml` in its own window,
   with the top and rear views and the movement restriction, overview, extended display, orbit, counter shot and radius
-  controls. The window keeps only its channel and destination, fills the views when the project was read or changed,
-  and follows the automation's pan and surround values as the mixer's miniatures do.
+  controls, a knob for the pan and each of the panner's settings (pp. 816-817), Reset Parameters, which Alt/Opt-click
+  resets in one undo step (p. 816), and Bypass Effect (p. 821). The window keeps only its channel and destination,
+  fills the views and the knobs when the project was read or changed, and follows the automation's pan and surround
+  values as the mixer's miniatures do.
 - **Speaker buttons** (p. 829). Around the pan area in the panner window and the inspector's miniature, one per
   destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
   Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click
@@ -137,18 +139,17 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 
 ## Not yet
 
-The panner window's pan, rotation, divergence, scale and LFE controls (the strips have them as knobs), Reset, Bypass,
-Mute and Solo, Read and Write, and the level meters (pp. 816-817, 821); moving a source out of the pan area in the
-views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag stops at
-the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and right
-channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the engine's
-panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation patterns
-(pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the channel
-panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its use as
-an insert effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the panner
-(p. 857), binaural decoding with head-related transfer functions, built in and from SOFA files, head tracking and its
-window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic decoder and
-the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
+The panner window's Mute and Solo, Read and Write, and the level meters (p. 821); moving a source out of the pan area
+in the views (p. 822; overview mode shows positions outside the room that automation or the engine sets, but a drag
+stops at the walls); lighting the restriction button while its modifier key is held (p. 824); positioning the left and
+right channels of a stereo source independently in the pan area (p. 823, which needs per-side positions in the
+engine's panner, not just width and rotation); signal depth and height, tilting, elevation on/off and the elevation
+patterns (pp. 819-820, 828-829); panning surround and 3D channels, and the panner on sends and cue sends; choosing the
+channel panner (pp. 831-833); the format converter's panel and levels, its low-pass filter and Lt/Rt encoding, and its
+use as an insert effect (pp. 831-836); joystick control (p. 831). In Ambisonics: field size and distance in the
+panner (p. 857), binaural decoding with head-related transfer functions, built in and from SOFA files, head tracking
+and its window, OSC input and devices, what Follow Head follows, head-locked signals, the Control Room's automatic
+decoder and the decoder as an insert effect, and remote control of a 360-degree video player (pp. 858-869).
 
 ## Checks
 
@@ -178,6 +179,8 @@ the decoder as an insert effect, and remote control of a 360-degree video player
   automation; the drags' movement restrictions, Shift, Jump to Positioning Handle and middle-button height and front
   drags; the speaker buttons around the room with no overlaps, within the view, with LFE outside and no buttons in
   Ambisonics; the room's and overview's curve points against the handles and marks, the rear view's floor at the
-  bottom, a height below the floor shown on it, and a stereo source's position handle, sides and overview marks.
+  bottom, a height below the floor shown on it, and a stereo source's position handle, sides and overview marks; the
+  panner window's knobs for the pan and each setting, following the engine, with one drag as one undo step, Reset by
+  Alt/Opt-click in one undo step and Bypass.
 - `tests/inspector_tests.cpp`: the panner's miniature in the Surround Pan section, its speaker buttons' solo, mute and
   disable, Ctrl/Cmd-click soloing alone, and the section unavailable where the channel has no surround panner.

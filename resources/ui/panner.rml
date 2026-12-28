@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- The panner's window (#188, docs/features/surround.md, reference manual pp. 815-820): ui::PannerPanel fills
+<!-- The panner's window (#188, docs/features/surround.md, reference manual pp. 815-821): ui::PannerPanel fills
      #panner with the channel's panner — the room from the top (#panner-top) and from the rear (#panner-rear, shown
-     with the extended display), the movement restriction, overview, orbit, counter shot and radius controls, and the
-     speaker buttons around the pan areas. The app opens the window with a double click on a miniature view in the
-     mixer, the channel settings window or the inspector (p. 815). -->
+     with the extended display), the movement restriction, overview, orbit, counter shot and radius controls, the
+     knobs for the pan and the panner's settings, Reset Parameters and Bypass Effect, and the speaker buttons around
+     the pan areas. The app opens the window with a double click on a miniature view in the mixer, the channel
+     settings window or the inspector (p. 815). -->
 <rml>
 <head>
 	<title>Surround Panner</title>
@@ -80,6 +81,38 @@
 		{
 			width: 90dp;
 		}
+
+		.panner-parameters
+		{
+			display: flex;
+			flex-wrap: wrap;
+			align-content: flex-start;
+		}
+
+		.panner-parameter
+		{
+			display: flex;
+			flex: none;
+			flex-direction: column;
+			align-items: center;
+			width: 25%;
+			min-width: 0;
+		}
+
+		.panner-parameter .label
+		{
+			max-width: 100%;
+			overflow: hidden;
+			white-space: nowrap;
+			text-align: center;
+			text-overflow: ellipsis;
+		}
+
+		.panner-parameter knob
+		{
+			width: 32dp;
+			height: 32dp;
+		}
 	</style>
 </head>
 <body data-i18n-help="help.pannerWindow" help-link="surround.md" data-i18n-document-title="panner.title">
@@ -104,6 +137,60 @@
 				<button id="panner-counter-shot" class="text" data-i18n="panner.counterShot" data-i18n-title="panner.counterShotTip">Counter Shot</button>
 				<span class="label" data-i18n="panner.radius"/>
 				<knob id="panner-radius" min="0" max="100" default="100" step="1" unit="%" decimals="0" data-i18n-title="panner.radiusTip"/>
+			</div>
+			<div class="panner-parameters">
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.pan"/>
+					<knob id="panner-pan" param="pan" min="-1" max="1" default="0" step="0.01" unit="pan" decimals="0" data-i18n-title="panner.pan"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.front"/>
+					<knob id="panner-front" param="surround.front" min="-1" max="1" default="1" step="0.01" decimals="1" data-i18n-title="panner.front"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.height"/>
+					<knob id="panner-height" param="surround.height" min="-1" max="1" default="0" step="0.01" decimals="1" data-i18n-title="panner.height"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.width"/>
+					<knob id="panner-width" param="surround.width" min="0" max="100" default="100" step="0.5" unit="%" decimals="1" data-i18n-title="panner.width"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.rotation"/>
+					<knob id="panner-rotation" param="surround.rotation" min="-180" max="180" default="0" step="1.8" unit="°" decimals="1" data-i18n-title="panner.rotation"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.centerDistribution"/>
+					<knob id="panner-centerDistribution" param="surround.centerDistribution" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.centerDistribution"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.frontDivergence"/>
+					<knob id="panner-frontDivergence" param="surround.frontDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.frontDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.sideDivergence"/>
+					<knob id="panner-sideDivergence" param="surround.sideDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sideDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.rearDivergence"/>
+					<knob id="panner-rearDivergence" param="surround.rearDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.rearDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.heightDivergence"/>
+					<knob id="panner-heightDivergence" param="surround.heightDivergence" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.heightDivergence"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.lfe"/>
+					<knob id="panner-lfe" param="surround.lfe" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.lfe"/>
+				</div>
+				<div class="panner-parameter">
+					<span class="label" data-i18n="panner.sourceSize"/>
+					<knob id="panner-sourceSize" param="surround.sourceSize" min="0" max="100" default="0" step="0.5" unit="%" decimals="1" data-i18n-title="panner.sourceSize"/>
+				</div>
+			</div>
+			<div class="panner-row">
+				<button id="panner-reset" class="text" data-i18n="panner.reset" data-i18n-title="panner.resetTip">Reset</button>
+				<button id="panner-bypass" type="toggle" class="toggle text" param="panBypass" data-i18n="panner.bypass" data-i18n-title="panner.bypassTip">Bypass</button>
 			</div>
 		</div>
 	</div>
