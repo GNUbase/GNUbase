@@ -632,7 +632,7 @@ namespace gnubase::engine
 				channel.controllers.push_back({toSamples(project, start + controller.position) + delay, controller.type,
 					number, controller.value, midiChannel, controller.data, index, output,
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend,
-					id > midi::g_lastEventId});
+					id > midi::g_lastEventId, layer != nullptr});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 		}

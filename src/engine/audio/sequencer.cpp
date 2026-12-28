@@ -1636,11 +1636,21 @@ namespace gnubase::engine
 		// or the rest of it that didn't fit at the start of the next block.
 		m_stripChase->clear();
 		const bool intoStrip = sequence.chaseIntoStrip;
+		// A jump and a stop put the pedals to rest where the events arrive (ControlReset). With a feeder takeFeed
+		// follows that.
+		const auto restPedals = [this, &sequence]
+		{
+			if (!sequence.feeder && !keepsControls())
+				m_fedPedals = {};
+		};
 		if (!transport.playing)
 		{
 			endAll(0, out);
 			m_chaseNotes = false;
+			const bool stops = m_jumps.playing();
 			const bool located = m_jumps.stopped(transport.position); // a locate while stopped
+			if (stops || located)
+				restPedals();
 			// Return to Start may move the cursor on stop: a chase here must not undo MIDI > Reset.
 			if (!resetChase)
 			{
@@ -1670,6 +1680,7 @@ namespace gnubase::engine
 			if (m_jumps.plays(segment)) // a start, a locate or a cycle jump
 			{
 				endAll(segment.offset, out);
+				restPedals();
 				m_ended.fill(-1); // no release phase plays without its note
 				m_pass = segment.lap ? m_pass + 1 : 0;
 				findChased(sequence, segment.position, chase, false);
@@ -1751,8 +1762,11 @@ namespace gnubase::engine
 			}
 			else if (changing == at)
 			{
-				if (!out.add(controllerEvent(*controller, offset)))
+				const graph::ProcessEvent event = controllerEvent(*controller, offset);
+				if (!out.add(event))
 					return;
+				if (controller->layered)
+					followPedal(event);
 				++controller;
 			}
 			else if (m_chaseNotes)
@@ -1928,8 +1942,8 @@ namespace gnubase::engine
 				continue;
 			if (empty && scratch.touched < scratch.order.size())
 				scratch.order[scratch.touched++] = lane.kind;
-			chased = {
-				controller.position, controller.value, track, static_cast<uint8_t>(controller.number), chased.played};
+			chased = {controller.position, controller.value, track, static_cast<uint8_t>(controller.number),
+				chased.played, controller.layered};
 		}
 	}
 
@@ -1959,9 +1973,13 @@ namespace gnubase::engine
 						parameter.registered, parameter.channel, parameter.number, chased.value, offset)))
 					return false;
 			}
-			else if (!out.add(chasedEvent(kind, chased.number, chased.value, offset)))
+			else
 			{
-				return false;
+				const graph::ProcessEvent event = chasedEvent(kind, chased.number, chased.value, offset);
+				if (!out.add(event))
+					return false;
+				if (chased.layered)
+					followPedal(event);
 			}
 			scratch.chased[kind] = ChasedController();
 		}
@@ -2738,10 +2756,19 @@ namespace gnubase::engine
 			releaseLayer(m_layerDirect, m_direct);
 			m_layerSource = sequence.layerSource.get();
 		}
-		if (sequence.feeder && sequence.feeder.get() != m_fedBy)
+		if (sequence.feeder.get() != m_fedBy)
 		{
-			releaseLayer(m_layerPlayed, m_input);
-			sequence.feeder->m_jumps = m_jumps; // it plays on where this one is, without a jump to chase after
+			// The pedals that the one that goes holds, or its mute released, are up (takeFeed). One that the source's
+			// parts pressed in this sequence stays down, for the one that comes to release.
+			for (size_t channel = 0; channel < m_fedPedals.size(); ++channel)
+				for (size_t control = 0; control < m_fedPedals.at(channel).size(); ++control)
+					if (m_fedMuted || m_layerFed.pedals.test((channel * 128) + controlAtRest(control, 0, 0).key))
+						m_fedPedals.at(channel).at(control) = 0;
+			if (sequence.feeder)
+			{
+				releaseLayer(m_layerPlayed, m_input);
+				sequence.feeder->m_jumps = m_jumps; // it plays on where this one is, without a jump to chase after
+			}
 		}
 		if (m_layerSource == nullptr)
 			return;
@@ -2755,6 +2782,13 @@ namespace gnubase::engine
 				m_direct.add(event);
 	}
 
+	void MidiSequencer::followPedal(const graph::ProcessEvent& event) noexcept
+	{
+		std::array<uint32_t, 3>& pedals = m_fedPedals.at(event.channel & 15U);
+		if (const int control = controlIndex(event); control >= 0 && control < static_cast<int>(pedals.size()))
+			pedals.at(static_cast<size_t>(control)) = event.value;
+	}
+
 	void MidiSequencer::takeFeed(
 		const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept
 	{
@@ -2763,7 +2797,6 @@ namespace gnubase::engine
 			releaseLayer(m_layerFed, out); // the one that goes can't end them
 			m_fedBy = sequence.feeder.get();
 			m_fedMuted = false;
-			m_fedPedals = {};
 		}
 		if (!sequence.feeder)
 			return;
@@ -2788,7 +2821,7 @@ namespace gnubase::engine
 				const int control = controlIndex(*next);
 				const bool pedal = control >= 0 && control < static_cast<int>(m_fedPedals[0].size());
 				if (pedal && (graph::endsNotes(*next) || passesChannel(sequence.layer, next->channel)))
-					m_fedPedals.at(next->channel & 15U).at(static_cast<size_t>(control)) = next->value;
+					followPedal(*next);
 				if (m_fedMuted && (starts || pedal))
 					continue;
 				if (starts)

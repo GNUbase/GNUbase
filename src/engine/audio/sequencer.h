@@ -60,9 +60,10 @@ namespace gnubase::engine
 	{
 		int64_t position = std::numeric_limits<int64_t>::min(); // where it was; the minimum: none of its kind
 		uint32_t value = 0;
-		uint16_t track = 0;  // in MidiSequence::chase
-		uint8_t number = 0;  // the program's, which its kind doesn't hold
-		bool played = false; // one of its kind is at the position and plays there: not chased
+		uint16_t track = 0;   // in MidiSequence::chase
+		uint8_t number = 0;   // the program's, which its kind doesn't hold
+		bool played = false;  // one of its kind is at the position and plays there: not chased
+		bool layered = false; // RenderController::layered
 	};
 
 	// Audio-thread scratch of a chase, sized in setSequence by the kinds the sequence's chase tracks have (its
@@ -574,6 +575,8 @@ namespace gnubase::engine
 		// events, whose key switches come first at a sample.
 		void takeFeed(
 			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
+		// Keeps the value of a pedal that the source's parts play in m_fedPedals; other events change nothing.
+		void followPedal(const graph::ProcessEvent& event) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
 		// (MidiSequence::inputChannel); false if left out. A second note-on for a held key whose
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
@@ -636,7 +639,7 @@ namespace gnubase::engine
 			const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
 		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
 			uint8_t chase, bool stopped, bool skipParameters) noexcept;
-		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Sends a chased note's expression, after its note-on: of each kind the last point since the note's start, if
 		// none plays at the position and no event of the track's parts has changed it since (#1516). MIDI expressions
 		// that a whole channel shares may be another note's, and come with the first note that has them. Control
@@ -686,7 +689,8 @@ namespace gnubase::engine
 		LayerHolds m_layerFed; // what m_fedBy played that went on here
 		// The keys in m_layerFed whose notes the instrument ended, at a stop or as it went, before their note-offs.
 		std::bitset<g_notes> m_fedEnded;
-		// The pedals' values as m_fedBy left them, by MIDI channel and index in ControlBits, also while the lane mutes.
+		// The pedals' values as m_fedBy left them, by MIDI channel and index in ControlBits, also while the lane mutes;
+		// without a feeder as the source's parts in the layer's own sequence left them, for a feeder that comes later.
 		std::array<std::array<uint32_t, 3>, 16> m_fedPedals{};
 		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
 		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended

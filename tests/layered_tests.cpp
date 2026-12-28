@@ -1339,6 +1339,81 @@ TEST_CASE("automation lanes of the source play its layers", "[unit]")
 		CHECK(std::count(within.begin(), within.end(), std::array<int, 3>{g_beat, 64, 127}) == 1);
 		CHECK(std::count(within.begin(), within.end(), std::array<int, 3>{g_beat, 69, 127}) == 1);
 	}
+	SECTION("the mute, whose Read is switched on over a pedal that is down")
+	{
+		const Json sustain = {{{"position", 0}, {"number", 64}, {"value", 1.0}},
+			{{"position", g_beatTicks}, {"number", 64}, {"value", 0.0}}};
+		run(stack.client, "controller.add", {{"part", stack.part}, {"controllers", sustain}});
+		lane({{"type", "mute"}},
+			{{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks / 2}, {"value", 1.0}},
+				{{"position", 2 * g_beatTicks}, {"value", 0.0}}});
+		const Json lanes = run(stack.client, "automationLane.list");
+		const Json id = lanes.at("lanes").at(0).at("id");
+		const auto read = [&](bool on) { run(stack.client, "automationLane.set", {{"lane", id}, {"read", on}}); };
+		read(false);
+		// The sustain pedal's messages as {position, value} while it plays, with Read switched at each position.
+		const auto pedal = [&](int64_t from, const std::vector<std::pair<int64_t, bool>>& switches)
+		{
+			run(stack.client, "transport.stop");
+			run(stack.client, "transport.locate", {{"position", from}});
+			run(stack.client, "audio.render", {{"frames", 64}});
+			const int64_t start = run(stack.client, "audio.get").at("position").get<int64_t>() - from;
+			run(stack.client, "midi.capture", {{"start", true}});
+			run(stack.client, "transport.play");
+			int64_t at = from;
+			for (const auto& [position, on] : switches)
+			{
+				run(stack.client, "audio.render", {{"frames", position - at}});
+				read(on);
+				at = position;
+			}
+			run(stack.client, "audio.render", {{"frames", (3 * g_beat) - at}});
+			std::vector<std::pair<int64_t, int>> result;
+			const Json capture = run(stack.client, "midi.capture");
+			for (const Json& message : capture.at("captured"))
+				if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+					message.at("channel") == stack.channelOf(first) && bytes[0] == 0xB0 && bytes[1] == 64)
+					result.emplace_back(message.at("position").get<int64_t>() - start, bytes.at(2));
+			read(false);
+			return result;
+		};
+		using Pedal = std::vector<std::pair<int64_t, int>>;
+		// Whole blocks of 64 samples.
+		constexpr int64_t early = g_beat / 4 / 64 * 64;
+		constexpr int64_t late = (3 * g_beat) / 4 / 64 * 64;
+		if (!insert) // else the feeder plays all along
+		{
+			// Pressed by the chase, the pedal is known too.
+			for (const int64_t from : {int64_t{0}, int64_t{64}})
+			{
+				INFO("from " << from);
+				CHECK(pedal(from, {{early, true}}) == Pedal{{from, 127}, {g_beat / 2, 0}});
+				CHECK(pedal(from, {{late, true}}) == Pedal{{from, 127}, {late, 0}});
+				// Switched off and on again before the mute, the feeder that comes back knows it as well.
+				CHECK(pedal(from, {{early, true}, {early + 640, false}, {early + 1280, true}}) ==
+					Pedal{{from, 127}, {g_beat / 2, 0}});
+			}
+			// A stop lifts it, and without the chase nothing presses it again: the mute has none to release, nor to
+			// press after it.
+			run(stack.client, "settings.set", {{"key", "midi.chaseControllers"}, {"value", false}});
+			run(stack.client, "transport.stop");
+			run(stack.client, "transport.locate", {{"position", 0}});
+			run(stack.client, "transport.play");
+			run(stack.client, "audio.render", {{"frames", early}});
+			CHECK(pedal(late, {{late + 64, true}}).empty());
+			// A pedal of the layer's own part isn't the source's, whose mute leaves it alone.
+			run(stack.client, "midiPart.remove", {{"part", stack.part}});
+			const Json own =
+				run(stack.client, "midiPart.add", {{"track", first}, {"position", 0}, {"length", 4 * g_beatTicks}});
+			run(stack.client, "controller.add", {{"part", own.at("part").at("id")}, {"controllers", sustain}});
+			CHECK(pedal(0, {{early, true}}) == Pedal{{0, 127}, {g_beat, 0}});
+		}
+		else
+		{
+			CHECK(pedal(0, {{early, true}}) == Pedal{{0, 127}, {g_beat / 2, 0}});
+			CHECK(pedal(0, {{late, true}}) == Pedal{{0, 127}, {late, 0}});
+		}
+	}
 	SECTION("poly pressure, which moves with the layer's transposition, and pitch bend")
 	{
 		const ObjectId octave = stack.addLayer({{"channels", {1}}, {"transpose", 12}});

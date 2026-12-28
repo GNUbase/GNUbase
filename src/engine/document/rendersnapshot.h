@@ -213,6 +213,7 @@ namespace gnubase::engine
 		bool ramp = false;
 		double bend = 0.0;     // the ramp's curve, -1 to 1 (p. 1182)
 		bool repeated = false; // as RenderNote::repeated
+		bool layered = false;  // a layer's: from a part of its layered instrument's source, not one of its own
 	};
 
 	struct RenderPart

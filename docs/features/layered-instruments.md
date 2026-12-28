@@ -62,8 +62,9 @@ such an insert comes or goes, the notes that it played end. The feeder starts in
 selected in the source (`MidiSequencer::takeSlot`), and moves what is played in as the source's Live Input does. The
 notes play without their expression if the source or the layer bypasses it. A mute lane that mutes ends the layers'
 notes there, releases the pedals and lets no note start until it stops, where the pedals go down again as the source
-left them. The source's MIDI sends don't play the layers. A modulator that notes trigger follows the notes from before
-the inserts.
+left them. A feeder that comes while it plays, as when the lane's Read is switched on, takes over the pedals that the
+source's parts hold down in the layer's own sequence (`m_fedPedals`), so that the mute releases them too. The source's
+MIDI sends don't play the layers. A modulator that notes trigger follows the notes from before the inserts.
 
 A note whose velocity varies (velocity variance) passes the layer's velocity range and the modifiers of its own channel
 with the velocity it is drawn on each pass (`RenderNote::playsOn`).
