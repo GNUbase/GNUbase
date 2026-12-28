@@ -18,17 +18,20 @@ namespace gnubase::engine::midi
 	struct MpeOutputSetup
 	{
 		// Off: every event plays on its own MIDI channel. Lower zone: manager channel 1, the notes on channels 2 and
-		// up. Upper zone: manager channel 16, the notes on channels 15 and down.
+		// up. Upper zone: manager channel 16, the notes on channels 15 and down. Both: what plays on one of the upper
+		// zone's channels, 16 or a member channel, plays in the upper zone, all else in the lower one.
 		enum class Mode : uint8_t
 		{
 			Off,
 			Lower,
 			Upper,
+			Both,
 		};
 
 		Mode mode = Mode::Off;
-		int channels = 15;   // the zone's member channels, 1-15
-		int pitchRange = 48; // of the member channels' pitch bend, in semitones, 1-96
+		int channels = 15;     // the zone's member channels, 1-15; with both the lower zone's
+		int upperChannels = 7; // with both the upper zone's, 1-13; together they have at most 14
+		int pitchRange = 48;   // of the member channels' pitch bend, in semitones, 1-96
 
 		// From an mpeOutput value as midi.setPort and midi.portSettings have it, clamped; what it lacks has its
 		// default.
@@ -37,19 +40,36 @@ namespace gnubase::engine::midi
 		// In 32 bits, for the audio thread, and back.
 		uint32_t pack() const noexcept;
 		static MpeOutputSetup unpack(uint32_t packed) noexcept;
-		// MIDI channels, 0-15.
-		uint8_t managerChannel() const noexcept { return mode == Mode::Upper ? 15 : 0; }
-		uint8_t memberChannel(int index) const noexcept
+		// The channel, 0-15, on which a channel's control changes and pitch bend arrive at the port: its zone's manager
+		// channel, or itself when off.
+		uint8_t controlChannel(uint8_t channel) const noexcept
 		{
-			return static_cast<uint8_t>(mode == Mode::Upper ? 14 - index : 1 + index);
+			if (mode == Mode::Off)
+				return channel;
+			return mode == Mode::Upper || (mode == Mode::Both && channel >= 15 - upperChannels) ? g_upperManager : 0;
 		}
+		// How many member channels the zone with this manager channel has, 0 if there is no such zone.
+		int membersOf(uint8_t manager) const noexcept
+		{
+			if (manager == g_upperManager)
+				return mode == Mode::Both ? upperChannels : (mode == Mode::Upper ? channels : 0);
+			return mode == Mode::Lower || mode == Mode::Both ? channels : 0;
+		}
+		// Its member channels, 0-15, from the one next to the manager channel on.
+		static uint8_t memberChannel(uint8_t manager, int index) noexcept
+		{
+			return static_cast<uint8_t>(manager == g_upperManager ? 14 - index : 1 + index);
+		}
+
+		static constexpr uint8_t g_upperManager = 15; // the lower zone's is 0
 	};
 
 	// midi.setPort's mpeOutput parameter.
 	Json mpeOutputSchema();
 
 	// One output port's MPE zone (M1-100-UM, version 1.1): everything that plays to the port plays in it, whatever MIDI
-	// channel it is on.
+	// channel it is on. With both zones the MIDI channel chooses the zone (MpeOutputSetup::controlChannel), and each
+	// has its own channels.
 	//
 	// - Each sounding note gets a member channel to itself, where its tuning, pressure and brightness are pitch bend,
 	//   channel pressure and CC 74, all three also right before its note-on. Its poly pressure is channel pressure too,
@@ -57,7 +77,7 @@ namespace gnubase::engine::midi
 	// - When more notes sound than there are channels, the new one shares the channel with the fewest. The last note
 	//   that started there has the channel's expression; when it ends, the one before it gets it back.
 	// - A note's expression ends with its note-off, as MPE receivers ignore it from then on.
-	// - All other messages go to the manager channel.
+	// - All other messages go to the zone's manager channel.
 	//
 	// The audio thread's, but for set and configureAgain. No allocation; notes beyond g_maxVoices end the oldest.
 	class MpeOutput
@@ -88,13 +108,13 @@ namespace gnubase::engine::midi
 		void configureAgain() noexcept;
 
 		// Takes the setup that follow brings the port to. True if what plays to the port then goes to other channels,
-		// as a zone starts, ends or is the other one: what sounds outside the zone must end before follow, and the
-		// controls go back to rest.
+		// as a zone starts, ends, is the other one or gives channels to the other one: what sounds outside the zone
+		// must end before follow, and the controls go back to rest.
 		bool takeSetup() noexcept;
 		// Whether the port has a zone.
 		bool on() const noexcept { return m_setup.mode != MpeOutputSetup::Mode::Off; }
 		// The channel on which a channel's control changes and pitch bend arrive at the port.
-		uint8_t controlChannel(uint8_t channel) const noexcept { return on() ? m_setup.managerChannel() : channel; }
+		uint8_t controlChannel(uint8_t channel) const noexcept { return m_setup.controlChannel(channel); }
 		// Brings the port to its setup if that changed: ends its notes, takes back their expression, turns off a zone
 		// that is no more and sends the new one's MPE Configuration Message and pitch bend range. What finds no room
 		// comes with the next call, and nothing plays until then.
@@ -139,8 +159,8 @@ namespace gnubase::engine::midi
 		Voice* find(const void* source, const graph::ProcessEvent& event) noexcept;
 		void play(const Source& source, size_t index, Sink& sink) noexcept;
 		void noteOn(const Source& source, size_t index, Sink& sink) noexcept;
-		// The channel for a new note of the key.
-		uint8_t memberFor(uint8_t key) const noexcept;
+		// The channel for a new note of the key, in the zone with this manager channel.
+		uint8_t memberFor(uint8_t key, uint8_t manager) const noexcept;
 		// Whether the voice is the last one that started on its channel, whose expression the channel has.
 		bool leads(const Voice& voice) const noexcept;
 		static bool sendValue(const Voice& voice, int dimension, uint32_t offset, Sink& sink) noexcept;

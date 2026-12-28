@@ -14,7 +14,7 @@ namespace gnubase::engine::midi
 		using Type = graph::ProcessEvent::Type;
 		using Mode = MpeOutputSetup::Mode;
 
-		constexpr std::array<const char*, 3> g_modes = {"off", "lower", "upper"};
+		constexpr std::array<const char*, 4> g_modes = {"off", "lower", "upper", "both"};
 		constexpr uint8_t g_timbreController = 74;
 		// A note's expression until it has its own: no bend, no pressure and CC 74 at 64.
 		constexpr std::array<uint32_t, 3> g_neutral = {0x80000000U, 0, 0x80000000U};
@@ -63,14 +63,19 @@ namespace gnubase::engine::midi
 		for (size_t i = 0; i < g_modes.size(); ++i)
 			if (name == g_modes.at(i))
 				setup.mode = static_cast<Mode>(i);
-		setup.channels = std::clamp(json.value("channels", setup.channels), 1, 15);
+		// Both zones share 14 channels: the upper one keeps its own and the lower one gets at most the rest, as with
+		// MPE input (MpeSetup::fromJson).
+		setup.upperChannels = std::clamp(json.value("upperChannels", setup.upperChannels), 1, 13);
+		const int most = setup.mode == Mode::Both ? 14 - setup.upperChannels : 15;
+		setup.channels = std::clamp(json.value("channels", setup.channels), 1, most);
 		setup.pitchRange = std::clamp(json.value("pitchRange", setup.pitchRange), 1, 96);
 		return setup;
 	}
 
 	Json MpeOutputSetup::toJson() const
 	{
-		return {{"mode", g_modes.at(static_cast<size_t>(mode))}, {"channels", channels}, {"pitchRange", pitchRange}};
+		return {{"mode", g_modes.at(static_cast<size_t>(mode))}, {"channels", channels},
+			{"upperChannels", upperChannels}, {"pitchRange", pitchRange}};
 	}
 
 	uint32_t MpeOutputSetup::pack() const noexcept
@@ -79,7 +84,7 @@ namespace gnubase::engine::midi
 		if (mode == Mode::Off)
 			return 0;
 		return static_cast<uint32_t>(mode) | (static_cast<uint32_t>(channels) << 2U) |
-			(static_cast<uint32_t>(pitchRange) << 6U);
+			(static_cast<uint32_t>(pitchRange) << 6U) | (static_cast<uint32_t>(upperChannels) << 13U);
 	}
 
 	MpeOutputSetup MpeOutputSetup::unpack(uint32_t packed) noexcept
@@ -90,14 +95,16 @@ namespace gnubase::engine::midi
 		setup.mode = static_cast<Mode>(packed & 3U);
 		setup.channels = static_cast<int>((packed >> 2U) & 15U);
 		setup.pitchRange = static_cast<int>((packed >> 6U) & 127U);
+		setup.upperChannels = static_cast<int>((packed >> 13U) & 15U);
 		return setup;
 	}
 
 	Json mpeOutputSchema()
 	{
 		return Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-			"mode": {"type": "string", "enum": ["off", "lower", "upper"]},
+			"mode": {"type": "string", "enum": ["off", "lower", "upper", "both"]},
 			"channels": {"type": "integer", "minimum": 1, "maximum": 15},
+			"upperChannels": {"type": "integer", "minimum": 1, "maximum": 13},
 			"pitchRange": {"type": "integer", "minimum": 1, "maximum": 96}}})");
 	}
 
@@ -116,7 +123,11 @@ namespace gnubase::engine::midi
 	bool MpeOutput::takeSetup() noexcept
 	{
 		m_taken = m_wanted.load(std::memory_order_relaxed);
-		return MpeOutputSetup::unpack(static_cast<uint32_t>(m_taken)).mode != m_setup.mode;
+		const MpeOutputSetup to = MpeOutputSetup::unpack(static_cast<uint32_t>(m_taken));
+		for (uint8_t channel = 0; channel < 16; ++channel)
+			if (to.controlChannel(channel) != m_setup.controlChannel(channel))
+				return true;
+		return false;
 	}
 
 	void MpeOutput::follow(Sink& sink) noexcept
@@ -150,21 +161,25 @@ namespace gnubase::engine::midi
 				if (!sendValue(rest, dimension, 0, sink))
 					return false;
 		}
-		if (on() && to.mode != m_setup.mode)
+		constexpr std::array<uint8_t, 2> managers = {0, MpeOutputSetup::g_upperManager};
+		for (const uint8_t manager : managers)
+			if (m_setup.membersOf(manager) > 0 && to.membersOf(manager) == 0 &&
+				(!registered(manager, 6, 0, sink) || !noParameter(manager, sink)))
+				return false;
+		// A device takes the channels that a zone's message claims from the other zone (2.1). With both, the second
+		// message brings the other zone to its own number again, and as they fit together, takes none from the first.
+		for (const uint8_t manager : managers)
 		{
-			const uint8_t manager = m_setup.managerChannel();
-			if (!registered(manager, 6, 0, sink) || !noParameter(manager, sink))
+			const int members = to.membersOf(manager);
+			if (members == 0)
+				continue;
+			if (!registered(manager, 6, members, sink) || !noParameter(manager, sink))
 				return false;
+			// The configuration message sets the member channels' range to 48, but not on every device.
+			for (int i = 0; i < members; ++i)
+				if (!registered(MpeOutputSetup::memberChannel(manager, i), 0, to.pitchRange, sink))
+					return false;
 		}
-		if (to.mode == Mode::Off)
-			return true;
-		const uint8_t manager = to.managerChannel();
-		if (!registered(manager, 6, to.channels, sink) || !noParameter(manager, sink))
-			return false;
-		// The configuration message sets the member channels' range to 48, but not on every device.
-		for (int i = 0; i < to.channels; ++i)
-			if (!registered(to.memberChannel(i), 0, to.pitchRange, sink))
-				return false;
 		return true;
 	}
 
@@ -284,7 +299,7 @@ namespace gnubase::engine::midi
 		case Type::Program:
 		{
 			graph::ProcessEvent zone = event;
-			zone.channel = m_setup.managerChannel();
+			zone.channel = controlChannel(event.channel);
 			sink.play(zone);
 			break;
 		}
@@ -303,7 +318,7 @@ namespace gnubase::engine::midi
 			sounding->ending = true; // its note-off would end both
 			endVoices(note.offset, sink);
 		}
-		const uint8_t member = memberFor(note.key);
+		const uint8_t member = memberFor(note.key, controlChannel(note.channel));
 		// One channel can't hold a key twice.
 		for (size_t i = 0; i < m_voiceCount; ++i)
 			if (m_voices.at(i).member == member && m_voices.at(i).key == note.key)
@@ -342,7 +357,7 @@ namespace gnubase::engine::midi
 		m_voices.at(m_voiceCount++) = voice;
 	}
 
-	uint8_t MpeOutput::memberFor(uint8_t key) const noexcept
+	uint8_t MpeOutput::memberFor(uint8_t key, uint8_t manager) const noexcept
 	{
 		std::array<size_t, 16> notes{};
 		std::array<bool, 16> holdsKey{};
@@ -363,10 +378,10 @@ namespace gnubase::engine::midi
 			return std::tuple(
 				holdsKey.at(channel), notes.at(channel), !repeats, repeats ? ~member.lastOff : member.lastOff);
 		};
-		uint8_t best = m_setup.memberChannel(0);
-		for (int i = 1; i < m_setup.channels; ++i)
-			if (order(m_setup.memberChannel(i)) < order(best))
-				best = m_setup.memberChannel(i);
+		uint8_t best = MpeOutputSetup::memberChannel(manager, 0);
+		for (int i = 1; i < m_setup.membersOf(manager); ++i)
+			if (const uint8_t channel = MpeOutputSetup::memberChannel(manager, i); order(channel) < order(best))
+				best = channel;
 		return best;
 	}
 
