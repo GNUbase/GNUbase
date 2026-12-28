@@ -573,6 +573,7 @@ TEST_CASE("a disk thread stops after the read it is in when told to stop (#3228)
 	const std::shared_ptr<GatedReader::State> state = std::make_shared<GatedReader::State>();
 	auto streamer = std::make_unique<DiskStreamer>(1);
 	std::vector<std::shared_ptr<DiskStream>> streams;
+	streams.reserve(4);
 	for (int i = 0; i < 4; ++i)
 		streams.push_back(streamer->open(std::make_unique<GatedReader>(state), 48000.0, settings));
 	{
