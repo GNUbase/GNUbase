@@ -273,7 +273,7 @@ TEST_CASE("midiDevice.set refuses a structure that can't be", "[integration]")
 	CHECK_THAT(refusedMessage([](Json& each) { each["checksumFrom"] = 10; }), ContainsSubstring("checksum"));
 	CHECK_THAT(refusedMessage([](Json& each) { each["values"][3]["byte"] = 10; }), ContainsSubstring("outside"));
 	CHECK_THAT(refusedMessage([](Json& each) { each["values"][3]["byte"] = 8; }), ContainsSubstring("overlaps"));
-	CHECK_THAT(refusedMessage([](Json& each) { each["values"][0]["bitOffset"] = 1; }), ContainsSubstring("7 bits"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["values"][0]["bitOffset"] = 4; }), ContainsSubstring("7 bits"));
 	CHECK_THAT(rack.refused({{"sysexMessages", {message, message}}}), ContainsSubstring("DataSet1"));
 	CHECK(!rack.set(Json::object()).contains("nodes"));
 }
@@ -296,13 +296,9 @@ TEST_CASE(
 	rack.run("midiDevice.sendControl", move("Knob", 100));
 	CHECK(rack.take(1) == Bytes{{0xB9, 7, 100}});
 	CHECK(values() == Json{{"Knob", 100}, {"Fader", 100}, {"Mute", 100}, {"Cutoff", 0}});
-	std::vector<std::string> moved;
-	for (int i = 0; i < 3; ++i)
-		moved.push_back(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged")
-				.value_or(Json{{"control", ""}})
-				.at("control")
-				.get<std::string>());
-	CHECK(moved == std::vector<std::string>{"Fader", "Knob", "Mute"});
+	for (const char* control : {"Fader", "Knob", "Mute"})
+		CHECK(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged") ==
+			Json{{"device", "Rack"}, {"panel", "Main"}, {"control", control}, {"value", 100}});
 	// The range is the parameter's.
 	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Fader", 101)), ContainsSubstring("range"));
 	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Mute", 50)), ContainsSubstring("min or its max"));

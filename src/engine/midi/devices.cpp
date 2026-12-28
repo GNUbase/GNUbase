@@ -270,7 +270,7 @@ namespace gnubase::engine::midi
 			}
 			for (const Json& snapshot : device.value("snapshots", Json::array()))
 			{
-				pugi::xml_node snapshotElement = to.append_child("Snapshot");
+				const pugi::xml_node snapshotElement = to.append_child("Snapshot");
 				writeAttributes(snapshotElement, snapshot);
 				writeValues(snapshotElement, "ParameterValue", "node", snapshot.value("parameters", Json::object()));
 				writeValues(snapshotElement, "ControlValue", "panel", snapshot.value("controls", Json::object()));

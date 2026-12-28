@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <functional>
 #include <set>
 #include <string_view>
@@ -203,17 +204,17 @@ namespace gnubase::engine::midi
 			std::vector<int> used(bytes.size());
 			for (const Json& value : listOf(message, "values"))
 			{
-				const std::string of = " of " + title;
-				const auto name = value.at("name").get<std::string>();
+				const auto refuse = [&](const char* why)
+				{ throw CommandError("the value " + value.at("name").get<std::string>() + " of " + title + why); };
 				if (std::min(value.value("bitsPerByte", 7), value.value("bits", 7)) + value.value("bitOffset", 0) > 7)
-					throw CommandError("the value " + name + of + " doesn't fit into a byte's 7 bits");
+					refuse(" doesn't fit into a byte's 7 bits");
 				for (const ValuePart& part : partsOf(value))
 				{
 					if (part.byte < 1 || part.byte > last)
-						throw CommandError("the value " + name + of + " is outside the message");
+						refuse(" is outside the message");
 					int& taken = used.at(static_cast<size_t>(part.byte));
 					if ((taken & part.mask) != 0)
-						throw CommandError("the value " + name + of + " overlaps another one");
+						refuse(" overlaps another one");
 					taken |= part.mask;
 				}
 			}
@@ -457,7 +458,7 @@ namespace gnubase::engine::midi
 			const std::string formula = formulaOf(parameter, messageValues, i);
 			const double result = Formula(formula, lookup).value();
 			const int most = (1 << messageValue.value("bits", 7)) - 1;
-			if (!(result >= 0 && result <= most))
+			if (std::isnan(result) || result < 0 || result > most)
 				throw CommandError("the value " + messageValue.at("name").get<std::string>() + " of " + title +
 					" is outside 0 to " + std::to_string(most));
 			const auto whole = static_cast<unsigned>(result);

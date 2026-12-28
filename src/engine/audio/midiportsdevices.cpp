@@ -15,7 +15,7 @@ namespace gnubase::engine
 	namespace
 	{
 		// The element of list with the name, whose kind of names the error, e.g. "Rack has no panel Filter".
-		const Json& named(const Json& list, const std::string& name, const char* kind, const std::string& of)
+		Json named(const Json& list, const std::string& name, const char* kind, const std::string& of)
 		{
 			const auto found =
 				std::find_if(list.begin(), list.end(), [&name](const Json& each) { return each.at("name") == name; });
@@ -166,7 +166,7 @@ namespace gnubase::engine
 		const Json device = this->device(name);
 		const Json panel =
 			midi::resolvedPanel(device, named(device.value("panels", Json::array()), panelName, "panel", name));
-		const Json& control = named(panel.at("controls"), controlName, "control", "the panel");
+		const Json control = named(panel.at("controls"), controlName, "control", "the panel");
 		const bool assigned = control.contains("parameter");
 		if (!assigned && !control.contains("controller"))
 			throw CommandError("a label or a background sends nothing");
