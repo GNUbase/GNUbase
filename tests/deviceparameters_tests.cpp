@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A MIDI device's structure (#877, the separate document MIDI Devices pp. 7-8, 21-32): nodes with variables and
+// parameters that send controllers and SysEx messages, controls assigned to them, and snapshots of their values.
+#include "engine/engine.h"
+#include "platform/audio/device.h"
+#include "platform/hosttime.h"
+#include "platform/midi/dummyport.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	using Bytes = std::vector<std::vector<int>>;
+
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> list(std::unique_ptr<gnubase::midi::Backend> backend)
+	{
+		std::vector<std::unique_ptr<gnubase::midi::Backend>> backends;
+		backends.push_back(std::move(backend));
+		return backends;
+	}
+
+	// An engine with the installed device "Rack" on the dummy loopback "Synth", and the messages that arrive there.
+	struct Rack
+	{
+		Rack() : Rack(std::make_unique<gnubase::midi::DummyBackend>()) {}
+
+		explicit Rack(std::unique_ptr<gnubase::midi::DummyBackend> dummy)
+			: backend(*dummy), engine(gnubase::audio::makeBackends(), {}, list(std::move(dummy)))
+		{
+			backend.addLoopback("Synth");
+			run("midiDevice.install", {{"name", "Rack"}});
+			run("midi.setPort", {{"backend", "dummy"}, {"id", "Synth"}, {"input", true}, {"visible", false}});
+			input = backend.openInput("Synth",
+				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+				{
+					const std::scoped_lock lock(mutex);
+					arrived.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+				});
+			set({{"output", "dummy/out/Synth"}});
+		}
+
+		Json run(const std::string& command, Json parameters)
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " failed: " << result.error);
+			REQUIRE(result.ok());
+			return result.value;
+		}
+
+		std::string reject(const std::string& command, Json parameters)
+		{
+			const Result result = client.call(command, std::move(parameters));
+			INFO(command << " succeeded: " << result.value.dump());
+			REQUIRE(!result.ok());
+			return result.error;
+		}
+
+		static Json change(const Json& parts)
+		{
+			Json parameters = {{"name", "Rack"}, {"banks", Json::array()}};
+			parameters.update(parts);
+			return parameters;
+		}
+
+		Json set(const Json& parts) { return run("midiDevice.set", change(parts)).at("device"); }
+		std::string refused(const Json& parts) { return reject("midiDevice.set", change(parts)); }
+
+		// The bytes that a parameter's message has.
+		std::vector<int> message(const std::string& node, const std::string& parameter, int value)
+		{
+			return run("midiDevice.parameterMessage",
+				{{"device", "Rack"}, {"node", node}, {"parameter", parameter}, {"value", value}})
+				.at("bytes")
+				.get<std::vector<int>>();
+		}
+
+		// The messages that arrived since the last call, once there are count of them, at most 10 s.
+		Bytes take(size_t count)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			for (;;)
+			{
+				{
+					const std::scoped_lock lock(mutex);
+					if (arrived.size() >= count || std::chrono::steady_clock::now() > deadline)
+						return std::exchange(arrived, {});
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		}
+
+		gnubase::midi::DummyBackend& backend;
+		Engine engine;
+		Client client{engine};
+		std::mutex mutex;
+		Bytes arrived;
+		std::unique_ptr<gnubase::midi::Input> input; // before what its receiver fills goes
+	};
+
+	// The document's tutorial (pp. 28-32): one SysEx message, whose device id, part and data parameters set.
+	Json tutorialMessage()
+	{
+		return {{"name", "DataSet1"}, {"bytes", {0xF0, 0x41, 0x10, 0x6A, 0x12, 0, 0, 0, 0, 0, 0, 0xF7}},
+			{"checksum", "roland"},
+			{"values",
+				{{{"name", "DevID"}, {"byte", 2}, {"bits", 4}}, {{"name", "Address3"}, {"byte", 7}},
+					{{"name", "Address4"}, {"byte", 8}}, {{"name", "Data"}, {"byte", 9}}}}};
+	}
+
+	Json tutorialNodes()
+	{
+		const Json scale = {{"name", "C"}, {"default", 64}, {"sysex", "DataSet1"},
+			{"values", {{"DevID", "DevID"}, {"Address3", "Part+15"}, {"Address4", "0"}}}};
+		Json next = scale;
+		next["name"] = "D";
+		next["values"]["Address4"] = "2 * (3 - 2)";
+		return {{{"path", ""}, {"variables", {{"DevID", 0}}}},
+			{{"path", "Scale Tune 1"}, {"variables", {{"Part", 1}}}, {"parameters", {scale, next}}},
+			{{"path", "Scale Tune 2"}, {"variables", {{"Part", 2}}}, {"sameAs", "Scale Tune 1"}},
+			{{"path", "Drums"}, {"channel", 10}},
+			{{"path", "Drums/Kick"}, {"parameters", {{{"name", "Level"}, {"controller", 7}, {"max", 100}}}}}};
+	}
+}
+
+TEST_CASE("a MIDI device's parameters send controllers and SysEx messages with their formulas", "[integration]")
+{
+	Rack rack;
+	const Json nodes = tutorialNodes();
+	const Json messages = Json::array({tutorialMessage()});
+	const Json device = rack.set({{"nodes", nodes}, {"sysexMessages", messages}});
+	CHECK(device.at("nodes") == nodes);
+	CHECK(rack.set(Json::object()).at("sysexMessages") == messages); // kept when left out
+
+	const auto set = [&](const std::string& node, const std::string& parameter, int value)
+	{
+		return rack.run("midiDevice.setParameter",
+			{{"device", "Rack"}, {"node", node}, {"parameter", parameter}, {"value", value}});
+	};
+	// The part's address comes from its variable, the device id from the device's; Roland's checksum of the address
+	// and data. The second node shares the first one's parameters, at values of its own.
+	CHECK(set("Scale Tune 1", "C", 64) == Json{{"sent", true}});
+	set("Scale Tune 2", "D", 1);
+	set("Drums/Kick", "Level", 99); // on the channel of the node above
+	CHECK(rack.take(3) ==
+		Bytes{{0xF0, 0x41, 0x10, 0x6A, 0x12, 0, 0, 0x10, 0, 0x40, 0x30, 0xF7},
+			{0xF0, 0x41, 0x10, 0x6A, 0x12, 0, 0, 0x11, 2, 1, 0x6C, 0xF7}, {0xB9, 7, 99}});
+	CHECK(rack.run("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes") ==
+		Json{{"", Json::object()}, {"Scale Tune 1", {{"C", 64}, {"D", 64}}}, {"Scale Tune 2", {{"C", 64}, {"D", 1}}},
+			{"Drums", Json::object()}, {"Drums/Kick", {{"Level", 99}}}});
+
+	// A preview sends nothing, and shows the value the parameter has without one.
+	CHECK(rack.message("Scale Tune 1", "C", 0).at(10) == 0x70);
+	CHECK(rack.run("midiDevice.parameterMessage", {{"device", "Rack"}, {"node", "Drums/Kick"}, {"parameter", "Level"}})
+			  .at("bytes") == Json({0xB9, 7, 99}));
+	CHECK(rack.take(0).empty());
+
+	// Values outside the range, and nodes and parameters it doesn't have.
+	const auto refused = [&](const std::string& node, const std::string& parameter, int value)
+	{
+		return rack.reject("midiDevice.setParameter",
+			{{"device", "Rack"}, {"node", node}, {"parameter", parameter}, {"value", value}});
+	};
+	CHECK_THAT(refused("Drums/Kick", "Level", 101), ContainsSubstring("range"));
+	CHECK_THAT(refused("Drums/Kick", "Pan", 1), ContainsSubstring("Drums/Kick has no parameter Pan"));
+	CHECK_THAT(refused("Other", "C", 1), ContainsSubstring("Other has no parameter C"));
+
+	// A formula may name a variable that comes later (p. 31), but nothing is sent or kept until it is there.
+	Json without = nodes;
+	without[0].erase("variables");
+	rack.set({{"nodes", without}});
+	CHECK_THAT(refused("Scale Tune 1", "C", 3), ContainsSubstring("names DevID"));
+	CHECK(rack.run("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("Scale Tune 1").at("C") == 64);
+	// A value its bits can't hold.
+	Json large = nodes;
+	large[0]["variables"]["DevID"] = 16;
+	rack.set({{"nodes", large}});
+	CHECK_THAT(refused("Scale Tune 1", "C", 3), ContainsSubstring("outside 0 to 15"));
+
+	// Without an output it keeps the value and says that it sent nothing.
+	rack.set({{"nodes", nodes}, {"output", ""}});
+	CHECK(set("Scale Tune 1", "C", 5) == Json{{"sent", false}});
+	CHECK(rack.run("midiDevice.parameterValues", {{"device", "Rack"}}).at("nodes").at("Scale Tune 1").at("C") == 5);
+	CHECK(!rack.set({{"nodes", Json::array()}, {"sysexMessages", Json::array()}}).contains("nodes"));
+}
+
+TEST_CASE("a SysEx message's values take the bits they are given", "[integration]")
+{
+	// The document's examples, pp. 26-27: a value of eight bits, four in each of two bytes, and two values in one byte.
+	Rack rack;
+	const auto message = [&](const Json& values, const Json& formulas, int value)
+	{
+		rack.set({{"sysexMessages",
+					  Json::array({{{"name", "M"}, {"bytes", {0xF0, 0x23, 0x12, 0x6B, 1, 2, 0, 0, 0xF7}},
+						  {"values", values}}})},
+			{"nodes",
+				Json::array({{{"path", ""},
+					{"parameters",
+						{{{"name", "P"}, {"sysex", "M"}, {"max", 255}, {"values", formulas}},
+							{{"name", "Phase"}, {"controller", 1}, {"default", 5}}}}}})}});
+		const std::vector<int> bytes = rack.message("", "P", value);
+		return std::vector<int>{bytes.at(6), bytes.at(7)};
+	};
+	const Json none = Json::object();
+	Json sample = {{"name", "Sample NR"}, {"byte", 7}, {"bits", 8}, {"bitsPerByte", 4}};
+	CHECK(message(Json::array({sample}), none, 0xAB) == std::vector<int>{0x0A, 0x0B});
+	sample["byte"] = 6;
+	sample["lowFirst"] = true;
+	CHECK(message(Json::array({sample}), none, 0xAB) == std::vector<int>{0x0B, 0x0A});
+	const Json type = {{"name", "LFO Type"}, {"byte", 6}, {"bits", 3}, {"bitOffset", 4}};
+	const Json phase = {{"name", "LFO Phase"}, {"byte", 6}, {"bits", 4}};
+	// x goes to the last value without a formula; another one names a parameter of the node, at the value it has.
+	CHECK(message({phase, type}, {{"LFO Phase", "2*Phase - 1"}}, 3) == std::vector<int>{0x39, 0});
+	CHECK(message({type, phase}, none, 3) == std::vector<int>{0x03, 0});
+}
+
+TEST_CASE("midiDevice.set refuses a structure that can't be", "[integration]")
+{
+	Rack rack;
+	const Json nodes = tutorialNodes();
+	const Json message = tutorialMessage();
+	const auto refusedNodes = [&](const auto& change)
+	{
+		Json changed = nodes;
+		change(changed);
+		return rack.refused({{"nodes", changed}, {"sysexMessages", Json::array({message})}});
+	};
+	CHECK_THAT(refusedNodes([](Json& each) { each.push_back(each[3]); }), ContainsSubstring("two nodes Drums"));
+	CHECK_THAT(refusedNodes([](Json& each) { each.erase(3); }), ContainsSubstring("needs its parent Drums"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[3]["path"] = "Drums/"; }), ContainsSubstring("needs a name"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[2]["sameAs"] = "Scale Tune 2"; }), ContainsSubstring("can't have"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[2]["parameters"] = each[1]["parameters"]; }),
+		ContainsSubstring("none of its own"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["variables"]["2nd"] = 1; }), ContainsSubstring("letters"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["variables"]["x"] = 1; }), ContainsSubstring("other than x"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["parameters"][1]["name"] = "C"; }), ContainsSubstring("twice"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["parameters"][0]["controller"] = 1; }),
+		ContainsSubstring("either a controller or a SysEx message"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["parameters"][0]["sysex"] = "Other"; }),
+		ContainsSubstring("SysEx message Other"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["parameters"][0]["values"]["Other"] = "1"; }),
+		ContainsSubstring("a formula for Other"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[1]["parameters"][0]["default"] = 128; }),
+		ContainsSubstring("min <= default <= max"));
+	CHECK_THAT(refusedNodes([](Json& each) { each[4]["parameters"][0]["max"] = 128; }), ContainsSubstring("0 to 127"));
+	for (const char* formula : {"", "1+", "(1", "1 2", "Part/2", "*2", "1)", "1.5"})
+	{
+		INFO(formula);
+		CHECK_THAT(refusedNodes([&](Json& each) { each[1]["parameters"][0]["values"]["Address3"] = formula; }),
+			ContainsSubstring("can't be read"));
+	}
+
+	const auto refusedMessage = [&](const auto& change)
+	{
+		Json changed = message;
+		change(changed);
+		return rack.refused({{"sysexMessages", Json::array({changed})}});
+	};
+	CHECK_THAT(refusedMessage([](Json& each) { each["bytes"][0] = 0x41; }), ContainsSubstring("F0 first"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["bytes"][1] = 0x80; }), ContainsSubstring("up to 7F"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["checksumFrom"] = 10; }), ContainsSubstring("checksum"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["values"][3]["byte"] = 10; }), ContainsSubstring("outside"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["values"][3]["byte"] = 8; }), ContainsSubstring("overlaps"));
+	CHECK_THAT(refusedMessage([](Json& each) { each["values"][0]["bitOffset"] = 1; }), ContainsSubstring("7 bits"));
+	CHECK_THAT(rack.refused({{"sysexMessages", {message, message}}}), ContainsSubstring("DataSet1"));
+	CHECK(!rack.set(Json::object()).contains("nodes"));
+}
+
+TEST_CASE(
+	"controls assigned to one parameter of a MIDI device move together, and snapshots restore them", "[integration]")
+{
+	Rack rack;
+	const Json panel = {{"name", "Main"}, {"channel", 2},
+		{"controls",
+			{{{"name", "Knob"}, {"node", "Drums/Kick"}, {"parameter", "Level"}},
+				{{"name", "Fader"}, {"kind", "fader"}, {"node", "Drums/Kick"}, {"parameter", "Level"}},
+				{{"name", "Mute"}, {"kind", "switch"}, {"node", "Drums/Kick"}, {"parameter", "Level"}},
+				{{"name", "Cutoff"}, {"controller", 74}}}}};
+	rack.set({{"nodes", tutorialNodes()}, {"sysexMessages", {tutorialMessage()}}, {"panels", {panel}}});
+	const auto move = [&](const std::string& control, int value)
+	{ return Json{{"device", "Rack"}, {"panel", "Main"}, {"control", control}, {"value", value}}; };
+	const auto values = [&]
+	{ return rack.run("midiDevice.panelValues", {{"device", "Rack"}}).at("panels").at("Main"); };
+	rack.run("midiDevice.sendControl", move("Knob", 100));
+	CHECK(rack.take(1) == Bytes{{0xB9, 7, 100}});
+	CHECK(values() == Json{{"Knob", 100}, {"Fader", 100}, {"Mute", 100}, {"Cutoff", 0}});
+	std::vector<std::string> moved;
+	for (int i = 0; i < 3; ++i)
+		moved.push_back(gnubase::test::waitForEvent(rack.client, "midiDevice.controlChanged")
+				.value_or(Json{{"control", ""}})
+				.at("control")
+				.get<std::string>());
+	CHECK(moved == std::vector<std::string>{"Fader", "Knob", "Mute"});
+	// The range is the parameter's.
+	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Fader", 101)), ContainsSubstring("range"));
+	CHECK_THAT(rack.reject("midiDevice.sendControl", move("Mute", 50)), ContainsSubstring("min or its max"));
+
+	// A snapshot of the device has its parameters and the controls without one; a node's has only the node's. Storing
+	// one again replaces it.
+	rack.run("midiDevice.sendControl", move("Cutoff", 20));
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Kit"}, {"node", "Drums"}});
+	rack.run("midiDevice.sendControl", move("Cutoff", 30));
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.take(2);
+	const Json device = rack.set(Json::object());
+	REQUIRE(device.at("snapshots").size() == 2);
+	CHECK(device.at("snapshots")[0].at("controls") == Json{{"Main", {{"Cutoff", 30}}}});
+	CHECK(device.at("snapshots")[1] ==
+		Json{{"name", "Kit"}, {"node", "Drums"},
+			{"parameters", {{"Drums", Json::object()}, {"Drums/Kick", {{"Level", 100}}}}}});
+	CHECK_THAT(rack.reject("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "A"}, {"node", "Other"}}),
+		ContainsSubstring("no node Other"));
+
+	rack.run("midiDevice.sendControl", move("Knob", 1));
+	rack.run("midiDevice.sendControl", move("Cutoff", 2));
+	rack.take(2);
+	CHECK(rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Kit"}}) == Json{{"sent", true}});
+	CHECK(rack.take(1) == Bytes{{0xB9, 7, 100}});
+	CHECK(values() == Json{{"Knob", 100}, {"Fader", 100}, {"Mute", 100}, {"Cutoff", 2}});
+	rack.run("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	const Bytes all = rack.take(6);
+	REQUIRE(all.size() == 6); // four SysEx parameters, the kick's level and the controller
+	CHECK(all[4] == std::vector<int>{0xB9, 7, 100});
+	CHECK(all[5] == std::vector<int>{0xB1, 74, 30});
+	CHECK(values().at("Cutoff") == 30);
+	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Other"}}),
+		ContainsSubstring("no snapshot Other"));
+
+	// A control's parameter has to be there, and the control has no controller or range of its own.
+	CHECK_THAT(rack.refused({{"nodes", Json::array()}}), ContainsSubstring("Knob of Main is assigned to"));
+	Json both = panel;
+	both["controls"][0]["controller"] = 1;
+	CHECK_THAT(rack.refused({{"panels", {both}}}), ContainsSubstring("range of its own"));
+
+	// Export Setup and Import Setup carry all of it.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	Json imported = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0);
+	for (const char* part : {"panels", "nodes", "sysexMessages"})
+		CHECK(imported.at(part) == device.at(part));
+	// Nodes without parameters have no values to write.
+	CHECK(imported.at("snapshots")[0].at("controls") == device.at("snapshots")[0].at("controls"));
+	CHECK(imported.at("snapshots")[1].at("parameters") == Json{{"Drums/Kick", {{"Level", 100}}}});
+}

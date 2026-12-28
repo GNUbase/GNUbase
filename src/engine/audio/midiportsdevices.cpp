@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The part of MidiPorts that plays MIDI devices (#877, docs/features/midi-devices.md): the values of their panels'
+// controls and of their parameters since the start, sent to the device's output, and snapshots of them.
+#include "engine/audio/midiports.h"
+#include "engine/engine.h"
+#include "engine/midi/deviceparameters.h"
+#include "engine/settings/usersettings.h"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+
+namespace gnubase::engine
+{
+	namespace
+	{
+		// The element of list with the name, whose kind of names the error, e.g. "Rack has no panel Filter".
+		const Json& named(const Json& list, const std::string& name, const char* kind, const std::string& of)
+		{
+			const auto found =
+				std::find_if(list.begin(), list.end(), [&name](const Json& each) { return each.at("name") == name; });
+			if (found == list.end())
+				throw CommandError(of + " has no " + kind + " " + name);
+			return *found;
+		}
+
+		bool inRange(const Json& ranged, int value)
+		{
+			return value >= ranged.value("min", 0) && value <= ranged.value("max", 127);
+		}
+
+		// Whether the control (or its parameter's) range has the value: a switch sends its min or its max only.
+		bool canSend(const Json& control, int value)
+		{
+			if (control.value("kind", std::string()) == "switch")
+				return value == control.value("min", 0) || value == control.value("max", 127);
+			return inRange(control, value);
+		}
+
+		// The value kept, or the default if there is none or the range has changed since.
+		int valueOf(const Json& ranged, const Json& kept, bool (*fits)(const Json&, int))
+		{
+			const int start = ranged.value("default", ranged.value("min", 0));
+			const int value = kept.value(ranged.at("name").get<std::string>(), start);
+			return fits(ranged, value) ? value : start;
+		}
+
+		// The values of a node's parameters by name; kept are the device's kept ones by node.
+		Json nodeValues(const Json& device, const std::string& node, const Json& kept)
+		{
+			Json values = Json::object();
+			const Json ofNode = kept.value(node, Json::object());
+			for (const Json& parameter : midi::deviceParameters(device, node))
+				values[parameter.at("name").get<std::string>()] = valueOf(parameter, ofNode, inRange);
+			return values;
+		}
+
+		// The nodes' values: what is kept, else their defaults.
+		Json deviceValues(const Json& device, const Json& kept)
+		{
+			Json nodes = Json::object();
+			for (const Json& node : device.value("nodes", Json::array()))
+			{
+				const auto path = node.at("path").get<std::string>();
+				nodes[path] = nodeValues(device, path, kept);
+			}
+			return nodes;
+		}
+
+		// The controls' values: those of their parameters, or what is kept of controls without one, else their
+		// defaults.
+		Json controlValues(const Json& device, const Json& keptControls, const Json& keptParameters)
+		{
+			const Json parameters = deviceValues(device, keptParameters);
+			Json panels = Json::object();
+			for (const Json& panel : device.value("panels", Json::array()))
+			{
+				const auto name = panel.at("name").get<std::string>();
+				const Json kept = keptControls.value(name, Json::object());
+				Json values = Json::object();
+				for (const Json& control : panel.at("controls"))
+				{
+					const auto controlName = control.at("name").get<std::string>();
+					if (control.contains("parameter"))
+					{
+						const Json node = parameters.value(control.value("node", std::string()), Json::object());
+						if (const auto value = node.find(control.at("parameter").get<std::string>());
+							value != node.end())
+							values[controlName] = *value;
+					}
+					else if (control.contains("controller")) // else a label or a background
+					{
+						values[controlName] = valueOf(control, kept, canSend);
+					}
+				}
+				panels[name] = std::move(values);
+			}
+			return panels;
+		}
+
+		std::vector<uint8_t> controllerMessage(const Json& panel, const Json& control, int value)
+		{
+			return {static_cast<uint8_t>(0xB0 | (panel.value("channel", 1) - 1)),
+				control.at("controller").get<uint8_t>(), static_cast<uint8_t>(value)};
+		}
+
+		const Json& parameterOf(const Json& device, const std::string& node, const std::string& name)
+		{
+			const Json* parameter = midi::deviceParameter(device, node, name);
+			if (parameter == nullptr)
+				throw CommandError((node.empty() ? std::string("the device") : node) + " has no parameter " + name);
+			return *parameter;
+		}
+	}
+
+	Json MidiPorts::device(const std::string& name) const
+	{
+		const Json devices = m_settings.value("midi.devices");
+		if (!devices.contains(name))
+			throw CommandError("there is no MIDI device " + name);
+		return devices.at(name);
+	}
+
+	Json MidiPorts::panelValues(const std::string& name) const
+	{
+		return controlValues(
+			device(name), m_panelValues.value(name, Json::object()), m_parameterValues.value(name, Json::object()));
+	}
+
+	bool MidiPorts::sendToDevice(const Json& device, const std::vector<std::vector<uint8_t>>& messages)
+	{
+		const auto output = device.value("output", std::string());
+		if (output.empty())
+			return false;
+		const int slot = outputSlot(output);
+		const std::scoped_lock lock(m_outputMutex);
+		for (const std::vector<uint8_t>& bytes : messages)
+		{
+			audio::MidiMessage message;
+			message.size = static_cast<uint8_t>(std::min(bytes.size(), message.bytes.size()));
+			std::copy_n(bytes.begin(), message.size, message.bytes.begin());
+			sendTo(m_outputs.at(static_cast<size_t>(slot)), message, hostTime());
+		}
+		return true;
+	}
+
+	bool MidiPorts::setParameter(
+		const std::string& name, const Json& device, const std::string& node, const std::string& parameter, int value)
+	{
+		const Json& definition = parameterOf(device, node, parameter);
+		if (!inRange(definition, value))
+			throw CommandError("the value is outside the parameter's range");
+		Json kept = m_parameterValues.value(name, Json::object());
+		kept[node][parameter] = value;
+		// Before the value is kept, as a formula may fail.
+		const auto message = midi::parameterMessage(device, node, definition, value, nodeValues(device, node, kept));
+		m_parameterValues[name] = std::move(kept);
+		return sendToDevice(device, {message});
+	}
+
+	bool MidiPorts::sendControl(const Json& parameters)
+	{
+		const auto name = parameters.at("device").get<std::string>();
+		const auto panelName = parameters.at("panel").get<std::string>();
+		const auto controlName = parameters.at("control").get<std::string>();
+		const Json device = this->device(name);
+		const Json panel =
+			midi::resolvedPanel(device, named(device.value("panels", Json::array()), panelName, "panel", name));
+		const Json& control = named(panel.at("controls"), controlName, "control", "the panel");
+		const bool assigned = control.contains("parameter");
+		if (!assigned && !control.contains("controller"))
+			throw CommandError("a label or a background sends nothing");
+		const int value = parameters.at("value").get<int>();
+		if (!canSend(control, value))
+			throw CommandError(control.value("kind", std::string()) == "switch"
+					? "a switch sends its min or its max"
+					: "the value is outside the control's range");
+		if (assigned)
+			return setParameter(
+				name, device, control.value("node", std::string()), control.at("parameter").get<std::string>(), value);
+		m_panelValues[name][panelName][controlName] = value;
+		return sendToDevice(device, {controllerMessage(panel, control, value)});
+	}
+
+	Json MidiPorts::snapshot(const std::string& name, const std::string& node) const
+	{
+		const Json device = this->device(name);
+		const Json all = deviceValues(device, m_parameterValues.value(name, Json::object()));
+		if (!node.empty() && !all.contains(node))
+			throw CommandError(name + " has no node " + node);
+		Json parameters = Json::object();
+		for (const auto& [path, values] : all.items())
+			if (node.empty() || path == node || path.rfind(node + "/", 0) == 0)
+				parameters[path] = values;
+		if (!node.empty())
+			return {{"node", node}, {"parameters", std::move(parameters)}};
+		// The controls that send a controller of their own; the others' values are their parameters'.
+		Json controls = panelValues(name);
+		for (const Json& panel : device.value("panels", Json::array()))
+			for (const Json& control : panel.at("controls"))
+				if (control.contains("parameter"))
+					controls[panel.at("name").get<std::string>()].erase(control.at("name").get<std::string>());
+		return {{"parameters", std::move(parameters)}, {"controls", std::move(controls)}};
+	}
+
+	bool MidiPorts::recall(const std::string& name, const std::string& snapshotName)
+	{
+		const Json device = this->device(name);
+		const Json snapshot = named(device.value("snapshots", Json::array()), snapshotName, "snapshot", name);
+		const Json parameters = snapshot.value("parameters", Json::object());
+		const Json controls = snapshot.value("controls", Json::object());
+		Json keptParameters = m_parameterValues.value(name, Json::object());
+		Json keptControls = m_panelValues.value(name, Json::object());
+		keptParameters.merge_patch(parameters);
+		keptControls.merge_patch(controls);
+		// In the device's order, of what it still has: a value that no longer fits is left out.
+		std::vector<std::vector<uint8_t>> messages;
+		for (const Json& node : device.value("nodes", Json::array()))
+		{
+			const auto path = node.at("path").get<std::string>();
+			const Json restored = parameters.value(path, Json::object());
+			const Json values = nodeValues(device, path, keptParameters);
+			for (const Json& parameter : midi::deviceParameters(device, path))
+				if (const auto value = restored.find(parameter.at("name").get<std::string>());
+					value != restored.end() && inRange(parameter, value->get<int>()))
+					messages.push_back(midi::parameterMessage(device, path, parameter, value->get<int>(), values));
+		}
+		for (const Json& panel : device.value("panels", Json::array()))
+		{
+			const Json restored = controls.value(panel.at("name").get<std::string>(), Json::object());
+			for (const Json& control : panel.at("controls"))
+				if (const auto value = restored.find(control.at("name").get<std::string>());
+					value != restored.end() && control.contains("controller") && canSend(control, value->get<int>()))
+					messages.push_back(controllerMessage(panel, control, value->get<int>()));
+		}
+		m_parameterValues[name] = std::move(keptParameters);
+		m_panelValues[name] = std::move(keptControls);
+		return sendToDevice(device, messages);
+	}
+
+	void MidiPorts::registerDeviceCommands(Engine& engine)
+	{
+		const Json sentSchema =
+			Json::parse(R"({"type": "object", "properties": {"sent": {"type": "boolean"}}, "required": ["sent"]})");
+		const Json valueSchema = {
+			{"type", "integer"}, {"minimum", -midi::g_maxParameterValue}, {"maximum", midi::g_maxParameterValue}};
+		// Announces the values that changed since before (panelValues), one event for each control.
+		const auto announce = [this](CommandContext& context, const std::string& device, const Json& before)
+		{
+			const Json now = panelValues(device);
+			for (const auto& [panel, values] : now.items())
+				for (const auto& [control, value] : values.items())
+					if (before.at(panel).at(control) != value)
+						context.emit("midiDevice.controlChanged",
+							{{"device", device}, {"panel", panel}, {"control", control}, {"value", value}});
+		};
+
+		Json controlSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
+			"required": ["device", "panel", "control", "value"], "properties": {"device": {"type": "string"},
+			"panel": {"type": "string"}, "control": {"type": "string"}}})");
+		controlSchema["properties"]["value"] = valueSchema;
+		engine.registerCommand(
+			{"midiDevice.sendControl", 1,
+				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "
+				"sends value, within the control's range (a switch's min or max), as the control's MIDI controller "
+				"on the panel's MIDI channel, or as its parameter's message (midiDevice.setParameter), to the device's "
+				"output port, now. sent is false, and nothing goes out, "
+				"for a device without an output; a port that isn't connected drops it. Either way the panel keeps the "
+				"value (midiDevice.panelValues), and the event midiDevice.controlChanged has the device, the panel, "
+				"the control and its value, also for each other control with the same parameter.",
+				controlSchema, sentSchema, false},
+			[this, announce](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto device = parameters.at("device").get<std::string>();
+				Json before = panelValues(device);
+				const bool sent = sendControl(parameters);
+				// This control's event comes also when it had the value.
+				before[parameters.at("panel").get<std::string>()][parameters.at("control").get<std::string>()] =
+					nullptr;
+				announce(context, device, before);
+				return Json{{"sent", sent}};
+			});
+		const Json deviceSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
+			"required": ["device"], "properties": {"device": {"type": "string"}}})");
+		const auto valuesResult = [](const char* key)
+		{
+			const Json values = {{"type", "object"}, {"additionalProperties", {{"type", "integer"}}}};
+			return Json{{"type", "object"}, {"required", {key}},
+				{"properties", {{key, {{"type", "object"}, {"additionalProperties", values}}}}}};
+		};
+		engine.registerCommand(
+			{"midiDevice.panelValues", 1,
+				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
+				"panel and control: the last one midiDevice.sendControl sent since the start, their parameter's "
+				"(midiDevice.parameterValues), or the control's default. Labels and backgrounds have none.",
+				deviceSchema, valuesResult("panels"), true},
+			[this](CommandContext& context)
+			{ return Json{{"panels", panelValues(context.parameters().at("device").get<std::string>())}}; });
+		engine.registerCommand(
+			{"midiDevice.parameterValues", 1,
+				"The values that the parameters of a MIDI device have (midiDevice.set nodes), by the node's path and "
+				"the parameter's name: the last one sent since the start or recalled with a snapshot, or the "
+				"parameter's default.",
+				deviceSchema, valuesResult("nodes"), true},
+			[this](CommandContext& context)
+			{
+				const auto name = context.parameters().at("device").get<std::string>();
+				return Json{{"nodes", deviceValues(device(name), m_parameterValues.value(name, Json::object()))}};
+			});
+
+		Json parameterSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
+			"required": ["device", "parameter"], "properties": {"device": {"type": "string"},
+			"node": {"type": "string"}, "parameter": {"type": "string"}}})");
+		parameterSchema["properties"]["value"] = valueSchema;
+		engine.registerCommand(
+			{"midiDevice.parameterMessage", 1,
+				"The MIDI message, as bytes, that a parameter of a MIDI device sends at value, or at the value it has: "
+				"to check its formulas (the separate document MIDI Devices, p. 25). node is the path of its node, "
+				"empty, as when left out, for the device itself. Sends nothing. Fails as midiDevice.setParameter "
+				"would.",
+				parameterSchema, Json::parse(R"({"type": "object", "required": ["bytes"],
+					"properties": {"bytes": {"type": "array", "items": {"type": "integer"}}}})"),
+				true},
+			[this](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto name = parameters.at("device").get<std::string>();
+				const auto node = parameters.value("node", std::string());
+				const auto parameter = parameters.at("parameter").get<std::string>();
+				const Json device = this->device(name);
+				const Json& definition = parameterOf(device, node, parameter);
+				Json values = nodeValues(device, node, m_parameterValues.value(name, Json::object()));
+				const int value = parameters.value("value", values.at(parameter).get<int>());
+				if (!inRange(definition, value))
+					throw CommandError("the value is outside the parameter's range");
+				values[parameter] = value;
+				return Json{{"bytes", midi::parameterMessage(device, node, definition, value, values)}};
+			});
+		parameterSchema["required"].push_back("value");
+		engine.registerCommand(
+			{"midiDevice.setParameter", 1,
+				"Sets a parameter of a MIDI device (midiDevice.set nodes; the separate document MIDI Devices, pp. 8, "
+				"23-32) to value, within its range, and sends its message, a controller on its node's MIDI channel or "
+				"a SysEx message, to the device's output port, now. node is the path of its node, empty, as when left "
+				"out, for the device itself. sent is false, and nothing goes out, for a device without an output. "
+				"Either way the parameter keeps the value until GNUbase quits (midiDevice.parameterValues), and the "
+				"event midiDevice.controlChanged follows for each control assigned to it. Fails, and keeps the old "
+				"value, if a formula names what isn't there or gives a value that doesn't fit into the message.",
+				parameterSchema, sentSchema, false},
+			[this, announce](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto name = parameters.at("device").get<std::string>();
+				const Json before = panelValues(name);
+				const bool sent = setParameter(name, device(name), parameters.value("node", std::string()),
+					parameters.at("parameter").get<std::string>(), parameters.at("value").get<int>());
+				announce(context, name, before);
+				return Json{{"sent", sent}};
+			});
+
+		Json snapshotSchema = Json::parse(R"({"type": "object", "additionalProperties": false,
+			"required": ["device", "name"], "properties": {"device": {"type": "string"},
+			"name": {"type": "string", "minLength": 1}}})");
+		engine.registerCommand(
+			{"midiDevice.recallSnapshot", 1,
+				"Recalls a snapshot of a MIDI device (midiDevice.storeSnapshot; the separate document MIDI Devices, "
+				"p. 22): its parameters and controls get the snapshot's values and send them all to the device's "
+				"output, in the device's order; the event midiDevice.controlChanged follows for each control that "
+				"changes. Values of what the device no longer has, or whose range they left, are left out. sent is "
+				"false, and nothing goes out, for a device without an output.",
+				snapshotSchema, sentSchema, false},
+			[this, announce](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto name = parameters.at("device").get<std::string>();
+				const Json before = panelValues(name);
+				const bool sent = recall(name, parameters.at("name").get<std::string>());
+				announce(context, name, before);
+				return Json{{"sent", sent}};
+			});
+		snapshotSchema["properties"]["node"] = {{"type", "string"}};
+		engine.registerCommand(
+			{"midiDevice.storeSnapshot", 1,
+				"Keeps the values that a MIDI device's parameters and controls have now as a snapshot of that name "
+				"(the separate document MIDI Devices, pp. 21-22) with the device in the user setting midi.devices, in "
+				"place of one with the name. With node, the path of a node such as a channel's, only the parameters of "
+				"it and of the nodes below it. midiDevice.recallSnapshot sends them again; midiDevice.set snapshots "
+				"removes and renames them.",
+				snapshotSchema, Json::object(), false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const auto name = parameters.at("device").get<std::string>();
+				Json stored = snapshot(name, parameters.value("node", std::string()));
+				stored["name"] = parameters.at("name");
+				engine.modifySetting(context, "midi.devices",
+					[&](const Json& value)
+					{
+						Json changed = value;
+						Json& list = changed.at(name)["snapshots"];
+						for (Json& each : list)
+							if (each.at("name") == stored.at("name"))
+							{
+								each = stored;
+								return changed;
+							}
+						list.push_back(stored);
+						return changed;
+					});
+				return Json::object();
+			});
+	}
+}

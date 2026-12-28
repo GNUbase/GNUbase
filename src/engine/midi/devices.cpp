@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/midi/controllernames.h"
+#include "engine/midi/deviceparameters.h"
 
 #include <pugixml.hpp>
 
@@ -13,6 +14,8 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <iomanip>
 #include <iterator>
 #include <set>
 #include <sstream>
@@ -102,7 +105,8 @@ namespace gnubase::engine::midi
 		// panel's flow of controls) and, unless it is a label or a background, the MIDI
 		// controller it sends, with a range from min (0) to max (127) and the default value it starts at (min). A
 		// switch sends only min and max, a label is only its name, and a background is its name and its color
-		// (#rrggbb, the theme's when left out).
+		// (#rrggbb, the theme's when left out). Instead of a controller and a range of its own, a control can have a
+		// parameter of the device (its name, and node, the path of the node that has it).
 		Json panelsSchema()
 		{
 			const Json value = {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}};
@@ -113,8 +117,9 @@ namespace gnubase::engine::midi
 						{"kind",
 							{{"type", "string"},
 								{"enum", {"knob", "fader", "dataEntry", "switch", "label", "background"}}}},
-						{"controller", value}, {"min", value}, {"max", value}, {"default", value}, {"x", place},
-						{"y", place}, {"width", place}, {"height", place},
+						{"controller", value}, {"min", value}, {"max", value}, {"default", value},
+						{"parameter", {{"type", "string"}}}, {"node", {{"type", "string"}}}, {"x", place}, {"y", place},
+						{"width", place}, {"height", place},
 						{"color", {{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}, {"maxLength", 7}}}}},
 				{"required", {"name"}}, {"additionalProperties", false}};
 			const Json panel = {{"type", "object"},
@@ -129,9 +134,9 @@ namespace gnubase::engine::midi
 		}
 
 		// What the schema can't say: panels and the controls of a panel have names of their own, by which
-		// midiDevice.sendControl finds them, every control but a label and a background has a controller, a
-		// control's default lies within its range, and a switch's default is its min or its max, the only values
-		// it sends.
+		// midiDevice.sendControl finds them, every control but a label and a background has a controller or a
+		// parameter of the device, whose range it takes, a control's default lies within its range, and a switch's
+		// default is its min or its max, the only values it sends.
 		void checkPanels(const Json& panels, const std::string& device)
 		{
 			std::set<std::string> names;
@@ -153,7 +158,18 @@ namespace gnubase::engine::midi
 								.append(controlName));
 					const auto kind = control.value("kind", std::string("knob"));
 					const bool graphic = kind == "label" || kind == "background";
-					if (control.contains("controller") == graphic)
+					const bool assigned = control.contains("parameter");
+					if (assigned &&
+						(graphic || control.contains("controller") || control.contains("min") ||
+							control.contains("max") || control.contains("default")))
+						throw CommandError(std::string("the control ")
+								.append(controlName)
+								.append(" of ")
+								.append(name)
+								.append(" of ")
+								.append(device)
+								.append(" can't have a parameter and a range of its own"));
+					if (!assigned && control.contains("controller") == graphic)
 						throw CommandError(std::string(graphic ? "the " : "the control ")
 								.append(kind)
 								.append(" ")
@@ -189,9 +205,78 @@ namespace gnubase::engine::midi
 		// Export Setup and Import Setup (reference manual pp. 1110, 1115): MIDI devices in an XML file of GNUbase's,
 		// <MidiDevices> with a <Device name> each, its <Bank name>s with their <Patch name program bank folder>s and
 		// <Folder name>s, its <BankAssignment channel bank>s, its <Panel name channel width height>s with their
-		// <Control name kind controller min max default x y width height color>s, and its <ControllerName kind
-		// number name>s. Programs and banks count from 0, as in midi.devices; the panel's size and the controls'
-		// places count in dp from the panel's top left corner.
+		// <Control name kind controller min max default parameter node x y width height color>s, and its
+		// <ControllerName kind number name>s. Programs and banks count from 0, as in midi.devices; the panel's size and
+		// the controls' places count in dp from the panel's top left corner. Its structure (deviceparameters.h) is its
+		// <Node path channel sameAs>s with their <Variable name value>s and <Parameter name controller sysex min max
+		// default>s with a <Value name formula> each, its <SysexMessage name bytes checksum checksumFrom>s, bytes in
+		// hexadecimal, with a <Value name byte bits bitsPerByte bitOffset lowFirst> each, and its <Snapshot name
+		// node>s with a <ParameterValue node name value> and a <ControlValue panel name value> each.
+
+		// The entries of an object that aren't lists or objects themselves, as attributes.
+		void writeAttributes(pugi::xml_node node, const Json& object)
+		{
+			for (const auto& [key, value] : object.items())
+				if (value.is_string())
+					node.append_attribute(key.c_str()) = value.get<std::string>().c_str();
+				else if (value.is_boolean())
+					node.append_attribute(key.c_str()) = value.get<bool>();
+				else if (value.is_number())
+					node.append_attribute(key.c_str()) = value.get<int>();
+		}
+
+		// A snapshot's values, {group: {name: value}}, as elements with the group's name in the attribute key.
+		void writeValues(pugi::xml_node snapshot, const char* element, const char* key, const Json& groups)
+		{
+			for (const auto& [group, values] : groups.items())
+				for (const auto& [name, value] : values.items())
+				{
+					pugi::xml_node node = snapshot.append_child(element);
+					node.append_attribute(key) = group.c_str();
+					node.append_attribute("name") = name.c_str();
+					node.append_attribute("value") = value.get<int>();
+				}
+		}
+
+		void writeStructure(pugi::xml_node to, const Json& device)
+		{
+			for (const Json& node : device.value("nodes", Json::array()))
+			{
+				pugi::xml_node nodeElement = to.append_child("Node");
+				writeAttributes(nodeElement, node);
+				const Json variables = node.value("variables", Json::object());
+				for (const auto& [name, value] : variables.items())
+					writeAttributes(nodeElement.append_child("Variable"), {{"name", name}, {"value", value}});
+				for (const Json& parameter : node.value("parameters", Json::array()))
+				{
+					pugi::xml_node parameterElement = nodeElement.append_child("Parameter");
+					writeAttributes(parameterElement, parameter);
+					const Json values = parameter.value("values", Json::object());
+					for (const auto& [name, formula] : values.items())
+						writeAttributes(parameterElement.append_child("Value"), {{"name", name}, {"formula", formula}});
+				}
+			}
+			for (const Json& message : device.value("sysexMessages", Json::array()))
+			{
+				pugi::xml_node messageElement = to.append_child("SysexMessage");
+				writeAttributes(messageElement, message);
+				std::ostringstream bytes;
+				bytes << std::hex << std::uppercase << std::setfill('0');
+				for (const Json& byte : message.at("bytes"))
+					bytes << (bytes.tellp() > 0 ? " " : "") << std::setw(2) << byte.get<int>();
+				messageElement.append_attribute("bytes") = bytes.str().c_str();
+				for (const Json& value : message.value("values", Json::array()))
+					writeAttributes(messageElement.append_child("Value"), value);
+			}
+			for (const Json& snapshot : device.value("snapshots", Json::array()))
+			{
+				pugi::xml_node snapshotElement = to.append_child("Snapshot");
+				writeAttributes(snapshotElement, snapshot);
+				writeValues(snapshotElement, "ParameterValue", "node", snapshot.value("parameters", Json::object()));
+				writeValues(snapshotElement, "ControlValue", "panel", snapshot.value("controls", Json::object()));
+			}
+		}
+
 		std::string writeSetup(const Json& devices)
 		{
 			pugi::xml_document document;
@@ -246,15 +331,9 @@ namespace gnubase::engine::midi
 						if (panel.contains(key))
 							panelNode.append_attribute(key) = panel.at(key).get<int>();
 					for (const Json& control : panel.at("controls"))
-					{
-						pugi::xml_node controlNode = panelNode.append_child("Control");
-						for (const auto& [key, value] : control.items())
-							if (value.is_string())
-								controlNode.append_attribute(key.c_str()) = value.get<std::string>().c_str();
-							else
-								controlNode.append_attribute(key.c_str()) = value.get<int>();
-					}
+						writeAttributes(panelNode.append_child("Control"), control);
 				}
+				writeStructure(node, device);
 			}
 			std::ostringstream text;
 			document.save(text, "\t", pugi::format_default, pugi::encoding_utf8);
@@ -274,6 +353,81 @@ namespace gnubase::engine::midi
 			if (error != std::errc() || end != text.data() + text.size())
 				throw CommandError(subject + ", " + std::string(text) + ", isn't a whole number");
 			to[key] = number;
+		}
+
+		// The attributes with these names, if the element has them, as strings into to.
+		void readStrings(Json& to, const pugi::xml_node& node, std::initializer_list<const char*> keys)
+		{
+			for (const char* key : keys)
+				if (const pugi::xml_attribute attribute = node.attribute(key))
+					to[key] = attribute.value();
+		}
+
+		// The same as whole numbers; of names the element in errors.
+		void readNumbers(
+			Json& to, const pugi::xml_node& node, std::initializer_list<const char*> keys, const std::string& of)
+		{
+			for (const char* key : keys)
+				readNumber(to, key, node.attribute(key), std::string("the ").append(key).append(of));
+		}
+
+		// What writeStructure wrote, into the device; the schema checks what is missing or out of range.
+		void readStructure(const pugi::xml_node& from, const std::string& name, Json& device)
+		{
+			const std::string of = " of " + name;
+			for (const pugi::xml_node element : from.children("Node"))
+			{
+				Json node = Json::object();
+				readStrings(node, element, {"path", "sameAs"});
+				readNumbers(node, element, {"channel"}, of);
+				for (const pugi::xml_node variable : element.children("Variable"))
+					readNumber(node["variables"], variable.attribute("name").value(), variable.attribute("value"),
+						"a variable" + of);
+				for (const pugi::xml_node each : element.children("Parameter"))
+				{
+					Json parameter = Json::object();
+					readStrings(parameter, each, {"name", "sysex"});
+					readNumbers(parameter, each, {"controller", "min", "max", "default"}, " of a parameter" + of);
+					for (const pugi::xml_node value : each.children("Value"))
+						parameter["values"][value.attribute("name").value()] = value.attribute("formula").value();
+					node["parameters"].push_back(std::move(parameter));
+				}
+				device["nodes"].push_back(std::move(node));
+			}
+			for (const pugi::xml_node element : from.children("SysexMessage"))
+			{
+				Json message = {{"bytes", Json::array()}};
+				readStrings(message, element, {"name", "checksum"});
+				readNumbers(message, element, {"checksumFrom"}, " of a SysEx message" + of);
+				std::istringstream bytes(element.attribute("bytes").value());
+				bytes >> std::hex;
+				for (int byte = 0; bytes >> byte;)
+					message["bytes"].push_back(byte);
+				if (!bytes.eof())
+					throw CommandError("the bytes of a SysEx message" + of + " aren't hexadecimal numbers");
+				for (const pugi::xml_node each : element.children("Value"))
+				{
+					Json value = Json::object();
+					readStrings(value, each, {"name"});
+					readNumbers(value, each, {"byte", "bits", "bitsPerByte", "bitOffset"}, " of a SysEx value" + of);
+					if (const pugi::xml_attribute lowFirst = each.attribute("lowFirst"))
+						value["lowFirst"] = lowFirst.as_bool();
+					message["values"].push_back(std::move(value));
+				}
+				device["sysexMessages"].push_back(std::move(message));
+			}
+			for (const pugi::xml_node element : from.children("Snapshot"))
+			{
+				Json snapshot = Json::object();
+				readStrings(snapshot, element, {"name", "node"});
+				for (const pugi::xml_node each : element.children("ParameterValue"))
+					readNumber(snapshot["parameters"][each.attribute("node").value()], each.attribute("name").value(),
+						each.attribute("value"), "a snapshot's value" + of);
+				for (const pugi::xml_node each : element.children("ControlValue"))
+					readNumber(snapshot["controls"][each.attribute("panel").value()], each.attribute("name").value(),
+						each.attribute("value"), "a snapshot's value" + of);
+				device["snapshots"].push_back(std::move(snapshot));
+			}
 		}
 
 		// The devices of a setup file, in its order, as midiDevice.set takes them: {name, banks, bankAssignment}.
@@ -348,18 +502,15 @@ namespace gnubase::engine::midi
 					for (const pugi::xml_node controlNode : panelNode.children("Control"))
 					{
 						Json control = {{"name", controlNode.attribute("name").value()}};
-						if (const pugi::xml_attribute kind = controlNode.attribute("kind"))
-							control["kind"] = kind.value();
-						if (const pugi::xml_attribute color = controlNode.attribute("color"))
-							control["color"] = color.value();
-						for (const char* key : {"controller", "min", "max", "default", "x", "y", "width", "height"})
-							readNumber(control, key, controlNode.attribute(key),
-								std::string("the ") + key + " of control " + control.at("name").get<std::string>() +
-									of);
+						readStrings(control, controlNode, {"kind", "color", "parameter", "node"});
+						readNumbers(control, controlNode,
+							{"controller", "min", "max", "default", "x", "y", "width", "height"},
+							" of control " + control.at("name").get<std::string>() + of);
 						panel["controls"].push_back(std::move(control));
 					}
 					device["panels"].push_back(std::move(panel));
 				}
+				readStructure(node, name, device);
 				byName[name] = device;
 				device["name"] = name;
 				devices.push_back(std::move(device));
@@ -377,6 +528,7 @@ namespace gnubase::engine::midi
 								.append(name)
 								.append(" is assigned a bank it doesn't have"));
 				checkPanels(device.value("panels", Json::array()), name);
+				checkDeviceParameters(device, name);
 			}
 			return devices;
 		}
@@ -399,18 +551,17 @@ namespace gnubase::engine::midi
 					{"properties",
 						{{"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
 							{"output", {{"type", "string"}}}, {"panels", panelsSchema()},
-							{"controllerNames", controllerNamesSchema()}}},
+							{"controllerNames", controllerNamesSchema()}, {"nodes", deviceNodesSchema()},
+							{"sysexMessages", sysexMessagesSchema()}, {"snapshots", deviceSnapshotsSchema()}}},
 					{"required", {"banks"}}}}};
 	}
 
 	void registerDeviceCommands(Engine& engine)
 	{
-		const Json device = {{"type", "object"},
-			{"properties",
-				{{"name", {{"type", "string"}}}, {"banks", banksSchema()}, {"bankAssignment", assignmentSchema()},
-					{"output", {{"type", "string"}}}, {"panels", panelsSchema()},
-					{"controllerNames", controllerNamesSchema()}}},
-			{"required", {"name", "banks"}}};
+		// A device as commands take and return it: as in midi.devices, with its name.
+		Json device = devicesSchema().at("additionalProperties");
+		device["properties"]["name"] = {{"type", "string"}};
+		device["required"].push_back("name");
 		Json installSchema = nameSchema();
 		installSchema["properties"]["template"] = {{"type", "string"}, {"enum", {"empty", "gm"}}};
 		engine.registerCommand(
@@ -441,13 +592,8 @@ namespace gnubase::engine::midi
 					});
 				return Json{{"device", {{"name", name}, {"banks", banks}}}};
 			});
-		Json editSchema = nameSchema();
-		editSchema["properties"]["banks"] = banksSchema();
-		editSchema["properties"]["bankAssignment"] = assignmentSchema();
-		editSchema["properties"]["output"] = {{"type", "string"}};
-		editSchema["properties"]["panels"] = panelsSchema();
-		editSchema["properties"]["controllerNames"] = controllerNamesSchema();
-		editSchema["required"].push_back("banks");
+		Json editSchema = device;
+		editSchema["additionalProperties"] = false;
 		engine.registerCommand(
 			{"midiDevice.set", 1,
 				"Replaces an installed MIDI device's patch banks (reference manual pp. 1111-1114). Each bank has a "
@@ -470,8 +616,28 @@ namespace gnubase::engine::midi
 				"MIDI controller it sends (0 to 127) unless it is a label or a background, a range from min (0) to "
 				"max (127) and a default (min) within it, a switch's its min or its max; a label is only its name, "
 				"and a background is its name and its color (#rrggbb, the theme's when left out). "
+				"Instead of a controller and a range, a control can have a parameter of the device: its name, and "
+				"node, "
+				"the path of its node; controls with the same one move together. "
 				"midiDevice.sendControl sends a control's value and "
 				"midiDevice.panelValues returns the values. "
+				"nodes, the device's structure, replaces it, kept when left out as sysexMessages and snapshots are: "
+				"each node has a path (/ between nested nodes, whose parents are nodes too; empty for the device "
+				"itself), a MIDI channel (1 to 16, its parent's or 1 if left out), variables (whole numbers by name, "
+				"which count for the nodes below it too) and parameters, or sameAs, the path of the node whose "
+				"parameters it shares, with variables of its own. A parameter has a name, a range from min (0) to max "
+				"(127), a default (min), and either the controller it sends or sysex, the name of a SysEx message, "
+				"with values, a formula for each of the message's values: whole numbers, variables, channel, "
+				"parameters of the node by name and x, the parameter's own value, with +, -, * and parentheses. "
+				"Without a formula the last value is x and the others are 0. "
+				"sysexMessages: each a unique name, its bytes from 240 (F0) to 247 (F7), at most 32, checksum roland "
+				"for Roland's, in the last byte before F7, over the bytes from checksumFrom (5) on, and values, the "
+				"bits that parameters set: each a name, the byte with its lowest bits, how many bits it has (7) and "
+				"how many of them go into a byte (bitsPerByte, 7), the higher ones into the bytes before, or after "
+				"with lowFirst, and bitOffset, the lowest bit it uses in each byte (0). "
+				"midiDevice.setParameter sends a parameter's value. "
+				"snapshots: values of the device's parameters and controls by name, as midiDevice.storeSnapshot keeps "
+				"them. "
 				"controllerNames replaces the device's names of MIDI controllers (docs/features/controller-names.md, "
 				"midiController.setName), kept when left out. "
 				"Edits only this device in the user setting midi.devices, "
@@ -483,8 +649,6 @@ namespace gnubase::engine::midi
 				const Json& parameters = context.parameters();
 				const auto name = parameters.at("name").get<std::string>();
 				const Json& banks = parameters.at("banks");
-				if (parameters.contains("panels"))
-					checkPanels(parameters.at("panels"), name);
 				if (parameters.contains("bankAssignment"))
 					for (const auto& [channel, bank] : parameters.at("bankAssignment").items())
 						if (bank.get<size_t>() >= banks.size())
@@ -511,10 +675,22 @@ namespace gnubase::engine::midi
 							device["output"] = parameters.at("output");
 						if (device.value("output", std::string()).empty())
 							device.erase("output");
-						if (parameters.contains("panels"))
-							device["panels"] = parameters.at("panels");
-						if (device.value("panels", Json::array()).empty())
-							device.erase("panels");
+						bool changedParts = false;
+						for (const char* part : {"panels", "nodes", "sysexMessages", "snapshots"})
+						{
+							if (parameters.contains(part))
+							{
+								device[part] = parameters.at(part);
+								changedParts = true;
+							}
+							if (device.value(part, Json::array()).empty())
+								device.erase(part);
+						}
+						if (changedParts) // else they are as they were, which other changes needn't mend
+						{
+							checkPanels(device.value("panels", Json::array()), name);
+							checkDeviceParameters(device, name);
+						}
 						if (parameters.contains("controllerNames"))
 							device["controllerNames"] = parameters.at("controllerNames");
 						if (device.value("controllerNames", Json::object()).empty())
@@ -532,7 +708,8 @@ namespace gnubase::engine::midi
 		engine.registerCommand(
 			{"midiDevice.export", 1,
 				"Export Setup (reference manual p. 1110): writes every installed MIDI device, with its banks, patches, "
-				"Bank Assignment and panels, into a MIDI device setup file at path, XML that midiDevice.readSetup and "
+				"Bank Assignment, panels, structure and snapshots, into a MIDI device setup file at path, XML that "
+				"midiDevice.readSetup and "
 				"midiDevice.import read.",
 				pathSchema, Json::object(), true, false, true},
 			[](CommandContext& context)

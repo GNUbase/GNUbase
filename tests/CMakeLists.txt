@@ -102,6 +102,7 @@ add_executable(gnubase-tests
 	debugreports.cpp
 	delaycompensation_tests.cpp
 	device_tests.cpp
+	deviceparameters_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
 	drumeditor_ui_tests.cpp
