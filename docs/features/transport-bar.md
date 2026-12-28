@@ -145,14 +145,19 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
 The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)): MIDI Auto
 Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport Controls, Time
-Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click & Count-in; the panel's are the same without the dividers. A
-right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), with Dock at Top,
-Dock at Bottom and Float in Window above it (#1322), then a toggle button per section that shows or hides it, Show All,
-Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens the Tap Tempo Mode menu instead. The bar is a
-movable strip ([docking.md](docking.md)): it can dock at the project window's top or bottom, or float in a window of its
-own, where it keeps its sections and its controls work the same. The transport panel is a docking window of its own,
-`transportPanel`, with the same pane for its own sections (Set up Transport Panel, p. 295). Both are kept in
-`ui.layout`, under `windows`, `project` and `transportPanel`, `sections`, `transport`.
+Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click &
+Count-in; the panel's are the same without the dividers. After them comes the control room's level, which shows only
+while the control room is enabled and the user setting `audio.controlRoomShowVolume` (Show Control Room Volume in
+Transport Panel, p. 1624) is on: its value field shows the control room's level and sets it with `controlRoom.set`,
+Ctrl-click sets the reference level, and a drag's steps are heard at once and saved when it ends
+([control-room.md](control-room.md)). A right click on the transport bar opens its setup pane (the reference's Set up
+Transport Bar, p. 306), with Dock at Top, Dock at Bottom and Float in Window above it (#1322), then a toggle button per
+section that shows or hides it, Show All, Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens the
+Tap Tempo Mode menu instead. The bar is a movable strip ([docking.md](docking.md)): it can dock at the project window's
+top or bottom, or float in a window of its own, where it keeps its sections and its controls work the same. The
+transport panel is a docking window of its own, `transportPanel`, with the same pane for its own sections (Set up
+Transport Panel, p. 295). Both are kept in `ui.layout`, under `windows`, `project` and `transportPanel`, `sections`,
+`transport`.
 
 Both can be found in the Transport menu (#3161): Transport Bar, checked while the bar shows, and Transport Panel, with
 their keys. The bar shows by default; a saved layout that hides it keeps hiding it.
@@ -258,42 +263,42 @@ following, revision, persistence, validation and lack of an undo step.
 and from the largest position, `project.set` `tempo` and `signature` with undo and refused values, the selection start
 modes with the selection present and missing, pre-roll and refusal, Play Project Range starting and stopping at the
 selection bounds also over cycle and tempo changes, the solo variants restoring the previous solo state without an undo
-step, and a play stop position stopping at its exact sample.
-It also checks the selection targets of `transport.locate`, `transport.toggle` `returnToStart`, and
-`event.locateNext` and `event.locatePrevious` through several tracks' events, without a further one and past the largest
-position. `tests/locators_ui_tests.cpp` runs the Transport menu's locate items, Go to Project End and Return to Start
-Position on Stop, their keys and those of Play and Loop Selection, also without a selection, with a range of no length
-and without a selected track, and Locators to Selection with a selection range and with events beside a range of no
-length.
-`tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
-text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
-`project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch and the position fields in the transport bar and panel and the
-ruler's handles. `tests/transportbar_tests.cpp` drives the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every
-button of the transport bar, all its controls inside a 1024-pixel window at a dp ratio of 0.8, a new transport panel as
-wide as its sections, a window too narrow for the transport bar hiding its last sections whole, the Left and Right
-Divider keeping the sections outside them, and the panel without dividers, the switches following another client's
-changes, the marker buttons with and without markers, Locators to Selection by button and key, the time format menus,
-Exchange Time Formats by button and key, `ui.timeFormats` and the project's time format from the engine, also by undo
-and redo; in every theme and every format, at dp ratios of 1 and 0.85, each theme applied before it is measured, the
-cursor's displays keeping their width and the controls to their right their place through positions with more and fewer
-digits, up to each format's widest text the widths hold (bars -999 and 9999 in 99/1, just under 100 hours, 11 digits of
-samples), with their text inside; user frames at the transport.userFramesPerSecond setting; positions, locators and a
-length typed into the displays (also the position a display shows, from between its ticks), the tempo and signature
-fields with undo, every key command, the transport panel opened by F2, by an enter command and again after its window
-was closed, and the time display window with its context menu; Rewind, Forward and Fast Forward winding while their key
-or button is held and stopping when it goes up, also after Shift; Nudge Cursor on bar, beat and second grids and at the
-project start; the wheel on the position, locator and range displays in three formats, and past the largest project
-position, where positions, locators and a length typed stop too, also for turns far larger than a wheel's; a drag and
-wheel turns on the tempo field as one undo step each, in fixed tempo mode and in tempo track mode; a tempo with more
-decimals than the field shows, kept when the field is left untouched and set when its number is typed; the position
-typed back into the primary display during playback; Show Beat Count Only and the window sizes, kept for the window
-opened again; the time display window's bounds scaled from the UI scale they were saved at, when it opens after a
-restart and when another layout places it open; the Start Mode menu items and their state, and the Play Project Range
-menu items from the selected events with their positions, locators, transport state, solo state and stopping position,
-also without a selection; and the setup panes of the transport bar and the panel, each with its own sections, and Show
-All. A button or menu item with a command that doesn't exist, parameters it doesn't take or
-parameters that aren't JSON makes `TransportControls` throw; without a check, only the last. `tests/mainmenu_tests.cpp`
-opens the transport panel and the time display window from a copy of the resources with a control that is refused: the
-window closes again, also when it is opened a second time, `transportPanel()` or `timeDisplay()` stays null, and the
-other window still opens. `tests/keycommands_tests.cpp` checks held keys, `tests/theme_tests.cpp` the themes' time
-display sizes.
+step, and a play stop position stopping at its exact sample. It also checks the selection targets of `transport.locate`,
+`transport.toggle` `returnToStart`, and `event.locateNext` and `event.locatePrevious` through several tracks' events,
+without a further one and past the largest position. `tests/locators_ui_tests.cpp` runs the Transport menu's locate
+items, Go to Project End and Return to Start Position on Stop, their keys and those of Play and Loop Selection, also
+without a selection, with a range of no length and without a selected track, and Locators to Selection with a selection
+range and with events beside a range of no length. `tests/timeformat_tests.cpp`: positions typed in every format read
+back as the engine converts them, partial and invalid text, timecode hours past 2147483647, lengths in bars and beats
+across a tempo change, and the time context from `project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch
+and the position fields in the transport bar and panel and the ruler's handles. `tests/transportbar_tests.cpp` drives
+the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)): every button of the transport bar, all its controls inside a
+1024-pixel window at a dp ratio of 0.8, a new transport panel as wide as its sections, a window too narrow for the
+transport bar hiding its last sections whole, the Left and Right Divider keeping the sections outside them, and the
+panel without dividers, the switches following another client's changes, the marker buttons with and without markers,
+Locators to Selection by button and key, the time format menus, Exchange Time Formats by button and key,
+`ui.timeFormats` and the project's time format from the engine, also by undo and redo; in every theme and every format,
+at dp ratios of 1 and 0.85, each theme applied before it is measured, the cursor's displays keeping their width and the
+controls to their right their place through positions with more and fewer digits, up to each format's widest text the
+widths hold (bars -999 and 9999 in 99/1, just under 100 hours, 11 digits of samples), with their text inside; user
+frames at the transport.userFramesPerSecond setting; positions, locators and a length typed into the displays (also the
+position a display shows, from between its ticks), the tempo and signature fields with undo, every key command, the
+transport panel opened by F2, by an enter command and again after its window was closed, and the time display window
+with its context menu; Rewind, Forward and Fast Forward winding while their key or button is held and stopping when it
+goes up, also after Shift; Nudge Cursor on bar, beat and second grids and at the project start; the wheel on the
+position, locator and range displays in three formats, and past the largest project position, where positions, locators
+and a length typed stop too, also for turns far larger than a wheel's; a drag and wheel turns on the tempo field as one
+undo step each, in fixed tempo mode and in tempo track mode; a tempo with more decimals than the field shows, kept when
+the field is left untouched and set when its number is typed; the position typed back into the primary display during
+playback; Show Beat Count Only and the window sizes, kept for the window opened again; the time display window's bounds
+scaled from the UI scale they were saved at, when it opens after a restart and when another layout places it open; the
+Start Mode menu items and their state, and the Play Project Range menu items from the selected events with their
+positions, locators, transport state, solo state and stopping position, also without a selection; the control room's
+level showing in the bar and the panel while it is enabled and the setting is on, set by typing and Ctrl-click and
+hidden with the setting or when the control room is disabled; and the setup panes of the transport bar and the panel,
+each with its own sections, and Show All. A button or menu item with a command that doesn't exist, parameters it doesn't
+take or parameters that aren't JSON makes `TransportControls` throw; without a check, only the last.
+`tests/mainmenu_tests.cpp` opens the transport panel and the time display window from a copy of the resources with a
+control that is refused: the window closes again, also when it is opened a second time, `transportPanel()` or
+`timeDisplay()` stays null, and the other window still opens. `tests/keycommands_tests.cpp` checks held keys,
+`tests/theme_tests.cpp` the themes' time display sizes.

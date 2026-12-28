@@ -1597,10 +1597,13 @@ namespace gnubase::engine
 					program->mainPorts = hardware[b].front().ports;
 				const int channels = channelCount(snapshot.busses[b].format);
 				program->monitorBuffer.resize(static_cast<size_t>(channels) * format.blockSize);
+				program->auditionBuffer.resize(static_cast<size_t>(channels) * format.blockSize);
 				for (int c = 0; c < channels; ++c)
 				{
 					program->monitorAudio.push_back(
 						program->monitorBuffer.data() + (static_cast<size_t>(c) * format.blockSize));
+					program->auditionAudio.push_back(
+						program->auditionBuffer.data() + (static_cast<size_t>(c) * format.blockSize));
 					program->monitorPorts.push_back(c);
 				}
 				for (BusLink& link : hardware[b])
@@ -3924,7 +3927,8 @@ namespace gnubase::engine
 			m_controlRoom.process(block, *program.controlRoom,
 				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
 					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording,
-					program.controlRoom->clickNode, format.sampleRate});
+					program.controlRoom->clickNode, format.sampleRate, program.auditionAudio.data(),
+					static_cast<int>(program.auditionAudio.size())});
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program, transport.playing);
 
@@ -3979,6 +3983,8 @@ namespace gnubase::engine
 		// Audition and the test oscillator advance once, regardless of the number of active speaker sets.
 		for (float* channel : program.monitorAudio)
 			std::fill_n(channel, block.frames, 0.0f);
+		for (float* channel : program.auditionAudio)
+			std::fill_n(channel, block.frames, 0.0f);
 		const float levelFrom = m_listenLevel;
 		const float levelTo = program.listen.level;
 		m_listenLevel = levelTo;
@@ -3990,8 +3996,14 @@ namespace gnubase::engine
 				for (uint32_t i = 0; i < block.frames; ++i)
 					program.monitorAudio[c][i] += listen[c][i] * (levelFrom + (step * static_cast<float>(i + 1)));
 		}
-		m_audition.process(program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
-			program.monitorPorts, block.frames);
+		if (!program.auditionAudio.empty())
+			m_audition.process(program.auditionAudio.data(), static_cast<int>(program.auditionAudio.size()),
+				program.monitorPorts, block.frames);
+		const bool previewPhones = program.controlRoom != nullptr && program.controlRoom->phonesPreview;
+		if (!previewPhones)
+			for (size_t c = 0; c < program.monitorAudio.size() && c < program.auditionAudio.size(); ++c)
+				for (uint32_t i = 0; i < block.frames; ++i)
+					program.monitorAudio[c][i] += program.auditionAudio[c][i];
 		audio::DeviceBlock monitoring = block;
 		monitoring.outputs = program.monitorAudio.data();
 		playTestSignal(monitoring, program.monitorPorts, program.stereoMain);

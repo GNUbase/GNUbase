@@ -771,7 +771,7 @@ valuefield.editing .valuefield-text
 	margin-right: 12dp;
 }
 
-.transport-section.hidden
+.transport-section.hidden, .transport-section.off
 {
 	display: none;
 }

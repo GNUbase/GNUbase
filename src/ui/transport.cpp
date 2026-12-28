@@ -32,6 +32,7 @@ namespace gnubase::ui
 		constexpr const char* g_timeDisplayKey = "ui.timeDisplay";
 		constexpr const char* g_tapModeKey = "transport.tapTempoMode";
 		constexpr const char* g_constrainLatencyKey = "audio.constrainLatency";
+		constexpr const char* g_roomVolumeKey = "audio.controlRoomShowVolume";
 		constexpr std::array<Rml::EventId, 7> g_events{Rml::EventId::Click, Rml::EventId::Change,
 			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Mouseout, Rml::EventId::Dragstart,
 			Rml::EventId::Dragend};
@@ -141,6 +142,12 @@ namespace gnubase::ui
 			m_binding.on("link.changed", [this](const engine::Event& event) { followLink(event.data); }));
 		m_subscriptions.push_back(
 			m_binding.on("sync.changed", [this](const engine::Event& event) { followSync(event.data); }));
+		m_subscriptions.push_back(m_binding.on("controlRoom.changed",
+			[this](const engine::Event& event)
+			{
+				m_room = event.data;
+				show();
+			}));
 		m_subscriptions.push_back(m_binding.on("metronome.changed",
 			[this](const engine::Event& event)
 			{
@@ -190,11 +197,40 @@ namespace gnubase::ui
 					m_constrainLatencyKnown = true;
 					show();
 				}
+				if (const auto volume = values.find(g_roomVolumeKey); volume != values.end())
+				{
+					m_showRoomVolume = volume->get<bool>();
+					show();
+				}
 			}));
 		const std::weak_ptr<bool> alive = m_alive;
 		requestProject();
 		requestQuantize();
 		requestMetronome();
+		m_binding.send("controlRoom.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+				{
+					m_room = result.value;
+					show();
+				}
+				answered();
+			});
+		m_binding.send("settings.get", {{"key", g_roomVolumeKey}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+				{
+					m_showRoomVolume = result.value.at("value").get<bool>();
+					show();
+				}
+				answered();
+			});
 		m_binding.send("transport.get", Json::object(),
 			[this, alive](const engine::Result& result)
 			{
@@ -315,9 +351,15 @@ namespace gnubase::ui
 				document->RemoveEventListener(id, this);
 		// Before the field or display under the mouse: the tempo field turns with the wheel itself.
 		if (on)
+		{
 			document->AddEventListener(Rml::EventId::Mousescroll, this, true);
+			document->AddEventListener("gestureend", this);
+		}
 		else
+		{
 			document->RemoveEventListener(Rml::EventId::Mousescroll, this, true);
+			document->RemoveEventListener("gestureend", this);
+		}
 	}
 
 	std::vector<Rml::Element*> TransportControls::all(const std::string& selector) const
@@ -330,7 +372,7 @@ namespace gnubase::ui
 
 	bool TransportControls::edit(const std::string& field)
 	{
-		const bool time = field != "tempo" && field != "signature";
+		const bool time = field != "tempo" && field != "signature" && field != "controlRoomLevel";
 		for (Rml::Element* element : all(time ? "[time=" + field + "]" : "[field=" + field + "]"))
 			if (element->IsVisible(true) && (!time || attribute(*element, "format", "primary") == "primary"))
 			{
@@ -641,6 +683,13 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (root == nullptr || target == nullptr)
 			return;
+		if (event == "gestureend")
+		{
+			const Rml::Element* field = withAttribute(target, "field");
+			if (field != nullptr && inside(field, root) && attribute(*field, "field") == "controlRoomLevel")
+				m_binding.send("controlRoom.set", {{"save", true}});
+			return;
+		}
 		if (event == Rml::EventId::Mousescroll)
 		{
 			Rml::Element* control = withAttribute(target, "field");
@@ -792,6 +841,11 @@ namespace gnubase::ui
 					"The transport control {} has parameters that aren't JSON", attribute(*button, "command"));
 			else
 				m_run(attribute(*button, "command"), parameters);
+			return;
+		}
+		if (inside(target, root) && attribute(*target, "field") == "controlRoomLevel")
+		{
+			m_binding.send("controlRoom.set", {{"level", event.GetParameter<float>("value", 0.0F)}, {"save", false}});
 			return;
 		}
 		// A display or field that the user changed, rather than the text field inside it.
@@ -1080,6 +1134,18 @@ namespace gnubase::ui
 		const time::TimeSignature signature = m_time.signatures.signatureAt(0);
 		for (Rml::Element* element : all("[field=signature]"))
 			setText(*element, std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator));
+		const bool roomShown = m_room.value("enabled", false) && m_showRoomVolume;
+		for (Rml::Element* element : all("#transport-control-room"))
+			element->SetClass("off", !roomShown);
+		const std::string roomLevel = widgets::format(static_cast<float>(m_room.value("level", 0.0)), 1);
+		for (Rml::Element* element : all("[field=controlRoomLevel]"))
+		{
+			if (attribute(*element, "value") != roomLevel)
+				element->SetAttribute("value", roomLevel);
+			if (m_room.contains("referenceLevel"))
+				element->SetAttribute(
+					"default", widgets::format(static_cast<float>(m_room.at("referenceLevel").get<double>()), 1));
+		}
 		if (Rml::Element* document = m_document.get())
 		{
 			Rml::ElementList items;

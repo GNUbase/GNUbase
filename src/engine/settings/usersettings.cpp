@@ -839,6 +839,20 @@ namespace gnubase::engine::settings
 					"what "
 					"each of them plays at which level.",
 					controlRoomSchema(), Json::object()},
+				{"audio.controlRoomExclusiveMonitorPorts",
+					"Exclusive Device Ports for Monitor Channels (reference manual pp. 521, 1625): while on, monitor "
+					"channels cannot share their device ports with each other, as they otherwise can; setting a port "
+					"takes it from the other control room channels, monitors included.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomPhonesPreview",
+					"Use Phones Channel as Preview Channel (reference manual pp. 522, 1625): while on and the control "
+					"room is enabled with a phones channel, auditions and previews play on the phones channel instead "
+					"of the control room channel's monitors.",
+					Json{{"type", "boolean"}}, false, true},
+				{"audio.controlRoomShowVolume",
+					"Show Control Room Volume in Transport Panel (reference manual p. 1624): while on and the control "
+					"room is enabled, the transport bar and panel show its volume, which controlRoom.set changes.",
+					Json{{"type", "boolean"}}, true, true},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",

@@ -93,21 +93,22 @@ presets to preferences and clients can tell them from the settings that have a p
     `midi.recordCatchRange`, `midi.retrospectiveEvents`), and ASIO Latency Compensation Active by Default
     (`midi.latencyCompensationDefault`, on by default, [midi-recording.md](midi-recording.md);
     `tests/preferences_tests.cpp`).
-  - Transport: Playback Toggle Triggers Local Preview (`transport.playbackToggleLocalPreview`, p. 1616), on by default,
-    which makes Space play or stop the selected pool clip, or the audio file selected in the
-    [media rack](media-rack.md), locally instead of toggling playback ([pool.md](pool.md)), and
-    User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps (User) in the event
-    display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per second, 30 by
-    default ([snap.md](snap.md)).
-  - User Interface: Application Scaling (`ui.scale`) and the theme (`ui.theme`), which lists the themes there are with
-    the names they carry ([themes.md](themes.md)). Track & Channel Colors: Auto Track/Channel Color Mode
-    (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection Brightness, Tracks, Folder Tracks, Mixer
-    Channels, Color Strength and Show Color for Selected Channel (`ui.selectionBrightness`, `ui.colorize*`,
-    `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
+- VST: Control Room ([control-room.md](control-room.md), pp. 1624–1625): Show Control Room Volume in Transport Panel
+  (`audio.controlRoomShowVolume`, on by default), Use Phones Channel as Preview Channel
+  (`audio.controlRoomPhonesPreview`) and Exclusive Device Ports for Monitor Channels
+  (`audio.controlRoomExclusiveMonitorPorts`). - Transport: Playback Toggle Triggers Local Preview
+  (`transport.playbackToggleLocalPreview`, p. 1616), on by default, which makes Space play or stop the selected pool
+  clip, or the audio file selected in the [media rack](media-rack.md), locally instead of toggling playback
+  ([pool.md](pool.md)), and User-definable Frame Rate (`transport.userFramesPerSecond`, p. 1616), the frame rate of fps
+  (User) in the event display, editors, info lines, markers window, transport and snap grid, from 1 to 1000 frames per
+  second, 30 by default ([snap.md](snap.md)). - User Interface: Application Scaling (`ui.scale`) and the theme
+  (`ui.theme`), which lists the themes there are with the names they carry ([themes.md](themes.md)). Track & Channel
+  Colors: Auto Track/Channel Color Mode (`editing.autoTrackColor`), and Colorize Tracks and Channels: Selection
+  Brightness, Tracks, Folder Tracks, Mixer Channels, Color Strength and Show Color for Selected Channel
+  (`ui.selectionBrightness`, `ui.colorize*`, `ui.colorStrength`, `ui.showSelectedChannelColor`, [colors.md](colors.md)).
   - Audio, the reference's page of the audio system's preferences (p. 1622): Mute Pre-Send when Mute
-    (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Group Channels: Mute Sources as well
-    (`audio.groupMuteSources`, [solo-mute-listen.md](solo-mute-listen.md)), Auto Monitoring
-    (`audio.autoMonitoring`).
+  (`audio.mutePreSends`), Default Send Level (`audio.defaultSendLevel`), Group Channels: Mute Sources as well
+  (`audio.groupMuteSources`, [solo-mute-listen.md](solo-mute-listen.md)), Auto Monitoring (`audio.autoMonitoring`).
 - **Not preferences.** User settings that have a place of their own stay there, and their definitions say so by leaving
   the preference flag off: Studio Setup's devices and ports, the meter display's scale and alignment level, which the
   display edits, the markers window's options, the tempo track's type of new tempo events and Tap Tempo Mode, the

@@ -328,6 +328,7 @@
 		local pageMetering = gnubase.ui.translate{id="preferences.pageMetering"}
 		local pageRecord = gnubase.ui.translate{id="preferences.pageRecord"}
 		local pageAudio = gnubase.ui.translate{id="preferences.pageAudio"}
+		local pageVst = gnubase.ui.translate{id="preferences.pageVst"}
 		local pageUserInterface = gnubase.ui.translate{id="preferences.pageUserInterface"}
 		local pages = {
 			{id = "editing", name = pageEditing, items = {
@@ -573,11 +574,20 @@
 				{key = "ui.showSelectedChannelColor",
 					label = gnubase.ui.translate{id="preferences.showSelectedChannelColor"}}}},
 			-- The VST page (reference manual p. 1622): latency constraining (#119, p. 994).
-			{id = "vst", name = gnubase.ui.translate{id="preferences.pageVst"}, items = {
+			{id = "vst", name = pageVst, items = {
 				{key = "audio.constrainLatency", label = gnubase.ui.translate{id="preferences.constrainLatency"}},
 				{key = "audio.constrainLatencyThreshold",
 					label = gnubase.ui.translate{id="preferences.constrainLatencyThreshold"},
 					unit = gnubase.ui.translate{id="preferences.unitMs"}}}},
+			-- VST - Control Room (reference manual pp. 1624-1625, docs/features/control-room.md).
+			{id = "vst-control-room", parent = pageVst,
+				name = gnubase.ui.translate{id="preferences.pageVstControlRoom"}, items = {
+				{key = "audio.controlRoomShowVolume",
+					label = gnubase.ui.translate{id="preferences.controlRoomShowVolume"}},
+				{key = "audio.controlRoomPhonesPreview",
+					label = gnubase.ui.translate{id="preferences.controlRoomPhonesPreview"}},
+				{key = "audio.controlRoomExclusiveMonitorPorts",
+					label = gnubase.ui.translate{id="preferences.controlRoomExclusiveMonitorPorts"}}}},
 			{id = "audio", name = pageAudio, items = {
 				{key = "audio.mutePreSends", label = gnubase.ui.translate{id="preferences.mutePreSends"}},
 				{key = "audio.defaultSendLevel", label = gnubase.ui.translate{id="preferences.defaultSendLevel"},

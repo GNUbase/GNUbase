@@ -503,11 +503,13 @@ namespace gnubase::engine
 			int mainNode = -1;          // the main mix's bus, or -1, which an export's private engine meters
 			std::vector<float> monitorBuffer;
 			std::vector<float*> monitorAudio;
-			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
-			int mainOutput = -1;           // the main mix's index in outputs, or -1
-			bool stereoMain = false;       // the main mix is a stereo output bus, the only one the test signal plays on
-			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
-			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
+			std::vector<int> monitorPorts;     // consecutive channels in monitorAudio, in the main bus's format
+			std::vector<float> auditionBuffer; // auditions and previews, in the main bus's format
+			std::vector<float*> auditionAudio;
+			int mainOutput = -1;     // the main mix's index in outputs, or -1
+			bool stereoMain = false; // the main mix is a stereo output bus, the only one the test signal plays on
+			int listenNode = -1;     // the listen bus (graph::NodeKind::ListenBus), or -1
+			bool listening = false;  // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
 			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
 			bool metersMix = false; // the control room plays the main mix or its ports: meter its node, not mainPorts
