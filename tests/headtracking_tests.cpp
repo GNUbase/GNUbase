@@ -282,10 +282,14 @@ TEST_CASE("head tracking quaternions and the other OSC formats convert to yaw, p
 		parse(oscMessage("/SceneRotator/quaternions", {floatArg(half), floatArg(0.0), floatArg(0.0), floatArg(-half)}),
 			orientation));
 	check(orientation, 90.0, 0.0, 0.0);
-	// AmbiX sends w, -x, y, z.
+	// The IEM and AmbiX messages send w, -x, y, z: a roll of 90 degrees.
 	REQUIRE(
-		parse(oscMessage("/quaternion", {floatArg(half), floatArg(0.0), floatArg(0.0), floatArg(-half)}), orientation));
-	check(orientation, 90.0, 0.0, 0.0);
+		parse(oscMessage("/SceneRotator/quaternions", {floatArg(half), floatArg(-half), floatArg(0.0), floatArg(0.0)}),
+			orientation));
+	check(orientation, 0.0, 0.0, 90.0);
+	REQUIRE(
+		parse(oscMessage("/quaternion", {floatArg(half), floatArg(-half), floatArg(0.0), floatArg(0.0)}), orientation));
+	check(orientation, 0.0, 0.0, 90.0);
 	// Unity sends w, -y, z, -x.
 	REQUIRE(parse(
 		oscMessage("/quaternions", {floatArg(half), floatArg(0.0), floatArg(-half), floatArg(0.0)}), orientation));

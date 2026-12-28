@@ -21,11 +21,11 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   its messages until the device changes or the engine stops. It accepts the formats of reference manual p. 863, all in
   degrees: `/head_pose` with `,fff` (pitch, yaw, roll) or `,iffffff` (a user id, a position and then pitch, yaw, roll),
   `/rotation` with `,fff` (pitch, yaw, roll), the IEM format's `/SceneRotator/yaw`, `/SceneRotator/pitch` and
-  `/SceneRotator/roll` with `,f`, each changing one angle, and `/SceneRotator/quaternions` with `,ffff` (w, x, y, z),
-  and the quaternion messages `/quaternions` (Unity: w, -y, z, -x) and `/quaternion` (AmbiX: w, -x, y, z) with `,ffff`.
-  Quaternions are the head's orientation in Ambisonics' axes (x to the front, y to the left, z up) from the head to the
-  room; the engine takes the inverse for the sound field's turn. Unrelated and damaged messages change nothing. A port
-  that cannot be opened is logged and leaves `listening` false.
+  `/SceneRotator/roll` with `,f`, each changing one angle, and the quaternion messages `/SceneRotator/quaternions`
+  (IEM) and `/quaternion` (AmbiX) with `,ffff` (w, -x, y, z) and `/quaternions` (Unity: w, -y, z, -x). Quaternions are
+  the head's orientation in Ambisonics' axes (x to the front, y to the left, z up) from the head to the room; the engine
+  takes the inverse for the sound field's turn. Unrelated and damaged messages change nothing. A port that cannot be
+  opened is logged and leaves `listening` false.
 - **Decoder** (`Panner::Decoder`, pp. 860–861). The decoder's settings `decoderHeadTracking` (default off),
   `decoderYaw`, `decoderPitch` and `decoderRoll` (degrees, default 0) are parameters of the channel strip (ids 102 to
   105), saved with the project, undone and automated like its other settings. With `decoderHeadTracking` on, the

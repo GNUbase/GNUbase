@@ -233,11 +233,10 @@ namespace gnubase::engine
 			double values[4]{};
 			if (!readFloats(data, size, offset, values, 4))
 				return false;
-			if (address == "/SceneRotator/quaternions")
-				return quaternion(values[0], values[1], values[2], values[3]);
-			if (address == "/quaternion") // AmbiX: w, -x, y, z
+			// The IEM and AmbiX messages send w, -x, y, z; Unity sends w, -y, z, -x.
+			if (address == "/quaternion" || address == "/SceneRotator/quaternions")
 				return quaternion(values[0], -values[1], values[2], values[3]);
-			return quaternion(values[0], -values[3], -values[1], values[2]); // Unity: w, -y, z, -x
+			return quaternion(values[0], -values[3], -values[1], values[2]);
 		}
 		return false;
 	}

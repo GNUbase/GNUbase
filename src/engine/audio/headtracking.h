@@ -41,6 +41,7 @@ namespace gnubase::engine
 	// ",iffffff" with a user id, a position and then pitch, yaw and roll), /rotation (",fff"), the IEM format's
 	// /SceneRotator/yaw, /SceneRotator/pitch, /SceneRotator/roll (",f") and /SceneRotator/quaternions (",ffff"), and
 	// the Unity and AmbiX quaternion messages /quaternions and /quaternion (",ffff"). All angles are in degrees.
+	// The IEM and AmbiX quaternion messages send (w, -x, y, z); Unity sends (w, -y, z, -x).
 	// Real-time safe; no allocations.
 	bool parseHeadTrackingOsc(const uint8_t* data, size_t size, HeadOrientation& orientation) noexcept;
 
