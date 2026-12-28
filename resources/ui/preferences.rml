@@ -493,6 +493,7 @@
 					unit = gnubase.ui.translate{id="preferences.unitPpq"}},
 				{key = "midi.exportLocatorRange",
 					label = gnubase.ui.translate{id="preferences.exportLocatorRange"}},
+				{key = "midi.exportDelay", label = gnubase.ui.translate{id="preferences.exportDelay"}},
 				{section = gnubase.ui.translate{id="preferences.importOptionsSection"}},
 				{key = "midi.importExtractPatch", label = gnubase.ui.translate{id="preferences.importExtractPatch"}},
 				{key = "midi.importExtractVolumePan",
