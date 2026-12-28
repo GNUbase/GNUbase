@@ -188,7 +188,8 @@ namespace gnubase::engine
 		std::set<std::string> files() const;
 
 		// The thread that destroys this: whether the destructor leaves disk threads that are stuck in a read to
-		// themselves instead of waiting for them (#3193). They end, and close their files, once the read does.
+		// themselves after half a second instead of waiting for them (#3193). They end, and close their files, once
+		// the read does.
 		void abandonReads(bool abandon) { m_abandonReads = abandon; }
 
 		// Command thread: the voices open, each with its disk stream.

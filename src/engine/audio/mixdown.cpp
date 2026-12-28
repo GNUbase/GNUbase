@@ -1960,6 +1960,8 @@ namespace gnubase::engine
 		AudioEngine renderer(snapshots, settings, std::move(backends), {});
 		renderer.m_renderSamples = start.samples;
 		renderer.m_renderJob = &job;
+		// However the job ends, it doesn't wait for a read that hangs: the streams read ahead of the render.
+		renderer.m_playback.abandonReads(true);
 		renderer.setOfflineSampleWait(start.sampleWait);
 		renderer.setOfflineStreamWait(start.streamWait);
 		renderer.openInRenderJob(start.openFile);

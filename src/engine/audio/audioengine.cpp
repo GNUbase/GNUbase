@@ -786,15 +786,12 @@ namespace gnubase::engine
 		std::future<void> done = task.get_future();
 		std::thread(std::move(task)).detach();
 		const auto deadline = std::chrono::steady_clock::now() + m_offlineStreamWait.load();
-		// If this throws, the job's private engine goes: a read stuck on the same disk mustn't hold it either.
-		m_playback.abandonReads(true);
 		while (done.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
 		{
 			m_renderJob->checkCancelled();
 			if (std::chrono::steady_clock::now() >= deadline)
 				return false;
 		}
-		m_playback.abandonReads(false);
 		done.get();
 		return true;
 	}
@@ -936,8 +933,7 @@ namespace gnubase::engine
 				// A render job checks for cancellation meanwhile.
 				const bool buffered = streams.waitUntilBuffered(
 					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
-				// If this throws, a job's private engine goes with it, which must not wait for the read either.
-				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
+
 				if (buffered)
 					return;
 				if (m_renderJob != nullptr)

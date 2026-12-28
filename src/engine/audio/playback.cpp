@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <future>
 #include <limits>
 #include <map>
 #include <optional>
@@ -26,6 +27,7 @@ namespace gnubase::engine
 		// How far a stretched event's stream reads on past its end, in its file's frames: for the few up to the next
 		// piece of its split (joinPieces), and the audio that converting the sample rate needs after them.
 		constexpr time::Samples g_warpTail = 256;
+		constexpr std::chrono::milliseconds g_closeWait{500}; // for reads that go on when abandonReads is set
 
 		// The entry playing at position, or null.
 		const PlaylistEntry* entryAt(const PlaylistLayer& layer, time::Samples position)
@@ -735,8 +737,18 @@ namespace gnubase::engine
 
 	Playback::~Playback()
 	{
-		if (m_abandonReads && m_streamer)
-			std::thread([streamer = std::move(m_streamer)]() mutable { streamer.reset(); }).detach();
+		if (!m_abandonReads || !m_streamer)
+			return;
+		std::promise<void> closed;
+		const std::future<void> done = closed.get_future();
+		std::thread(
+			[streamer = std::move(m_streamer), closed = std::move(closed)]() mutable
+			{
+				streamer.reset();
+				closed.set_value();
+			})
+			.detach();
+		done.wait_for(g_closeWait);
 	}
 
 	void Playback::setOpenFile(OpenFile open)
