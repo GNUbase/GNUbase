@@ -731,6 +731,11 @@ namespace gnubase::engine
 		m_audio->renderAcrossNextGraph(frames);
 	}
 
+	void Engine::waitForPrefetch(bool wait)
+	{
+		m_audio->waitForPrefetch(wait);
+	}
+
 	void Engine::setCueStartHook(std::function<void()> hook)
 	{
 		m_audio->setCueStartHook(std::move(hook));
