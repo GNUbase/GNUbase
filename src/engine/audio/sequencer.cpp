@@ -2514,20 +2514,22 @@ namespace gnubase::engine
 	template <typename Departed> void InstrumentChannel::release(const Departed& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed) noexcept
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed,
+		const PassedNotes& delivered) noexcept
 	{
 		// Whether a staying track holds the note here.
 		const auto stays = [this, &staying, &passed](uint16_t index) noexcept
 		{
 			for (size_t i = 0; i < staying.size(); ++i)
-				if (staying[i]->playsOn() == m_serial && staying[i]->holds(index) &&
-					(i >= passed.size() || !passed[i] || (*passed[i])[index]))
+				if (staying[i]->playsOn() == m_serial &&
+					(i < passed.size() && passed[i] ? (*passed[i])[index] : staying[i]->holds(index)))
 					return true;
 			return false;
 		};
 		for (uint16_t index = 0; index < MidiSequencer::g_notes; ++index)
 		{
-			if (!departed.holds(index) || m_sequencer->holds(index) || stays(index) ||
+			const bool held = delivered ? (*delivered)[index] : departed.holds(index);
+			if (!held || m_sequencer->holds(index) || stays(index) ||
 				std::any_of(stayingSounds.begin(), stayingSounds.end(),
 					[index](const std::shared_ptr<SoundTap>& sound) { return sound->holds(index); }))
 				continue;
@@ -2594,9 +2596,9 @@ namespace gnubase::engine
 	void InstrumentChannel::releaseNotesOf(MidiSequencer& departed,
 		const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 		const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed,
-		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds) noexcept
+		const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const PassedNotes& delivered) noexcept
 	{
-		release(departed, staying, stayingSends, stayingSounds, passed);
+		release(departed, staying, stayingSends, stayingSounds, passed, delivered);
 		departed.forget();
 	}
 

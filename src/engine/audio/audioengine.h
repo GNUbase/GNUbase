@@ -397,10 +397,11 @@ namespace gnubase::engine
 			std::shared_ptr<metronome::Metronome> departedClick;    // or the MIDI click
 			std::vector<std::shared_ptr<MidiSequencer>> staying;    // the MIDI tracks still routed to the instrument
 			std::vector<std::shared_ptr<MidiSendTap>> stayingSends; // the other tracks' MIDI sends still playing there
-			// The notes the staying tracks' strips let through, in their order (InstrumentChannel::PassedNotes).
+			// The notes that arrived from the staying tracks, in their order (InstrumentChannel::PassedNotes).
 			std::vector<InstrumentChannel::PassedNotes> passed;
 			std::shared_ptr<SoundTap> departedSound;              // or a drum sound that played there and goes
 			std::vector<std::shared_ptr<SoundTap>> stayingSounds; // the drum sounds still playing there
+			InstrumentChannel::PassedNotes delivered{};           // notes delivered by the departing MIDI route
 		};
 
 		// What the audio thread runs: the graph and its links to the device, and the releases to do before its first
@@ -535,9 +536,10 @@ namespace gnubase::engine
 			std::shared_ptr<MidiSendTap> departedSend;           // or the MIDI send of source's channel that left it
 			std::shared_ptr<metronome::Metronome> departedClick; // or the MIDI click, which left it
 			size_t sendSlot = 0;
-			uint64_t generation = 0;                 // the first program that has it
-			std::shared_ptr<SoundTap> departedSound; // or the drum sound of source's channel that left it
-			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
+			uint64_t generation = 0;                    // the first program that has it
+			std::shared_ptr<SoundTap> departedSound;    // or the drum sound of source's channel that left it
+			uint32_t soundOutput = 0;                   // the sound output the departed drum sound played on
+			InstrumentChannel::PassedNotes delivered{}; // shared with the last graph that has the departing route
 		};
 
 		// One of an export's renders: mixdownWork's parameters, what its files' results name their range with, and what
@@ -781,7 +783,7 @@ namespace gnubase::engine
 		void postSampleUpdate();
 		void postWarpUpdate();
 		// The releases for a new program: those pending that the audio thread hasn't done yet.
-		std::vector<Release> releases();
+		std::vector<Release> releases(const graph::CompiledGraph& graph);
 		// A send's node that glides out of the destination the send left: its gain slot (ChannelState::sends).
 		struct GoingSend
 		{

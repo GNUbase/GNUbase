@@ -726,15 +726,31 @@ namespace gnubase::engine::graph
 	};
 
 	// A routed MIDI connection's events waiting for the instrument's late audio. The destination's processing
-	// thread owns the queue. An unchanged connection shares it across rebuilds, even when its delay changes.
+	// thread owns what is queued and what it let through. The notes stay across rebuilds, even when a delay begins.
 	class CompiledGraph::EventDelay
 	{
 	public:
+		EventDelay(bool delaysEvents, std::shared_ptr<MidiNoteHolds> notes)
+			: m_events(delaysEvents ? 8 * g_maxEventsPerBlock : 0),
+			  m_sysex(delaysEvents ? std::make_unique<SysexRing>(2 * g_maxLinkedSysex, g_maxLinkedSysex) : nullptr),
+			  m_notes(std::move(notes))
+		{
+		}
+
+		bool hasQueue() const noexcept { return !m_events.empty(); }
+		const std::shared_ptr<MidiNoteHolds>& notes() const noexcept { return m_notes; }
+
 		void addTo(const EventBuffer& input, EventBuffer& output, uint32_t frames, uint32_t delay) noexcept
 		{
 			output.nextSource();
+			if (!hasQueue())
+			{
+				for (const ProcessEvent& event : input)
+					deliver(event, output);
+				return;
+			}
 			if (frames != 0)
-				m_sysex.release(m_playedSysex); // the previous block is done with its bytes
+				m_sysex->release(m_playedSysex); // the previous block is done with its bytes
 			const uint64_t end = m_frame + frames;
 			while (m_size != 0 && at(0).frame < end)
 			{
@@ -763,10 +779,15 @@ namespace gnubase::engine::graph
 		void play(ProcessEvent event, uint64_t due, EventBuffer& output) const noexcept
 		{
 			event.offset = due > m_frame ? static_cast<uint32_t>(due - m_frame) : 0;
-			if (endsNotes(event))
-				output.addEnd(event);
-			else
-				output.add(event);
+			deliver(event, output);
+		}
+
+		void deliver(const ProcessEvent& event, EventBuffer& output) const noexcept
+		{
+			const bool added = endsNotes(event) ? output.addEnd(event) : output.add(event);
+			using Type = ProcessEvent::Type;
+			if (added && m_notes && (event.type == Type::NoteOn || event.type == Type::NoteOff))
+				(*m_notes)[static_cast<size_t>(noteKey(event))] = event.type == Type::NoteOn;
 		}
 
 		bool queue(ProcessEvent event, uint64_t due) noexcept
@@ -787,16 +808,17 @@ namespace gnubase::engine::graph
 			}
 			if (event.type == ProcessEvent::Type::SysEx)
 			{
-				event.data = m_sysex.write(event.data, event.size);
+				event.data = m_sysex->write(event.data, event.size);
 				if (event.data == nullptr)
 					return false;
 			}
-			at(m_size++) = {due, event, m_sysex.written()};
+			at(m_size++) = {due, event, m_sysex->written()};
 			return true;
 		}
 
-		std::vector<LinkEvent> m_events = std::vector<LinkEvent>(8 * g_maxEventsPerBlock);
-		SysexRing m_sysex{2 * g_maxLinkedSysex, g_maxLinkedSysex};
+		std::vector<LinkEvent> m_events;
+		std::unique_ptr<SysexRing> m_sysex;
+		std::shared_ptr<MidiNoteHolds> m_notes; // direct MIDI routes; the MIDI send tap tracks its own notes
 		uint64_t m_frame = 0;
 		uint64_t m_lastFrame = 0;
 		uint64_t m_playedSysex = 0;
@@ -1164,6 +1186,19 @@ namespace gnubase::engine::graph
 
 	CompiledGraph::~CompiledGraph() = default;
 
+	std::shared_ptr<const CompiledGraph::MidiNoteHolds> CompiledGraph::routedMidiNotes(ObjectId from, ObjectId to) const
+	{
+		const auto route = m_eventDelayStates.find({{NodeKind::Channel, from, 0}, {NodeKind::Channel, to, 0}});
+		return route != m_eventDelayStates.end() ? route->second->notes() : nullptr;
+	}
+
+	void CompiledGraph::clearRoutedMidiNotes() const noexcept
+	{
+		for (const auto& entry : m_eventDelayStates)
+			if (const auto& notes = entry.second->notes())
+				notes->reset();
+	}
+
 	void CompiledGraph::compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous)
 	{
 		for (const Connection& connection : graph.events)
@@ -1174,20 +1209,26 @@ namespace gnubase::engine::graph
 			const auto to = static_cast<size_t>(connection.to);
 			const Node& sender = m_nodes[from];
 			Node& target = m_nodes[to];
+			const bool direct = sender.kind != NodeKind::MidiSend;
 			// A MIDI send gets the events of its source's sequencer. An instrument's sequencer already plays
 			// behind the transport by its input latency, before the instrument and strip add their own latency.
-			const Node& sequencer =
-				sender.kind == NodeKind::MidiSend ? m_nodes[static_cast<size_t>(sender.eventInputs.front())] : sender;
+			const Node& sequencer = direct ? sender : m_nodes[static_cast<size_t>(sender.eventInputs.front())];
 			const uint32_t delay = target.inputLatency - sequencer.inputLatency;
 			const auto key = std::make_pair(m_senders[from], m_senders[to]);
 			std::shared_ptr<EventDelay> state;
 			if (previous != nullptr)
 				if (const auto old = previous->m_eventDelayStates.find(key); old != previous->m_eventDelayStates.end())
 					state = old->second;
-			if (!state && delay == 0)
+			if (!state && delay == 0 && !direct)
 				continue;
-			if (!state)
-				state = std::make_shared<EventDelay>();
+			if (!state || (delay != 0 && !state->hasQueue()))
+			{
+				// Keep the notes already sounding if a route starts delaying while they play.
+				auto notes = state ? state->notes() : nullptr;
+				if (direct && !notes)
+					notes = std::make_shared<MidiNoteHolds>();
+				state = std::make_shared<EventDelay>(delay != 0, std::move(notes));
+			}
 			const size_t input = static_cast<size_t>(
 				std::lower_bound(target.eventInputs.begin(), target.eventInputs.end(), connection.from) -
 				target.eventInputs.begin());

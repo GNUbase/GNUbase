@@ -879,21 +879,19 @@ namespace gnubase::engine
 		void playsSends(
 			std::vector<std::shared_ptr<MidiSendTap>> sends, uint64_t generation, rt::BlockGenerations blocks);
 
-		// The notes a staying MIDI track's strip let through to the instrument and that haven't ended, by
-		// channel * 128 + pitch (ChannelState::midiHeld): its mute drops notes that its sequencer holds.
-		using PassedNotes = std::shared_ptr<const std::array<bool, MidiSequencer::g_notes>>;
+		// The notes a MIDI track's connection delivered and that haven't ended, by channel * 128 + pitch.
+		using PassedNotes = std::shared_ptr<const std::bitset<MidiSequencer::g_notes>>;
 
 		// Audio thread, before the first block of the graph without a MIDI track that was routed here (removed or
-		// rerouted), and before the sequencers' playOn: ends the notes that track's sequencer started here, from its
-		// parts or its input, at the next block, except those this channel's own sequencer or one of the staying
-		// tracks' also holds. A staying track counts only if it played here in the graph that ran last: one that
-		// arrives in this graph holds notes from somewhere else; and, with its passed notes (passed, in the order of
-		// staying), only if its strip let the note through: a note its mute dropped doesn't sound here. Nor those
-		// the other tracks' MIDI sends that stay here (stayingSends) or drum sounds (stayingSounds) hold. The
-		// departed sequencer forgets them.
+		// rerouted), and before the sequencers' playOn: ends the notes that track delivered here. A note remains held
+		// until the delay delivers its note-off, even after the sequencer let it go. The channel's own sequencer,
+		// staying tracks, MIDI sends and drum sounds can keep the note sounding. A staying track must have played here
+		// in the last graph. Its delivered notes are in passed, in the order of staying. The departed sequencer
+		// forgets its notes.
 		void releaseNotesOf(MidiSequencer& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
-			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {}) noexcept;
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds = {},
+			const PassedNotes& delivered = {}) noexcept;
 		// The same for another track's MIDI send that played here and goes: the notes it holds here end.
 		void releaseNotesOf(MidiSendTap& departed, const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends, const std::vector<PassedNotes>& passed = {},
@@ -919,8 +917,8 @@ namespace gnubase::engine
 		template <typename Departed> void release(const Departed& departed,
 			const std::vector<std::shared_ptr<MidiSequencer>>& staying,
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
-			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds,
-			const std::vector<PassedNotes>& passed) noexcept;
+			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds, const std::vector<PassedNotes>& passed,
+			const PassedNotes& delivered = {}) noexcept;
 		// Follows what each MIDI send that plays here holds, and all other sources together, through the block's
 		// events, and leaves out the ends of a silenced send's notes and pedals that something else still holds
 		// (ProcessEvent::endsSendOnly).

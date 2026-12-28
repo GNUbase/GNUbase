@@ -1453,7 +1453,7 @@ namespace gnubase::engine
 		program->frameRate = snapshot.frameRate;
 		program->startTime = snapshot.startTime;
 		program->generation = generation;
-		program->releases = releases();
+		program->releases = releases(program->graph);
 		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
 		// chunks (updateRecorder reads the same list for the tracks' ports).
 		m_recordSourcesHeld = recordsAudio();
@@ -2369,8 +2369,13 @@ namespace gnubase::engine
 					// starts the new program, after the last block in which the track could still start notes.
 					for (const ObjectId source : instrument.sources)
 						if (from.count(source) == 0)
-							m_releases.push_back({channel.id, source, instrument.channel, m_sequencers.at(source),
-								nullptr, nullptr, 0, generation, nullptr, 0});
+						{
+							PendingRelease release{channel.id, source, instrument.channel, m_sequencers.at(source),
+								nullptr, nullptr, 0, generation, nullptr, 0};
+							if (m_programs)
+								release.delivered = m_programs->latest().graph.routedMidiNotes(source, channel.id);
+							m_releases.push_back(std::move(release));
+						}
 				}
 				else
 				{
@@ -3527,7 +3532,7 @@ namespace gnubase::engine
 		m_monitors.clear();
 	}
 
-	std::vector<AudioEngine::Release> AudioEngine::releases()
+	std::vector<AudioEngine::Release> AudioEngine::releases(const graph::CompiledGraph& graph)
 	{
 		// Done once the audio thread started a program that has them; not needed if the instrument is gone or
 		// replaced, or the MIDI track, send or click came back.
@@ -3555,15 +3560,12 @@ namespace gnubase::engine
 			Release release{pending.channel, pending.departed, pending.departedSend, pending.departedClick, {}, {}, {},
 				nullptr, {}};
 			release.departedSound = pending.departedSound;
+			release.delivered = pending.delivered;
 			const Instrument& instrument = m_instruments.at(pending.instrument);
 			for (const ObjectId source : instrument.sources)
 			{
 				release.staying.push_back(m_sequencers.at(source));
-				// A note its mute dropped doesn't sound on the instrument, though its sequencer holds it.
-				const auto state = m_channelStates.find(source);
-				release.passed.push_back(state != m_channelStates.end()
-						? InstrumentChannel::PassedNotes(state->second, &state->second->midiHeld)
-						: nullptr);
+				release.passed.push_back(graph.routedMidiNotes(source, pending.instrument));
 			}
 			for (const auto& entry : instrument.sends)
 				release.stayingSends.push_back(entry.second);
@@ -3690,7 +3692,7 @@ namespace gnubase::engine
 						release.passed, release.stayingSounds);
 				else
 					release.channel->releaseNotesOf(*release.departed, release.staying, release.stayingSends,
-						release.passed, release.stayingSounds);
+						release.passed, release.stayingSounds, release.delivered);
 			for (size_t i = 0; i < program.sequencers.size(); ++i)
 				program.sequencers[i].second->playOn(program.destinations[i]);
 			m_started.store(program.generation, std::memory_order_release);
@@ -3741,6 +3743,7 @@ namespace gnubase::engine
 		{
 			if (stopped)
 				m_midi.queueReset(portTime);
+			program.graph.clearRoutedMidiNotes();
 			for (const auto& entry : program.sequencers)
 				(*entry.second).reset();
 			for (const auto& entry : program.instruments)

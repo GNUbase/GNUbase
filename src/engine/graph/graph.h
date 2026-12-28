@@ -6,6 +6,7 @@
 #include "engine/graph/processor.h"
 
 #include <atomic>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -238,6 +239,13 @@ namespace gnubase::engine::graph
 		uint32_t maxFrames() const { return m_maxFrames; }
 		size_t size() const { return m_nodes.size(); }
 		const std::vector<int>& order() const { return m_order; }
+
+		using MidiNoteHolds = std::bitset<16 * 128>; // channel * 128 + pitch
+		// Command thread: keeps a direct route's delivered notes alive for an instrument's release. Only the audio
+		// thread reads the notes, after the last block of that route.
+		std::shared_ptr<const MidiNoteHolds> routedMidiNotes(ObjectId from, ObjectId to) const;
+		// Audio thread, when the instruments reset their notes.
+		void clearRoutedMidiNotes() const noexcept;
 
 		// The most nodes that can be processed at the same time, measured as the most nodes at one depth: process
 		// uses at most this many threads.
