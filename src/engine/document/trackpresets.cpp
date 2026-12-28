@@ -293,6 +293,19 @@ namespace gnubase::engine
 				clip.media = media(clip.media);
 				if (clip.sourceMedia != 0)
 					clip.sourceMedia = media(clip.sourceMedia);
+				for (OfflineProcess& process : clip.processes)
+				{
+					if (process.type != "paste")
+						continue;
+					Json settings = Json::parse(process.settings, nullptr, false);
+					if (settings.is_discarded() || !settings.is_object() || !settings.contains("media"))
+						continue;
+					const ObjectId pasted = settings.value("media", ObjectId{0});
+					if (pasted == 0)
+						continue;
+					settings["media"] = m_from.media.count(pasted) != 0 ? media(pasted) : ObjectId{0};
+					process.settings = settings.dump();
+				}
 				for (const auto& [mine, other] : m_to.clips)
 					if (sameClip(clip, other))
 						return m_clips[id] = mine;

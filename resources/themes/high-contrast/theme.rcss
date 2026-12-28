@@ -1279,6 +1279,65 @@
 		color: #c8c8c8;
 		font-size: 8dp;
 	}
+	panner
+	{
+		background-color: #000000;
+		border-radius: 2dp;
+	}
+	panner curve.panner-room
+	{
+		stroke-color: #ffffff;
+		stroke-width: 1dp;
+	}
+	panner curve.panner-overview-lines
+	{
+		stroke-color: #c8c8c8;
+		stroke-width: 1dp;
+	}
+	panner .panner-handle
+	{
+		background-color: #ffff00;
+	}
+	panner .panner-side.left
+	{
+		background-color: #ffb000;
+	}
+	panner .panner-side.right
+	{
+		background-color: #ff8c8c;
+	}
+	panner .panner-effective
+	{
+		background-color: #c8c8c8;
+	}
+	panner .panner-speaker
+	{
+		color: #ffffff;
+		background-color: #0d0d0d;
+		border-width: 1dp;
+		border-color: #ffffff;
+		border-radius: 2dp;
+		font-size: 8dp;
+	}
+	panner .panner-speaker.solo
+	{
+		color: #000000;
+		background-color: #ffff00;
+		border-color: #ffff00;
+	}
+	panner .panner-speaker.muted
+	{
+		color: #000000;
+		background-color: #ffb000;
+		border-color: #ffb000;
+	}
+	panner .panner-speaker.disabled
+	{
+		color: #c8c8c8;
+		background-color: #0d0d0d;
+		border-color: #ffffff;
+		opacity: .6;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
@@ -1829,6 +1888,35 @@
 	{
 		background-color: #00ffff;
 	}
+	.se-pitch-segment
+	{
+		border-width: 1dp;
+		border-color: #ffff00;
+		background-color: #4c4c00;
+	}
+	.se-pitch-segment.edited
+	{
+		background-color: #999900;
+	}
+	.se-pitch-segment.selected
+	{
+		border-width: 3dp;
+		border-color: #ffffff;
+	}
+	.se-pitch-segment.dragged
+	{
+		background-color: #ffff00;
+	}
+	.se-pitch-name
+	{
+		color: #ffffff;
+	}
+	.se-pitch-curve
+	{
+		color: #00ffff;
+		stroke-color: #00ffff;
+		stroke-width: 3dp;
+	}
 	.sampler-display
 	{
 		background-color: #000000;
@@ -1988,6 +2076,10 @@
 		color: #ffff00;
 	}
 	.drum-message.error
+	{
+		color: #ff8c8c;
+	}
+	.modulators-message.error
 	{
 		color: #ff8c8c;
 	}
@@ -2163,6 +2255,10 @@
 	{
 		background-color: #000000;
 	}
+	.docking .strip, .docking .toolbar
+	{
+		border-color: #ececec;
+	}
 	.docking .strip-grip
 	{
 		background-color: #ffffff;
@@ -2264,6 +2360,12 @@
 	{
 		color: #ff8c8c;
 	}
+	.media-rack .media-selection
+	{
+		border-width: 1dp;
+		border-color: #ffffff;
+		background-color: #ffffff33;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
 		color: #c8c8c8;
@@ -2331,9 +2433,19 @@
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
+	{
+		font-size: 11dp;
+	}
 	menuitem .menu-keys
 	{
 		color: #c8c8c8;
+	}
+	.name-tag
+	{
+		color: #c8c8c8;
+		border-color: #ffffff;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{

@@ -548,11 +548,11 @@ namespace gnubase::engine
 				"Changes the filter of a layer, track, of a layered instrument, folder: the notes of the source "
 				"that play on the layer are those with a key from keyLow to keyHigh, a MIDI 1.0 velocity from "
 				"velocityLow to velocityHigh and a MIDI channel in channels (1 to 16), as the source plays them, "
-				"after the source's MIDI modifiers; they play transposed by transpose semitones, and not at all "
-				"beyond 0 to 127, through the layer's own MIDI modifiers (track.set). The same goes for the "
-				"controllers on those channels, but for a pedal's release, which every layer gets. A note keeps its "
-				"layer from its start to its end whatever is "
-				"changed meanwhile. The layer's level, pan, mute and solo are its channel's (channel.set). Changes "
+				"after the source's MIDI modifiers and MIDI inserts; they play transposed by transpose semitones, "
+				"and not at all beyond 0 to 127, through the layer's own MIDI modifiers (track.set). The same goes for "
+				"the controllers on those channels, but for a pedal's release, which every layer gets. A note keeps "
+				"its layer from its start to its end whatever is changed meanwhile. The layer's level, pan, mute and "
+				"solo are its channel's (channel.set). Changes "
 				"what is given. Emits layered.changed.",
 				objectSchema(
 					[&integer]
@@ -576,9 +576,11 @@ namespace gnubase::engine
 			{"layered.split", 1,
 				"Turns a layered instrument, folder, back into separate instrument tracks: each layer's track "
 				"gets copies of the source's parts (a pattern event's as plain parts with the notes of its "
-				"pattern) with the notes and controllers its filter lets through as the source plays them, the "
-				"notes transposed, and the source's delay added to its own (channel.set; at most 2000 ms either "
-				"way), the source track is removed, and the folder stays with the tracks in it. Emits midiPart.added, "
+				"pattern) with the notes and controllers its filter lets through as the source's MIDI modifiers play "
+				"them, the notes transposed, and the source's delay added to its own (channel.set; at most 2000 ms "
+				"either way), the source track is removed, and the folder stays with the tracks in it. The copies "
+				"leave out what the source's MIDI inserts, the key switches of its articulation map and its "
+				"automation lanes play on the layers. Emits midiPart.added, "
 				"channel.changed, track.removed and layered.changed. Returns the layered list.",
 				objectSchema({{"folder", integer}}, {"folder"}), resultSchema, false},
 			"Split layered instrument",

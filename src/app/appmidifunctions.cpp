@@ -515,6 +515,16 @@ namespace gnubase::app
 					{{"device", device->get<std::string>()}, {"panel", panel->get<std::string>()}});
 				return Json::object();
 			});
+		// The device panel's Edit Device (MIDI Devices pp. 7-9): the device's nodes and parameters.
+		m_lua.addFunction("ui.openDeviceStructure",
+			[this](const Json& parameters)
+			{
+				const auto device = parameters.is_object() ? parameters.find("device") : parameters.end();
+				if (device == parameters.end() || !device->is_string())
+					throw std::invalid_argument("ui.openDeviceStructure needs a table with a device, its name");
+				openDialog(callingWindow(), "midi-device-structure.rml", {{"device", device->get<std::string>()}});
+				return Json::object();
+			});
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -891,7 +901,7 @@ namespace gnubase::app
 			m_shell.raise(m_devicePanelWindow);
 			return;
 		}
-		// Large enough for the Edit Panel window, which opens in it.
+		// Large enough for the Edit Panel and Device Structure windows, which open in it.
 		document = &openWindow(m_devicePanelWindow, "devicePanel", m_strings.text("devicePanel.title"), {640, 440},
 			"midi-device-panel.rml");
 		m_devicePanel = document->GetObserverPtr();

@@ -112,9 +112,19 @@ local function areaOf(target)
 	return target.command:match("^([^.]+)") or target.command
 end
 
--- The parameters of the channel an assignment names: its own, or for one that isn't there and for Selected without a
--- selected track, the first channel's.
-local function parametersAt(position)
+-- A MIDI channel's volume and pan and a bus's volume are no parameters of parameter.list (#3084).
+local faders = {
+	{name = gnubase.ui.translate{id="studioSetup.expressionVolume"}, target = {type = "volume"}},
+	{name = gnubase.ui.translate{id="studioSetup.expressionPan"}, target = {type = "pan"}}
+}
+
+-- The parameters of the channel or bus an assignment names: its own, or for a channel that isn't there and for
+-- Selected without a selected track, the first channel's.
+local function parametersAt(target)
+	if target.bus ~= nil then
+		return {faders[1]}
+	end
+	local position = target.channel
 	local channel = position ~= nil and remote.channels[position + 1] or nil
 	if channel == nil then
 		for _, each in ipairs(remote.channels) do
@@ -129,23 +139,35 @@ local function parametersAt(position)
 	end
 	if channel.parameters == nil then
 		local ok, result = pcall(gnubase.parameter.list, {channel = channel.id})
-		channel.parameters = ok and result.parameters or {}
+		channel.parameters = {}
+		if channel.midi then
+			table.move(faders, 1, #faders, 1, channel.parameters)
+		end
+		for _, parameter in ipairs(ok and result.parameters or {}) do
+			channel.parameters[#channel.parameters + 1] = parameter
+		end
 	end
 	return channel.parameters
 end
 
-local function channelName(position)
+-- The name of a channel's position, or of a bus's among those of its direction (bus, input or output).
+local function channelName(position, bus)
 	if position == nil then
 		return gnubase.ui.translate{id="studioSetup.selectedChannel"}
 	end
-	local channel = remote.channels[position + 1]
-	return gnubase.ui.translate{id="studioSetup.categoryChannel",
-		arguments={number=tostring(position + 1), name=channel ~= nil and channel.name or ""}}
+	local channel = (bus ~= nil and remote.busses[bus] or remote.channels)[position + 1]
+	local arguments = {number=tostring(position + 1), name=channel ~= nil and channel.name or ""}
+	if bus == "input" then
+		return gnubase.ui.translate{id="studioSetup.categoryInput", arguments=arguments}
+	elseif bus == "output" then
+		return gnubase.ui.translate{id="studioSetup.categoryOutput", arguments=arguments}
+	end
+	return gnubase.ui.translate{id="studioSetup.categoryChannel", arguments=arguments}
 end
 
 local function parameterName(target)
 	local key = keyOf(target.target)
-	for _, parameter in ipairs(parametersAt(target.channel)) do
+	for _, parameter in ipairs(parametersAt(target)) do
 		if keyOf(parameter.target) == key then
 			return parameter.name
 		end
@@ -199,7 +221,7 @@ local function showRows(document)
 		if assignment then
 			local target = assignment.target
 			if target.type == "parameter" then
-				category, action = channelName(target.channel), parameterName(target)
+				category, action = channelName(target.channel, target.bus), parameterName(target)
 			elseif target.type == "quickControl" then
 				category = gnubase.ui.translate{id="studioSetup.focusedInstrument"}
 				action = quickControlName(target.slot)
@@ -250,12 +272,21 @@ local function showTarget(document, actionOnly)
 		local found = false
 		if target.type == "parameter" then
 			categories[1] = option("selected", channelName(nil), target.channel == nil)
-			for position = 0, math.max(#remote.channels, 16, (target.channel or 0) + 1) - 1 do
-				categories[#categories + 1] = option(position, channelName(position), target.channel == position, true)
+			local function addPositions(count, bus)
+				if target.bus == bus then
+					count = math.max(count, (target.channel or 0) + 1)
+				end
+				for position = 0, count - 1 do
+					categories[#categories + 1] = option(bus ~= nil and bus .. ":" .. position or position,
+						channelName(position, bus), target.bus == bus and target.channel == position, true)
+				end
 			end
-			for _, parameter in ipairs(parametersAt(target.channel)) do
-				found = add({type = "parameter", channel = target.channel, target = parameter.target}, parameter.name, key,
-					true) or found
+			addPositions(math.max(#remote.channels, 16))
+			addPositions(#remote.busses.output, "output")
+			addPositions(#remote.busses.input, "input")
+			for _, parameter in ipairs(parametersAt(target)) do
+				found = add({type = "parameter", bus = target.bus, channel = target.channel, target = parameter.target},
+					parameter.name, key, true) or found
 			end
 			if not found then
 				add(target, target.target.type, key, true)
@@ -398,10 +429,17 @@ end
 -- Builds the page from its copy of the setup.
 local function showPage(document)
 	local state = remote.state
-	remote.channels = {}
-	for _, track in ipairs(gnubase.project.get().tracks) do
+	local project = gnubase.project.get()
+	remote.channels, remote.busses = {}, {input = {}, output = {}}
+	for _, track in ipairs(project.tracks) do
 		if (track.channel or 0) ~= 0 then
-			remote.channels[#remote.channels + 1] = {id = track.channel, track = track.id, name = track.name}
+			remote.channels[#remote.channels + 1] = {id = track.channel, track = track.id, name = track.name,
+				midi = track.type == "midi"}
+		end
+	end
+	for _, bus in ipairs(project.busses) do
+		if bus.parent == 0 then
+			table.insert(remote.busses[bus.direction], bus)
 		end
 	end
 	local change = ' onchange="StudioSetup.generic.optionChanged(document)"'
@@ -641,11 +679,13 @@ function remote.categoryChanged(document, element)
 	end
 	local target = assignment.target
 	if target.type == "parameter" then
-		local channel = math.tointeger(tonumber(value))
-		if channel == target.channel then
+		local bus, position = value:match("^(%a+):(%d+)$")
+		local channel = math.tointeger(tonumber(position or value))
+		if channel == target.channel and bus == target.bus then
 			return
 		end
-		assignment.target = {type = "parameter", channel = channel, target = target.target}
+		assignment.target = {type = "parameter", bus = bus, channel = channel,
+			target = bus ~= nil and {type = "volume"} or target.target}
 	elseif target.type == "quickControl" or value == areaOf(target) then
 		return
 	else

@@ -733,7 +733,17 @@ namespace gnubase::engine
 	{
 	}
 
-	Playback::~Playback() = default;
+	Playback::~Playback()
+	{
+		if (m_abandonReads && m_streamer)
+			std::thread([streamer = std::move(m_streamer)]() mutable { streamer.reset(); }).detach();
+	}
+
+	void Playback::setOpenFile(OpenFile open)
+	{
+		const std::scoped_lock lock(m_mutex);
+		m_openFile = std::move(open);
+	}
 
 	void Playback::setTracks(std::vector<Track> tracks, std::map<ObjectId, std::string> mediaPaths, double sampleRate,
 		std::map<ObjectId, Warp> warps)
@@ -891,6 +901,11 @@ namespace gnubase::engine
 	void Playback::place(Voice& voice, time::Samples frame)
 	{
 		voice.stream->seek(frame);
+		waitAt(voice, frame);
+	}
+
+	void Playback::waitAt(Voice& voice, time::Samples frame)
+	{
 		voice.cueFrame.store(frame, std::memory_order_relaxed);
 		voice.state.store(waitingAfter(++voice.cues), std::memory_order_release);
 	}
@@ -903,7 +918,7 @@ namespace gnubase::engine
 		std::unique_ptr<AudioFileReader> reader;
 		try
 		{
-			reader = track.source ? track.source() : AudioFileReader::open(path->second);
+			reader = track.source ? track.source() : m_openFile(path->second);
 			if (const auto warp = m_warps.find(media); warp != m_warps.end())
 				reader = std::make_unique<dsp::WarpReader>(
 					std::move(reader), warp->second.map, warp->second.algorithm, warp->second.pitch, g_warpTail);
@@ -923,8 +938,8 @@ namespace gnubase::engine
 		auto voice = std::make_shared<Voice>();
 		voice->channel = track.channel;
 		voice->media = media;
-		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings);
-		place(*voice, frame);
+		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings, frame);
+		waitAt(*voice, frame);
 		return voice;
 	}
 
@@ -1184,6 +1199,20 @@ namespace gnubase::engine
 				return false;
 			std::this_thread::sleep_for(std::chrono::microseconds(200));
 		}
+	}
+
+	std::set<std::string> Playback::unbuffered() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files;
+		for (const auto& voice : m_voices)
+		{
+			if (voice->stream->full() || voice->stream->failed())
+				continue;
+			const auto path = m_mediaPaths.find(voice->media);
+			files.insert(path != m_mediaPaths.end() ? path->second : "the audio CD"); // the only other source
+		}
+		return files;
 	}
 
 	double Playback::diskLoad() const

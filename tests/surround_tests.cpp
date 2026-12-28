@@ -52,6 +52,20 @@ namespace
 		return result;
 	}
 
+	// The same, with the panner window's speaker states (reference manual p. 829) on.
+	std::map<std::string, double> pannedWithSpeakers(
+		ChannelFormat format, double pan, const SurroundPan& settings, const SpeakerStates& states, int channels = 1)
+	{
+		SurroundGains gains{};
+		surroundGains(format, channels, pan, settings, gains, states);
+		std::map<std::string, double> result;
+		const std::vector<Speaker>& layout = speakers(format);
+		for (size_t c = 0; c < layout.size(); ++c)
+			if (std::abs(gains[0][c]) > 1e-6)
+				result[speakerName(layout[c])] = gains[0][c];
+		return result;
+	}
+
 	void check(const std::map<std::string, double>& actual, const std::map<std::string, double>& expected)
 	{
 		REQUIRE(actual.size() == expected.size());
@@ -379,6 +393,91 @@ TEST_CASE("center distribution, divergence and the LFE level spread a source", "
 	check(panned(ChannelFormat::Surround50, 0.0, settings), {{"C", 1.0}});
 }
 
+TEST_CASE("the panner window's soloed, muted and disabled speakers shape the gains (p. 829)", "[unit]")
+{
+	const SurroundPan center; // the source at C
+	SurroundPan atRear;
+	atRear.front = -1.0;
+
+	SpeakerStates states;
+	CHECK(speakerFromName("ACN24") == Speaker::Acn24);
+	states.at(Speaker::Acn24) = SpeakerStates::Mute;
+	CHECK(states.at(Speaker::Acn24) == SpeakerStates::Mute);
+	states = {};
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {{"C", 1.0}});
+
+	// Muted: the speaker goes silent, its power is not distributed.
+	states.at(Speaker::C) = SpeakerStates::Mute;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
+	states.at(Speaker::C) = 0;
+
+	// Disabled: left out of the panning, so at the center the power goes to L and R at -3 dB.
+	states.at(Speaker::C) = SpeakerStates::Disabled;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {{"L", g_minus3}, {"R", g_minus3}});
+	// A source moving across the middle with C disabled moves smoothly from L to R, without a jump.
+	for (const double pan : {-0.01, 0.01})
+	{
+		INFO("pan " << pan);
+		const auto moving = pannedWithSpeakers(ChannelFormat::Surround51, pan, center, states);
+		REQUIRE(moving.count("L") == 1);
+		REQUIRE(moving.count("R") == 1);
+		CHECK(power(moving) == Approx(1.0).margin(1e-9));
+		CHECK(std::min(moving.at("L"), moving.at("R")) > 0.69);
+		if (pan < 0.0)
+			CHECK(moving.at("L") > moving.at("R"));
+		else
+			CHECK(moving.at("R") > moving.at("L"));
+	}
+	states.at(Speaker::C) = 0;
+
+	// A source between L and C, L disabled: C takes all the power.
+	states.at(Speaker::L) = SpeakerStates::Disabled;
+	const auto between = pannedWithSpeakers(ChannelFormat::Surround51, -0.5, center, states);
+	check(between, {{"C", 1.0}});
+	CHECK(power(between) == Approx(1.0).margin(1e-9));
+	states.at(Speaker::L) = 0;
+
+	// Soloed: only the soloed speakers play, at their own gains; several may be soloed. Solo only silences, it
+	// doesn't raise the soloed speaker's gain.
+	states.at(Speaker::Ls) = SpeakerStates::Solo;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states), {{"Ls", g_minus3}});
+	states.at(Speaker::Rs) = SpeakerStates::Solo;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states), {{"Ls", g_minus3}, {"Rs", g_minus3}});
+	// A disabled speaker is left out of the panning, so Rs alone carries the power.
+	states.at(Speaker::Ls) = static_cast<uint8_t>(SpeakerStates::Solo | SpeakerStates::Disabled);
+	const auto soloed = pannedWithSpeakers(ChannelFormat::Surround51, 0.0, atRear, states);
+	check(soloed, {{"Rs", 1.0}});
+	CHECK(power(soloed) == Approx(1.0).margin(1e-9));
+	// Solo and mute don't move a source that plays elsewhere onto the soloed speaker.
+	states = {};
+	states.at(Speaker::C) = SpeakerStates::Disabled;
+	states.at(Speaker::Rs) = SpeakerStates::Solo;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
+	states = {};
+
+	// LFE takes no part in the power: muting or disabling it silences it alone.
+	SurroundPan withLfe;
+	withLfe.lfe = 100.0;
+	states.at(Speaker::Lfe) = SpeakerStates::Mute;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, withLfe, states), {{"C", 1.0}});
+	states.at(Speaker::Lfe) = SpeakerStates::Disabled;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, withLfe, states), {{"C", 1.0}});
+	states = {};
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, withLfe, states), {{"C", 1.0}, {"LFE", 1.0}});
+
+	// All speakers disabled: silence.
+	for (const Speaker speaker : speakers(ChannelFormat::Surround51))
+		states.at(speaker) = SpeakerStates::Disabled;
+	check(pannedWithSpeakers(ChannelFormat::Surround51, 0.0, center, states), {});
+
+	// Ambisonics has no speakers to solo, mute or disable: its states don't change the components.
+	states = {};
+	for (const Speaker speaker : speakers(ChannelFormat::Ambisonics1))
+		states.at(speaker) = static_cast<uint8_t>(SpeakerStates::Mute | SpeakerStates::Disabled | SpeakerStates::Solo);
+	check(pannedWithSpeakers(ChannelFormat::Ambisonics1, 0.0, center, states),
+		panned(ChannelFormat::Ambisonics1, 0.0, center));
+}
+
 TEST_CASE("Ambisonics is encoded as AmbiX: ACN order, SN3D", "[unit]")
 {
 	// Front, left and up are +1 in X (ACN 3), Y (ACN 1) and Z (ACN 2), with W (ACN 0) at 1.
@@ -637,8 +736,10 @@ TEST_CASE("a mono channel is panned on a surround bus, a 3D one and an Ambisonic
 
 TEST_CASE("the surround panner's bypass plays stereo on the front speakers", "[integration]")
 {
+	// Bypass leaves out the whole panner, the speaker states too (p. 821).
 	Room room("5.1", "stereo");
-	room.set({{"pan", 0.7}, {"panBypass", true}, {"surround", {{"front", -1.0}, {"width", 0.0}, {"lfe", 100.0}}}});
+	room.set({{"pan", 0.7}, {"panBypass", true}, {"surround", {{"front", -1.0}, {"width", 0.0}, {"lfe", 100.0}}},
+		{"speakerStates", {{"L", {{"disabled", true}}}, {"Rs", {{"solo", true}}}}}});
 	run(room.client, "audio.render", {{"frames", 3000}});
 	checkLevels(room.levels(6, 500, g_frames), {1.0, 1.0, 0.0, 0.0, 0.0, 0.0});
 }
@@ -788,6 +889,84 @@ TEST_CASE(
 	CHECK_FALSE(
 		room.client.call("automationLane.add", {{"bus", room.bus}, {"target", {{"type", "strip"}, {"parameter", 80}}}})
 			.ok());
+}
+
+TEST_CASE(
+	"the panner's speaker states solo, mute and disable channels, and are saved and undone (p. 829)", "[integration]")
+{
+	Room room("5.1");
+	room.set({{"pan", 0.0}, {"surround", {{"front", -1.0}}}}); // between Ls and Rs
+	// Each render appends to the capture: the levels read where the last render ended.
+	int64_t at = 500;
+	const auto renderAndCheck = [&](const std::vector<double>& expected)
+	{
+		run(room.client, "audio.render", {{"frames", 3000}});
+		checkLevels(room.levels(6, at, g_frames), expected);
+		at += 3000;
+	};
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, g_minus3});
+
+	// Solo Ls: only what is sent to Ls is heard.
+	const Json soloed = room.set({{"speakerStates", {{"Ls", {{"solo", true}}}}}});
+	CHECK(soloed.at("speakerStates").at("Ls").at("solo") == true);
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, 0.0});
+
+	// Un-solo Ls and mute Rs: Ls plays again, Rs goes silent.
+	room.set({{"speakerStates", {{"Ls", {{"solo", false}}}, {"Rs", {{"mute", true}}}}}});
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, g_minus3, 0.0});
+
+	// Disabled: Ls's share goes to Rs at constant power.
+	room.set({{"speakerStates", {{"Rs", {{"mute", false}}}, {"Ls", {{"disabled", true}}}}}});
+	renderAndCheck({0.0, 0.0, 0.0, 0.0, 0.0, 1.0});
+
+	// In the project, undone and saved.
+	const auto channel = [&](ObjectId id)
+	{
+		const Json project = run(room.client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+	const Json withStates = channel(room.channel);
+	CHECK(withStates.at("speakerStates").at("Ls").at("disabled") == true);
+	run(room.client, "history.undo");
+	CHECK(channel(room.channel)
+			  .value("speakerStates", Json::object())
+			  .value("Ls", Json::object())
+			  .value("disabled", false) == false);
+	run(room.client, "history.redo");
+	CHECK(channel(room.channel) == withStates);
+
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "room.dawproject").u8string();
+	const Json project = run(room.client, "project.get");
+	run(room.client, "project.save", {{"path", file}});
+	run(room.client, "project.new");
+	run(room.client, "project.load", {{"path", file}});
+	CHECK(run(room.client, "project.get") == project);
+
+	// The states link with the pan, and are refused where there is no panner. A linked channel takes only the flags
+	// given, so another's disabled C stays disabled when the channel solos L.
+	const ObjectId other = run(room.client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(room.client, "channel.set", {{"channel", other}, {"speakerStates", {{"C", {{"disabled", true}}}}}});
+	run(room.client, "linkGroup.add", {{"channels", {room.channel, other}}, {"pan", true}});
+	room.set({{"speakerStates", {{"Ls", {{"disabled", false}}}, {"C", {{"mute", true}}}}}});
+	CHECK(channel(other).at("speakerStates").at("C").at("mute") == true);
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == true);
+	room.set({{"speakerStates", {{"L", {{"solo", true}}}}}});
+	CHECK(channel(other).at("speakerStates").at("L").at("solo") == true);
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == true);
+	// With absolute, the linked channel takes the whole state.
+	room.set({{"speakerStates", {{"C", {{"disabled", false}}}}}, {"absolute", true}});
+	CHECK(channel(other).at("speakerStates").at("C").at("disabled") == false);
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", room.channel}, {"speakerStates", {{"Xx", {{"solo", true}}}}}}),
+		ContainsSubstring("Xx"));
+	const Json midi = run(room.client, "track.add", {{"type", "midi"}}).at("channel");
+	CHECK_THAT(
+		reject(room.client, "channel.set", {{"channel", midi.at("id")}, {"speakerStates", {{"L", {{"solo", true}}}}}}),
+		ContainsSubstring("speaker states"));
 }
 
 TEST_CASE("a surround mix exports to one file or one per speaker", "[integration]")

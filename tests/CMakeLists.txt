@@ -6,8 +6,10 @@ add_library(gnubase-testutils STATIC
 	testutils/heldcuethread.cpp testutils/heldcuethread.h
 	testutils/heldjob.cpp testutils/heldjob.h
 	testutils/library.h
+	testutils/moviefiles.h
 	testutils/pseudoaudit.h
 	testutils/schemaguards.h
+	testutils/singing.h
 	testutils/slowframe.h
 	testutils/stopandjoin.h
 	testutils/tempfolder.cpp testutils/tempfolder.h
@@ -102,6 +104,7 @@ add_executable(gnubase-tests
 	debugreports.cpp
 	delaycompensation_tests.cpp
 	device_tests.cpp
+	deviceparameters_tests.cpp
 	docking_tests.cpp
 	document_tests.cpp
 	drumeditor_ui_tests.cpp
@@ -215,9 +218,11 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	modulators_tests.cpp
+	modulatorspanel_ui_tests.cpp
 	monitoring_tests.cpp
 	movieaudio_tests.cpp
 	mpeinput_tests.cpp
+	mpeoutput_tests.cpp
 	multicore_tests.cpp
 	noteconverter_tests.cpp
 	noteexpression_tests.cpp
@@ -241,6 +246,8 @@ add_executable(gnubase-tests
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
+	pitchsegments_tests.cpp
+	pitchsegments_ui_tests.cpp
 	playback_tests.cpp
 	plugin_api_tests.cpp
 	pointers_ui_tests.cpp
@@ -261,6 +268,7 @@ add_executable(gnubase-tests
 	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	queueclock_tests.cpp
 	queuerender_tests.cpp
 	rackinstrument_tests.cpp
 	quickcontrols_tests.cpp
@@ -335,10 +343,12 @@ add_executable(gnubase-tests
 	uiapp.cpp
 	uiapp.h
 	uiapp_tests.cpp
+	uifit_ui_tests.cpp
 	uiscripts_tests.cpp
 	uisettings_tests.cpp
 	uithemes_tests.cpp
 	uitools_tests.cpp
+	videotrack_tests.cpp
 	volumecurve_tests.cpp
 	warp_tests.cpp
 	widgets_tests.cpp

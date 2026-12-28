@@ -1100,6 +1100,7 @@ namespace gnubase::engine
 		{
 			const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(target.part.u8string());
 			WriteOptions options = writeOptions(format, target.channels);
+			options.channelOrder = target.order;
 			if (format.ixml)
 			{
 				IxmlInfo info = *format.ixml;
@@ -1380,7 +1381,8 @@ namespace gnubase::engine
 					offline(false);
 					sent(m_transport.stop());
 					sent(m_transport.set(settings));
-					cue(cursor, false, m_device->format().blockSize, true);
+					// No cue: this engine is a job's own and plays nothing more, and a cue would open the files at the
+					// cursor, on a disk that may have stopped answering (#3193).
 					sent(m_transport.locate(cursor));
 					if (running)
 						startDevice();
@@ -1804,6 +1806,8 @@ namespace gnubase::engine
 		SampleLoader* samples = nullptr;
 		std::unique_ptr<SampleLoader::Lease> lease; // keeps the snapshot's sample reads alive through completion
 		std::chrono::milliseconds sampleWait{0};
+		std::chrono::milliseconds streamWait{0};
+		Playback::OpenFile openFile;
 		WarpLoader::Stretch warpStretch;
 		plugins::SlotInstances::Factory factory;
 		// A real-time export runs the plugins in real-time mode but never writes a late block as silence.
@@ -1919,6 +1923,8 @@ namespace gnubase::engine
 		start->samples = &m_sampleLoader;
 		start->lease = std::make_unique<SampleLoader::Lease>(m_sampleLoader, std::move(paths));
 		start->sampleWait = m_offlineSampleWait.load();
+		start->streamWait = m_offlineStreamWait.load();
+		start->openFile = m_openFile;
 		start->warpStretch = m_warps.stretch();
 		start->factory = m_renderPluginFactory;
 		start->remote = remoteFactory(request.value("realTime", false));
@@ -1955,6 +1961,8 @@ namespace gnubase::engine
 		renderer.m_renderSamples = start.samples;
 		renderer.m_renderJob = &job;
 		renderer.setOfflineSampleWait(start.sampleWait);
+		renderer.setOfflineStreamWait(start.streamWait);
+		renderer.setOpenFile(start.openFile);
 		renderer.setWarpStretcher(start.warpStretch);
 		renderer.setChase(start.chase);
 		renderer.m_multiProcessing = false;
@@ -2624,6 +2632,9 @@ namespace gnubase::engine
 						first = std::min(first.value_or(event.start), event.start);
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
+					if (channel.layerFeed)
+						for (const RenderNote& note : channel.layerFeed->notes)
+							first = std::min(first.value_or(note.start), note.start);
 				}
 				if (first)
 					first = std::max<time::Samples>(*first, 0); // a track delay moves audio before the project start

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets.h"
 
+#include "ui/elementinfo.h"
 #include "ui/eqdisplay.h"
+#include "ui/pannerview.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -105,17 +107,32 @@ namespace gnubase::ui
 			return parent.AppendChild(std::move(part));
 		}
 
-		void fill(Rml::Element& element, const Options& options, const std::string& value)
+		std::string tagRml(const std::string& text)
 		{
+			return text.empty()
+				? std::string()
+				: R"( <span class="name-tag" data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(text) + "</span>";
+		}
+
+		void fill(Rml::Element& element, const Options& options, const std::string& value, const OptionTags& tags)
+		{
+			const auto tagOf = [&tags](const std::string& option)
+			{
+				const auto tag = tags.find(option);
+				return tag != tags.end() ? tag->second : std::string();
+			};
 			auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&element);
 			if (select == nullptr)
 				return;
 			bool same = select->GetNumOptions() == static_cast<int>(options.size());
 			for (int i = 0; same && i < select->GetNumOptions(); ++i)
 			{
-				const Rml::Element* option = select->GetOption(i);
-				same = option->GetAttribute<Rml::String>("value", "") == options[static_cast<size_t>(i)].first &&
-					option->GetInnerRML() == Rml::StringUtilities::EncodeRml(options[static_cast<size_t>(i)].second);
+				Rml::Element* option = select->GetOption(i);
+				const auto& [optionValue, text] = options[static_cast<size_t>(i)];
+				const std::string tag = tagOf(optionValue);
+				same = option->GetAttribute<Rml::String>("value", "") == optionValue &&
+					(tag.empty() ? option->GetInnerRML() == Rml::StringUtilities::EncodeRml(text)
+								 : elementText(*option) == collapsed(text).append(" ").append(tag));
 			}
 			// A change that the selection below sends may fill the same list again: that fill is dropped, and the list
 			// keeps this one's options. So is one from the change of another list that such a change fills, at any
@@ -133,7 +150,8 @@ namespace gnubase::ui
 				int chosen = -1;
 				for (const auto& [optionValue, text] : options)
 				{
-					const int index = select->Add(Rml::StringUtilities::EncodeRml(text), optionValue);
+					const int index =
+						select->Add(Rml::StringUtilities::EncodeRml(text) + tagRml(tagOf(optionValue)), optionValue);
 					if (chosen < 0 && optionValue == value)
 						chosen = index;
 				}
@@ -147,13 +165,20 @@ namespace gnubase::ui
 				select->SetValue(value);
 		}
 
+		void markUserOptions(Rml::Element* element, const std::function<bool(const std::string&)>& user)
+		{
+			if (element == nullptr)
+				return;
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(element))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i); option != nullptr &&
+						!option->HasAttribute("data-i18n-user") && user(option->GetAttribute<Rml::String>("value", "")))
+						option->SetAttribute("data-i18n-user", "");
+		}
+
 		void markUserOptions(Rml::Element& element)
 		{
-			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&element))
-				for (int i = 0; i < list->GetNumOptions(); ++i)
-					if (Rml::Element* option = list->GetOption(i);
-						option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
-						option->SetAttribute("data-i18n-user", "");
+			markUserOptions(&element, [](const std::string& value) { return !value.empty(); });
 		}
 	}
 
@@ -211,5 +236,6 @@ namespace gnubase::ui
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
 		registerEqDisplay(rmlui);
+		registerPannerView(rmlui);
 	}
 }

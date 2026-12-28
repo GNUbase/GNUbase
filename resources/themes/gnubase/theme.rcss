@@ -1281,6 +1281,65 @@
 		color: #aeb7d0;
 		font-size: 8dp;
 	}
+	panner
+	{
+		background-color: #090b18;
+		border-radius: 3dp;
+	}
+	panner curve.panner-room
+	{
+		stroke-color: #303754;
+		stroke-width: 1dp;
+	}
+	panner curve.panner-overview-lines
+	{
+		stroke-color: #aeb7d0;
+		stroke-width: 1dp;
+	}
+	panner .panner-handle
+	{
+		background-color: #10dff2;
+	}
+	panner .panner-side.left
+	{
+		background-color: #ffc44d;
+	}
+	panner .panner-side.right
+	{
+		background-color: #ff5270;
+	}
+	panner .panner-effective
+	{
+		background-color: #aeb7d0;
+	}
+	panner .panner-speaker
+	{
+		color: #f1f4ff;
+		background-color: #171c32;
+		border-width: 1dp;
+		border-color: #303754;
+		border-radius: 3dp;
+		font-size: 8dp;
+	}
+	panner .panner-speaker.solo
+	{
+		color: #090b18;
+		background-color: #10dff2;
+		border-color: #10dff2;
+	}
+	panner .panner-speaker.muted
+	{
+		color: #090b18;
+		background-color: #ffc44d;
+		border-color: #ffc44d;
+	}
+	panner .panner-speaker.disabled
+	{
+		color: #aeb7d0;
+		background-color: #171c32;
+		border-color: #303754;
+		opacity: .6;
+	}
 	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
@@ -1831,6 +1890,35 @@
 	{
 		background-color: #e12ad8;
 	}
+	.se-pitch-segment
+	{
+		border-width: 1dp;
+		border-color: #10dff2;
+		background-color: #105163;
+	}
+	.se-pitch-segment.edited
+	{
+		background-color: #108ea0;
+	}
+	.se-pitch-segment.selected
+	{
+		border-width: 2dp;
+		border-color: #f1f4ff;
+	}
+	.se-pitch-segment.dragged
+	{
+		background-color: #10dff2;
+	}
+	.se-pitch-name
+	{
+		color: #f1f4ff;
+	}
+	.se-pitch-curve
+	{
+		color: #e12ad8;
+		stroke-color: #e12ad8;
+		stroke-width: 2dp;
+	}
 	.sampler-display
 	{
 		background-color: #101426;
@@ -1990,6 +2078,10 @@
 		color: #10dff2;
 	}
 	.drum-message.error
+	{
+		color: #ff5270;
+	}
+	.modulators-message.error
 	{
 		color: #ff5270;
 	}
@@ -2165,6 +2257,10 @@
 	{
 		background-color: #101426;
 	}
+	.docking .strip, .docking .toolbar
+	{
+		border-color: #5c647f;
+	}
 	.docking .strip-grip
 	{
 		background-color: #303754;
@@ -2266,6 +2362,12 @@
 	{
 		color: #ff5270;
 	}
+	.media-rack .media-selection
+	{
+		border-width: 1dp;
+		border-color: #f1f4ff;
+		background-color: #f1f4ff33;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
 		color: #aeb7d0;
@@ -2333,9 +2435,19 @@
 	{
 		decorator: svg-ninepatch(menu-item-hover.svg, 6 6 6 6);
 	}
+	.transport textdisplay[time]:not([time=position]), .track-list .track-controls textdisplay.time-offset, .list-row .list-cell[field=start], .list-row .list-cell[field=end], .list-row .list-cell[field=length]
+	{
+		font-size: 11dp;
+	}
 	menuitem .menu-keys
 	{
 		color: #aeb7d0;
+	}
+	.name-tag
+	{
+		color: #aeb7d0;
+		border-color: #303754;
+		font-size: 10dp;
 	}
 	menuitem > .menu-arrow
 	{

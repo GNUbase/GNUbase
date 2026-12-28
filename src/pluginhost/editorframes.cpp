@@ -8,9 +8,12 @@
 
 #include <dwmapi.h>
 #include <ole2.h>
+#include <shellscalingapi.h>
 
 #include <algorithm>
+#include <array>
 #include <exception>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -38,6 +41,34 @@ namespace gnubase::pluginhost
 		uint32_t g_engine = 0;
 		HWINEVENTHOOK g_foregroundHook = nullptr;
 		HWND g_foreground = nullptr; // the active window, of any process, as the hook last heard
+		HWINEVENTHOOK g_minimizeHook = nullptr;
+		bool g_minimized = false;      // GNUbase is minimized, and the host's windows with it
+		std::vector<HWND> g_withdrawn; // the windows that show again when it is restored
+		ATOM g_frameAtom = 0;          // the frames' window class
+
+		// What this thread sees of windows and sizes, and what its new windows are: aware of the monitors' scales, or
+		// scaled by Windows, as everything is in this process by default.
+		class ThreadDpi
+		{
+		public:
+			explicit ThreadDpi(bool aware)
+				: m_before(SetThreadDpiAwarenessContext(
+					  aware ? DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 : DPI_AWARENESS_CONTEXT_UNAWARE))
+			{
+			}
+			~ThreadDpi()
+			{
+				if (m_before != nullptr)
+					SetThreadDpiAwarenessContext(m_before);
+			}
+			ThreadDpi(const ThreadDpi&) = delete;
+			ThreadDpi& operator=(const ThreadDpi&) = delete;
+			ThreadDpi(ThreadDpi&&) = delete;
+			ThreadDpi& operator=(ThreadDpi&&) = delete;
+
+		private:
+			DPI_AWARENESS_CONTEXT m_before;
+		};
 
 		// The program a process runs, or empty.
 		std::wstring programOf(DWORD process)
@@ -84,27 +115,49 @@ namespace gnubase::pluginhost
 			return topmost(g_foreground) == front ? g_foreground : nullptr;
 		}
 
+		// The host's visible windows, front to back.
+		std::vector<HWND> hostWindows()
+		{
+			std::vector<HWND> windows;
+			EnumThreadWindows(
+				GetCurrentThreadId(),
+				[](HWND window, LPARAM list) -> BOOL
+				{
+					if (IsWindowVisible(window) != FALSE)
+						reinterpret_cast<std::vector<HWND>*>(list)->push_back(window);
+					return TRUE;
+				},
+				reinterpret_cast<LPARAM>(&windows));
+			return windows;
+		}
+
+		// Hides the host's windows, the plugins' own too, while GNUbase is minimized: they have no owner that would
+		// take them along.
+		void setMinimized(bool minimized)
+		{
+			if (minimized == std::exchange(g_minimized, minimized))
+				return;
+			const std::vector<HWND> windows = minimized ? hostWindows() : std::exchange(g_withdrawn, {});
+			if (minimized)
+				g_withdrawn = windows;
+			for (HWND window : windows)
+				if (IsWindow(window) != FALSE)
+					SetWindowPos(window, nullptr, 0, 0, 0, 0,
+						g_keep | SWP_NOZORDER | (minimized ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
+		}
+
 		// Keeps the host's windows in front of GNUbase's without a relationship between the windows, which would tie
 		// the processes' input queues together: they are topmost while GNUbase or one of its plugin hosts is the active
 		// application, and otherwise right behind the application that is.
 		void order()
 		{
 			const bool front = gnubaseActive();
-			std::vector<HWND> windows;
-			EnumThreadWindows(
-				GetCurrentThreadId(),
-				[](HWND window, LPARAM list) -> BOOL
-				{
-					// An owned window, such as a plugin's menu or dialog, follows its owner.
-					if (IsWindowVisible(window) != FALSE && GetWindow(window, GW_OWNER) == nullptr)
-						reinterpret_cast<std::vector<HWND>*>(list)->push_back(window);
-					return TRUE;
-				},
-				reinterpret_cast<LPARAM>(&windows));
 			// Front to back, each behind the one before it: they keep their order.
 			HWND behind = activeAmong(front);
-			for (HWND window : windows)
+			for (HWND window : hostWindows())
 			{
+				if (GetWindow(window, GW_OWNER) != nullptr)
+					continue; // such as a plugin's menu or dialog, which follows its owner
 				if (topmost(window) != front)
 					place(window, front, behind);
 				behind = window;
@@ -117,30 +170,133 @@ namespace gnubase::pluginhost
 			if (window == nullptr)
 				return;
 			g_foreground = window;
+			DWORD process = 0;
+			GetWindowThreadProcessId(window, &process);
+			if (g_minimized && process == g_engine && IsIconic(window) == FALSE)
+				setMinimized(false); // e.g. a new window of GNUbase's
 			order();
+		}
+
+		// Whether every window GNUbase shows is minimized. The one an event is about counts as the event says, since
+		// Windows sends it before or after the change.
+		bool engineMinimized(HWND changed, bool minimized)
+		{
+			struct Search
+			{
+				HWND changed;
+				bool minimized;
+				bool any = false;
+				bool open = false;
+			} search{changed, minimized};
+			EnumWindows(
+				[](HWND window, LPARAM context) -> BOOL
+				{
+					auto& found = *reinterpret_cast<Search*>(context);
+					DWORD process = 0;
+					GetWindowThreadProcessId(window, &process);
+					if (process != g_engine || IsWindowVisible(window) == FALSE ||
+						GetWindow(window, GW_OWNER) != nullptr)
+						return TRUE;
+					found.any = true;
+					if (!(window == found.changed ? found.minimized : IsIconic(window) != FALSE))
+						found.open = true;
+					return TRUE;
+				},
+				reinterpret_cast<LPARAM>(&search));
+			return search.any && !search.open;
+		}
+
+		void CALLBACK minimizeChanged(HWINEVENTHOOK /*hook*/, DWORD event, HWND window, LONG object, LONG /*child*/,
+			DWORD /*thread*/, DWORD /*time*/)
+		{
+			if (window == nullptr || object != OBJID_WINDOW)
+				return;
+			setMinimized(engineMinimized(window, event == EVENT_SYSTEM_MINIMIZESTART));
+			order(); // another application may have become the active one while they were hidden
+		}
+
+		// A key's USB HID usage by the scan code of its message, or 0.
+		uint32_t hidUsage(WPARAM key, LPARAM details)
+		{
+			auto code = static_cast<UINT>((details >> 16) & 0xFF);
+			bool extended = (details & (LPARAM{1} << 24)) != 0;
+			if (code == 0) // from a program that sent only the virtual key
+			{
+				const UINT full = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC_EX);
+				code = full & 0xFF;
+				// Windows gives the arrows and the keys around them the place of the keypad's.
+				extended = (full & 0xFF00) == 0xE000 || (key >= VK_PRIOR && key <= VK_DOWN) || key == VK_INSERT ||
+					key == VK_DELETE;
+			}
+			if (extended)
+			{
+				switch (code)
+				{
+				case 0x1C: // keypad Enter
+					return 88;
+				case 0x35: // keypad /
+					return 84;
+				case 0x37: // Print Screen
+					return 70;
+				case 0x45: // Num Lock
+					return 83;
+				case 0x47: // Home
+					return 74;
+				case 0x48: // Up
+					return 82;
+				case 0x49: // Page Up
+					return 75;
+				case 0x4B: // Left
+					return 80;
+				case 0x4D: // Right
+					return 79;
+				case 0x4F: // End
+					return 77;
+				case 0x50: // Down
+					return 81;
+				case 0x51: // Page Down
+					return 78;
+				case 0x52: // Insert
+					return 73;
+				case 0x53: // Delete
+					return 76;
+				case 0x5D: // the menu key
+					return 101;
+				default: // the modifiers on the right, the Windows keys and media keys
+					return 0;
+				}
+			}
+			// By scan code; 0 for the modifiers and for codes no key has.
+			// clang-format off: a row for 16 codes
+			static constexpr std::array<uint8_t, 0x77> usages = {
+				0, 41, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 42, 43, // Escape, 1 to 0, -, =, Backspace, Tab
+				20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 47, 48, 40, 0, 4, 22, // Q to P, [, ], Enter, A, S
+				7, 9, 10, 11, 13, 14, 15, 51, 52, 53, 0, 49, 29, 27, 6, 25, // D to L, ;, ', `, \, Z to V
+				5, 17, 16, 54, 55, 56, 0, 85, 0, 44, 57, 58, 59, 60, 61, 62, // B to /, keypad *, Space, Caps, F1 to F5
+				63, 64, 65, 66, 67, 72, 71, 95, 96, 97, 86, 92, 93, 94, 87, 89, // F6 to F10, Pause, the keypad's 7 to 1
+				90, 91, 98, 99, 70, 0, 100, 68, 69, 0, 0, 0, 0, 0, 0, 0, // its 2, 3, 0 and ., Print Screen, F11, F12
+				0, 0, 0, 0, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 0, // F13 to F23
+				0, 0, 0, 0, 0, 0, 115 // F24
+			};
+			// clang-format on
+			return code < usages.size() ? usages[code] : 0;
+		}
+
+		bool isKey(UINT message)
+		{
+			return message == WM_KEYDOWN || message == WM_KEYUP || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
 		}
 
 		class Win32Frame final : public EditorFrame
 		{
 		public:
 			Win32Frame(const std::string& title, EditorFrameListener& listener, std::function<void()> serve)
-				: m_listener(listener), m_serve(std::move(serve))
+				: m_title(wide(title)), m_listener(listener), m_serve(std::move(serve))
 			{
-				m_window = CreateWindowExW(WS_EX_TOOLWINDOW | (g_visible ? 0 : WS_EX_NOACTIVATE), g_frameClass,
-					wide(title).c_str(), g_style, g_visible ? CW_USEDEFAULT : g_nowhere,
-					g_visible ? CW_USEDEFAULT : g_nowhere, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr,
-					GetModuleHandleW(nullptr), nullptr);
-				if (m_window != nullptr)
-					SetWindowLongPtrW(m_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+				m_window = create(false);
 			}
 
-			~Win32Frame() override
-			{
-				if (m_window == nullptr)
-					return;
-				SetWindowLongPtrW(m_window, GWLP_USERDATA, 0);
-				DestroyWindow(m_window);
-			}
+			~Win32Frame() override { destroy(m_window); }
 
 			Win32Frame(const Win32Frame&) = delete;
 			Win32Frame& operator=(const Win32Frame&) = delete;
@@ -154,8 +310,34 @@ namespace gnubase::pluginhost
 				return {WindowApi::Win32, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(m_window)), {}};
 			}
 
+			double scale() const override
+			{
+				const ThreadDpi aware(true);
+				UINT horizontal = USER_DEFAULT_SCREEN_DPI;
+				UINT vertical = USER_DEFAULT_SCREEN_DPI;
+				if (FAILED(GetDpiForMonitor(MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI,
+						&horizontal, &vertical)))
+					return 1.0;
+				return static_cast<double>(horizontal) / USER_DEFAULT_SCREEN_DPI;
+			}
+
+			bool setScales(bool scales) override
+			{
+				if (scales == m_scales)
+					return false;
+				HWND window = create(scales); // a window can't change it
+				if (window == nullptr)
+					return false;
+				destroy(std::exchange(m_window, window));
+				m_scales = scales;
+				return true;
+			}
+
+			std::shared_ptr<void> threadContext() const override { return std::make_shared<ThreadDpi>(m_scales); }
+
 			void setSize(uint32_t width, uint32_t height) override
 			{
+				const ThreadDpi dpi(m_scales);
 				RECT outer = {0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
 				addBorders(outer);
 				const bool before = std::exchange(m_setting, true);
@@ -166,6 +348,7 @@ namespace gnubase::pluginhost
 
 			void setResizable(bool resizable) override
 			{
+				const ThreadDpi dpi(m_scales);
 				RECT content = {};
 				GetClientRect(m_window, &content);
 				SetWindowLongPtrW(m_window, GWL_STYLE,
@@ -184,11 +367,18 @@ namespace gnubase::pluginhost
 			{
 				const bool front = gnubaseActive();
 				place(m_window, front, activeAmong(front));
+				if (g_minimized) // it shows with GNUbase
+				{
+					forget(m_window);
+					g_withdrawn.push_back(m_window);
+					return;
+				}
 				SetWindowPos(m_window, nullptr, 0, 0, 0, 0, g_keep | SWP_NOZORDER | SWP_SHOWWINDOW);
 			}
 
 			void hide() override
 			{
+				forget(m_window);
 				const bool before = std::exchange(m_setting, true); // Windows sends WM_SIZE with the first ShowWindow
 				ShowWindow(m_window, SW_HIDE);
 				m_setting = before;
@@ -196,6 +386,7 @@ namespace gnubase::pluginhost
 
 			bool capture(plugin::EditorImage& image) override
 			{
+				const ThreadDpi dpi(m_scales);
 				RECT area = {};
 				GetClientRect(m_window, &area);
 				if (IsWindowVisible(m_window) == FALSE || area.right <= 0 || area.bottom <= 0)
@@ -239,6 +430,34 @@ namespace gnubase::pluginhost
 				return captured;
 			}
 
+			// Before a key's message goes to a window of the editor: passes it to GNUbase if that window has no use for
+			// it. Returns whether the window must not get it then.
+			static bool pass(const MSG& message)
+			{
+				HWND root = isKey(message.message) ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
+				if (root == nullptr || root == message.hwnd || GetClassLongPtrW(root, GCW_ATOM) != g_frameAtom)
+					return false;
+				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(root, GWLP_USERDATA));
+				if (frame == nullptr)
+					return false;
+				frame->m_passed = {};
+				// What a window answers a dialog about the keys it wants. A text field wants them, and so do the views
+				// of common plugin frameworks, which send the frame the keys they didn't use.
+				const LRESULT wants =
+					SendMessageW(message.hwnd, WM_GETDLGCODE, message.wParam, reinterpret_cast<LPARAM>(&message));
+				const bool arrow = message.wParam >= VK_LEFT && message.wParam <= VK_DOWN;
+				if ((wants & (DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_HASSETSEL | (arrow ? DLGC_WANTARROWS : 0))) != 0)
+					return false;
+				if (!frame->key(message.message, message.wParam, message.lParam))
+					return false;
+				// Other keys still go to the window, which may use them without saying so. With Alt they would open the
+				// frame's menu.
+				if (message.message == WM_SYSKEYDOWN || message.message == WM_SYSKEYUP)
+					return true;
+				frame->m_passed = message;
+				return false;
+			}
+
 			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			{
 				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -257,20 +476,122 @@ namespace gnubase::pluginhost
 		private:
 			static constexpr DWORD g_style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 
+			HWND create(bool scales)
+			{
+				const ThreadDpi dpi(scales);
+				HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | (g_visible ? 0 : WS_EX_NOACTIVATE), g_frameClass,
+					m_title.c_str(), g_style, g_visible ? CW_USEDEFAULT : g_nowhere,
+					g_visible ? CW_USEDEFAULT : g_nowhere, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr,
+					GetModuleHandleW(nullptr), nullptr);
+				if (window != nullptr)
+					SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+				return window;
+			}
+
+			static void destroy(HWND window)
+			{
+				if (window == nullptr)
+					return;
+				forget(window);
+				SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+				DestroyWindow(window);
+			}
+
+			// It doesn't show again when GNUbase is restored.
+			static void forget(HWND window)
+			{
+				g_withdrawn.erase(std::remove(g_withdrawn.begin(), g_withdrawn.end(), window), g_withdrawn.end());
+			}
+
 			void addBorders(RECT& rectangle) const
 			{
-				AdjustWindowRectEx(&rectangle, static_cast<DWORD>(GetWindowLongPtrW(m_window, GWL_STYLE)), FALSE,
-					static_cast<DWORD>(GetWindowLongPtrW(m_window, GWL_EXSTYLE)));
+				AdjustWindowRectExForDpi(&rectangle, static_cast<DWORD>(GetWindowLongPtrW(m_window, GWL_STYLE)), FALSE,
+					static_cast<DWORD>(GetWindowLongPtrW(m_window, GWL_EXSTYLE)), GetDpiForWindow(m_window));
+			}
+
+			// A key that the editor has no use for, and whether GNUbase takes it.
+			bool key(UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				const uint32_t scancode = hidUsage(wParam, lParam);
+				const bool system = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
+				if (scancode == 0 || (system && wParam == VK_F4)) // Alt+F4 closes the frame
+					return false;
+				const auto held = [](int code) { return GetKeyState(code) < 0; };
+				plugin::KeyEvent event;
+				event.scancode = scancode;
+				// The character on the key, whatever the modifiers make of it: key commands are bound to that.
+				event.character = MapVirtualKeyW(static_cast<UINT>(wParam), MAPVK_VK_TO_CHAR) & 0xFFFF;
+				event.modifiers = (held(VK_SHIFT) ? plugin::KeyEvent::Shift : 0U) |
+					(held(VK_CONTROL) ? plugin::KeyEvent::Control : 0U) |
+					(held(VK_MENU) || (lParam & (LPARAM{1} << 29)) != 0 ? plugin::KeyEvent::Alt : 0U) |
+					(held(VK_LWIN) || held(VK_RWIN) ? plugin::KeyEvent::Command : 0U);
+				event.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+				event.repeat = event.down && (lParam & (LPARAM{1} << 30)) != 0;
+				if (event.down)
+					m_held[scancode] = event.character;
+				else if (m_held.erase(scancode) == 0)
+					return false; // GNUbase didn't get the press
+				m_listener.frameKey(event);
+				return true;
+			}
+
+			// A key that a view of the editor sent on to its parent.
+			bool keySentOn(UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				const MSG passed = std::exchange(m_passed, {});
+				return (passed.message == message && passed.wParam == wParam && passed.lParam == lParam) ||
+					key(message, wParam, lParam);
+			}
+
+			// Another window gets the keys from now on, their releases too.
+			void releaseKeys()
+			{
+				for (const auto& [scancode, character] : std::exchange(m_held, {}))
+				{
+					plugin::KeyEvent event;
+					event.scancode = scancode;
+					event.character = character;
+					event.down = false;
+					m_listener.frameKey(event);
+				}
+			}
+
+			void scaled(double scale, const RECT* suggested)
+			{
+				if (!m_scales)
+					return;
+				if (suggested != nullptr) // its size is the old one scaled, and the editor decides on that
+				{
+					const bool before = std::exchange(m_setting, true);
+					SetWindowPos(m_window, nullptr, suggested->left, suggested->top, 0, 0,
+						SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+					m_setting = before;
+				}
+				m_listener.frameScaled(scale);
 			}
 
 			// Whether the message needs nothing more. The frame may be gone after WM_TIMER.
 			bool handle(UINT message, WPARAM wParam, LPARAM lParam)
 			{
+				if (isKey(message))
+					return keySentOn(message, wParam, lParam);
 				switch (message)
 				{
+				case WM_ACTIVATE:
+					if (LOWORD(wParam) == WA_INACTIVE)
+						releaseKeys();
+					return false;
+				case WM_DPICHANGED:
+					scaled(static_cast<double>(HIWORD(wParam)) / USER_DEFAULT_SCREEN_DPI,
+						reinterpret_cast<const RECT*>(lParam));
+					return true;
 				case WM_CLOSE:
 					m_listener.frameClosed();
 					return true;
+				case WM_SYSCOMMAND:
+					// Alt, Alt+Space or F10 would open the frame's menu, whose loop takes the next key. Windows doesn't
+					// see the key that GNUbase got while Alt was down, so it takes every Alt for one pressed alone.
+					return (wParam & 0xFFF0) == SC_KEYMENU;
 				case WM_SETFOCUS:
 					if (HWND view = GetWindow(m_window, GW_CHILD); view != nullptr)
 						SetFocus(view);
@@ -296,6 +617,7 @@ namespace gnubase::pluginhost
 					if (wParam != g_serveTimer)
 						return false;
 					const std::function<void()> serve = m_serve; // outlives the frame
+					const ThreadDpi dpi(false);                  // not as this window sees them: for every plugin
 					serve();
 					return true;
 				}
@@ -324,10 +646,14 @@ namespace gnubase::pluginhost
 					outer.bottom = outer.top + static_cast<LONG>(height) + vertical;
 			}
 
+			std::wstring m_title;
 			EditorFrameListener& m_listener;
 			std::function<void()> m_serve;
 			HWND m_window = nullptr;
 			bool m_setting = false; // the size changes by a call, not by the user
+			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
+			std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
+			MSG m_passed = {}; // the key GNUbase got before the editor's view did, which may send it on
 		};
 	}
 
@@ -345,7 +671,8 @@ namespace gnubase::pluginhost
 		frame.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
 		frame.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
 		frame.lpszClassName = g_frameClass;
-		if (RegisterClassExW(&frame) == 0)
+		g_frameAtom = RegisterClassExW(&frame);
+		if (g_frameAtom == 0)
 		{
 			logging::error("Cannot register the window class for the plugins' editors");
 			return;
@@ -353,6 +680,9 @@ namespace gnubase::pluginhost
 		g_foreground = GetForegroundWindow();
 		g_foregroundHook = SetWinEventHook(
 			EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+		g_minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
+			&minimizeChanged, engine, 0, WINEVENT_OUTOFCONTEXT);
+		g_minimized = engineMinimized(nullptr, false); // no event comes for what is minimized already
 		m_factory = [serve](WindowApi api, const std::string& title,
 						EditorFrameListener& listener) -> std::unique_ptr<EditorFrame>
 		{
@@ -369,6 +699,8 @@ namespace gnubase::pluginhost
 	{
 		if (g_foregroundHook != nullptr)
 			UnhookWinEvent(std::exchange(g_foregroundHook, nullptr));
+		if (g_minimizeHook != nullptr)
+			UnhookWinEvent(std::exchange(g_minimizeHook, nullptr));
 		UnregisterClassW(g_frameClass, GetModuleHandleW(nullptr));
 	}
 
@@ -377,6 +709,8 @@ namespace gnubase::pluginhost
 		MSG message = {};
 		for (int i = 0; i < g_maxMessages && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE; ++i)
 		{
+			if (Win32Frame::pass(message))
+				continue;
 			// A plugin's WM_QUIT doesn't end the host: only the engine does.
 			TranslateMessage(&message);
 			DispatchMessageW(&message);

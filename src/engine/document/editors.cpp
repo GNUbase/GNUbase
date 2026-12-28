@@ -52,9 +52,12 @@ namespace gnubase::engine
 			uint64_t project = 0; // the project it belongs to (ProjectModel::openedRevision)
 			std::vector<ObjectId> parts;
 			// Whether editor.changed last announced it open, and its parts: parts keeps removed ones, and an in-place
-			// editor stays open with its removed track, as they come back with an undo.
+			// editor stays open with its removed track, as they come back with an undo. announcedEventSelection is
+			// the audio part editor's selection as last announced, so that removing one of its events announces the
+			// view too.
 			bool announcedOpen = false;
 			std::vector<ObjectId> announced;
+			std::vector<ObjectId> announcedEventSelection;
 			uint64_t announcedNames = 0; // Project::noteNamesRevision: the sounds a view's soundsInUse comes from
 			ObjectId activePart = 0;
 			std::string editingMode = "allParts";
@@ -883,12 +886,13 @@ namespace gnubase::engine
 					const EditorView view = current(*views, model, editor);
 					const uint64_t names = model.project().noteNamesRevision;
 					if (view.open == stored.announcedOpen && view.parts == stored.announced &&
-						names == stored.announcedNames)
+						view.eventSelection == stored.announcedEventSelection && names == stored.announcedNames)
 						continue;
 					if (stored.project != model.openedRevision())
 						stored = view; // another project
 					stored.announcedOpen = view.open;
 					stored.announced = view.parts;
+					stored.announcedEventSelection = view.eventSelection;
 					stored.announcedNames = names;
 					context.emit("editor.changed", viewJson(model.project(), editor, view, context));
 				}
@@ -1085,8 +1089,9 @@ namespace gnubase::engine
 			"the active part's start and end, which a drag moves (event.resize), and dims the time outside it: on at "
 			"first in the key and drum editors, which share it, and off in the list editor. View state: no "
 			"undo steps, not saved, and a new or loaded project closes the editors. An edit, undo or redo that "
-			"changes an open editor's parts (removes, adds, brings back or reorders them) or closes it, and a "
-			"project that closes it, emit editor.changed with its view.";
+			"changes an open editor's parts (removes, adds, brings back or reorders them) or takes an event of the "
+			"audio part editor's selection away, or closes it, and a project that closes it, emit editor.changed with "
+			"its view.";
 		const auto editorOnly = [&](Json properties = Json::object())
 		{
 			properties["editor"] = editorSchema;
@@ -1103,6 +1108,7 @@ namespace gnubase::engine
 			dropUneditable(model.project(), stored);
 			stored.announcedOpen = stored.open;
 			stored.announced = ordered(model.project(), stored.parts);
+			stored.announcedEventSelection = stored.eventSelection;
 			stored.announcedNames = model.project().noteNamesRevision;
 			Json result = viewJson(model.project(), editor, stored, context);
 			if (takesInput(stored) && !took)

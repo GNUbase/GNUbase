@@ -7,6 +7,7 @@
 #include "engine/document/volumescale.h"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -65,13 +66,23 @@ namespace gnubase::ui::widgets
 	// A drop-down list's choices: each option's value and text.
 	using Options = std::vector<std::pair<std::string, std::string>>;
 
+	// A tag beside a name, such as a plugin's format, as RML; nothing without a text.
+	std::string tagRml(const std::string& text);
+
+	// The texts of the tags beside the options with these values.
+	using OptionTags = std::map<std::string, std::string>;
+
 	// Fills a drop-down list (a select) with the options, unless it has them, and selects the value. A fill of the
 	// same list from the change that this one sends is dropped.
-	void fill(Rml::Element& element, const Options& options, const std::string& value);
+	void fill(Rml::Element& element, const Options& options, const std::string& value, const OptionTags& tags = {});
 
 	// Marks a drop-down list's options that have a value as user data, such as names, which the pseudo-localization
 	// audit skips (docs/features/localization.md); an entry without one, such as "None", stays a fixed text.
 	void markUserOptions(Rml::Element& element);
+
+	// The same for the options whose value matches user, for example names among fixed entries. Options that are
+	// marked already are left alone, since setting the attribute makes RmlUi restyle the option and its siblings.
+	void markUserOptions(Rml::Element* element, const std::function<bool(const std::string&)>& user);
 
 	// Hands events to a function: a widget listens with a member, since an element can't be its own listener
 	// without a second base class. Listeners must go before the elements they listen to, so a widget removes them in

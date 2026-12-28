@@ -11,6 +11,7 @@
 #include "engine/processors/sampler.h"
 #include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
+#include "testutils/stopandjoin.h"
 #include "testutils/testutils.h"
 
 #include <pugixml.hpp>
@@ -25,6 +26,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +34,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -1214,17 +1217,22 @@ TEST_CASE("mixdown Ogg Vorbis files have the surround channels in Vorbis's order
 	Session project;
 	constexpr float step = 0.1F; // each speaker's level is this much above the one before
 	const auto bus = project.addFormatTrack("5.1", step).second;
-	const Read read = readFile(
-		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}}));
+	const std::string path =
+		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}});
+	// The file has no order of its own, so AudioFileReader takes it for Vorbis's, L C R Ls Rs LFE, and gives
+	// L R C LFE Ls Rs (#3117).
+	std::ifstream stream(fs::u8path(path), std::ios::binary);
+	const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+	CHECK(bytes.find("GNUBASE_CHANNEL_ORDER") == std::string::npos);
+	const Read read = readFile(path);
 	REQUIRE(read.info.channels == 6);
-	const std::array<int, 6> sources{0, 2, 1, 4, 5, 3}; // L C R Ls Rs LFE in the project's L R C LFE Ls Rs
-	for (size_t channel = 0; channel < sources.size(); ++channel)
+	for (size_t channel = 0; channel < 6; ++channel)
 	{
 		INFO(channel);
 		double mean = 0.0;
 		for (size_t frame = 1000; frame < 5000; ++frame)
 			mean += read.samples[(frame * 6) + channel] / 4000.0;
-		CHECK(std::abs(mean - (63.0 / 1024.0) - ((sources.at(channel) + 1) * step)) < step / 4.0);
+		CHECK(std::abs(mean - (63.0 / 1024.0) - (static_cast<double>(channel + 1) * step)) < step / 4.0);
 	}
 }
 
@@ -2878,6 +2886,44 @@ TEST_CASE("After Export makes audio tracks in the 3D or Ambisonics format of the
 	}
 }
 
+TEST_CASE("After Export plays a surround Ogg Vorbis file on the speakers it was exported from (#3117)", "[integration]")
+{
+	Session project;
+	// Vorbis has 5.1 and 7.1. The others it takes for another layout with as many channels.
+	const std::string format =
+		GENERATE("LRC", "LRS", "LRC+LFE", "quadro", "5.0", "5.1", "7.0", "7.1", "5.0.2", "5.1.2", "6.0 cine", "1OA");
+	CAPTURE(format);
+	constexpr float step = 0.08F; // each speaker's level is this much above the one before
+	const auto [channel, bus] = project.addFormatTrack(format, step);
+	const Json range = {{"channels", {bus}}, {"start", 0}, {"end", 6000}};
+	Json parameters = range;
+	parameters.update({{"format", "ogg"}, {"oggQuality", 8}, {"afterExport", "createAudioTrack"}});
+	const Json placed = project.exportMixdown(parameters);
+	REQUIRE(placed.at("tracks").size() == 1);
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("channels"))
+		if (each.at("track") == placed.at("tracks").at(0))
+		{
+			CHECK(each.at("format") == format);
+			run(project.client, "channel.set", {{"channel", each.at("id")}, {"output", bus}});
+		}
+	run(project.client, "channel.set", {{"channel", channel}, {"mute", true}});
+
+	Json played = range;
+	played["sampleFormat"] = "float32";
+	const Read read = readFile(project.exportedFile(played));
+	const auto channels = static_cast<size_t>(read.info.channels);
+	REQUIRE(channels == speakers(formatFromName(format).value_or(ChannelFormat::None)).size());
+	for (size_t c = 0; c < channels; ++c)
+	{
+		INFO(c);
+		double mean = 0.0;
+		for (size_t frame = 1000; frame < 5000; ++frame)
+			mean += read.samples[(frame * channels) + c] / 4000.0;
+		CHECK(std::abs(mean - (63.0 / 1024.0) - (static_cast<double>(c + 1) * step)) < step / 4.0);
+	}
+}
+
 TEST_CASE("After Export inserts nothing into a project opened while the mixdown renders", "[integration]")
 {
 	Session project;
@@ -3264,4 +3310,313 @@ TEST_CASE("Reset on Start starts over the main mix's maxima that an export left"
 	run(project.client, "settings.set", {{"key", "meter.resetOnStart"}, {"value", true}});
 	run(project.client, command);
 	CHECK(maxima() == std::pair{0.0F, 0.0F});
+}
+
+namespace
+{
+	// A disk whose files answer up to a frame, and beyond it only once it is released (#3193). The streams read further
+	// ahead than any start waits for, so that a render meets the stall in the middle of its files.
+	class HeldDisk
+	{
+	public:
+		static constexpr int64_t g_from = 32768; // what a stream reads ahead: 8 blocks of 4096 frames
+
+		explicit HeldDisk(Engine& engine) : m_state(std::make_shared<State>())
+		{
+			engine.setOpenFile(
+				[state = m_state](const std::string& path)
+				{
+					{
+						const std::scoped_lock lock(state->mutex);
+						if (state->held > 0)
+							++state->openedLate;
+					}
+					return std::make_unique<Reader>(path, state);
+				});
+		}
+		~HeldDisk() { release(); } // so that the engine's disk threads can stop
+		HeldDisk(const HeldDisk&) = delete;
+		HeldDisk& operator=(const HeldDisk&) = delete;
+		HeldDisk(HeldDisk&&) = delete;
+		HeldDisk& operator=(HeldDisk&&) = delete;
+
+		// Waits until a read is held.
+		bool reading()
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(lock, std::chrono::seconds(30), [this] { return m_state->held > 0; });
+		}
+
+		bool holding() const
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->held > 0;
+		}
+
+		// The files opened while a read was held.
+		int openedLate() const
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			return m_state->openedLate;
+		}
+
+		// Waits until every file is closed.
+		bool closed()
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(lock, std::chrono::seconds(30), [this] { return m_state->open == 0; });
+		}
+
+		void release()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			m_state->released = true;
+			m_state->wake.notify_all();
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool released = false;
+			int held = 0;
+			int open = 0;
+			int openedLate = 0;
+		};
+
+		class Reader : public AudioFileReader
+		{
+		public:
+			Reader(const std::string& path, std::shared_ptr<State> state)
+				: m_file(AudioFileReader::open(path)), m_state(std::move(state))
+			{
+				m_info = m_file->info();
+				const std::scoped_lock lock(m_state->mutex);
+				++m_state->open;
+			}
+			~Reader() override
+			{
+				m_file.reset();
+				const std::scoped_lock lock(m_state->mutex);
+				--m_state->open;
+				m_state->wake.notify_all();
+			}
+			Reader(const Reader&) = delete;
+			Reader& operator=(const Reader&) = delete;
+			Reader(Reader&&) = delete;
+			Reader& operator=(Reader&&) = delete;
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				if (m_position + static_cast<int64_t>(frames) > g_from)
+				{
+					std::unique_lock lock(m_state->mutex);
+					++m_state->held;
+					m_state->wake.notify_all();
+					m_state->wake.wait(lock, [this] { return m_state->released; });
+					--m_state->held;
+				}
+				const size_t got = m_file->read(buffer, frames);
+				m_position += static_cast<int64_t>(got);
+				return got;
+			}
+
+		protected:
+			bool seekTo(int64_t frame) override
+			{
+				m_file->seek(frame);
+				m_position = frame;
+				return true;
+			}
+
+		private:
+			std::unique_ptr<AudioFileReader> m_file;
+			std::shared_ptr<State> m_state;
+			int64_t m_position = 0;
+		};
+
+		std::shared_ptr<State> m_state; // a disk thread that the engine left to itself may outlive this
+	};
+
+	constexpr int64_t g_stallFrames = 40000;
+	constexpr const char* g_stallError = "the render gave up waiting for audio files to be read: ";
+
+	// A mono track that plays a file longer than what its stream reads ahead.
+	class StalledSession : public Session
+	{
+	public:
+		StalledSession()
+		{
+			gnubase::test::Audio audio;
+			for (int64_t frame = 0; frame < g_stallFrames; ++frame)
+				audio.samples.push_back(static_cast<float>((frame % 4093) + 1) / 8192.0f);
+			const fs::path file = media.path() / "stalled.wav";
+			gnubase::test::writeWav(file, audio);
+			const Json added = run(client, "media.add", {{"path", file.u8string()}});
+			longMedia = added.at("media").at("id").get<ObjectId>();
+			longClip = run(client, "clip.add", {{"media", longMedia}}).at("clip").at("id").get<ObjectId>();
+			track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}})
+						.at("track")
+						.at("id")
+						.get<ObjectId>();
+			run(client, "audioEvent.add",
+				{{"track", track}, {"clip", longClip}, {"position", 0}, {"offset", 0}, {"length", g_stallFrames}});
+		}
+
+		Json range(const std::string& name) const
+		{
+			return {{"folder", folder.path().u8string()}, {"name", name}, {"start", 0}, {"end", g_stallFrames},
+				{"sampleFormat", "float32"}};
+		}
+
+		ObjectId longMedia = 0;
+		ObjectId longClip = 0;
+		ObjectId track = 0;
+	};
+}
+
+TEST_CASE("an offline render fails with the file's name when the disk doesn't answer (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::milliseconds(100));
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	const std::string error = reject(client, "audio.render", {{"frames", 8192}});
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+	CHECK(disk.reading());
+	run(client, "transport.stop");
+	// Once the disk answers, a render works again.
+	disk.release();
+	project.engine.setOfflineStreamWait(std::chrono::seconds(30));
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 8192}});
+	CHECK(run(client, "audio.get").at("playbackDropouts") == 0);
+}
+
+TEST_CASE("an offline render fails when an audition's file isn't read in time (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	const HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::milliseconds(100));
+	run(client, "audition.start", {{"media", project.longMedia}, {"position", 0}});
+	const std::string error = reject(client, "audio.render", {{"frames", 8192}});
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+}
+
+TEST_CASE("an export or a freeze whose disk doesn't answer fails and leaves no files (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	project.engine.setOfflineStreamWait(std::chrono::seconds(2)); // the disk thread gets to the held read by then
+	std::string error;
+	fs::path folder = project.folder.path();
+	SECTION("an export")
+	{
+		error = reject(client, "mixdown.export", project.range("mix"));
+	}
+	SECTION("a freeze")
+	{
+		// Freeze files go next to the project file.
+		run(client, "project.save", {{"path", (project.media.path() / "project.dawproject").u8string()}});
+		folder = project.media.path() / "Freeze";
+		error = reject(client, "track.freeze", {{"tracks", {project.track}}, {"tail", 0}});
+		const Json document = run(client, "project.get");
+		for (const Json& track : document.at("tracks"))
+			CHECK(track.value("frozen", Json()).is_null());
+	}
+	CHECK_THAT(error, ContainsSubstring(g_stallError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+	CHECK(fs::directory_iterator(folder) == fs::directory_iterator());
+	// The job ended although the read still doesn't.
+	CHECK(disk.holding());
+	disk.release();
+	CHECK(disk.closed());
+}
+
+TEST_CASE("an export that waits for a disk that doesn't answer can be cancelled (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	HeldDisk disk(project.engine);
+	const Result exporting = client.call("mixdown.export", project.range("mix"));
+	REQUIRE(exporting.ok());
+	const auto id = exporting.value.at("job").at("id").get<uint64_t>();
+	REQUIRE(disk.reading());
+	run(client, "job.cancel", {{"job", id}});
+	CHECK(gnubase::test::waitForJob(client, id).at("state") == "cancelled");
+	CHECK(disk.holding());
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+	disk.release();
+	CHECK(disk.closed());
+}
+
+TEST_CASE("an export that a stalled disk ends opens no other file on it (#3193)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	// The first file plays at the project's start, the one that stalls after it on the same track, and only its range
+	// is exported.
+	const ObjectId track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+							   .at("track")
+							   .at("id")
+							   .get<ObjectId>();
+	run(client, "track.remove", {{"track", project.track}});
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", project.clip}, {"position", 0}, {"offset", 0}, {"length", 6000}});
+	run(client, "audioEvent.add",
+		{{"track", track}, {"clip", project.longClip}, {"position", 12000}, {"offset", 0}, {"length", g_stallFrames}});
+	Json range = project.range("later");
+	range["start"] = 12000;
+	range["end"] = 12000 + g_stallFrames;
+	HeldDisk disk(project.engine);
+	SECTION("one that fails")
+	{
+		project.engine.setOfflineStreamWait(std::chrono::seconds(2));
+		CHECK_THAT(reject(client, "mixdown.export", range), ContainsSubstring(g_stallError));
+	}
+	SECTION("one that is cancelled")
+	{
+		const Result exporting = client.call("mixdown.export", range);
+		REQUIRE(exporting.ok());
+		const auto id = exporting.value.at("job").at("id").get<uint64_t>();
+		REQUIRE(disk.reading());
+		run(client, "job.cancel", {{"job", id}});
+		CHECK(gnubase::test::waitForJob(client, id).at("state") == "cancelled");
+	}
+	CHECK(disk.holding());
+	CHECK(disk.openedLate() == 0);
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("an export from a slow disk that answers in time has every frame (#3193)", "[integration]")
+{
+	StalledSession project;
+	const std::string expected = run(project.client, "mixdown.export", project.range("expected"))
+									 .at("files")
+									 .at(0)
+									 .at("path")
+									 .get<std::string>();
+	HeldDisk disk(project.engine);
+	std::thread releasing(
+		[&disk]
+		{
+			// Late, though not how late decides what the file has.
+			if (disk.reading())
+				std::this_thread::sleep_for(std::chrono::milliseconds(200));
+			disk.release();
+		});
+	const gnubase::test::StopAndJoin join(releasing);
+	const std::string slow =
+		run(project.client, "mixdown.export", project.range("slow")).at("files").at(0).at("path").get<std::string>();
+	const std::vector<float> samples = readFile(slow).samples;
+	CHECK(peakOf(samples) > 0.1f);
+	CHECK(firstDifference(samples, readFile(expected).samples) == -1);
 }

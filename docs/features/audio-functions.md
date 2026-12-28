@@ -55,9 +55,12 @@ if the document changes meanwhile.
   beyond have their sample peak as true peak. Loudness uses WAVEFORMATEXTENSIBLE speaker masks from WAV when their set
   bits match the channel count. FLAC reads the case-insensitive Vorbis comment field specified in [RFC
   9639](https://www.rfc-editor.org/rfc/rfc9639.html#section-8.6.2), or its standard layout without a usable tag. FLAC
-  masks can leave trailing channels unassigned, including every channel with a zero mask; these have unit weight. Vorbis
-  uses its source speaker order for one to eight channels ([Vorbis I, section
-  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html)), preserving that order in decoded audio. AIFF reads the
+  masks can leave trailing channels unassigned, including every channel with a zero mask; these have unit weight. Ogg
+  Vorbis files of one to eight channels have the speakers of [Vorbis I, section
+  4.3.9](https://www.xiph.org/vorbis/doc/Vorbis_I_spec.html), AAC files those that the stream says. Both are decoded
+  into WAVE's order ([file-import.md](file-import.md), #3117), so the statistics list their channels as L R C LFE Ls Rs,
+  not in the codec's order; Ogg Vorbis files exported from a layout that Vorbis doesn't have count as files without a
+  usable layout. AIFF reads the
   CHAN chunk (Apple's channel layout): its bitmap of the same speaker bits, its channel descriptions' labels, or a
   layout tag of the common layouts from mono to 7.1. A bitmap with fewer bits than channels leaves the trailing channels
   unassigned, with unit weight; a bitmap with more, or descriptions or a tag for another channel count, is ignored.
@@ -181,7 +184,8 @@ retain the channel-count fallback.
   changed project.
 - `tests/audiofunctions_tests.cpp`: FLAC masks including LFE and back-center, case-insensitive names and values, invalid
   values, unassigned channels and the default seven-channel layout; the synthetic `tests/data/surround-lfe.ogg` verifies
-  Vorbis LFE exclusion while its true peak remains measured in the source channel order.
+  Vorbis LFE exclusion while its true peak is measured, on the channel that LFE has in WAVE's order; a 5.1 Ogg Vorbis and
+  a 5.1 AAC file have the loudness of a WAV file with the same speakers.
 
 - `tests/audiofunctions_ui_tests.cpp`: waveform zoom and scroll preserve section counts, scale section geometry and
   preview the frame under the pointer with Mute Gaps; scrollbar clicks do not audition, and threshold handles stay

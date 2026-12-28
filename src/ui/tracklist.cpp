@@ -3,6 +3,7 @@
 #include "ui/stringtable.h"
 
 #include "ui/canvas.h"
+#include "ui/cursors.h"
 #include "ui/localization.h"
 #include "ui/markers.h"
 #include "ui/midipatches.h"
@@ -232,17 +233,6 @@ namespace gnubase::ui
 			return {{"barsBeats", strings.text("timeFormat.barsBeats")},
 				{"seconds", strings.text("timeFormat.seconds")}, {"timecode", strings.text("timeFormat.timecode")},
 				{"samples", strings.text("timeFormat.samples")}, {"userFrames", strings.text("timeFormat.userFrames")}};
-		}
-
-		// Marks a drop-down list's options whose value matches user data, such as names, leaving fixed entries
-		// audited (docs/features/localization.md).
-		void markNamedOptions(Rml::Element& element, const std::function<bool(const std::string&)>& user)
-		{
-			if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&element))
-				for (int i = 0; i < list->GetNumOptions(); ++i)
-					if (Rml::Element* option = list->GetOption(i);
-						option != nullptr && user(option->GetAttribute<Rml::String>("value", "")))
-						option->SetAttribute("data-i18n-user", "");
 		}
 
 		// A ruler track's time offset in seconds, and a time in seconds in the track's time base.
@@ -2159,7 +2149,7 @@ namespace gnubase::ui
 						value = "device:" + device;
 					m_showingOutput = true;
 					widgets::fill(*button, choices, value);
-					markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "0"; });
+					widgets::markUserOptions(button, [](const std::string& optionValue) { return optionValue != "0"; });
 					// Restoring the route inside the list's own Change needs SetSelection: SetValue alone
 					// leaves the clicked option selected (as with Programs' No Program).
 					if (auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(button))
@@ -2180,7 +2170,8 @@ namespace gnubase::ui
 					if (name == "instrument")
 					{
 						widgets::fill(*button,
-							m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded);
+							m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded,
+							m_instruments.formats(m_strings));
 						widgets::markUserOptions(*button);
 					}
 					setDisabled(*button, name == "instrument" ? frozen : loaded.empty());
@@ -2193,7 +2184,8 @@ namespace gnubase::ui
 						auto [programs, program] = m_instruments.programs(*channel);
 						programs.front().second = m_strings.text("instrumentPanel.noProgram");
 						widgets::fill(*button, programs, program);
-						markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "none"; });
+						widgets::markUserOptions(
+							button, [](const std::string& optionValue) { return optionValue != "none"; });
 						setDisabled(*button, frozen);
 					}
 					else if (channel != nullptr)
@@ -2206,8 +2198,8 @@ namespace gnubase::ui
 							for (int index = 0;
 								index < select->GetNumOptions() && static_cast<size_t>(index) < userData.size();
 								++index)
-								if (Rml::Element* option = select->GetOption(index);
-									option != nullptr && userData[static_cast<size_t>(index)])
+								if (Rml::Element* option = select->GetOption(index); option != nullptr &&
+									userData[static_cast<size_t>(index)] && !option->HasAttribute("data-i18n-user"))
 									option->SetAttribute("data-i18n-user", "");
 					}
 					continue;
@@ -2239,7 +2231,7 @@ namespace gnubase::ui
 								std::to_string(each.at("id").get<uint64_t>()), each.at("name").get<std::string>());
 					widgets::fill(
 						*button, options, std::to_string(project.at("chords").value("audition", uint64_t{0})));
-					markNamedOptions(*button, [](const std::string& optionValue) { return optionValue != "0"; });
+					widgets::markUserOptions(button, [](const std::string& optionValue) { return optionValue != "0"; });
 					continue;
 				}
 				bool on = false;
@@ -2917,8 +2909,11 @@ namespace gnubase::ui
 		}
 		if (event.GetId() != Rml::EventId::Click)
 			return;
-		const auto function = target->GetAttribute<Rml::String>("automation-function", "");
-		if (!function.empty() && target->HasAttribute("disabled"))
+		const Rml::Element* item = target->GetTagName() == "menuitem" ? target : target->Closest("menuitem");
+		if (item == nullptr)
+			return;
+		const auto function = item->GetAttribute<Rml::String>("automation-function", "");
+		if (!function.empty() && item->HasAttribute("disabled"))
 			return;
 		if (function == "remove") // with its points, and the automation track closes (reference manual p. 878)
 		{
@@ -2939,11 +2934,11 @@ namespace gnubase::ui
 		{
 			m_display.showOnlyPlugin(m_parameterLane);
 		}
-		else if (target->HasAttribute("target-index"))
+		else if (item->HasAttribute("target-index"))
 		{
 			if (const Json* targets = m_display.automationTargets(track))
 			{
-				const auto index = target->GetAttribute<int>("target-index", 0);
+				const auto index = item->GetAttribute<int>("target-index", 0);
 				if (index >= 0 && static_cast<size_t>(index) < targets->size())
 					m_display.setAutomationTarget(
 						m_parameterLane, targets->at(static_cast<size_t>(index)).at("target"));
@@ -4459,6 +4454,32 @@ namespace gnubase::ui
 			});
 	}
 
+	namespace
+	{
+		// On the in-place editor's keyboard or lane headers in a row, or on its meter's clip indicator.
+		bool onInPlacePart(const Rml::Element* target)
+		{
+			for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
+				part = part->GetParentNode())
+				if (part->IsClassSet("track-keyboard") || part->IsClassSet("track-lane-headers") ||
+					part->IsClassSet("track-clip")) // resets the meters
+					return true;
+			return false;
+		}
+
+		// On a control of a row, or on its automation tracks.
+		bool onRowPart(const Rml::Element* target)
+		{
+			for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
+				part = part->GetParentNode())
+				if (part->HasAttribute("control") || part->GetTagName() == "input" || part->IsClassSet("tree-toggle") ||
+					part->IsClassSet("automation-rows") || part->IsClassSet("automation-toggle") ||
+					part->IsClassSet("track-versions-toggle") || part->IsClassSet("in-place-toolbar-toggle"))
+					return true;
+			return false;
+		}
+	}
+
 	void TrackList::mouseDown(Rml::Event& event)
 	{
 		// A height drag still under way at a press means that its release never reached the list's document, e.g. in
@@ -4475,11 +4496,8 @@ namespace gnubase::ui
 			return;
 		// The in-place editor's keyboard and lane headers in the row (#1766): a press on them is the editor's, to
 		// play a pitch, zoom or open a lane's menu, not the row's to select, move or size.
-		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
-			part = part->GetParentNode())
-			if (part->IsClassSet("track-keyboard") || part->IsClassSet("track-lane-headers") ||
-				part->IsClassSet("track-clip")) // resets the meters
-				return;
+		if (onInPlacePart(target))
+			return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.
 		const std::vector<uint64_t> tracks = selectedRows();
@@ -4488,22 +4506,20 @@ namespace gnubase::ui
 			select({row->id});
 		if (event.GetParameter<int>("button", 0) != 0)
 			return;
-		if (automationHeightDown(target, event.GetParameter<float>("mouse_y", 0.0F)))
-			return;
-		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
-			part = part->GetParentNode())
-			if (part->HasAttribute("control") || part->GetTagName() == "input" || part->IsClassSet("tree-toggle") ||
-				part->IsClassSet("automation-rows") || part->IsClassSet("automation-toggle") ||
-				part->IsClassSet("track-versions-toggle") || part->IsClassSet("in-place-toolbar-toggle"))
-				return; // the control's, or the automation tracks'
-		Rml::Element* element = rowElement(row->id);
 		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
+		Rml::Element* edge = heightEdge(target, y);
 		m_dragY = y;
+		if (edge != nullptr && edge->IsClassSet("automation-row"))
+		{
+			m_drag = Drag::AutomationHeight;
+			m_dragLane = laneAt(edge);
+			m_dragHeight = m_display.automationHeight(m_dragLane);
+			return;
+		}
+		if (onRowPart(target))
+			return;
 		m_dragTrack = row->id;
-		// The lower edge of the track's own lane, above its automation tracks.
-		const double bottom = ((element->GetAbsoluteTop() - y) / dpRatio()) +
-			(m_display.trackHeight(row->id) * m_display.view().trackZoom);
-		if (bottom <= g_edge)
+		if (edge != nullptr)
 		{
 			m_drag = Drag::Height;
 			m_dragHeight = m_display.trackHeight(row->id);
@@ -4517,30 +4533,51 @@ namespace gnubase::ui
 		}
 	}
 
-	bool TrackList::automationHeightDown(Rml::Element* target, float y)
+	Rml::Element* TrackList::heightEdge(Rml::Element* target, float y) const
 	{
-		Rml::Element* row = target;
-		while (row != nullptr && row != m_view && !row->IsClassSet("automation-row"))
+		const Row* row = rowOf(target);
+		if (row == nullptr || onInPlacePart(target))
+			return nullptr;
+		bool button = false;
+		for (Rml::Element* part = target; part != nullptr && part != m_view && !button; part = part->GetParentNode())
 		{
-			if (row->GetTagName() == "button")
-				return false;
-			row = row->GetParentNode();
+			button = part->GetTagName() == "button";
+			if (part->IsClassSet("automation-row"))
+				return (part->GetAbsoluteTop() + part->GetBox().GetSize(Rml::BoxArea::Border).y - y) / dpRatio() <=
+						g_edge
+					? part
+					: nullptr;
 		}
-		if (row == nullptr || row == m_view ||
-			(row->GetAbsoluteTop() + row->GetBox().GetSize(Rml::BoxArea::Border).y - y) / dpRatio() > g_edge)
-			return false;
-		m_drag = Drag::AutomationHeight;
-		m_dragLane = laneAt(row);
-		m_dragY = y;
-		m_dragHeight = m_display.automationHeight(m_dragLane);
-		return true;
+		if (onRowPart(target))
+			return nullptr;
+		// The lower edge of the track's own lane, above its automation tracks.
+		Rml::Element* element = rowElement(row->id);
+		const double bottom = ((element->GetAbsoluteTop() - y) / dpRatio()) +
+			(m_display.trackHeight(row->id) * m_display.view().trackZoom);
+		return bottom <= g_edge ? element : nullptr;
+	}
+
+	void TrackList::showHeightEdge(Rml::Element* edge)
+	{
+		if (m_edge.get() == edge)
+			return;
+		if (m_edge)
+			setPointer(*m_edge.get(), "");
+		m_edge.reset();
+		if (edge == nullptr)
+			return;
+		setPointer(*edge, "resizeVertical");
+		m_edge = edge->GetObserverPtr();
 	}
 
 	void TrackList::mouseMove(Rml::Event& event)
 	{
-		if (m_drag == Drag::None)
-			return;
 		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
+		if (m_drag == Drag::None)
+		{
+			showHeightEdge(heightEdge(event.GetTargetElement(), y));
+			return;
+		}
 		const double dy = (y - m_dragY) / dpRatio();
 		if (m_drag == Drag::AutomationHeight)
 		{

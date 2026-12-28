@@ -4,6 +4,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/graph/events.h"
 #include "engine/midi/mpeinput.h"
+#include "engine/midi/mpeoutput.h"
 #include "engine/schema.h"
 #include "platform/audio/device.h"
 #include "platform/hosttime.h"
@@ -69,9 +70,9 @@ namespace gnubase::engine
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
-		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midiDevice.sendControl,
-		// midi.refresh, midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its
-		// own.
+		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.refresh, midi.monitor,
+		// midi.activity and what plays MIDI devices (registerDeviceCommands). When a backend's ports change, the engine
+		// refreshes them on its own.
 		void registerCommands(Engine& engine);
 
 		// Lists the ports again, opens new and returning visible inputs, closes the others, and opens the outputs
@@ -117,16 +118,8 @@ namespace gnubase::engine
 		// Audio thread: queues the same reset at the block's host time, without opening ports or doing I/O.
 		void queueReset(HostTime time) noexcept;
 
-		// Command thread: midiDevice.sendControl, a control of a MIDI device's panel to the device's output now.
-		// False if the device has no output.
-		bool sendControl(const Json& parameters);
-
-		// Command thread: midiDevice.panelValues, the values of a MIDI device's controls by panel and control: what
-		// sendControl got last, else their defaults.
-		Json panelValues(const std::string& device) const;
-
 		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
-		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
+		// a device's panel does (drumMap.audition). False if no such port is present.
 		bool playOutput(const std::string& key, const audio::MidiMessage& message);
 
 		// Command thread: whether an output port with this key (backend/out/id) is present now.
@@ -145,6 +138,22 @@ namespace gnubase::engine
 		// Audio thread: the same for MIDI 1.0 messages, such as MIDI clock and timecode (SyncOutput), each at its
 		// offset.
 		void send(int slot, const audio::MidiBuffer& messages, HostTime time, double sampleRate) noexcept;
+		// Command thread: the MPE zone of an output slot (midi.setPort mpeOutput), which stays the slot's. The audio
+		// thread plays to it with the next ones instead of send while it is on.
+		std::shared_ptr<midi::MpeOutput> mpeOutput(int slot) const
+		{
+			return m_mpeOutputs.at(static_cast<size_t>(slot));
+		}
+		// Command thread: how many output slots there are.
+		int outputSlots() const { return static_cast<int>(m_mpeOutputs.size()); }
+		// Audio thread: brings the slot's port to its MPE setup (MpeOutput::follow); then plays what its channels
+		// played in the block in its zone. time and sampleRate are send's.
+		void followMpe(int slot, midi::MpeOutput& mpe, HostTime time) noexcept;
+		void sendMpe(int slot, midi::MpeOutput& mpe, std::vector<midi::MpeOutput::Source>& sources, HostTime time,
+			double sampleRate) noexcept;
+		// Audio thread: ends the notes that the source has in the zone.
+		void releaseMpe(int slot, midi::MpeOutput& mpe, const void* source, HostTime time) noexcept;
+
 		// Audio thread: a channel left the output slot. Queues note-offs at time for the notes in held that staying,
 		// those of the channels still playing there, doesn't hold, and forgets held's notes.
 		void release(int slot, HeldNotes& held, const HeldNotes& staying, HostTime time) noexcept;
@@ -310,6 +319,12 @@ namespace gnubase::engine
 			HostTime last = 0;                           // when the last message sent to it is due
 		};
 
+		// Audio thread: queues an event's messages for an output slot, without waking the sender. False if one had no
+		// room, which leaves out those after it; an event without messages is queued.
+		bool queue(int slot, const graph::ProcessEvent& event, HostTime due) noexcept;
+		// What an output slot's MPE zone plays, into the queue, for one block.
+		class MpeSink;
+
 		void sendQueued();  // the sender thread
 		void sendPending(); // what is queued, to the outputs
 		// Sends to an output unless its port isn't there, with m_outputMutex held. False if it didn't take the message.
@@ -353,6 +368,8 @@ namespace gnubase::engine
 		bool inAllInputs(const Port& port) const { return port.info.input && setting(port).value("inAllInputs", true); }
 		// An input's MPE setup, and what it is until midi.setPort changes it: a detected device's preset settings.
 		midi::MpeSetup mpe(const Port& port) const;
+		// The MPE zone that the settings give an output port, by its key.
+		midi::MpeOutputSetup mpeOutputSetup(const std::string& key) const;
 		static midi::MpeSetup preset(const Port& port);
 		// Audio thread: a message of the input slot (or the on-screen keyboard's) into allInputs, by the slot's MPE
 		// setup.
@@ -369,8 +386,28 @@ namespace gnubase::engine
 		Json toJson(const Port& port) const;
 		Json list() const;
 
+		// MIDI devices (midiportsdevices.cpp), all on the command thread. Registers midiDevice.sendControl,
+		// panelValues, setParameter, parameterMessage, parameterValues, storeSnapshot and recallSnapshot.
+		void registerDeviceCommands(Engine& engine);
+		// An installed device (midi.devices); throws if there is none of the name.
+		Json device(const std::string& name) const;
+		// The values of the device's controls by panel and control: what was sent last, else their defaults.
+		Json panelValues(const std::string& name) const;
+		// Sends messages to the device's output now. False if it has none.
+		bool sendToDevice(const Json& device, const std::vector<std::vector<uint8_t>>& messages);
+		// These keep the values and send them; false if the device has no output.
+		bool sendControl(const Json& parameters);
+		bool setParameter(const std::string& name, const Json& device, const std::string& node,
+			const std::string& parameter, int value);
+		bool recall(const std::string& name, const std::string& snapshotName);
+		// The values that the device, or one node and those below it, has now, as a snapshot without a name.
+		Json snapshot(const std::string& name, const std::string& node) const;
+
 		const settings::Store& m_settings;
-		Json m_panelValues = Json::object(); // the values sent since the start, by device, panel and control
+		// The values sent since the start: those of controls with a controller of their own by device, panel and
+		// control, and those of parameters by device, node and parameter.
+		Json m_panelValues = Json::object();
+		Json m_parameterValues = Json::object();
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> m_backends;
 		std::vector<Port> m_ports;
 		bool m_listed = false;
@@ -473,7 +510,8 @@ namespace gnubase::engine
 		std::vector<OpenOutput> m_outputs;
 		std::vector<std::string> m_outputDevices; // command thread: PortInfo::device of each when it opened
 		std::map<std::string, int> m_outputSlots;
-		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
+		std::vector<std::shared_ptr<midi::MpeOutput>> m_mpeOutputs; // command thread: by output slot
+		std::atomic<int> m_outputCount{0};                          // published for queueReset; slots never go away
 		rt::Semaphore m_sendWake;
 		std::atomic<bool> m_stopSending{false};
 		std::thread m_sender;

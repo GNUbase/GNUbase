@@ -31,10 +31,10 @@ namespace gnubase::engine
 		const FrameMove* move = nullptr; // none: the audio stays where it is
 	};
 
-	// Gives a clip, or the new version of it, another file, and moves its regions, hitpoints, fades and snap point and
-	// the offsets, lengths, fades, volume curves and snap points of the events that play it, in inactive track versions
-	// too. change makes the edit's other changes to the clip, its warp among them, before its events move. Events
-	// left without audio go. Emits clip.added or clip.changed, audioEvent.changed, audioEvent.removed and
+	// Gives a clip, or the new version of it, another file, and moves its regions, hitpoints, pitch segments, fades and
+	// snap point and the offsets, lengths, fades, volume curves and snap points of the events that play it, in inactive
+	// track versions too. change makes the edit's other changes to the clip, its warp among them, before its events
+	// move. Events left without audio go. Emits clip.added or clip.changed, audioEvent.changed, audioEvent.removed and
 	// track.changed. Returns the clip changed, or the new version.
 	ObjectId replaceClipMedia(Project& project, ProjectModel& model, CommandContext& context,
 		const ClipReplacement& replacement, const std::function<void(Clip&)>& change);

@@ -25,8 +25,11 @@
 // from frame 5058; heaac-v1-itunsmpb.m4a an iTunSMPB tag in frames of the core, half the output rate, as iTunes writes
 // it for HE-AAC: 2048 frames of delay, without the 481 of SBR's decoder; heaac-v2.m4a an iTunSMPB tag in output frames.
 // Their references are FFmpeg's decoder's output.
+// aac-surround-*: surround-speakers.txt in tests/data.
 // aac-noise-44100.aac is white noise with FFmpeg's default noise substitution (-b:a 48k).
+#include "engine/audiofile/aacchannels.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/channelorder.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -42,6 +45,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -81,6 +85,67 @@ namespace
 	{
 		std::ifstream file(std::filesystem::u8path(path), std::ios::binary);
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	}
+
+	// Writes bits, the highest first.
+	struct BitWriter
+	{
+		std::vector<uint8_t> bytes;
+		size_t position = 0;
+
+		BitWriter& put(uint32_t value, size_t count)
+		{
+			for (; count > 0; --count, ++position)
+			{
+				if (position % 8 == 0)
+					bytes.push_back(0);
+				if (((value >> (count - 1)) & 1U) != 0)
+					bytes.back() = static_cast<uint8_t>(bytes.back() | (0x80U >> (position % 8)));
+			}
+			return *this;
+		}
+	};
+
+	// Appends a program config element. Each group has an element per letter and tag: S0 is a single one, P1 a pair.
+	void putProgram(BitWriter& bits, const std::string& front, const std::string& side, const std::string& back,
+		const std::string& lfe, const std::string& comment = "")
+	{
+		bits.put(0, 4).put(1, 2).put(3, 4); // AAC-LC at 48 kHz
+		for (const std::string* group : {&front, &side, &back})
+			bits.put(static_cast<uint32_t>(group->size() / 2), 4);
+		bits.put(static_cast<uint32_t>(lfe.size() / 2), 2);
+		bits.put(1, 3).put(1, 4);                               // a data and a coupling element
+		bits.put(1, 1).put(0, 4).put(0, 1).put(1, 1).put(5, 3); // mono and matrix mixdown
+		for (const std::string* group : {&front, &side, &back, &lfe})
+			for (size_t i = 0; i < group->size(); i += 2)
+			{
+				if (group != &lfe)
+					bits.put((*group)[i] == 'P' ? 1 : 0, 1);
+				bits.put(static_cast<uint32_t>((*group)[i + 1] - '0'), 4);
+			}
+		bits.put(0xf, 4).put(0x1f, 5);
+		bits.put(0, (8 - (bits.position % 8)) % 8).put(static_cast<uint32_t>(comment.size()), 8);
+		for (const char c : comment)
+			bits.put(static_cast<uint8_t>(c), 8);
+	}
+
+	// The AudioSpecificConfig of AAC-LC at 48 kHz with this program config element, and FFmpeg's "no SBR" at its end.
+	std::vector<uint8_t> configWith(const std::string& front, const std::string& side, const std::string& back,
+		const std::string& lfe, const std::string& comment = "")
+	{
+		BitWriter bits;
+		bits.put(2, 5).put(3, 4).put(0, 4).put(0, 3);
+		putProgram(bits, front, side, back, lfe, comment);
+		bits.put(0x2b7, 11).put(5, 5).put(0, 1);
+		return bits.bytes;
+	}
+
+	// The layout of a configuration without a channel configuration.
+	detail::AacLayout layoutOf(const std::vector<uint8_t>& config)
+	{
+		const std::optional<detail::AacLayout> layout = detail::aacConfigLayout(config.data(), config.size());
+		REQUIRE(layout.has_value());
+		return layout.value_or(detail::AacLayout{});
 	}
 
 	std::string write(const test::TempDir& dir, const std::string& name, const std::vector<char>& bytes)
@@ -204,6 +269,239 @@ TEST_CASE("AAC files give their speakers", "[integration]")
 	CHECK(speakersOf("aac-mono-44100.m4a")[0] == 0x4U);   // front center
 	CHECK(speakersOf("aac-stereo-44100.m4a")[0] == 0x1U); // front left
 	CHECK(speakersOf("aac-stereo-44100.m4a")[1] == 0x2U); // front right
+	CHECK(speakersOf("aac-surround-51.m4a") == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20});
+	for (const char* name : {"aac-surround-71.m4a", "aac-surround-71.aac"})
+		CHECK(speakersOf(name) == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20, 0x200, 0x400});
+	// LFE is a side element there, and Ls Rs back ones; FFmpeg calls the surrounds of this 5.1 side ones.
+	for (const char* name : {"aac-surround-51-side.m4a", "aac-surround-51-side.aac"})
+		CHECK(speakersOf(name) == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20});
+	CHECK(speakersOf("aac-surround-50-side.m4a") == std::array<uint32_t, 8>{1, 2, 4, 0x200, 0x400});
+	CHECK(speakersOf("aac-surround-31.m4a") == std::array<uint32_t, 8>{1, 2, 4, 8});
+}
+
+TEST_CASE("the speakers of an AAC stream follow from its program config element (#3117)", "[unit]")
+{
+	struct Case
+	{
+		std::array<const char*, 4> groups; // front, side, back, LFE
+		size_t channels;
+		std::array<uint32_t, 8> speakers; // in the program config element's order
+	};
+	const std::vector<Case> cases{
+		// Center first, the standard's order.
+		{{"S0P0", "", "", ""}, 3, {4, 1, 2}},
+		{{"S0P0", "", "", "L0"}, 4, {4, 1, 2, 8}},
+		{{"S0P0", "", "S1", "L0"}, 5, {4, 1, 2, 0x100, 8}},
+		{{"S0P0", "", "P1", "L0"}, 6, {4, 1, 2, 0x10, 0x20, 8}},
+		{{"S0P0", "P1", "", "L0"}, 6, {4, 1, 2, 0x200, 0x400, 8}},
+		{{"S0P0", "", "P1S1", "L0"}, 7, {4, 1, 2, 0x10, 0x20, 0x100, 8}},
+		{{"S0P0", "", "P2P1", ""}, 7, {4, 1, 2, 0x200, 0x400, 0x10, 0x20}},
+		{{"S0P0", "P1", "P2", "L0"}, 8, {4, 1, 2, 0x200, 0x400, 0x10, 0x20, 8}},
+		{{"S0P0", "", "P1P2S1", ""}, 8, {4, 1, 2, 0x200, 0x400, 0x10, 0x20, 0x100}},
+		// Two front pairs, the inner one first.
+		{{"S0P0P1", "", "P2", "L0"}, 8, {4, 0x40, 0x80, 1, 2, 0x10, 0x20, 8}},
+		{{"P1P0", "P2", "", ""}, 6, {0x40, 0x80, 1, 2, 0x200, 0x400}},
+		// No center.
+		{{"P0", "", "", "L0"}, 3, {1, 2, 8}},
+		{{"P0", "", "P1", ""}, 4, {1, 2, 0x10, 0x20}},
+		{{"P0", "P1", "", ""}, 4, {1, 2, 0x200, 0x400}},
+		{{"P0", "", "S0", ""}, 3, {1, 2, 0x100}},
+		// The pair before the center: FFmpeg's encoder up to 8.1, in WAVE's order.
+		{{"P0S0", "", "", ""}, 3, {1, 2, 4}},
+		{{"P0S0", "", "", "L0"}, 4, {1, 2, 4, 8}},
+		{{"P0S0", "", "S1", ""}, 4, {1, 2, 4, 0x100}},
+		{{"P0S0", "S1", "S2", ""}, 5, {1, 2, 4, 8, 0x100}},
+		{{"P0S0", "P1", "", ""}, 5, {1, 2, 4, 0x200, 0x400}},
+		{{"P0S0", "", "P1", ""}, 5, {1, 2, 4, 0x10, 0x20}},
+		{{"P0S0", "S1", "P1", ""}, 6, {1, 2, 4, 8, 0x10, 0x20}},
+		{{"P0S0", "P1", "S1", ""}, 6, {1, 2, 4, 0x100, 0x200, 0x400}},
+		{{"P0S0", "", "P1S1", ""}, 6, {1, 2, 4, 0x10, 0x20, 0x100}},
+		{{"P0S0", "P1", "P2S1", ""}, 8, {1, 2, 4, 0x10, 0x20, 0x100, 0x200, 0x400}},
+		// Elements that several of its layouts have.
+		{{"P0S0", "S1", "P1S2", ""}, 7, {}},
+		{{"P0S0", "P1", "P2", ""}, 7, {}},
+		{{"P0S0", "S1", "P1P2", ""}, 8, {}},
+		// Nothing that says where they belong.
+		{{"S0P0", "S1", "P1", ""}, 6, {}},
+		{{"S0S1P0", "", "", ""}, 4, {}},
+		{{"P0P1P2", "", "", ""}, 6, {}},
+		{{"P0", "P1", "P2P3", ""}, 8, {}},
+		{{"P0", "", "S0P1", ""}, 5, {}},
+		{{"S0", "", "P0", ""}, 3, {}},
+		{{"", "", "P0", "L0"}, 3, {}},
+		{{"P0", "", "", "L0L1"}, 4, {}},
+		{{"S0P0", "", "P0", "L0"}, 6, {}}, // the same tag twice
+		{{"S0P0", "P1", "P2P3", "L0"}, 10, {}},
+		{{"", "", "", ""}, 0, {}},
+	};
+	for (const Case& c : cases)
+	{
+		const auto [front, side, back, lfe] = c.groups;
+		INFO(front << '|' << side << '|' << back << '|' << lfe);
+		const std::vector<uint8_t> config = configWith(front, side, back, lfe, "text");
+		const detail::AacLayout layout = layoutOf(config);
+		CHECK(layout.channels == c.channels);
+		CHECK(layout.speakers == c.speakers);
+		if (front[0] == 'P' && std::string(front).find('S') != std::string::npos)
+			CHECK(detail::waveOrder(layout.speakers, c.channels) == detail::sameOrder(c.channels));
+	}
+
+	// Elements above the listener, which a comment of the element says.
+	std::vector<uint8_t> config = configWith("S0P0P2", "", "P1", "L0", "\xac\x04\x01");
+	const detail::AacLayout high = layoutOf(config);
+	CHECK(high.channels == 8);
+	CHECK(high.speakers == std::array<uint32_t, 8>{});
+
+	// Cut off anywhere before the end of the element, or of a channel configuration that says the layout.
+	config = configWith("P0S0", "S1", "P1", "", "text");
+	for (size_t size = 0; size < config.size(); ++size)
+	{
+		CAPTURE(size);
+		const detail::AacLayout layout = layoutOf({config.begin(), config.begin() + static_cast<std::ptrdiff_t>(size)});
+		CHECK(layout.channels == (size < config.size() - 3 ? 0 : 6));
+	}
+	const std::array<uint8_t, 2> stereo{0x11, 0x90};
+	CHECK(!detail::aacConfigLayout(stereo.data(), stereo.size()));
+
+	// A sample rate in numbers, HE-AAC and a core coder's delay move the element.
+	BitWriter bits;
+	bits.put(5, 5).put(15, 4).put(24000, 24).put(0, 4).put(15, 4).put(48000, 24).put(2, 5);
+	bits.put(0, 1).put(1, 1).put(100, 14).put(0, 1);
+	putProgram(bits, "S0P0", "", "P1", "L0");
+	const detail::AacLayout moved = layoutOf(bits.bytes);
+	CHECK(moved.speakers == std::array<uint32_t, 8>{4, 1, 2, 0x10, 0x20, 8});
+}
+
+TEST_CASE("the decoder gets no program config element with which it would lose a channel (#3117)", "[unit]")
+{
+	// C and LFE have the same tag, which FAAD2 mixes up if C isn't first.
+	const std::vector<uint8_t> config = configWith("P0S0", "", "", "L0", "text");
+	const detail::AacLayout layout = layoutOf(config);
+	BitWriter expected;
+	expected.put(2, 5).put(3, 4).put(1, 4).put(0, 3).put(0x2b7, 11).put(5, 5).put(0, 1);
+	REQUIRE(layout.decoderConfig.size() >= expected.bytes.size());
+	CHECK(std::equal(expected.bytes.begin(), expected.bytes.end(), layout.decoderConfig.begin()));
+
+	for (const auto& [front, back] : {std::pair{"S0P0", "P1"}, {"P0S1", ""}})
+	{
+		const std::vector<uint8_t> other = configWith(front, "", back, "L0");
+		const detail::AacLayout kept = layoutOf(other);
+		CHECK(kept.decoderConfig.empty());
+	}
+
+	// Without the element nothing says which of the pairs comes first in the blocks.
+	const std::vector<uint8_t> turned = configWith("P1P0", "", "S0", "L0");
+	const detail::AacLayout unknown = layoutOf(turned);
+	CHECK(unknown.decoderConfig.empty());
+	CHECK(unknown.speakers == std::array<uint32_t, 8>{});
+
+	// Error-resilient AAC-LC, whose blocks have no element ids: the decoder keeps its configuration and refuses it.
+	std::vector<uint8_t> resilient = config;
+	resilient[0] = static_cast<uint8_t>((resilient[0] & 0x07U) | 0x88U); // object type 17 in the upper five bits
+	CHECK(layoutOf(resilient).channels == 4);
+	CHECK(layoutOf(resilient).decoderConfig.empty());
+}
+
+TEST_CASE(
+	"an ADTS stream's program config element says its speakers, a damaged one changes nothing (#3117)", "[integration]")
+{
+	// aac-surround-51.aac, stored as C L R Ls Rs LFE, with channel configuration 0 and this element in its first block.
+	const std::vector<char> source = bytesOf(dataFile("aac-surround-51.aac"));
+	const test::TempDir dir;
+	const auto withElement = [&](const std::vector<uint8_t>& element)
+	{
+		std::vector<char> bytes;
+		for (size_t at = 0; at < source.size();)
+		{
+			const auto byte = [&](size_t i) { return static_cast<uint32_t>(static_cast<uint8_t>(source[at + i])); };
+			const size_t length = ((byte(3) & 3U) << 11U) | (byte(4) << 3U) | (byte(5) >> 5U);
+			const std::vector<uint8_t>& added = at == 0 ? element : std::vector<uint8_t>{};
+			const size_t newLength = length + added.size();
+			const size_t start = bytes.size();
+			bytes.insert(bytes.end(), source.begin() + static_cast<std::ptrdiff_t>(at),
+				source.begin() + static_cast<std::ptrdiff_t>(at + 7));
+			bytes[start + 2] = static_cast<char>(byte(2) & 0xfeU);
+			bytes[start + 3] = static_cast<char>((byte(3) & 0x3cU) | (newLength >> 11U));
+			bytes[start + 4] = static_cast<char>((newLength >> 3U) & 0xffU);
+			bytes[start + 5] = static_cast<char>(((newLength & 7U) << 5U) | (byte(5) & 0x1fU));
+			bytes.insert(bytes.end(), added.begin(), added.end());
+			bytes.insert(bytes.end(), source.begin() + static_cast<std::ptrdiff_t>(at + 7),
+				source.begin() + static_cast<std::ptrdiff_t>(at + length));
+			at += length;
+		}
+		return write(dir, "pce.aac", bytes);
+	};
+	const auto element = [](const std::string& front, const std::string& back)
+	{
+		BitWriter bits;
+		bits.put(5, 3);
+		putProgram(bits, front, "", back, "L0");
+		return bits.bytes;
+	};
+	const test::Audio expected = readAll(dataFile("aac-surround-51.aac"));
+
+	{
+		const auto reader = AudioFileReader::open(withElement(element("S0P0", "P1")));
+		CHECK(reader->info().channelSpeakers == std::array<uint32_t, 8>{1, 2, 4, 8, 0x10, 0x20});
+		CHECK(readAll(*reader).samples == expected.samples);
+	}
+	// None, one for other channels, and one whose pairs can't be told apart: the channels stay as they are stored.
+	for (const std::vector<uint8_t>& other :
+		{std::vector<uint8_t>{}, element("S0P0", ""), element("S0P1", "P0"), element("S0P0", "P0")})
+	{
+		const auto reader = AudioFileReader::open(withElement(other));
+		CHECK(!reader->info().channelSpeakers);
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.samples.size() == expected.samples.size());
+		const std::array<size_t, 6> stored{2, 0, 1, 4, 5, 3};
+		size_t wrong = 0;
+		for (size_t i = 0; i < read.samples.size(); ++i)
+			wrong += read.samples[i] == expected.samples[(i / 6 * 6) + stored.at(i % 6)] ? 0 : 1;
+		CHECK(wrong == 0);
+	}
+
+	// A frame too short for a header or an element.
+	const std::array<uint8_t, 8> frame{0xff, 0xf1, 0x4c, 0x00, 0x01, 0x1f, 0xfc, 0xa0};
+	for (size_t size = 0; size <= frame.size(); ++size)
+	{
+		const detail::AacLayout layout = detail::adtsLayout(frame.data(), size).value_or(detail::AacLayout{1, {}, {}});
+		CHECK(layout.channels == 0);
+	}
+}
+
+TEST_CASE("surround AAC files are read in WAVE's speaker order, not from C on (#3117)", "[integration]")
+{
+	const std::vector<double> all{0.05, 0.1, 0.15, 0.4, 0.2, 0.25, 0.3, 0.35}; // L R C LFE Ls Rs Sl Sr
+	const std::vector<double> without{0.05, 0.1, 0.15, 0.2, 0.25};             // L R C Ls Rs
+	// The -side files and 3.1 have a program config element and are stored from L on.
+	for (const auto& [name, count] : {std::pair{"aac-surround-51.m4a", 6}, {"aac-surround-51.aac", 6},
+			 {"aac-surround-71.m4a", 8}, {"aac-surround-71.aac", 8}, {"aac-surround-51-side.m4a", 6},
+			 {"aac-surround-51-side.aac", 6}, {"aac-surround-50-side.m4a", 5}, {"aac-surround-31.m4a", 4}})
+	{
+		const std::vector<double>& amplitudes = count == 5 ? without : all;
+		INFO(name);
+		const auto reader = AudioFileReader::open(dataFile(name));
+		REQUIRE(reader->info().channels == count);
+		const auto channels = static_cast<size_t>(count);
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.frames() > 44000);
+		for (size_t channel = 0; channel < channels; ++channel)
+		{
+			INFO("channel " << channel);
+			double sum = 0.0;
+			for (size_t frame = 4000; frame < 44000; ++frame) // 50 periods
+				sum += std::pow(static_cast<double>(read.samples[(frame * channels) + channel]), 2.0);
+			CHECK(std::abs(std::sqrt(sum / 20000.0) - amplitudes.at(channel)) < 0.01);
+		}
+
+		// A seek and reads of a few frames give the same samples.
+		reader->seek(30001);
+		std::vector<float> part(3000 * channels);
+		REQUIRE(reader->read(part.data(), 7) == 7);
+		REQUIRE(reader->read(part.data() + (7 * channels), 2993) == 2993);
+		CHECK(
+			std::equal(part.begin(), part.end(), read.samples.begin() + static_cast<std::ptrdiff_t>(30001 * channels)));
+	}
 }
 
 TEST_CASE("an iTunSMPB tag sets the start and the length of a file without an edit list", "[integration]")

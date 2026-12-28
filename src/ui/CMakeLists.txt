@@ -128,12 +128,16 @@ add_library(gnubase-ui STATIC
 	midievents.h
 	midipatches.cpp
 	midipatches.h
+	modulatorspanel.cpp
+	modulatorspanel.h
 	mixer.cpp
 	mixer.h
 	mixersnapshots.cpp
 	mixersnapshots.h
 	onscreenkeyboard.cpp
 	onscreenkeyboard.h
+	pannerview.cpp
+	pannerview.h
 	partborders.cpp
 	partborders.h
 	patterneditor.cpp

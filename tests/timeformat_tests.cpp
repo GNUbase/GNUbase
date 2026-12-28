@@ -11,7 +11,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <vector>
@@ -67,8 +69,13 @@ TEST_CASE("positions read in every time format as the engine converts them", "[u
 	{
 		INFO("sample " << sample);
 		const double seconds = static_cast<double>(sample) / context.sampleRate;
-		CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, seconds, context) ==
-			time::formatBarsBeats(context.signatures.toBarsBeats(context.tempo.toTicks(sample, context.sampleRate))));
+		const time::BarsBeats position =
+			context.signatures.toBarsBeats(context.tempo.toTicks(sample, context.sampleRate));
+		std::array<char, 32> padded{};
+		REQUIRE(std::snprintf(padded.data(), padded.size(), "%04lld.%02d.%02d.%03d",
+					static_cast<long long>(position.bar + 1), position.beat + 1, position.sixteenth + 1,
+					position.tick) > 0);
+		CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, seconds, context) == padded.data());
 		CHECK(ui::formatTime(ui::TimeFormat::Seconds, seconds, context) == time::formatSeconds(seconds));
 		CHECK(ui::formatTime(ui::TimeFormat::Timecode, seconds, context) ==
 			time::formatTimecode(time::toTimecode(seconds, time::g_fps25), time::g_fps25));
@@ -77,8 +84,8 @@ TEST_CASE("positions read in every time format as the engine converts them", "[u
 			time::formatTimecode(time::toTimecode(seconds, {30, false, false}), {30, false, false}));
 	}
 	// Two bars of 4/4 at 120 BPM take 4 seconds; then a quarter takes a second.
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 4.0, context) == "3.1.1.0");
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 5.0, context) == "3.2.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 4.0, context) == "0003.01.01.000");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 5.0, context) == "0003.02.01.000");
 	CHECK(ui::formatTime(ui::TimeFormat::Seconds, 5.0, context) == "0:00:05.000");
 	CHECK(ui::formatTime(ui::TimeFormat::Timecode, 5.5, context) == "00:00:05:12");
 	CHECK(ui::formatTime(ui::TimeFormat::Samples, 5.0, context) == "220500");
@@ -318,11 +325,32 @@ TEST_CASE("the ruler's marks count from the project setup's start time and bar o
 	}
 }
 
+TEST_CASE("bars and beats have the same number of digits everywhere a transport goes (#3162)", "[unit]")
+{
+	ui::TimeContext context; // 120 BPM, 4/4: a display tick is 1/960 of a second
+	const auto text = [&context](double seconds)
+	{ return ui::formatTime(ui::TimeFormat::BarsBeats, seconds, context); };
+	CHECK(text(0.0) == "0001.01.01.000");
+	CHECK(text(3.0 / 960) == "0001.01.01.003");
+	CHECK(text(40.0 / 960) == "0001.01.01.040");
+	CHECK(text(119.0 / 960) == "0001.01.01.119");
+	CHECK(text(2.0 * 9998) == "9999.01.01.000");
+	CHECK(text(2.0 * 9999) == "10000.01.01.000"); // longer, but whole
+	context.barOffset = -1000;
+	CHECK(text(0.0) == "-999.01.01.000");
+	CHECK(text(2.0 * 999) == "0000.01.01.000");
+	CHECK(text(2.0 * 998) == "-001.01.01.000");
+	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 0.0, 2.5, context) == "0001.01.00.000");
+	context.barOffset = 0;
+	CHECK(ui::parseTime(ui::TimeFormat::BarsBeats, "3.2", context) == Catch::Approx(4.5));
+	CHECK(ui::parseTime(ui::TimeFormat::BarsBeats, "0003.02.01.000", context) == Catch::Approx(4.5));
+}
+
 TEST_CASE("bars before bar 1 of a negative bar offset are typed with a minus sign", "[unit]")
 {
 	ui::TimeContext context;
 	context.barOffset = -4;
-	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "-3.1.1.0");
+	CHECK(ui::formatTime(ui::TimeFormat::BarsBeats, 0.0, context) == "-003.01.01.000");
 	for (const double seconds : {0.0, 1.5, 2.0, 7.25, 10.0})
 	{
 		INFO(seconds);
@@ -343,8 +371,8 @@ TEST_CASE("lengths read as bars and beats from their start, or as times in the o
 {
 	const ui::TimeContext context = changingContext();
 	// Five quarters from the third one: a bar and a beat of 4/4 at 120 BPM.
-	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 1.0, 3.5, context) == "1.1.0.0");
-	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 1.0, 1.0, context) == "0.0.0.0");
+	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 1.0, 3.5, context) == "0001.01.00.000");
+	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 1.0, 1.0, context) == "0000.00.00.000");
 	CHECK(ui::formatLength(ui::TimeFormat::Seconds, 1.0, 3.5, context) == "0:00:02.500");
 	CHECK(ui::formatLength(ui::TimeFormat::Samples, 1.0, 3.5, context) == "110250");
 	CHECK(ui::parseLength(ui::TimeFormat::BarsBeats, "1.1.0.0", 1.0, context) == Catch::Approx(2.5));
@@ -362,8 +390,8 @@ TEST_CASE("lengths in bars count the bars from their start across signature chan
 	ui::TimeContext context;
 	context.signatures = gnubase::time::SignatureMap({{0, {4, 4}}, {2, {3, 4}}});
 	// From the third beat of bar 2 to the third beat of bar 4: two bars, one of them 3/4.
-	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 3.0, 6.5, context) == "2.0.0.0");
-	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 3.0, 7.0, context) == "2.1.0.0");
+	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 3.0, 6.5, context) == "0002.00.00.000");
+	CHECK(ui::formatLength(ui::TimeFormat::BarsBeats, 3.0, 7.0, context) == "0002.01.00.000");
 	CHECK(ui::parseLength(ui::TimeFormat::BarsBeats, "2", 3.0, context) == Catch::Approx(3.5));
 	CHECK(ui::parseLength(ui::TimeFormat::BarsBeats, "2.1", 3.0, context) == Catch::Approx(4.0));
 }

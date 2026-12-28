@@ -8,6 +8,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
+#include "testutils/commandholds.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -22,9 +23,11 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #ifndef GNUBASE_PLUGINHOST
@@ -157,8 +160,11 @@ namespace
 			Json info = run(client, "plugin.sideChainRouting", {{"slot", slot}});
 			if (info.at("status") == "active")
 			{
+				// A side chain that was connected while the plugin loaded restarts it now: wait for that, too.
 				run(client, "audio.updatePlugins");
-				return info;
+				info = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+				if (info.at("status") == "active")
+					return info;
 			}
 			CAPTURE(slot, info);
 			REQUIRE(info.at("status") == "loading");
@@ -860,6 +866,65 @@ TEST_CASE("an exported mixdown has the audio routed to a side-chain input", "[in
 	CHECK(peak("output", {{"output", effect}}) == Catch::Approx(0.5).margin(1e-4));
 	CHECK(peak("silent", {{"output", 0}}) == 0.0f);
 	CHECK(peak("send", {{"sends", send(1, effect, -20.0)}}) == Catch::Approx(0.05).margin(1e-4));
+}
+
+TEST_CASE("a plugin is active once the graph plays it, not as soon as it is made (#3208)", "[integration]")
+{
+	// Declared before the engine, whose command thread and plugin job thread wait in them.
+	gnubase::test::CommandHolds commands;
+	gnubase::test::CommandHolds jobs;
+	Engine engine;
+	const gnubase::test::ReleaseHolds releaseCommands{commands};
+	const gnubase::test::ReleaseHolds releaseJobs{jobs};
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&commands](CommandContext&) { return commands.hold(); });
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	waitForHosts(engine);
+	registerPlugin(engine, "sidechaininstrument", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	const Added source = addTrack(client, "audio");
+	addConstant(client, dir, source.track, 48000);
+	const Added instrument = addTrack(client, "instrument");
+
+	// The send comes while the plugin is still being made without one: the next graph restarts the plugin to switch
+	// its side-chain input on, instead of playing it.
+	static_cast<void>(engine.pluginHosts().run([&jobs] { jobs.hold(); }));
+	run(client, "channel.set", {{"channel", instrument.channel}, {"instrument", "test:sidechaininstrument"}});
+	run(client, "channel.set",
+		{{"channel", source.channel}, {"output", 0}, {"sends", send(1, instrument.channel, -20.0)}});
+
+	// The engine answers when the plugin is made, but before it builds that graph.
+	client.send("test.hold");
+	REQUIRE(commands.waitEntered(1));
+	const RequestId asked = client.send("plugin.sideChainRouting", {{"slot", instrument.channel}});
+	jobs.release(1);
+	engine.pluginHosts().run([] {}).get();
+	commands.release(1);
+	Json info;
+	while (info.is_null())
+	{
+		const std::optional<Message> message = client.wait(std::chrono::seconds(30));
+		REQUIRE(message.has_value());
+		const auto* result = message ? std::get_if<Result>(&*message) : nullptr;
+		if (result == nullptr || result->request != asked)
+			continue;
+		REQUIRE(result->ok());
+		info = result->value;
+	}
+	CHECK(info.at("inputs").size() == 1); // it is made
+	CHECK(info.at("status") == "loading");
+
+	// Once it is active, a render plays it.
+	waitForSideChainPlugin(client, instrument.channel);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	const auto samples = run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 4800}})
+							 .at("samples")
+							 .get<std::vector<float>>();
+	CHECK(samples.back() == Catch::Approx(0.05).margin(1e-4));
 }
 
 TEST_CASE("a send that leaves an instrument that goes isn't heard dry", "[integration]")

@@ -2,6 +2,7 @@
 // What the pool does to files on the disk (docs/features/pool.md): clip.set renames a clip's media file with the clip
 // (#2892), which undo takes back, and media.emptyTrash deletes the files of the clips in the Trash folder (#2890),
 // which nothing does.
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -359,13 +360,22 @@ namespace gnubase::engine
 		{
 			std::set<ObjectId> media;
 			for (const ObjectId id : clips)
-				media.insert({m_project.clips.at(id).media, m_project.clips.at(id).sourceMedia});
+			{
+				const Clip& clip = m_project.clips.at(id);
+				media.insert({clip.media, clip.sourceMedia});
+				for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+					media.insert(mediaId);
+			}
 			for (const auto& [id, clip] : m_project.clips)
 				if (clips.count(id) == 0)
 				{
 					media.erase(clip.media);
 					media.erase(clip.sourceMedia);
+					for (const ObjectId mediaId : offlineMediaIds(clip.processes))
+						media.erase(mediaId);
 				}
+			for (const auto& [id, event] : m_project.videoEvents)
+				media.erase(event.media);
 			media.erase(0); // no source file
 			return media;
 		};
@@ -409,7 +419,10 @@ namespace gnubase::engine
 		for (auto clip = clips.begin(); clip != clips.end();)
 		{
 			const Clip& each = m_project.clips.at(*clip);
-			clip = stuck.count(each.media) + stuck.count(each.sourceMedia) != 0 ? clips.erase(clip) : std::next(clip);
+			bool keptStuck = stuck.count(each.media) + stuck.count(each.sourceMedia) != 0;
+			for (const ObjectId mediaId : offlineMediaIds(each.processes))
+				keptStuck = keptStuck || stuck.count(mediaId) != 0;
+			clip = keptStuck ? clips.erase(clip) : std::next(clip);
 		}
 		media = unusedMedia();
 		Json result = {{"clips", clips}, {"media", media}, {"files", std::move(files)}, {"size", size},
