@@ -675,6 +675,17 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	click(app, window, "#connections-cues");
 	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");
+	// External Effects: one that is set up, a missing one, a favorite and the add dialog.
+	app.call("externalEffect.add", {{"name", "Plate"}});
+	app.call("plugin.insert", {{"channel", group.at("channel").at("id")}, {"plugin", "external:Plate"}});
+	app.call("externalEffect.remove", {{"name", "Plate"}});
+	app.call("externalEffect.add", {{"name", "Tank"}, {"sendPorts", {"Output 3", "Absent"}}});
+	app.call("externalEffect.saveFavorite", {{"name", "Tank"}});
+	click(app, window, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-external", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
+	click(app, window, "#connections-add-external");
+	auditAndCancel(app, "add-bus", "#add-bus");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
 	click(app, window, "#bus-preset-save");

@@ -5533,6 +5533,15 @@ namespace gnubase::app
 					{{"parent", std::to_string(parameters.at("parent").get<uint64_t>())}});
 				return engine::Json::object();
 			});
+		m_lua.addFunction("ui.addExternalEffect",
+			[this](const engine::Json& parameters)
+			{
+				std::vector<std::pair<std::string, std::string>> attributes = {{"direction", "external"}};
+				if (const auto name = parameters.find("name"); name != parameters.end())
+					attributes.emplace_back("name", name->get<std::string>());
+				openOnce(callingWindow(), "add-bus.rml", m_addBus, attributes);
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.connectionOutputs",
 			[this](const engine::Json& project)
 			{
