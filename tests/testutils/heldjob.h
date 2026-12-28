@@ -75,8 +75,9 @@ namespace gnubase::test
 	void settlePeaks(engine::Client& client);
 
 	// Waits until the slot's plugin has the status, 30 seconds at most, as plugins load slowly on a busy machine, then
-	// builds the graph with it through audio.updatePlugins, as the engine does on its own then. Until that, renders
-	// and exports pass the slot's audio on unchanged (#725, #1777).
+	// builds the graph with it through audio.updatePlugins, as the engine does on its own then, until the plugin keeps
+	// the status: a change made while it loaded can restart it. Until that, renders and exports pass the slot's audio
+	// on unchanged (#725, #1777).
 	void waitForPlugin(engine::Client& client, const engine::Json& slot, const std::string& status = "active");
 
 	// Starts a job with the command, through client, and holds it at its first job.progress while during runs with the
