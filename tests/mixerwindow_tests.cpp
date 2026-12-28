@@ -158,6 +158,15 @@ namespace
 		return app.appUi().mixerWindow(number);
 	}
 
+	// Shows a section of the first mixer window's strips, which get its controls then (#3177).
+	void showSection(test::UiApp& app, Window window, uint64_t channel, const std::string& section)
+	{
+		REQUIRE(app.waitUntil([&] { return elements(app, window, strip(channel)).size() == 1; }));
+		app.appUi().docking().setSectionHidden("mixer1", "channel", section, false);
+		const std::string controls = strip(channel) + " [section=" + section + "] *";
+		REQUIRE(app.waitUntil([&] { return !elements(app, window, controls).empty(); }));
+	}
+
 	// The sanitizer jobs run UI tests several times slower: fewer tracks, with wider strips so that fewer fit in a
 	// window, still give enough channels to scroll past several strips and keep every check, with far fewer strips in
 	// each window's DOM.
@@ -1815,6 +1824,37 @@ TEST_CASE("the mixer's setup pane saves and recalls presets, and Reset All bring
 	CHECK(docking.sections("mixer1", "channel") == moved);
 }
 
+TEST_CASE("a mixer's hidden sections have no controls until they are shown", "[ui]")
+{
+	// Hidden elements cost every frame time too, and a strip's controls are some thousand (#3177).
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	const Added source = addTrack(app, "audio", "Source");
+	const ui::WindowId window = openMixer(app, 1);
+	const std::string shown = strip(source.channel);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, shown + " [section=sends]").size() == 1; }));
+	for (const char* section : {"pre", "inserts", "eq", "strip", "sends", "cueSends", "directRouting"})
+	{
+		CAPTURE(section);
+		CHECK(has(element(app, window, shown + " > [section=" + section + "]"), "hidden"));
+		CHECK(elements(app, window, shown + " > [section=" + section + "] *").empty());
+	}
+	CHECK(elements(app, window, shown + " *").size() < 300);
+
+	// One that the window's setup shows gets them.
+	app.appUi().docking().setSectionHidden("mixer1", "channel", "sends", false);
+	const std::string slot = shown + " [section=sends] [contextmenu=mixer-send-slot-menu]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, slot).empty(); }));
+	CHECK(elements(app, window, shown + " > [section=eq] *").empty());
+	// So do two that show in one step after the other.
+	for (const char* section : {"pre", "eq"})
+	{
+		app.appUi().docking().setSectionHidden("mixer1", "channel", section, false);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, shown + " > [section=eq] [param]").empty(); }));
+}
+
 TEST_CASE("the channel strip's pre, equalizer and strip sections and the panner send channel.set", "[ui]")
 {
 	test::UiApp app({1200, 900});
@@ -3059,6 +3099,7 @@ TEST_CASE("a send's destination list leaves out the channels whose audio would c
 		return values;
 	};
 	const auto id = [](const Added& added) { return std::to_string(added.channel); };
+	showSection(app, window, guitar.channel, "sends");
 	REQUIRE(app.waitUntil([&]
 		{ return options(guitar.channel) == std::vector<std::string>{"0", id(drums), id(bus), id(reverb), "add"}; }));
 
@@ -3099,6 +3140,7 @@ TEST_CASE("the mixer's output and send lists offer plugins with side-chaining on
 					return list->GetOption(option)->GetInnerRML();
 		return {};
 	};
+	showSection(app, window, kick.channel, "sends");
 	// Not before side-chaining is on: the plugin has a source (reference manual p. 559).
 	REQUIRE(app.waitUntil([&] { return select(kick.channel, "output") != nullptr; }));
 	CHECK(offered(kick.channel, "output").empty());
@@ -3817,16 +3859,6 @@ namespace
 	{
 		return app.call("history.get").at("position").get<int64_t>();
 	}
-
-	// Shows the strips' sends section.
-	void showSends(test::UiApp& app, Window window, uint64_t channel)
-	{
-		click(app, window, "#mixer-layout");
-		click(app, window, "#mixer-layout-pane [setup-section=sends]");
-		REQUIRE(
-			app.waitUntil([&] { return !has(element(app, window, strip(channel) + " [section=sends]"), "hidden"); }));
-		app.ui().key(window, "Escape");
-	}
 }
 
 TEST_CASE(
@@ -3845,7 +3877,7 @@ TEST_CASE(
 			return elements(app, window, strip(guitar.channel)).size() == 1 &&
 				elements(app, window, strip(keys.channel)).size() == 1;
 		}));
-	showSends(app, window, guitar.channel);
+	showSection(app, window, guitar.channel, "sends");
 	const auto height = [&](const std::string& selector)
 	{ return element(app, window, selector).at("box").at("height").get<int>(); };
 	const auto bottom = [&](const std::string& selector)
@@ -3946,7 +3978,7 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 
 	SECTION("a send's level")
 	{
-		showSends(app, window, guitar.channel);
+		showSection(app, window, guitar.channel, "sends");
 		const std::string knob = strip(guitar.channel) + " [param=\"sends.1.level\"]";
 		const int64_t position = historyPosition(app);
 		test::LateDrag drag(app, window, knob);
@@ -3971,7 +4003,7 @@ TEST_CASE("a mixer control shows what another client sets at once, and during a 
 	const std::string fader = strip(guitar.channel) + " fader";
 	const std::string pan = strip(guitar.channel) + " [param=pan]";
 	REQUIRE(app.waitUntil([&] { return elements(app, window, fader).size() == 1; }));
-	showSends(app, window, guitar.channel);
+	showSection(app, window, guitar.channel, "sends");
 	const std::string knob = strip(guitar.channel) + " [param=\"sends.1.level\"]";
 
 	// Without a gesture, a value set through MCP shows at once.
@@ -5190,7 +5222,7 @@ TEST_CASE("wheel turns on a panner follow the mouse without reading the project,
 TEST_CASE("a send level drag follows the mouse without reading the project, in one undo step", "[ui]")
 {
 	DragFixture f;
-	showSends(f.app, f.window, f.guitar.channel);
+	showSection(f.app, f.window, f.guitar.channel, "sends");
 	const std::string knob = strip(f.guitar.channel) + " [param=\"sends.1.level\"]";
 	const double before = valueOf(f.app, f.window, knob);
 	const Drag dragged = drag(f.app, f.window, knob, 100);
@@ -6169,7 +6201,7 @@ TEST_CASE("mixer sends choose group effect children and follow feedback through 
 		return dynamic_cast<Rml::ElementFormControlSelect*>(
 			findElement(app, window, strip(channel) + " [param=\"sends.1.destination\"]"));
 	};
-	REQUIRE(app.waitUntil([&] { return select(source.channel) != nullptr; }));
+	showSection(app, window, source.channel, "sends");
 	const auto contains = [&](uint64_t channel, const Json& id)
 	{
 		auto* control = select(channel);
@@ -6783,6 +6815,7 @@ TEST_CASE("a cue send's pan is off where a mono channel plays into a mono cue mi
 	{ return strip(channel) + " [param=\"cueSends." + std::to_string(slot) + ".pan\"]"; };
 	const auto disabled = [&](int slot)
 	{ return element(app, window, pan(slot)).at("attributes").contains("disabled"); };
+	showSection(app, window, channel, "cueSends");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, pan(1)).size() == 1 && disabled(2); }));
 	CHECK(!disabled(1));
 	app.call("cue.set", {{"slot", 2}, {"format", "stereo"}});
@@ -6798,7 +6831,7 @@ TEST_CASE("send pan controls unlink without moving the dry pan and reset to cent
 	const Added effect = addTrack(app, "effect", "Effect");
 	const Window window = openMixer(app, 1);
 	app.shell().setBounds(*window, {0, 0, 1024, height});
-	showSends(app, window, source.channel);
+	showSection(app, window, source.channel, "sends");
 	const std::string section = strip(source.channel) + " [section=sends]";
 	click(app, window, section + " [control=sendPanning]");
 	const std::string pan = section + " [param=\"sends.1.pan\"]";

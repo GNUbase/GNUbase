@@ -14,3 +14,15 @@ Measuring the engine's load while it plays, and benchmarks (#24).
 - Timing tests in Catch2 carry the `[benchmark]` label (#76): they report measurements for regressions without
   enforcing budgets, CI's test runs (including the sanitizer and LTO jobs, and macOS UI tests) and `tools/ci-local.sh`
   exclude them with `-LE benchmark`, and they run on demand with `ctest --preset <preset> -L benchmark`.
+
+## The UI's frames (#3177)
+
+`Shell::frameTimes()` keeps how long the last 600 frames took: the time since the frame before, and its work, split into input (events and their listeners), tasks (engine events and watched values), update (RmlUi's style and layout) and draw (with the wait for the display). MCP's `ui_frames` returns the median, the 95th percentile and the maximum of each. Measure in a Release build with a project of some size, on a machine that does nothing else: `ui_frames` with `clear`, a few seconds of playback, a drag or the like, then `ui_frames` again.
+
+What costs time in RmlUi, and how the UI avoids it:
+
+- **A layout is always the whole document's.** A new `width` or `height`, a new text, or a move of an absolutely positioned element with both `top` and `bottom` (or `left` and `right`) lays out everything in the window. What changes once a frame must not: a `<meter>` moves its bars with `top` instead of making them higher, the cursors have a `height` and not a `bottom`, and `widgets::showText` changes a text in place where it takes the space of the one before.
+- **A new state styles the siblings, too.** When a class, a pseudo-class such as `:hover` or `:focus`, or an attribute changes, RmlUi matches the style rules again for the element, all its siblings and everything in them. So code sets an attribute only when its value changes, a `<splitter>` that is dragged covers the window so that the mouse hovers over nothing else, and a menu bar's menus hand the focus from one to the next in one go.
+- **Hidden elements cost, too:** each is visited in every update and every layout. The mixer's strips therefore build the controls of a section when it is first shown (`Mixer::fillSections`): a strip has some 1200 elements with all its sections and about 100 with those shown by default.
+
+SDL's GPU device runs with its debug mode, on Windows Direct3D's debug layer, only in Debug builds: it takes a third of a frame. The tests count layouts (`LayoutProbe` in `tests/widgets_tests.cpp`) and elements instead of measuring time.

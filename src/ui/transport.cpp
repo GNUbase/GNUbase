@@ -76,10 +76,9 @@ namespace gnubase::ui
 				element.SetAttribute("value", text);
 				return true;
 			}
-			const std::string encoded = Rml::StringUtilities::EncodeRml(text);
-			if (element.GetInnerRML() == encoded)
+			if (element.GetInnerRML() == Rml::StringUtilities::EncodeRml(text))
 				return false;
-			element.SetInnerRML(encoded);
+			widgets::showText(element, text);
 			return true;
 		}
 
