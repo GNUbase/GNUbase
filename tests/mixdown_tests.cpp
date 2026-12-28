@@ -3638,3 +3638,244 @@ TEST_CASE("an export from a slow disk that answers in time has every frame (#319
 	CHECK(peakOf(samples) > 0.1f);
 	CHECK(firstDifference(samples, readFile(expected).samples) == -1);
 }
+
+namespace
+{
+	// A disk on which the file whose path contains name goes wrong, and the others don't (#3195).
+	class FaultyDisk
+	{
+	public:
+		enum class Fault : uint8_t
+		{
+			ReadFails, // once the reads get past HeldDisk::g_from
+			EndsEarly, // there
+			Gone,      // can't be opened, though the file is there when a render looks for it at its start
+			OpenHangs  // until the disk goes
+		};
+
+		FaultyDisk(Engine& engine, std::string name, Fault fault) : m_state(std::make_shared<State>())
+		{
+			engine.setOpenFile(
+				[state = m_state, name = std::move(name), fault](const std::string& path)
+				{
+					if (path.find(name) == std::string::npos)
+						return AudioFileReader::open(path);
+					if (fault == Fault::OpenHangs)
+					{
+						std::unique_lock lock(state->mutex);
+						++state->opening;
+						state->wake.notify_all();
+						state->wake.wait(lock, [&state] { return state->released; });
+						--state->opening;
+					}
+					if (fault == Fault::Gone || fault == Fault::OpenHangs)
+						throw AudioFileError("can't open " + path);
+					return std::unique_ptr<AudioFileReader>(std::make_unique<Reader>(path, fault));
+				});
+		}
+		~FaultyDisk()
+		{
+			const std::scoped_lock lock(m_state->mutex);
+			m_state->released = true;
+			m_state->wake.notify_all();
+		}
+		FaultyDisk(const FaultyDisk&) = delete;
+		FaultyDisk& operator=(const FaultyDisk&) = delete;
+		FaultyDisk(FaultyDisk&&) = delete;
+		FaultyDisk& operator=(FaultyDisk&&) = delete;
+
+		// Waits until the file is being opened.
+		bool opening()
+		{
+			std::unique_lock lock(m_state->mutex);
+			return m_state->wake.wait_for(lock, std::chrono::seconds(30), [this] { return m_state->opening > 0; });
+		}
+
+	private:
+		struct State
+		{
+			std::mutex mutex;
+			std::condition_variable wake;
+			bool released = false;
+			int opening = 0;
+		};
+
+		class Reader : public AudioFileReader
+		{
+		public:
+			Reader(const std::string& path, Fault fault) : m_file(AudioFileReader::open(path)), m_fault(fault)
+			{
+				m_info = m_file->info();
+			}
+
+			size_t read(float* buffer, size_t frames) override
+			{
+				const auto left = static_cast<size_t>(std::max<int64_t>(HeldDisk::g_from - m_position, 0));
+				if (frames > left && m_fault == Fault::ReadFails)
+					throw AudioFileError("the disk is gone");
+				const size_t got = m_file->read(buffer, std::min(frames, left));
+				m_position += static_cast<int64_t>(got);
+				return got;
+			}
+
+		protected:
+			bool seekTo(int64_t frame) override
+			{
+				m_file->seek(frame);
+				m_position = frame;
+				return true;
+			}
+
+		private:
+			std::unique_ptr<AudioFileReader> m_file;
+			Fault m_fault;
+			int64_t m_position = 0;
+		};
+
+		std::shared_ptr<State> m_state; // a thread that a job left to itself may outlive this
+	};
+
+	constexpr const char* g_unreadError = "the render couldn't read audio files";
+
+	// Plays ramp.wav too, on a track of its own, once stalled.wav has started.
+	void addLater(StalledSession& project)
+	{
+		project.addTrack("Later", 20000);
+	}
+}
+
+TEST_CASE("an offline render fails when a read of a file fails or the file ends early (#3195)", "[integration]")
+{
+	const auto fault = GENERATE(FaultyDisk::Fault::ReadFails, FaultyDisk::Fault::EndsEarly);
+	StalledSession project;
+	Client& client = project.client;
+	const FaultyDisk disk(project.engine, "stalled.wav", fault);
+	std::string error;
+	fs::path folder = project.folder.path();
+	SECTION("audio.render")
+	{
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 32768}}); // up to there nothing is missing
+		error = reject(client, "audio.render", {{"frames", 8192}});
+	}
+	SECTION("an export")
+	{
+		error = reject(client, "mixdown.export", project.range("mix"));
+	}
+	SECTION("a freeze")
+	{
+		run(client, "project.save", {{"path", (project.media.path() / "project.dawproject").u8string()}});
+		folder = project.media.path() / "Freeze";
+		error = reject(client, "track.freeze", {{"tracks", {project.track}}, {"tail", 0}});
+		CHECK(run(client, "project.get").at("tracks").at(0).value("frozen", Json()).is_null());
+	}
+	CHECK_THAT(error, ContainsSubstring(g_unreadError));
+	CHECK_THAT(error, ContainsSubstring("stalled.wav"));
+	CHECK(fs::directory_iterator(folder) == fs::directory_iterator());
+}
+
+TEST_CASE("an export up to where a file can't be read any further is done (#3195)", "[integration]")
+{
+	StalledSession project;
+	const FaultyDisk disk(project.engine, "stalled.wav", FaultyDisk::Fault::EndsEarly);
+	Json range = project.range("mix");
+	range["end"] = HeldDisk::g_from;
+	const auto file = run(project.client, "mixdown.export", range).at("files").at(0).at("path").get<std::string>();
+	CHECK(readFile(file).samples.back() != 0.0f);
+}
+
+TEST_CASE("an export fails when a file can't be opened once its clip starts (#3195)", "[integration]")
+{
+	StalledSession project;
+	const FaultyDisk disk(project.engine, "ramp.wav", FaultyDisk::Fault::Gone);
+	addLater(project);
+	const std::string error = reject(project.client, "mixdown.export", project.range("mix"));
+	CHECK_THAT(error, ContainsSubstring(g_unreadError));
+	CHECK_THAT(error, ContainsSubstring("ramp.wav"));
+	CHECK(error.find("stalled.wav") == std::string::npos);
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+
+	// Before that clip nothing is missing.
+	Json before = project.range("before");
+	before["end"] = 19000;
+	CHECK(run(project.client, "mixdown.export", before).at("files").size() == 1);
+}
+
+TEST_CASE("a file whose opening hangs fails an export as a read that hangs does (#3195)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	addLater(project);
+	FaultyDisk disk(project.engine, "ramp.wav", FaultyDisk::Fault::OpenHangs);
+	SECTION("one that waits too long")
+	{
+		project.engine.setOfflineStreamWait(std::chrono::seconds(5)); // the other file is read by then
+		const std::string error = reject(client, "mixdown.export", project.range("mix"));
+		CHECK_THAT(error, ContainsSubstring(g_stallError));
+		CHECK_THAT(error, ContainsSubstring("ramp.wav"));
+	}
+	SECTION("one that is cancelled")
+	{
+		const Result exporting = client.call("mixdown.export", project.range("mix"));
+		REQUIRE(exporting.ok());
+		const auto id = exporting.value.at("job").at("id").get<uint64_t>();
+		REQUIRE(disk.opening());
+		run(client, "job.cancel", {{"job", id}});
+		CHECK(gnubase::test::waitForJob(client, id).at("state") == "cancelled");
+	}
+	CHECK(disk.opening()); // still
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("a render plays files that were missing before it as silence and names them (#3195)", "[integration]")
+{
+	StalledSession project;
+	Client& client = project.client;
+	const std::string expected =
+		run(client, "mixdown.export", project.range("expected")).at("files").at(0).at("path").get<std::string>();
+	const std::string gone = (project.media.path() / "gone.wav").u8string();
+	const Json media =
+		run(client, "media.add", {{"path", gone}, {"sampleRate", 48000.0}, {"channels", 1}, {"length", 48000}})
+			.at("media")
+			.at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 1}});
+	run(client, "audioEvent.add",
+		{{"track", track.at("track").at("id")}, {"clip", clip}, {"position", 20000}, {"offset", 0}, {"length", 8000}});
+
+	const Json result = run(client, "mixdown.export", project.range("mix"));
+	CHECK(result.at("missingFiles") == Json::array({gone}));
+	CHECK(firstDifference(readFile(result.at("files").at(0).at("path").get<std::string>()).samples,
+			  readFile(expected).samples) == -1);
+	run(client, "project.save", {{"path", (project.media.path() / "project.dawproject").u8string()}});
+	CHECK(run(client, "track.freeze", {{"tracks", {track.at("track").at("id")}}, {"tail", 0}}).at("missingFiles") ==
+		Json::array({gone}));
+
+	// Not where the range doesn't play it.
+	Json before = project.range("before");
+	before["end"] = 19000;
+	CHECK(!run(client, "mixdown.export", before).contains("missingFiles"));
+
+	run(client, "transport.locate", {{"position", 19000}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4096}});
+}
+
+TEST_CASE("playback on a device goes on when a file can't be read any further (#3195)", "[integration]")
+{
+	const auto fault = GENERATE(FaultyDisk::Fault::ReadFails, FaultyDisk::Fault::EndsEarly);
+	StalledSession project;
+	Client& client = project.client;
+	const FaultyDisk disk(project.engine, "stalled.wav", fault);
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "audio.start");
+	run(client, "transport.play");
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (run(client, "transport.get").at("position").get<int64_t>() < g_stallFrames &&
+		std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	CHECK(run(client, "transport.get").at("position").get<int64_t>() >= g_stallFrames);
+	CHECK(run(client, "transport.get").at("playing") == true);
+	run(client, "audio.stop");
+}

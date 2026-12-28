@@ -59,11 +59,13 @@ namespace gnubase::engine::dsp
 		StretchPreset preset = StretchPreset::Quality;
 		SpectralSettings spectral;
 		double formantShift = 0.0;
+		bool preserveFormants = false; // StretchSettings::preserveFormants
 
 		bool operator==(const StretchAlgorithm& other) const
 		{
 			return preset == other.preset && spectral.window == other.spectral.window &&
-				spectral.smear == other.spectral.smear && formantShift == other.formantShift;
+				spectral.smear == other.spectral.smear && formantShift == other.formantShift &&
+				preserveFormants == other.preserveFormants;
 		}
 	};
 

@@ -728,19 +728,25 @@ namespace
 		// Waits until the graph plays the instrument as the project has it now. A new instrument's job is queued when
 		// updatePlugins returns, but one that switches its outputs leaves the graph first, and a thread of the
 		// engine's own queues the job that activates it again. The instrument's latency on the way to the main mix,
-		// which the record offset includes, tells when it is back in the graph.
-		void settle()
+		// which the record offset includes, tells when it is back in the graph. latency is the
+		// one to wait for when the instrument was in the graph with another one.
+		void settle(std::optional<int64_t> latency = std::nullopt)
 		{
+			const auto settled = [&]
+			{
+				const int64_t now = recordOffset() - silentOffset;
+				return latency ? now == *latency : now != 0;
+			};
 			run(client, "audio.updatePlugins");
 			engine.pluginHosts().run([] {}).get();
 			run(client, "audio.updatePlugins");
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-			while (recordOffset() == silentOffset && std::chrono::steady_clock::now() < deadline)
+			while (!settled() && std::chrono::steady_clock::now() < deadline)
 			{
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 				run(client, "audio.updatePlugins");
 			}
-			REQUIRE(recordOffset() != silentOffset);
+			REQUIRE(settled());
 		}
 
 		int64_t recordOffset() { return run(client, "audio.get").at("device").at("recordOffset").get<int64_t>(); }
@@ -1109,6 +1115,9 @@ TEST_CASE("deactivating a hosted instrument silences its outputs and preserves b
 	CHECK(song.channelOf(bass).at("instrumentOutput").at("channel") == song.channel);
 	CHECK(setActive(true).at("instrumentActive") == true);
 	song.settle();
+	// The latency parameter's value gets to the instrument with the first blocks, and it restarts for it.
+	song.play();
+	song.settle(192);
 	song.mute(bass, true);
 	CHECK(audible(song.play()));
 	song.mute(bass, false);

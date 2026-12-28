@@ -160,8 +160,11 @@ namespace
 			Json info = run(client, "plugin.sideChainRouting", {{"slot", slot}});
 			if (info.at("status") == "active")
 			{
+				// A side chain that was connected while the plugin loaded restarts it now: wait for that, too.
 				run(client, "audio.updatePlugins");
-				return info;
+				info = run(client, "plugin.sideChainRouting", {{"slot", slot}});
+				if (info.at("status") == "active")
+					return info;
 			}
 			CAPTURE(slot, info);
 			REQUIRE(info.at("status") == "loading");

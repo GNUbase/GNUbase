@@ -44,14 +44,14 @@ playback position, in quarter notes.
   (`LinkFollower`): after a locate, a cycle that isn't whole bars, a jump of the session. Playback runs at the audio
   clock's speed and is never resampled, so drift between that clock and the computer's adds up, by a few milliseconds a
   minute, and is corrected this way too. After a tempo change playback goes on from the beat it had come to.
-- A move waits for the audio tracks' disk streams, about half a second, as following MIDI timecode does (`CuedChase`,
+- A move waits for the audio tracks' disk streams, about half a second, as following timecode does (`CuedChase`,
   [sync.md](sync.md)). In arranger mode it goes along the chain.
 - A move is no locate (`Transport::moveAlong`): Return to Start Position on Stop still goes back to where playback
   started, and a playback's end, a post-roll and a record start or punch in ahead stay where they are. A move that would
   jump over one of them, or out of the cycle, waits: in a cycle for the next lap. So a cycle that is shorter than the half
   second a move takes to cue is never moved. Nor does a move go back over the right locator or the punch in once playback
   is behind it: it waits until it ends up behind that point.
-- Playback isn't moved while it records, and not while it follows MIDI timecode, which then decides where it is.
+- Playback isn't moved while it records, and not while it follows timecode, which then decides where it is.
 - **Alone** in the session, playback starts at once and is never moved. The session takes over its beats instead, so a
   peer that joins finds them, and playback goes on without a jump.
 

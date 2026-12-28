@@ -82,8 +82,9 @@ dialog, its options in the command, what it keeps, the sample editor afterwards,
 
 ## Not yet
 
-- The voices' notes as segments to edit in the sample editor, which needs the audio pitch editing of #183. Until then a
-  voice is rendered audio.
+- The voices' notes as segments to edit in the sample editor, as [pitch-editing.md](pitch-editing.md) has them (#183).
+  Until then a voice is rendered audio, made from the event's audio without its pitch edits: flatten the event first to
+  include them.
 - Audio tracks that follow the chord track in Single Voice mode, so that a voice changes with its chords (#183).
 - The sample editor shows one event, so Open Sample Editor after Completion opens the first voice, not all of them with
   the original (p. 691).

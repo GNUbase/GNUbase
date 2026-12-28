@@ -192,6 +192,13 @@ namespace gnubase::engine
 		// Any thread but the audio thread: the files that waitUntilBuffered still waits for.
 		std::set<std::string> unbuffered() const;
 
+		// Any thread but the audio thread: the files that the blocks since the last call played as silence, wholly or
+		// in part, as they couldn't be opened, reading them failed, or they ended before the length their header gives.
+		std::set<std::string> takeSilenced();
+
+		// Any thread but the audio thread: the files that the tracks' playlists play.
+		std::set<std::string> files() const;
+
 		// The thread that destroys this: whether the destructor leaves disk threads that are stuck in a read to
 		// themselves instead of waiting for them (#3193). They end, and close their files, once the read does.
 		void abandonReads(bool abandon) { m_abandonReads = abandon; }
@@ -267,6 +274,7 @@ namespace gnubase::engine
 		static time::Samples ahead(const Cue& cue, time::Samples frames);
 		std::shared_ptr<Voice> open(const Track& track, ObjectId media, time::Samples frame);
 		void retire(const std::shared_ptr<Voice>& voice);
+		std::string fileOf(ObjectId media) const; // for messages; under m_mutex
 		// Takes the voice from the audio thread to reposition or retire it, unless its state is no longer seen.
 		static bool claim(Voice& voice, uint64_t seen);
 		// Positions a claimed voice at frame, waiting there for the audio thread.
@@ -292,6 +300,11 @@ namespace gnubase::engine
 		bool m_abandonReads = false;
 		std::vector<std::shared_ptr<Voice>> m_voices;
 		uint64_t m_retiredDropouts = 0;
+		// For takeSilenced, since its last call: media that cues wanted a voice for and couldn't open, the files of
+		// retired voices that lost frames, and m_missedFrames then.
+		std::set<ObjectId> m_unopened;
+		std::set<std::string> m_lostFiles;
+		uint64_t m_missedBefore = 0;
 
 		rt::SnapshotPublisher<VoiceTable> m_tables;
 		std::atomic<uint64_t> m_block{0};

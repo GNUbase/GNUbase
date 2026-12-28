@@ -336,6 +336,22 @@ TEST_CASE("the follower stops after Drop Out Frames without timecode and waits I
 	CHECK(chase.block - g_block >= at + 24000); // the timecode before at + 24000 was ignored
 }
 
+TEST_CASE("timecode that ends before the project's start time doesn't start playback", "[unit]")
+{
+	Chase chase;
+	chase.masterStart = 3599.0; // a second before the slave's start
+	for (int i = 0; i < 6; ++i) // half a second of timecode
+		CHECK(chase.step() == SyncFollower::g_keep);
+	chase.sending = false;
+	CHECK(chase.until(50) == SyncFollower::g_keep);
+	CHECK_FALSE(chase.playing);
+	// Timecode that comes in again locks as before.
+	chase.sending = true;
+	const int64_t to = chase.until();
+	CHECK(to == chase.master - g_block - 48000);
+	CHECK(chase.follower.locked());
+}
+
 TEST_CASE("while locked, full frames alone neither move playback nor keep it going", "[unit]")
 {
 	Chase chase;
@@ -426,11 +442,13 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 
 	const Json sources = run(client, "sync.get").at("sources");
 	CHECK(sources ==
-		Json{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
-			{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}});
+		Json{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"ltcInput", ""},
+			{"lockFrames", 2}, {"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}});
 	CHECK_THAT(client.call("sync.set", {{"sources", {{"lockFrames", 1}}}}).error, ContainsSubstring("lockFrames"));
+	// The timecode sent once lasts through the half second that the start waits for its cue.
 	const Json set = run(client, "sync.set",
-		{{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 14}}}});
 	CHECK(set.at("sources").at("lockFrames") == 2);
 	CHECK(gnubase::test::waitForEvent(client, "sync.changed") == set);
 	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
@@ -745,7 +763,8 @@ TEST_CASE("sync.set follows MTC's full-frame SysEx that comes in at a MIDI input
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", g_block}, {"inputChannels", 0}});
 	run(client, "sync.set",
-		{{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
+		{{"sources",
+			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
 	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 
 	// 00:00:10:00 at 25 fps (the frame count code 1 in the hours byte's bits 5-6) as a full-frame SysEx, long ago: at
@@ -801,7 +820,7 @@ TEST_CASE("Auto-Detect Frame Rate Changes announces the frame rate change with s
 	run(client, "sync.set",
 		{{"sources",
 			{{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"lockFrames", 2},
-				{"detectFrameRateChanges", true}}}});
+				{"dropOutFrames", 100}, {"detectFrameRateChanges", true}}}});
 	run(client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 
 	// 00:00:10:00 at 25 fps (code 1), long ago: playback locks.

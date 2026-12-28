@@ -1317,6 +1317,10 @@ namespace gnubase::engine::settings
 					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
 					"MIDI controller events.",
 					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportDelay",
+					"Export includes Delay (reference manual p. 1612): File > Export > MIDI File writes the events "
+					"where the tracks' delays play them.",
+					Json{{"type", "boolean"}}, true, true},
 				{"midi.exportInspectorPatch",
 					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "
 					"track's Inspector patch as bank select and program change events.",

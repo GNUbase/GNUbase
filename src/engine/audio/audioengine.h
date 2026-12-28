@@ -23,6 +23,7 @@
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
+#include "engine/midi/mackiecontrol.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/sampler.h"
@@ -163,6 +164,11 @@ namespace gnubase::engine
 		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
 		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
 		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
+		// Command thread: when the cue thread posts mackieControl.refresh for those devices' displays.
+		void setRemoteDisplay(midi::RemoteDisplay display)
+		{
+			m_remoteDisplay.store(display, std::memory_order_relaxed);
+		}
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -789,6 +795,18 @@ namespace gnubase::engine
 		void updateWarps();
 		// Whether a sampler still waits for its sample's stretch (#1122).
 		bool warpsPending() const;
+		// A render job's private engine: opens its audio files with open on threads of their own, so that the job can
+		// be cancelled, and fails as when a read hangs (setOfflineStreamWait), while a disk doesn't answer (#3195).
+		void openInRenderJob(Playback::OpenFile open);
+		// Runs work, which may hang on a disk, on a thread of its own and waits for it as openInRenderJob says: false
+		// if it takes too long. The thread then ends by itself, so work mustn't refer to anything that may go.
+		bool waitForDisk(std::function<void()> work);
+		// A render job's private engine: notes which of the files it plays are missing before it starts. It plays them
+		// as silence and names them in the job's result.
+		void findMissingFiles();
+		// After a block of an offline render: fails it if the block has silence where an audio file couldn't be opened
+		// or read, or ended early, unless the file was missing from the start.
+		void requirePlayed();
 		// Waits until the sample loader has read every file the samplers wait for, at most timeout, and hands them
 		// over (updateSamples); returns the files not read in time.
 		std::set<std::string> waitForSamples(std::chrono::milliseconds timeout);
@@ -973,6 +991,8 @@ namespace gnubase::engine
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
 		std::atomic<uint32_t> m_outputLatency{0};
+		// The same for its input latency, for following linear timecode, which came in that long ago.
+		std::atomic<uint32_t> m_inputLatency{0};
 		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
 		// Written by the command thread, read by the audio thread.
 		std::atomic<int64_t> m_midiLatency{0};
@@ -1239,6 +1259,7 @@ namespace gnubase::engine
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
 		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block
@@ -1326,7 +1347,8 @@ namespace gnubase::engine
 		// A round of an offline render's wait for the samplers' samples (setOfflineSampleWait).
 		std::atomic<std::chrono::milliseconds> m_offlineSampleWait{std::chrono::seconds(30)};
 		std::atomic<std::chrono::milliseconds> m_offlineStreamWait{std::chrono::seconds(30)}; // setOfflineStreamWait
-		Playback::OpenFile m_openFile = &AudioFileReader::open;                               // for private renders
+		std::set<std::string> m_missingFiles; // a render job's: those of its audio files that were missing at its start
+		Playback::OpenFile m_openFile = &AudioFileReader::open; // for private renders
 
 		// Reads the samplers' samples (#1122). Last, so that it stops first: it posts audio.updateSamples.
 		std::atomic<bool> m_updatingSamples{false}; // an audio.updateSamples it posted hasn't started yet

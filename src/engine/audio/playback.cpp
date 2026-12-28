@@ -913,8 +913,13 @@ namespace gnubase::engine
 	std::shared_ptr<Playback::Voice> Playback::open(const Track& track, ObjectId media, time::Samples frame)
 	{
 		const auto path = m_mediaPaths.find(media);
-		if ((!track.source && path == m_mediaPaths.end()) || m_unreadable.count(media) != 0)
+		if (!track.source && path == m_mediaPaths.end())
 			return nullptr;
+		if (m_unreadable.count(media) != 0)
+		{
+			m_unopened.insert(media);
+			return nullptr;
+		}
 		std::unique_ptr<AudioFileReader> reader;
 		try
 		{
@@ -926,11 +931,13 @@ namespace gnubase::engine
 		catch (const AudioFileError&)
 		{
 			m_unreadable.insert(media); // plays as silence
+			m_unopened.insert(media);
 			return nullptr;
 		}
 		catch (const std::invalid_argument&) // a file the stretcher can't take
 		{
 			m_unreadable.insert(media);
+			m_unopened.insert(media);
 			return nullptr;
 		}
 		if (!m_streamer)
@@ -946,6 +953,8 @@ namespace gnubase::engine
 	void Playback::retire(const std::shared_ptr<Voice>& voice)
 	{
 		m_retiredDropouts += voice->stream->dropouts();
+		if (voice->stream->takeLost())
+			m_lostFiles.insert(fileOf(voice->media));
 		m_streamer->close(voice->stream); // the audio thread may still read it until the next table
 	}
 
@@ -1271,9 +1280,42 @@ namespace gnubase::engine
 		{
 			if (voice->stream->full() || voice->stream->failed())
 				continue;
-			const auto path = m_mediaPaths.find(voice->media);
-			files.insert(path != m_mediaPaths.end() ? path->second : "the audio CD"); // the only other source
+			files.insert(fileOf(voice->media));
 		}
+		return files;
+	}
+
+	std::string Playback::fileOf(ObjectId media) const
+	{
+		const auto path = m_mediaPaths.find(media);
+		return path != m_mediaPaths.end() ? path->second : "the audio CD"; // the only other source
+	}
+
+	std::set<std::string> Playback::takeSilenced()
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files = std::exchange(m_lostFiles, {});
+		// A cue wants voices while the transport stands still, too, when nothing is missed.
+		const uint64_t missed = m_missedFrames.load(std::memory_order_relaxed);
+		if (std::exchange(m_missedBefore, missed) != missed)
+			for (const ObjectId media : m_unopened)
+				files.insert(fileOf(media));
+		m_unopened.clear();
+		for (const auto& voice : m_voices)
+			if (voice->stream->takeLost())
+				files.insert(fileOf(voice->media));
+		return files;
+	}
+
+	std::set<std::string> Playback::files() const
+	{
+		const std::scoped_lock lock(m_mutex);
+		std::set<std::string> files;
+		for (const Track& track : m_tracks)
+			for (const PlaylistLayer& layer : track.playlist->layers)
+				for (const PlaylistEntry& entry : layer)
+					if (const auto path = m_mediaPaths.find(entry.media); path != m_mediaPaths.end())
+						files.insert(path->second);
 		return files;
 	}
 

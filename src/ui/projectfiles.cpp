@@ -1883,9 +1883,19 @@ namespace gnubase::ui
 		}
 		if (state != "done")
 			return; // cancelled: as the user asked
-		if (job.at("kind") != "project.backup")
-			return;
 		const Json& result = job.at("result");
+		if (job.at("kind") != "project.backup")
+		{
+			// A render goes on without the files that were missing before it, but not without a word (#3195).
+			std::string list;
+			for (const Json& path : result.value("missingFiles", Json::array()))
+				list +=
+					(list.empty() ? "" : ", ") + std::filesystem::u8path(path.get<std::string>()).filename().u8string();
+			if (!list.empty())
+				showError(window,
+					"These audio files are missing, so the rendered audio has silence in their place: " + list + ".");
+			return;
+		}
 		std::string problems;
 		if (const Json& missing = result.at("missing"); !missing.empty())
 		{

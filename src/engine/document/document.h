@@ -936,6 +936,20 @@ namespace gnubase::engine
 		std::string settings = "{}";
 	};
 
+	// A note of a clip's monophonic audio, and how it plays instead (#183, docs/features/pitch-editing.md, reference
+	// manual pp. 659-689): from clip frame start to end, its audio's pitch as a MIDI note with fractions, and curve,
+	// how far the audio's pitch is from that in cents, evenly spaced from start to end. It plays shift semitones
+	// higher, with straighten, 0 to 1, of the curve taken out.
+	struct ClipPitchSegment
+	{
+		time::Samples start = 0;
+		time::Samples end = 0;
+		double pitch = 0.0;
+		std::vector<int> curve;
+		double shift = 0.0;
+		double straighten = 0.0;
+	};
+
 	// What audio events play: for now, a whole media file. Its fades apply to every event that plays it, at the
 	// file's start and end.
 	struct Clip
@@ -961,6 +975,7 @@ namespace gnubase::engine
 		// gets no auto fade where it plays from the clip's start, or up to its end.
 		bool fadedIn = false;
 		bool fadedOut = false;
+		std::vector<ClipPitchSegment> pitchSegments; // by start; they don't overlap
 	};
 
 	struct Project;
@@ -2928,6 +2943,14 @@ namespace gnubase::engine
 	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
 	time::Samples delaySamples(const Project& project, const Channel& channel);
 
+	// The tick that plays delay samples after another one, or before it if delay is negative: at any tempo the same
+	// time later. It can lie before the project's start, where nothing plays.
+	time::Ticks delayedTicks(const Project& project, time::Ticks tick, time::Samples delay);
+
+	// By how many samples a delay moves a note that starts at a tick: not to before the project's start, where the
+	// note plays with its whole length.
+	time::Samples noteDelay(const Project& project, time::Ticks start, time::Samples delay);
+
 	// The project's video tracks (#198), in track list order from top to bottom.
 	std::vector<ObjectId> videoTracks(const Project& project);
 
@@ -3310,12 +3333,19 @@ namespace gnubase::engine
 			std::tie(b.id, b.type, b.bypass, b.start, b.end, b.settings);
 	}
 
+	inline bool operator==(const ClipPitchSegment& a, const ClipPitchSegment& b)
+	{
+		return std::tie(a.start, a.end, a.pitch, a.curve, a.shift, a.straighten) ==
+			std::tie(b.start, b.end, b.pitch, b.curve, b.shift, b.straighten);
+	}
+
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash, a.fadedIn, a.fadedOut) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash, a.fadedIn, a.fadedOut,
+				   a.pitchSegments) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash, b.fadedIn, b.fadedOut, b.pitchSegments);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)

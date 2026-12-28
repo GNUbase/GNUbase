@@ -59,6 +59,7 @@ namespace gnubase::engine
 		{
 			return m_parent.command(std::move(name), std::move(parameters));
 		}
+		void missingFile(const std::string& path) override { m_parent.missingFile(path); }
 
 	private:
 		JobContext& m_parent;

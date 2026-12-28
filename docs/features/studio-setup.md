@@ -62,8 +62,9 @@ MCP and Lua scripts can do all it does.
   - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
     banks of assignments ([generic-remote.md](generic-remote.md)).
   - *Mackie Control* (#194, Remote Control Devices pp. 5–8, reference manual pp. 1079–1081): the Mackie Control
-    protocol's devices with their name, MIDI Input and MIDI Output lists and Enable Auto Select, with Add Device,
-    Remove Device and Reset ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
+    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select and the user commands of
+    their buttons (p. 1082: a button, a category and a command), with Add Device, Remove Device and Reset
+    ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
     `mackieControl.add`, `mackieControl.set` and `mackieControl.remove`, and Reset sends `mackieControl.reset`.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
   Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
