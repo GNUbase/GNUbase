@@ -341,7 +341,7 @@ namespace gnubase::engine::midi
 	{
 		return Json::parse(R"({"type": "array", "uniqueBy": "name", "items": {"type": "object",
 			"additionalProperties": false, "required": ["name"], "properties": {
-			"name": {"type": "string", "minLength": 1}, "node": {"type": "string"},
+			"name": {"type": "string", "minLength": 1}, "folder": {"type": "string"}, "node": {"type": "string"},
 			"parameters": {"type": "object", "additionalProperties": {"type": "object",
 				"additionalProperties": {"type": "integer"}}},
 			"controls": {"type": "object", "additionalProperties": {"type": "object",

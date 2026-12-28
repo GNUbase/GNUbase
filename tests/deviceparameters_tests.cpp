@@ -309,16 +309,18 @@ TEST_CASE(
 	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
 	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Kit"}, {"node", "Drums"}});
 	rack.run("midiDevice.sendControl", move("Cutoff", 30));
-	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}});
+	rack.run("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "Loud"}, {"folder", "Studio/Drums"}});
 	rack.take(2);
 	const Json device = rack.set(Json::object());
 	REQUIRE(device.at("snapshots").size() == 2);
 	CHECK(device.at("snapshots")[0].at("controls") == Json{{"Main", {{"Cutoff", 30}}}});
+	CHECK(device.at("snapshots")[0].at("folder") == "Studio/Drums");
 	CHECK(device.at("snapshots")[1] ==
 		Json{{"name", "Kit"}, {"node", "Drums"},
 			{"parameters", {{"Drums", Json::object()}, {"Drums/Kick", {{"Level", 100}}}}}});
 	CHECK_THAT(rack.reject("midiDevice.storeSnapshot", {{"device", "Rack"}, {"name", "A"}, {"node", "Other"}}),
 		ContainsSubstring("no node Other"));
+	CHECK_THAT(rack.refused({{"snapshots", {{{"name", "A"}, {"folder", 1}}}}}), ContainsSubstring("folder"));
 
 	rack.run("midiDevice.sendControl", move("Knob", 1));
 	rack.run("midiDevice.sendControl", move("Cutoff", 2));
@@ -377,5 +379,6 @@ TEST_CASE(
 		CHECK(imported.at(part) == device.at(part));
 	// Nodes without parameters have no values to write.
 	CHECK(imported.at("snapshots")[0].at("controls") == device.at("snapshots")[0].at("controls"));
+	CHECK(imported.at("snapshots")[0].at("folder") == "Studio/Drums");
 	CHECK(imported.at("snapshots")[1].at("parameters") == Json{{"Drums/Kick", {{"Level", 100}}}});
 }

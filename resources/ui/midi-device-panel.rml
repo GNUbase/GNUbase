@@ -8,7 +8,8 @@
      midiDevice.controlChanged. New Panel, Edit Panel and Remove Panel change the device's panels (midiDevice.set);
      the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). Edit Device opens
      the Device Structure window (midi-device-structure.rml, gnubase.ui.openDeviceStructure). The snapshots of the
-     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot). -->
+     device's values are recalled, stored and removed in the first row (midiDevice.recallSnapshot, storeSnapshot);
+     a snapshot in a folder lists as "Folder / Name", and a path typed for its name ("Folder/Name") puts it in one. -->
 <rml>
 <head>
 	<title>Device Panel</title>
@@ -178,7 +179,11 @@
 				"</option>"}
 			local selection = 1
 			for i, each in ipairs(list) do
-				options[i + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(each.name) .. "</option>"
+				local text = each.name
+				if each.folder ~= nil and each.folder ~= "" then
+					text = each.folder .. " / " .. text
+				end
+				options[i + 1] = '<option value="' .. i .. '" data-i18n-user="">' .. escape(text) .. "</option>"
 				if each.name == snapshot then
 					selection = i + 1
 				end
@@ -431,20 +436,35 @@
 			reportSent(document, ok, result)
 		end
 
-		-- The plus button: a snapshot with the name typed, or numbered.
+		-- The plus button: a snapshot with the name typed, or numbered. A folder typed before the last slash puts it
+		-- in that folder, with empty parts between the slashes gone.
 		function DevicePanel.store(document)
 			local taken = {}
 			for _, each in ipairs(deviceOf(document).snapshots or {}) do
 				taken[each.name] = true
 			end
 			local field = document:GetElementById("snapshot-name")
-			local name, number = tostring(field:GetAttribute("value") or ""), 1
-			while name == "" or number > 1 and taken[name] do
+			local typed = tostring(field:GetAttribute("value") or "")
+			local folder, name = typed:match("^(.*)/([^/]*)$")
+			if folder == nil then
+				folder, name = "", typed
+			else
+				local parts = {}
+				for part in folder:gmatch("[^/]+") do
+					parts[#parts + 1] = part
+				end
+				folder = table.concat(parts, "/")
+			end
+			local number = 1
+			while name == "" or (number > 1 and taken[name]) do
 				name = gnubase.ui.translate{id="devicePanel.snapshot"} .. " " .. number
 				number = number + 1
 			end
-			local ok, result = pcall(gnubase.midiDevice.storeSnapshot,
-				{device = document:GetAttribute("device"), name = name})
+			local parameters = {device = document:GetAttribute("device"), name = name}
+			if folder ~= "" then
+				parameters.folder = folder
+			end
+			local ok, result = pcall(gnubase.midiDevice.storeSnapshot, parameters)
 			report(document, ok and "" or result, not ok)
 			if ok then
 				setSnapshot(document, name)

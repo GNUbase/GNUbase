@@ -395,13 +395,16 @@ namespace gnubase::engine
 				return Json{{"sent", sent}};
 			});
 		snapshotSchema["properties"]["node"] = {{"type", "string"}};
+		snapshotSchema["properties"]["folder"] = {{"type", "string"}};
 		engine.registerCommand(
 			{"midiDevice.storeSnapshot", 1,
 				"Keeps the values that a MIDI device's parameters and controls have now as a snapshot of that name "
 				"(the separate document MIDI Devices, pp. 21-22) with the device in the user setting midi.devices, in "
 				"place of one with the name. With node, the path of a node such as a channel's, only the parameters of "
-				"it and of the nodes below it. midiDevice.recallSnapshot sends them again; midiDevice.set snapshots "
-				"removes and renames them.",
+				"it and of the nodes below it. folder, a path with / between nested folders, as a patch's folder, puts "
+				"the snapshot in a folder that its list groups it under; the device's snapshots still have names of "
+				"their own. midiDevice.recallSnapshot sends them again; midiDevice.set snapshots removes and renames "
+				"them.",
 				snapshotSchema, Json::object(), false},
 			[this, &engine](CommandContext& context)
 			{
@@ -409,6 +412,8 @@ namespace gnubase::engine
 				const auto name = parameters.at("device").get<std::string>();
 				Json stored = snapshot(name, parameters.value("node", std::string()));
 				stored["name"] = parameters.at("name");
+				if (const std::string folder = parameters.value("folder", std::string()); !folder.empty())
+					stored["folder"] = folder;
 				engine.modifySetting(context, "midi.devices",
 					[&](const Json& value)
 					{

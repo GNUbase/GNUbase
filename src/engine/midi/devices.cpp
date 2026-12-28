@@ -211,7 +211,7 @@ namespace gnubase::engine::midi
 		// <Node path channel sameAs>s with their <Variable name value>s and <Parameter name controller sysex min max
 		// default>s with a <Value name formula> each, its <SysexMessage name bytes checksum checksumFrom>s, bytes in
 		// hexadecimal, with a <Value name byte bits bitsPerByte bitOffset lowFirst> each, and its <Snapshot name
-		// node>s with a <ParameterValue node name value> and a <ControlValue panel name value> each.
+		// folder node>s with a <ParameterValue node name value> and a <ControlValue panel name value> each.
 
 		// The entries of an object that aren't lists or objects themselves, as attributes.
 		void writeAttributes(pugi::xml_node node, const Json& object)
@@ -419,7 +419,7 @@ namespace gnubase::engine::midi
 			for (const pugi::xml_node element : from.children("Snapshot"))
 			{
 				Json snapshot = Json::object();
-				readStrings(snapshot, element, {"name", "node"});
+				readStrings(snapshot, element, {"name", "folder", "node"});
 				for (const pugi::xml_node each : element.children("ParameterValue"))
 					readNumber(snapshot["parameters"][each.attribute("node").value()], each.attribute("name").value(),
 						each.attribute("value"), "a snapshot's value" + of);
@@ -637,7 +637,9 @@ namespace gnubase::engine::midi
 				"with lowFirst, and bitOffset, the lowest bit it uses in each byte (0). "
 				"midiDevice.setParameter sends a parameter's value. "
 				"snapshots: values of the device's parameters and controls by name, as midiDevice.storeSnapshot keeps "
-				"them. "
+				"them, each with a name, an optional folder (a path with / between nested folders, as a patch's "
+				"folder), "
+				"an optional node, its parameters and controls. "
 				"controllerNames replaces the device's names of MIDI controllers (docs/features/controller-names.md, "
 				"midiController.setName), kept when left out. "
 				"Edits only this device in the user setting midi.devices, "
