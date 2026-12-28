@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Helper process for crash_tests.cpp: opens a log session in the given folder, then crashes the way it is told (or,
-// with "helper", checks that the session starts and ends its gnubase-crashdump).
+// with "helper", checks that the session starts and ends its gnubase-crashdump). With "console" and "printing" it
+// settles its console for programstart_tests.cpp, as a program without GNUbase's manifest, and returns whether it has
+// one.
+#include "platform/console.h"
 #include "platform/log.h"
 
 #include <csignal>
@@ -178,6 +181,11 @@ int main(int argc, char** argv)
 		const std::filesystem::path log = std::filesystem::path(argv[1]) / "crash.log";
 		const std::string_view how(argv[2]);
 #ifdef _WIN32
+		if (how == "console" || how == "printing")
+		{
+			gnubase::platform::settleConsole(how == "printing");
+			return gnubase::platform::hasConsole() ? 9 : 8;
+		}
 		if (how == "ending")
 			return crashWhileEnding(log);
 		if (how == "helper")

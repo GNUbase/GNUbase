@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The program icon, which Windows shows for the executable, and SDL takes the first icon for every window's class.
+1 ICON "gnubase.ico"

@@ -8,6 +8,7 @@
 #include "engine/document/chordtrack.h"
 #include "engine/document/layered.h"
 #include "engine/document/modulators.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
@@ -310,7 +311,8 @@ namespace gnubase::engine
 			}
 			const auto held = [&notes, firstNote](const RenderController& event, time::Samples at)
 			{
-				at = std::max<time::Samples>(at, 0); // a delay may move it before the project's start (startAtZero)
+				at = std::max<time::Samples>(
+					at, 0); // a delay may move it before the project's start (midi::startAtZero)
 				if (event.type != ControllerType::PolyPressure)
 					return true;
 				return std::any_of(notes.begin() + static_cast<std::ptrdiff_t>(firstNote), notes.end(),
@@ -469,7 +471,8 @@ namespace gnubase::engine
 		// instrument's source: the notes and controllers play as the source plays them, through its modifiers, and
 		// those that pass the layer's filter play on, transposed by the layer's and through the modifiers of the
 		// layer's own channel. All of it plays later by the track's delay (#2930), or earlier if that is negative: the
-		// notes from the project's start on, with their length and expression, the controllers as startAtZero has them.
+		// notes from the project's start on, with their length and expression, the controllers as midi::startAtZero has
+		// them.
 		void compilePart(const Project& project, ObjectId partId, const MidiPart& part, const ChordFollower& follower,
 			RenderChannel& channel, time::Samples delay, std::vector<SlotNote>* slotNotes,
 			const InstrumentLayer* layer = nullptr, const midi::Modifiers* source = nullptr)
@@ -637,32 +640,6 @@ namespace gnubase::engine
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 		}
 
-		// Nothing plays before the project's start: controllers that a delay moved there go out at the start, of each
-		// kind only the last, as at a jump, so that those of up to two seconds don't fill a block's event buffer. The
-		// parameter numbers (CC 96 to 101) and data entries (CC 6 and 38) all go out: they only mean something in
-		// their order.
-		void startAtZero(std::vector<RenderController>& controllers)
-		{
-			std::stable_sort(controllers.begin(), controllers.end(),
-				[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
-			const auto parameter = [](const RenderController& each)
-			{
-				return each.type == ControllerType::Control &&
-					(each.number == 6 || each.number == 38 || (each.number >= 96 && each.number <= 101));
-			};
-			std::set<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>> sent;
-			std::vector<RenderController> kept; // from the last to the first
-			for (auto each = controllers.rbegin(); each != controllers.rend(); ++each)
-				if (each->position >= 0 || !each->data.empty() || parameter(*each) ||
-					sent.insert({each->type, each->number, each->channel, each->output}).second)
-				{
-					each->position = std::max<time::Samples>(each->position, 0);
-					kept.push_back(std::move(*each));
-				}
-			std::reverse(kept.begin(), kept.end());
-			controllers = std::move(kept);
-		}
-
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
 		// brightness that the channel's notes express and that it has no point of at its start (RenderNote::
 		// startsWith), a centered bend, no pressure and CC 74 at 64, so that as MIDI 1.0 it doesn't start at what the
@@ -751,17 +728,16 @@ namespace gnubase::engine
 			return pitch;
 		}
 
-		// An event of a warped clip, or one that global transposition shifts, plays a media file of its own
-		// (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve where its
-		// audio plays.
-		// ponytail: its own fades keep their length in clip frames, whatever the stretch there.
+		// An event of a warped clip, or one that global transposition or its clip's pitch edits shift, plays a file of
+		// its own (RenderMedia::warp), whose frames start at the event's start: its clip fades and its volume curve
+		// where its audio plays. ponytail: its own fades keep their length in clip frames, whatever the stretch there.
 		void warpEvent(const Project& project, const AudioEvent& event, std::vector<dsp::WarpPoint> map,
 			std::vector<dsp::PitchPoint> pitch, RenderSnapshot& snapshot, RenderAudioEvent& render)
 		{
 			const Clip& clip = project.clips.at(event.clip);
 			const MediaFile& file = project.media.at(clip.media);
 			RenderMedia media{event.id, file.path, file.sampleRate, file.channels, 0, std::move(map),
-				stretchAlgorithm(clip.warp), std::move(pitch)};
+				playedAlgorithm(clip, event, stretchAlgorithm(clip.warp)), std::move(pitch)};
 			media.length = std::llround(media.warp.back().target);
 			const auto moved = [&media](time::Samples frame)
 			{
@@ -1838,7 +1814,9 @@ namespace gnubase::engine
 				moveAudio(channel.audioEvents, channel.delay);
 			if (early)
 				for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
-					startAtZero(*controllers);
+					midi::startAtZero(
+						*controllers, [](auto& each) -> auto& { return each; },
+						[](const RenderController& each) { return uint64_t{each.output}; });
 			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
 				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
 			// At one sample key switches come first (#175): at the project's start one can't come a sample before.
@@ -2404,15 +2382,13 @@ namespace gnubase::engine
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
-			if (warped(clip) || mayShift(project, event))
+			const bool pitchEdits = playsPitchEdits(clip, event);
+			if (warped(clip) || pitchEdits || mayShift(project, event))
 			{
-				// An event that plays as it is maps its clip's frames from its offset onto its own.
-				const auto offset = static_cast<double>(event.offset);
-				const auto length = static_cast<double>(std::max<time::Samples>(event.length, 1));
-				std::vector<dsp::WarpPoint> map = warped(clip)
-					? warpMap(project, event)
-					: std::vector<dsp::WarpPoint>{{offset, 0.0}, {offset + length, length}};
+				std::vector<dsp::WarpPoint> map = playedMap(project, event);
 				std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
+				if (pitchEdits)
+					pitch = withPitchEdits(clip, map, pitch);
 				if (warped(clip) || !pitch.empty())
 					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
 			}

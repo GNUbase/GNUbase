@@ -184,15 +184,21 @@ namespace gnubase::test
 		const auto now = [&client, &slot]
 		{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-		std::string current = now();
-		while (current != status && std::chrono::steady_clock::now() < deadline)
+		for (;;)
 		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			current = now();
+			std::string current = now();
+			while (current != status && std::chrono::steady_clock::now() < deadline)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				current = now();
+			}
+			INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
+			REQUIRE(current == status);
+			run(client, "audio.updatePlugins", engine::Json::object());
+			// What changed while the plugin loaded, such as its side-chain switch, may take it out of the graph again.
+			if (now() == status)
+				return;
 		}
-		INFO("slot " << slot << "'s plugin is " << current << ", not " << status);
-		REQUIRE(current == status);
-		run(client, "audio.updatePlugins", engine::Json::object());
 	}
 
 	engine::Json whileHeld(engine::Engine& engine, engine::Client& client, const std::string& command,

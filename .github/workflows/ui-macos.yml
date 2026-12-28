@@ -46,7 +46,7 @@ jobs:
           git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
 
       - name: Fetch golden images and fonts
-        run: git lfs pull --include "tests/golden/ui/**,resources/fonts/**"
+        run: git lfs pull --include "tests/golden/ui/**,resources/fonts/**,resources/icon/**"
 
       - name: Install packages
         timeout-minutes: 15

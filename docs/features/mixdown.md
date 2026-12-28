@@ -252,7 +252,12 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   don't (p. 1481), so a step that pauses or repeats forever plays its repeats and goes on. It is refused as
   `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't be made for the render or
   fails during it; the error names the plugin and its channel. Every render fails too if a file it plays isn't read
-  within 30 seconds, naming the file (#3193). All 30 seconds of a tail are rendered: the processors'
+  within 30 seconds, naming the file (#3193), or can't be opened, or can't be read to the length its header gives
+  (#3195): the audio thread notes where it plays silence for such a file (`Playback::takeSilenced`), so only frames that
+  the render plays count. Files that were missing before a job started play as silence, as they do live, since the
+  project may be opened without them (p. 750); the job's result names them in `missingFiles`, and the project window
+  says so. A job opens its files on threads of their own (`AudioEngine::openInRenderJob`), so that it can be cancelled,
+  or give up after the same 30 seconds, while a disk doesn't answer. All 30 seconds of a tail are rendered: the processors'
   `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
 ## Saved export queue
@@ -513,7 +518,10 @@ checks a queued range, and `tests/renderinplace_tests.cpp` that render in place 
 
 The cases of #3193 hold the reads of a file on a fake disk (`Engine::setOpenFile`): a render, an export and a freeze fail
 with the file's name and leave no files, a waiting export can be cancelled, neither opens a file again on that disk
-before the job ends, and an export whose disk answers late has every frame.
+before the job ends, and an export whose disk answers late has every frame. Those of #3195 have a file whose reads
+fail, that ends early, that can't be opened or whose opening hangs, and one that was missing from the start;
+`tests/streaming_tests.cpp` checks what a stream tells about lost frames, also when it is resampled or warped, and
+`tests/projectfiles_tests.cpp` the message about missing files.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

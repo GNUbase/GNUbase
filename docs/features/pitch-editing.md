@@ -1,0 +1,136 @@
+# Audio pitch editing
+
+Changing the notes of monophonic audio, such as a sung line, without rendering it (#183, reference manual pp. 659-689).
+A clip's audio is analyzed into **segments**, one for each note. Segments move up and down, snap to semitones or a scale
+and get their pitch curve straightened, and every event of the clip plays them so at once.
+
+## In the document
+
+A clip's `pitchSegments` (`ClipPitchSegment` in `document.h`), by start, never overlapping:
+
+| Field | What it is |
+|---|---|
+| `start`, `end` | The clip frames of the note. What is between segments, such as breath, consonants and pauses, is a gap |
+| `pitch` | The pitch of its audio, a MIDI note with fractions: the median where it is steady, around which vibrato moves |
+| `curve` | How far the audio's pitch is from `pitch`, in cents: values about 10 ms apart, evenly spaced from start to end. Where the audio has no pitch, the value before goes on |
+| `shift` | The semitones it plays higher, with fractions, up to 24 either way. It plays at `pitch + shift` |
+| `straighten` | How much of the curve is taken out, 0 to 1 |
+
+The first three are the analysis, the last two the edits; resetting sets these to 0. The curve's values have no
+positions of their own, so that they follow the segment when its audio is moved or conformed to another sample rate.
+
+They belong to the clip, like hitpoints and warp markers, so events that share a clip share its pitch edits, and undo,
+copies of the clip and track presets keep them. They are saved with the clip in `gnubase.json`, `curve` as one text with
+spaces between the values, as a song's vocals have ten thousands of them. A clip without segments has no
+`pitchSegments` there. Loading leaves out segments that don't fit the clip. `project.xml` has no place for them, so
+another DAWproject application plays the audio without them; `event.flatten` puts them into the audio.
+
+When the audio moves inside the file, as with the sample editor's Cut, Paste and Insert Silence, an offline process that
+changes the length, or a conversion to another sample rate, the segments move with it as regions do.
+
+## Finding the notes
+
+`clip.detectPitch` starts a job that reads the event's section of the clip, its channels mixed, and finds the notes as
+harmony voices do ([harmony-voices.md](harmony-voices.md#how-it-works), `engine/analysis/pitch.h`): the YIN method every
+5 ms between 50 and 1200 Hz, then a note as long as the median of the pitch, which vibrato hardly moves, stays. Its
+result goes to `clip.setPitchSegments`, one undo step, in place of the segments in the section analyzed; other parts of
+the clip keep theirs with their edits. The job fails if it finds no note, or if the clip is gone or has another file by
+then. Pitches more than 7 semitones from the note's are left out of the curve: a slide between two notes is cut in its
+middle, so what is further off is a harmonic taken for the pitch.
+
+## Engine commands
+
+Each edit is one undo step and emits `clip.changed`. They take a `clip`, or an `event` that plays it, and `segments`, the
+starts of the segments to change, by default all; each returns the clip's segments.
+
+| Command | What it does | Reference |
+|---|---|---|
+| `clip.detectPitch` | Finds the notes of the event's section, or of `start` to `end` (a job) | pp. 662-663, 686 |
+| `clip.setPitchSegments` | Sets the segments: the job's result, or some from elsewhere | |
+| `clip.getPitchSegments` | Lists them | |
+| `clip.movePitchSegments` | Moves them by `semitones`; `snap` is the Pitch Snap Mode: `absolute` ends on a semitone, `relative` moves by whole semitones and keeps the deviation in cents, `off` moves freely | pp. 674-675 |
+| `clip.quantizePitchSegments` | Moves them `amount` percent of the way to the nearest semitone, or pitch of a `scale` | pp. 676-677 |
+| `clip.straightenPitchSegments` | Sets how much of the curve is taken out, `amount` percent | p. 681 |
+| `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes or both | p. 686 |
+
+## Playback
+
+Pitch edits play in real time through the warp reader, as musical mode and global transposition do
+([warp.md](warp.md#playback)); nothing is rendered beforehand. An event with an edited segment in its section gets a
+media entry of its own in the render snapshot, with a pitch map (`withPitchEdits` in `pitchsegments.cpp`):
+
+- A point where each edited segment starts and one where it ends. `dsp::WarpReader` starts over there with a crossfade of
+  5 ms, so each note is exactly in place, whatever the shift does to the stretcher's latency. Segments that follow each
+  other and move alike play on without that.
+- In a straightened segment, a point about every 5 ms with the shift minus the straightened part of the curve
+  (`PitchPoint::glide`). The reader doesn't start over there: it sets the stretcher's pitch a chunk of its output ahead
+  (with the spectral presets its latency), where a pitch set is heard from. Measured on a voice with 0.8 semitones of
+  vibrato, that leaves 0.03 semitones (RMS) with the Quality preset, 0.04 to 0.07 with Efficient, Solo and Spectral; 5 ms
+  earlier or later leave two to three times as much. The stretcher's latency goes with the pitch, so the note is in time
+  at its middle pitch and a few milliseconds off where its curve is semitones from that.
+- Global transposition and the event's own Transpose add to it.
+
+The clip's algorithm preset plays them (`clip.setWarp`), Quality by default, with formants kept, so that a moved voice
+still sounds like the same singer. The reference switches to its Solo algorithm on a pitch change (pp. 675-677). GNUbase
+keeps the clip's preset: Quality follows a voice's pitch at least as closely as Solo (see above), and another preset
+would also change how the clip's warp sounds, in every event of it. The disk threads do the work, so the audio thread reads finished frames, and renders
+are bit-identical for any number of threads. An event without edited segments in its section plays the file as it is.
+
+`event.flatten` renders the edits into a new file, exactly as they play, with the warp.
+
+## In the UI
+
+The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch section:
+
+```
+#se-edit-pitch         Edit Pitch, .checked while on; finds the notes if the event has none; the editor gets .edit-pitch
+#se-pitch-snap         Pitch Snap Mode: menu#se-pitch-snap-menu with a menuitem[pitch-snap] per mode
+#se-pitch-quantize     Correct Pitch: the selected segments, or all, to the nearest semitone
+#se-pitch-straighten   Straighten Curve, a value field in percent, of the selected segments, or all
+#se-pitch-reset        Reset, of the selected segments, or all
+#se-pitch-analyze      Reanalyze Audio
+.se-pitch              over the waveform while Edit Pitch is on
+  .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
+  curve.se-pitch-curve         the pitch curves of the segments as they play
+```
+
+The waveform is dimmed meanwhile.
+
+The display's height covers the pitches the event's segments have and play, at least two octaves. A click selects a
+segment, with Shift one more or one less, and a click beside them none; turning Edit Pitch off or opening another event
+selects none either. A drag moves the segment pressed and the others selected with it up or down by the Pitch Snap Mode;
+during the drag, or from its start, Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
+arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after.
+Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
+
+## Not yet
+
+- Editing segments: splitting, gluing, deleting, and moving their starts and ends (pp. 668-671).
+- Tilting and rotating the pitch curve, and straightening a range of it (pp. 679-682).
+- Formant shift and volume of a segment (pp. 684-685).
+- Moving segments in time (pp. 682-683); the clip's free warp markers do it meanwhile.
+- The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
+  (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
+- Correct Pitch as an amount (p. 676) and resetting only the pitch or only the curve (p. 686) in the UI. The commands
+  take `amount` and `what` already.
+- Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
+- Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
+  piano keyboard beside the display and the smart controls on the segments (pp. 659-668, 674-676, 683).
+- Extracting MIDI (pp. 687-689).
+- Harmony voices as segments to edit, and audio tracks that follow the chord track. Harmony voices are made from the
+  audio without its pitch edits; flatten the event first to include them.
+- Notes shorter than about 90 ms go to their neighbours.
+- Offline processes that change the pitch or reverse the audio leave the segments' pitches and curves as they were:
+  reanalyze the audio after them. Auditioning in the sample editor plays the clip without pitch edits, as without warp.
+
+## Checks
+
+`tests/pitchsegments_tests.cpp`: a pitch map that glides, whatever the blocks it is read in and after a seek; the map
+made of segments, alone and with transposition; the notes found with their curves, in a section, with undo; the job
+returned while it runs, cancelled, and refused by a removed clip and another project; moving with each snap mode,
+quantizing to semitones and scales; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened
+and reset, and an event without an edited note as it was; pitch edits through warp markers; saving and loading; segments
+following inserted silence; and segments from elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section
+and the gestures, with the modifier keys. Segments of a conformed file are tested in `pool_tests.cpp`, Close Gaps (Time
+Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and
+harmony voices without them in `harmonyvoices_tests.cpp`.

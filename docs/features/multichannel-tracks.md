@@ -35,9 +35,10 @@ are in `tests/channelformat_tests.cpp` and `tests/converttracks_ui_tests.cpp`. F
   `Merge` named
   after the track (made a file name: "Bass DI/Amp" gives "Bass DI_Amp.wav"), with a channel each, from the events'
   offsets and as long as the longest of them; the volume, mute, fades, volume curve and phase of the new event are the
-  topmost one's. Events must be outside audio parts and not warped (musical mode or free warp markers), and the files at
-  one position must share a sample rate; a file with several channels gives its first. If the group's tracks are routed
-  to separate channels of one output bus through its child busses, the new track gets that bus as its output (p. 212).
+  topmost one's. Events must be outside audio parts, not warped (musical mode or free warp markers) and without
+  [pitch edits](pitch-editing.md), and the files at one position must share a sample rate; a file with several channels
+  gives its first. If the group's tracks are routed to separate channels of one output bus through its child busses, the
+  new track gets that bus as its output (p. 212).
   If the events at one position have differing volume envelopes (their volume, volume curve, phase and fades), these are
   calculated into the new file and the new event plays at 0 dB without fades; with them all equal, it carries the
   topmost one's volume, curve, phase and fades and the file keeps the samples as they are (p. 211).

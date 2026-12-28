@@ -600,8 +600,8 @@ namespace gnubase::app
 
 		// Freeze MIDI Modifiers (p. 1103, #737) of the selected MIDI and instrument tracks.
 		m_keys.add({"midi.freezeModifiersSelected",
-			"Writes the MIDI modifiers, MIDI inserts, program and bank of the selected MIDI and instrument tracks into "
-			"their parts' events and sets them back.",
+			"Writes the MIDI modifiers, MIDI inserts, program, bank and delay of the selected MIDI and instrument "
+			"tracks into their parts' events and sets them back.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				if (Json tracks = selectedNoteTracks(); !tracks.empty())

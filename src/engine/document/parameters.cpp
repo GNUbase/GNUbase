@@ -195,6 +195,18 @@ namespace gnubase::engine
 			return busSlots;
 		}
 
+		// The same for what a remote control shows, or nullptr for an id that is neither.
+		const Channel* controlledChannel(const Project& project, ObjectId id, Channel& busSlots)
+		{
+			if (const auto found = project.channels.find(id); found != project.channels.end())
+				return &found->second;
+			const ConstInsertChain chain = insertChain(project, id);
+			if (!chain)
+				return nullptr;
+			busSlots.slots = *chain.slots;
+			return &busSlots;
+		}
+
 		void addPluginParameters(
 			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters);
 
@@ -2086,19 +2098,28 @@ namespace gnubase::engine
 			remote.controls = controls;
 		}
 
+		// The parameters that a command changed so far, by channel and target.
+		using ChangedParameters = std::set<std::pair<ObjectId, Json>>;
+
 		// Applies a hardware control value to a slot's channel parameter with parameter.set, with pick-up mode when on.
 		// Returns whether it set the parameter.
 		bool applyRemoteHardwareValue(Project& project, CommandContext& context, ProjectModel& model,
-			QuickControlRemote& remote, size_t slot, Channel& channel, const ChannelParameter& parameter, int hardware)
+			QuickControlRemote& remote, size_t slot, Channel& channel, const ChannelParameter& parameter, int hardware,
+			ChangedParameters& changed)
 		{
 			const processors::ParameterInfo& info = parameter.info;
 			if (!(info.maximum > info.minimum))
 				return false;
-			const double current = value(project, channel, parameter);
+			// What the control shows (#3212): what the automation plays, or what this command set already, as the
+			// played values are only announced again after it.
+			const Json target = toJson(parameter.target);
+			const double set = value(project, channel, parameter);
+			const double current =
+				changed.count({channel.id, target}) != 0 ? set : model.playedValue(channel.id, target).value_or(set);
 			QuickControlRemote::SlotState& state = remote.states.at(slot);
 			if (remote.pickup)
 			{
-				const int target =
+				const int wanted =
 					static_cast<int>(std::lround((current - info.minimum) / (info.maximum - info.minimum) * 127.0));
 				const bool tracking = state.tracking && state.parameterValue == current;
 				if (!tracking)
@@ -2106,11 +2127,11 @@ namespace gnubase::engine
 					const int previous = state.hardware;
 					bool crossed = false;
 					if (previous < 0)
-						crossed = hardware == target;
-					else if (previous < target)
-						crossed = hardware >= target;
-					else if (previous > target)
-						crossed = hardware <= target;
+						crossed = hardware == wanted;
+					else if (previous < wanted)
+						crossed = hardware >= wanted;
+					else if (previous > wanted)
+						crossed = hardware <= wanted;
 					else
 						crossed = true;
 					if (!crossed)
@@ -2125,8 +2146,9 @@ namespace gnubase::engine
 				info.minimum + ((static_cast<double>(hardware) / 127.0) * (info.maximum - info.minimum));
 			// held false: a MIDI control has no release, so a jump must not block the lanes it writes (#2873).
 			const Json result = model.runEdit("parameter.set", project,
-				{{"channel", channel.id}, {"target", toJson(parameter.target)}, {"value", newValue}, {"held", false}},
+				{{"channel", channel.id}, {"target", target}, {"value", newValue}, {"held", false}, {"from", current}},
 				context);
+			changed.emplace(channel.id, target);
 			state.tracking = true;
 			state.hardware = hardware;
 			state.parameterValue = result.at("parameter").at("value").get<double>();
@@ -2135,7 +2157,7 @@ namespace gnubase::engine
 		}
 
 		bool applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
-			QuickControlRemote& remote, size_t slot, int hardware)
+			QuickControlRemote& remote, size_t slot, int hardware, ChangedParameters& changed)
 		{
 			if (remote.track == 0)
 				return false;
@@ -2168,11 +2190,12 @@ namespace gnubase::engine
 				remote.states.at(slot) = {};
 				return false; // the assigned parameter is gone
 			}
-			return applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+			return applyRemoteHardwareValue(
+				project, context, model, remote, slot, channel, parameter, hardware, changed);
 		}
 
 		bool applyGlobalRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
-			QuickControlRemote& remote, size_t slot, int hardware)
+			QuickControlRemote& remote, size_t slot, int hardware, ChangedParameters& changed)
 		{
 			if (remote.track == 0)
 				return false;
@@ -2217,7 +2240,8 @@ namespace gnubase::engine
 				remote.states.at(slot) = {};
 				return false; // the instrument parameter is gone
 			}
-			return applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+			return applyRemoteHardwareValue(
+				project, context, model, remote, slot, channel, parameter, hardware, changed);
 		}
 
 		// Sends the slots' controls the values that their parameters show, when they changed since the device last got
@@ -2269,6 +2293,7 @@ namespace gnubase::engine
 			auto controls = remote.controls;
 			bool learned = false;
 			bool applied = false;
+			ChangedParameters changed;
 			for (const Json& event : context.parameters().at("events"))
 			{
 				if (const auto port = event.find("port"); port != event.end() && port->get<uint64_t>() != inputPort)
@@ -2293,9 +2318,10 @@ namespace gnubase::engine
 					if (const std::optional<QuickControlRemoteBinding>& binding = remote.controls.at(slot);
 						binding.has_value() && binding->channel == channel && binding->controller == controller)
 					{
-						applied =
-							(global ? applyGlobalRemoteControlValue(project, context, model, remote, slot, hardware)
-									: applyRemoteControlValue(project, context, model, remote, slot, hardware)) ||
+						applied = (global ? applyGlobalRemoteControlValue(
+												project, context, model, remote, slot, hardware, changed)
+										  : applyRemoteControlValue(
+												project, context, model, remote, slot, hardware, changed)) ||
 							applied;
 					}
 			}
@@ -2309,6 +2335,16 @@ namespace gnubase::engine
 					global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged", remoteToJson(remote));
 			}
 		}
+	}
+
+	std::optional<double> ProjectModel::playedValue(ObjectId channel, const Json& target) const
+	{
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", ObjectId{0}) == channel)
+				for (const Json& each : played.at("values"))
+					if (each.at("target") == target)
+						return each.at("value").get<double>();
+		return std::nullopt;
 	}
 
 	std::optional<double> ProjectModel::midiFaderPosition(const Channel& channel, const Json& named) const
@@ -2332,19 +2368,53 @@ namespace gnubase::engine
 			const processors::ParameterInfo& info = parameter.info;
 			if (!(info.maximum > info.minimum))
 				return std::nullopt;
-			double shown = value(m_project, channel, parameter);
-			const Json name = toJson(parameter.target);
-			for (const Json& played : m_announcedValues)
-				if (played.value("channel", ObjectId{0}) == channel.id)
-					for (const Json& each : played.at("values"))
-						if (each.at("target") == name)
-							shown = each.at("value").get<double>();
+			const double shown =
+				playedValue(channel.id, toJson(parameter.target)).value_or(value(m_project, channel, parameter));
 			return std::clamp((shown - info.minimum) / (info.maximum - info.minimum), 0.0, 1.0);
 		}
 		catch (const CommandError&)
 		{
 			return std::nullopt; // the channel hasn't that parameter
 		}
+	}
+
+	std::vector<ControlledParameter> ProjectModel::controlledParameters(ObjectId id) const
+	{
+		Channel busSlots;
+		const Channel* channel = controlledChannel(m_project, id, busSlots);
+		if (channel == nullptr)
+			return {};
+		std::vector<ControlledParameter> controls;
+		for (const ChannelParameter& parameter : channelParameters(m_project, *channel))
+			if (const processors::ParameterInfo& info = parameter.info; info.maximum > info.minimum)
+				controls.push_back({parameter.target, info.name, parameter.pluginText ? parameter.unit : info.unit,
+					info.minimum, info.maximum, value(m_project, *channel, parameter)});
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", played.value("bus", ObjectId{0})) == id)
+				for (const Json& each : played.at("values"))
+				{
+					const AutomationTarget named = target(each.at("target"));
+					for (ControlledParameter& control : controls)
+						if (control.target == named)
+						{
+							control.value = each.at("value").get<double>();
+							control.played = true;
+						}
+				}
+		return controls;
+	}
+
+	std::string ProjectModel::controlText(ObjectId id, const ControlledParameter& control) const
+	{
+		Channel busSlots;
+		const Channel* channel = controlledChannel(m_project, id, busSlots);
+		if (channel == nullptr)
+			return {};
+		SlotTexts texts(*this);
+		for (const ChannelParameter& parameter : channelParameters(m_project, *channel))
+			if (parameter.target == control.target)
+				return displayText(parameter, control.value, texts);
+		return {};
 	}
 
 	void ProjectModel::sendRemoteFeedback(CommandContext& context) const
@@ -2355,10 +2425,9 @@ namespace gnubase::engine
 
 	std::string ProjectModel::remoteMovement(const Json& parameters)
 	{
-		constexpr double pause = 500.0; // ms
 		const double time = parameters.value("time",
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		if (std::abs(time - m_remoteTime) > pause)
+		if (std::abs(time - m_remoteTime) > g_remoteMovementPause)
 			++m_remoteMovement;
 		m_remoteTime = time;
 		return "remote control " + std::to_string(m_remoteMovement);
