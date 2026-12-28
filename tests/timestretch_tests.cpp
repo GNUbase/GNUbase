@@ -775,6 +775,72 @@ TEST_CASE("the spectral presets sound as they did", "[unit]")
 	}
 }
 
+TEST_CASE("audio shorter than a window stretches offline", "[unit]")
+{
+	// #3188: a single analysis window read past a buffer in the presets of Rubber Band's faster engine, and its finer
+	// engine gave silence for what is shorter than a hop. Without the input length, which makes the hops shorter,
+	// a short input is a single window.
+	const std::string name = GENERATE(from_range(tonalPresets()));
+	CAPTURE(name);
+	StretchSettings settings = settingsFor(StretchMode::Offline);
+	settings.preset = stretchPresetFromString(name).value_or(StretchPreset::Quality);
+
+	SECTION("without its length")
+	{
+		if (name == "spectral")
+			return; // works the same in both modes, without a study pass
+		settings.ratio = 1.25;
+		for (const size_t frames : {1, 100, 300})
+		{
+			CAPTURE(frames);
+			TimeStretcher stretcher(settings);
+			const std::vector<float> input(frames, 0.5f);
+			const float* in = input.data();
+			stretcher.study(&in, frames, true);
+			stretcher.process(&in, frames, true);
+			std::vector<float> output(1000);
+			float* out = output.data();
+			const size_t got = stretcher.retrieve(&out, std::min(stretcher.available(), output.size()));
+			CHECK(got >= frames);
+			CHECK(std::all_of(output.begin(), output.end(), [](float sample) { return std::isfinite(sample); }));
+		}
+	}
+
+	SECTION("unchanged, it keeps its level")
+	{
+		for (const size_t frames : {1, 2, 10, 100, 300, 600})
+		{
+			CAPTURE(frames);
+			std::vector<float> input = harmonicTone(frames + 20);
+			input.erase(input.begin(), input.begin() + 20); // doesn't start with silence
+			const Channels output = stretch({input}, settings);
+			REQUIRE(output.front().size() == frames);
+			CHECK(std::abs(decibels(rms(output.front(), 0, frames) / rms(input, 0, frames))) < 6.0);
+		}
+	}
+}
+
+TEST_CASE("offline stretching is the same whatever the size of its blocks", "[unit]")
+{
+	// #3188: with a length that is a multiple of the block, the end of the audio wasn't studied. At 192 kHz, 4096
+	// frames are less than a window of the pads preset: nothing was studied, and the audio wasn't stretched at all.
+	const std::string name = GENERATE(from_range(stretchPresetNames()));
+	const double sampleRate = GENERATE(48000.0, 192000.0);
+	CAPTURE(name, sampleRate);
+	std::vector<float> tone = harmonicTone(4096);
+	for (size_t i = 3000; i < tone.size(); ++i)
+		tone[i] = i % 7 < 3 ? 0.8f : -0.8f; // an attack near the end
+	StretchSettings settings = settingsFor(StretchMode::Offline);
+	settings.sampleRate = sampleRate;
+	settings.preset = stretchPresetFromString(name).value_or(StretchPreset::Quality);
+	settings.ratio = 1.5;
+	settings.maxBlockFrames = 4096;
+	const Channels whole = stretch({tone}, settings);
+	settings.maxBlockFrames = 1000;                       // not a divisor of the length
+	const bool same = whole == stretch({tone}, settings); // not in CHECK, which would print every sample
+	CHECK(same);
+}
+
 TEST_CASE("media.stretch writes a stretched and shifted copy", "[integration]")
 {
 	const test::TempDir dir;
@@ -848,6 +914,65 @@ TEST_CASE("media.stretch writes a stretched and shifted copy", "[integration]")
 	INFO(longer.error);
 	REQUIRE(longer.ok());
 	CHECK(longer.value.at("media").at("length") == 576000);
+}
+
+TEST_CASE("media.stretch stretches extremely short files", "[integration]")
+{
+	// #3188
+	const std::string preset = GENERATE(from_range(stretchPresetNames()));
+	CAPTURE(preset);
+	const test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	int outputs = 0;
+	struct Case
+	{
+		double ratio;
+		double semitones;
+	};
+	const std::vector<Case> cases{{0.5, 0.0}, {10.0, 0.0}, {1.5, -12.0}};
+	for (const size_t frames : {1, 2, 10, 100, 300, 600, 4096}) // 4096: a whole block
+	{
+		const size_t channels = frames % 100 == 0 ? 2 : 1;
+		const std::string input = (dir.path() / (std::to_string(frames) + ".wav")).u8string();
+		{
+			WriteOptions options;
+			options.sampleRate = g_rate;
+			options.channels = static_cast<int>(channels);
+			const auto writer = AudioFileWriter::create(input, options);
+			std::vector<float> samples(frames * channels);
+			for (size_t i = 0; i < samples.size(); ++i)
+				samples[i] = static_cast<float>(
+					0.5 * std::cos(2.0 * g_pi * 1000.0 * static_cast<double>(i / channels) / g_rate));
+			writer->write(samples.data(), frames);
+			writer->close();
+		}
+		const Result added = client.call("media.add", {{"path", input}});
+		REQUIRE(added.ok());
+		for (const Case& item : cases)
+		{
+			CAPTURE(frames, item.ratio, item.semitones);
+			const std::string output = (dir.path() / ("out" + std::to_string(outputs++) + ".wav")).u8string();
+			const Result stretched = client.call("media.stretch",
+				{{"media", added.value.at("media").at("id")}, {"path", output}, {"ratio", item.ratio},
+					{"semitones", item.semitones}, {"preset", preset}});
+			INFO(stretched.error);
+			REQUIRE(stretched.ok());
+			const auto length = static_cast<size_t>(stretchedLength(static_cast<int64_t>(frames), item.ratio));
+			CHECK(stretched.value.at("media").at("length") == length);
+			std::vector<float> samples(length * channels);
+			const auto reader = AudioFileReader::open(output);
+			REQUIRE(reader->info().frames == static_cast<int64_t>(length));
+			REQUIRE(reader->read(samples.data(), length) == length);
+			CHECK(std::all_of(samples.begin(), samples.end(), [](float sample) { return std::isfinite(sample); }));
+			float peak = 0.0f;
+			for (const float sample : samples)
+				peak = std::max(peak, std::abs(sample));
+			CHECK(peak < 2.0f);
+			if (preset != "smear" && frames >= 300) // less may come out much quieter
+				CHECK(peak > 0.1f);
+		}
+	}
 }
 
 TEST_CASE("media.stretch never writes over a file of the project", "[integration]")

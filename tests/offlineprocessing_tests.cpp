@@ -1201,6 +1201,29 @@ TEST_CASE("conforming a stretched clip keeps its stretch", "[integration]")
 	CHECK(f.item("audioEvents", f.event).at("length") == 9601);
 }
 
+TEST_CASE("stretching or shifting a few milliseconds of a clip keeps them audible", "[integration]")
+{
+	// #3188: the default preset made audio shorter than a hop silent.
+	const std::string preset = GENERATE("quality", "efficient", "mix");
+	CAPTURE(preset);
+	Fixture f(sine(g_frames));
+	const auto peak = [&f](size_t start, size_t frames)
+	{
+		const test::Audio audio = f.played();
+		REQUIRE(audio.samples.size() >= start + frames);
+		float most = 0.0F;
+		for (size_t i = start; i < start + frames; ++i)
+			most = std::max(most, std::abs(audio.samples[i]));
+		return most;
+	};
+	f.add("timeStretch", {{"ratio", 200.0}, {"preset", preset}}, {{"start", 1000}, {"end", 1100}});
+	CHECK(f.played().frames() == g_frames + 100);
+	CHECK(peak(1000, 200) > 0.1F);
+	f.add("pitchShift", {{"semitones", 12.0}, {"preset", preset}}, {{"start", 4000}, {"end", 4200}});
+	CHECK(f.played().frames() == g_frames + 100);
+	CHECK(peak(4000, 200) > 0.1F);
+}
+
 TEST_CASE("settings of the processes that change the length are checked", "[integration]")
 {
 	Fixture f(ramp());
