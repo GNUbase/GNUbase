@@ -1321,11 +1321,13 @@ namespace gnubase::app
 			{
 				if (!m_videoPlayerSettings.is_object() || parameters.empty())
 					return false;
-				for (const auto& item : parameters.items())
-					if (!m_videoPlayerSettings.contains(item.key()) ||
-						m_videoPlayerSettings.at(item.key()) != item.value())
-						return false;
-				return true;
+				const auto items = parameters.items();
+				return std::all_of(items.begin(), items.end(),
+					[this](const auto& item)
+					{
+						return m_videoPlayerSettings.contains(item.key()) &&
+							m_videoPlayerSettings.at(item.key()) == item.value();
+					});
 			});
 		m_keys.add({"tempo.toggleTrack", "Switches between fixed tempo and tempo track mode (Activate Tempo Track).",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
