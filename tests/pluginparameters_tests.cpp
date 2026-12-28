@@ -3833,6 +3833,7 @@ namespace
 		}
 
 		double value() const { return m_values[0].load(std::memory_order_relaxed); }
+		uint32_t blocks() const { return m_blocks.load(std::memory_order_acquire); } // processed so far
 		// The blocks since the last one that brought the target a value.
 		uint32_t quietBlocks() const { return m_quietBlocks.load(std::memory_order_acquire); }
 		void turn(double value) { m_values[0].store(value, std::memory_order_relaxed); } // the plugin's own change
@@ -4012,4 +4013,44 @@ TEST_CASE("a values rescan while automation plays a parameter keeps the document
 	session.rescan();
 	CHECK(std::abs(session.document("Target") - 0.2) < 1e-9);
 	CHECK(std::abs(session.document("Other") - 0.5) < 1e-9);
+}
+
+TEST_CASE("a values rescan takes the plugin's own change of a parameter whose lane doesn't play", "[integration]")
+{
+	const Json off = GENERATE(Json{{"read", false}}, Json{{"suspendRead", true}});
+	CAPTURE(off.dump());
+	RescanSession session;
+	Client& client = session.client;
+	Json parameters = {{"track", session.track}, {"target", session.target}};
+	parameters.update(off);
+	const Json lane = run(client, "automationLane.add", parameters).at("lane").at("id");
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.9}, {"shape", "step"}}}}});
+	ModulatedRescanPlugin& plugin = *session.plugin;
+	// Whole blocks after the commands so far, which may send the value set again.
+	const auto playBlocks = [&]
+	{
+		run(client, "transport.get");
+		const uint32_t blocks = plugin.blocks();
+		return until([&] { return plugin.blocks() > blocks + 2; });
+	};
+	REQUIRE(playBlocks());
+	// Twice, as the graph made for the first rescan may send the value set once more before its automation comes. The
+	// blocks after the second forget what the slot gave the plugin.
+	for (const double value : {0.3, 0.4})
+	{
+		plugin.turn(value);
+		session.rescan();
+		REQUIRE(std::abs(session.document("Target") - value) < 1e-9);
+		REQUIRE(playBlocks());
+	}
+
+	// Its knob is turned, and then a preset of its own takes it back to the value that the slot read last: the rescan
+	// doesn't mark that as changed.
+	run(client, "automation.pluginChanges",
+		{{"slot", session.target.at("slot")}, {"parameter", ModulatedRescanPlugin::g_target},
+			{"changes", {{{"kind", "value"}, {"value", 0.7}, {"position", 0}, {"record", false}}}}});
+	REQUIRE(std::abs(session.document("Target") - 0.7) < 1e-9);
+	session.rescan();
+	CHECK(std::abs(session.document("Target") - 0.4) < 1e-9);
 }

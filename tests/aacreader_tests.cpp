@@ -30,13 +30,17 @@
 #include "engine/audiofile/aacchannels.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/channelorder.h"
+#include "engine/audiofile/diskstream.h"
+#include "engine/dsp/warp.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -45,9 +49,11 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -777,6 +783,61 @@ TEST_CASE("a file cut off or damaged fails with an error, not a crash", "[integr
 	writeBigEndian(many, stszPath.back() + 16, 0xfffff0);
 	CHECK_THROWS_WITH(
 		AudioFileReader::open(write(dir, "many.m4a", many)), ContainsSubstring("cut off in its audio data"));
+}
+
+TEST_CASE("a stream tells of AAC blocks that can't be read, not of damaged ones (#3195)", "[integration]")
+{
+	const bool warped = GENERATE(false, true);
+	const bool cut = GENERATE(false, true);
+	CAPTURE(warped, cut);
+	const test::TempDir dir;
+	const std::string path = repeated(dir, "aac-stereo-44100.aac", 20);
+	const auto middle = std::filesystem::file_size(std::filesystem::u8path(path)) / 2;
+	std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+	const int64_t frames = reader->info().frames;
+	// Both while the reader has the file open, as when a network drive drops out: its blocks are known already.
+	if (cut)
+	{
+		std::filesystem::resize_file(std::filesystem::u8path(path), middle);
+	}
+	else
+	{
+		std::fstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::in | std::ios::out);
+		file.seekp(static_cast<std::streamoff>(middle));
+		file << std::string(1000, '\xff');
+		file.close();
+		REQUIRE(file.good());
+	}
+	if (warped)
+	{
+		const auto end = static_cast<double>(frames);
+		reader = std::make_unique<dsp::WarpReader>(
+			std::move(reader), std::vector<dsp::WarpPoint>{{0.0, 0.0}, {end, end}}, dsp::StretchAlgorithm{});
+	}
+
+	DiskStreamer streamer;
+	const auto stream = streamer.open(std::move(reader), 44100.0);
+	std::vector<float> output(size_t{512} * 2);
+	const auto playNext = [&](int64_t count)
+	{
+		for (int64_t done = 0; done < count; done += 512)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!stream->full() && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			REQUIRE(stream->full());
+			stream->read(output.data(), 512);
+		}
+	};
+	playNext(frames / 4);
+	CHECK(!stream->takeLost());
+	playNext(frames - (frames / 4));
+	CHECK(stream->takeLost() == cut);
+	CHECK(!stream->failed());
+
+	stream->seek(0); // before the cut, it can be read again
+	playNext(frames / 4);
+	CHECK(!stream->takeLost());
 }
 
 TEST_CASE("an unreadable optional tag doesn't refuse the file", "[integration]")

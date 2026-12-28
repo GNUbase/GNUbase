@@ -164,8 +164,8 @@ namespace gnubase::engine
 		// read: fewer only at the end of the file.
 		virtual size_t read(float* buffer, size_t frames) = 0;
 
-		// Whether the audio read last has silence in place of what its source lacked: a source that read() pads, which
-		// ended before its length.
+		// Whether the audio read since the last seek has silence in place of what couldn't be read: read() pads a
+		// source that ended before its length, and plays an AAC block whose bytes it can't read as silence.
 		virtual bool padded() const { return false; }
 
 		// Reading continues at frame, from 0 up to the number of frames. Throws AudioFileError.

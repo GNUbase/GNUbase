@@ -2084,11 +2084,11 @@ namespace gnubase::engine
 			remote.controls = controls;
 		}
 
-		// Applies a hardware control value to a slot's channel parameter with parameter.set, with pick-up mode when on.
-		// Returns whether it set the parameter.
 		// The parameters that a command changed so far, by channel and target.
 		using ChangedParameters = std::set<std::pair<ObjectId, Json>>;
 
+		// Applies a hardware control value to a slot's channel parameter with parameter.set, with pick-up mode when on.
+		// Returns whether it set the parameter.
 		bool applyRemoteHardwareValue(Project& project, CommandContext& context, ProjectModel& model,
 			QuickControlRemote& remote, size_t slot, Channel& channel, const ChannelParameter& parameter, int hardware,
 			ChangedParameters& changed)

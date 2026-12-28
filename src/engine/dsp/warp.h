@@ -92,7 +92,7 @@ namespace gnubase::engine::dsp
 		size_t m_drop = 0;             // output frames of latency still to drop
 		time::Samples m_restartAt = 0; // the next pitch point or end of a segment beyond the real-time range
 		bool m_final = false;          // the source's end and the silence after it were fed
-		bool m_padded = false;         // the source ended before its length: silence was fed in its place
+		bool m_padded = false;         // silence was fed for frames that the source couldn't read
 		std::vector<float> m_tail;     // the ended run's frames after its restart, interleaved: as many as the fade
 		std::vector<float> m_nextTail; // the next restart's tail, faded in over m_tail before they swap
 		size_t m_fade = 0;             // frames of the crossfade

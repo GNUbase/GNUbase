@@ -2910,12 +2910,12 @@ namespace gnubase::engine
 			return moved;
 		}
 
-		// Those and the parameters with an automation lane that has points.
-		std::set<std::pair<ObjectId, uint32_t>> movedParameters(const Project& project)
+		// Those and the parameters with an automation lane that has points, only lanes that play if playing.
+		std::set<std::pair<ObjectId, uint32_t>> movedParameters(const Project& project, bool playing)
 		{
 			std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
 			for (const auto& [id, lane] : project.automation)
-				if (!lane.points.empty())
+				if (!lane.points.empty() && (!playing || readsAutomation(lane, project.automationSettings)))
 					moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
 			return moved;
 		}
@@ -7184,7 +7184,7 @@ namespace gnubase::engine
 	ProjectModel::StaticValues ProjectModel::automatedStaticValues(const Project& project)
 	{
 		std::map<ObjectId, std::map<uint32_t, double>> values;
-		for (const auto& [slot, parameter] : movedParameters(project))
+		for (const auto& [slot, parameter] : movedParameters(project, false))
 		{
 			// The value set, unless there is none or the plugin reported another one since (channelAutomation).
 			const auto effect = project.slots.find(slot);
@@ -10767,9 +10767,9 @@ namespace gnubase::engine
 				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
-				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator moves, "
-				"which "
-				"keep theirs, unless the rescan marks them changed: their read value differs from the one the plugin "
+				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator or "
+				"automation moves, which keep theirs, unless the rescan marks them changed: their read value differs "
+				"from the one the plugin "
 				"was last given, so they are the plugin's own change, such as a preset it loaded and told only by "
 				"asking for a rescan. set is the value that was set for the slot when the plugin's was read, null for "
 				"none: a value set since then stays. A parameter's interpolated says whether the "
@@ -10793,7 +10793,7 @@ namespace gnubase::engine
 						a.interpolates == b.interpolates;
 				};
 				bool changed = false;
-				const std::set<std::pair<ObjectId, uint32_t>> moved = movedParameters(project);
+				const std::set<std::pair<ObjectId, uint32_t>> moved = movedParameters(project, true);
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
