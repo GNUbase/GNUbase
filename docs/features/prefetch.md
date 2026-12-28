@@ -16,10 +16,11 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   pre-fader inserts. The strip's other sections, the fader, sends, groups, busses and meters stay in the device's
   block. The fader's automation events, also those of a moved fader or the mute button, come from the source node, so
   they travel with the audio and are heard as late as the chain is ahead. A track keeps its chain in the device's block
-  while it monitors or is record-enabled, one of its insert
-  editors is open, it has modulators, a side-chain input, a split insert, an external effect or automation of its
-  sends or direct routes, or while meters measure the input (`meter.position`). Instrument tracks, groups and busses
-  aren't processed ahead yet.
+  while it monitors or is record-enabled, one of its insert editors is open, it has modulators, a side-chain input, a
+  split insert, an external effect, an insert after the fader, whose automation comes from the source node in the same
+  block, or automation of its sends or direct routes, or while meters measure the input (`meter.position`). Automation
+  in a write mode doesn't keep it there yet, so moves that a plugin makes itself while its editor is closed are
+  recorded early by what the chain is ahead. Instrument tracks, groups and busses aren't processed ahead yet.
 - **The same blocks.** Chains run in blocks of the device's own size, along the transport as it goes on from the
   current block (`Transport::steadyFrames`). So a plugin gets exactly the blocks it would get without prefetching, and
   the output is bit-identical, whatever the level, the number of threads and how far they got. Changes of a parameter
@@ -48,10 +49,14 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
 - **New graphs, voices and timelines** (`PrefetchStream`). While the threads have a graph, the audio thread keeps it
   between the blocks. It takes a new program, the disk streams' new voices, or a new timeline only at a moment when no
   thread is at work: it asks them to pause, plays on with what it has, and tries again in the next block. It never
-  waits for that. The rings belong to the engine, so a new graph goes on with what ran ahead. A new level needs no
+  waits for that. A timeline is for one epoch: after a stop or a locate, a thread that was already past the check for
+  the pause finds the old one and leaves the chain alone. The rings belong to the engine, so a new graph goes on with what ran ahead. A new level needs no
   graph: the rings have room for the highest one.
-- **Disk streams.** The cue thread knows how far ahead the chains read (`Playback::Cue::ahead`) and leaves their
-  voices alone.
+- **Disk streams.** A chain only runs ahead where its track's voices are ready (`Processor::readyAhead`), and stops
+  before an event whose voice isn't there yet, as just after a start or a locate. It goes on once the voice is there,
+  or in the device's block, so it needs its voices no sooner than without prefetching. The cue thread cues each such
+  track from where its chain has got to (`Playback::setReadAhead`, `PrefetchStream::readTo`), the others from the
+  cursor.
 - **Offline.** `audio.render`, exports and previews process chains in the blocks: how far ahead of a stop a thread got
   must not show in a file.
 - **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without

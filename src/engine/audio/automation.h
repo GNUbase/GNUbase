@@ -761,6 +761,10 @@ namespace gnubase::engine
 		void followsPrefetched() { m_followsPrefetched = true; }
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override
+		{
+			return !m_source || m_source->readyAhead(transport);
+		}
 		// Command thread: whether the strip has a source of its own (a track player, a sequencer or an instrument), not
 		// only the sum of its inputs.
 		bool hasSource() const { return m_source != nullptr; }

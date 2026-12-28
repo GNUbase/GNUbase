@@ -85,7 +85,7 @@ flowchart TD
 | Engine clock | Posts the check for a due auto save every 30 seconds (`Clock` in `src/engine/clock.h`, whose time tests move forward) | Only posts commands |
 | Audio thread | The device callback, one processing cycle at a time | Real-time rules |
 | Audio workers | Track chains in parallel (#212) | Real-time rules, real-time priority |
-| Prefetch threads | Nodes without live input, ahead of the device in larger blocks (#23) | Real-time rules, real-time priority below the audio workers |
+| Prefetch threads | Audio tracks' pre-fader inserts without live input, ahead of the device in blocks of its size ([features/prefetch.md](features/prefetch.md), #1866) | Real-time rules, real-time priority below the audio workers |
 | Disk threads | Streaming audio files in and recordings out (#17) | Work ahead of the audio thread |
 | Plugin control | Reads the replies and notifications of one host process and watches the process; main-thread calls to its plugins (loading, state, presets, editors, [plugin-api.md](plugin-api.md#threading-rules)) wait for their replies with a timeout | One per host process connection |
 | Plugin jobs | Everything that waits for a plugin host: starting host processes, creating, activating and moving plugins, states, fetching what plugins' notifications changed (`HostManager::run`) | One, so jobs run in order; host processes are started only here, since on Linux a host ends with the thread that started it |

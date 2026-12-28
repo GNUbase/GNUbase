@@ -42,8 +42,9 @@ namespace gnubase::engine::graph
 		std::vector<float> samples; // channels rings, one after the other
 		std::vector<Event> events;  // a ring too
 		std::atomic<bool> claimed{false};
-		std::atomic<uint64_t> head{0};  // the stream frame after the last one processed
-		std::atomic<uint64_t> epoch{0}; // PrefetchStream::epoch() that its frames are for
+		std::atomic<uint64_t> head{0};     // the stream frame after the last one processed
+		std::atomic<uint64_t> epoch{0};    // PrefetchStream::epoch() that its frames are for
+		std::atomic<int64_t> position{-1}; // the project position after the last one, or -1 while playback stood
 		std::atomic<uint64_t> eventsHead{0};
 		std::atomic<uint64_t> eventsTail{0};
 	};
@@ -61,6 +62,10 @@ namespace gnubase::engine::graph
 		// it leaves in each block, and the graph hands them over in played with the audio they belong to. Or none.
 		std::shared_ptr<const EventBuffer> made = nullptr;
 		std::shared_ptr<EventBuffer> played = nullptr;
+		// Events that a processor of a chain that isn't ahead leaves for nodes behind it that read them as they are. In
+		// a block that still plays what ran ahead they are kept in line with the audio: they come as much later, and
+		// there are none where the chain has nothing to process.
+		std::shared_ptr<EventBuffer> direct = nullptr;
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from
@@ -107,8 +112,10 @@ namespace gnubase::engine::graph
 		// must be for.
 		uint64_t next() const noexcept { return m_next.load(std::memory_order_acquire); }
 		uint64_t epoch() const noexcept { return m_epoch.load(std::memory_order_acquire); }
-		// The frame up to which transportAt holds.
+		// The frame up to which transportAt holds, and the epoch it holds for: after a jump another one than epoch(),
+		// until end() has written the new timeline.
 		uint64_t limit() const noexcept { return m_timeline.limit; }
+		uint64_t timelineEpoch() const noexcept { return m_timeline.epoch; }
 		// The transport for a block that starts at a stream frame below limit(). segment is its only segment.
 		TransportBlock transportAt(uint64_t frame, uint32_t frames, TransportSegment& segment) const noexcept;
 		// Audio thread's side: the part of the block at transport from offset on, with its segments in segments.
@@ -120,6 +127,9 @@ namespace gnubase::engine::graph
 
 		// Command thread: whether the chain has processed frames that haven't played.
 		bool queued(const PrefetchChain& chain) const noexcept;
+		// Any thread: the project position the chain has got to, or -1 while playback stands or has just gone
+		// elsewhere.
+		int64_t readTo(const PrefetchChain& chain) const noexcept;
 
 		// A prefetch thread: processes a block of the chain that is furthest behind. False if there is nothing to do.
 		bool work() noexcept;
@@ -132,6 +142,7 @@ namespace gnubase::engine::graph
 		struct Timeline
 		{
 			uint64_t limit = 0;
+			uint64_t epoch = 0;
 			int64_t origin = 0;
 			TransportBlock block{};     // the flags of its blocks; no segments
 			TransportSegment segment{}; // and of their segments

@@ -130,10 +130,6 @@ namespace gnubase::engine
 			// transport start goes out or an audition plays its first block meanwhile. An entry at the cursor keeps a
 			// voice the audio thread reads near it or one waiting exactly there, and else gets one there, not ahead.
 			bool starting = false;
-			// While playing: how far the tracks' chains may read ahead of position (#1866), and in how many blocks of
-			// the audio thread they did so at most since they last read a voice they still play.
-			time::Samples ahead = 0;
-			uint64_t aheadBlocks = 0;
 		};
 
 		struct Track
@@ -168,9 +164,19 @@ namespace gnubase::engine
 		void setTracks(std::vector<Track> tracks, std::map<ObjectId, std::string> mediaPaths, double sampleRate,
 			std::map<ObjectId, Warp> warps = {});
 
-		// Any thread but the audio thread: positions voices for the playback path from cue.position on. Call it when
-		// playback is about to start, after a locate, and regularly while playing.
-		void cue(const Cue& cue);
+		// A channel whose source may read ahead of the audio thread (#1866): where in the project it has got to, for
+		// any thread, or -1 if that isn't known, and how many frames ahead that may be at most.
+		struct ReadAhead
+		{
+			std::function<time::Samples()> position;
+			time::Samples most = 0;
+		};
+		// Command thread: those channels. While playing, cue goes on for them from where they have got to.
+		void setReadAhead(std::map<ObjectId, ReadAhead> channels);
+
+		// Any thread but the audio thread: positions voices for the playback path from the cue's position on. Call it
+		// when playback is about to start, after a locate, and regularly while playing.
+		void cue(const Cue& everyTrack);
 
 		// Any thread but the audio thread: waits until every voice's buffer is full, or the timeout passes. Offline
 		// rendering waits before each block, so it never drops out and renders the same every time.
@@ -216,6 +222,10 @@ namespace gnubase::engine
 		// after how many), or none.
 		Voice* take(
 			ObjectId channel, ObjectId media, time::Samples frame, time::Samples frames, time::Samples& lead) noexcept;
+		// As take, but only looks: whether more than others voices of the channel's have media ready to read from a
+		// frame from first to last.
+		bool canRead(
+			ObjectId channel, ObjectId media, time::Samples first, time::Samples last, size_t others) const noexcept;
 		void missed(time::Samples frames) noexcept; // frames played as silence for want of a voice
 		uint64_t block() const noexcept { return m_block.load(std::memory_order_relaxed); }
 
@@ -262,6 +272,7 @@ namespace gnubase::engine
 		std::map<ObjectId, Warp> m_warps;
 		std::set<ObjectId> m_unreadable; // media that failed to open, not retried until the tracks change
 		double m_sampleRate = 48000.0;
+		std::map<ObjectId, ReadAhead> m_readAhead;
 		std::unique_ptr<DiskStreamer> m_streamer; // started with the first voice
 		std::vector<std::shared_ptr<Voice>> m_voices;
 		uint64_t m_retiredDropouts = 0;
@@ -279,6 +290,8 @@ namespace gnubase::engine
 		TrackPlayer(std::shared_ptr<const Playlist> playlist, ObjectId channel, Playback& playback);
 
 		void process(const graph::ProcessContext& context) noexcept override;
+		// Whether every entry in the block has a voice.
+		bool readyAhead(const graph::TransportBlock& transport) const noexcept override;
 
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;

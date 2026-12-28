@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -42,6 +43,7 @@ namespace
 		void process(const ProcessContext& context) noexcept override
 		{
 			m_made->clear();
+			direct->clear();
 			for (size_t s = 0; s < context.transport.segmentCount; ++s)
 			{
 				const TransportSegment& segment = context.transport.segments[s];
@@ -57,9 +59,18 @@ namespace
 						event.offset = segment.offset + i;
 						event.parameterValue = static_cast<double>(segment.position + i);
 						m_made->add(event);
+						direct->add(event);
 					}
 			}
 		}
+
+		bool readyAhead(const TransportBlock& transport) const noexcept override
+		{
+			return transport.position + transport.segments[0].frames <= there.load();
+		}
+
+		std::shared_ptr<EventBuffer> direct = std::make_shared<EventBuffer>(g_maxEventsPerBlock); // the same events
+		std::atomic<int64_t> there{int64_t{1} << 40}; // the position up to which it could play ahead
 
 	private:
 		int m_seed;
@@ -173,7 +184,8 @@ namespace
 					desc.audio.push_back({first + n, first + n + 1});
 				desc.audio.push_back({first + 3, 0});
 				if (chains)
-					desc.chains.push_back({{first, first + 1, first + 2}, links[i], ahead, made[i], played[i]});
+					desc.chains.push_back({{first, first + 1, first + 2}, links[i], ahead, made[i], played[i],
+						ahead ? nullptr : sources[i]->direct});
 			}
 			return std::make_unique<CompiledGraph>(desc, g_rate, g_frames);
 		}
@@ -227,6 +239,8 @@ namespace
 				const gnubase::rt::ScopedRealtimeContext realtime;
 				song.stream->begin(*graph, transport, frames, g_rate);
 				graph->process(frames, transport, pool);
+				if (beforeEnd)
+					beforeEnd();
 				song.stream->end(*graph, frames, transport, position, playing ? onwards : 0);
 			}
 			for (size_t c = 0; c < out.size(); ++c)
@@ -242,6 +256,7 @@ namespace
 		bool playing = true;
 		int64_t position = 0;
 		int64_t right = 0; // the cycle's end, back to 0; 0 for no cycle
+		std::function<void()> beforeEnd;
 		std::array<std::vector<float>, 2> out;
 	};
 
@@ -391,6 +406,74 @@ TEST_CASE("a stop and a locate drop what ran ahead, with a fade and not a click"
 		REQUIRE(!song.played[0]->empty());
 		CHECK((*song.played[0])[0].parameterValue == 100100.0);
 	}
+}
+
+TEST_CASE("after a locate nothing is processed along the old timeline", "[unit]")
+{
+	// A prefetch thread that was past the check for the pause as the block with the locate began.
+	Song song(1);
+	song.stream->setLead(2048);
+	Player ahead(song, song.compile(true));
+	for (int b = 0; b < 20; ++b)
+	{
+		ahead.block();
+		work(*song.stream, 100);
+	}
+	ahead.position = 100000;
+	bool processed = true;
+	ahead.beforeEnd = [&] { processed = ahead.graph->prefetchChain(); };
+	ahead.block();
+	CHECK(!processed);
+	ahead.beforeEnd = nullptr;
+	ahead.block();
+	REQUIRE(!song.played[0]->empty());
+	CHECK((*song.played[0])[0].parameterValue == 100100.0);
+}
+
+TEST_CASE("a chain runs ahead no further than its source has what it plays", "[unit]")
+{
+	Song song(2);
+	song.stream->setLead(1024);
+	song.sources[0]->there = 400;
+	Player ahead(song, song.compile(true));
+	ahead.block();
+	work(*song.stream, 100);
+	CHECK(song.stream->readTo(*song.links[0]) == 384);
+	CHECK(song.stream->readTo(*song.links[1]) == ahead.position + 1024);
+	for (int b = 0; b < 10; ++b) // the device's blocks go on without it
+		ahead.block();
+	CHECK(song.stream->readTo(*song.links[0]) == ahead.position);
+	song.sources[0]->there = 100000;
+	work(*song.stream, 100);
+	CHECK(song.stream->readTo(*song.links[0]) == ahead.position + 1024);
+}
+
+TEST_CASE("events for the nodes behind a chain that went live come with the audio they belong to", "[unit]")
+{
+	Song song(1);
+	song.stream->setLead(512);
+	Player ahead(song, song.compile(true));
+	ahead.block(24); // so that what ran ahead ends inside a block
+	work(*song.stream, 100);
+	ahead.block();
+	std::unique_ptr<CompiledGraph> live = song.compile(true, false);
+	REQUIRE(song.stream->pause());
+	std::swap(ahead.graph, live);
+	const int64_t until = song.stream->readTo(*song.links[0]);
+	REQUIRE(until > ahead.position);
+	size_t events = 0;
+	for (int b = 0; b < 20; ++b)
+	{
+		const int64_t start = ahead.position;
+		ahead.block(framesOf(b, true));
+		for (const ProcessEvent& event : *song.sources[0]->direct)
+		{
+			CHECK(event.parameterValue == static_cast<double>(start + event.offset));
+			CHECK(event.parameterValue >= static_cast<double>(until));
+			++events;
+		}
+	}
+	CHECK(events == static_cast<size_t>(((ahead.position - 1) / 50) - ((until - 1) / 50)));
 }
 
 TEST_CASE("a cycle that ends before what ran ahead jumps where it ends", "[unit]")

@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -105,6 +106,7 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::set<ObjectId>& queued)
 	{
 		std::map<ObjectId, KeptChain> chains;
+		std::map<ObjectId, Playback::ReadAhead> readers;
 		m_prefetchedChannels = 0;
 		// The input meter measures in the source node, which would show ahead of what is heard.
 		const bool on = prefetchLevel().has_value() && m_meterPosition != MeterPosition::Input;
@@ -112,6 +114,7 @@ namespace gnubase::engine
 		if (!on && queued.empty())
 		{
 			m_prefetchChains.clear();
+			m_playback.setReadAhead({});
 			return;
 		}
 
@@ -135,10 +138,16 @@ namespace gnubase::engine
 			chain.nodes.push_back(source);
 			bool split = false;
 			bool plugins = false;
+			bool postFader = false;
 			for (const RenderSlot& slot : channel.slots)
 			{
 				if (!slot.preFader)
+				{
+					// It gets its events from the source node in the same block.
+					postFader = true;
+					ahead = false;
 					continue;
+				}
 				const int node = slotNodes.at(slot.id);
 				chain.nodes.push_back(node);
 				split = split || splitOutput(slot);
@@ -165,11 +174,15 @@ namespace gnubase::engine
 				: std::make_shared<graph::PrefetchChain>(
 					  channels, prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize));
 			chains[channel.id].chain = chain.chain;
+			readers[channel.id] = {
+				[stream = m_prefetch, read = chain.chain] { return stream->readTo(*read); }, chain.chain->capacity};
 			const std::shared_ptr<ChannelState>& state = m_channelStates.at(channel.id);
 			if (state->prefetchedEvents.capacity() == 0)
 				state->prefetchedEvents = graph::EventBuffer(graph::g_maxEventsPerBlock);
 			chain.made = std::shared_ptr<const graph::EventBuffer>(state, &state->faderEvents);
 			chain.played = std::shared_ptr<graph::EventBuffer>(state, &state->prefetchedEvents);
+			if (postFader)
+				chain.direct = std::shared_ptr<graph::EventBuffer>(state, &state->pluginEvents);
 			if (auto* const strip = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(fader)].processor.get()))
 				strip->followsPrefetched();
 			desc.chains.push_back(std::move(chain));
@@ -204,6 +217,7 @@ namespace gnubase::engine
 		if (!desc.chains.empty())
 			desc.stream = m_prefetch;
 		m_prefetchChains = std::move(chains);
+		m_playback.setReadAhead(std::move(readers));
 	}
 
 	Json AudioEngine::prefetchStatus() const
@@ -213,7 +227,7 @@ namespace gnubase::engine
 		for (const graph::PrefetchLevel each : g_levels)
 			latencies[graph::toString(each)] = prefetchFrames(each);
 		return {{"level", level ? graph::toString(*level) : "off"}, {"latency", level ? prefetchFrames(*level) : 0},
-			{"channels", m_device ? m_prefetchedChannels : 0}, {"dropouts", m_prefetch->dropouts()},
+			{"channels", level && m_device ? m_prefetchedChannels : 0}, {"dropouts", m_prefetch->dropouts()},
 			{"latencies", std::move(latencies)}};
 	}
 }

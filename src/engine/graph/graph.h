@@ -511,7 +511,7 @@ namespace gnubase::engine::graph
 		void beginChain(Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
 		void endChain(Chain& chain, uint32_t frames) const noexcept;
 		// Adds a processed block to what ran ahead.
-		void push(const Chain& chain, uint32_t frames) const noexcept;
+		void push(const Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept;
 		// Audio thread: fills the prefetched nodes' buffers and events from their links for the next frames frames.
 		void pullLinks(uint32_t frames) const noexcept;
 		void mix(const Node& from, const std::vector<Tap>& taps, const InputDelay& delay, const Node& to,

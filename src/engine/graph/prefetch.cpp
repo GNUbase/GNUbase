@@ -70,6 +70,7 @@ namespace gnubase::engine::graph
 		timeline.block.position = 0;
 		timeline.block.tempo = 0.0;
 		timeline.limit = next;
+		timeline.epoch = m_epoch.load(std::memory_order_relaxed);
 		timeline.origin = position - static_cast<int64_t>(next);
 		if (steady > 0 && transport.playing && transport.segmentCount > 0)
 		{
@@ -173,6 +174,15 @@ namespace gnubase::engine::graph
 	{
 		return chain.epoch.load(std::memory_order_acquire) == epoch() &&
 			chain.head.load(std::memory_order_acquire) > next();
+	}
+
+	int64_t PrefetchStream::readTo(const PrefetchChain& chain) const noexcept
+	{
+		const uint64_t run = epoch();
+		if (chain.epoch.load(std::memory_order_acquire) != run)
+			return -1;
+		const int64_t position = chain.position.load(std::memory_order_acquire);
+		return chain.epoch.load(std::memory_order_acquire) == run && epoch() == run ? position : -1;
 	}
 
 	bool PrefetchStream::work() noexcept

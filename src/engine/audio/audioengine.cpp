@@ -45,15 +45,6 @@ namespace gnubase::engine
 	{
 		constexpr double g_maxCaptureSeconds = 600.0;
 		constexpr double g_cueSeconds = 2.0; // how far ahead the cue thread positions disk streams
-
-		// Playback::Cue::aheadBlocks: in how many of the device's blocks a chain that is as far ahead as it gets needs
-		// to read nothing.
-		uint64_t aheadBlocks(const graph::PrefetchStream& stream, const audio::Device* device)
-		{
-			const uint32_t block = device != nullptr ? device->format().blockSize : 0;
-			return block > 0 ? (stream.lead() + block - 1) / block : 0;
-		}
-
 		constexpr auto g_cueInterval = std::chrono::milliseconds(5);
 		constexpr auto g_activityInterval = std::chrono::milliseconds(100); // between two midi.activity runs
 		constexpr auto g_valuesInterval = std::chrono::milliseconds(40);    // between two automation.syncValues runs
@@ -380,8 +371,6 @@ namespace gnubase::engine
 		cue.enter = enter;
 		cue.playsOn = playsOn;
 		cue.starting = starting;
-		cue.ahead = m_prefetch->lead();
-		cue.aheadBlocks = aheadBlocks(*m_prefetch, m_device.get());
 		if (timecode)
 			placeAtTimecode(cue, position);
 		m_playback.cue(cue);
@@ -492,8 +481,6 @@ namespace gnubase::engine
 					m_sync.poll();
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
-					cue.ahead = m_prefetch->lead();
-					cue.aheadBlocks = aheadBlocks(*m_prefetch, m_device.get());
 					std::pair<uint64_t, time::Samples> chaseAnswer{
 						0, 0}; // the chase cued under the lock, answered after it
 					CuedChase* chase = nullptr;
@@ -5415,7 +5402,12 @@ namespace gnubase::engine
 				"its name "
 				"while it was open, the reason it can't be opened and whether it ran and restarts), while the engine "
 				"waits for it to return (see audio.reset); otherwise null. While a device is lost, device is the "
-				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null.",
+				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how audio "
+				"tracks' inserts are processed ahead of the device: level (the user setting audio.prefetch), latency "
+				"(how many frames ahead that is, 0 with off, and so how much later changes of these tracks are "
+				"heard), latencies (that of each level on this device), channels (on how many channels inserts may "
+				"run ahead now) and dropouts (the blocks of a channel that played silence because processing it "
+				"ahead took too long).",
 				noParameters(), statusSchema(), true},
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(

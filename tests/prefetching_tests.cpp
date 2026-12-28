@@ -148,10 +148,22 @@ namespace
 		run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", true}});
 	}
 
+	// A track with an insert before and one after its fader, whose automation the source node plays.
+	void addPostFader(Song& song)
+	{
+		const auto [track, channel] = song.addTrack({0}, 700, 90000);
+		song.insert(channel, "builtin:delay");
+		const ObjectId gain = song.insert(channel, "builtin:gainPan");
+		run(song.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 1}});
+		song.automate(track, {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}},
+			{{0, -12.0}, {1500, 3.0}, {2500, -6.0}, {5000, 0.0}});
+	}
+
 	std::vector<float> render(const char* level, int threads, bool cycle)
 	{
 		Song song;
 		arrange(song);
+		addPostFader(song);
 		song.setLevel(level);
 		song.engine.waitForPrefetch(true);
 		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 2));
@@ -220,6 +232,21 @@ TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks r
 	run(song.client, "settings.set", {{"key", "meter.position"}, {"value", "input"}});
 	CHECK(song.prefetch().at("channels") == 0);
 	run(song.client, "settings.reset", {{"key", "meter.position"}});
+	CHECK(song.prefetch().at("channels") == 1);
+
+	// An insert after the fader takes its events from the track's source node.
+	const ObjectId post = song.insert(channel, "builtin:gainPan");
+	CHECK(song.prefetch().at("channels") == 1);
+	run(song.client, "channel.set", {{"channel", channel}, {"preFaderSlots", 1}});
+	CHECK(song.prefetch().at("channels") == 0);
+	run(song.client, "plugin.remove", {{"slot", post}});
+	CHECK(song.prefetch().at("channels") == 1);
+
+	song.setLevel("off");
+	status = song.prefetch();
+	CHECK(status.at("latency") == 0);
+	CHECK(status.at("channels") == 0);
+	song.setLevel("low");
 	CHECK(song.prefetch().at("channels") == 1);
 
 	run(song.client, "plugin.remove", {{"slot", slot}});
@@ -327,4 +354,93 @@ TEST_CASE("a stop and a locate apply at once while inserts run ahead", "[integra
 		[](float sample) { return sample == 0.0f; }));
 	for (size_t i = located; i < located + fade; ++i)
 		CHECK(std::abs(samples[i] - samples[i - 1]) < 0.01f);
+}
+
+namespace
+{
+	// Events that play the same start of the clip one after the other, on a track with an insert and one without.
+	void repeat(Song& song, int64_t length, int count)
+	{
+		std::vector<int64_t> positions(static_cast<size_t>(count));
+		for (size_t i = 0; i < positions.size(); ++i)
+			positions[i] = static_cast<int64_t>(i) * length;
+		song.insert(song.addTrack(positions, 0, length).second, "builtin:gainPan");
+		song.addTrack(positions, 0, length);
+	}
+}
+
+TEST_CASE("events that repeat a clip and short cycles don't run out of voices ahead of the device", "[integration]")
+{
+	const auto [length, right] = GENERATE(std::pair<int64_t, int64_t>(4000, 0), std::pair<int64_t, int64_t>(1000, 0),
+		std::pair<int64_t, int64_t>(4000, 5000), std::pair<int64_t, int64_t>(60000, 5000));
+	CAPTURE(length, right);
+	// More than 16 events, the voices of a track.
+	const int64_t frames = right > 0 ? 60000 : 24 * length;
+	const auto play = [length = length, right = right, frames](const char* level)
+	{
+		Song song;
+		repeat(song, length, static_cast<int>(120000 / length));
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		if (right > 0)
+			run(song.client, "transport.set", {{"left", 0}, {"right", right}, {"cycle", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", frames}});
+		CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+		return song.captured(frames);
+	};
+	const std::vector<float> reference = play("off");
+	CHECK(reference[100] != 0.0f);
+	CHECK(play("extra") == reference);
+}
+
+TEST_CASE("repeated events and short cycles play without a gap on a running device", "[integration][realtime]")
+{
+	const bool cycle = GENERATE(false, true);
+	CAPTURE(cycle);
+	Song song;
+	repeat(song, 4000, 30);
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	if (cycle)
+		run(song.client, "transport.set", {{"left", 0}, {"right", 5000}, {"cycle", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.start");
+	song.playUntil(100000);
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
+	const std::vector<float> samples = song.captured(100000);
+	int64_t wrong = 0;
+	for (size_t i = 0; i < samples.size(); ++i)
+	{
+		const auto position = static_cast<int64_t>(i) % (cycle ? 5000 : 120000);
+		wrong += samples[i] != 2.0f * ramp(position % 4000) ? 1 : 0;
+	}
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("events soon after a new position play from their start while inserts run ahead", "[integration][realtime]")
+{
+	Song song;
+	song.insert(song.addTrack({0}, 0, 40000).second, "builtin:gainPan");
+	std::vector<int64_t> positions;
+	for (int64_t i = 1; i <= 8; ++i)
+		positions.push_back(i * 100000);
+	song.insert(song.addTrack(positions, 70000, 20000).second, "builtin:gainPan");
+	song.setLevel("extra");
+	song.engine.waitForPrefetch(true);
+	run(song.client, "transport.play");
+	run(song.client, "audio.start");
+	song.playUntil(6000);
+	for (const int64_t position : positions)
+	{
+		run(song.client, "transport.locate", {{"position", position - 3000}});
+		song.playUntil(song.played() + 8000);
+	}
+	run(song.client, "transport.stop");
+	run(song.client, "transport.locate", {{"position", positions[0] - 3000}});
+	run(song.client, "transport.play");
+	song.playUntil(song.played() + 8000);
+	run(song.client, "audio.stop");
+	CHECK(run(song.client, "audio.get").at("playbackDropouts") == 0);
 }

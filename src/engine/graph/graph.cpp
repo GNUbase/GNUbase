@@ -598,6 +598,15 @@ namespace gnubase::engine::graph
 
 		// How long what ran ahead fades out where playback stops or goes elsewhere, in seconds.
 		constexpr double g_restartFade = 0.005;
+
+		// Where playback goes on after the block, for PrefetchChain::position.
+		int64_t positionAfter(const TransportBlock& transport) noexcept
+		{
+			if (!transport.playing || transport.segmentCount == 0)
+				return -1;
+			const TransportSegment& last = transport.segments[transport.segmentCount - 1];
+			return last.position + last.frames;
+		}
 	}
 
 	// One parallel cycle: which nodes are ready, how many senders each still waits for, and what nodes cost.
@@ -1545,6 +1554,13 @@ namespace gnubase::engine::graph
 		EventBuffer* const played = chain.desc.played.get();
 		if (played != nullptr)
 			played->clear();
+		if (EventBuffer* const direct = chain.desc.direct.get(); direct != nullptr)
+		{
+			if (chain.frames == 0)
+				direct->clear(); // the last block's
+			else
+				direct->delay(frames - chain.frames);
+		}
 		if (chain.silent)
 		{
 			for (int c = 0; c < link.channels; ++c)
@@ -1574,13 +1590,14 @@ namespace gnubase::engine::graph
 				for (const ProcessEvent& event : *chain.desc.made)
 					played->add(event);
 			link.eventsTail.store(link.eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
+			link.position.store(positionAfter(chain.transport), std::memory_order_release);
 			link.head.store(next + frames, std::memory_order_release);
 			link.epoch.store(m_stream->epoch(), std::memory_order_release);
 			link.claimed.store(false, std::memory_order_release);
 			return;
 		}
 		if (chain.frames > 0)
-			push(chain, chain.frames);
+			push(chain, chain.frames, chain.transport);
 		if (chain.claimed)
 			link.claimed.store(false, std::memory_order_release);
 		const auto from = static_cast<uint32_t>(next % link.capacity);
@@ -1606,7 +1623,7 @@ namespace gnubase::engine::graph
 		link.eventsTail.store(read, std::memory_order_release);
 	}
 
-	void CompiledGraph::push(const Chain& chain, uint32_t frames) const noexcept
+	void CompiledGraph::push(const Chain& chain, uint32_t frames, const TransportBlock& transport) const noexcept
 	{
 		PrefetchChain& link = *chain.desc.chain;
 		const Node& last = m_nodes[static_cast<size_t>(chain.desc.nodes.back())];
@@ -1631,6 +1648,7 @@ namespace gnubase::engine::graph
 					link.events[written++ % link.events.size()] = {head + event.offset, event};
 			link.eventsHead.store(written, std::memory_order_release);
 		}
+		link.position.store(positionAfter(transport), std::memory_order_release);
 		link.head.store(head + frames, std::memory_order_release);
 	}
 
@@ -1651,12 +1669,17 @@ namespace gnubase::engine::graph
 			const PrefetchChain& link = *chain.desc.chain;
 			const uint64_t next = m_stream->next();
 			const uint64_t head = link.head.load(std::memory_order_acquire);
-			return chain.desc.ahead && link.epoch.load(std::memory_order_acquire) == m_stream->epoch() &&
-				head >= next &&
-				head + frames <= std::min(next + std::min(m_stream->lead(), link.capacity), m_stream->limit()) &&
+			const uint64_t epoch = m_stream->epoch();
+			if (!chain.desc.ahead || link.epoch.load(std::memory_order_acquire) != epoch ||
+				m_stream->timelineEpoch() != epoch || head < next ||
+				head + frames > std::min(next + std::min(m_stream->lead(), link.capacity), m_stream->limit()) ||
 				link.eventsHead.load(std::memory_order_acquire) - link.eventsTail.load(std::memory_order_acquire) +
-					g_maxEventsPerBlock <=
-				link.events.size();
+						g_maxEventsPerBlock >
+					link.events.size())
+				return false;
+			const Processor* const source = m_nodes[static_cast<size_t>(chain.desc.nodes.front())].processor;
+			TransportSegment segment;
+			return source == nullptr || source->readyAhead(m_stream->transportAt(head, frames, segment));
 		};
 		// Another thread may take the chain chosen first, but each time it does, that one has work.
 		for (size_t attempt = 0; attempt < m_chains.size(); ++attempt)
@@ -1686,7 +1709,7 @@ namespace gnubase::engine::graph
 					m_stream->transportAt(link.head.load(std::memory_order_relaxed), frames, segment);
 				for (const int node : furthest->desc.nodes)
 					runNode(static_cast<size_t>(node), frames, transport, node != furthest->desc.nodes.front());
-				push(*furthest, frames);
+				push(*furthest, frames, transport);
 			}
 			link.claimed.store(false, std::memory_order_release);
 			if (still)

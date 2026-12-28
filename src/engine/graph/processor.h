@@ -125,6 +125,11 @@ namespace gnubase::engine::graph
 		// again then (ModulationPlayer). 0 while a plugin loads them, when a modulator sends it none.
 		virtual uint64_t settingsSerial() const noexcept { return 1; }
 
+		// A prefetch thread, before it processes the block at transport ahead of the device, maybe while another one is
+		// in process: whether everything the block plays is there, such as what is read from disk. Otherwise the block
+		// waits, until the device needs it at the latest.
+		virtual bool readyAhead(const TransportBlock& /*transport*/) const noexcept { return true; }
+
 		// Audio thread. Forgets the past without reallocating: clears delay lines, filter states and voices. The
 		// parameters keep their values. For hosts that must not let earlier audio ring on, e.g. after a locate.
 		virtual void reset() noexcept {}
