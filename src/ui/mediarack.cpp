@@ -2,6 +2,7 @@
 #include "ui/mediarack.h"
 
 #include "platform/text.h"
+#include "ui/collectionmenu.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -15,6 +16,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <iterator>
 #include <locale>
@@ -30,9 +33,9 @@ namespace gnubase::ui
 
 	namespace
 	{
-		constexpr std::array<Rml::EventId, 7> g_events = {Rml::EventId::Click, Rml::EventId::Dblclick,
-			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Dragstart, Rml::EventId::Dragend,
-			Rml::EventId::Keydown};
+		constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Click, Rml::EventId::Dblclick,
+			Rml::EventId::Change, Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragstart,
+			Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Keydown};
 
 		constexpr int g_shownFiles = 500;                 // rows; the message line says how many more there are
 		constexpr int64_t g_wholeFile = int64_t{1} << 48; // audition.start stops at the file's end
@@ -40,7 +43,7 @@ namespace gnubase::ui
 		constexpr const char* g_localPreviewSetting = "transport.playbackToggleLocalPreview";
 		constexpr std::array<const char*, 3> g_filterAttributes = {"category", "style", "key"};
 
-		// The Home page's tiles and the pages they open.
+		// The Home page's tiles and the pages they open (reference manual p. 762).
 		struct Tile
 		{
 			const char* id;
@@ -48,20 +51,51 @@ namespace gnubase::ui
 			const char* help;
 		};
 
-		constexpr std::array<Tile, 6> g_tiles = {{
+		constexpr std::array<Tile, 7> g_tiles = {{
 			{"instruments", "mediaRack.instruments", "mediaRack.instrumentsHelp"},
 			{"effects", "mediaRack.effects", "mediaRack.effectsHelp"},
 			{"library", "mediaRack.library", "mediaRack.libraryHelp"},
-			{"trackPresets", "mediaRack.trackPresets", "mediaRack.trackPresetsHelp"},
+			{"presets", "mediaRack.presets", "mediaRack.presetsHelp"},
+			{"userPresets", "mediaRack.userPresets", "mediaRack.userPresetsHelp"},
 			{"favorites", "mediaRack.favorites", "mediaRack.favoritesHelp"},
 			{"browser", "mediaRack.browser", "mediaRack.browserHelp"},
 		}};
 
+		// The Presets page's tiles and where they go (pp. 762, 802-804): a page, and for the library's files the
+		// media type they show.
+		struct PresetTile
+		{
+			const char* id;
+			const char* text; // in the string table
+			const char* help;
+			const char* page; // a page name, as a tile's page attribute has it
+			const char* type; // the media type, empty for a page of its own
+		};
+
+		constexpr std::array<PresetTile, 5> g_presetTiles = {{
+			{"trackPresets", "mediaRack.trackPresets", "mediaRack.trackPresetsHelp", "trackPresets", ""},
+			{"pluginPresets", "mediaRack.pluginPresets", "mediaRack.pluginPresetsHelp", "library", "pluginpreset"},
+			{"stripPresets", "mediaRack.stripPresets", "mediaRack.stripPresetsHelp", "library", "strippreset"},
+			{"fxChainPresets", "mediaRack.fxChainPresets", "mediaRack.fxChainPresetsHelp", "library", "fxchainpreset"},
+			{"patterns", "mediaRack.patterns", "mediaRack.patternsHelp", "library", "pattern"},
+		}};
+
 		// The class of the rack's root for a page (page-library and so on), which the style sheet shows the page's
-		// controls by; the names of the pages after Home are the tiles' ids, in their order.
+		// controls by.
 		std::string pageName(size_t page)
 		{
-			return page == 0 ? "home" : g_tiles.at(page - 1).id;
+			constexpr std::array<const char*, 9> names = {"home", "instruments", "effects", "library", "presets",
+				"trackPresets", "userPresets", "favorites", "browser"};
+			return names.at(page);
+		}
+
+		// A page by the name a tile's page attribute has.
+		MediaRack::Page pageOf(const std::string& name)
+		{
+			for (size_t i = 0; i < 9; ++i)
+				if (name == pageName(i))
+					return static_cast<MediaRack::Page>(i);
+			return MediaRack::Page::Home;
 		}
 
 		std::string encode(const std::string& text)
@@ -116,6 +150,7 @@ namespace gnubase::ui
 			case MediaItem::Kind::Effect:
 				return "effect";
 			case MediaItem::Kind::TrackPreset:
+			case MediaItem::Kind::FxChainPreset:
 				return "preset";
 			default:
 				return "folder";
@@ -141,12 +176,43 @@ namespace gnubase::ui
 			return std::nullopt;
 		}
 
+		// Whether an item can be inserted into the project or dragged out of the rack (p. 769).
+		bool insertable(const MediaItem& item)
+		{
+			switch (item.kind)
+			{
+			case MediaItem::Kind::File:
+				return item.type == "audio" || item.type == "midi" || item.type == "midiloop";
+			case MediaItem::Kind::Folder:
+				return false;
+			default:
+				return true;
+			}
+		}
+
+		// Whether a file is a loop of slices (.rx2, .rex, .rcy): it plays at its own tempo, so the previewer's
+		// tempo options and selection ranges don't apply to it.
+		bool isLoopFile(const std::string& path)
+		{
+			const std::string extension = text::asciiLower(std::filesystem::u8path(path).extension().u8string());
+			return extension == ".rx2" || extension == ".rex" || extension == ".rcy";
+		}
+
 		// The button that was clicked, whose icon may be the target.
 		const Rml::Element* buttonOf(const Rml::Element* element)
 		{
 			while (element != nullptr && element->GetTagName() != "button" && element->GetTagName() != "menuitem")
 				element = element->GetParentNode();
 			return element;
+		}
+
+		// Whether the event's target is the previewer's waveform.
+		bool onWave(const Rml::Element* target, const Rml::Element* wave)
+		{
+			for (const Rml::Element* at = target; at != nullptr; at = at->GetParentNode())
+				if (at == wave)
+					return true;
+			return false;
 		}
 	}
 
@@ -181,14 +247,23 @@ namespace gnubase::ui
 			button("media-scan", "mediaRack.scan", R"(type="toggle")") + button("media-rescan", "mediaRack.rescan") +
 			R"(</div><div id="media-message" class="media-message"/><div id="media-tiles" class="media-tiles"/>)"
 			R"(<listview id="media-list" class="media-list" multiple contextmenu="media-list-menu"/>)"
-			R"(<div class="toolbar media-previewer">)" +
+			R"(<div class="media-previewer"><div class="media-wave-row"><waveform id="media-wave" class="media-wave"/>)"
+			R"(<div id="media-selection" class="media-selection"/></div><div class="toolbar">)" +
 			icon("media-play", "mediaRack.preview", "transport-play.svg", "") +
 			icon("media-loop", "mediaRack.loop", "transport-loop.svg", R"(type="toggle")") +
 			R"(<slider id="media-level" min="0" max="1" default="1" value="1" title=")" + text("mediaRack.level") +
-			R"("/>)" + button("media-auto-play", "mediaRack.autoPlay", R"(type="toggle")") + "</div></div>";
+			R"("/>)" + button("media-auto-play", "mediaRack.autoPlay", R"(type="toggle")") +
+			button("media-wait", "mediaRack.waitForPlay", R"(type="toggle")") +
+			button("media-link-tempo", "mediaRack.linkTempo", R"(type="toggle")") +
+			R"(<valuefield id="media-transpose" min="-24" max="24" step="1" decimals="0" value="0" title=")" +
+			text("mediaRack.transpose") + R"(" unit=")" + text("mediaRack.semitones") + R"("/>)" +
+			button("media-half", "mediaRack.halfSpeed", R"(type="toggle")") +
+			button("media-double", "mediaRack.doubleSpeed", R"(type="toggle")") + "</div></div></div>";
 		element.SetInnerRML(rml);
 		Rml::Element* root = element.GetFirstChild();
 		m_root = root->GetObserverPtr();
+		if (Rml::Element* wave = root->GetElementById("media-wave"))
+			m_wave = wave->GetObserverPtr();
 		for (const Rml::EventId id : g_events)
 			root->AddEventListener(id, this);
 		// The menus go into the document's body, as menus must (docs/features/widgets.md).
@@ -221,6 +296,12 @@ namespace gnubase::ui
 				if (m_place.page == Page::Instruments || m_place.page == Page::Effects)
 					refresh();
 			}));
+		m_subscriptions.push_back(binding.on("track.presetsChanged",
+			[this](const engine::Event&)
+			{
+				if (m_place.page == Page::TrackPresets || m_place.page == Page::UserPresets)
+					refresh();
+			}));
 		m_subscriptions.push_back(binding.on("audition.changed",
 			[this](const engine::Event& event)
 			{
@@ -228,10 +309,35 @@ namespace gnubase::ui
 					event.data.at("mode") == "play" ? event.data.value("file", std::string()) : std::string();
 				showPreview();
 			}));
+		// Wait for Project Play (p. 784): the transport's play and stop go with the previewer's, when its playing
+		// state changes, not for a locate or the cycle and punch buttons.
+		m_subscriptions.push_back(binding.on("transport.changed",
+			[this](const engine::Event& event)
+			{
+				const bool playing = event.data.value("playing", false);
+				const bool changed = playing != m_transportPlaying;
+				m_transportPlaying = playing;
+				if (!m_waitForPlay || !changed)
+					return;
+				if (playing)
+				{
+					if (m_previewing.empty())
+						preview();
+				}
+				else if (!m_previewing.empty())
+				{
+					stopPreview();
+				}
+			}));
 		m_subscriptions.push_back(binding.on("job.finished",
 			[this](const engine::Event& event)
 			{
 				const Json& job = event.data.at("job");
+				if (job.at("kind") == "audioFile.peaks")
+				{
+					waveJobEnded(job);
+					return;
+				}
 				if (job.at("kind") != "mediaLibrary.scan")
 					return;
 				if (job.at("state") == "failed")
@@ -254,6 +360,12 @@ namespace gnubase::ui
 				return;
 			m_loop = value.value("loop", false);
 			m_autoPlay = value.value("autoPlay", false);
+			m_waitForPlay = value.value("waitForPlay", false);
+			m_linkTempo = value.value("linkTempo", false);
+			if (m_linkTempo)
+				m_selection.reset(); // selection ranges don't apply to Link to Project Tempo (p. 785)
+			m_speed = value.value("speed", 1.0);
+			m_transpose = value.value("transpose", 0.0);
 			m_level = value.value("level", 1.0);
 			showPreview();
 		};
@@ -286,6 +398,16 @@ namespace gnubase::ui
 	{
 		if (!m_previewing.empty())
 			m_binding.send("audition.stop");
+		if (m_waveJob != 0)
+		{
+			try
+			{
+				m_binding.send("job.cancel", {{"job", m_waveJob}});
+			}
+			catch (const std::exception&) // NOLINT(bugprone-empty-catch): nothing to do about it while it goes
+			{
+			}
+		}
 		for (const auto& menu : {m_menu, m_tileMenu})
 			if (menu)
 			{
@@ -304,6 +426,76 @@ namespace gnubase::ui
 		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root)
 			return;
+		// The waveform's selection range (p. 785): a drag on it selects, the handles at its edges adjust it, and a
+		// range dragged away leaves none. RmlUi's drag events keep the mouse on the waveform when it leaves it.
+		if (Rml::Element* wave = m_wave.get(); wave != nullptr && onWave(target, wave) &&
+			(event == Rml::EventId::Mousedown || event == Rml::EventId::Mouseup || event == Rml::EventId::Drag ||
+				event == Rml::EventId::Dragstart || event == Rml::EventId::Dragend))
+		{
+			const auto x = event.GetParameter<float>("mouse_x", 0.0F);
+			const auto finish = [&]
+			{
+				m_waveDown = false;
+				if (m_selection && m_selection->second - m_selection->first < 1)
+					m_selection.reset(); // dragged both handles away: no range
+				showSelection();
+				showPreview();
+				if (m_autoPlay && m_selection)
+					preview();
+			};
+			const bool playable = [&]
+			{
+				const std::vector<MediaItem> items = selected();
+				return !items.empty() && items.front().kind == MediaItem::Kind::File && items.front().type == "audio" &&
+					!m_linkTempo && !isLoopFile(items.front().id);
+			}();
+			if (event == Rml::EventId::Mousedown)
+			{
+				if (event.GetParameter<int>("button", 0) != 0 || !playable)
+					return;
+				m_waveDown = true;
+				m_waveX = (static_cast<double>(x) - wave->GetAbsoluteLeft()) / waveDpRatio();
+				m_waveEdge = 0;
+				const double width = wave->GetClientWidth() / waveDpRatio();
+				if (m_selection && m_waveFrames > 0 && width > 0.0)
+				{
+					const double left =
+						static_cast<double>(m_selection->first) * width / static_cast<double>(m_waveFrames);
+					const double right =
+						static_cast<double>(m_selection->second) * width / static_cast<double>(m_waveFrames);
+					if (std::abs(m_waveX - left) <= 6.0 && std::abs(m_waveX - right) > 6.0)
+						m_waveEdge = -1;
+					else if (std::abs(m_waveX - right) <= 6.0 && std::abs(m_waveX - left) > 6.0)
+						m_waveEdge = 1;
+				}
+				if (m_waveEdge == 0)
+					m_selection = {waveFrameAt(x), waveFrameAt(x)};
+			}
+			else if (event == Rml::EventId::Drag && m_waveDown && m_selection)
+			{
+				const int64_t frame = waveFrameAt(x);
+				if (m_waveEdge == 0)
+				{
+					const int64_t from =
+						waveFrameAt(static_cast<float>((m_waveX * waveDpRatio()) + wave->GetAbsoluteLeft()));
+					m_selection = {std::min(from, frame), std::max(from, frame)};
+				}
+				else if (m_waveEdge < 0)
+				{
+					m_selection->first = std::min(frame, m_selection->second - 1);
+				}
+				else
+				{
+					m_selection->second = std::max(frame, m_selection->first + 1);
+				}
+				showSelection();
+			}
+			else if ((event == Rml::EventId::Mouseup || event == Rml::EventId::Dragend) && m_waveDown)
+			{
+				finish();
+			}
+			return;
+		}
 		const std::optional<size_t> row = rowOf(target);
 		if (event == Rml::EventId::Click)
 		{
@@ -347,7 +539,7 @@ namespace gnubase::ui
 						[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }))
 					open(items.front());
 				else
-					m_actions.insert(items);
+					insertItems(items);
 			}
 		}
 		else if (event == Rml::EventId::Mousedown)
@@ -380,7 +572,7 @@ namespace gnubase::ui
 				}
 			}
 			m_dragged.erase(std::remove_if(m_dragged.begin(), m_dragged.end(),
-								[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }),
+								[](const MediaItem& item) { return !insertable(item); }),
 				m_dragged.end());
 		}
 		else if (event == Rml::EventId::Dragstart)
@@ -399,8 +591,21 @@ namespace gnubase::ui
 	{
 		if (target.HasAttribute("page"))
 		{
-			const auto page = target.GetAttribute<int>("page", 0);
-			go({static_cast<Page>(page), {}, m_strings.text(g_tiles.at(static_cast<size_t>(page) - 1).text)});
+			const auto page = target.GetAttribute<Rml::String>("page", "home");
+			const auto type = target.GetAttribute<Rml::String>("type", "");
+			const Tile* tile = nullptr;
+			for (const Tile& each : g_tiles)
+				if (page == each.id)
+					tile = &each;
+			if (tile == nullptr)
+				for (const PresetTile& each : g_presetTiles)
+					if (page == each.page && (type.empty() || type == each.type))
+					{
+						goLater({pageOf(page), {}, m_strings.text(each.text), type});
+						return;
+					}
+			if (tile != nullptr)
+				goLater({pageOf(page), {}, m_strings.text(tile->text), type});
 		}
 		else if (target.HasAttribute("folder"))
 		{
@@ -408,7 +613,7 @@ namespace gnubase::ui
 			for (const MediaItem& favorite : m_favorites)
 				if (favorite.id == folder)
 				{
-					go({Page::Library, folder, favorite.name});
+					goLater({Page::Library, folder, favorite.name, {}});
 					break;
 				}
 		}
@@ -424,11 +629,11 @@ namespace gnubase::ui
 		{
 			// The folder around the one shown is the engine's to know: mediaLibrary.browse named it.
 			const auto parent = m_root->GetAttribute<Rml::String>("parent", "");
-			go({Page::Browser, parent, parent.empty() ? m_strings.text("mediaRack.browser") : parent});
+			go({Page::Browser, parent, parent.empty() ? m_strings.text("mediaRack.browser") : parent, {}});
 		}
 		else if (id == "media-results")
 		{
-			go({Page::Library, {}, m_strings.text("mediaRack.library")});
+			go({Page::Library, {}, m_strings.text("mediaRack.library"), {}});
 		}
 		else if (id == "media-search-reset")
 		{
@@ -469,8 +674,7 @@ namespace gnubase::ui
 		}
 		else if (id == "media-insert")
 		{
-			if (const std::vector<MediaItem> items = selected(); !items.empty())
-				m_actions.insert(items);
+			insertItems(selected());
 		}
 		else if (id == "media-edit-attributes")
 		{
@@ -497,7 +701,7 @@ namespace gnubase::ui
 			m_search = event.GetParameter<Rml::String>("value", "");
 			// From the pages without rows of their own, the search is for the library's files.
 			if (!m_search.empty() && (m_place.page == Page::Home || m_place.page == Page::Favorites))
-				go({Page::Library, {}, m_strings.text("mediaRack.library")});
+				go({Page::Library, {}, m_strings.text("mediaRack.library"), {}});
 			else
 				refresh();
 		}
@@ -506,6 +710,7 @@ namespace gnubase::ui
 			if (const auto value = event.GetParameter<Rml::String>("value", ""); value != m_type)
 			{
 				m_type = value;
+				m_place.type.clear(); // a preset page's type gives way to the one chosen
 				refresh();
 			}
 		}
@@ -540,10 +745,58 @@ namespace gnubase::ui
 			m_autoPlay = event.GetParameter("value", false);
 			savePreview();
 		}
+		else if (id == "media-wait")
+		{
+			m_waitForPlay = event.GetParameter("value", false);
+			savePreview();
+			// A transport that already plays starts the preview now.
+			m_binding.send("transport.get", Json::object(),
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || !result.ok())
+						return;
+					const bool playing = result.value.value("playing", false);
+					m_transportPlaying = playing;
+					if (m_waitForPlay && playing && m_previewing.empty())
+						preview();
+				});
+		}
+		else if (id == "media-link-tempo")
+		{
+			m_linkTempo = event.GetParameter("value", false);
+			if (m_linkTempo)
+				m_selection.reset(); // selection ranges can't be used with Link to Project Tempo (p. 785)
+			savePreview();
+			showSelection();
+			if (!m_previewing.empty())
+				play(m_previewing);
+		}
+		else if (id == "media-half" || id == "media-double")
+		{
+			const bool on = event.GetParameter("value", false);
+			if (id == "media-half")
+				m_speed = on ? 0.5 : 1.0;
+			else
+				m_speed = on ? 2.0 : 1.0;
+			savePreview();
+			showPreview();
+			if (!m_previewing.empty())
+				play(m_previewing);
+		}
+		else if (id == "media-transpose")
+		{
+			m_transpose = std::clamp(static_cast<double>(event.GetParameter<float>("value", 0.0F)), -24.0, 24.0);
+			savePreview();
+			if (!m_previewing.empty())
+				play(m_previewing);
+		}
 		else if (id == "media-level")
 		{
 			m_level = std::clamp(static_cast<double>(event.GetParameter<float>("value", 1.0F)), 0.0, 1.0);
 			savePreview();
+			// The level changes what already plays, without restarting it (p. 784).
+			if (!m_previewing.empty())
+				send("audition.setLevel", {{"level", m_level}});
 		}
 		else if (id == "media-list")
 		{
@@ -570,6 +823,21 @@ namespace gnubase::ui
 		m_place = std::move(place);
 		showPlace();
 		refresh();
+	}
+
+	void MediaRack::goLater(Place place)
+	{
+		if (!m_actions.later)
+		{
+			go(std::move(place));
+			return;
+		}
+		m_actions.later(
+			[this, alive = std::weak_ptr<bool>(m_alive), place = std::move(place)]() mutable
+			{
+				if (!alive.expired())
+					go(std::move(place));
+			});
 	}
 
 	void MediaRack::back()
@@ -604,12 +872,21 @@ namespace gnubase::ui
 		switch (m_place.page)
 		{
 		case Page::Home:
+		case Page::Presets:
 			++m_asked; // an answer still on its way isn't for this page
 			showTiles();
 			break;
 		case Page::Instruments:
 		case Page::Effects:
 			ask("plugins.get", Json::object(), [this](const Json& plugins) { showPlugins(plugins); });
+			break;
+		case Page::UserPresets:
+			ask("track.presets", Json::object(),
+				[this](const Json& result)
+				{
+					ask("channel.fxChainPresets", Json::object(),
+						[this, presets = result](const Json& chains) { showUserPresets(presets, chains); });
+				});
 			break;
 		case Page::TrackPresets:
 			ask("track.presets", Json::object(),
@@ -645,8 +922,11 @@ namespace gnubase::ui
 				{"text", m_search}, {"limit", g_shownFiles}, {"count", g_filterAttributes}, {"filters", Json::array()}};
 			if (!m_place.folder.empty())
 				parameters["folder"] = m_place.folder;
-			if (!m_type.empty())
-				parameters["types"] = Json::array({m_type});
+			const std::string shown = !m_place.type.empty() ? m_place.type : m_type;
+			if (!shown.empty())
+				parameters["types"] = Json::array({shown});
+			else if (m_place.folder.empty())
+				parameters["types"] = Json::array({"audio", "midi", "midiloop"});
 			for (const auto& [attribute, value] : m_filters)
 				parameters["filters"].push_back({{"attribute", attribute}, {"values", Json::array({value})}});
 			ask("mediaLibrary.search", parameters, [this](const Json& found) { showSearch(found); });
@@ -655,15 +935,31 @@ namespace gnubase::ui
 		}
 	}
 
+	// The media types of the Show Media Types selector (p. 781) and their names in the string table.
+	constexpr std::array<std::pair<const char*, const char*>, 10> g_typeNames = {{
+		{"audio", "mediaRack.audioFiles"},
+		{"midi", "mediaRack.midiFiles"},
+		{"midiloop", "mediaRack.midiLoops"},
+		{"pattern", "mediaRack.patterns"},
+		{"trackpreset", "mediaRack.trackPresets"},
+		{"pluginpreset", "mediaRack.pluginPresets"},
+		{"strippreset", "mediaRack.stripPresets"},
+		{"fxchainpreset", "mediaRack.fxChainPresets"},
+		{"video", "mediaRack.videoFiles"},
+		{"project", "mediaRack.projects"},
+	}};
+
 	void MediaRack::showSearch(const Json& found)
 	{
 		if (!m_root)
 			return;
 		if (Rml::Element* types = m_root->GetElementById("media-type"))
-			widgets::fill(*types,
-				{{"", m_strings.text("mediaRack.allTypes")}, {"audio", m_strings.text("mediaRack.audioFiles")},
-					{"midi", m_strings.text("mediaRack.midiFiles")}},
-				m_type);
+		{
+			widgets::Options options = {{"", m_strings.text("mediaRack.allTypes")}};
+			for (const auto& [type, name] : g_typeNames)
+				options.emplace_back(type, m_strings.text(name));
+			widgets::fill(*types, options, !m_place.type.empty() ? m_place.type : m_type);
+		}
 		for (const char* attribute : g_filterAttributes)
 		{
 			Rml::Element* list = m_root->GetElementById(std::string("media-filter-") + attribute);
@@ -735,11 +1031,37 @@ namespace gnubase::ui
 			if (instruments && item.id.rfind(builtin, 0) == 0)
 				item.id.erase(0, builtin.size());
 			item.name = plugin.at("name").get<std::string>();
-			item.detail = plugin.value("vendor", std::string());
+			// The format before the vendor: a plugin installed in several formats is in the list once for each (#3165).
+			const auto vendor = plugin.value("vendor", std::string());
+			item.detail = pluginFormatName(m_strings, plugin.value("format", std::string()));
+			item.detail += (item.detail.empty() || vendor.empty() ? "" : ", ") + vendor;
 			items.push_back(std::move(item));
 		}
 		std::sort(items.begin(), items.end(),
 			[](const MediaItem& a, const MediaItem& b) { return text::asciiLower(a.name) < text::asciiLower(b.name); });
+		items = named(std::move(items));
+		const size_t total = items.size();
+		showItems(std::move(items), total);
+	}
+
+	void MediaRack::showUserPresets(const Json& trackPresets, const Json& fxChains)
+	{
+		// The user's own presets (p. 762): the track presets and the FX chain presets of the settings folder.
+		std::vector<MediaItem> items;
+		for (const Json& preset : trackPresets.at("presets"))
+		{
+			MediaItem item;
+			item.kind = MediaItem::Kind::TrackPreset;
+			item.id = item.name = preset.at("name").get<std::string>();
+			items.push_back(std::move(item));
+		}
+		for (const Json& preset : fxChains.at("presets"))
+		{
+			MediaItem item;
+			item.kind = MediaItem::Kind::FxChainPreset;
+			item.id = item.name = preset.at("name").get<std::string>();
+			items.push_back(std::move(item));
+		}
 		items = named(std::move(items));
 		const size_t total = items.size();
 		showItems(std::move(items), total);
@@ -775,10 +1097,15 @@ namespace gnubase::ui
 			return;
 		std::string rml;
 		if (m_place.page == Page::Home)
-			for (size_t i = 0; i < g_tiles.size(); ++i)
-				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(g_tiles.at(i).id) + R"(" page=")" +
-					std::to_string(i + 1) + R"(" help=")" + encode(m_strings.text(g_tiles.at(i).help)) + R"(">)" +
-					encode(m_strings.text(g_tiles.at(i).text)) + "</button>";
+			for (const Tile& tile : g_tiles)
+				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(tile.id) + R"(" page=")" +
+					std::string(tile.id) + R"(" help=")" + encode(m_strings.text(tile.help)) + R"(">)" +
+					encode(m_strings.text(tile.text)) + "</button>";
+		else if (m_place.page == Page::Presets)
+			for (const PresetTile& each : g_presetTiles)
+				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(each.id) + R"(" page=")" +
+					std::string(each.page) + R"(" type=")" + std::string(each.type) + R"(" help=")" +
+					encode(m_strings.text(each.help)) + R"(">)" + encode(m_strings.text(each.text)) + "</button>";
 		else if (m_place.page == Page::Favorites)
 			for (const MediaItem& favorite : m_favorites)
 				rml += R"(<button class="media-tile favorite" contextmenu="media-favorite-menu" folder=")" +
@@ -793,7 +1120,7 @@ namespace gnubase::ui
 	{
 		if (!m_root)
 			return;
-		for (size_t page = 0; page <= g_tiles.size(); ++page)
+		for (size_t page = 0; page < 9; ++page)
 			m_root->SetClass("page-" + pageName(page), page == static_cast<size_t>(m_place.page));
 		if (Rml::Element* place = m_root->GetElementById("media-place"))
 			place->SetInnerRML(encode(m_place.name));
@@ -810,6 +1137,9 @@ namespace gnubase::ui
 		Rml::Element* list = m_root ? m_root->GetElementById("media-list") : nullptr;
 		if (list == nullptr)
 			return;
+		// The pages that list rows hide the tiles, so their stale ones go: a tile's click must not find one hidden.
+		if (Rml::Element* tiles = m_root->GetElementById("media-tiles"))
+			tiles->SetInnerRML("");
 		std::set<std::string> chosen;
 		for (const MediaItem& item : selected())
 			chosen.insert(item.id);
@@ -820,8 +1150,9 @@ namespace gnubase::ui
 		{
 			const MediaItem& item = m_items[i];
 			rml += R"(<listitem value=")" + std::to_string(i) + R"(" class="media-item )" + className(item) +
-				(item.scanned ? " scanned" : "") + R"(" data-i18n-user=""><span class="name">)" + encode(item.name) +
-				R"(</span><span class="detail">)" + encode(item.detail) + "</span></listitem>";
+				(item.scanned ? " scanned" : "") + (insertable(item) ? "" : " not-insertable") +
+				R"(" data-i18n-user=""><span class="name">)" + encode(item.name) + R"(</span><span class="detail">)" +
+				encode(item.detail) + "</span></listitem>";
 			if (chosen.count(item.id) != 0)
 				value += (value.empty() ? "" : ",") + std::to_string(i);
 		}
@@ -844,21 +1175,34 @@ namespace gnubase::ui
 		if (!m_root)
 			return;
 		const std::vector<MediaItem> items = selected();
-		const bool playable = !items.empty() && items.front().type == "audio";
+		const bool playable =
+			!items.empty() && items.front().kind == MediaItem::Kind::File && items.front().type == "audio";
 		Rml::Element* play = m_root->GetElementById("media-play");
 		setAttribute(play, "disabled", !playable && m_previewing.empty());
 		if (play != nullptr)
 			play->SetClass("checked", !m_previewing.empty());
 		setAttribute(m_root->GetElementById("media-loop"), "checked", m_loop);
 		setAttribute(m_root->GetElementById("media-auto-play"), "checked", m_autoPlay);
+		setAttribute(m_root->GetElementById("media-wait"), "checked", m_waitForPlay);
+		setAttribute(m_root->GetElementById("media-link-tempo"), "checked", m_linkTempo);
+		setAttribute(m_root->GetElementById("media-half"), "checked", m_speed == 0.5);
+		setAttribute(m_root->GetElementById("media-double"), "checked", m_speed == 2.0);
+		if (Rml::Element* transpose = m_root->GetElementById("media-transpose");
+			transpose != nullptr && std::abs(transpose->GetAttribute<double>("value", 0.0) - m_transpose) > 1e-6)
+			transpose->SetAttribute("value", m_transpose);
 		if (Rml::Element* level = m_root->GetElementById("media-level");
 			level != nullptr && std::abs(level->GetAttribute<double>("value", 1.0) - m_level) > 1e-6)
 			level->SetAttribute("value", m_level);
+		showWave();
 		// The File Browser's buttons are for the folder selected, or the one shown.
 		// One that is scanned with a folder around it can't be taken out alone.
 		const MediaItem folder = browsedFolder();
 		setAttribute(m_root->GetElementById("media-scan"), "disabled", folder.id.empty() || folder.within);
 		setAttribute(m_root->GetElementById("media-scan"), "checked", !folder.id.empty() && folder.scanned);
+		if (Rml::Element* insert = m_menu ? m_menu->GetElementById("media-insert") : nullptr)
+			setAttribute(insert, "disabled",
+				items.empty() ||
+					std::any_of(items.begin(), items.end(), [](const MediaItem& item) { return !insertable(item); }));
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)
@@ -887,9 +1231,23 @@ namespace gnubase::ui
 	void MediaRack::open(const MediaItem& item)
 	{
 		if (item.kind == MediaItem::Kind::Folder)
-			go({Page::Browser, item.id, item.id});
+			go({Page::Browser, item.id, item.id, {}});
+		else if (!insertable(item))
+			showMessage(m_strings.text("mediaRack.cannotInsert"), true);
 		else
 			m_actions.insert({item});
+	}
+
+	void MediaRack::insertItems(const std::vector<MediaItem>& items)
+	{
+		if (items.empty())
+			return;
+		if (std::any_of(items.begin(), items.end(), [](const MediaItem& item) { return !insertable(item); }))
+		{
+			showMessage(m_strings.text("mediaRack.cannotInsert"), true);
+			return;
+		}
+		m_actions.insert(items);
 	}
 
 	std::vector<MediaItem> MediaRack::selected() const
@@ -919,14 +1277,51 @@ namespace gnubase::ui
 
 	void MediaRack::preview()
 	{
-		if (const std::vector<MediaItem> items = selected(); !items.empty() && items.front().type == "audio")
+		if (const std::vector<MediaItem> items = selected();
+			!items.empty() && items.front().kind == MediaItem::Kind::File && items.front().type == "audio")
 			play(items.front().id);
 	}
 
 	void MediaRack::play(const std::string& file)
 	{
-		send("audition.start",
-			{{"file", file}, {"position", 0}, {"end", g_wholeFile}, {"loop", m_loop}, {"level", m_level}});
+		// The transpose field's value as it is now, whether its change event came yet or not.
+		if (const Rml::Element* transpose = m_root ? m_root->GetElementById("media-transpose") : nullptr)
+			m_transpose = std::clamp(transpose->GetAttribute<double>("value", 0.0), -24.0, 24.0);
+		// A loop of slices plays at its own tempo: the tempo options and selection ranges don't apply to it.
+		const bool loop = isLoopFile(file);
+		const bool selection = m_selection && !m_linkTempo && !loop;
+		Json parameters = {{"file", file}, {"position", selection ? m_selection->first : int64_t{0}},
+			{"end", selection ? m_selection->second : g_wholeFile}, {"loop", m_loop}, {"level", m_level}};
+		if (!loop)
+		{
+			if (m_speed != 1.0)
+			{
+				parameters["speed"] = m_speed;
+				parameters["keepPitch"] = true; // Half and Double Speed keep the pitch (p. 785)
+			}
+			if (m_transpose != 0.0)
+				parameters["transpose"] = m_transpose;
+			if (m_linkTempo)
+			{
+				// Link to Project Tempo (p. 785): the file plays stretched from its own tempo to the project's at
+				// the cursor. Its own tempo is the one the library attributes to it; without one the engine uses
+				// the project's at the cursor, which stretches nothing.
+				parameters["linkTempo"] = true;
+				double fileTempo = 0.0;
+				if (const std::vector<MediaItem> items = selected(); !items.empty())
+				{
+					const auto playing = std::find_if(
+						items.begin(), items.end(), [&file](const MediaItem& item) { return item.id == file; });
+					if (playing != items.end())
+						if (const auto tempo = playing->attributes.find("tempo");
+							tempo != playing->attributes.end() && tempo->is_number())
+							fileTempo = tempo->get<double>();
+				}
+				if (fileTempo > 0.0)
+					parameters["fileTempo"] = fileTempo;
+			}
+		}
+		send("audition.start", parameters);
 	}
 
 	void MediaRack::stopPreview()
@@ -938,11 +1333,144 @@ namespace gnubase::ui
 	{
 		++m_savesSent;
 		m_binding.send("settings.set",
-			{{"key", g_previewSetting}, {"value", {{"loop", m_loop}, {"autoPlay", m_autoPlay}, {"level", m_level}}}},
+			{{"key", g_previewSetting},
+				{"value",
+					{{"loop", m_loop}, {"autoPlay", m_autoPlay}, {"waitForPlay", m_waitForPlay},
+						{"linkTempo", m_linkTempo}, {"speed", m_speed}, {"transpose", m_transpose},
+						{"level", m_level}}}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& /*result*/)
 			{
 				if (!alive.expired())
 					--m_savesSent;
 			});
+	}
+
+	float MediaRack::waveDpRatio() const
+	{
+		const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+		return context == nullptr ? 1.0F : context->GetDensityIndependentPixelRatio();
+	}
+
+	int64_t MediaRack::waveFrameAt(float x) const
+	{
+		Rml::Element* wave = m_wave.get();
+		if (wave == nullptr || m_waveFrames <= 0)
+			return 0;
+		const double width = wave->GetClientWidth() / waveDpRatio();
+		if (width <= 0.0)
+			return 0;
+		const double at = (x - wave->GetAbsoluteLeft()) / waveDpRatio();
+		return std::clamp<int64_t>(std::llround(at / width * static_cast<double>(m_waveFrames)), 0, m_waveFrames);
+	}
+
+	void MediaRack::showWave()
+	{
+		const std::vector<MediaItem> items = selected();
+		const bool show =
+			!items.empty() && items.front().kind == MediaItem::Kind::File && items.front().type == "audio";
+		const std::string file = show ? items.front().id : std::string();
+		if (file != m_waveFile)
+		{
+			m_waveFile = file;
+			m_waveFrames = 0;
+			// A request for the file before is no longer selected: drop it, and its answer drops itself.
+			if (m_waveJob != 0)
+			{
+				m_binding.send("job.cancel", {{"job", m_waveJob}});
+				m_waveJob = 0;
+			}
+			m_waveAsked = false;
+			m_selection.reset();
+			showSelection();
+			if (Rml::Element* wave = m_wave.get())
+			{
+				wave->RemoveAttribute("peakframes");
+				if (auto* waveform = dynamic_cast<Waveform*>(wave))
+					waveform->setPeaks({0.0, 1.0}, {});
+			}
+		}
+		Rml::Element* wave = m_wave.get();
+		if (m_waveFile.empty() || m_waveAsked || m_waveFrames != 0 || wave == nullptr)
+			return;
+		const int64_t pixels = std::clamp<int64_t>(static_cast<int64_t>(wave->GetClientWidth()), 1, 4096);
+		if (pixels < 8)
+			return; // not laid out yet: the next selection change draws it
+		m_waveAsked = true;
+		m_binding.send("audioFile.peaks", {{"file", m_waveFile}, {"pixels", pixels}, {"channels", Json::array({0})}},
+			[this, file = m_waveFile, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (!result.ok())
+				{
+					if (file == m_waveFile)
+						m_waveAsked = false;
+					return;
+				}
+				const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
+				if (file != m_waveFile)
+				{
+					m_binding.send("job.cancel", {{"job", job}}); // selected another file meanwhile
+					return;
+				}
+				m_waveJob = job;
+				// The job may have ended before its command's result came: job.get tells.
+				m_binding.send("job.get", {{"job", job}},
+					[this, alive, job](const engine::Result& state)
+					{
+						if (alive.expired() || !state.ok())
+							return;
+						const Json& finished = state.value.at("job");
+						if (finished.at("state") != "running" && finished.at("id").get<uint64_t>() == job)
+							waveJobEnded(finished);
+					});
+			});
+	}
+
+	void MediaRack::waveJobEnded(const Json& job)
+	{
+		if (job.at("id").get<uint64_t>() != m_waveJob)
+			return;
+		m_waveJob = 0;
+		m_waveAsked = false;
+		if (job.at("state") != "done")
+			return;
+		const Json& result = job.at("result");
+		if (!result.is_object() || result.at("file") != m_waveFile)
+			return;
+		m_waveFrames = result.at("frames").get<int64_t>();
+		if (Rml::Element* wave = m_wave.get())
+			wave->SetAttribute("peakframes", m_waveFrames);
+		if (auto* waveform = dynamic_cast<Waveform*>(m_wave.get()))
+		{
+			std::vector<PeakColumns> columns;
+			for (const Json& channel : result.at("channels"))
+				columns.push_back(
+					{channel.at("min").get<std::vector<int16_t>>(), channel.at("max").get<std::vector<int16_t>>()});
+			waveform->setPeaks({0.0, static_cast<double>(m_waveFrames)}, std::move(columns));
+		}
+		showSelection();
+	}
+
+	void MediaRack::showSelection()
+	{
+		Rml::Element* selection = m_root ? m_root->GetElementById("media-selection") : nullptr;
+		Rml::Element* wave = m_wave.get();
+		if (selection == nullptr || wave == nullptr)
+			return;
+		if (!m_selection || m_waveFrames <= 0)
+		{
+			selection->SetClass("shown", false);
+			return;
+		}
+		const double width = wave->GetClientWidth() / waveDpRatio();
+		if (width <= 0.0)
+			return;
+		const double left = static_cast<double>(m_selection->first) / static_cast<double>(m_waveFrames) * width;
+		const double span =
+			static_cast<double>(m_selection->second - m_selection->first) / static_cast<double>(m_waveFrames) * width;
+		selection->SetProperty(Rml::PropertyId::Left, {static_cast<float>(left), Rml::Unit::DP});
+		selection->SetProperty(Rml::PropertyId::Width, {static_cast<float>(span), Rml::Unit::DP});
+		selection->SetClass("shown", true);
 	}
 }

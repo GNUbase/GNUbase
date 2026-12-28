@@ -66,6 +66,7 @@ namespace gnubase::plugin::remote
 
 	std::vector<PluginNotification> PluginStub::idle()
 	{
+		const std::shared_ptr<void> context = editorContext();
 		if (m_callback.exchange(false, std::memory_order_acq_rel) && m_plugin)
 			m_plugin->onMainThread();
 		serveTimers();
@@ -162,6 +163,7 @@ namespace gnubase::plugin::remote
 		if (!gui.guiCreate(api, floating))
 			return false;
 		m_framed = false;
+		m_scale = 1.0;
 		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
 #ifdef __APPLE__
 		constexpr WindowApi own = WindowApi::Cocoa;
@@ -194,6 +196,20 @@ namespace gnubase::plugin::remote
 		return true;
 	}
 
+	bool PluginStub::scaleEditor(Gui& gui, double scale)
+	{
+		m_scale = scale;
+		const double whole = m_frame ? scale * m_frame->scale() : scale;
+		const bool taken = gui.guiSetScale(whole);
+		if (!m_frame || m_framed || !m_frame->setScales(taken))
+			return taken;
+		// The editor may have made its window already, which can't go into a frame that sees the scales another way: it
+		// is made again as the frame is. If that fails, it can't be shown.
+		gui.guiDestroy();
+		const std::shared_ptr<void> context = editorContext();
+		return gui.guiCreate(m_frame->window().api, false) && gui.guiSetScale(whole);
+	}
+
 	void PluginStub::fitFrame(const Gui& gui)
 	{
 		uint32_t width = 0;
@@ -224,6 +240,115 @@ namespace gnubase::plugin::remote
 	{
 		m_frame->hide();
 		guiClosed(false); // the engine then destroys the editor
+	}
+
+	void PluginStub::frameScaled(double scale)
+	{
+		auto* gui = gnubase::plugin::extension<Gui>(*m_plugin);
+		if (gui == nullptr || !m_framed)
+			return;
+		static_cast<void>(gui->guiSetScale(m_scale * scale));
+		// Also for an editor that keeps its size: the frame's borders have another one now.
+		uint32_t width = 0;
+		uint32_t height = 0;
+		if (gui->guiSize(width, height))
+			static_cast<void>(guiRequestResize(width, height));
+	}
+
+	// ---- The host's menus ----
+
+	std::vector<uint8_t> PluginStub::ask(Message question, const Writer& body) const
+	{
+		// Waiting for the answer reads the control connection, which is the main thread's.
+		std::vector<uint8_t> answer;
+		if (!m_ask || std::this_thread::get_id() != m_mainThread || !m_ask(question, body.data(), answer))
+			answer.clear();
+		return answer;
+	}
+
+	bool PluginStub::populateHostContextMenu(uint32_t param, std::vector<MenuItem>& items)
+	{
+		items.clear();
+		Writer question;
+		question.u32(param);
+		const std::vector<uint8_t> answer = ask(Message::HostMenuPopulate, question);
+		Reader reader(answer);
+		if (reader.u8() != 0 && read(reader, items))
+			return true;
+		items.clear(); // nothing half read
+		return false;
+	}
+
+	bool PluginStub::performHostContextMenuAction(uint32_t param, uint32_t action)
+	{
+		Writer question;
+		question.u32(param);
+		question.u32(action);
+		const std::vector<uint8_t> answer = ask(Message::HostMenuPerform, question);
+		return Reader(answer).u8() != 0;
+	}
+
+	bool PluginStub::hostContextMenuCanPopup() const
+	{
+		const std::vector<uint8_t> answer = ask(Message::HostMenuCanPopup, {});
+		return Reader(answer).u8() != 0;
+	}
+
+	bool PluginStub::hostContextMenuPopup(uint32_t param, int32_t x, int32_t y)
+	{
+		Writer question;
+		question.u32(param);
+		question.u32(static_cast<uint32_t>(x));
+		question.u32(static_cast<uint32_t>(y));
+		const std::vector<uint8_t> answer = ask(Message::HostMenuPopup, question);
+		if (Reader(answer).u8() == 0)
+			return false;
+		m_hostMenu = 0; // it replaced one with the plugin's entries
+		return true;
+	}
+
+	uint32_t PluginStub::popUpHostMenu(uint32_t param, const std::vector<MenuItem>& items, int32_t x, int32_t y)
+	{
+		if (!validMenu(items))
+			return 0;
+		std::vector<uint32_t> actions;
+		for (const MenuItem& item : items)
+			if (item.kind == MenuItem::Kind::Entry && item.enabled)
+				actions.push_back(item.action);
+		Writer question;
+		question.u32(param);
+		question.u32(static_cast<uint32_t>(x));
+		question.u32(static_cast<uint32_t>(y));
+		write(question, items);
+		const std::vector<uint8_t> answer = ask(Message::HostMenuPopupWith, question);
+		const uint32_t popup = Reader(answer).u32();
+		if (popup != 0)
+		{
+			m_hostMenu = popup;
+			m_hostMenuActions = std::move(actions);
+		}
+		return popup;
+	}
+
+	bool PluginStub::closeHostMenu(Reader& request, std::string& error)
+	{
+		const uint32_t popup = request.u32();
+		bool chosen = request.u8() != 0;
+		const uint32_t action = request.u32();
+		if (!request.ok())
+		{
+			error = "invalid request";
+			return false;
+		}
+		// Not the open one: replaced, of another instance before a move, or one whose answer came too late.
+		if (popup == 0 || popup != m_hostMenu)
+			return true;
+		m_hostMenu = 0;
+		chosen =
+			chosen && std::find(m_hostMenuActions.begin(), m_hostMenuActions.end(), action) != m_hostMenuActions.end();
+		if (auto* menu = gnubase::plugin::extension<MenuPopup>(*m_plugin))
+			menu->hostMenuClosed(popup, chosen, chosen ? action : 0);
+		return true;
 	}
 
 	// ---- Timers and file descriptor watches ----
@@ -511,6 +636,7 @@ namespace gnubase::plugin::remote
 			}
 			gui->guiDestroy();
 			m_frame = nullptr;
+			m_hostMenu = 0; // the editor's popup goes with it
 			return true;
 		}
 		case Message::GuiSetScale:
@@ -522,7 +648,7 @@ namespace gnubase::plugin::remote
 				error = gui == nullptr ? "the plugin has no editor" : "invalid scale";
 				return false;
 			}
-			reply.u8(gui->guiSetScale(scale) ? 1 : 0);
+			reply.u8(scaleEditor(*gui, scale) ? 1 : 0);
 			return true;
 		}
 		case Message::GuiSize:
@@ -793,6 +919,8 @@ namespace gnubase::plugin::remote
 			reply.u8(menu->performContextMenuAction(param, action) ? 1 : 0);
 			return true;
 		}
+		case Message::HostMenuClosed:
+			return closeHostMenu(request, error);
 		case Message::TrackInfo:
 		{
 			TrackInfo info;

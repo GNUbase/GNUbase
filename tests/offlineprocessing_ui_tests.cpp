@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -334,6 +335,37 @@ TEST_CASE("the offline processing window copies processes to other audio and reo
 	f.display.select({});
 	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-add"); }));
 	CHECK_THAT(f.text("#offline-audio"), ContainsSubstring("No audio selected"));
+}
+
+TEST_CASE("copied processes are forgotten when another project opens", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6}}}});
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	f.key("Mod+C");
+
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().value("tracks", Json::array()).empty(); }));
+	f.track = f.app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	f.addClip("other");
+	const uint64_t fresh = f.addClip("fresh");
+	const uint64_t freshEvent = f.addEvent(fresh, 0);
+	f.display.select({freshEvent});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-audio") == "fresh"; }));
+	f.click("#offline-list");
+	f.key("Mod+V");
+	// Adding another process runs after anything Paste queued, and only the new one is there.
+	f.add("reverse");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const std::vector<std::string> names = f.types(fresh);
+			return std::find(names.begin(), names.end(), "reverse") != names.end();
+		}));
+	CHECK(f.types(fresh) == std::vector<std::string>{"reverse"});
 }
 
 TEST_CASE("the offline processing window asks once about shared copies", "[ui]")

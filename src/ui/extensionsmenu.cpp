@@ -2,6 +2,8 @@
 #include "ui/extensionsmenu.h"
 
 #include "plugin/extensions.h"
+#include "ui/collectionmenu.h"
+#include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -56,7 +58,8 @@ namespace gnubase::ui
 				plugin.at("hidden") == true || plugin.at("blocklisted") == true)
 				continue;
 			rml += R"(<menuitem data-i18n-user="" extension=")" + encode(plugin.at("id").get<std::string>()) + R"(">)" +
-				encode(plugin.at("name").get<std::string>()) + "</menuitem>";
+				encode(plugin.at("name").get<std::string>()) +
+				widgets::tagRml(pluginFormatName(m_strings, plugin.value("format", std::string()))) + "</menuitem>";
 		}
 		if (rml.empty())
 			rml = R"(<menuitem disabled="">)" + encode(m_strings.text("menu.audio.noExtensions")) + "</menuitem>";

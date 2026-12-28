@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/insertrack.h"
 
+#include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "platform/log.h"
 #include "platform/text.h"
@@ -77,10 +78,17 @@ namespace gnubase::ui
 			return found != processors.end() ? &*found : nullptr;
 		}
 
+		// GNUbase's own processors and external effects have no editor but the control panel.
+		bool panelOnly(const std::string& plugin)
+		{
+			return plugin.rfind("builtin:", 0) == 0 || engine::externalEffectName(plugin).has_value();
+		}
+
 		struct EffectItem
 		{
 			std::string id;
 			std::string name;
+			std::string format; // as plugins.get names it; empty for an external effect
 		};
 
 		// The effects the selector offers: built-in ones processor.list marks offered, and third-party ones
@@ -93,7 +101,7 @@ namespace gnubase::ui
 				if (effect.at("instrument") == true || !effect.value("offered", true))
 					continue;
 				effects.push_back(
-					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>()});
+					{"builtin:" + effect.at("id").get<std::string>(), effect.at("name").get<std::string>(), "builtin"});
 			}
 			if (!plugins.is_object())
 				return effects;
@@ -114,7 +122,8 @@ namespace gnubase::ui
 				const auto in = plugin.find("collections");
 				if (in == plugin.end() || !in->is_array() || std::find(in->begin(), in->end(), active) == in->end())
 					continue;
-				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>()});
+				effects.push_back({plugin.at("id").get<std::string>(), plugin.at("name").get<std::string>(),
+					plugin.value("format", std::string())});
 			}
 			return effects;
 		}
@@ -232,8 +241,19 @@ namespace gnubase::ui
 			  [this](const engine::Event& event) { m_openEditors.insert(event.data.at("slot").get<uint64_t>()); })),
 		  m_editorClosed(binding.on("plugin.editorClosed",
 			  [this](const engine::Event& event) { m_openEditors.erase(event.data.at("slot").get<uint64_t>()); })),
-		  m_jobFinished(
-			  binding.on("job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); }))
+		  m_jobFinished(binding.on("job.finished",
+			  [this](const engine::Event& event)
+			  {
+				  const Json& job = event.data.at("job");
+				  editorJobEnded(job);
+				  if (const auto measured = m_measureJobs.find(job.at("id").get<uint64_t>());
+					  measured != m_measureJobs.end())
+				  {
+					  const Json& error = job.at("error"); // null if it succeeded
+					  setMeasureMessage(measured->second, error.is_string() ? error.get<std::string>() : "");
+					  m_measureJobs.erase(measured);
+				  }
+			  }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -297,6 +317,130 @@ namespace gnubase::ui
 		m_externalEffects = effects;
 		if (m_effectMenu && m_effectMenu->IsClassSet("open"))
 			fillEffectMenu();
+		showExternalPanels();
+	}
+
+	std::string InsertRack::externalPanelRml(const std::string& slot) const
+	{
+		const auto text = [this](const std::string& id) { return Rml::StringUtilities::EncodeRml(m_strings.text(id)); };
+		std::string rml = R"(<div class="insert-panel-controls"><button class="insert-measure">)" +
+			text("externalEffect.measureDelay") + "</button></div>";
+		const auto row = [&](const char* field, const std::string& label, const char* range)
+		{
+			rml += R"(<div class="inspector-row"><span class="inspector-label">)" + label +
+				R"(</span><valuefield data-i18n-user="" control=")" + slot + "-external-" + field +
+				R"(" default="0" )" + range + R"( title=")" + label + R"("/></div>)";
+		};
+		const char* gain = R"(min="-144" max="24" step="0.5" decimals="1" unit="dB")";
+		row("delay", text("externalEffect.delay"), R"(min="-1000" max="1000" step="0.1" decimals="2" unit="ms")");
+		row("sendGain", text("externalEffect.sendGain"), gain);
+		row("returnGain", text("externalEffect.returnGain"), gain);
+		return rml + R"(<div class="insert-external-message"/>)";
+	}
+
+	void InsertRack::showExternalPanel(Rml::Element& panel, const std::string& name)
+	{
+		const auto effect = m_externalEffects.find(name);
+		const bool known = effect != m_externalEffects.end();
+		const auto enable = [known](Rml::Element& control)
+		{
+			if (known)
+				control.RemoveAttribute("disabled");
+			else
+				control.SetAttribute("disabled", "");
+		};
+		if (Rml::Element* measure = panel.QuerySelector(".insert-measure"))
+			enable(*measure);
+		for (const char* field : {"delay", "sendGain", "returnGain"})
+			if (Rml::Element* control =
+					panel.QuerySelector(std::string("valuefield[control$=-external-") + field + "]"))
+			{
+				enable(*control);
+				if (!known)
+					continue;
+				// The newest value the user gave it, which the engine may not have yet, so that the next step goes on
+				// from there.
+				float value = effect->at(field).get<float>();
+				for (const Json* changes : {&m_externalSent, &m_externalChanges})
+					if (const auto changed = changes->find(name); changed != changes->end())
+						value = changed->value(field, value);
+				setAttribute(*control, "value", widgets::format(value));
+			}
+		if (Rml::Element* message = panel.QuerySelector(".insert-external-message"))
+		{
+			const auto measured = m_measureMessage.find(name);
+			std::string shown;
+			if (!known)
+				shown = Rml::StringUtilities::EncodeRml(m_strings.text("externalEffect.notSetUp"));
+			else if (measured != m_measureMessage.end())
+				shown = R"(<span data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(measured->second) + "</span>";
+			if (message->GetInnerRML() != shown)
+				message->SetInnerRML(shown);
+		}
+	}
+
+	void InsertRack::showExternalPanels()
+	{
+		if (!m_root)
+			return;
+		Rml::ElementList panels;
+		m_root->QuerySelectorAll(panels, ".insert-panel[plugin^=external]");
+		m_showing = true;
+		for (Rml::Element* panel : panels)
+			if (const Json* slot = slotOf(*panel); slot != nullptr)
+				if (const auto name = engine::externalEffectName(slot->at("plugin").get<std::string>()))
+					showExternalPanel(*panel, *name);
+		m_showing = false;
+		if (Rml::Context* context = m_root->GetContext())
+			context->RequestNextUpdate(0);
+	}
+
+	void InsertRack::setExternalEffect(const std::string& name, const std::string& field, double value)
+	{
+		m_externalChanges[name][field] = value;
+		if (m_externalSent.empty())
+			sendExternalEffects();
+	}
+
+	void InsertRack::sendExternalEffects()
+	{
+		if (m_externalChanges.empty())
+			return;
+		const std::string name = m_externalChanges.begin().key();
+		Json parameters = m_externalChanges.begin().value();
+		m_externalSent[name] = parameters;
+		parameters["name"] = name;
+		m_externalChanges.erase(m_externalChanges.begin());
+		m_binding.send("externalEffect.set", std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				m_externalSent = Json::object();
+				if (!result.ok())
+					showExternalPanels();
+				sendExternalEffects();
+			});
+	}
+
+	void InsertRack::measureDelay(const std::string& name)
+	{
+		m_binding.send("externalEffect.measureDelay", {{"name", name}},
+			[this, name, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+					m_measureJobs[result.value.at("job").at("id").get<uint64_t>()] = name;
+				setMeasureMessage(
+					name, result.ok() ? m_strings.text("externalEffect.measuring", {{"name", name}}) : result.error);
+			});
+	}
+
+	void InsertRack::setMeasureMessage(const std::string& name, const std::string& message)
+	{
+		m_measureMessage[name] = message;
+		showExternalPanels();
 	}
 
 	InsertRack::~InsertRack()
@@ -736,9 +880,13 @@ namespace gnubase::ui
 				: std::vector<const Json*>();
 			const bool settingsB = loaded && slot->value("settingsB", false);
 			const std::string shownKey = loaded ? panelKey(pluginId, plugin, hosted, parameters) : std::string();
+			const std::optional<std::string> external = engine::externalEffectName(pluginId);
 			if (panel->GetAttribute<Rml::String>("plugin", "") != shownKey)
 			{
-				panel->SetInnerRML(loaded ? panelRml(name, parameters, hosted, settingsB) : std::string());
+				if (external)
+					panel->SetInnerRML(externalPanelRml(name));
+				else
+					panel->SetInnerRML(loaded ? panelRml(name, parameters, hosted, settingsB) : std::string());
 				panel->SetAttribute("plugin", shownKey);
 				Rml::ElementList controls;
 				panel->QuerySelectorAll(controls, "[control]");
@@ -770,7 +918,9 @@ namespace gnubase::ui
 							button->SetInnerRML(label);
 					}
 			}
-			if (loaded)
+			if (external)
+				showExternalPanel(*panel, *external);
+			else if (loaded)
 				showParameters(*panel, name, channelId, *slot, parameters, read);
 		}
 		showDivider(container, preFaderSlots);
@@ -953,6 +1103,15 @@ namespace gnubase::ui
 			}
 			return;
 		}
+		if (field == "external" && path.size() == 4)
+		{
+			const Json* current = slotAt(*channel, static_cast<int>(index));
+			if (current == nullptr)
+				return;
+			if (const auto name = engine::externalEffectName(current->at("plugin").get<std::string>()))
+				setExternalEffect(*name, path[3], static_cast<double>(event.GetParameter<float>("value", 0.0F)));
+			return;
+		}
 		if (field != "parameter" || path.size() != 4)
 			return;
 		const auto parameter = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
@@ -1025,7 +1184,7 @@ namespace gnubase::ui
 		std::vector<EffectItem> effects = offeredEffects(m_processors, m_plugins);
 		const size_t plugins = effects.size(); // then the external effects (#1867)
 		for (const auto& external : m_externalEffects.items())
-			effects.push_back({"external:" + external.key(), external.key()});
+			effects.push_back({"external:" + external.key(), external.key(), ""});
 		std::vector<const EffectItem*> favorites;
 		for (const Json& plugin : m_effectFavorites)
 		{
@@ -1035,11 +1194,12 @@ namespace gnubase::ui
 			if (found != effects.end())
 				favorites.push_back(&*found);
 		}
-		const auto item = [&encode](const EffectItem& effect, const char* extra)
+		const auto item = [this, &encode](const EffectItem& effect, const char* extra)
 		{
 			return R"(<menuitem )" + std::string(extra) + R"(effect=")" + encode(effect.id) + R"(" match=")" +
 				encode(text::asciiLower(effect.name)) + R"("><span data-i18n-user="">)" + encode(effect.name) +
-				R"(</span><svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
+				"</span>" + widgets::tagRml(pluginFormatName(m_strings, effect.format)) +
+				R"(<svg class="icon effect-favorite" src="../icons/effect-favorite.svg"/></menuitem>)";
 		};
 		if (!favorites.empty())
 		{
@@ -1150,10 +1310,7 @@ namespace gnubase::ui
 						return;
 					}
 					const uint64_t added = result.value.at("results").at(1).at("slot").at("id").get<uint64_t>();
-					if (plugin.rfind("builtin:", 0) == 0)
-						m_openPanels.insert(added);
-					else
-						toggleEditor(added);
+					openInserted(added, plugin);
 				});
 			return;
 		}
@@ -1168,10 +1325,7 @@ namespace gnubase::ui
 					return;
 				}
 				const uint64_t added = result.value.at("slot").at("id").get<uint64_t>();
-				if (plugin.rfind("builtin:", 0) == 0)
-					m_openPanels.insert(added);
-				else
-					toggleEditor(added);
+				openInserted(added, plugin);
 			});
 	}
 
@@ -1184,6 +1338,8 @@ namespace gnubase::ui
 
 	void InsertRack::wantPresetName(uint64_t slot)
 	{
+		if (engine::externalEffectName(presetPlugin(slot))) // it has none
+			return;
 		if (m_openPanels.count(slot) == 0 || !m_presetNames.emplace(slot, std::string()).second)
 			return;
 		m_binding.send("plugin.presets", {{"slot", slot}},
@@ -1778,6 +1934,15 @@ namespace gnubase::ui
 						{{"slot", slot->at("id")}}, whenRefused());
 				break;
 			}
+			if (const Rml::Element* button =
+					target->IsClassSet("insert-measure") ? target : target->Closest(".insert-measure");
+				button != nullptr)
+			{
+				if (const Json* slot = slotOf(*button); slot != nullptr && !button->HasAttribute("disabled"))
+					if (const auto name = engine::externalEffectName(slot->at("plugin").get<std::string>()))
+						measureDelay(*name);
+				break;
+			}
 			if (const Rml::Element* field =
 					target->IsClassSet("insert-preset-field") ? target : target->Closest(".insert-preset-field");
 				field != nullptr)
@@ -1820,9 +1985,7 @@ namespace gnubase::ui
 				else
 				{
 					const uint64_t id = slot->at("id").get<uint64_t>();
-					// GNUbase's own processors have no editor but the control panel.
-					if (nameButton->IsClassSet("insert-edit") &&
-						slot->at("plugin").get<std::string>().rfind("builtin:", 0) != 0)
+					if (nameButton->IsClassSet("insert-edit") && !panelOnly(slot->at("plugin").get<std::string>()))
 					{
 						toggleEditor(id);
 						break;
@@ -1854,6 +2017,16 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void InsertRack::openInserted(uint64_t slot, const std::string& plugin)
+	{
+		if (!panelOnly(plugin))
+		{
+			toggleEditor(slot);
+			return;
+		}
+		m_openPanels.insert(slot);
 	}
 
 	void InsertRack::togglePanel(uint64_t slot)
