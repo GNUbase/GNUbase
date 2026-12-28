@@ -168,6 +168,7 @@ namespace gnubase::plugin::remote
 		bool createEditor(Gui& gui, WindowApi api, bool floating);
 		bool showEditor(Gui& gui);
 		void fitFrame(const Gui& gui);
+		bool dockEditor(Gui& gui, const EditorArea* area);
 		// EditorFrameListener
 		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
 		void frameResized(uint32_t width, uint32_t height) override;
@@ -183,6 +184,7 @@ namespace gnubase::plugin::remote
 		EditorFrameFactory m_frames;
 		std::unique_ptr<EditorFrame> m_frame; // an embedded editor's; outlives the plugin, whose view is in it
 		bool m_framed = false;                // the editor has the frame as its parent
+		bool m_docked = false;                // the frame has the size of its area, whatever the editor's
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;

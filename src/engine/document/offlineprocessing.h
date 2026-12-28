@@ -26,6 +26,10 @@ namespace gnubase::engine
 	// The clip that a command's parameters name, by clip or by event, an audio event that plays it.
 	const Clip& clipOf(const Project& project, const Json& parameters);
 
+	// Throws a CommandError if a locked event or part or a frozen track plays the clip, or with newVersion, an audio
+	// event, if it is that event.
+	void requireEditable(const Project& project, const Clip& clip, ObjectId newVersion);
+
 	// Starts the job that renders stack as clip's processes. The stack is checked; the source file is the clip's own
 	// while it has no processes, else its sourceMedia. The command's sharedCopies says whether they become those of a
 	// new version of the clip for its event only (reference manual pp. 387-388, 575). A clip with an extension refuses

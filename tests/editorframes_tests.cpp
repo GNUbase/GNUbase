@@ -321,6 +321,49 @@ TEST_CASE("an editor's frame gives a picture of what the editor paints, also on 
 	f.gui->guiDestroy();
 }
 
+TEST_CASE("an editor's frame covers an area without a border, and is a window of its own again", "[integration]")
+{
+	Fixture f;
+	auto* dock = plugin::extension<plugin::GuiDock>(*f.remote);
+	REQUIRE(dock != nullptr);
+	const plugin::EditorArea area{100, 200, 640, 320};
+	CHECK(!dock->guiDock(&area)); // no editor is open
+
+	HWND frame = f.open();
+	REQUIRE(dock->guiDock(&area));
+	CHECK((GetWindowLongPtrW(frame, GWL_STYLE) & (WS_CAPTION | WS_THICKFRAME)) == 0);
+	CHECK(IsWindowVisible(frame) != FALSE);
+	// Tests' frames stay where no monitor shows them, with the area's size, which the editor gets too.
+	CHECK(MonitorFromWindow(frame, MONITOR_DEFAULTTONULL) == nullptr);
+	RECT content = {};
+	GetClientRect(frame, &content);
+	RECT outer = {};
+	GetWindowRect(frame, &outer);
+	CHECK(content.right == outer.right - outer.left);
+	CHECK(content.bottom == outer.bottom - outer.top);
+	uint32_t width = 0;
+	uint32_t height = 0;
+	REQUIRE(f.gui->guiSize(width, height));
+	const std::pair<uint32_t, uint32_t> docked(width, height);
+	CHECK(docked == contentOf(frame));
+
+	// The editor's own size leaves the frame as it is.
+	REQUIRE(f.gui->guiSetSize(816, 608));
+	CHECK(contentOf(frame) == docked);
+	REQUIRE(f.gui->guiHide());
+	CHECK(IsWindowVisible(frame) == FALSE);
+	REQUIRE(f.gui->guiShow());
+
+	REQUIRE(dock->guiDock(nullptr));
+	CHECK((GetWindowLongPtrW(frame, GWL_STYLE) & WS_CAPTION) == WS_CAPTION);
+	CHECK(contentOf(frame) == std::pair<uint32_t, uint32_t>(816, 608));
+	CHECK(f.host.size == 0); // nothing of it was the user's doing
+	f.gui->guiDestroy();
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	CHECK(!dock->guiDock(&area)); // a floating editor has no frame
+	f.gui->guiDestroy();
+}
+
 TEST_CASE("resizing and closing an editor's frame reaches the plugin and the engine", "[integration]")
 {
 	Fixture f;

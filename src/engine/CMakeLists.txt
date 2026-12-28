@@ -393,6 +393,7 @@ add_library(gnubase-engine STATIC
 	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
+	document/trackextensions.cpp
 	document/trackpresets.cpp document/trackpresets.h
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h

@@ -32,6 +32,16 @@ The host has frames on **Windows** and **macOS** so far, and an embedded VST3 ed
 ([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On Linux the CLAP adapter reports that embedded editors
 aren't supported, so only plug-ins with floating editors open one, and an embedded VST3 editor cannot show.
 
+## Docked editors
+
+`plugin::GuiDock`, which the proxy offers as it does `GuiCapture`, puts an open editor's frame over an area of the
+desktop, so that the editor shows inside one of GNUbase's windows, such as an [extension](extensions.md)'s in the lower
+zone. The frame can't be a child of that window, since that would tie the two processes' input queues together: a
+hanging plug-in would then hang GNUbase. Instead it loses its title bar and borders, and whoever docked it moves it
+along with the area. The area is in the desktop's own pixels, also for a host process whose windows Windows scales. An
+editor that can be resized gets the area's size, another one is cut off at the area's edges. The editor's own resize
+requests leave the frame as it is, until it is undocked. Only the frames on Windows can do this so far.
+
 ## Windows
 
 - OLE is initialized on the main thread of every host process, scan hosts too, before a plug-in file is loaded.
@@ -91,7 +101,7 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 - `tests/editorframes_tests.cpp` (Windows) drives the frame of the test format's editor from outside the host process:
   its size, title, style and the view in it, resizing and closing by the user, the engine and the plug-in, the sizes it
   offers while the user drags its border, an editor that takes long to build its view, its place in front of GNUbase's
-  windows but not of another application's, the editor the user activates in front of the others, and the engine's
+  windows but not of another application's, docked over an area and back, the editor the user activates in front of the others, and the engine's
   requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
   the view painted, and none of a hidden or a floating editor.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
@@ -114,7 +124,7 @@ AppKit's events to its windows. Each turn has an autorelease pool of its own.
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on X11 and Wayland.
+- Frames on X11 and Wayland, and docked ones on macOS.
 - The host process's event loop finding the keys an editor didn't handle and forwarding them
   ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - The editor header, sharp scaling on HiDPI monitors and the UI scale, and minimizing with GNUbase.

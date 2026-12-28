@@ -8,6 +8,7 @@
 #include "engine/document/document.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/schema.h"
+#include "plugin/extensions.h"
 
 #include <atomic>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,22 @@ namespace gnubase::engine
 
 	// The clip's extension, or none.
 	const OfflineProcess* extensionOf(const Clip& clip);
+
+	// The known plugin with this id as plugins.get has it; throws CommandError if it can't be an extension.
+	Json extensionPlugin(Engine& engine, const std::string& id);
+
+	// ---- Extensions of audio tracks (trackextensions.cpp, reference manual pp. 706-707) ----
+
+	// Whether the event has its track's extension: it isn't in an audio part, and the track has one.
+	bool hasTrackExtension(const Project& project, const AudioEvent& event);
+	// Throws CommandError if the clip's extension is that of a track that plays it, which changes for the whole track
+	// only; with an event given, only that one counts.
+	void requireOwnExtension(const Project& project, const Clip& clip, ObjectId only);
+	// After an edit: gives the clips of events that came to a track with an extension that extension, without edits. A
+	// clip that others play too gets a new version. An event's own other extension stays.
+	void extendTrackClips(Project& project, CommandContext& context);
+	// extension.setTrack, extension.makeTrackPermanent and what the job ends with.
+	void registerTrackExtensionCommands(ProjectModel& model, Engine& engine);
 
 	// Extension settings with everything filled in; throws CommandError if they are none.
 	Json normalizedExtensionSettings(const Json& given);
@@ -54,7 +72,12 @@ namespace gnubase::engine
 
 		// Opens the editor of the clip's extension, or finds it open. The generation tells its plugin instance from
 		// those of the clip's editors before and after it (has, finish).
-		plugins::SlotInstances::PendingEditor open(const Clip& clip, double scale);
+		// With an area of the desktop, a new editor is docked over it if its host process can.
+		plugins::SlotInstances::PendingEditor open(
+			const Clip& clip, double scale, const std::optional<plugin::EditorArea>& area);
+		// Docks the clip's open editor over the area, or without one makes it a window of its own, and shows or hides
+		// it.
+		void place(ObjectId clip, const std::optional<plugin::EditorArea>& area, bool shown);
 		// Whether that instance is still the clip's.
 		bool has(ObjectId clip, uint64_t instance) const;
 		// Why the clip's plugin couldn't be made, or an empty string.

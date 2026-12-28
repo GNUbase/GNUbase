@@ -239,6 +239,34 @@ namespace gnubase::pluginhost
 				return captured;
 			}
 
+			bool dock(const plugin::EditorArea* area, uint32_t& width, uint32_t& height) override
+			{
+				const LONG_PTR shown = GetWindowLongPtrW(m_window, GWL_STYLE) & WS_VISIBLE;
+				SetWindowLongPtrW(m_window, GWL_STYLE,
+					static_cast<LONG_PTR>(area != nullptr ? WS_POPUP | WS_CLIPCHILDREN : g_style) | shown);
+				const bool before = std::exchange(m_setting, true);
+				const UINT keep = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+				if (area == nullptr)
+				{
+					SetWindowPos(m_window, nullptr, 0, 0, 0, 0, keep | SWP_NOMOVE | SWP_NOSIZE);
+				}
+				else
+				{
+					// GNUbase's area is in the monitors' own pixels, whatever Windows makes of this process's.
+					const DPI_AWARENESS_CONTEXT own =
+						SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+					SetWindowPos(m_window, nullptr, g_visible ? area->x : g_nowhere, g_visible ? area->y : g_nowhere,
+						static_cast<int>(area->width), static_cast<int>(area->height), keep);
+					SetThreadDpiAwarenessContext(own);
+				}
+				m_setting = before;
+				RECT content = {};
+				GetClientRect(m_window, &content);
+				width = static_cast<uint32_t>(content.right);
+				height = static_cast<uint32_t>(content.bottom);
+				return true;
+			}
+
 			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			{
 				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(window, GWLP_USERDATA));
