@@ -122,6 +122,7 @@ that a layer plays, at least one.
 
 - `layered.split` and the copies in the DAWproject part of the file don't have what the source's MIDI inserts,
   articulation map and automation lanes do.
+- A modulator on the source that moves a parameter of its MIDI inserts doesn't move it for the layers.
 
 ## Checks
 

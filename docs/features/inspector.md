@@ -354,9 +354,8 @@ no editor is displayed in the lower zone.
   in the selection are left out. Delete only while there is a version to delete.
 - **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
   source and layers, a block per layer with its key and velocity range, transposition and MIDI channels
-  (`layered.setLayer`),
-  Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks Create, which makes one of
-  the selected tracks (`layered.create`).
+  (`layered.setLayer`), Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks
+  Create, which makes one of the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
   slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
   click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to
