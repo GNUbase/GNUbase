@@ -321,13 +321,16 @@
 			local rate = status.device ~= nil and status.device.sampleRate or status.projectSampleRate
 			local prefetch = status.prefetch
 			local options = {option("off", gnubase.ui.translate{id="studioSetup.prefetchOff"}, prefetch.level == "off")}
-			for _, level in ipairs({{"low", gnubase.ui.translate{id="studioSetup.prefetchLow"}},
-				{"normal", gnubase.ui.translate{id="studioSetup.prefetchNormal"}},
-				{"high", gnubase.ui.translate{id="studioSetup.prefetchHigh"}},
-				{"extra", gnubase.ui.translate{id="studioSetup.prefetchExtra"}}}) do
-				options[#options + 1] = option(level[1],
-					level[2] .. " (" .. milliseconds(prefetch.latencies[level[1]], rate) .. ")", prefetch.level == level[1])
+			local function add(level, text)
+				options[#options + 1] = option(level, text, prefetch.level == level)
 			end
+			local function latency(level)
+				return {latency=milliseconds(prefetch.latencies[level], rate)}
+			end
+			add("low", gnubase.ui.translate{id="studioSetup.prefetchLow", arguments=latency("low")})
+			add("normal", gnubase.ui.translate{id="studioSetup.prefetchNormal", arguments=latency("normal")})
+			add("high", gnubase.ui.translate{id="studioSetup.prefetchHigh", arguments=latency("high")})
+			add("extra", gnubase.ui.translate{id="studioSetup.prefetchExtra", arguments=latency("extra")})
 			return '<select id="prefetch">' .. table.concat(options) .. "</select>"
 		end
 
