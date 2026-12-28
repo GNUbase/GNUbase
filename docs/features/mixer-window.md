@@ -248,7 +248,9 @@ values.
   Constrain Delay Compensation ([latency-and-monitoring.md](latency-and-monitoring.md)), the user setting
   `audio.constrainLatency`; and EQ/Filter Transition, a submenu whose Soft and Quick items set the user setting
   `audio.eqTransition` and are checked as it says: there the strips' cut filters and equalizers take their changes at
-  once instead of gliding ([channel-strip.md](channel-strip.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
+  once instead of gliding ([channel-strip.md](channel-strip.md)). Control Room Cue Channels (p. 462), a submenu per cue
+  mix (`#mixer-cue-channels-menu`) that switches its cue channel on and off and asks for its level or click pan in the
+  cue value dialog ([control-room.md](control-room.md)). Direct Routing: Summing Mode (pp. 492, 494), a toggle
   that sets Summing Mode for every selected audio channel and output bus with direct routing in one undo step, enabled
   while one is selected and checked while all of them sum ([routing.md](routing.md)). Save Selected Channels and Load
   Selected Channels open the file dialog in the mixer's window and then send `mixer.saveChannels` or
@@ -375,8 +377,7 @@ below their -60 dB end to silence: the UI keeps each bar's level and lowers it b
 
 The right zone; the channel overview and the meter bridge; channel visibility configurations, the transport buttons of
 the toolbar (the state buttons: solo-mute-listen.md); the track pictures browser and pictures in the track list; and the
-Functions menu's other items (pp. 461-462): Link Sections to Configurations, Control Room Cue Channels and After Fader
-Listen Mode. The windows' places are kept in `ui.layout` and
+Functions menu's other items (pp. 461-462): Link Sections to Configurations and After Fader Listen Mode. The windows' places are kept in `ui.layout` and
 workspaces ([workspaces.md](workspaces.md)).
 
 ## Checks

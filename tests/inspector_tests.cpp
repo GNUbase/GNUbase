@@ -1689,6 +1689,77 @@ TEST_CASE("the inspector's Pre, Equalizer and Strip sections show and change the
 	}
 }
 
+TEST_CASE("the inspector's Surround Pan section shows the panner's miniature and its speaker buttons", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t room = window.call("bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							  .at("bus")
+							  .at("id")
+							  .get<uint64_t>();
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"output", room}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const std::string section = ".inspector [sections=inspector] > [section=surround]";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, section).size() == 1; }));
+	CHECK_FALSE(hasClass(window.app, section, "unavailable"));
+	// It starts hidden; Set up Sections shows it (p. 167).
+	CHECK(hasClass(window.app, section, "hidden"));
+	window.click(".inspector [row=volume] .inspector-label", ui::MouseButton::Right);
+	REQUIRE(hasClass(window.app, "#inspector-setup", "open"));
+	window.click("#inspector-setup [setup-section=surround]");
+	REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, section, "hidden"); }));
+	window.app.ui().key(std::nullopt, "Escape");
+	// The miniature (p. 820) with the destination's speakers around the room and the source's handle.
+	const std::string view = section + " panner.inspector-panner";
+	REQUIRE(window.app.waitUntil([&] { return elements(window.app, view + " .panner-speaker").size() == 6; }));
+	CHECK(elements(window.app, view + " .panner-handle").size() == 1);
+	const uint64_t channel = window.channel(audio).at("id").get<uint64_t>();
+	const auto channelJson = [&] { return window.find("channels", channel); };
+	const auto soloOf = [&](const char* speaker)
+	{
+		return channelJson().value("speakerStates", Json::object()).value(speaker, Json::object()).value("solo", false);
+	};
+	const auto clickSpeaker = [&](const char* speaker, const std::vector<std::string>& modifiers)
+	{
+		const std::string selector = view + " .panner-speaker[speaker=" + speaker + "]";
+		window.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	// The speaker buttons (p. 829): click solos, Shift-click mutes, Alt/Opt-click disables.
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("C").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("L", {"shift"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("L").at("mute") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=L]", "muted"); }));
+	clickSpeaker("R", {"alt"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("R").at("disabled") == true; }));
+	REQUIRE(
+		window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=R]", "disabled"); }));
+	// Ctrl/Cmd-click solos this one alone: the others' solo goes off.
+	clickSpeaker("Ls", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return channelJson().at("speakerStates").at("Ls").at("solo") == true; }));
+	REQUIRE(window.app.waitUntil([&] { return !soloOf("C"); }));
+	REQUIRE(window.app.waitUntil(
+		[&]
+		{
+			return !hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo") &&
+				hasClass(window.app, view + " .panner-speaker[speaker=Ls]", "solo");
+		}));
+	// A speaker that is soloed with others stays soloed on Ctrl/Cmd-click, and the others' solo goes off (p. 830).
+	clickSpeaker("C", {});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && soloOf("Ls"); }));
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, view + " .panner-speaker[speaker=C]", "solo"); }));
+	clickSpeaker("C", {"ctrl"});
+	REQUIRE(window.app.waitUntil([&] { return soloOf("C") && !soloOf("Ls"); }));
+	// Without the surround panner, on a MIDI track, the section is unavailable.
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	window.list.select({midi});
+	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, section, "unavailable"); }));
+}
+
 TEST_CASE("the inspector's Inserts section selects effects with search and favorites, and bypasses, deactivates and "
 		  "removes them",
 	"[ui]")

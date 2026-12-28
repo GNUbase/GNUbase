@@ -3,6 +3,7 @@
 // rack as the inspector's, driven with ui::Automation as MCP's UI tools drive it, including a pseudo-localization
 // audit.
 #include "engine/plugins/hostmanager.h"
+#include "testutils/commandholds.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -492,6 +493,127 @@ TEST_CASE("the insert effect selector offers the external effects that are set u
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
 	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "external:Spring Tank");
 	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Spring Tank"; }));
+}
+
+TEST_CASE("an external effect's control panel sets its delay and gains and measures its delay", "[ui]")
+{
+	test::UiApp app({1280, 680});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.call("audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 4}, {"outputChannels", 4}, {"inputLatency", 100}, {"outputLatency", 156},
+			{"loopback", true}});
+	app.call("externalEffect.add",
+		{{"name", "Tank"}, {"sendPorts", {"Output 3"}}, {"returnPorts", {"Input 3"}}, {"delay", 5.0}});
+	const Added vox = addTrack(app, "audio", "Vox");
+	REQUIRE(app.appUi().openChannelSettings(vox.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(vox.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first).size() == 1; }));
+
+	// It opens with the insertion, without the preset and A/B controls of plugins.
+	click(app, window, first + " .insert-name");
+	const std::string item = "#mixer-effect-menu.open menuitem[effect=\"external:Tank\"]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	click(app, window, item);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + ".open .insert-measure").size() == 1; }));
+	CHECK(elements(app, window, first + " .insert-presets").empty());
+	const auto field = [&first](const char* name)
+	{ return first + " valuefield[control=inserts-0-external-" + name + "]"; };
+	const auto shows = [&](const char* name, const std::string& text)
+	{ return element(app, window, field(name) + " .valuefield-text").at("text") == text; };
+	REQUIRE(app.waitUntil([&] { return shows("delay", "5.00 ms"); }));
+
+	const auto value = [&app](const char* name)
+	{ return app.call("externalEffect.list").at("effects")[0].at(name).get<double>(); };
+	type(app, window, field("sendGain"), "-6");
+	REQUIRE(app.waitUntil([&] { return value("sendGain") == -6.0; }));
+	// A drag sends its last value, whatever waited meanwhile.
+	app.ui().drag(window, {field("returnGain"), 0, std::nullopt}, {field("sendGain"), 0, std::nullopt});
+	const auto dragged = [&]
+	{
+		const Json text = element(app, window, field("returnGain") + " .valuefield-text").at("text");
+		return std::stod(text.get<std::string>());
+	};
+	REQUIRE(app.waitUntil([&] { return dragged() > 0.0 && std::abs(value("returnGain") - dragged()) < 0.06; }));
+	app.call("externalEffect.set", {{"name", "Tank"}, {"delay", 7.0}});
+	REQUIRE(app.waitUntil([&] { return shows("delay", "7.00 ms"); }));
+
+	// Measure Delay: refused while the device stands, then the loopback has no delay of its own.
+	const auto message = [&]
+	{ return element(app, window, first + " .insert-external-message").value("text", std::string()); };
+	click(app, window, first + " .insert-measure");
+	REQUIRE(app.waitUntil([&] { return message().find("isn't running") != std::string::npos; }));
+	app.call("audio.start");
+	click(app, window, first + " .insert-measure");
+	REQUIRE(app.waitUntil([&] { return value("delay") == 0.0; }));
+	REQUIRE(app.waitUntil([&] { return shows("delay", "0.00 ms") && message().empty(); }));
+	app.call("audio.stop");
+
+	// The edit button closes and opens it, as there is no editor.
+	click(app, window, first + " .insert-edit");
+	CHECK(!has(element(app, window, first), "open"));
+	click(app, window, first + " .insert-edit");
+	CHECK(has(element(app, window, first), "open"));
+
+	// Without the effect the panel says so.
+	app.call("externalEffect.remove", {{"name", "Tank"}});
+	REQUIRE(app.waitUntil([&] { return message().find("isn't set up") != std::string::npos; }));
+	CHECK(element(app, window, field("delay")).at("attributes").contains("disabled"));
+	CHECK(element(app, window, first + " .insert-measure").at("attributes").contains("disabled"));
+}
+
+TEST_CASE(
+	"an external effect's control panel goes on from the newest value while an older one's command is out", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app({1280, 680});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	const Added vox = addTrack(app, "audio", "Vox");
+	REQUIRE(app.appUi().openChannelSettings(vox.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(vox.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first).size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string item = "#mixer-effect-menu.open menuitem[effect=\"external:Tank\"]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	click(app, window, item);
+	const std::string field = first + " valuefield[control=inserts-0-external-returnGain]";
+	const auto shown = [&] { return element(app, window, field + " .valuefield-text").at("text").get<std::string>(); };
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field).size() == 1 && shown() == "0.0 dB"; }));
+	click(app, window, field);
+
+	int changes = 0;
+	const ui::Subscription changed = app.appUi().binding().on("settings.changed", [&changes](const engine::Event& event)
+		{ changes += event.data.at("values").contains("audio.externalEffects") ? 1 : 0; });
+	// The first step's command waits behind one hold, the next one's behind another.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.ui().key(window, "Up");
+	app.ui().key(window, "Up");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.appUi().binding().waiting("externalEffect.set") == 1);
+	CHECK(shown() == "1.0 dB");
+	holder.send("test.hold");
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	REQUIRE(app.waitUntil([&] { return changes == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown() == "1.0 dB");
+	app.ui().key(window, "Up");
+	CHECK(shown() == "1.5 dB");
+	holds.release(2);
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("externalEffect.list").at("effects")[0].at("returnGain").get<double>() == 1.5; }));
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting("externalEffect.set") == 0; }));
+	CHECK(shown() == "1.5 dB");
 }
 
 TEST_CASE("a click on a star in the insert effect selector gives the focus back to its search field", "[ui]")

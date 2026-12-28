@@ -91,14 +91,15 @@ TEST_CASE(
 
 	run(client, "channel.set",
 		{{"channel", source}, {"volume", -12.0}, {"preFaderSlots", 1}, {"surround", {{"front", -1.0}, {"lfe", 50.0}}},
-			{"pre", {{"gain", 6.0}, {"phase", true}}},
+			{"speakerStates", {{"C", {{"mute", true}}}}}, {"pre", {{"gain", 6.0}, {"phase", true}}},
 			{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", -4.5}}}}}},
 			{"strip", {{"compressor", {{"on", true}, {"ratio", 8.0}}}}},
 			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -3.0}}}}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:eq"}});
 	run(client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:gainPan"}});
 	run(client, "plugin.insert", {{"channel", target}, {"plugin", "builtin:limiter"}});
-	run(client, "channel.set", {{"channel", target}, {"surround", {{"front", 0.25}}}});
+	run(client, "channel.set",
+		{{"channel", target}, {"surround", {{"front", 0.25}}}, {"speakerStates", {{"L", {{"disabled", true}}}}}});
 	run(client, "channel.copySettings", {{"channel", source}});
 	CHECK_THAT(reject(client, "channel.pasteSettings", {{"channels", Json::array()}}),
 		ContainsSubstring("parameters.channels must have at least 1 item"));
@@ -120,6 +121,8 @@ TEST_CASE(
 		CHECK(channel.at("volume") == 0.0);
 		CHECK(channel.at("surround").at("front") == (id == target ? 0.25 : 1.0));
 		CHECK(channel.at("surround").at("lfe") == 0.0);
+		CHECK((channel.at("speakerStates") ==
+			(id == target ? Json{{"L", {{"disabled", true}, {"mute", false}, {"solo", false}}}} : Json::object())));
 		CHECK(channel.at("preFaderSlots") == 1);
 		// The inserts are copies of the source's, in their order, instead of the channel's own.
 		CHECK(plugins(client, id) == std::vector<std::string>{"builtin:eq", "builtin:gainPan"});
@@ -422,6 +425,16 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 	CHECK(element(app, window, "[section=cueSends] [cue='1'] .mixer-cue-name").at("text") == "Singer");
 	click(app, window, "[param=\"cueSends.1.on\"]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSends")[0].at("on") == true; }));
+
+	// Cue Sends Bypass (p. 512) at the top of the section switches all of the channel's cue sends off, and the button
+	// shows it.
+	CHECK(!channelJson(app, guitar.channel).at("cueSendsBypass"));
+	const std::string bypass = "[section=cueSends] [param=\"cueSendsBypass\"]";
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == true; }));
+	CHECK(app.waitUntil([&] { return element(app, window, bypass).at("attributes").contains("checked"); }));
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSendsBypass") == false; }));
 
 	// The previous and the next mixer channel, which the track list selects too.
 	click(app, window, "#settings-next");

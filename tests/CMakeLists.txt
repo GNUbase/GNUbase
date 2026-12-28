@@ -264,6 +264,7 @@ add_executable(gnubase-tests
 	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
+	queueclock_tests.cpp
 	queuerender_tests.cpp
 	rackinstrument_tests.cpp
 	quickcontrols_tests.cpp
