@@ -4907,7 +4907,7 @@ namespace gnubase::app
 		if (lower == nullptr)
 			return;
 		const bool linking = std::exchange(m_linkingCursors, true);
-		if (ui::KeyEditor* keys = lower->keyEditor())
+		if (const ui::KeyEditor* keys = lower->keyEditor())
 		{
 			const auto [from, to] = keys->shownTicks();
 			const time::TempoMap& tempo = m_eventDisplay->time().tempo;
@@ -4916,7 +4916,7 @@ namespace gnubase::app
 			if (end > start)
 				m_eventDisplay->setLinkedRange(start, end - start);
 		}
-		else if (ui::AudioPartEditor* audio = lower->audioPartEditor())
+		else if (const ui::AudioPartEditor* audio = lower->audioPartEditor())
 		{
 			const auto [from, to] = audio->shownRange();
 			if (to > from)

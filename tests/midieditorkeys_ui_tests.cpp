@@ -1027,8 +1027,8 @@ TEST_CASE("Link Project and Lower Zone Editor Cursors links the project window a
 		{
 			const auto [from, to] = quarters();
 			const time::TempoMap& tempo = f.display.time().tempo;
-			const double start = static_cast<double>(tempo.toTicks(0.4));
-			const double end = static_cast<double>(tempo.toTicks(0.4 + f.display.visibleLength()));
+			const auto start = static_cast<double>(tempo.toTicks(0.4));
+			const auto end = static_cast<double>(tempo.toTicks(0.4 + f.display.visibleLength()));
 			return std::abs(from - (start / time::g_ticksPerQuarter)) < 1e-3 &&
 				std::abs(to - (end / time::g_ticksPerQuarter)) < 1e-3;
 		}));
