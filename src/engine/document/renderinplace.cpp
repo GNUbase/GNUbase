@@ -267,6 +267,9 @@ namespace gnubase::engine
 					}
 				for (const RenderNote& note : candidate.notes)
 					add(note.start, note.end);
+				if (candidate.layerFeed) // a layer's notes that play through its source's inserts or mute lane
+					for (const RenderNote& note : candidate.layerFeed->notes)
+						add(note.start, note.end);
 			}
 			return span;
 		}
@@ -750,7 +753,8 @@ namespace gnubase::engine
 				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
-					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass", "surround"})
+					for (const char* key :
+						{"pan", "panner", "panLeft", "panRight", "panBypass", "surround", "speakerStates"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -1745,14 +1749,17 @@ namespace gnubase::engine
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
 						channel.sections.surround = from.sections.surround;
+						channel.sections.speakers = from.sections.speakers;
 					}
 					std::vector<ObjectId> slots;
 					const bool dry = mode == "dry";
 					if (dry)
 					{
 						const SurroundPan surround = channel.sections.surround;
+						const SpeakerStates speakers = channel.sections.speakers;
 						channel.sections = from.sections;
 						channel.sections.surround = surround; // as the pan above
+						channel.sections.speakers = speakers;
 					}
 					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))

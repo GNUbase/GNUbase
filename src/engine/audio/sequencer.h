@@ -60,9 +60,10 @@ namespace gnubase::engine
 	{
 		int64_t position = std::numeric_limits<int64_t>::min(); // where it was; the minimum: none of its kind
 		uint32_t value = 0;
-		uint16_t track = 0;  // in MidiSequence::chase
-		uint8_t number = 0;  // the program's, which its kind doesn't hold
-		bool played = false; // one of its kind is at the position and plays there: not chased
+		uint16_t track = 0;   // in MidiSequence::chase
+		uint8_t number = 0;   // the program's, which its kind doesn't hold
+		bool played = false;  // one of its kind is at the position and plays there: not chased
+		bool layered = false; // RenderController::layered
 	};
 
 	// Audio-thread scratch of a chase, sized in setSequence by the kinds the sequence's chase tracks have (its
@@ -250,6 +251,13 @@ namespace gnubase::engine
 		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
 		std::shared_ptr<const MidiSequencer> layerSource;
 		InstrumentLayer layer;
+		// Such a layer whose source's parts play through its MIDI inserts or a mute lane (RenderChannel::layerFeed):
+		// what the source plays, which setSequence hands to feeder, a sequencer that plays it for this layer alone,
+		// and the points of the mute lane, or none. What feeder plays, the source's input among it, passes the filter
+		// and the modifiers on its way here.
+		std::unique_ptr<MidiSequence> feed;
+		std::shared_ptr<MidiSequencer> feeder;
+		std::vector<RenderAutomationPoint> feedMute;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
@@ -437,6 +445,7 @@ namespace gnubase::engine
 					m_sounding[kept++] = m_sounding[i];
 			m_soundingCount = kept;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 		}
 
@@ -450,6 +459,7 @@ namespace gnubase::engine
 			if (instrument == m_instrument)
 				return;
 			m_inputHeld.fill(false);
+			m_fedEnded.set();
 			forgetEffects();
 			m_instrument = instrument;
 		}
@@ -554,7 +564,19 @@ namespace gnubase::engine
 		void takeLayerInput(const MidiSequence& sequence) noexcept;
 		static void passLayer(const InstrumentLayer& layer, const graph::EventBuffer& from, LayerHolds& holds,
 			graph::EventBuffer& to) noexcept;
+		// One event, whose notes the modifiers, if any, change after the filter, with the seed for their random values.
+		static void passEvent(const InstrumentLayer& layer, graph::ProcessEvent event, LayerHolds& holds,
+			graph::EventBuffer& to, const midi::Modifiers* modifiers = nullptr, uint64_t seed = 0) noexcept;
 		static void releaseLayer(LayerHolds& holds, graph::EventBuffer& to) noexcept;
+		static void releaseLayerNotes(LayerHolds& holds, uint32_t offset, graph::EventBuffer& to) noexcept;
+		// Runs MidiSequence::feeder on what is played into the source and adds what it plays to out, through the
+		// layer's filter and modifiers and the source's mute lane, which releases the pedals as it mutes and presses
+		// them again as it unmutes, as a MIDI track's strip does (ChannelStrip::muteMidi). After the layer's own
+		// events, whose key switches come first at a sample.
+		void takeFeed(
+			const MidiSequence& sequence, const graph::ProcessContext& context, graph::EventBuffer& out) noexcept;
+		// Keeps the value of a pedal that the source's parts play in m_fedPedals; other events change nothing.
+		void followPedal(const graph::ProcessEvent& event) noexcept;
 		// An event of its input as the modifiers play it, on the track's MIDI channel if it has one
 		// (MidiSequence::inputChannel); false if left out. A second note-on for a held key whose
 		// note goes elsewhere this time sets ends to where the first one went, which still sounds: that note ends
@@ -570,9 +592,10 @@ namespace gnubase::engine
 		// one before, then its own on events.
 		bool triggerSlot(
 			const MidiSequence& sequence, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept;
-		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre): takes the
-		// sound slot that the track's sequencer's remote triggers selected, which its own triggers select from then on.
-		// It is made anew whenever such sends start to play, after triggers that it didn't get.
+		// Audio thread, of the sequencer for sends before the modifiers once it plays (MidiSequence::pre) and of a
+		// layer's feeder: takes the sound slot that the remote triggers of the track's or the source's sequencer
+		// selected, which its own triggers select from then on. It is made anew whenever such sends or a feed start to
+		// play, after triggers that it didn't get.
 		void takeSlot(const MidiSequencer& track) noexcept;
 		// again sends the off and on events of the slot that is selected, as for a new one.
 		void selectSlot(const ArticulationMap& map, int slot, uint8_t channel, uint32_t offset, graph::EventBuffer& out,
@@ -588,8 +611,8 @@ namespace gnubase::engine
 		// went to, their on events on the new one (#1718). track is the track's MIDI channel, -1 for none: then each
 		// goes by the channel of the trigger that turned it on.
 		void moveAddOns(const ArticulationMap& map, int track, uint32_t offset, graph::EventBuffer& out) noexcept;
-		// A slot's on or off output events, on channel.
-		static void sendSlotEvents(
+		// A slot's on or off output events, on channel. The layers get them too (m_switches).
+		void sendSlotEvents(
 			const SoundSlot& slot, bool off, uint8_t channel, uint32_t offset, graph::EventBuffer& out) noexcept;
 		void play(
 			const MidiSequence& sequence, const graph::TransportSegment& segment, graph::EventBuffer& out) noexcept;
@@ -616,7 +639,7 @@ namespace gnubase::engine
 			const MidiSequence& sequence, int64_t position, uint8_t chase, bool stopped) noexcept;
 		static void consider(ChaseScratch& scratch, const ChaseIndex& index, uint16_t track, int64_t position,
 			uint8_t chase, bool stopped, bool skipParameters) noexcept;
-		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
+		bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Sends a chased note's expression, after its note-on: of each kind the last point since the note's start, if
 		// none plays at the position and no event of the track's parts has changed it since (#1516). MIDI expressions
 		// that a whole channel shares may be another note's, and come with the first note that has them. Control
@@ -663,6 +686,19 @@ namespace gnubase::engine
 		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
 		LayerHolds m_layerPlayed;
 		LayerHolds m_layerDirect;
+		LayerHolds m_layerFed; // what m_fedBy played that went on here
+		// The keys in m_layerFed whose notes the instrument ended, at a stop or as it went, before their note-offs.
+		std::bitset<g_notes> m_fedEnded;
+		// The pedals' values as m_fedBy left them, by MIDI channel and index in ControlBits, also while the lane mutes;
+		// without a feeder as the source's parts in the layer's own sequence left them, for a feeder that comes later.
+		std::array<std::array<uint32_t, 3>, 16> m_fedPedals{};
+		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
+		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
+		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
+		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
+		graph::EventBuffer m_feedOut;            // what the feeder played in the block
+		graph::EventBuffer m_feedEvents;         // its effects' parameter events
+		graph::EventBuffer m_switches; // the output events of the sound slots its input's triggers selected, for layers
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase
 		std::shared_ptr<LiveControls> m_live;             // see liveControls
 		ControlBits m_heldLive{};                         // see heldLive
@@ -695,7 +731,7 @@ namespace gnubase::engine
 		uint64_t m_injectedMpeSetup = 0;
 		int8_t m_inputSlotTrack = -1;   // the MidiSequence::inputChannel they belong to
 		uint8_t m_inputSlotTrigger = 0; // the channel of the trigger that selected the slot
-		bool m_tookSlot = false;        // a sequencer for sends before the modifiers: takeSlot ran
+		bool m_tookSlot = false;        // a sequencer for sends before the modifiers or a feeder: takeSlot ran
 		// The add-on slots its input's remote triggers turned on and nothing turned off yet, by index, with the
 		// channel their on events went to (#1667) and that of their trigger (#1718). ponytail: at most 16 at once, one
 		// per group as a rule; one more sends no off events.

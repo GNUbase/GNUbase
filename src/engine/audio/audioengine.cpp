@@ -51,7 +51,7 @@ namespace gnubase::engine
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
-		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the streams before an offline block
+		constexpr auto g_offlineWait = std::chrono::seconds(30); // for the recorder before an offline block
 		// For the streams where external sync will start or move playback, before the follower lets it go there
 		// (#2318): the cue thread waits for them after cueing a published chase.
 		constexpr auto g_followCueWait = std::chrono::milliseconds(500);
@@ -769,6 +769,13 @@ namespace gnubase::engine
 			m_cueThread.join();
 	}
 
+	void AudioEngine::setOpenFile(Playback::OpenFile open)
+	{
+		m_playback.setOpenFile(open);
+		m_audition.setOpenFile(open);
+		m_openFile = std::move(open);
+	}
+
 	void AudioEngine::render(uint64_t frames, const std::function<void(uint32_t)>& rendered)
 	{
 		// Block by block, each after its streams are positioned and buffered: the same output every time. Between
@@ -834,6 +841,33 @@ namespace gnubase::engine
 				throw CommandError("the render gave up waiting for the samplers' samples to be read: " + files);
 			logging::warning("The render still waits for the samplers' samples to be read: {}", files);
 		}
+		// Frames that a disk doesn't deliver in time would be silence in the file: the render fails instead (#3193).
+		const auto waitForStreams = [this](auto& streams)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + m_offlineStreamWait.load();
+			for (;;)
+			{
+				const auto left = std::max(std::chrono::milliseconds(0),
+					std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+				// A render job checks for cancellation meanwhile.
+				const bool buffered = streams.waitUntilBuffered(
+					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
+				// If this throws, a job's private engine goes with it, which must not wait for the read either.
+				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
+				if (buffered)
+					return;
+				if (m_renderJob != nullptr)
+					m_renderJob->checkCancelled();
+				if (left > std::chrono::milliseconds(0))
+					continue;
+				std::string files;
+				for (const std::string& file : streams.unbuffered())
+					files += (files.empty() ? "" : ", ") + file;
+				if (files.empty()) // it answered just now
+					continue;
+				throw CommandError("the render gave up waiting for audio files to be read: " + files);
+			}
+		};
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
@@ -846,8 +880,8 @@ namespace gnubase::engine
 			if (chaseSequence != 0)
 				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
-			m_playback.waitUntilBuffered(g_offlineWait);
-			m_audition.waitUntilBuffered(g_offlineWait);
+			waitForStreams(m_playback);
+			waitForStreams(m_audition);
 			if (chaseSequence != 0)
 				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
@@ -2243,16 +2277,9 @@ namespace gnubase::engine
 				const auto kept = m_sequencers.find(channel.id);
 				sequencers[channel.id] = kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			}
-		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
-		std::map<ObjectId, Instrument> instruments;
-		const bool replaced = snapshot.opened != m_opened; // another project
-		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
-		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
-		for (const RenderChannel& channel : snapshot.channels)
+		// What a channel, or the feed of a layer (RenderChannel::layerFeed), plays, without where it goes.
+		const auto makeSequence = [this, generation](const RenderChannel& channel)
 		{
-			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
-				continue;
-			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
 			auto sequence = std::make_unique<MidiSequence>();
 			sequence->generation = generation;
 			sequence->notes = channel.notes;
@@ -2289,7 +2316,19 @@ namespace gnubase::engine
 			resolve(sequence->controllers);
 			resolve(sequence->preControllers);
 			resolve(sequence->drumInput);
-
+			return sequence;
+		};
+		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
+		std::map<ObjectId, Instrument> instruments;
+		const bool replaced = snapshot.opened != m_opened; // another project
+		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
+		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
+				continue;
+			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
+			std::unique_ptr<MidiSequence> sequence = makeSequence(channel);
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
@@ -2322,10 +2361,20 @@ namespace gnubase::engine
 						sequence->liveSources.push_back(
 							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
+			sequence->layer = channel.layer;
 			if (channel.layerOf >= 0)
-			{
 				sequence->layerSource = sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
-				sequence->layer = channel.layer;
+			if (channel.layerFeed)
+			{
+				const RenderChannel& feed = *channel.layerFeed;
+				sequence->feed = makeSequence(feed);
+				sequence->feed->chase.push_back(chaseTrack(feed, *sequence->feed));
+				for (const RenderAutomationLane& lane : feed.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+						sequence->feedMute = lane.points;
+				// The pedals held in the source's input come through the feed, not through the layer's own.
+				if (sequence->layerSource)
+					sequence->liveSources.push_back({sequence->layerSource->liveControls(), false});
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -2877,8 +2926,8 @@ namespace gnubase::engine
 			if (channel.panner == Panner::Decoder && channel.panned != ChannelFormat::None)
 				decodeGains =
 					std::make_shared<std::vector<float>>(conversionGains(channel.format, channel.panned, 1.0));
-			const Panning panning{
-				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned, decodeGains};
+			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw,
+				channel.panned, decodeGains, channel.sections.speakers};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -5613,7 +5662,8 @@ namespace gnubase::engine
 			{"audio.render", 1,
 				"Offline mode: processes the given number of frames as fast as possible, then returns. Only the dummy "
 				"device, and only while it is stopped. First it waits for the samplers' samples to be read, logging a "
-				"warning that names the files every 30 s, and fails naming them after 10 minutes.",
+				"warning that names the files every 30 s, and fails naming them after 10 minutes. Before each block it "
+				"waits up to 30 s for the audio files it plays to be read, and fails naming those that weren't.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["frames"],
 					"properties": {"frames": {"type": "integer"}}})"),
 				statusSchema(), false},
@@ -6507,12 +6557,17 @@ namespace gnubase::engine
 				end = std::max(end,
 					static_cast<time::Samples>(std::llround(std::min(eventEnd, static_cast<double>(g_maxPosition)))));
 			}
-			for (const RenderNote& note : channel.notes)
-				if (!note.repeated)
-					end = std::max(end, note.end);
-			for (const RenderController& controller : channel.controllers)
-				if (!controller.repeated)
-					end = std::max(end, controller.position);
+			for (const RenderChannel* plays : {&channel, channel.layerFeed.get()})
+			{
+				if (plays == nullptr)
+					continue;
+				for (const RenderNote& note : plays->notes)
+					if (!note.repeated)
+						end = std::max(end, note.end);
+				for (const RenderController& controller : plays->controllers)
+					if (!controller.repeated)
+						end = std::max(end, controller.position);
+			}
 		}
 		// Where the transport would clamp it to, so that a locate cues the voices where the cursor goes (#596).
 		return std::min(end, g_maxPosition);

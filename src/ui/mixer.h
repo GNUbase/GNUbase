@@ -143,6 +143,9 @@ namespace gnubase::ui
 		std::function<void(const Rml::Element& from, uint64_t track)> choosePicture;
 		// Edit Channel Settings (reference manual p. 500): open the channel settings window for the track's channel.
 		std::function<void(uint64_t track)> editChannel;
+		// A double click on a strip's panner miniature (reference manual p. 815): open the panner's window for the
+		// channel.
+		std::function<void(uint64_t channel)> openPanner;
 		// Add Effect Track to Send (p. 554): the add track dialog for an effect track that the send goes to, in the
 		// window of the element.
 		std::function<void(Rml::Element& from, uint64_t track, int send)> addEffectTrack;
@@ -297,6 +300,12 @@ namespace gnubase::ui
 		std::vector<uint64_t> settingsChannels() const;
 		void showFunctions();
 		void show();
+		// Fills the Functions menu's Control Room Cue Channels submenu (reference manual p. 462), once per change of
+		// the project's cue mixes or the control room.
+		void showCueChannels();
+		// The value dialog of the Control Room Cue Channels submenu (p. 462): the cue-value.rml dialog document,
+		// shown while a cue channel's Level or Click Pan is asked for.
+		void openCueValue(int slot, const std::string& field);
 		// One channel's JSON changed in m_project: its strip and what else shows it, not every strip (#1881).
 		void showChannel(uint64_t id);
 		// Drops pending clicks that the mixer's project has caught up with.
@@ -324,6 +333,12 @@ namespace gnubase::ui
 		void showEqualizer(Rml::Element& strip, const MixerChannel& channel);
 		// What the mouse changed in a curve display.
 		void changeEqualizer(Rml::Element& display, const Rml::Event& event);
+		// A strip's panner miniature (the room from the top, reference manual pp. 815-820), where the strip's channel
+		// has the surround panner.
+		void showPanner(
+			Rml::Element& strip, const MixerChannel& channel, const engine::Json& json, engine::Panner panner);
+		// What a drag in a panner miniature changed: pan and the rear-front or bottom-top position.
+		void changePanner(Rml::Element& view, const Rml::Event& event);
 		// The controls that the last automation.values moved.
 		void showPlaying();
 		void requestHardwarePorts();
@@ -499,6 +514,9 @@ namespace gnubase::ui
 
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_hardwarePorts = engine::Json::object();
+		// The control room as controlRoom.get gave it, for the Functions menu's Control Room Cue Channels (p. 462).
+		engine::Json m_room = engine::Json::object();
+		std::string m_cueMenuRml;    // the cue channels submenu's markup as it stands
 		ChannelSteps m_channelSteps; // channel.changed until their step's history.changed (#1881)
 		uint64_t m_projectRead = 0;  // EngineBinding::handed when m_project last took a read or a channel's change
 		// What the Mute and Solo buttons show while their channel.set is out (#1880), by channel and control: a project
@@ -567,10 +585,11 @@ namespace gnubase::ui
 		bool m_quickLink = false;                           // Q-Link on the toolbar
 		// The Channel Latency section's values (#119), by channel: each channel's channel.latency entry.
 		std::map<uint64_t, engine::Json> m_latency;
-		Rml::ObserverPtr<Rml::Element> m_latencyDialog; // channel-latency.rml while open
-		uint64_t m_latencyDialogChannel = 0;            // the channel it shows
-		bool m_updating = false;                        // while the strips show the project's values
-		bool m_dropping = false;                        // while another project drops the notes being typed
+		Rml::ObserverPtr<Rml::Element> m_latencyDialog;  // channel-latency.rml while open
+		Rml::ObserverPtr<Rml::Element> m_cueValueDialog; // cue-value.rml while open
+		uint64_t m_latencyDialogChannel = 0;             // the channel it shows
+		bool m_updating = false;                         // while the strips show the project's values
+		bool m_dropping = false;                         // while another project drops the notes being typed
 		// The Quick Controls section (reference manual p. 495): each shown track's slots as quickControl.list has them,
 		// with the parameters its channel offers (parameter.list), by track; and whether the section shows.
 		std::map<uint64_t, engine::Json> m_quickControls;

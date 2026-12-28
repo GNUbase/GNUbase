@@ -2,6 +2,7 @@
 #include "ui/widgets.h"
 
 #include "ui/eqdisplay.h"
+#include "ui/pannerview.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -264,5 +265,6 @@ namespace gnubase::ui
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
 		registerEqDisplay(rmlui);
+		registerPannerView(rmlui);
 	}
 }
