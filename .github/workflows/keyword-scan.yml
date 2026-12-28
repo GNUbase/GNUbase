@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Scans pull requests and pushes to main for private keywords (CLAUDE.md, "Source of truth and naming") with the list
 # in the PRIVATE_KEYWORDS repository secret: one keyword per line, case-insensitive extended regexes, the same list as
-# .git/info/private-keywords in maintainer clones.
+# .git/info/private-keywords in maintainer clones. For a pull request, it also cancels the CI runs of the
+# commits before it (the job cancel-outdated-ci).
 #
 # pull_request_target, unlike pull_request, gives pull requests from forks access to the secret. It runs this workflow
 # and tools/keyword-scan.sh from the base branch; the pull request's commits are only fetched and read by git, never
@@ -26,6 +27,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
+  # ci.yml keeps pull requests' runs in lanes, where a new run can't replace the one of an older commit by itself. This
+  # is here as pull requests from forks get a token that can cancel runs only with pull_request_target, which the
+  # repository policy above allows for this file. It checks nothing out and passes what the pull request can choose, its
+  # branch's name, only as a value.
+  cancel-outdated-ci:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Cancel the CI runs of older commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          # The head by now, which can be newer than this event's.
+          HEAD_SHA=$(gh api "repos/$REPO/pulls/$NUMBER" --jq .head.sha)
+          export HEAD_SHA
+          gh api --method GET --paginate "repos/$REPO/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f branch="$BRANCH" -F per_page=100 \
+            --jq '.workflow_runs[] | select(.status != "completed" and .head_sha != env.HEAD_SHA
+              and .head_repository.id == (env.HEAD_REPO | tonumber)) | .id' |
+            while read -r run; do
+              echo "Cancelling run $run"
+              gh api --method POST "repos/$REPO/actions/runs/$run/cancel" || true # it may have ended meanwhile
+            done
+
   keyword-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
