@@ -634,7 +634,9 @@ namespace gnubase::engine
 		// plugin job thread.
 		struct SlotEditors
 		{
-			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
+			std::function<plugins::SlotInstances::PendingEditor(
+				ObjectId slot, bool floating, std::optional<double> scale)>
+				open; // without a scale at the user's UI scale
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool shown)> setShown;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;

@@ -1954,7 +1954,8 @@ namespace gnubase::engine
 		return m_slots ? m_slots->saveStates(slots) : plugins::SlotInstances::PendingStates{};
 	}
 
-	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
+	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(
+		ObjectId slot, bool floating, std::optional<double> scale)
 	{
 		if (!m_slots)
 		{
@@ -1965,7 +1966,7 @@ namespace gnubase::engine
 			promise.set_value(std::move(failed));
 			return {0, std::move(result)};
 		}
-		return m_slots->openEditor(slot, floating, scale);
+		return m_slots->openEditor(slot, floating, scale ? *scale : m_settings.get(settings::g_uiScale));
 	}
 
 	plugins::SlotInstances::PendingEditor AudioEngine::closeSlotEditor(ObjectId slot)
