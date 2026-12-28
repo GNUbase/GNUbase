@@ -2052,6 +2052,10 @@
 	{
 		color: #ff5270;
 	}
+	.modulators-message.error
+	{
+		color: #ff5270;
+	}
 	.ds-display, .sa-graph
 	{
 		background-color: #101426;

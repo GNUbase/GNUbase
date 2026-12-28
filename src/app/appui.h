@@ -24,6 +24,7 @@
 #include "ui/midieditor.h"
 #include "ui/midievents.h"
 #include "ui/mixer.h"
+#include "ui/modulatorspanel.h"
 #include "ui/onscreenkeyboard.h"
 #include "ui/pannerview.h"
 #include "ui/pluginproblems.h"
@@ -848,6 +849,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::InstrumentRack> m_instrumentRack;   // and the instrument rack
 		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
+		std::weak_ptr<ui::ModulatorsPanel> m_modulators;      // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
 		std::vector<ui::Subscription> m_genericRemote;        // followGenericRemote
