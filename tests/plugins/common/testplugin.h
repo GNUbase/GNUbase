@@ -98,6 +98,8 @@ namespace gnubase::testplugins
 			uint32_t /*scancode*/, uint32_t /*character*/, uint32_t /*modifiers*/, bool /*down*/, bool /*repeat*/)
 		{
 		}
+		// Runs an entry of the host's menu, for the test format's menu plugin. False if the host says no or nothing.
+		virtual bool performHostMenuAction(uint32_t /*action*/) { return false; }
 		// The plugin's state changed without a parameter change.
 		virtual void requestStateDirty() {}
 		// The host calls Plugin::onMainThread soon.
