@@ -256,7 +256,7 @@ specification (M1-100-UM, version 1.1):
   zone off with a configuration message of no channels. When a zone starts, ends, becomes the other one or gives
   channels to the other one, the pedals, modulation and pitch bend that the tracks left on their old channels go back to
   rest first.
-- **Both zones** (2.1), e.g. for a device that plays two sounds. `channels` is the lower zone's number of member
+- **Both zones**, e.g. for a device that plays two sounds. `channels` is the lower zone's number of member
   channels and `upperChannels` the upper zone's (7 by default, at most 13), together at most 14: the upper zone keeps
   its channels and the lower one gets at most the rest, as with MPE input (below). A MIDI channel plays in the zone that
   it belongs to at the device: 16 and the upper zone's member channels in the upper zone, all others in the lower one,

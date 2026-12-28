@@ -400,7 +400,7 @@ TEST_CASE("both MPE zones of a port are configured one after the other, the lowe
 	CHECK(zone.port.take() ==
 		joined({{"2 off 60", "2 bend 8192", "2 press 0", "2 cc74=64"}, message("1", 1), range("2"), message("16", 2),
 			range("15"), range("14")}));
-	// A zone that grows takes channels from the other one at the device (2.1), which then hears its own number too.
+	// A zone that grows takes channels from the other one at the device, which then hears its own number too.
 	zone.set(2, 48, Mode::Both, 1);
 	CHECK(zone.port.take() == joined({message("1", 2), range("2"), range("3"), message("16", 1), range("15")}));
 	// The zone that goes is turned off before the other one takes its channels.

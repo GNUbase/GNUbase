@@ -166,7 +166,7 @@ namespace gnubase::engine::midi
 			if (m_setup.membersOf(manager) > 0 && to.membersOf(manager) == 0 &&
 				(!registered(manager, 6, 0, sink) || !noParameter(manager, sink)))
 				return false;
-		// A device takes the channels that a zone's message claims from the other zone (2.1). With both, the second
+		// A device takes the channels that a zone's message claims from the other zone. With both, the second
 		// message brings the other zone to its own number again, and as they fit together, takes none from the first.
 		for (const uint8_t manager : managers)
 		{
