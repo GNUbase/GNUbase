@@ -152,7 +152,7 @@ namespace gnubase::ui
 		Rml::ElementDocument* document = m_root ? m_root->GetOwnerDocument() : nullptr;
 		if (document == nullptr || m_project.empty())
 			return;
-		Rml::Element* menu = document->GetElementById("key-ruler-format-menu" + m_menuSuffix);
+		const Rml::Element* menu = document->GetElementById("key-ruler-format-menu" + m_menuSuffix);
 		const TimeFormat format = editorTimeFormat(m_view, m_project);
 		checkItems(menu, "ruler-time-format", [&](const std::string& name) { return name == timeFormatName(format); });
 		for (int i = 0; menu != nullptr && i < menu->GetNumChildren(); ++i)
