@@ -174,8 +174,8 @@ namespace gnubase::engine
 				: std::make_shared<graph::PrefetchChain>(
 					  channels, prefetchFrames(graph::PrefetchLevel::Extra) + (2 * m_device->format().blockSize));
 			chains[channel.id].chain = chain.chain;
-			readers[channel.id] = {
-				[stream = m_prefetch, read = chain.chain] { return stream->readTo(*read); }, chain.chain->capacity};
+			readers[channel.id] = {[stream = m_prefetch, read = chain.chain] { return stream->readTo(*read); },
+				chain.chain->capacity, m_device->format().blockSize};
 			const std::shared_ptr<ChannelState>& state = m_channelStates.at(channel.id);
 			if (state->prefetchedEvents.capacity() == 0)
 				state->prefetchedEvents = graph::EventBuffer(graph::g_maxEventsPerBlock);

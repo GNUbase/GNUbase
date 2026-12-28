@@ -32,8 +32,9 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   arranger mode, or while external sync or Ableton Link may move it. A cycle jump, a punch and a planned stop end what
   can run ahead: the lead shrinks towards them and grows again after them.
 - **A stop or a locate** applies at once (`PrefetchStream::begin` finds that playback isn't where the chains expected
-  it): what ran ahead fades out over 5 ms, or a block if that is shorter, into what plays now. The inserts can't take
-  back what they have processed, so the tail of a reverb goes on from up to the latency later.
+  it, also while none is ahead, as a thread may just be processing the next block along the old timeline): what ran
+  ahead fades out over 5 ms, or a block if that is shorter, into what plays now. The inserts can't take back what they
+  have processed, so the tail of a reverb goes on from up to the latency later.
 - **Going live.** A track that starts monitoring gets a new graph at once. Its chain first plays out what ran ahead,
   then goes on in the device's blocks from exactly there: nothing is lost or played twice, and the input is heard
   after at most the latency. The same happens as the setting goes off or the last insert goes, for which the track
@@ -50,13 +51,14 @@ in the engine uses yet ([Prefetch links](#prefetch-links)).
   between the blocks. It takes a new program, the disk streams' new voices, or a new timeline only at a moment when no
   thread is at work: it asks them to pause, plays on with what it has, and tries again in the next block. It never
   waits for that. A timeline is for one epoch: after a stop or a locate, a thread that was already past the check for
-  the pause finds the old one and leaves the chain alone. The rings belong to the engine, so a new graph goes on with what ran ahead. A new level needs no
-  graph: the rings have room for the highest one.
+  the pause finds the old one and leaves the chain alone. The rings belong to the engine, so a new graph goes on with
+  what ran ahead. A new level needs no graph: the rings have room for the highest one.
 - **Disk streams.** A chain only runs ahead where its track's voices are ready (`Processor::readyAhead`), and stops
   before an event whose voice isn't there yet, as just after a start or a locate. It goes on once the voice is there,
   or in the device's block, so it needs its voices no sooner than without prefetching. The cue thread cues each such
   track from where its chain has got to (`Playback::setReadAhead`, `PrefetchStream::readTo`), the others from the
-  cursor.
+  cursor. That is where the chain's last finished block ended, and the block it is processing has read on from there
+  already, so a voice up to a block further stays where it is too, however long the block takes.
 - **Offline.** `audio.render`, exports and previews process chains in the blocks: how far ahead of a stop a thread got
   must not show in a file.
 - **Tests.** `tests/prefetchchains_tests.cpp` drives the graph's side and the threads against the same graph without

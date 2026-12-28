@@ -1014,13 +1014,23 @@ namespace gnubase::engine
 				(everyTrack.playing || playsOn) && (cue.arranger == nullptr || !cue.arranger->plays()))
 			{
 				const time::Samples got = source->second.position();
-				if (got >= 0)
-					for (const PlaylistLayer& layer : playlist.layers)
-						if (const PlaylistEntry* at = entryAt(layer, got))
-							for (const size_t i : mine)
-								reading[i] = reading[i] ||
-									(states[i].started && m_voices[i]->media == at->media &&
-										states[i].next == at->frame + (got - at->start));
+				// Its voices read on from there, or up to a block further while it is still processing that block.
+				const time::Samples read = got + source->second.block;
+				for (size_t l = 0; got >= 0 && l < playlist.layers.size(); ++l)
+				{
+					const PlaylistLayer& layer = playlist.layers[l];
+					auto entry = std::upper_bound(layer.begin(), layer.end(), got,
+						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
+					for (; entry != layer.end() && entry->start <= read; ++entry)
+					{
+						const time::Samples first = entry->frame + (std::max(got, entry->start) - entry->start);
+						const time::Samples last = entry->frame + (std::min(read, entry->end) - entry->start);
+						for (const size_t i : mine)
+							reading[i] = reading[i] ||
+								(states[i].started && m_voices[i]->media == entry->media && states[i].next >= first &&
+									states[i].next <= last);
+					}
+				}
 				if (got > readsAt && got - readsAt <= source->second.most)
 				{
 					Cue from = everyTrack;

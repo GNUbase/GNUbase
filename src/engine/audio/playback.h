@@ -165,11 +165,13 @@ namespace gnubase::engine
 			std::map<ObjectId, Warp> warps = {});
 
 		// A channel whose source may read ahead of the audio thread (#1866): where in the project it has got to, for
-		// any thread, or -1 if that isn't known, and how many frames ahead that may be at most.
+		// any thread, or -1 if that isn't known, how many frames ahead that may be at most, and how many frames past
+		// it the source may have read already, for a block that is still being processed.
 		struct ReadAhead
 		{
 			std::function<time::Samples()> position;
 			time::Samples most = 0;
+			time::Samples block = 0;
 		};
 		// Command thread: those channels. While playing, cue goes on for them from where they have got to.
 		void setReadAhead(std::map<ObjectId, ReadAhead> channels);

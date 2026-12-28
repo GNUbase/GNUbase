@@ -42,12 +42,14 @@ namespace gnubase::engine::graph
 		const CompiledGraph& graph, const TransportBlock& transport, uint32_t frames, double sampleRate) noexcept
 	{
 		m_sampleRate = sampleRate;
-		// What the chains hold, also beyond the limit: a cycle that was set just now may jump before its end.
+		// What the chains hold, also beyond the limit: a cycle that was set just now may jump before its end. And with
+		// nothing ahead, what a thread may be processing now or may still take, up to the limit.
 		const uint64_t next = m_next.load(std::memory_order_relaxed);
-		const uint64_t head = graph.prefetchHead();
-		if (head <= next)
+		const uint64_t limit = m_timeline.epoch == m_epoch.load(std::memory_order_relaxed) ? m_timeline.limit : 0;
+		const uint64_t until = std::max(graph.prefetchHead(), limit);
+		if (until <= next)
 			return;
-		const uint64_t expected = std::min<uint64_t>(frames, head - next);
+		const uint64_t expected = std::min<uint64_t>(frames, until - next);
 		if (transport.playing && transport.countInFrames == 0 && transport.segmentCount > 0 &&
 			transport.segments[0].offset == 0 &&
 			transport.segments[0].position == m_timeline.origin + static_cast<int64_t>(next) &&

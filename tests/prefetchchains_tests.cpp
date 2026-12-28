@@ -410,15 +410,19 @@ TEST_CASE("a stop and a locate drop what ran ahead, with a fade and not a click"
 
 TEST_CASE("after a locate nothing is processed along the old timeline", "[unit]")
 {
-	// A prefetch thread that was past the check for the pause as the block with the locate began.
+	// A prefetch thread that was past the check for the pause as the block with the locate began, also where the chain
+	// barely keeps up, so that nothing is ahead.
+	const int blocksAhead = GENERATE(100, 0);
+	CAPTURE(blocksAhead);
 	Song song(1);
 	song.stream->setLead(2048);
 	Player ahead(song, song.compile(true));
 	for (int b = 0; b < 20; ++b)
 	{
 		ahead.block();
-		work(*song.stream, 100);
+		work(*song.stream, blocksAhead);
 	}
+	REQUIRE(song.stream->queued(*song.links[0]) == (blocksAhead > 0));
 	ahead.position = 100000;
 	bool processed = true;
 	ahead.beforeEnd = [&] { processed = ahead.graph->prefetchChain(); };
