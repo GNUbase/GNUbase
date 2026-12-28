@@ -5611,7 +5611,8 @@ namespace gnubase::engine
 			{"audio.render", 1,
 				"Offline mode: processes the given number of frames as fast as possible, then returns. Only the dummy "
 				"device, and only while it is stopped. First it waits for the samplers' samples to be read, logging a "
-				"warning that names the files every 30 s, and fails naming them after 10 minutes.",
+				"warning that names the files every 30 s, and fails naming them after 10 minutes. Before each block it "
+				"waits up to 30 s for the audio files it plays to be read, and fails naming those that weren't.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["frames"],
 					"properties": {"frames": {"type": "integer"}}})"),
 				statusSchema(), false},

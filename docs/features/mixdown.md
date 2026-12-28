@@ -512,8 +512,8 @@ fast as it can and in the paced one. The switch-over 30 s before the range is ch
 checks a queued range, and `tests/renderinplace_tests.cpp` that render in place leaves the tail out.
 
 The cases of #3193 hold the reads of a file on a fake disk (`Engine::setOpenFile`): a render, an export and a freeze fail
-with the file's name and leave no files, a waiting export can be cancelled, and one whose disk answers late has every
-frame.
+with the file's name and leave no files, a waiting export can be cancelled, neither opens a file again on that disk
+before the job ends, and an export whose disk answers late has every frame.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

@@ -1381,7 +1381,8 @@ namespace gnubase::engine
 					offline(false);
 					sent(m_transport.stop());
 					sent(m_transport.set(settings));
-					cue(cursor, false, m_device->format().blockSize, true);
+					// No cue: this engine is a job's own and plays nothing more, and a cue would open the files at the
+					// cursor, on a disk that may have stopped answering (#3193).
 					sent(m_transport.locate(cursor));
 					if (running)
 						startDevice();
