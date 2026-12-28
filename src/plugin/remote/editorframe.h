@@ -67,7 +67,29 @@ namespace gnubase::plugin::remote
 		virtual std::shared_ptr<void> threadContext() const { return {}; }
 	};
 
+	// The windows a floating editor makes for itself, which have no frame of the host process to forward their keys
+	// (docs/features/plugin-editor-keys.md). The host process makes one before the plugin creates a floating editor and
+	// finds the windows the plugin makes on its main thread. Main thread only.
+	class FloatingEditor
+	{
+	public:
+		FloatingEditor() = default;
+		virtual ~FloatingEditor() = default;
+		FloatingEditor(const FloatingEditor&) = delete;
+		FloatingEditor& operator=(const FloatingEditor&) = delete;
+		FloatingEditor(FloatingEditor&&) = delete;
+		FloatingEditor& operator=(FloatingEditor&&) = delete;
+
+		// The plugin has created its editor, and after each show, which may make its window then.
+		virtual void created() = 0;
+		virtual void shown() = 0;
+	};
+
 	// Makes a hidden frame with a title for an editor of a window API; null if the host has none for it.
 	using EditorFrameFactory = std::function<std::unique_ptr<EditorFrame>(
 		WindowApi api, const std::string& title, EditorFrameListener& listener)>;
+
+	// Watches a floating editor's own windows for the keys it doesn't use; empty where the host has none for it.
+	using FloatingEditorFactory =
+		std::function<std::unique_ptr<FloatingEditor>(WindowApi api, EditorFrameListener& listener)>;
 }

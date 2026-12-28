@@ -1880,6 +1880,26 @@ namespace gnubase::testformat
 						static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr, nullptr);
 					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
 				}
+				else if (floating)
+				{
+					// A floating editor's own window, with a view in it that tests send keys to.
+					const std::wstring title = wide(m_descriptor.name);
+					m_view = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", title.c_str(), WS_OVERLAPPEDWINDOW, -32000,
+						-32000, static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr,
+						nullptr);
+					if (m_view == nullptr)
+						return false;
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0,
+						static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight), m_view, nullptr, nullptr, nullptr);
+					if (view == nullptr)
+					{
+						DestroyWindow(m_view);
+						m_view = nullptr;
+						return false;
+					}
+					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
 #endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
@@ -1993,10 +2013,21 @@ namespace gnubase::testformat
 					if (auto* names = plugin::extension<HostNoteNames>(m_host); names != nullptr && m_instrument)
 						names->noteNamesChanged();
 				}
+#ifdef _WIN32
+				if (m_guiCreated && m_guiFloating && m_view != nullptr)
+					ShowWindow(m_view, SW_SHOWNOACTIVATE);
+#endif
 				return m_guiCreated;
 			}
 
-			bool guiHide() override { return m_guiCreated; }
+			bool guiHide() override
+			{
+#ifdef _WIN32
+				if (m_guiCreated && m_guiFloating && m_view != nullptr)
+					ShowWindow(m_view, SW_HIDE);
+#endif
+				return m_guiCreated;
+			}
 
 			// TrackInfoListener: the engine tells the plugin that its channel changed; it reads the new info through
 			// HostTrackInfo and writes the channel count to a parameter tests can see.
@@ -2257,7 +2288,8 @@ namespace gnubase::testformat
 				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != 0)
 				{
 					if (keys != 1)
-						PostMessageW(GetParent(view), message, wParam, lParam);
+						if (HWND parent = GetParent(view); parent != nullptr)
+							PostMessageW(parent, message, wParam, lParam);
 					return 0;
 				}
 				if (message == WM_APP + 1)
@@ -2400,7 +2432,7 @@ namespace gnubase::testformat
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.
 #ifdef _WIN32
-			HWND m_view = nullptr;   // the editor's, in its parent
+			HWND m_view = nullptr;   // the editor's view, or a floating editor's top-level window
 			bool m_viewMade = false; // the one that is made only once
 #endif
 			bool m_guiCreated = false;

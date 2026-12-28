@@ -15,6 +15,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +28,7 @@ namespace gnubase::pluginhost
 		using plugin::WindowHandle;
 		using plugin::remote::EditorFrame;
 		using plugin::remote::EditorFrameListener;
+		using plugin::remote::FloatingEditor;
 
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
 		constexpr UINT_PTR g_serveTimer = 1;
@@ -45,6 +47,8 @@ namespace gnubase::pluginhost
 		bool g_minimized = false;      // GNUbase is minimized, and the host's windows with it
 		std::vector<HWND> g_withdrawn; // the windows that show again when it is restored
 		ATOM g_frameAtom = 0;          // the frames' window class
+		class Win32Floating;
+		std::map<HWND, Win32Floating*> g_floating; // the floating editors' windows on this thread
 
 		// What this thread sees of windows and sizes, and what its new windows are: aware of the monitors' scales, or
 		// scaled by Windows, as everything is in this process by default.
@@ -287,6 +291,85 @@ namespace gnubase::pluginhost
 			return message == WM_KEYDOWN || message == WM_KEYUP || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
 		}
 
+		struct KeyState
+		{
+			std::map<uint32_t, uint32_t> held; // the keys GNUbase got, which are down: characters by scancode
+			MSG passed = {};                   // the key GNUbase got before the editor's view did, which may send it on
+		};
+
+		bool sameKey(const MSG& first, UINT message, WPARAM wParam, LPARAM lParam)
+		{
+			return first.message == message && first.wParam == wParam && first.lParam == lParam;
+		}
+
+		// A key that the editor has no use for, and whether GNUbase takes it.
+		bool forwardKey(EditorFrameListener& listener, KeyState& state, UINT message, WPARAM wParam, LPARAM lParam)
+		{
+			const uint32_t scancode = hidUsage(wParam, lParam);
+			const bool system = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
+			if (scancode == 0 || (system && wParam == VK_F4)) // Alt+F4 closes the window
+				return false;
+			const auto held = [](int code) { return GetKeyState(code) < 0; };
+			plugin::KeyEvent event;
+			event.scancode = scancode;
+			// The character on the key, whatever the modifiers make of it: key commands are bound to that.
+			event.character = MapVirtualKeyW(static_cast<UINT>(wParam), MAPVK_VK_TO_CHAR) & 0xFFFF;
+			event.modifiers = (held(VK_SHIFT) ? plugin::KeyEvent::Shift : 0U) |
+				(held(VK_CONTROL) ? plugin::KeyEvent::Control : 0U) |
+				(held(VK_MENU) || (lParam & (LPARAM{1} << 29)) != 0 ? plugin::KeyEvent::Alt : 0U) |
+				(held(VK_LWIN) || held(VK_RWIN) ? plugin::KeyEvent::Command : 0U);
+			event.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+			event.repeat = event.down && (lParam & (LPARAM{1} << 30)) != 0;
+			if (event.down)
+				state.held[scancode] = event.character;
+			else if (state.held.erase(scancode) == 0)
+				return false; // GNUbase didn't get the press
+			listener.frameKey(event);
+			return true;
+		}
+
+		// Another window gets the keys from now on, their releases too.
+		void releaseHeldKeys(EditorFrameListener& listener, KeyState& state)
+		{
+			for (const auto& [scancode, character] : std::exchange(state.held, {}))
+			{
+				plugin::KeyEvent event;
+				event.scancode = scancode;
+				event.character = character;
+				event.down = false;
+				listener.frameKey(event);
+			}
+		}
+
+		// A key message goes to a window of the editor: passes it to GNUbase if that window has no use for it. Returns
+		// whether the window must not get it then. `root`: the window is a floating editor's own top-level window,
+		// which has no parent; its view sends the keys it didn't use on to it.
+		bool passKey(EditorFrameListener& listener, KeyState& state, const MSG& message, bool root)
+		{
+			if (root && sameKey(state.passed, message.message, message.wParam, message.lParam))
+			{
+				state.passed = {};
+				return true; // the view sent it on, and GNUbase got it already
+			}
+			state.passed = {};
+			// What a window answers a dialog about the keys it wants. A text field wants them, and so do the views of
+			// common plugin frameworks, which send the frame the keys they didn't use.
+			const LRESULT wants =
+				SendMessageW(message.hwnd, WM_GETDLGCODE, message.wParam, reinterpret_cast<LPARAM>(&message));
+			const bool arrow = message.wParam >= VK_LEFT && message.wParam <= VK_DOWN;
+			if ((wants & (DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_HASSETSEL | (arrow ? DLGC_WANTARROWS : 0))) != 0)
+				return false;
+			if (!forwardKey(listener, state, message.message, message.wParam, message.lParam))
+				return false;
+			// Other keys still go to the window, which may use them without saying so. With Alt they would open the
+			// frame's menu.
+			if (message.message == WM_SYSKEYDOWN || message.message == WM_SYSKEYUP)
+				return true;
+			if (!root)
+				state.passed = message; // a view may send it on to its frame, or to its floating window
+			return false;
+		}
+
 		class Win32Frame final : public EditorFrame
 		{
 		public:
@@ -430,8 +513,8 @@ namespace gnubase::pluginhost
 				return captured;
 			}
 
-			// Before a key's message goes to a window of the editor: passes it to GNUbase if that window has no use for
-			// it. Returns whether the window must not get it then.
+			// Before a key's message goes to a view of the editor: passes it to GNUbase if that view has no use for
+			// it. Returns whether the view must not get it then.
 			static bool pass(const MSG& message)
 			{
 				HWND root = isKey(message.message) ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;
@@ -440,22 +523,7 @@ namespace gnubase::pluginhost
 				auto* frame = reinterpret_cast<Win32Frame*>(GetWindowLongPtrW(root, GWLP_USERDATA));
 				if (frame == nullptr)
 					return false;
-				frame->m_passed = {};
-				// What a window answers a dialog about the keys it wants. A text field wants them, and so do the views
-				// of common plugin frameworks, which send the frame the keys they didn't use.
-				const LRESULT wants =
-					SendMessageW(message.hwnd, WM_GETDLGCODE, message.wParam, reinterpret_cast<LPARAM>(&message));
-				const bool arrow = message.wParam >= VK_LEFT && message.wParam <= VK_DOWN;
-				if ((wants & (DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_HASSETSEL | (arrow ? DLGC_WANTARROWS : 0))) != 0)
-					return false;
-				if (!frame->key(message.message, message.wParam, message.lParam))
-					return false;
-				// Other keys still go to the window, which may use them without saying so. With Alt they would open the
-				// frame's menu.
-				if (message.message == WM_SYSKEYDOWN || message.message == WM_SYSKEYUP)
-					return true;
-				frame->m_passed = message;
-				return false;
+				return passKey(frame->m_listener, frame->m_keyState, message, false);
 			}
 
 			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -509,51 +577,12 @@ namespace gnubase::pluginhost
 					static_cast<DWORD>(GetWindowLongPtrW(m_window, GWL_EXSTYLE)), GetDpiForWindow(m_window));
 			}
 
-			// A key that the editor has no use for, and whether GNUbase takes it.
-			bool key(UINT message, WPARAM wParam, LPARAM lParam)
-			{
-				const uint32_t scancode = hidUsage(wParam, lParam);
-				const bool system = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
-				if (scancode == 0 || (system && wParam == VK_F4)) // Alt+F4 closes the frame
-					return false;
-				const auto held = [](int code) { return GetKeyState(code) < 0; };
-				plugin::KeyEvent event;
-				event.scancode = scancode;
-				// The character on the key, whatever the modifiers make of it: key commands are bound to that.
-				event.character = MapVirtualKeyW(static_cast<UINT>(wParam), MAPVK_VK_TO_CHAR) & 0xFFFF;
-				event.modifiers = (held(VK_SHIFT) ? plugin::KeyEvent::Shift : 0U) |
-					(held(VK_CONTROL) ? plugin::KeyEvent::Control : 0U) |
-					(held(VK_MENU) || (lParam & (LPARAM{1} << 29)) != 0 ? plugin::KeyEvent::Alt : 0U) |
-					(held(VK_LWIN) || held(VK_RWIN) ? plugin::KeyEvent::Command : 0U);
-				event.down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-				event.repeat = event.down && (lParam & (LPARAM{1} << 30)) != 0;
-				if (event.down)
-					m_held[scancode] = event.character;
-				else if (m_held.erase(scancode) == 0)
-					return false; // GNUbase didn't get the press
-				m_listener.frameKey(event);
-				return true;
-			}
-
-			// A key that a view of the editor sent on to its parent.
+			// A key that a view of the editor sent on to its frame.
 			bool keySentOn(UINT message, WPARAM wParam, LPARAM lParam)
 			{
-				const MSG passed = std::exchange(m_passed, {});
-				return (passed.message == message && passed.wParam == wParam && passed.lParam == lParam) ||
-					key(message, wParam, lParam);
-			}
-
-			// Another window gets the keys from now on, their releases too.
-			void releaseKeys()
-			{
-				for (const auto& [scancode, character] : std::exchange(m_held, {}))
-				{
-					plugin::KeyEvent event;
-					event.scancode = scancode;
-					event.character = character;
-					event.down = false;
-					m_listener.frameKey(event);
-				}
+				const MSG passed = std::exchange(m_keyState.passed, {});
+				return sameKey(passed, message, wParam, lParam) ||
+					forwardKey(m_listener, m_keyState, message, wParam, lParam);
 			}
 
 			void scaled(double scale, const RECT* suggested)
@@ -579,7 +608,7 @@ namespace gnubase::pluginhost
 				{
 				case WM_ACTIVATE:
 					if (LOWORD(wParam) == WA_INACTIVE)
-						releaseKeys();
+						releaseHeldKeys(m_listener, m_keyState);
 					return false;
 				case WM_DPICHANGED:
 					scaled(static_cast<double>(HIWORD(wParam)) / USER_DEFAULT_SCREEN_DPI,
@@ -652,9 +681,97 @@ namespace gnubase::pluginhost
 			HWND m_window = nullptr;
 			bool m_setting = false; // the size changes by a call, not by the user
 			bool m_scales = false;  // the editor draws at the monitor's scale; otherwise Windows scales the window
-			std::map<uint32_t, uint32_t> m_held; // the keys GNUbase got, which are down: characters by scancode
-			MSG m_passed = {}; // the key GNUbase got before the editor's view did, which may send it on
+			KeyState m_keyState;
 		};
+
+		// A floating editor has no frame of the host process: the plugin makes its own windows on the host's main
+		// thread. The host process finds them right after the plugin creates and shows the editor, and passes their
+		// unhandled keys to GNUbase, as the frame does for an embedded editor's views.
+		class Win32Floating final : public FloatingEditor
+		{
+		public:
+			explicit Win32Floating(EditorFrameListener& listener) : m_listener(listener) { threadWindows(m_known); }
+
+			~Win32Floating() override
+			{
+				for (auto it = g_floating.begin(); it != g_floating.end();)
+				{
+					if (it->second == this)
+						it = g_floating.erase(it);
+					else
+						++it;
+				}
+			}
+
+			Win32Floating(const Win32Floating&) = delete;
+			Win32Floating& operator=(const Win32Floating&) = delete;
+			Win32Floating(Win32Floating&&) = delete;
+			Win32Floating& operator=(Win32Floating&&) = delete;
+
+			void created() override { discover(); }
+			void shown() override { discover(); }
+
+			// Before a message goes to one of the editor's windows: passes its keys to GNUbase if the window has no
+			// use for them, and keeps the frame's menu and releases as for an embedded editor. Returns whether the
+			// window must not get the message.
+			bool pass(const MSG& message, HWND root)
+			{
+				if (isKey(message.message))
+					return passKey(m_listener, m_keyState, message, root == message.hwnd);
+				if (message.message == WM_ACTIVATE)
+				{
+					if (LOWORD(message.wParam) == WA_INACTIVE)
+						releaseHeldKeys(m_listener, m_keyState);
+					return false;
+				}
+				if (message.message == WM_SYSCOMMAND && (message.wParam & 0xFFF0) == SC_KEYMENU)
+					return true; // Alt, Alt+Space or F10 would open the window's menu
+				return false;
+			}
+
+		private:
+			static void threadWindows(std::set<HWND>& windows)
+			{
+				EnumThreadWindows(
+					GetCurrentThreadId(),
+					[](HWND window, LPARAM list) -> BOOL
+					{
+						reinterpret_cast<std::set<HWND>*>(list)->insert(window);
+						return TRUE;
+					},
+					reinterpret_cast<LPARAM>(&windows));
+			}
+
+			// The top-level windows of this thread that weren't there before are the editor's.
+			void discover()
+			{
+				std::set<HWND> current;
+				threadWindows(current);
+				for (HWND window : current)
+				{
+					if (!m_known.insert(window).second)
+						continue;
+					if (GetClassLongPtrW(window, GCW_ATOM) == g_frameAtom || g_floating.count(window) != 0)
+						continue;
+					g_floating[window] = this;
+				}
+			}
+
+			EditorFrameListener& m_listener;
+			KeyState m_keyState;
+			std::set<HWND> m_known; // the top-level windows of this thread seen so far
+		};
+
+		bool passFloating(const MSG& message)
+		{
+			if (message.hwnd == nullptr)
+				return false;
+			HWND root = GetAncestor(message.hwnd, GA_ROOT);
+			if (root == nullptr)
+				return false;
+			const auto found = g_floating.find(root);
+			return found != g_floating.end() && found->second->pass(message, root);
+		}
 	}
 
 	EditorFrames::EditorFrames(bool visible, uint32_t engine, const std::function<void()>& serve)
@@ -693,6 +810,12 @@ namespace gnubase::pluginhost
 				return nullptr;
 			return made;
 		};
+		m_floatingFactory = [](WindowApi api, EditorFrameListener& listener) -> std::unique_ptr<FloatingEditor>
+		{
+			if (api != WindowApi::Win32)
+				return nullptr;
+			return std::make_unique<Win32Floating>(listener);
+		};
 	}
 
 	EditorFrames::~EditorFrames()
@@ -709,7 +832,7 @@ namespace gnubase::pluginhost
 		MSG message = {};
 		for (int i = 0; i < g_maxMessages && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE; ++i)
 		{
-			if (Win32Frame::pass(message))
+			if (Win32Frame::pass(message) || passFloating(message))
 				continue;
 			// A plugin's WM_QUIT doesn't end the host: only the engine does.
 			TranslateMessage(&message);

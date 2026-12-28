@@ -62,7 +62,10 @@ namespace gnubase::plugin::remote
 	public:
 		// With frames, an embedded editor lives in a frame window the stub makes and keeps at the editor's size.
 		// Without, or where the host has no frame for the window API, the engine sets its parent (Gui::guiSetParent).
-		explicit PluginStub(EditorFrameFactory frames = {}) : m_frames(std::move(frames)) {}
+		explicit PluginStub(EditorFrameFactory frames = {}, FloatingEditorFactory floating = {})
+			: m_frames(std::move(frames)), m_floatingFactory(std::move(floating))
+		{
+		}
 		~PluginStub() override;
 		PluginStub(const PluginStub&) = delete;
 		PluginStub& operator=(const PluginStub&) = delete;
@@ -210,9 +213,11 @@ namespace gnubase::plugin::remote
 		bool validBlock(const ipc::AudioBlock& input, const ProcessInfo& info, uint32_t segments) const noexcept;
 
 		EditorFrameFactory m_frames;
-		std::unique_ptr<EditorFrame> m_frame; // an embedded editor's; outlives the plugin, whose view is in it
-		bool m_framed = false;                // the editor has the frame as its parent
-		double m_scale = 1.0;                 // the editor's UI scale, on top of the monitor's
+		FloatingEditorFactory m_floatingFactory;
+		std::unique_ptr<EditorFrame> m_frame;       // an embedded editor's; outlives the plugin, whose view is in it
+		std::unique_ptr<FloatingEditor> m_floating; // a floating editor's windows, for their keys
+		bool m_framed = false;                      // the editor has the frame as its parent
+		double m_scale = 1.0;                       // the editor's UI scale, on top of the monitor's
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;

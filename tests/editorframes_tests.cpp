@@ -142,6 +142,20 @@ namespace
 		return nullptr;
 	}
 
+	// The window a floating editor made for itself, or null.
+	HWND floatingWindowOf(const plugin::remote::RemotePlugin& remote)
+	{
+		for (HWND window : windows())
+		{
+			wchar_t title[64] = {};
+			GetWindowTextW(window, title, 64);
+			if (!isFrame(window) && processOf(window) == remote.host()->processId() &&
+				utf8(title) == remote.descriptor().name)
+				return window;
+		}
+		return nullptr;
+	}
+
 	bool topmost(HWND window)
 	{
 		return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
@@ -618,6 +632,81 @@ TEST_CASE("the keys an editor doesn't use reach the engine", "[integration]")
 	keys = f.host.keys();
 	CHECK(keys[keys.size() - 4].character == 'G');
 	CHECK(keys[keys.size() - 3].character == 'G');
+}
+
+TEST_CASE("the keys a floating editor doesn't use reach the engine", "[integration]")
+{
+	using plugin::KeyEvent;
+	Fixture f("test:editor");
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	REQUIRE(f.gui->guiShow());
+	HWND window = floatingWindowOf(*f.remote);
+	REQUIRE(window != nullptr);
+	CHECK(IsWindowVisible(window) != FALSE);
+	HWND view = FindWindowExW(window, nullptr, L"Static", nullptr);
+	REQUIRE(view != nullptr);
+	const auto scancodes = [&f]
+	{
+		std::string result;
+		for (const KeyEvent& key : f.host.keys())
+			result += std::to_string(key.scancode) + (key.down ? "+ " : "- ");
+		return result;
+	};
+
+	// The floating window and its view say nothing about keys: they reach GNUbase by their place on the keyboard.
+	press(view, VK_SPACE);
+	PostMessageW(view, WM_SYSKEYDOWN, VK_F5, keyDetails(VK_F5, true, false, true));
+	PostMessageW(view, WM_SYSKEYUP, VK_F5, keyDetails(VK_F5, false, false, true));
+	std::string expected = "44+ 44- 62+ 62- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	std::vector<KeyEvent> keys = f.host.keys();
+	CHECK(keys[0].character == ' ');
+	CHECK((keys[2].modifiers & KeyEvent::Alt) != 0);
+
+	// A view that wants the keys, as a text field does, keeps those it uses. The Enter to the window shows that the
+	// keys after them are through.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{1}));
+	press(view, VK_SPACE);
+	press(window, VK_RETURN);
+	expected += "40+ 40- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// It sends the others on to its floating window.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{2}));
+	press(view, VK_SPACE);
+	expected += "44+ 44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+
+	// One that sends them on without saying that it wants them: GNUbase gets each once.
+	SetPropW(view, L"keys", reinterpret_cast<HANDLE>(uintptr_t{3}));
+	PostMessageW(view, WM_KEYDOWN, VK_SPACE, keyDetails(VK_SPACE, true));
+	expected += "44+ ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	PostMessageW(view, WM_KEYUP, VK_SPACE, keyDetails(VK_SPACE, false));
+	expected += "44- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	press(window, VK_RETURN);
+	expected += "40+ 40- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	RemovePropW(view, L"keys");
+
+	// A key that is down when another window becomes the active one is up for GNUbase, once, with its character.
+	PostMessageW(view, WM_KEYDOWN, 'G', keyDetails('G', true));
+	PostMessageW(window, WM_ACTIVATE, WA_INACTIVE, 0);
+	PostMessageW(view, WM_KEYUP, 'G', keyDetails('G', false));
+	expected += "10+ 10- ";
+	REQUIRE(eventually([&] { return scancodes().size() >= expected.size(); }));
+	CHECK(scancodes() == expected);
+	keys = f.host.keys();
+	CHECK(keys[keys.size() - 2].character == 'G');
+	CHECK(keys[keys.size() - 1].character == 'G');
+
+	f.gui->guiDestroy();
+	CHECK(IsWindow(window) == FALSE);
 }
 
 TEST_CASE("an editor hides while GNUbase is minimized", "[integration]")
