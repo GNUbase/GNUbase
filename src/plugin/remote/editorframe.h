@@ -80,8 +80,10 @@ namespace gnubase::plugin::remote
 		FloatingEditor(FloatingEditor&&) = delete;
 		FloatingEditor& operator=(FloatingEditor&&) = delete;
 
-		// The plugin has created its editor, and after each show, which may make its window then.
+		// The plugin has created its editor, and right before and after each show, which may make its window
+		// then.
 		virtual void created() = 0;
+		virtual void beforeShow() = 0;
 		virtual void shown() = 0;
 	};
 

@@ -196,6 +196,8 @@ namespace gnubase::plugin::remote
 				return false;
 			m_framed = true;
 		}
+		if (m_floating)
+			m_floating->beforeShow();
 		if (!gui.guiShow())
 			return false;
 		if (m_floating)

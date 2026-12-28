@@ -6,6 +6,7 @@
 #include "platform/log.h"
 #include "platform/winutf8.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <ole2.h>
 #include <shellscalingapi.h>
@@ -31,6 +32,7 @@ namespace gnubase::pluginhost
 		using plugin::remote::FloatingEditor;
 
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
+		constexpr UINT_PTR g_floatingSubclass = 1;
 		constexpr UINT_PTR g_serveTimer = 1;
 		constexpr UINT g_servePeriod = 20;      // ms, as often as the host's main loop
 		constexpr UINT g_renderFullContent = 2; // PW_RENDERFULLCONTENT, which older SDK headers lack
@@ -694,12 +696,13 @@ namespace gnubase::pluginhost
 
 			~Win32Floating() override
 			{
-				for (auto it = g_floating.begin(); it != g_floating.end();)
+				for (HWND window : m_windows)
 				{
-					if (it->second == this)
-						it = g_floating.erase(it);
-					else
-						++it;
+					if (IsWindow(window) != FALSE)
+						RemoveWindowSubclass(window, &subclassProcedure, g_floatingSubclass);
+					const auto found = g_floating.find(window);
+					if (found != g_floating.end() && found->second == this)
+						g_floating.erase(found);
 				}
 			}
 
@@ -709,24 +712,23 @@ namespace gnubase::pluginhost
 			Win32Floating& operator=(Win32Floating&&) = delete;
 
 			void created() override { discover(); }
+			void beforeShow() override
+			{
+				m_known.clear();
+				threadWindows(m_known);
+			}
 			void shown() override { discover(); }
 
-			// Before a message goes to one of the editor's windows: passes its keys to GNUbase if the window has no
-			// use for them, and keeps the frame's menu and releases as for an embedded editor. Returns whether the
-			// window must not get the message.
-			bool pass(const MSG& message, HWND root)
+			// Before a key goes to a view of the editor: passes it to GNUbase if the view has no use for it.
+			// Returns whether the view must not get it then.
+			bool pass(const MSG& message) { return passKey(m_listener, m_keyState, message, false); }
+
+			void forget(HWND window)
 			{
-				if (isKey(message.message))
-					return passKey(m_listener, m_keyState, message, root == message.hwnd);
-				if (message.message == WM_ACTIVATE)
-				{
-					if (LOWORD(message.wParam) == WA_INACTIVE)
-						releaseHeldKeys(m_listener, m_keyState);
-					return false;
-				}
-				if (message.message == WM_SYSCOMMAND && (message.wParam & 0xFFF0) == SC_KEYMENU)
-					return true; // Alt, Alt+Space or F10 would open the window's menu
-				return false;
+				const auto found = g_floating.find(window);
+				if (found != g_floating.end() && found->second == this)
+					g_floating.erase(found);
+				m_windows.erase(window);
 			}
 
 		private:
@@ -753,24 +755,84 @@ namespace gnubase::pluginhost
 						continue;
 					if (GetClassLongPtrW(window, GCW_ATOM) == g_frameAtom || g_floating.count(window) != 0)
 						continue;
+					if (SetWindowSubclass(
+							window, &subclassProcedure, g_floatingSubclass, reinterpret_cast<DWORD_PTR>(this)) == FALSE)
+						continue;
 					g_floating[window] = this;
+					m_windows.insert(window);
 				}
+			}
+
+			// Before a message goes on to one of the editor's own windows: passes its keys to GNUbase and keeps
+			// the menu and releases as for an embedded editor's frame. Returns whether it took the message.
+			bool handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam, LRESULT& result)
+			{
+				if (isKey(message))
+				{
+					MSG key = {};
+					key.hwnd = window;
+					key.message = message;
+					key.wParam = wParam;
+					key.lParam = lParam;
+					result = 0;
+					return passKey(m_listener, m_keyState, key, true);
+				}
+				if (message == WM_ACTIVATE)
+				{
+					if (LOWORD(wParam) == WA_INACTIVE)
+						releaseHeldKeys(m_listener, m_keyState);
+					return false;
+				}
+				if (message == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_KEYMENU)
+				{
+					result = 0; // Alt, Alt+Space or F10 would open the window's menu
+					return true;
+				}
+				return false;
+			}
+
+			static LRESULT CALLBACK subclassProcedure(
+				HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
+			{
+				auto* floating = reinterpret_cast<Win32Floating*>(data);
+				if (message == WM_NCDESTROY)
+				{
+					if (floating != nullptr)
+						floating->forget(window);
+					RemoveWindowSubclass(window, &subclassProcedure, id);
+					return DefSubclassProc(window, message, wParam, lParam);
+				}
+				if (floating != nullptr)
+				{
+					try
+					{
+						LRESULT result = 0;
+						if (floating->handle(window, message, wParam, lParam, result))
+							return result;
+					}
+					catch (const std::exception& error)
+					{
+						logging::error("A floating editor's window failed: {}", error.what());
+					}
+				}
+				return DefSubclassProc(window, message, wParam, lParam);
 			}
 
 			EditorFrameListener& m_listener;
 			KeyState m_keyState;
-			std::set<HWND> m_known; // the top-level windows of this thread seen so far
+			std::set<HWND> m_known;   // the top-level windows of this thread seen so far
+			std::set<HWND> m_windows; // the editor's windows, which have subclassProcedure in front of theirs
 		};
 
 		bool passFloating(const MSG& message)
 		{
-			if (message.hwnd == nullptr)
+			if (message.hwnd == nullptr || !isKey(message.message))
 				return false;
 			HWND root = GetAncestor(message.hwnd, GA_ROOT);
-			if (root == nullptr)
-				return false;
+			if (root == nullptr || root == message.hwnd)
+				return false; // the editor's own window handles its messages in subclassProcedure
 			const auto found = g_floating.find(root);
-			return found != g_floating.end() && found->second->pass(message, root);
+			return found != g_floating.end() && found->second->pass(message);
 		}
 	}
 

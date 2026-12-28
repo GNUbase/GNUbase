@@ -25,9 +25,10 @@ A plug-in's views get their keys from the host process's message loop, which loo
 
 The host process needs no list of the keys that are bound to commands: GNUbase ignores the others. VST3's
 `IPlugView::onKeyDown` isn't called, since a VST3 view on Windows gets its keys from the message loop too, and would get
-them twice. A floating editor has no frame of the host process: the host process finds the windows the plug-in makes
-on its main thread when it creates and shows the editor, and forwards their unhandled keys too. Keys of a window that a
-plug-in opens besides its editor stay there.
+them twice. A floating editor has no frame of the host process: the host process puts its window procedure in front of
+the windows the plug-in makes on its main thread while it creates or shows the editor, so it sees what Windows sends
+straight to a window too, and forwards their unhandled keys. Keys of a window that a plug-in opens besides its editor
+stay there.
 
 ## Across processes
 
@@ -53,7 +54,9 @@ GNUbase's window had the focus. MCP clients and scripts still see the events.
   doesn't want them, one that uses them and ones that send them on to the frame, each once, the next key after one with
   Alt, and the release of a key that is down when another window becomes the active one. (`the keys a floating editor
   doesn't use reach the engine`): the same for a floating editor's own window and the view in it, whose keys a view
-  sends on to that window, each once.
+  sends on to that window with PostMessage or SendMessage, each once, with the activation and keys that Windows sends
+  straight to the window. (`showing a floating editor again doesn't take another plugin's windows`): a window that
+  another plugin of the host process opened meanwhile stays out when the editor shows again.
 - `tests/pluginhost_tests.cpp` (`a key the editor didn't handle keeps every field through the notification's two
   values`): `packKey` and `unpackKey` keep the modifiers, `down`, `repeat` and the largest Unicode character.
 - `tests/pluginhost_tests.cpp` (`a plugin's editor requests resize, show, hide and close its editor`): the test
