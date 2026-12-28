@@ -583,7 +583,8 @@ TEST_CASE("an undo to no edits in an editor that was opened again leaves nothing
 	CHECK(song.item("clips", song.clip).at("media") == song.original);
 	song.call("history.redo", {{"steps", undone}});
 	CHECK(same(song.played(song.clip), times(song.audio, undone == 2 ? 0.25F : 0.5F)));
-	song.call("history.undo", {{"steps", undone - 1}});
+	if (undone > 1)
+		song.call("history.undo", {{"steps", undone - 1}});
 	CHECK(song.item("clips", song.clip) == edited);
 }
 
