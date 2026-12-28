@@ -1905,6 +1905,28 @@ namespace gnubase::engine
 						controller.part = moved[static_cast<size_t>(controller.part)];
 			mergeControllerAutomation(project, channel);
 		}
+
+		// The layers of layered instruments play what is played into the source too, unless its mute button or its
+		// disabled track silences them.
+		void markLayers(const Project& project, const std::map<ObjectId, int>& channelIndex, RenderSnapshot& snapshot)
+		{
+			for (const LayeredInstrument& layered : project.layered)
+			{
+				const int from = channelIndex.at(project.trackById.at(layered.source).channel);
+				const bool silenced =
+					snapshot.channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled;
+				for (const InstrumentLayer& layer : layered.layers)
+				{
+					const int to = channelIndex.at(project.trackById.at(layer.track).channel);
+					RenderChannel& render = snapshot.channels[static_cast<size_t>(to)];
+					render.layerMuted = silenced;
+					if (silenced)
+						continue;
+					render.layerOf = from;
+					render.layer = layer;
+				}
+			}
+		}
 	}
 
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
@@ -2397,23 +2419,7 @@ namespace gnubase::engine
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
 		markSilent(project, std::move(feeds), unsilenced, *snapshot);
-		// They play what is played into the source too, unless its mute button or its disabled track silences them.
-		for (const LayeredInstrument& layered : project.layered)
-		{
-			const int from = channelIndex.at(project.trackById.at(layered.source).channel);
-			const bool silenced =
-				snapshot->channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled;
-			for (const InstrumentLayer& layer : layered.layers)
-			{
-				RenderChannel& render =
-					snapshot->channels[static_cast<size_t>(channelIndex.at(project.trackById.at(layer.track).channel))];
-				render.layerMuted = silenced;
-				if (silenced)
-					continue;
-				render.layerOf = from;
-				render.layer = layer;
-			}
-		}
+		markLayers(project, channelIndex, *snapshot);
 
 		const auto plays = [&project](ObjectId track) { return playsTrack(project, track); };
 		const bool audioSoloed = soloes(project, false);
