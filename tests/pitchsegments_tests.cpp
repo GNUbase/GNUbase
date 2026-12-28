@@ -304,6 +304,9 @@ TEST_CASE("pitch segments move by semitones with the snap mode, and quantize to 
 	move(-1.0, "absolute");
 	CHECK(plays(0) == Approx(62.0).margin(1e-9));
 	CHECK(line.segments()[1].at("shift") == 0.0); // not one of segments
+	line.call("clip.movePitchSegments",
+		{{"clip", line.clip}, {"segments", {start(0), start(0)}}, {"semitones", 1}}); // given twice, moved once
+	CHECK(plays(0) == Approx(63.0).margin(1e-9));
 	move(-50.0, "off");
 	CHECK(line.segments()[0].at("shift") == -24.0);
 	line.call("clip.resetPitchSegments", {{"clip", line.clip}});
@@ -368,7 +371,7 @@ TEST_CASE("pitch edits play in tune and in time, the same on any number of threa
 		CHECK((line.render() == played));
 	}
 
-	// Another event of the clip that has no edited note plays as it was; the event's own transposition adds.
+	// The event's own transposition adds.
 	line.call("audioEvent.set", {{"event", line.event}, {"transpose", 12}});
 	CHECK(pitchBetween(line.render(), 0.2, 0.5) == Approx(76.0).margin(0.05));
 	line.call("history.undo");
@@ -380,6 +383,18 @@ TEST_CASE("pitch edits play in tune and in time, the same on any number of threa
 	line.call("history.undo");
 	line.call("clip.resetPitchSegments", {{"clip", line.clip}});
 	CHECK((line.render() == before));
+
+	// Another event of the clip that has no edited note, here from the pause before the G on, plays as it was.
+	constexpr size_t pause = 57600;
+	line.call("audioEvent.set", {{"event", line.event}, {"length", pause}});
+	line.call("audioEvent.add",
+		{{"track", line.track}, {"clip", line.clip}, {"position", pause}, {"offset", pause},
+			{"length", line.audio.size() - pause}});
+	const std::vector<float> split = line.render();
+	line.call("clip.movePitchSegments", {{"clip", line.clip}, {"segments", {found[0].at("start")}}, {"semitones", 4}});
+	const std::vector<float> moved = line.render();
+	CHECK((moved != split));
+	CHECK(std::equal(split.begin() + pause, split.end(), moved.begin() + pause));
 }
 
 TEST_CASE("pitch edits play through a clip's warp", "[integration]")
@@ -443,6 +458,7 @@ TEST_CASE("pitch segments from elsewhere are checked", "[integration]")
 	CHECK_THAT(set(with("shift", 30)), ContainsSubstring("values in range"));
 	CHECK_THAT(set(with("straighten", 2)), ContainsSubstring("values in range"));
 	CHECK_THAT(set(with("curve", "5 9999")), ContainsSubstring("values in range"));
+	CHECK_THAT(set(with("curve", "-2147483648")), ContainsSubstring("values in range")); // has no absolute value
 	CHECK_THAT(set(with("curve", "5,6")), ContainsSubstring("values in range"));
 	CHECK_THAT(set(with("curve", "5 x")), ContainsSubstring("values in range"));
 	line.call("clip.setPitchSegments", {{"clip", line.clip}, {"segments", {good}}});

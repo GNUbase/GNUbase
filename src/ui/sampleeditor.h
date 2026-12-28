@@ -231,6 +231,7 @@ namespace gnubase::ui
 		bool m_editPitch = false;                      // Edit Pitch: the segments show, and drags move them
 		std::string m_pitchSnap = "absolute";          // Pitch Snap Mode, as clip.movePitchSegments names it
 		std::set<int64_t> m_pitchSelection;            // the segments selected, by start
+		std::optional<std::set<int64_t>> m_pitchClick; // those a press selects if no drag comes of it
 		std::string m_pitchRows;                       // the segments shown, as last built
 		double m_pitchLow = 48.0;                      // the MIDI notes at the display's bottom and top
 		double m_pitchHigh = 72.0;                     //

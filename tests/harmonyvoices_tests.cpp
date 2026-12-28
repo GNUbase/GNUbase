@@ -421,6 +421,8 @@ TEST_CASE("harmony voices of a stretched event follow the chords where its notes
 {
 	Fixture f(sing({{62.0, 0.5}, {64.0, 0.5}}));
 	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 48000}, {"mode", "timeStretch"}});
+	f.call("clip.setPitchSegments",
+		{{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 24000}, {"pitch", 62}, {"shift", 5}}}}});
 	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
 	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "F"}}); // 2 s: the second note
 	const Json chords = f.call("chord.get").at("events");
@@ -430,6 +432,9 @@ TEST_CASE("harmony voices of a stretched event follow the chords where its notes
 	CHECK(pitchAt(audio, 0.25) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.1));
 	CHECK(pitchAt(audio, 0.75) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.1));
 	CHECK(f.item("clips", made.at("clips").at(0)).at("warp") == f.item("clips", f.clip).at("warp"));
+	// The original's pitch edits aren't the voice's, whose notes are others.
+	CHECK(f.call("clip.getPitchSegments", {{"clip", f.clip}}).at("segments").size() == 1);
+	CHECK(f.call("clip.getPitchSegments", {{"clip", made.at("clips").at(0)}}).at("segments").empty());
 }
 
 TEST_CASE("harmony voices take the event's part of the clip and reduce its vibrato", "[integration]")

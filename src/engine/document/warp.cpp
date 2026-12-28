@@ -1153,11 +1153,10 @@ namespace gnubase::engine
 
 		addEdit(engine,
 			{"event.flatten", 1,
-				"Flattens the real-time processing of audio events (Flatten Real Time Processing, reference manual p. "
+				"Flattens the real-time processing of audio events (Flatten Real Time Processing, reference manual pp. "
 				"657, 689): renders what each event of a warped clip, or one with pitch edits (clip.detectPitch), "
-				"plays, "
-				"as it plays it now, into a 32-bit float WAV "
-				"file in the project's media folder (for a project without a file, the folder its recordings go to, "
+				"plays, as it plays it now, into a 32-bit float WAV file in the project's media folder (for a project "
+				"without a file, the folder its recordings go to, "
 				"and refused without that folder) "
 				"with the algorithm preset (default the clip's; refused where its range is too narrow for the clip's "
 				"warp), named after the clip with Flattened, and makes the "

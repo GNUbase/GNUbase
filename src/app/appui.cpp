@@ -329,7 +329,8 @@ namespace gnubase::app
 			// Sampler tracks (docs/features/sampler-track.md).
 			{"audio.createSamplerTrack", "Creates a sampler track that plays the first selected audio event.", nullptr},
 			// Warping (docs/features/warp.md).
-			{"audio.flatten", "Renders the real-time warping of the selected audio events into new files.", nullptr},
+			{"audio.flatten",
+				"Renders the real-time warping and pitch edits of the selected audio events into new files.", nullptr},
 			{"audio.unstretch", "Removes the real-time stretching from the selected audio events' clips.", nullptr},
 			// Volume curves (docs/features/volume-curves.md).
 			{"audio.removeVolumeCurve",

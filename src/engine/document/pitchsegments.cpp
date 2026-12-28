@@ -116,12 +116,13 @@ namespace gnubase::engine
 		// Whether a segment fits a clip of length frames, behind a frame.
 		bool valid(const ClipPitchSegment& segment, time::Samples after, time::Samples length)
 		{
+			constexpr int most = static_cast<int>(g_mostDeviation * 100.0);
 			return segment.start >= after && segment.start < segment.end && segment.end <= length &&
 				segment.pitch >= 0.0 && segment.pitch <= 127.0 && std::abs(segment.shift) <= g_mostShift &&
 				segment.straighten >= 0.0 && segment.straighten <= 1.0 &&
 				std::all_of(
 					segment.curve.begin(), segment.curve.end(),
-					[](int cents) { return std::abs(cents) <= static_cast<int>(g_mostDeviation * 100.0); });
+					[](int cents) { return cents >= -most && cents <= most; });
 		}
 
 		const char* const g_kind = "clip.detectPitch";
@@ -204,7 +205,8 @@ namespace gnubase::engine
 					[at = start.get<time::Samples>()](const ClipPitchSegment& segment) { return segment.start == at; });
 				require(found != clip.pitchSegments.end(),
 					"clip " + std::to_string(clip.id) + " has no pitch segment at " + start.dump());
-				segments.push_back(&*found);
+				if (std::find(segments.begin(), segments.end(), &*found) == segments.end())
+					segments.push_back(&*found);
 			}
 			return segments;
 		}

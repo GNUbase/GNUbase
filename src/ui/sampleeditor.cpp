@@ -671,7 +671,12 @@ namespace gnubase::ui
 			m_drawSamples.clear();
 		}
 		if (m_view.at("event").get<uint64_t>() != m_event)
+		{
 			m_sliceEnd = 0;
+			m_pitchSelection.clear();
+			if (m_drag == Drag::Pitch)
+				m_drag = Drag::None;
+		}
 		m_event = m_view.at("event").get<uint64_t>();
 		if (const auto clip = m_view.at("clip").get<uint64_t>(); clip != m_clip)
 		{
@@ -1543,7 +1548,8 @@ namespace gnubase::ui
 		return true;
 	}
 
-	// A press on a segment selects it, with Shift adds it or takes it away, and a drag moves those selected (p. 674).
+	// A click on a segment selects it, with Shift adds it or takes it away, and a drag, with Shift too, moves it and
+	// the others selected (p. 674). So what a click takes out of the selection goes only on release.
 	bool SampleEditor::pressPitch(const Rml::Event& event, Rml::Element& target)
 	{
 		const Rml::Element* segment = withClass(&target, "se-pitch-segment", m_root.get());
@@ -1554,15 +1560,19 @@ namespace gnubase::ui
 			return false;
 		}
 		const int64_t start = std::stoll(attribute(*segment, "segment"));
+		std::set<int64_t> clicked = {start};
 		if (modifier(event, "shift_key"))
 		{
-			if (m_pitchSelection.erase(start) == 0)
-				m_pitchSelection.insert(start);
+			clicked = m_pitchSelection;
+			if (clicked.erase(start) == 0)
+				clicked.insert(start);
+			m_pitchSelection.insert(start);
 		}
 		else if (m_pitchSelection.count(start) == 0)
 		{
-			m_pitchSelection = {start};
+			m_pitchSelection = clicked;
 		}
+		m_pitchClick = std::move(clicked);
 		m_drag = Drag::Pitch;
 		m_pitchPressY = event.GetParameter<float>("mouse_y", 0.0F);
 		m_pitchMoved = 0.0;
@@ -1584,8 +1594,11 @@ namespace gnubase::ui
 		else if (modifier(event, "alt_key"))
 			m_pitchDragSnap = "relative";
 		const double up = m_pitchPressY - event.GetParameter<float>("mouse_y", 0.0F);
-		if (m_pitchMoved != 0.0 || std::abs(up) / dpRatio() >= g_dragThreshold)
+		if (!m_pitchClick || std::abs(up) / dpRatio() >= g_dragThreshold)
+		{
+			m_pitchClick.reset();
 			m_pitchMoved = up / display->GetClientHeight() * (m_pitchHigh - m_pitchLow);
+		}
 		renderPitch();
 	}
 
@@ -1647,7 +1660,7 @@ namespace gnubase::ui
 		std::optional<double> straighten; // the first segment's that a change would go to
 		for (const engine::ClipPitchSegment& segment : segments)
 		{
-			if (m_pitchSelection.count(segment.start) != 0)
+			if (m_editPitch && m_pitchSelection.count(segment.start) != 0)
 				selected.insert(segment.start);
 			lowest = std::min({lowest, segment.pitch, segment.pitch + segment.shift});
 			highest = std::max({highest, segment.pitch, segment.pitch + segment.shift});
@@ -2833,6 +2846,8 @@ namespace gnubase::ui
 			return;
 		if (drag == Drag::Pitch)
 		{
+			if (std::optional<std::set<int64_t>> clicked = std::exchange(m_pitchClick, std::nullopt))
+				m_pitchSelection = std::move(*clicked);
 			const double moved = std::exchange(m_pitchMoved, 0.0);
 			const std::vector<engine::ClipPitchSegment> segments = pitchSegments();
 			if (std::any_of(segments.begin(), segments.end(),

@@ -128,7 +128,7 @@ TEST_CASE("Edit Pitch shows a voice's notes, and drags and keys move the selecte
 	REQUIRE(sung.size() == 2);
 	CHECK(f.text(".se-pitch-segment[segment] .se-pitch-name").rfind("C3 +", 0) == 0);
 
-	// A drag goes to semitones, with Shift freely, and only the segment pressed goes.
+	// A drag goes to semitones, and only the segment pressed goes.
 	f.app.ui().move(f.window, f.segment(0));
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.app.ui().windows().at("cursor") == "pointer"); // a hand (p. 674)
@@ -170,6 +170,103 @@ TEST_CASE("Edit Pitch shows a voice's notes, and drags and keys move the selecte
 	f.click(of("#se-free-warp"));
 	CHECK(!f.has("#se-edit-pitch", "checked"));
 	CHECK(f.elements(".se-pitch-segment").empty());
+}
+
+TEST_CASE("the modifier keys change the snap mode of a pitch drag, and what a click selects", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const std::vector<double> sung = f.plays();
+	const auto cents = [](double pitch) { return pitch - std::round(pitch); };
+	const auto selected = [&](bool first, bool second)
+	{ return f.has(".se-pitch-segment", "selected") == first && f.has(".se-pitch-segment", "selected", 1) == second; };
+	const auto drag = [&](size_t index, double semitones, const char* modifier)
+	{
+		const double before = f.plays().at(index);
+		f.app.ui().drag(f.window, f.segment(index), f.segment(index, semitones), {modifier});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(f.app.waitUntil([&] { return f.plays().at(index) != before; }));
+	};
+
+	// With Shift held from the start, a drag of a selected segment moves it freely, and it stays selected.
+	f.click(f.segment(0));
+	CHECK(selected(true, false));
+	drag(0, 1.4, "shift");
+	const double freely = f.plays().at(0);
+	CHECK(freely == Approx(sung[0] + 1.4).margin(0.1));
+	CHECK(std::abs(cents(freely)) > 0.05);
+	CHECK(f.plays().at(1) == sung[1]);
+	CHECK(selected(true, false));
+
+	// Ctrl goes to semitones, and Alt by semitones, whatever the menu's mode.
+	f.click(of("#se-pitch-snap"));
+	f.click(of("#se-pitch-snap-menu [pitch-snap=off]"));
+	REQUIRE(f.app.waitUntil([&] { return f.text("#se-pitch-snap") == "Off"; }));
+	drag(0, -1.4, "alt");
+	CHECK(f.plays().at(0) == Approx(freely - 1.0));
+	drag(0, 1.4, "ctrl");
+	CHECK(cents(f.plays().at(0)) == Approx(0.0).margin(1e-9));
+
+	// Shift and a drag of a segment that isn't selected adds it, and both go.
+	const std::vector<double> before = f.plays();
+	drag(1, -1.4, "shift");
+	CHECK(selected(true, true));
+	CHECK(f.plays().at(0) - before[0] == Approx(f.plays().at(1) - before[1]));
+
+	// Shift and a click takes one out of the selection and adds it, and a click on one of several selects only that.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.click(f.segment(1), {"shift"});
+	CHECK(selected(true, false));
+	f.click(f.segment(1), {"shift"});
+	CHECK(selected(true, true));
+	f.click(f.segment(0));
+	CHECK(selected(true, false));
+	f.click(f.segment(0), {"shift"});
+	CHECK(selected(false, false));
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+}
+
+TEST_CASE("the segments selected are forgotten with Edit Pitch off and by another event", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const std::vector<double> sung = f.plays();
+	const auto corrected = [&]
+	{
+		f.click(of("#se-pitch-quantize"));
+		REQUIRE(f.app.waitUntil([&] { return f.plays().at(0) != sung[0] || f.plays().at(1) != sung[1]; }));
+		const std::vector<double> plays = f.plays();
+		f.app.call("history.undo");
+		REQUIRE(f.app.waitUntil([&] { return !f.has(".se-pitch-segment", "edited"); }));
+		return plays == std::vector<double>{60.0, 67.0};
+	};
+
+	// Nothing shows as selected, so Correct Pitch goes to all segments.
+	f.click(f.segment(1));
+	CHECK(f.has(".se-pitch-segment", "selected", 1));
+	f.click(of("#se-edit-pitch"));
+	CHECK(f.elements(".se-pitch-segment").empty());
+	CHECK(corrected());
+	f.click(of("#se-edit-pitch"));
+	REQUIRE(f.elements(".se-pitch-segment").size() == 2);
+	CHECK(!f.has(".se-pitch-segment", "selected", 1));
+
+	// The same with another event of the clip, whose segments start where the first one's do.
+	f.click(f.segment(1));
+	CHECK(f.has(".se-pitch-segment", "selected", 1));
+	const Json first = f.app.call("project.get").at("audioEvents").at(0);
+	const uint64_t second = f.app
+								.call("audioEvent.add",
+									{{"track", first.at("track")}, {"clip", f.clip}, {"position", 96000}, {"offset", 0},
+										{"length", first.at("length")}})
+								.at("event")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("audioEvents").size() == 2; }));
+	f.app.call("sampleEditor.open", {{"event", second}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".se-pitch-segment", "selected", 1); }));
+	CHECK(f.elements(".se-pitch-segment").size() == 2);
+	CHECK(corrected());
 }
 
 TEST_CASE("Correct Pitch, Straighten Curve and Reset change the selected segments, or all", "[ui]")

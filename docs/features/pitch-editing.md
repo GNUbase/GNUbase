@@ -71,7 +71,9 @@ media entry of its own in the render snapshot, with a pitch map (`withPitchEdits
 - Global transposition and the event's own Transpose add to it.
 
 The clip's algorithm preset plays them (`clip.setWarp`), Quality by default, with formants kept, so that a moved voice
-still sounds like the same singer. The disk threads do the work, so the audio thread reads finished frames, and renders
+still sounds like the same singer. The reference switches to its Solo algorithm on a pitch change (pp. 675-677). GNUbase
+keeps the clip's preset: Quality follows a voice's pitch at least as closely as Solo (see above), and another preset
+would also change how the clip's warp sounds, in every event of it. The disk threads do the work, so the audio thread reads finished frames, and renders
 are bit-identical for any number of threads. An event without edited segments in its section plays the file as it is.
 
 `event.flatten` renders the edits into a new file, exactly as they play, with the warp.
@@ -95,8 +97,9 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 The waveform is dimmed meanwhile.
 
 The display's height covers the pitches the event's segments have and play, at least two octaves. A click selects a
-segment, with Shift one more or one less, and a click beside them none. A drag moves the selected segments up or down by
-the Pitch Snap Mode; during the drag Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
+segment, with Shift one more or one less, and a click beside them none; turning Edit Pitch off or opening another event
+selects none either. A drag moves the segment pressed and the others selected with it up or down by the Pitch Snap Mode;
+during the drag, or from its start, Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
 arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after.
 Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 
@@ -108,6 +111,9 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
 - Moving segments in time (pp. 682-683); the clip's free warp markers do it meanwhile.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
   (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
+- Correct Pitch as an amount (p. 676) and resetting only the pitch or only the curve (p. 686) in the UI. The commands
+  take `amount` and `what` already.
+- Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
 - Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
   piano keyboard beside the display and the smart controls on the segments (pp. 659-668, 674-676, 683).
 - Extracting MIDI (pp. 687-689).
@@ -123,5 +129,8 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
 made of segments, alone and with transposition; the notes found with their curves, in a section, with undo; the job
 returned while it runs, cancelled, and refused by a removed clip and another project; moving with each snap mode,
 quantizing to semitones and scales; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened
-and reset; pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from
-elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures.
+and reset, and an event without an edited note as it was; pitch edits through warp markers; saving and loading; segments
+following inserted silence; and segments from elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section
+and the gestures, with the modifier keys. Segments of a conformed file are tested in `pool_tests.cpp`, Close Gaps (Time
+Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and
+harmony voices without them in `harmonyvoices_tests.cpp`.
