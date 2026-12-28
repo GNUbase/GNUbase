@@ -12,6 +12,7 @@
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
 #include "engine/dsp/dsp.h"
+#include "engine/graph/events.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
@@ -550,6 +551,7 @@ namespace gnubase::engine
 					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
 				rendered.repeated = id > midi::g_lastEventId;
+				rendered.layered = layer != nullptr;
 				const time::Ticks releaseEnd = std::min(noteEnd + note.releaseLength, end); // the part's
 				// The part goes on while the notes held at the start play, with their release phases.
 				if (delay < 0 && rendered.start == 0)
@@ -1804,31 +1806,40 @@ namespace gnubase::engine
 		{
 			switch (target.type)
 			{
-			case AutomationTargetType::PolyPressure:
-				if (const int key = target.number + layer.transpose; key >= 0 && key <= 127)
-					target.number = static_cast<uint8_t>(key);
-				else
-					return std::nullopt;
-				[[fallthrough]];
-			case AutomationTargetType::Controller:
-			case AutomationTargetType::PitchBend:
-			case AutomationTargetType::ChannelPressure:
-				if (!passesChannel(layer, target.channel))
-					return std::nullopt;
-				break;
 			case AutomationTargetType::MidiEffect:
 				if (!fed || target.number >= midi::g_effectSlots)
 					return std::nullopt;
 				target.number = static_cast<uint8_t>(target.number + midi::g_feedSlots);
-				break;
+				return target;
 			case AutomationTargetType::Mute:
-				if (!fed)
-					return std::nullopt;
-				break;
+				return fed ? std::optional(target) : std::nullopt;
 			default:
-				return std::nullopt;
+				return layerLaneTarget(target, layer);
 			}
-			return target;
+		}
+
+		bool isPedal(const AutomationTarget& target)
+		{
+			return target.type == AutomationTargetType::Controller && graph::holdsNotes(target.number);
+		}
+
+		// Lifts the pedal that a lane of a layered instrument's source holds on a layer where the source's mute curve
+		// mutes, as takeFeed does with those of its parts.
+		void liftPedal(RenderAutomationLane& lane, const Points& mute)
+		{
+			if (lane.points.empty() || mute.empty())
+				return;
+			// Before its first point the lane has that one's value, which the merged lane needs a point for.
+			if (const RenderAutomationPoint first = lane.points.front();
+				!first.gap && first.position > mute.front().position)
+				lane.points.insert(lane.points.begin(),
+					{std::min<time::Samples>(mute.front().position, 0), first.value, AutomationShape::Step, 0.0,
+						false});
+			const RoutedLane routed{0, 1, lane};
+			lane = mergeRouted({&routed}, {{1, mute}});
+			for (RenderAutomationPoint& point : lane.points)
+				if (point.gap && mutedAt(mute, point.position))
+					point.gap = false; // its value is 0
 		}
 
 		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
@@ -2367,12 +2378,15 @@ namespace gnubase::engine
 		for (const LayeredInstrument& layered : project.layered)
 		{
 			const int from = channelIndex.at(project.trackById.at(layered.source).channel);
-			if (snapshot->channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled)
-				continue;
+			const bool silenced =
+				snapshot->channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled;
 			for (const InstrumentLayer& layer : layered.layers)
 			{
 				RenderChannel& render =
 					snapshot->channels[static_cast<size_t>(channelIndex.at(project.trackById.at(layer.track).channel))];
+				render.layerMuted = silenced;
+				if (silenced)
+					continue;
 				render.layerOf = from;
 				render.layer = layer;
 			}
@@ -2540,14 +2554,22 @@ namespace gnubase::engine
 		std::vector<RoutedLane> routed;
 		// The lanes of a layered instrument's source that play its layers too (#1854), after a layer's own: its MIDI
 		// automation, through the filter, and for a layer with a feed the parameters of the inserts there and the mute.
+		// While the source's button mutes it, the pedals that they hold are up.
 		std::vector<std::pair<RenderChannel*, RenderAutomationLane>> layerLanes;
+		std::vector<std::pair<RenderChannel*, RenderAutomationLane>> liftedPedals;
 		const auto playLayers = [&](ObjectId source, const RenderAutomationLane& lane)
 		{
 			for (const LayeredInstrument& layered : project.layered)
 				for (const InstrumentLayer& layer : layered.layers)
 				{
 					const auto index = static_cast<size_t>(trackChannel.at(layer.track));
-					if (layered.source != source || snapshot->channels[index].layerOf < 0 || !plays(layer.track))
+					if (layered.source != source || !plays(layer.track))
+						continue;
+					if (snapshot->channels[index].layerMuted && isPedal(lane.target))
+						if (const std::optional<AutomationTarget> pedal = layerLaneTarget(lane.target, layer))
+							liftedPedals.emplace_back(&snapshot->channels[index],
+								RenderAutomationLane{*pedal, {{0, 0.0, AutomationShape::Step, 0.0, false}}});
+					if (snapshot->channels[index].layerOf < 0)
 						continue;
 					const auto feed = layerFeeds.find(layer.track);
 					const bool fed = feed != layerFeeds.end();
@@ -2663,10 +2685,29 @@ namespace gnubase::engine
 			RenderChannel& layer = snapshot->channels[static_cast<size_t>(trackChannel.at(track))];
 			const auto mute = std::stable_partition(feed->automation.begin(), feed->automation.end(),
 				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::Mute; });
+			if (mute != feed->automation.begin())
+				for (auto lane = mute; lane != feed->automation.end(); ++lane)
+					if (isPedal(lane->target))
+						liftPedal(*lane, feed->automation.front().points);
 			std::move(mute, feed->automation.end(), std::back_inserter(layer.automation));
 			feed->automation.erase(mute, feed->automation.end());
 			feed->liveInput = snapshot->channels[static_cast<size_t>(layer.layerOf)].liveInput; // renderChordTrack's
 			layer.layerFeed = feed;
+		}
+		// Not where the layer's own parts or lanes play the pedal: those go on.
+		for (auto& lifted : liftedPedals)
+		{
+			RenderChannel& to = *lifted.first;
+			const AutomationTarget pedal = lifted.second.target;
+			if (std::none_of(to.automation.begin(), to.automation.end(),
+					[&pedal](const RenderAutomationLane& each) { return each.target == pedal; }) &&
+				std::none_of(to.controllers.begin(), to.controllers.end(),
+					[&pedal](const RenderController& each)
+					{
+						return each.type == ControllerType::Control && each.number == pedal.number &&
+							each.channel == pedal.channel;
+					}))
+				to.automation.push_back(std::move(lifted.second));
 		}
 		// Where the notes of a track's parts start, sorted. A frozen track's, and those of a MIDI track that solo
 		// silences, aren't on its channel, but modulators follow them all the same.

@@ -408,6 +408,33 @@ TEST_CASE("merging with Include Inserts and Include Sends plays what the track's
 		}
 }
 
+TEST_CASE("an articulation map's key switches go past the MIDI inserts", "[integration]")
+{
+	EffectTrack track;
+	const Json map = run(track.client, "articulationMap.add",
+		{{"name", "Strings"},
+			{"slots",
+				{{{"name", "Arco"}, {"outputs", {{{"status", "note"}, {"data1", 24}, {"data2", 100}}}}},
+					{{"name", "Pizzicato"}, {"trigger", 37},
+						{"outputs", {{{"status", "note"}, {"data1", 25}, {"data2", 100}}}}}}}});
+	run(track.client, "track.set", {{"track", track.track}, {"articulationMap", map.at("map").at("id")}});
+	track.add({{1, 1, 60, 64}});
+	track.set("midiInserts", {{"slots", {slot("chordGenerator", {{"chord", "Octave"}}), slot("transformer")}}});
+	run(track.client, "transport.play");
+	track.render(3 * g_beat);
+	CHECK(track.captured() ==
+		"23999 90 18 64\n24000 80 18 00\n24000 90 3c 40\n24000 90 48 40\n48000 80 3c 00\n48000 80 48 00\n");
+	// Those that a remote trigger played into the track selects, too.
+	run(track.client, "transport.stop");
+	track.render(64);
+	run(track.client, "midi.capture");
+	const auto position = run(track.client, "audio.get").at("position").get<int64_t>();
+	track.inject({message(position, {0x90, 37, 100})});
+	track.render(64);
+	const std::string at = std::to_string(position);
+	CHECK(track.captured() == at + " 90 19 64\n" + at + " 80 19 00\n");
+}
+
 TEST_CASE("merging through the MIDI effects keeps the per-note expression and attributes of the notes they play",
 	"[integration]")
 {

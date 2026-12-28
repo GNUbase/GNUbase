@@ -1821,6 +1821,13 @@ TEST_CASE(
 	run("audio.render", {{"frames", 4800}});
 	run("history.undo", Json::object());
 	run("audio.render", {{"frames", 960}});
+	// The mute button ends what its parts and its input hold on the layers.
+	inject(50, 100);
+	for (const bool mute : {true, false})
+	{
+		run("channel.set", {{"channel", sourceChannel}, {"mute", mute}});
+		run("audio.render", {{"frames", 960}});
+	}
 	// An insert and a mute lane on the source, whose parts then reach the layers through sequencers of their own.
 	run("channel.set",
 		{{"channel", sourceChannel},

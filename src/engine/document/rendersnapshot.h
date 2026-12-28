@@ -175,6 +175,7 @@ namespace gnubase::engine
 		time::Samples held = 0;
 		// A repeat of an editor's Independent Track Loop (#719), which doesn't make the project any longer.
 		bool repeated = false;
+		bool layered = false; // as RenderController::layered
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;
@@ -475,6 +476,9 @@ namespace gnubase::engine
 		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
 		int layerOf = -1;
 		InstrumentLayer layer;
+		// A layer that the source's mute button or its disabled track silences: what the source's parts hold on it
+		// ends.
+		bool layerMuted = false;
 		// Such a layer whose source has MIDI inserts for its parts or a mute lane that plays: the source's parts,
 		// modifiers and inserts as a channel of their own, later by the layer's delay too, whose notes and controllers
 		// pass layer's filter as they play. Its automation is the source's mute lane. Else the parts are in the
