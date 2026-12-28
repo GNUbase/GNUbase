@@ -25,6 +25,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -142,8 +143,14 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 		std::vector<Rml::Element*> with{menu};
 		while (with.back()->GetParentNode() != nullptr)
 			with.push_back(with.back()->GetParentNode());
-		const auto open = [&with](bool shown)
+		// The item of a submenu can be hidden until the menu has a use for it, such as Assign to Modulator (#187).
+		std::vector<Rml::Element*> hidden;
+		std::copy_if(with.begin(), with.end(), std::back_inserter(hidden),
+			[](const Rml::Element* each) { return each->GetTagName() == "menuitem" && each->IsClassSet("hidden"); });
+		const auto open = [&with, &hidden](bool shown)
 		{
+			for (Rml::Element* each : hidden)
+				each->SetClass("hidden", !shown);
 			for (Rml::Element* each : with)
 				if (each->GetTagName() == "menu")
 					each->SetClass("open", shown);
