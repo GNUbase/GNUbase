@@ -5041,24 +5041,26 @@ namespace gnubase::app
 			});
 	}
 
+	void AppUi::runRemoteCommand(const engine::Event& event)
+	{
+		const auto command = event.data.at("command").get<std::string>();
+		const engine::Json& parameters = event.data.at("parameters");
+		try
+		{
+			m_keys.check(command, parameters);
+			if (m_keys.canRun(command, m_main, nullptr))
+				m_keys.run(command, parameters, m_main, nullptr);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A remote control can't run {}: {}", command, error.what());
+		}
+	}
+
 	void AppUi::followGenericRemote()
 	{
-		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
-			[this](const engine::Event& event)
-			{
-				const auto command = event.data.at("command").get<std::string>();
-				const engine::Json& parameters = event.data.at("parameters");
-				try
-				{
-					m_keys.check(command, parameters);
-					if (m_keys.canRun(command, m_main, nullptr))
-						m_keys.run(command, parameters, m_main, nullptr);
-				}
-				catch (const std::exception& error)
-				{
-					logging::warning("The generic remote can't run {}: {}", command, error.what());
-				}
-			}));
+		m_genericRemote.push_back(
+			m_binding.on("genericRemote.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{
@@ -5069,6 +5071,8 @@ namespace gnubase::app
 
 	void AppUi::followMackieControl()
 	{
+		m_mackieControl.push_back(
+			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
 		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{

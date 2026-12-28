@@ -101,6 +101,17 @@ namespace gnubase::engine
 		return AutomationWriteMode::Latch;
 	}
 
+	// A parameter as a remote control's display and controls show it (ProjectModel::controlledParameters).
+	struct ControlledParameter
+	{
+		AutomationTarget target;
+		std::string name;
+		std::string unit;
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double value = 0.0; // what the automation plays, else the static value
+	};
+
 	// How many parameters automation.touched lists at most.
 	inline constexpr size_t g_maxTouchedParameters = 16;
 
@@ -567,6 +578,9 @@ namespace gnubase::engine
 		// automation.values last announced it, else the static value. named is the parameter's target as
 		// parameter.list names it; nothing for one the channel lacks.
 		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
+		// Every parameter of a channel, or of the plugins on a bus, that has a range, in parameter.list's order, with
+		// the value its control shows, as controlPosition has it; none for an id that is neither.
+		std::vector<ControlledParameter> controlledParameters(ObjectId id) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file

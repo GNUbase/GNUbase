@@ -107,6 +107,7 @@ local function commandList()
 	end
 	return remote.commands, remote.areas
 end
+remote.commandList, remote.keyOf = commandList, keyOf -- for the Mackie Control page's user commands
 
 local function areaOf(target)
 	return target.command:match("^([^.]+)") or target.command

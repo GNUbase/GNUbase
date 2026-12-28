@@ -543,6 +543,7 @@ namespace gnubase::app
 		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
 		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
 		void followGenericRemote();
+		void runRemoteCommand(const engine::Event& event); // genericRemote.uiCommand and mackieControl.uiCommand
 		// What a Mackie Control device's SELECT button or fader touch does (docs/features/mackie-control.md): select
 		// the channel's track in the project window. The other way round, the track list's onSelected sends
 		// mackieControl.select, so that the devices' SELECT LEDs follow the project window's selection.

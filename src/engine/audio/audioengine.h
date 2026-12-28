@@ -22,6 +22,7 @@
 #include "engine/graph/graph.h"
 #include "engine/jobs/jobs.h"
 #include "engine/metronome/metronome.h"
+#include "engine/midi/mackiecontrol.h"
 #include "engine/plugins/slotinstances.h"
 #include "engine/processors/midieffects.h"
 #include "engine/processors/sampler.h"
@@ -162,6 +163,11 @@ namespace gnubase::engine
 		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
 		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
 		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
+		// Command thread: when the cue thread posts mackieControl.refresh for those devices' displays.
+		void setRemoteDisplay(midi::RemoteDisplay display)
+		{
+			m_remoteDisplay.store(display, std::memory_order_relaxed);
+		}
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -1197,6 +1203,7 @@ namespace gnubase::engine
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
+		std::atomic<midi::RemoteDisplay> m_remoteDisplay{midi::RemoteDisplay::Off};
 		std::atomic<bool> m_midiResetOnStop{false};
 		uint64_t m_midiStopRequests = 0;      // audio thread: the transport's stops seen last
 		bool m_midiWasPlaying = false;        // audio thread: playing or counting in in the preceding block

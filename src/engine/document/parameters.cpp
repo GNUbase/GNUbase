@@ -2332,6 +2332,33 @@ namespace gnubase::engine
 		}
 	}
 
+	std::vector<ControlledParameter> ProjectModel::controlledParameters(ObjectId id) const
+	{
+		Channel busSlots;
+		const Channel* channel = &busSlots;
+		if (const auto found = m_project.channels.find(id); found != m_project.channels.end())
+			channel = &found->second;
+		else if (const ConstInsertChain chain = insertChain(m_project, id))
+			busSlots.slots = *chain.slots;
+		else
+			return {};
+		std::vector<ControlledParameter> controls;
+		for (const ChannelParameter& parameter : channelParameters(m_project, *channel))
+			if (const processors::ParameterInfo& info = parameter.info; info.maximum > info.minimum)
+				controls.push_back({parameter.target, info.name, info.unit, info.minimum, info.maximum,
+					value(m_project, *channel, parameter)});
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", played.value("bus", ObjectId{0})) == id)
+				for (const Json& each : played.at("values"))
+				{
+					const AutomationTarget named = target(each.at("target"));
+					for (ControlledParameter& control : controls)
+						if (control.target == named)
+							control.value = each.at("value").get<double>();
+				}
+		return controls;
+	}
+
 	void ProjectModel::sendRemoteFeedback(CommandContext& context) const
 	{
 		for (const auto& send : m_remoteFeedback)
