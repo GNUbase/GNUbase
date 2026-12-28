@@ -953,6 +953,7 @@ namespace gnubase::engine
 		std::atomic<int64_t> m_recordOffset{0};
 		// The device's output latency in frames, for MIDI output, which goes out that far ahead. Written by the
 		// command thread with the record offset, read by the audio thread in each block.
+		std::atomic<uint32_t> m_inputLatency{0};
 		std::atomic<uint32_t> m_outputLatency{0};
 		// The latency MIDI recording compensates for: the device's output latency plus the main mix's path latency.
 		// Written by the command thread, read by the audio thread.

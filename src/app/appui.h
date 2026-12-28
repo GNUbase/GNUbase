@@ -177,6 +177,10 @@ namespace gnubase::app
 		// the engine API.
 		void toggleAdmAuthoring();
 		ui::WindowId admAuthoringWindow() const { return m_admWindow; }
+		// Opens the MMC Master Panel (#197, resources/ui/mmc-master.rml, docs/features/sync.md), or closes it if it is
+		// open: the UI command window.mmcMaster. Its script follows the machine through the engine API.
+		void toggleMmcMaster();
+		ui::WindowId mmcMasterWindow() const { return m_mmcMasterWindow; }
 		// Opens the Control Room window (#191, resources/ui/control-room.rml, docs/features/control-room.md), or closes
 		// it if it is open: the UI command window.controlRoom.
 		void toggleControlRoom();
@@ -738,6 +742,7 @@ namespace gnubase::app
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
 		ui::WindowId m_admWindow = 0;
+		ui::WindowId m_mmcMasterWindow = 0;
 		ui::WindowId m_controlRoomWindow = 0;
 		ui::WindowId m_devicePanelWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document

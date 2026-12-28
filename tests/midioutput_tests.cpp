@@ -2084,7 +2084,7 @@ TEST_CASE("the synchronization setup stays after a restart, without values that 
 	Client client(engine);
 	CHECK(run(client, "sync.get") == set);
 	CHECK(run(client, "sync.get").at("machineControl") ==
-		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 42}});
+		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 42}, {"tracks", 4}});
 	run(client, "settings.set", {{"key", "sync.setup"}, {"value", {{"sources", {{"lockFrames", "many"}}}}}});
 	CHECK(run(client, "sync.get") == set);
 	run(client, "settings.set",
@@ -2131,7 +2131,7 @@ TEST_CASE("MMC master sends the transport commands to the machine control output
 		{{"machineControl", {{"active", true}, {"output", "dummy/out/Synth"}, {"deviceId", 127}}},
 			{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Synth"}}}});
 	CHECK(set.at("machineControl") ==
-		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 127}});
+		Json{{"active", true}, {"input", ""}, {"output", "dummy/out/Synth"}, {"deviceId", 127}, {"tracks", 4}});
 	CHECK(gnubase::test::waitForEvent(setup.client, "sync.changed") == set);
 	CHECK_THAT(
 		reject(setup.client, "sync.set", {{"machineControl", {{"deviceId", 128}}}}), ContainsSubstring("deviceId"));

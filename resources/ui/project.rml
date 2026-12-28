@@ -947,6 +947,7 @@
 			<menu>
 				<menuitem command="window.midiDeviceManager" data-i18n="menu.studio.midiDeviceManager">MIDI Device Manager</menuitem>
 				<menuitem command="window.maxRecordTime" data-i18n="menu.studio.maxRecordTime">Max. Record Time</menuitem>
+				<menuitem command="window.mmcMaster" data-i18n="menu.studio.mmcMaster">MMC Master Panel</menuitem>
 				<menuitem command="window.systemComponents" data-i18n="menu.studio.systemComponents">System Component Information</menuitem>
 			</menu>
 		</menuitem>

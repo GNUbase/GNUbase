@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Receiving MIDI machine control (#197, reference manual pp. 1511-1513): the machine control input (sync.set
-// machineControl input) gets the SysEx commands of the master machine, addressed to the machine control device id or
-// to all (127), and the transport follows them; Record Strobe and Record Exit punch in and out, as transport.record
-// does.
+// MIDI machine control (#197, reference manual pp. 1511-1513). Receiving: the machine control input (sync.set
+// machineControlInput) gets the SysEx commands of the master machine, addressed to its device id or to all (127), and
+// the transport follows them; Record Strobe and Record Exit punch in and out, as transport.record does, and Track
+// Record Ready arms the audio tracks. Sending: the MMC Master Panel's machine (sync.machine), at machineControl's
+// ports.
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Matchers::ContainsSubstring;
 
 namespace
 {
@@ -32,7 +36,7 @@ namespace
 	}
 
 	// An engine with the dummy MIDI loopbacks "Deck" (the machine) and "Other", on the dummy device in blocks of 4096
-	// frames, with the machine control input set to Deck and the device id 42.
+	// frames, with the machine control input active at Deck and the device id 42.
 	struct Setup
 	{
 		Setup()
@@ -47,17 +51,17 @@ namespace
 				std::make_unique<Engine>(gnubase::audio::makeBackends(), std::filesystem::path(), std::move(backends));
 			client = std::make_unique<Client>(*engine);
 			run(*client, "audio.setDevice", {{"blockSize", 4096}, {"inputChannels", 0}});
-			const Json set =
-				run(*client, "sync.set", {{"machineControl", {{"input", "dummy/in/Deck"}, {"deviceId", 42}}}});
-			CHECK(set.at("machineControl") ==
-				Json{{"active", false}, {"input", "dummy/in/Deck"}, {"output", ""}, {"deviceId", 42}});
+			const Json set = run(*client, "sync.set",
+				{{"machineControlInput", {{"active", true}, {"input", "dummy/in/Deck"}, {"deviceId", 42}}}});
+			CHECK(set.at("machineControlInput") ==
+				Json{{"active", true}, {"input", "dummy/in/Deck"}, {"output", ""}, {"deviceId", 42}});
 			run(*client, "audio.render", {{"frames", 64}}); // the settings reach the audio thread
 		}
 
-		// An MMC command: F0 7F <deviceId> 06 <command and data> F7.
-		static std::vector<uint8_t> mmc(uint8_t device, std::vector<uint8_t> command)
+		// An MMC command: F0 7F <deviceId> 06 <command and data> F7; a response has 07.
+		static std::vector<uint8_t> mmc(uint8_t device, const std::vector<uint8_t>& command, uint8_t kind = 0x06)
 		{
-			std::vector<uint8_t> bytes{0xF0, 0x7F, device, 0x06};
+			std::vector<uint8_t> bytes{0xF0, 0x7F, device, kind};
 			bytes.insert(bytes.end(), command.begin(), command.end());
 			bytes.push_back(0xF7);
 			return bytes;
@@ -155,11 +159,181 @@ TEST_CASE("the machine control input's record commands start and end recording",
 	CHECK(setup.playing());
 }
 
+TEST_CASE("Track Record Ready arms the audio tracks, and Read gets the position", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	std::vector<uint64_t> channels;
+	for (const char* type : {"audio", "midi", "audio", "audio"}) // the machine's tracks 1 to 3 are the audio tracks
+		channels.push_back(run(client, "track.add", {{"type", type}}).at("channel").at("id").get<uint64_t>());
+	const auto armed = [&]
+	{
+		std::vector<bool> on;
+		const Json project = run(client, "project.get");
+		for (const uint64_t id : channels)
+			for (const Json& channel : project.at("channels"))
+				if (channel.at("id") == id)
+					on.push_back(channel.at("recordEnable").get<bool>());
+		return on;
+	};
+	run(client, "channel.set", {{"channel", channels[1]}, {"recordEnable", true}});
+
+	// Write: a byte of the bitmap has 7 tracks, and the first audio track is bit 5 of byte 0. Tracks 1 and 3 on; then
+	// only track 2, and the byte with track 3 left out, which is off.
+	Setup::send(*deck, Setup::mmc(42, {0x40, 0x04, 0x4F, 0x02, 0x20, 0x01}));
+	CHECK(setup.wait([&] { return armed() == std::vector<bool>{true, true, false, true}; }));
+	Setup::send(*deck, Setup::mmc(42, {0x40, 0x03, 0x4F, 0x01, 0x40}));
+	CHECK(setup.wait([&] { return armed() == std::vector<bool>{false, true, true, false}; }));
+	// Masked Write: byte 0, only track 1's bit, on. In the same message, play.
+	Setup::send(*deck, Setup::mmc(42, {0x41, 0x04, 0x4F, 0x00, 0x20, 0x7F, 0x02}));
+	CHECK(setup.wait([&] { return setup.playing(); }));
+	CHECK(armed() == std::vector<bool>{true, true, true, false});
+	run(client, "transport.stop");
+	// Cut short, or another field: ignored, and what follows still counts.
+	Setup::send(*deck, Setup::mmc(42, {0x40, 0x05, 0x4F, 0x03, 0x00}));
+	Setup::send(*deck, Setup::mmc(42, {0x40, 0x03, 0x4F, 0x05, 0x00}));
+	Setup::send(*deck, Setup::mmc(42, {0x40, 0x03, 0x4C, 0x01, 0x00, 0x02}));
+	CHECK(setup.wait([&] { return setup.playing(); }));
+	CHECK(armed() == std::vector<bool>{true, true, true, false});
+	run(client, "transport.stop");
+
+	// Read (42) of the Selected Time Code (01): the position goes to the machine control input's output.
+	std::vector<std::vector<uint8_t>> sent;
+	std::mutex mutex;
+	const std::unique_ptr<gnubase::midi::Input> other = setup.backend->openInput("Other",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			const std::scoped_lock lock(mutex);
+			sent.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	run(client, "sync.set", {{"machineControlInput", {{"output", "dummy/out/Other"}}}});
+	run(client, "transport.locate", {{"position", 480000 + (3 * 1920) + 480}}); // 00:00:10:03 and a quarter at 25 fps
+	Setup::send(*deck, Setup::mmc(127, {0x42, 0x02, 0x48, 0x01}));
+	CHECK(setup.wait(
+		[&]
+		{
+			const std::scoped_lock lock(mutex);
+			return !sent.empty();
+		}));
+	const std::scoped_lock lock(mutex);
+	CHECK(sent == std::vector<std::vector<uint8_t>>{Setup::mmc(42, {0x01, 0x20, 0x00, 0x0A, 0x03, 0x19}, 0x07)});
+}
+
+TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its timecode", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	std::vector<std::vector<uint8_t>> sent;
+	std::mutex mutex;
+	const std::unique_ptr<gnubase::midi::Input> other = setup.backend->openInput("Other",
+		[&](const gnubase::audio::MidiMessage& message, gnubase::HostTime)
+		{
+			const std::scoped_lock lock(mutex);
+			sent.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size);
+		});
+	// What the machine got since the last call, without the polls for its timecode.
+	const std::vector<uint8_t> poll = Setup::mmc(7, {0x42, 0x01, 0x01});
+	const auto taken = [&]
+	{
+		const std::scoped_lock lock(mutex);
+		std::vector<std::vector<uint8_t>> commands;
+		for (std::vector<uint8_t>& message : std::exchange(sent, {}))
+			if (message != poll)
+				commands.push_back(std::move(message));
+		return commands;
+	};
+	const Json off{{"online", false}, {"connected", false}, {"timecode", nullptr}, {"armed", Json::array()}};
+	CHECK(run(client, "sync.machine") == off);
+	CHECK_THAT(client.call("sync.setMachine", {{"online", true}}).error, ContainsSubstring("not connected"));
+	CHECK_THAT(client.call("sync.setMachine", {{"armed", {"1"}}}).error, ContainsSubstring("not connected"));
+	CHECK(run(client, "sync.machine") == off);
+	const Json set = run(client, "sync.set",
+		{{"machineControl",
+			{{"input", "dummy/in/Deck"}, {"output", "dummy/out/Other"}, {"deviceId", 7}, {"tracks", 10}}}});
+	CHECK(set.at("machineControl").at("tracks") == 10);
+	run(client, "audio.render", {{"frames", 64}});
+
+	// Track Record Ready with all tracks: video is bit 0 of the first byte, timecode 2, A1 3, A2 4, track 1 bit 5; a
+	// byte has 7 bits, so track 3 is the second byte's bit 0 and track 10 the third's.
+	Json machine = run(client, "sync.setMachine", {{"armed", {"10", "1", "A2", "VD", "3"}}});
+	CHECK(machine.at("armed") == Json{"1", "3", "10", "A2", "VD"});
+	CHECK(taken() == std::vector<std::vector<uint8_t>>{Setup::mmc(7, {0x40, 0x05, 0x4F, 0x03, 0x31, 0x01, 0x01})});
+	CHECK_THAT(client.call("sync.setMachine", {{"armed", {"11"}}}).error, ContainsSubstring("11 is no track"));
+	run(client, "sync.setMachine", {{"armed", {"TC", "A1"}}});
+	CHECK(taken() == std::vector<std::vector<uint8_t>>{Setup::mmc(7, {0x40, 0x05, 0x4F, 0x03, 0x0C, 0x00, 0x00})});
+
+	// The transport commands only while it is online, which doesn't need MMC Master Active.
+	CHECK_THAT(client.call("sync.machineCommand", {{"command", "play"}}).error, ContainsSubstring("online"));
+	run(client, "sync.setMachine", {{"online", true}});
+	for (const char* command : {"play", "stop", "fastForward", "rewind", "record"})
+		run(client, "sync.machineCommand", {{"command", command}});
+	CHECK(taken() ==
+		std::vector<std::vector<uint8_t>>{Setup::mmc(7, {0x02}), Setup::mmc(7, {0x01}), Setup::mmc(7, {0x04}),
+			Setup::mmc(7, {0x05}), Setup::mmc(7, {0x06})});
+	CHECK(!setup.playing()); // the machine's transport, not the project's
+
+	// It is polled, and its answers have its timecode; another machine's don't count.
+	CHECK(setup.wait(
+		[&]
+		{
+			const std::scoped_lock lock(mutex);
+			return std::find(sent.begin(), sent.end(), poll) != sent.end();
+		}));
+	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
+	Setup::send(*deck, Setup::mmc(8, {0x01, 0x20, 0x00, 0x01, 0x02, 0x00}, 0x07));
+	Setup::send(*deck, Setup::mmc(7, {0x01, 0x21, 0x02, 0x03, 0x04, 0x00}, 0x07));
+	run(client, "audio.render", {{"frames", 3 * 4096}});
+	const Json changed = gnubase::test::waitForEvent(client, "sync.machineChanged",
+		[](const Json& data)
+		{
+			return data.at("connected") == true;
+		}).value_or(off);
+	CHECK(changed.at("timecode") == "01:02:03:04");
+	// Without an answer for a second it is gone.
+	CHECK(setup.wait([&] { return run(client, "sync.machine").at("connected") == false; }));
+	CHECK(run(client, "sync.machine").at("online") == true);
+
+	// Fewer tracks disarm those beyond them, and another device ID is another machine.
+	run(client, "sync.setMachine", {{"armed", {"2", "9"}}});
+	run(client, "sync.set", {{"machineControl", {{"tracks", 8}}}});
+	CHECK(run(client, "sync.machine").at("armed") == Json{"2"});
+	run(client, "sync.set", {{"machineControl", {{"deviceId", 127}}}});
+	CHECK(run(client, "sync.machine") == off);
+}
+
+TEST_CASE("with MMC master, a play waits for linear timecode too", "[integration]")
+{
+	Setup setup;
+	Client& client = *setup.client;
+	run(client, "sync.set",
+		{{"machineControl", {{"active", true}, {"output", "dummy/out/Other"}}},
+			{"sources", {{"externalSync", true}, {"timecode", "ltc"}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4 * 4096}});
+	CHECK(!setup.playing()); // nothing comes in
+	run(client, "sync.set", {{"sources", {{"timecode", "internal"}}}});
+	run(client, "transport.play");
+	CHECK(setup.wait([&] { return setup.playing(); }));
+}
+
 TEST_CASE("without a machine control input, MMC SysEx is ignored", "[integration]")
 {
 	Setup setup;
 	Client& client = *setup.client;
-	run(client, "sync.set", {{"machineControl", {{"input", ""}}}});
+	SECTION("none is chosen")
+	{
+		run(client, "sync.set", {{"machineControlInput", {{"input", ""}}}});
+	}
+	SECTION("it is switched off")
+	{
+		run(client, "sync.set", {{"machineControlInput", {{"active", false}}}});
+	}
+	SECTION("the port only gets a machine's responses")
+	{
+		run(client, "sync.set",
+			{{"machineControlInput", {{"input", "dummy/in/Other"}}}, {"machineControl", {{"input", "dummy/in/Deck"}}}});
+	}
 	run(client, "audio.render", {{"frames", 64}});
 	const std::unique_ptr<gnubase::midi::Output> deck = setup.backend->openOutput("Deck");
 	Setup::send(*deck, Setup::mmc(42, {0x02}));

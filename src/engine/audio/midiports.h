@@ -262,19 +262,22 @@ namespace gnubase::engine
 		}
 		const audio::MidiBuffer& timecode() const noexcept { return m_timecode; }
 
-		// Command thread: the input that machine control commands come in on (machineControl.input, #197), by its key
-		// (backend/in/id), or "" for none; lists the ports if they aren't yet. Audio thread: the SysEx messages that
+		// Command thread: the inputs that MIDI machine control comes in on (#197), by their keys (backend/in/id), or ""
+		// for none: the commands of a master (machineControlInput.input), and the responses of a machine
+		// (machineControl.input). Lists the ports if they aren't yet. Audio thread: the MMC commands and responses that
 		// came in there go to takeMachineControl.
-		void machineControlInput(const std::string& key)
+		void machineControlInputs(const std::string& commands, const std::string& responses)
 		{
-			if (!key.empty())
+			if (!commands.empty() || !responses.empty())
 				listOnce();
-			m_machineControlKey = key;
-			m_machineControlPort.store(chordPadPortHash(key), std::memory_order_relaxed);
+			m_machineCommandKey = commands;
+			m_machineResponseKey = responses;
+			m_machineCommandPort.store(chordPadPortHash(commands), std::memory_order_relaxed);
+			m_machineResponsePort.store(chordPadPortHash(responses), std::memory_order_relaxed);
 			followSettings();
 		}
-		// Any thread but an audio thread: the next SysEx that came in at the machine control input. False if there is
-		// none.
+		// Any thread but an audio thread: the next MMC command (sub-ID 06) or response (07) that came in at its machine
+		// control input. False if there is none.
 		bool takeMachineControl(audio::MidiMessage& message) { return m_machineControl.tryPop(message); }
 
 		// Inputs that can be open at once.
@@ -475,10 +478,13 @@ namespace gnubase::engine
 		graph::EventBuffer m_delivered{64};      // audio thread: one message's events (deliver)
 		std::atomic<uint64_t> m_timecodePort{0}; // followTimecode's port, chordPadPortHash of its key
 		audio::MidiBuffer m_timecode{256};       // audio thread: the block's quarter frames from it
-		// The machine control input (machineControl.input, #197): its key, so that followSettings opens the port also
-		// when it is hidden, its chordPadPortHash for the audio thread, and the SysEx messages that came in there.
-		std::string m_machineControlKey;
-		std::atomic<uint64_t> m_machineControlPort{0};
+		// The machine control inputs (machineControlInputs, #197): their keys, so that followSettings opens the ports
+		// also when they are hidden, their chordPadPortHash for the audio thread, and the MMC messages that came in
+		// there.
+		std::string m_machineCommandKey;
+		std::string m_machineResponseKey;
+		std::atomic<uint64_t> m_machineCommandPort{0};
+		std::atomic<uint64_t> m_machineResponsePort{0};
 		rt::SpscQueue<audio::MidiMessage> m_machineControl{256};
 		std::atomic<size_t> m_monitorDropped{0};
 		std::string m_remoteControlKey;                     // command thread: setRemoteControlInput's key

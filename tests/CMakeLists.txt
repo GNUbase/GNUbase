@@ -169,6 +169,7 @@ add_executable(gnubase-tests
 	locators_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
+	ltc_tests.cpp
 	lyrics_tests.cpp
 	mainmenu_tests.cpp
 	machinecontrol_tests.cpp

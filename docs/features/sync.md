@@ -1,15 +1,17 @@
 # Synchronization
 
 GNUbase sends MIDI clock and MIDI timecode (MTC) to MIDI output ports, the Destinations page of the project
-synchronization setup, and follows incoming MTC, its Sources page (#197, reference manual pp. 1503-1511). The code is in
-`src/engine/audio/syncoutput.cpp` and `src/engine/audio/syncinput.cpp`.
+synchronization setup, follows incoming MTC and linear timecode (LTC), its Sources page, and speaks MIDI machine control
+(MMC) in both directions, its Machine Control page and the MMC Master Panel (#197, reference manual pp. 1503-1514). The
+code is in `src/engine/audio/syncoutput.cpp`, `syncinput.cpp` and `ltcreader.cpp`.
 
 ## Settings
 
-`sync.get` returns the destinations and sources, `sync.set` changes the fields it is given and emits `sync.changed` with all of
-them, and also when playback locks to the timecode or loses it (`status`, below). Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
-16 per kind, each port once in a list; they open as a track's port does and wait for a port that isn't connected. The
-settings are the user setting `sync.setup`, so they stay after a restart, external sync switched on included.
+`sync.get` returns the destinations and sources, `sync.set` changes the fields it is given and emits `sync.changed` with
+all of them, and also when playback locks to the timecode or loses it (`status`, below). Ports are keys as `channel.set`
+`midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to 16 per kind, each port once in a list;
+they open as a track's port does and wait for a port that isn't connected. The settings are the user setting
+`sync.setup`, so they stay after a restart, external sync switched on included.
 
 - **MIDI Clock Destinations** (`midiClock.ports`). Where playback starts, or jumps while playing (a locate, a cycle,
   arranger mode), the ports get Stop (`FC`) if the clock ran, the Song Position Pointer (`F2`) of the next sixteenth
@@ -31,30 +33,34 @@ settings are the user setting `sync.setup`, so they stay after a restart, extern
   receiver never mixes two positions; a time before 00:00:00:00 waits for it. Where playback stops, and where the
   cursor moves while stopped, the ports get the full frame of that position, which positions a receiver that stands
   still. MIDI timecode always follows the project time.
-- **Machine Control** (`machineControl`, pp. 1511-1513): with **MMC Master Active** (`active`) on and external sync on,
-  the transport commands go to the machine control output (`output`, a MIDI output port key) as MIDI machine control
-  SysEx (`F0 7F <deviceId> 06 ... F7`) to the machine of `deviceId` (0 to 127, 127 for all): a locate to the cursor's
-  position (`44 06 01` hours minutes seconds frames subframes), play, stop, and record on (`06`, Record Strobe) or off
-  (`07`, Record Exit). Play sends the locate and play, and while the timecode source is MTC it waits for the incoming
-  timecode to start playback instead of starting on the internal clock (p. 1513); with the source internal, playback
-  starts at once as well. A record from stop sends the locate to where recording starts, play and the record command,
-  and while the timecode source is MTC it waits like a play: recording starts where the timecode locks, and the wait is
-  counted in `transport.get`'s `recordWaiting` until `transport.toggle` with record cancels it, MMC master no longer
-  waits (a `sync.set` that turns it or external sync off) or another project opens. `input` is the MIDI input port the
-  machine is connected to, for the 2-way communication MMC needs; the machine control commands that come in there
-  are followed (below). A play or record with no machine control output, or one that is gone, is refused with the
-  reason — a Re-Record before its running recording is thrown away.
+- **Machine Control Output Settings** (`machineControl`, pp. 1512-1513): with **MMC Master Active** (`active`) on and
+  external sync on, the transport commands go to the machine control output (`output`, a MIDI output port key) as MIDI
+  machine control SysEx (`F0 7F <deviceId> 06 ... F7`) to the machine of `deviceId` (0 to 127, 127 for all): a locate to
+  the cursor's position (`44 06 01` hours minutes seconds frames subframes), play, stop, and record on (`06`, Record
+  Strobe) or off (`07`, Record Exit). Play sends the locate and play, and while the timecode source is MTC or LTC it
+  waits for the incoming timecode to start playback instead of starting on the internal clock (p. 1513); with the source
+  internal, playback starts at once as well. A record from stop sends the locate to where recording starts, play and the
+  record command, and while the timecode source is MTC or LTC it waits like a play: recording starts where the timecode
+  locks, and the wait is counted in `transport.get`'s `recordWaiting` until `transport.toggle` with record cancels it,
+  MMC master no longer waits (a `sync.set` that turns it or external sync off) or another project opens. `input` is the
+  MIDI input port the machine's responses come in at, and `tracks` the number of its audio tracks (1 to 64), both for
+  the [MMC Master Panel](#the-mmc-master-panel). A play or record with no machine control output, or one that is gone,
+  is refused with the reason — a Re-Record before its running recording is thrown away.
+- **Machine Control Input Settings** (`machineControlInput`, p. 1511): with **MMC Slave Active** (`active`) on, the
+  machine control commands that come in at `input`, a MIDI input port key, for `deviceId` or for all devices (127) are
+  followed ([below](#receiving-machine-control)), and what the master reads goes back to it at `output`, a MIDI output
+  port key.
 
 ## Following MIDI timecode
 
 `sources` holds the Sources page. With **Activate External Sync** (`externalSync`) on and **MIDI Timecode** as the
-timecode source (`timecode`: `mtc`; `internal` makes GNUbase the timecode master), playback follows the timecode
-that comes in at the **MIDI Input** (`mtcInput`: an input key, `backend/in/id`, or `all` for all MIDI inputs): the
-quarter frames (`F1`), and MTC's full-frame SysEx (`F0 7F 7F 01 01` hours minutes seconds frames `F7`), which says
-where the master is now, as a whole timecode at once. The timecode is a time at the project setup's start time and frame rate:
-MTC carries 24, 25, 30 drop or 30 frames, and the project's frame rate says whether they are pulled down (23.976,
-29.97). Following never changes the speed, which comes from the audio clock (word clock), as the reference manual has
-it (p. 1506).
+timecode source (`timecode`: `mtc`; `internal` makes GNUbase the timecode master), playback follows the timecode that
+comes in at the **MIDI Input** (`mtcInput`: an input key, `backend/in/id`, or `all` for all MIDI inputs): the quarter
+frames (`F1`), and MTC's full-frame SysEx (`F0 7F 7F 01 01` hours minutes seconds frames `F7`), which says where the
+master is now, as a whole timecode at once. The timecode is a time at the project setup's start time and frame rate: MTC
+carries 24, 25, 30 drop or 30 frames, and the project's frame rate says whether they are pulled down (23.976, 29.97).
+Following never changes the speed, which comes from the audio clock (word clock), as the reference manual has it (p.
+1506).
 
 - **Lock Frames** (`lockFrames`, 2 to 100, default 2): after that many frames of quarter-frame timecode in a row, from a
   quarter frame that begins a full timecode on, playback starts where the timecode is. A timecode before the start time
@@ -103,29 +109,74 @@ once.
 (`frameRate`, named as `project.set` `frameRate`, null while unlocked). The audio thread sets an atomic, and the cue
 thread has the command thread announce a change (`sync.update`).
 
+## Following linear timecode
+
+With `timecode` `ltc`, playback follows the linear timecode (SMPTE 12M) that comes in as audio at the **Audio Input**
+(`ltcInput`, the name of an input port in `audio.ports`, or empty for the first one). The reference reads LTC only
+through an audio device with an LTC reader of its own (the ASIO positioning protocol, p. 1508); reading it from the
+audio works with every device. The Timecode Source Preferences, the status, the cue before a start and a jump, and
+arranger mode are those of MIDI timecode above.
+
+`LtcReader` decodes the biphase mark code sample by sample on the audio thread, forwards at 24 to 30 frames per second
+with room for a tape that runs fast or slow. A transition counts from the sample where the signal crossed zero, once it
+is a quarter of its peak level into the other half of the wave, so levels down to -60 dBFS, either polarity, rounded
+edges and noise are fine. A frame counts when its 80 bits stand between two sync words and its digits are a timecode, so
+the first frame after silence or a drop-out only finds the next one. LTC says whether it drops frames, but not how many
+frames it counts: that comes from how long a frame took, so a 25 fps tape that runs more than 2 % slow is taken for 24
+fps.
+
+The frame's end is where the tape was when that sample came in, and the samples of a block came in the device's input
+latency before it plays, and are heard its output latency after. So playback starts at the timecode's position at the
+end of the last frame plus the samples since then plus both latencies, to the sample (`SyncFollower::followLtc`).
+`recordShift` isn't part of it.
+
 ## Receiving machine control
 
-With a **MIDI Input** named in `machineControl.input` (pp. 1511-1512), the machine control commands that come in
-there as SysEx (`F0 7F <deviceId> 06 <command and data> F7`) are followed, when they are addressed to `deviceId` or to
-all devices (127): the audio thread queues them (`MidiPorts::takeMachineControl`), the cue thread posts them as
-`sync.machineControl`, and the command thread applies them. Stop (`01`) stops playback, play (`02`) and deferred play
-(`03`) start it, and the locate (`44 06 01` hours minutes seconds frames subframes) moves the cursor to the timecode's
-position at the project's frame rate, start time and sample rate, subframes as hundredths of a frame. Record Strobe
-(`06`) and Record Exit (`07`) carry no data: they punch in and out as the transport's record command does — recording
-starts, playback too if it stood, and a punch out leaves playback running. A command the transport refuses (a locked
-recording, say) is logged and otherwise left alone. The other commands have no transport equivalent here and are
-ignored.
+With **MMC Slave Active** on (`machineControlInput`, p. 1511), the machine control commands that come in at its MIDI
+input as SysEx (`F0 7F <deviceId> 06 <command and data> F7`, several commands in one message too) are followed, when
+they are addressed to `deviceId` or to all devices (127): the audio thread queues them
+(`MidiPorts::takeMachineControl`), the cue thread posts them as `sync.machineControl`, and the command thread applies
+them. Stop (`01`) stops playback, play (`02`) and deferred play (`03`) start it, and the locate (`44 06 01` hours
+minutes seconds frames subframes) moves the cursor to the timecode's position at the project's frame rate, start time
+and sample rate, subframes as hundredths of a frame. Record Strobe (`06`) and Record Exit (`07`) carry no data: they
+punch in and out as the transport's record command does — recording starts, playback too if it stood, and a punch out
+leaves playback running. Write (`40`) and Masked Write (`41`) of the Track Record Ready field (`4F`) set the record
+enable of the audio tracks: the master's track 1 is the project's first audio track, and so on in the track list's
+order; tracks whose bytes a Write leaves out are off, and a Masked Write changes only the bits of its mask. Read (`42`)
+of the Selected Time Code (`01`) is answered (`F0 7F <deviceId> 07 01` hours minutes seconds frames subframes `F7`) with
+the position. A command the transport refuses (a locked recording, say) is logged and otherwise left alone. The other
+commands have no transport equivalent here and are ignored.
+
+## The MMC Master Panel
+
+The panel (p. 1512) controls an external machine by itself, at the ports of `machineControl`, whether MMC Master Active
+and external sync are on or not. The engine keeps what it shows: `sync.machine` returns it, `sync.setMachine` changes
+it, and `sync.machineChanged` announces every change.
+
+- **1, 2, 3, 4** ... and **A1, A2, TC, VD** (`armed`): the machine's tracks armed for recording, as many audio tracks as
+  `machineControl.tracks` says, the two auxiliary tracks, timecode and video. A change sends MMC's Write of the Track
+  Record Ready field with the bitmap of all of them.
+- **Online** (`online`): the transport buttons work, which send Rewind (`05`), Fast Forward (`04`), Stop (`01`), Play
+  (`02`) and Record Strobe (`06`) with `sync.machineCommand`. While it is online and the audio device runs, the cue
+  thread has the machine asked for its Selected Time Code five times a second (`sync.pollMachine`), and its answers at
+  `machineControl.input` are the panel's time display (`timecode`). Offline there, or after a second without an answer,
+  it shows Offline (`connected` false).
+
+Online and the armed tracks last until GNUbase quits or the output or the device ID changes, which is another machine.
 
 ## In the UI
 
-- **The Project Synchronization Setup dialog** (`resources/ui/sync-setup.rml`, pp. 1507-1511): Transport > Project
+- **The Project Synchronization Setup dialog** (`resources/ui/sync-setup.rml`, pp. 1507-1512): Transport > Project
   Synchronization Setup (`window.syncSetup`), the transport bar's gear, or a Ctrl- or Cmd-click on its Sync. The pages
-  Sources and Destinations set what is above. Each change counts at once, and Transport Start/Stop tests the system. A
-  value the engine refuses goes back to the one before, with the reason below. A chosen port that isn't connected stays
-  in the lists.
+  Sources, Destinations and Machine Control set what is above; the output's MMC Device ID 127 shows as All. Each change
+  counts at once, and Transport Start/Stop tests the system. A value the engine refuses goes back to the one before,
+  with the reason below. A chosen port that isn't connected stays in the lists.
 - **The transport bar's External Sync section**, hidden by default as the transport panel's is, has Sync (Activate
   External Sync), the status and the gear. The status is Waiting until playback locks, then Lock and the frame rate
   (p. 1514). Transport > Activate External Sync (`sync.toggleExternal`) is the same switch.
+- **The MMC Master Panel** (`resources/ui/mmc-master.rml`): Studio > More Options > MMC Master Panel (`window.mmcMaster`)
+  opens or closes it, in a window of its own that workspaces keep. What the engine refuses, such as an output that isn't
+  connected, shows at the bottom.
 
 ## Timing
 
@@ -152,12 +203,10 @@ full frame on the timecode input positions the follower, and MMC on the machine 
 
 ## Not yet
 
-- The Sources page's other timecode sources: LTC and the ASIO positioning protocol (the ASIO part needs hardware to
-  check), and system link beyond what [Ableton Link](link.md) does.
-- The Machine Control page of the Project Synchronization Setup dialog and the MMC Master Panel (pp. 1511-1512) in the
-  UI; the engine's `machineControl` settings, the MMC master's commands and receiving MMC are there.
-- The Track Record Ready field (p. 1511): MMC's Write (`40`) and Masked Write (`41`) with the `4F` field, which
-  record-enable the tracks a bitmap names, aren't followed; Record Strobe and Record Exit record regardless of it.
+- The Sources page's other timecode sources: the ASIO positioning protocol (which needs hardware to check), and system
+  link beyond what [Ableton Link](link.md) does.
+- Of what an MMC master can read, only the Selected Time Code is answered, and the MMC Master Panel shows no more of its
+  machine, such as its motion state.
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
 
 ## Tests
@@ -207,13 +256,23 @@ chunks with only the `F7` ending a message, one that doesn't fit a message dropp
 a chunk that begins in the middle of one dropped the same way, an `F0` always starting a new message after an unfinished
 one — short or too long — and an abort when another status byte ends it.
 
-`tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControl` `input`),
-sent to a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the
-transport, the locate moves the cursor to the timecode's position at the project's frame rate, start time and sample
-rate; a command for another device id, one from another input, and a locate that isn't the target-point form are
-ignored; Record Strobe and Record Exit start and end recording as `transport.record` does; and without a machine
-control input nothing comes in.
+`tests/ltc_tests.cpp` makes LTC as audio: `LtcReader` at every frame rate and at 44.1 to 192 kHz, with the sample each
+frame ends at, from a tape that is noisy, rounded, quiet, upside down and off speed, nothing from noise and silence, and
+again after a cut; the follower locked where the tape is heard, both latencies included, and stopped when it ends; and
+`sync.set` with `timecode` `ltc` following a file that is auditioned into the dummy device's loopback at the second
+input, to the sample.
+
+`tests/machinecontrol_tests.cpp`: receiving MMC at the machine control input (`sync.set` `machineControlInput`), sent to
+a dummy loopback through the dummy device: play, deferred play, play to all devices and stop move the transport, the
+locate moves the cursor to the timecode's position at the project's frame rate, start time and sample rate; a command
+for another device id, one from another input, and a locate that isn't the target-point form are ignored; Record Strobe
+and Record Exit start and end recording as `transport.record` does; Write and Masked Write arm the audio tracks, cut
+short messages and other fields do nothing, and Read gets the position; and without a machine control input, with MMC
+Slave Active off or at the port of the machine's responses nothing comes in. Also the MMC Master Panel's machine: the
+bytes of its armed tracks and commands, what is refused offline and without an output, its timecode from the polls'
+answers, gone after a second without one, and another device ID starting afresh.
 
 `tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
 shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and
-the Transport menu's switch.
+the Transport menu's switch. Also the audio input for LTC and the Machine Control page, and the MMC Master Panel against a
+machine on dummy loopback ports.

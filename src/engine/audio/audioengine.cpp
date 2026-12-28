@@ -939,7 +939,10 @@ namespace gnubase::engine
 			retimeTransport(0); // what no new graph brought, as without a device
 		updateRecorder();
 		m_link.sync(m_snapshots.latest(), m_transport.position());
-		m_sync.setProjectRate(m_snapshots.latest().frameRate);
+		{
+			const RenderSnapshot& latest = m_snapshots.latest();
+			m_sync.setProject(latest.frameRate, latest.sampleRate, latest.startTime);
+		}
 	}
 
 	TransportState AudioEngine::transportState() const
@@ -3699,7 +3702,8 @@ namespace gnubase::engine
 		}
 		m_playback.beginBlock();
 		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
-		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
+		m_sync.follow(m_midi.timecode(), block.inputs, format.inputChannels, static_cast<int64_t>(block.position),
+			block.frames, m_inputLatency.load(std::memory_order_relaxed),
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
 			program.startTime, arranger);
 		if (!m_offline)
@@ -4299,6 +4303,7 @@ namespace gnubase::engine
 					engine->post("audio.updateLatency");
 			});
 		m_recordOffset = recordOffset();
+		m_inputLatency = m_device->latency().input;
 		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
 		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
@@ -4312,6 +4317,7 @@ namespace gnubase::engine
 			std::vector<float>(static_cast<size_t>(std::llround(captureSeconds * m_device->format().sampleRate))));
 		m_inputPorts = portNames(info.inputs, m_device->format().inputChannels, "Input ");
 		m_outputPorts = portNames(info.outputs, m_device->format().outputChannels, "Output ");
+		m_sync.setAudioInputs(m_inputPorts);
 		m_device->onReset(
 			[engine = m_engine]
 			{
@@ -4595,6 +4601,7 @@ namespace gnubase::engine
 		const bool silence = silenceReason != m_silenceReason;
 		m_silenceReason = std::move(silenceReason);
 		// The audio thread takes it at its next block, for the MIDI output.
+		m_inputLatency.store(m_device->latency().input, std::memory_order_relaxed);
 		const uint32_t outputLatency = m_device->latency().output;
 		const bool outputChanged = outputLatency != m_outputLatency.exchange(outputLatency, std::memory_order_relaxed);
 		m_midiLatency.store(

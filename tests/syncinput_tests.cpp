@@ -426,8 +426,8 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 
 	const Json sources = run(client, "sync.get").at("sources");
 	CHECK(sources ==
-		Json{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
-			{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}});
+		Json{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"ltcInput", ""},
+			{"lockFrames", 2}, {"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}});
 	CHECK_THAT(client.call("sync.set", {{"sources", {{"lockFrames", 1}}}}).error, ContainsSubstring("lockFrames"));
 	const Json set = run(client, "sync.set",
 		{{"sources", {{"externalSync", true}, {"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}}}});
