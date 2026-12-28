@@ -295,6 +295,8 @@ namespace gnubase::engine::plugins
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
 		// and returns the editor changes since the last call, also those of slots removed or replaced by update.
 		std::vector<EditorEvent> takeEditorEvents();
+		// [command thread] The slots whose plugin editor is open.
+		std::set<uint64_t> openEditors() const;
 		// [command thread] Whether update would make a plugin that wasn't known when its slot first wanted it.
 		bool anyFound() const;
 		// [command thread] Whether a slot's plugin wasn't known when the slot first wanted it, found since or not.

@@ -110,9 +110,16 @@ namespace gnubase::engine
 					"device": {"type": "string"}, "reason": {"type": "string"}},
 					"required": ["backend", "device", "reason"]},
 				"testSignal": {"type": "object", "properties": {"playing": {"type": "boolean"},
-					"available": {"type": "boolean"}}, "required": ["playing", "available"]}},
+					"available": {"type": "boolean"}}, "required": ["playing", "available"]},
+				"prefetch": {"type": "object", "properties": {
+					"level": {"type": "string", "enum": ["off", "low", "normal", "high", "extra"]},
+					"latency": {"type": "integer"}, "channels": {"type": "integer"},
+					"dropouts": {"type": "integer"}, "latencies": {"type": "object", "properties": {
+						"low": {"type": "integer"}, "normal": {"type": "integer"}, "high": {"type": "integer"},
+						"extra": {"type": "integer"}}, "required": ["low", "normal", "high", "extra"]}},
+					"required": ["level", "latency", "channels", "dropouts", "latencies"]}},
 			"required": ["device", "running", "position", "projectSampleRate", "recordBitDepth", "capturedFrames",
-				"droppedFrames", "playbackDropouts", "processing", "lost", "failed", "testSignal"]})");
+				"droppedFrames", "playbackDropouts", "processing", "lost", "failed", "testSignal", "prefetch"]})");
 		}
 
 		// Whether the test signal can play on the bus as the main mix: a stereo output bus of its own.
@@ -301,6 +308,10 @@ namespace gnubase::engine
 		stopDevice();
 		// Before the members its jobs use, such as m_updatingPlugins.
 		m_slots.reset();
+		// A render job must not wait for a disk that doesn't answer, wherever it ends: a read ahead may be stuck also
+		// where the render itself wasn't waiting for one (#3193). A disk that answers is done with its reads by then.
+		if (m_renderJob != nullptr)
+			m_playback.abandonReads(!m_playback.waitUntilBuffered(std::chrono::seconds(1)));
 	}
 
 	void AudioEngine::waitForDevice()
@@ -325,6 +336,7 @@ namespace gnubase::engine
 		if (m_device)
 			m_device->stop();
 		m_deviceRunning = false;
+		stopPrefetching();
 		abortMeasurement();
 		if (m_slots)
 			m_slots->wake(); // no graph runs any more
@@ -642,6 +654,7 @@ namespace gnubase::engine
 	{
 		m_midi.clear(); // input that waited while no device ran is stale
 		m_link.restartClock();
+		applyPrefetch(true);
 		startCueing();
 		try
 		{
@@ -651,6 +664,7 @@ namespace gnubase::engine
 		catch (...)
 		{
 			stopCueing(); // a later start would start a second cue thread
+			m_prefetchThreads.reset();
 			throw;
 		}
 	}
@@ -879,6 +893,27 @@ namespace gnubase::engine
 		// blocks nothing reads the streams, so the cue is as for a stopped transport: exactly at the cursor.
 		m_offline = true;
 		const std::unique_ptr<bool, void (*)(bool*)> online(&m_offline, [](bool* offline) { *offline = false; });
+		// For tests. Otherwise the chains are processed in the blocks, so that the output doesn't depend on how far
+		// ahead of a stop or a locate a thread got.
+		const bool prefetches = m_waitForPrefetch && prefetchLevel().has_value();
+		struct OfflineThreads
+		{
+			AudioEngine& engine;
+			const bool on;
+			OfflineThreads(AudioEngine& owner, bool start) : engine(owner), on(start)
+			{
+				if (on)
+					engine.applyPrefetch(true);
+			}
+			~OfflineThreads()
+			{
+				if (on)
+					engine.stopPrefetching();
+			}
+			OfflineThreads(const OfflineThreads&) = delete;
+			OfflineThreads& operator=(const OfflineThreads&) = delete;
+		};
+		const OfflineThreads offlineThreads(*this, prefetches);
 		const audio::DeviceFormat& format = m_device->format();
 		// Another device's blocks: silent inputs and outputs of its format, at the positions it would play next.
 		const auto channels =
@@ -949,8 +984,6 @@ namespace gnubase::engine
 				// A render job checks for cancellation meanwhile.
 				const bool buffered = streams.waitUntilBuffered(
 					m_renderJob != nullptr ? std::min(left, std::chrono::milliseconds(50)) : left);
-				// If this throws, a job's private engine goes with it, which must not wait for the read either.
-				m_playback.abandonReads(!buffered && m_renderJob != nullptr);
 				if (buffered)
 					return;
 				if (m_renderJob != nullptr)
@@ -972,7 +1005,10 @@ namespace gnubase::engine
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
 			m_sync.poll(); // as the cue thread does while the device runs: announce a lock or a frame rate change
 			const time::Samples countInStart = m_transport.countInStart(); // playback starts there after it
-			cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
+			if (prefetches && countInStart < 0 && m_transport.rolling())
+				cue(m_transport.position(), true, static_cast<time::Samples>(g_cueSeconds * format.sampleRate), false);
+			else
+				cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
 			const auto [chaseTarget, chaseSequence] = m_sync.chase().target();
@@ -1058,6 +1094,11 @@ namespace gnubase::engine
 		if (reopened)
 			announceSlots(nullptr);
 		const bool controlRoomMoved = m_controlRoom.sync(m_engine);
+		// The level applies to the graph that plays; only the first one needs a graph with chains.
+		const bool hadPrefetch = m_prefetchLevel.has_value();
+		const bool prefetching = prefetchLevel().has_value();
+		if (m_device && prefetchLevel() != m_prefetchLevel)
+			applyPrefetch(m_device->running());
 		if (m_device &&
 			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring || controlRoomMoved ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
@@ -1065,6 +1106,8 @@ namespace gnubase::engine
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
+				(prefetching && !hadPrefetch) ||
+				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
 				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
 		if (const std::optional<TransportState> restored = std::exchange(m_restoredTransport, std::nullopt))
@@ -1408,6 +1451,7 @@ namespace gnubase::engine
 		m_constrainLatency = constrainLatency();
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
+		const std::set<ObjectId> queued = queuedChains();
 		// Channels that stopped listening stay on the listen bus until their listen node glided them out.
 		std::vector<ObjectId> fading;
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1423,7 +1467,7 @@ namespace gnubase::engine
 			fadingSends.push_back(send.node);
 		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
 		const bool listenPreFader = m_controlRoom.listenPreFader();
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader);
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, queued);
 		if (!going.empty())
 			try
 			{
@@ -1432,7 +1476,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading, {}, listenPreFader);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader, queued);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1515,6 +1559,7 @@ namespace gnubase::engine
 		std::vector<ExternalEffect*> external = externalSlots(desc); // before attachStrips wraps the slots
 		attachMidi(snapshot, desc, generation);
 		attachStrips(snapshot, desc, going);
+		attachPrefetch(snapshot, desc, queued);
 		std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
 		if (m_directMonitoring)
 			monitorDirectly(snapshot, desc, ports);
@@ -3854,7 +3899,12 @@ namespace gnubase::engine
 		const auto start = std::chrono::steady_clock::now();
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
-		const Program& program = m_programs->acquire();
+		// While prefetch threads have the graph, a new one, and the voices of a new cue, wait for a moment when none of
+		// them is at work: the block plays on with the old ones otherwise.
+		const bool shared = m_prefetch->attached();
+		const bool news = shared && (m_programs->stale() || m_playback.stale());
+		const bool renew = !shared || (news && m_prefetch->pause());
+		const Program& program = renew ? m_programs->acquire() : *m_programs->held();
 		if (m_programTaken) // a test's (renderAcrossNextGraph)
 			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
@@ -3914,7 +3964,7 @@ namespace gnubase::engine
 					std::memset(bus[c], 0, bytes);
 			}
 		}
-		m_playback.beginBlock();
+		m_playback.beginBlock(renew);
 		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
 		m_sync.follow(m_midi.timecode(), block.inputs, format.inputChannels, format.sampleRate,
 			static_cast<int64_t>(block.position), block.frames, m_inputLatency.load(std::memory_order_relaxed),
@@ -3999,7 +4049,12 @@ namespace gnubase::engine
 		transport.generation = program.generation;
 		for (ExternalEffect* effect : program.externalSlots)
 			effect->setInputs(block.inputs, format.inputChannels);
+		m_prefetch->begin(program.graph, transport, block.frames, program.sampleRate);
 		program.graph.process(block.frames, transport, m_workers.get());
+		// Where external sync or Ableton Link may move playback, nothing runs ahead.
+		const bool followed = m_sync.following() || m_link.enabled();
+		m_prefetch->end(program.graph, block.frames, transport, m_transport.positionNow(),
+			followed ? 0 : m_transport.steadyFrames(arranger), renew || !news);
 		captureControllerAutomation(block, program, transport);
 		sendToPorts(program, transport, portTime, format.sampleRate);
 		m_sync.process(transport, block.frames, program.tempo, program.sampleRate, program.frameRate, program.startTime,
@@ -4019,7 +4074,7 @@ namespace gnubase::engine
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
 			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
 		m_tap.capture(block.position, program.instruments);
-		m_playback.endBlock();
+		m_playback.endBlock(m_prefetch->attached());
 		output(block, program);
 		processExternalSends(block, program);
 		outputMonitoring(block, program);
@@ -4038,7 +4093,8 @@ namespace gnubase::engine
 			threads[t] = static_cast<double>(program.graph.busyNanoseconds(t)) * 1e-9;
 		m_meter.cycle(busy.count(), block.frames / format.sampleRate, threads.data(), count);
 		publishPerformance(m_meter.data());
-		m_programs->release();
+		if (!m_prefetch->attached())
+			m_programs->release();
 	}
 
 	void AudioEngine::output(const audio::DeviceBlock& block, const Program& program) noexcept
@@ -4299,6 +4355,8 @@ namespace gnubase::engine
 		m_inputPorts.clear();
 		m_outputPorts.clear();
 		m_programs.reset();
+		m_prefetchChains.clear(); // of the old device's rate and block size
+		m_prefetchedChannels = 0;
 		m_recordLatency = 0;
 		m_recordOffset.store(0, std::memory_order_relaxed);
 		m_midiLatency.store(0, std::memory_order_relaxed);
@@ -5159,7 +5217,7 @@ namespace gnubase::engine
 			return {{"device", nullptr}, {"running", false}, {"position", 0}, {"projectSampleRate", projectRate},
 				{"recordBitDepth", recordBitDepth}, {"capturedFrames", 0}, {"droppedFrames", 0},
 				{"playbackDropouts", m_playback.dropouts()}, {"processing", processing}, {"lost", std::move(lost)},
-				{"failed", m_failed}, {"testSignal", testSignal}};
+				{"failed", m_failed}, {"testSignal", testSignal}, {"prefetch", prefetchStatus()}};
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		const audio::DeviceLatency latency = m_device->latency();
@@ -5180,7 +5238,7 @@ namespace gnubase::engine
 			{"capturedFrames", m_dummy != nullptr ? m_dummy->capturedFrames() : 0},
 			{"droppedFrames", m_dummy != nullptr ? m_dummy->droppedFrames() : 0},
 			{"playbackDropouts", m_playback.dropouts()}, {"processing", processing}, {"lost", std::move(lost)},
-			{"failed", m_failed}, {"testSignal", testSignal}};
+			{"failed", m_failed}, {"testSignal", testSignal}, {"prefetch", prefetchStatus()}};
 	}
 
 	bool AudioEngine::stereoMainMix() const
@@ -5568,7 +5626,12 @@ namespace gnubase::engine
 				"its name "
 				"while it was open, the reason it can't be opened and whether it ran and restarts), while the engine "
 				"waits for it to return (see audio.reset); otherwise null. While a device is lost, device is the "
-				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null.",
+				"fallback that plays meanwhile (the user setting audio.fallbackDevice), or null. prefetch: how audio "
+				"tracks' inserts are processed ahead of the device: level (the user setting audio.prefetch), latency "
+				"(how many frames ahead that is, 0 with off, and so how much later changes of these tracks are "
+				"heard), latencies (that of each level on this device), channels (on how many channels inserts may "
+				"run ahead now) and dropouts (the blocks of a channel that played silence because processing it "
+				"ahead took too long).",
 				noParameters(), statusSchema(), true},
 			[this](CommandContext&) { return status(); });
 		engine.registerCommand(

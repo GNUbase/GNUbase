@@ -29,14 +29,24 @@ namespace gnubase::rt
 		std::unique_ptr<Impl> m_impl;
 	};
 
+	// What a thread with real-time priority does: work for the device's current block, or ahead of it, which must never
+	// keep the former waiting for a core.
+	enum class RealtimeRole : uint8_t
+	{
+		Block,
+		Ahead,
+	};
+
 	// Gives the current thread real-time priority for the lifetime of the object, for audio work in periods of about
 	// periodSeconds: the Multimedia Class Scheduler's "Pro Audio" task on Windows, a time-constraint policy on macOS,
 	// SCHED_FIFO at its lowest priority on Linux (WorkerPool raises it to just below its caller's). If the OS refuses,
-	// for example without real-time privileges on Linux, the thread keeps its priority and active() is false.
+	// for example without real-time privileges on Linux, the thread keeps its priority and active() is false. For work
+	// ahead: the "Audio" task on Windows, the user-interactive quality of service on macOS, and on Linux the same
+	// lowest priority, which the threads of the current block are above.
 	class ScopedRealtimePriority
 	{
 	public:
-		explicit ScopedRealtimePriority(double periodSeconds) noexcept;
+		explicit ScopedRealtimePriority(double periodSeconds, RealtimeRole role = RealtimeRole::Block) noexcept;
 		~ScopedRealtimePriority();
 		ScopedRealtimePriority(const ScopedRealtimePriority&) = delete;
 		ScopedRealtimePriority& operator=(const ScopedRealtimePriority&) = delete;
