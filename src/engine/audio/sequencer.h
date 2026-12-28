@@ -880,7 +880,7 @@ namespace gnubase::engine
 			std::vector<std::shared_ptr<MidiSendTap>> sends, uint64_t generation, rt::BlockGenerations blocks);
 
 		// The notes a MIDI track's connection delivered and that haven't ended, by channel * 128 + pitch.
-		using PassedNotes = std::shared_ptr<const std::bitset<MidiSequencer::g_notes>>;
+		using PassedNotes = std::shared_ptr<const graph::RoutedMidiNotes>;
 
 		// Audio thread, before the first block of the graph without a MIDI track that was routed here (removed or
 		// rerouted), and before the sequencers' playOn: ends the notes that track delivered here. A note remains held
@@ -922,7 +922,7 @@ namespace gnubase::engine
 		// Follows what each MIDI send that plays here holds, and all other sources together, through the block's
 		// events, and leaves out the ends of a silenced send's notes and pedals that something else still holds
 		// (ProcessEvent::endsSendOnly).
-		void followHolds(const graph::TransportBlock& transport) noexcept;
+		void followHolds(const graph::ProcessContext& context) noexcept;
 
 		struct Sends
 		{

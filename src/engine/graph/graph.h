@@ -201,6 +201,15 @@ namespace gnubase::engine::graph
 	// std::invalid_argument if a connection refers to a missing node or the connections form a cycle.
 	std::vector<int> processingOrder(const GraphDesc& graph);
 
+	// A direct MIDI connection's notes, by channel * 128 + pitch. Only the receiving node's processing thread
+	// changes them. At a stop, the instrument ends previous notes and keeps live ones delivered in this block.
+	struct RoutedMidiNotes
+	{
+		using Notes = std::bitset<size_t{16} * 128>;
+		Notes held;
+		Notes started;
+	};
+
 	// A graph ready for the audio thread. The command thread compiles it, which allocates every buffer and the input
 	// delays and prepares the processors; processing one block then neither allocates, locks nor blocks. The structure
 	// is immutable; audio, delay and event buffers are the audio thread's scratch memory, so they can be used through a
@@ -240,12 +249,9 @@ namespace gnubase::engine::graph
 		size_t size() const { return m_nodes.size(); }
 		const std::vector<int>& order() const { return m_order; }
 
-		using MidiNoteHolds = std::bitset<size_t{16} * 128>; // channel * 128 + pitch
 		// Command thread: keeps a direct route's delivered notes alive for an instrument's release. Only the audio
 		// thread reads the notes, after the last block of that route.
-		std::shared_ptr<const MidiNoteHolds> routedMidiNotes(ObjectId from, ObjectId to) const;
-		// Audio thread, when the instruments reset their notes.
-		void clearRoutedMidiNotes() const noexcept;
+		std::shared_ptr<const RoutedMidiNotes> routedMidiNotes(ObjectId from, ObjectId to) const;
 
 		// The most nodes that can be processed at the same time, measured as the most nodes at one depth: process
 		// uses at most this many threads.
@@ -455,10 +461,11 @@ namespace gnubase::engine::graph
 			size_t firstSideChain = 0;              // into m_sideChainBuses
 			std::vector<int> eventInputs;           // node indices, ascending
 			std::vector<DelayedEvents> eventDelays; // indexed by event input, empty when none needs a queue
-			std::vector<int> receivers;             // the nodes that receive its audio or events, ascending, once each
-			int senders = 0;                        // the nodes it receives from, once each
-			size_t firstChannel = 0;                // into m_channels
-			uint32_t inputLatency = 0;              // pathLatency without the processor's own
+			std::vector<RoutedMidiNotes*> routedMidiNotes; // owned by the direct event connections
+			std::vector<int> receivers; // the nodes that receive its audio or events, ascending, once each
+			int senders = 0;            // the nodes it receives from, once each
+			size_t firstChannel = 0;    // into m_channels
+			uint32_t inputLatency = 0;  // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
 			bool toDevice = false;    // a node of an output bus that plays on the device
 			bool deviceInput = false; // device input is written into this node's buffer before it processes

@@ -150,8 +150,9 @@ How recorded input lines up with what played, and how input is heard while it is
   through a rebuild and a mixdown, and an instrument's note gate against its late side-chain input with the latency
   reporter. It checks the note timing and sustain chase from the instrument's own track, a routed MIDI track and a MIDI
   send. It also checks that rerouting a MIDI track releases notes its old instrument is still playing when their
-  note-offs are waiting in the delay, and that notes held by another source keep playing. `tests/latency_tests.cpp` and
-  `tests/recording_tests.cpp` cover recording with the option on and off.
+  note-offs are waiting in the delay, and that notes held by another source keep playing. It checks that a stop clears
+  the old routed notes when the late transport reaches the instrument and keeps notes delivered in the stopped block.
+  `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
 - **Automation behind latency** (#71). A channel's source node plays the automation for the whole channel, but the audio
   reaches what applies it later: the plugins in the lower slots, the strip's sections, the fader with the panner, the
   mute and the sends, and everything on a group, effect or output channel or a bus whose inputs are late. So each lane

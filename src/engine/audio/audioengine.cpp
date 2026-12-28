@@ -3774,7 +3774,6 @@ namespace gnubase::engine
 		{
 			if (stopped)
 				m_midi.queueReset(portTime);
-			program.graph.clearRoutedMidiNotes();
 			for (const auto& entry : program.sequencers)
 				(*entry.second).reset();
 			for (const auto& entry : program.instruments)

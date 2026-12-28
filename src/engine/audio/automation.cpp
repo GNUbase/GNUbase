@@ -2128,7 +2128,7 @@ namespace gnubase::engine
 					  context.transport, m_delays.instrument, context.frames, m_sampleRate, *m_instrumentSegments)
 				: context.transport;
 			m_source->process({context.audio, context.channels, context.frames, m_sourceEvents, context.eventsOut,
-				source, context.sideChain, context.sideChainCount});
+				source, context.sideChain, context.sideChainCount, context.routedMidiNotes});
 		}
 		else
 		{

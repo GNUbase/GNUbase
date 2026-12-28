@@ -734,7 +734,7 @@ namespace gnubase::engine::graph
 	class CompiledGraph::EventDelay
 	{
 	public:
-		EventDelay(bool delaysEvents, std::shared_ptr<MidiNoteHolds> notes)
+		EventDelay(bool delaysEvents, std::shared_ptr<RoutedMidiNotes> notes)
 			: m_events(delaysEvents ? 8 * g_maxEventsPerBlock : 0),
 			  m_sysex(delaysEvents ? std::make_unique<SysexRing>(2 * g_maxLinkedSysex, g_maxLinkedSysex) : nullptr),
 			  m_notes(std::move(notes))
@@ -742,11 +742,13 @@ namespace gnubase::engine::graph
 		}
 
 		bool hasQueue() const noexcept { return !m_events.empty(); }
-		const std::shared_ptr<MidiNoteHolds>& notes() const noexcept { return m_notes; }
+		const std::shared_ptr<RoutedMidiNotes>& notes() const noexcept { return m_notes; }
 
 		void addTo(const EventBuffer& input, EventBuffer& output, uint32_t frames, uint32_t delay) noexcept
 		{
 			output.nextSource();
+			if (m_notes)
+				m_notes->started.reset();
 			if (!hasQueue())
 			{
 				for (const ProcessEvent& event : input)
@@ -791,7 +793,12 @@ namespace gnubase::engine::graph
 			const bool added = endsNotes(event) ? output.addEnd(event) : output.add(event);
 			using Type = ProcessEvent::Type;
 			if (added && m_notes && (event.type == Type::NoteOn || event.type == Type::NoteOff))
-				(*m_notes)[static_cast<size_t>(noteKey(event))] = event.type == Type::NoteOn;
+			{
+				const auto note = static_cast<size_t>(noteKey(event));
+				const bool on = event.type == Type::NoteOn;
+				m_notes->held[note] = on;
+				m_notes->started[note] = on;
+			}
 		}
 
 		bool queue(ProcessEvent event, uint64_t due) noexcept
@@ -822,7 +829,7 @@ namespace gnubase::engine::graph
 
 		std::vector<LinkEvent> m_events;
 		std::unique_ptr<SysexRing> m_sysex;
-		std::shared_ptr<MidiNoteHolds> m_notes; // direct MIDI routes; the MIDI send tap tracks its own notes
+		std::shared_ptr<RoutedMidiNotes> m_notes; // direct MIDI routes; the MIDI send tap tracks its own notes
 		uint64_t m_frame = 0;
 		uint64_t m_lastFrame = 0;
 		uint64_t m_playedSysex = 0;
@@ -1190,17 +1197,10 @@ namespace gnubase::engine::graph
 
 	CompiledGraph::~CompiledGraph() = default;
 
-	std::shared_ptr<const CompiledGraph::MidiNoteHolds> CompiledGraph::routedMidiNotes(ObjectId from, ObjectId to) const
+	std::shared_ptr<const RoutedMidiNotes> CompiledGraph::routedMidiNotes(ObjectId from, ObjectId to) const
 	{
 		const auto route = m_eventDelayStates.find({{NodeKind::Channel, from, 0}, {NodeKind::Channel, to, 0}});
 		return route != m_eventDelayStates.end() ? route->second->notes() : nullptr;
-	}
-
-	void CompiledGraph::clearRoutedMidiNotes() const noexcept
-	{
-		for (const auto& entry : m_eventDelayStates)
-			if (const auto& notes = entry.second->notes())
-				(*notes).reset();
 	}
 
 	void CompiledGraph::compileEventDelays(const GraphDesc& graph, const CompiledGraph* previous)
@@ -1230,7 +1230,7 @@ namespace gnubase::engine::graph
 				// Keep the notes already sounding if a route starts delaying while they play.
 				auto notes = state ? state->notes() : nullptr;
 				if (direct && !notes)
-					notes = std::make_shared<MidiNoteHolds>();
+					notes = std::make_shared<RoutedMidiNotes>();
 				state = std::make_shared<EventDelay>(delay != 0, std::move(notes));
 			}
 			const size_t input = static_cast<size_t>(
@@ -1238,6 +1238,8 @@ namespace gnubase::engine::graph
 				target.eventInputs.begin());
 			target.eventDelays.resize(target.eventInputs.size());
 			target.eventDelays[input] = {delay, state.get()};
+			if (state->notes())
+				target.routedMidiNotes.push_back(state->notes().get());
 			m_eventDelayStates.emplace(key, std::move(state));
 		}
 	}
@@ -1637,7 +1639,8 @@ namespace gnubase::engine::graph
 		if (node.processor != nullptr)
 			node.processor->process({audio, node.channels, frames, eventsIn, eventsOut, transport,
 				node.sideChains.empty() ? nullptr : m_sideChainBuses.data() + node.firstSideChain,
-				static_cast<int>(node.sideChains.size())});
+				static_cast<int>(node.sideChains.size()),
+				node.routedMidiNotes.empty() ? nullptr : &node.routedMidiNotes});
 		else
 			for (const ProcessEvent& event : eventsIn)
 				eventsOut.add(event);
