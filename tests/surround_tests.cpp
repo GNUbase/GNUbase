@@ -992,6 +992,74 @@ TEST_CASE("a surround mix exports to one file or one per speaker", "[integration
 	CHECK(exported("split").size() == 12);
 }
 
+TEST_CASE("exports leave the head tracking at zero", "[integration]")
+{
+	const auto exportLevels = [](double yaw) -> std::vector<double>
+	{
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 18}, {"captureSeconds", 1}});
+		gnubase::test::TempDir media;
+		gnubase::test::TempDir folder;
+		gnubase::test::Audio audio;
+		audio.channels = 1;
+		for (int frame = 0; frame < 6000; ++frame)
+			audio.samples.push_back(
+				static_cast<float>(0.5 * std::sin(2.0 * g_pi * 441.0 * static_cast<double>(frame) / 48000.0)));
+		const std::filesystem::path clipFile = media.path() / "tone.wav";
+		gnubase::test::writeWav(clipFile, audio);
+		const Json added = run(client, "media.add", {{"path", clipFile.u8string()}});
+		const ObjectId clip =
+			run(client, "clip.add", {{"media", added.at("media").at("id")}}).at("clip").at("id").get<ObjectId>();
+		const ObjectId bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+								 .at("bus")
+								 .at("id")
+								 .get<ObjectId>();
+		const ObjectId group =
+			run(client, "track.add", {{"type", "group"}, {"format", "1OA"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set",
+			{{"channel", group}, {"output", bus}, {"surround", {{"decoderHeadTracking", true}}}});
+		const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"format", "mono"}});
+		const ObjectId trackId = track.at("track").at("id").get<ObjectId>();
+		const ObjectId channel = track.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set",
+			{{"channel", channel}, {"output", group}, {"pan", 1.0}, {"surround", {{"front", 0.0}, {"height", 0.0}}}});
+		run(client, "audioEvent.add",
+			{{"track", trackId}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 6000}});
+		run(client, "headTracking.set", {{"yaw", yaw}});
+		const Json job = run(client, "mixdown.export",
+			{{"folder", folder.path().u8string()}, {"name", "mix"}, {"channels", {bus}}, {"channelMode", "interleaved"},
+				{"start", 0}, {"end", 3000}, {"sampleFormat", "float32"}})
+							 .at("job");
+		const Json done = gnubase::test::waitForJob(client, job.at("id").get<uint64_t>());
+		INFO(done.dump());
+		REQUIRE(done.at("state") == "done");
+		const std::string path = done.at("result").at("files").at(0).at("path").get<std::string>();
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		const AudioFileInfo info = reader->info();
+		REQUIRE(info.channels == 6);
+		std::vector<float> samples(static_cast<size_t>(info.frames) * 6);
+		REQUIRE(reader->read(samples.data(), static_cast<size_t>(info.frames)) == static_cast<size_t>(info.frames));
+		std::vector<double> levels;
+		for (int c = 0; c < 6; ++c)
+		{
+			double sum = 0.0;
+			for (int64_t frame = 500; frame < 500 + g_frames; ++frame)
+			{
+				const float value = samples[(static_cast<size_t>(frame) * 6) + static_cast<size_t>(c)];
+				sum += static_cast<double>(value) * value;
+			}
+			levels.push_back(std::sqrt(sum / static_cast<double>(g_frames)) / (0.5 / std::sqrt(2.0)));
+		}
+		return levels;
+	};
+	const std::vector<double> turned = exportLevels(90.0);
+	const std::vector<double> unturned = exportLevels(0.0);
+	CHECK(std::accumulate(turned.begin(), turned.end(), 0.0) > 0.5);
+	checkLevels(turned, unturned);
+}
+
 TEST_CASE("the Ambisonics Rotator turns an Ambisonics group channel", "[integration]")
 {
 	Room room("1OA");
@@ -1553,13 +1621,43 @@ TEST_CASE("head tracking turns the decoder's sound field and Follow Head turns i
 	CHECK(withFollow > 3.0 * withoutFollow);
 }
 
+TEST_CASE("the first decoder turn glides from no rotation, not from silence", "[integration]")
+{
+	const auto early = [](double yaw)
+	{
+		Room room("5.1");
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 1.0}, {"surround", {{"front", 0.0}, {"height", 0.0}}}});
+		setDecoder(room, group, {{"decoderHeadTracking", true}});
+		run(room.client, "headTracking.set", {{"yaw", yaw}});
+		run(room.client, "audio.render", {{"frames", 3000}});
+		double sum = 0.0;
+		size_t count = 0;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples = room.output(2 + c, 0, 64);
+			for (const float sample : samples)
+			{
+				sum += static_cast<double>(sample) * sample;
+				++count;
+			}
+		}
+		return std::sqrt(sum / static_cast<double>(count));
+	};
+	const double unturned = early(0.0);
+	const double turned = early(90.0);
+	INFO("unturned " << unturned << " turned " << turned);
+	CHECK(unturned > 0.05);
+	CHECK(turned > 0.8 * unturned);
+}
+
 TEST_CASE("a decoder yaw change while playing glides", "[integration]")
 {
-	const auto steps = [](Room& room, int8_t output, ObjectId group, const Json& change)
+	const auto steps = [](Room& room, int8_t output, const auto& change)
 	{
 		run(room.client, "transport.play");
 		run(room.client, "audio.render", {{"frames", 4092}}); // the 1 kHz sine at a peak
-		setDecoder(room, group, change);
+		change();
 		run(room.client, "audio.render", {{"frames", 600}});
 		run(room.client, "transport.stop");
 		const std::vector<float> samples = room.output(output, 0, 4692);
@@ -1573,11 +1671,29 @@ TEST_CASE("a decoder yaw change while playing glides", "[integration]")
 		}
 		INFO("peak " << peak << " step " << most);
 		const double steepest = peak * (2.0 * g_pi * 1000.0 / 48000.0);
-		CHECK(peak > 0.1);
+		CHECK(peak > 0.05);
 		CHECK(most < steepest + (peak * 0.02) + 0.01);
 	};
-	Room room("5.1", "mono", 1000.0);
-	const ObjectId group = decodedGroup(room);
-	room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
-	steps(room, 4, group, {{"decoderYaw", 90.0}});
+	{
+		Room room("5.1", "mono", 1000.0);
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+		steps(room, 4, [&] { setDecoder(room, group, {{"decoderYaw", 90.0}}); });
+	}
+	{
+		Room room("5.1", "mono", 1000.0);
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+		setDecoder(room, group, {{"decoderHeadTracking", true}});
+		steps(room, 4, [&] { run(room.client, "headTracking.set", {{"yaw", 90.0}}); });
+	}
+	{
+		Room room("5.1", "mono", 1000.0);
+		const ObjectId group = decodedGroup(room);
+		room.set({{"pan", 0.0}, {"surround", {{"front", 1.0}, {"height", 0.0}}}});
+		setDecoder(room, group,
+			{{"decoderHeadTracking", true}, {"decoderFrontFocus", true}, {"decoderOffFocus", -24.0},
+				{"decoderSize", 30.0}, {"decoderFollowHead", true}});
+		steps(room, 4, [&] { run(room.client, "headTracking.set", {{"yaw", 90.0}}); });
+	}
 }

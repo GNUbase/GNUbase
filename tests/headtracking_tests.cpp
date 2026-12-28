@@ -238,7 +238,7 @@ TEST_CASE("OSC head tracking messages set the orientation", "[unit]")
 	CHECK(orientation.pitch == Approx(-15.0));
 	REQUIRE(parse(oscMessage("/SceneRotator/roll", {floatArg(5.0)}), orientation));
 	CHECK(orientation.yaw == Approx(45.0));
-	CHECK(orientation.roll == Approx(5.0));
+	CHECK(orientation.roll == Approx(-5.0));
 
 	// Unrelated and damaged messages change nothing.
 	const HeadOrientation kept = orientation;
@@ -277,23 +277,36 @@ TEST_CASE("head tracking quaternions and the other OSC formats convert to yaw, p
 	CHECK(!headOrientationFromQuaternion(std::nan(""), 0.0, 0.0, 0.0, orientation));
 	CHECK(orientation == kept);
 
-	// A head turned to the right by 90 degrees: the quaternion (w, x, y, z) in Ambisonics' axes.
-	REQUIRE(
-		parse(oscMessage("/SceneRotator/quaternions", {floatArg(half), floatArg(0.0), floatArg(0.0), floatArg(-half)}),
-			orientation));
-	check(orientation, 90.0, 0.0, 0.0);
-	// The IEM and AmbiX messages send w, -x, y, z: a roll of 90 degrees.
-	REQUIRE(
-		parse(oscMessage("/SceneRotator/quaternions", {floatArg(half), floatArg(-half), floatArg(0.0), floatArg(0.0)}),
-			orientation));
-	check(orientation, 0.0, 0.0, 90.0);
-	REQUIRE(
-		parse(oscMessage("/quaternion", {floatArg(half), floatArg(-half), floatArg(0.0), floatArg(0.0)}), orientation));
-	check(orientation, 0.0, 0.0, 90.0);
-	// Unity sends w, -y, z, -x.
-	REQUIRE(parse(
-		oscMessage("/quaternions", {floatArg(half), floatArg(0.0), floatArg(-half), floatArg(0.0)}), orientation));
-	check(orientation, 90.0, 0.0, 0.0);
+	const double angle = 15.0 * 3.14159265358979323846 / 180.0;
+	const double c = std::cos(angle);
+	const double s = std::sin(angle);
+	// The IEM single angles agree with its quaternions: yaw 30 is (c, 0, 0, s), pitch 30 is (c, 0, s, 0), and
+	// roll 30 raises the left side, which is a head tilted to the left. AmbiX sends the same quaternions.
+	for (const char* address : {"/SceneRotator/quaternions", "/quaternion"})
+	{
+		orientation = {};
+		REQUIRE(parse(oscMessage("/SceneRotator/yaw", {floatArg(30.0)}), orientation));
+		check(orientation, 30.0, 0.0, 0.0);
+		REQUIRE(parse(oscMessage(address, {floatArg(c), floatArg(0.0), floatArg(0.0), floatArg(s)}), orientation));
+		check(orientation, 30.0, 0.0, 0.0);
+
+		orientation = {};
+		REQUIRE(parse(oscMessage("/SceneRotator/pitch", {floatArg(30.0)}), orientation));
+		check(orientation, 0.0, 30.0, 0.0);
+		REQUIRE(parse(oscMessage(address, {floatArg(c), floatArg(0.0), floatArg(s), floatArg(0.0)}), orientation));
+		check(orientation, 0.0, 30.0, 0.0);
+
+		orientation = {};
+		REQUIRE(parse(oscMessage("/SceneRotator/roll", {floatArg(30.0)}), orientation));
+		check(orientation, 0.0, 0.0, -30.0);
+		REQUIRE(parse(oscMessage(address, {floatArg(c), floatArg(s), floatArg(0.0), floatArg(0.0)}), orientation));
+		check(orientation, 0.0, 0.0, -30.0);
+	}
+	// Unity's y points up and its turns are left-handed: a head turned 30 degrees to the right and looking down.
+	REQUIRE(parse(oscMessage("/quaternions", {floatArg(c), floatArg(0.0), floatArg(s), floatArg(0.0)}), orientation));
+	check(orientation, 30.0, 0.0, 0.0);
+	REQUIRE(parse(oscMessage("/quaternions", {floatArg(c), floatArg(s), floatArg(0.0), floatArg(0.0)}), orientation));
+	check(orientation, 0.0, -30.0, 0.0);
 }
 
 TEST_CASE("head tracking commands set, reset and recenter the orientation", "[integration]")
@@ -371,6 +384,45 @@ TEST_CASE("the head tracking OSC server receives the orientation", "[integration
 	// The IEM format's single angles work over the socket as well.
 	REQUIRE(sendUdp(port, oscMessage("/SceneRotator/pitch", {floatArg(45.0)})));
 	waitFor(client, [](const Json& now) { return std::abs(now.at("pitch").get<double>() - 45.0) < 0.5; });
+
+	// Bring the center of the earlier recenter and reset to zero, then wrap outside the range.
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(0.0), floatArg(0.0), floatArg(0.0)})));
+	waitFor(client, [](const Json& now) { return std::abs(now.at("yaw").get<double>() + 150.0) < 0.5; });
+	CHECK(run(client, "headTracking.reset").at("yaw") == Approx(0.0).margin(0.01));
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(350.0), floatArg(350.0), floatArg(-350.0)})));
+	waitFor(client,
+		[](const Json& now)
+		{
+			return std::abs(now.at("yaw").get<double>() + 10.0) < 0.5 &&
+				std::abs(now.at("pitch").get<double>() + 10.0) < 0.5 &&
+				std::abs(now.at("roll").get<double>() - 10.0) < 0.5;
+		});
+	const Json wrapped = run(client, "headTracking.get");
+	CHECK(wrapped.at("yaw") == Approx(-10.0).margin(0.01));
+	CHECK(wrapped.at("pitch") == Approx(-10.0).margin(0.01));
+	CHECK(wrapped.at("roll") == Approx(10.0).margin(0.01));
+
+	// A reset near 180 degrees leaves later turns relative to it and wrapped too.
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(175.0), floatArg(175.0), floatArg(-175.0)})));
+	waitFor(client,
+		[](const Json& now)
+		{
+			return std::abs(now.at("yaw").get<double>() - 175.0) < 0.5 &&
+				std::abs(now.at("pitch").get<double>() - 175.0) < 0.5;
+		});
+	CHECK(run(client, "headTracking.reset").at("yaw") == Approx(0.0).margin(0.01));
+	REQUIRE(sendUdp(port, oscMessage("/rotation", {floatArg(-175.0), floatArg(-175.0), floatArg(175.0)})));
+	waitFor(client,
+		[](const Json& now)
+		{
+			return std::abs(now.at("yaw").get<double>() - 10.0) < 0.5 &&
+				std::abs(now.at("pitch").get<double>() - 10.0) < 0.5 &&
+				std::abs(now.at("roll").get<double>() + 10.0) < 0.5;
+		});
+	const Json recentered = run(client, "headTracking.get");
+	CHECK(recentered.at("yaw") == Approx(10.0).margin(0.01));
+	CHECK(recentered.at("pitch") == Approx(10.0).margin(0.01));
+	CHECK(recentered.at("roll") == Approx(-10.0).margin(0.01));
 
 	// Another device stops listening.
 	run(client, "settings.set", {{"key", "headTracking.device"}, {"value", "none"}});

@@ -1401,6 +1401,11 @@ namespace gnubase::engine
 		const double offGain = std::pow(10.0, std::clamp(defaults.decoderOffFocus, -60.0, 0.0) / 20.0);
 		m_focusFrom = ambisonicsFocus(RoomPosition{0.0, 1.0, 0.0}, defaults.decoderSize, offGain);
 		m_focusTo = m_focusFrom;
+		for (size_t i = 0; i < m_rotationFrom.size(); ++i)
+		{
+			m_rotationFrom[i][i] = 1.0f;
+			m_rotationTo[i][i] = 1.0f;
+		}
 		prepare(48000.0);
 	}
 
@@ -1487,8 +1492,6 @@ namespace gnubase::engine
 			return m_pan.length != 0 ||
 				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
 		};
-		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
-			m_audible.length != 0 || surroundGlides();
 		const bool surround = panning.panner == Panner::Surround;
 		const size_t decodeTo =
 			std::min(static_cast<size_t>(std::max(channelCount(panning.output), 0)), g_maxFormatSpeakers);
@@ -1500,6 +1503,12 @@ namespace gnubase::engine
 			return std::any_of(m_surround.begin() + static_cast<std::ptrdiff_t>(g_decoderFields), m_surround.end(),
 				[](const Ramp& ramp) { return ramp.length != 0; });
 		};
+		const auto matrixGlides = [this, decoder]() noexcept
+		{
+			return decoder &&
+				(m_focusDone < m_focusLength || m_rotationLength != 0 || (m_focusDirty && m_focusRamp != 0) ||
+					(m_rotationDirty && m_rotationRamp != 0));
+		};
 		const HeadOrientation tracking =
 			decoder && panning.headTracking != nullptr ? panning.headTracking->orientation() : HeadOrientation{};
 		if (decoder &&
@@ -1510,18 +1519,21 @@ namespace gnubase::engine
 			m_trackingRoll = tracking.roll;
 			if (m_surround[surroundField(StripParameter::DecoderHeadTracking)].target > 0.0)
 			{
+				const auto smoothing = static_cast<uint32_t>(std::llround(m_sampleRate * g_faderSmoothing));
 				if (!m_rotationDirty)
 				{
-					m_rotationRamp = 0;
+					m_rotationRamp = smoothing;
 					m_rotationDirty = true;
 				}
 				if (!m_focusDirty)
 				{
-					m_focusRamp = 0;
+					m_focusRamp = smoothing;
 					m_focusDirty = true;
 				}
 			}
 		}
+		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
+			m_audible.length != 0 || surroundGlides() || matrixGlides();
 		const auto effectiveHead = [this, &tracking]() noexcept
 		{
 			const double amount =
@@ -1568,7 +1580,7 @@ namespace gnubase::engine
 			const uint32_t until = gliding ? i + 1 : end;
 			// The ramps' next() gives this frame's value and moves on to the next frame's.
 			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
-			const bool decoderMoves = decoder && gliding && decoderGlides();
+			const bool decoderMoves = decoder && gliding && (decoderGlides() || matrixGlides());
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;

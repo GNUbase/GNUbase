@@ -52,8 +52,8 @@ namespace gnubase::engine
 #endif
 		}
 
-		// The degrees wrapped to [180, -180).
-		double normalizeYaw(double degrees) noexcept
+		// The degrees wrapped to [-180, 180).
+		double normalizeAngle(double degrees) noexcept
 		{
 			const double turned = std::fmod(degrees + 180.0, 360.0);
 			return (turned < 0.0 ? turned + 360.0 : turned) - 180.0;
@@ -223,7 +223,7 @@ namespace gnubase::engine
 			else if (address == "/SceneRotator/pitch")
 				orientation.pitch = value;
 			else
-				orientation.roll = value;
+				orientation.roll = -value;
 			return true;
 		}
 		if (address == "/SceneRotator/quaternions" || address == "/quaternion" || address == "/quaternions")
@@ -233,10 +233,11 @@ namespace gnubase::engine
 			double values[4]{};
 			if (!readFloats(data, size, offset, values, 4))
 				return false;
-			// The IEM and AmbiX messages send w, -x, y, z; Unity sends w, -y, z, -x.
+			// The IEM and AmbiX messages send w, -x, y, z; Unity sends w, -y, z, -x, in axes with x to the
+			// front, y to the right and z down.
 			if (address == "/quaternion" || address == "/SceneRotator/quaternions")
-				return quaternion(values[0], -values[1], values[2], values[3]);
-			return quaternion(values[0], -values[3], -values[1], values[2]);
+				return quaternion(values[0], -values[1], -values[2], -values[3]);
+			return quaternion(values[0], -values[3], values[1], -values[2]);
 		}
 		return false;
 	}
@@ -350,9 +351,11 @@ namespace gnubase::engine
 			rawYaw.store(raw.yaw, std::memory_order_relaxed);
 			rawPitch.store(raw.pitch, std::memory_order_relaxed);
 			rawRoll.store(raw.roll, std::memory_order_relaxed);
-			yaw.store(normalizeYaw(raw.yaw - centerYaw.load(std::memory_order_relaxed)), std::memory_order_relaxed);
-			pitch.store(raw.pitch - centerPitch.load(std::memory_order_relaxed), std::memory_order_relaxed);
-			roll.store(raw.roll - centerRoll.load(std::memory_order_relaxed), std::memory_order_relaxed);
+			yaw.store(normalizeAngle(raw.yaw - centerYaw.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+			pitch.store(
+				normalizeAngle(raw.pitch - centerPitch.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+			roll.store(
+				normalizeAngle(raw.roll - centerRoll.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 		}
 
 		void reset() noexcept

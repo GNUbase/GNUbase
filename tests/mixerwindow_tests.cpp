@@ -1999,6 +1999,8 @@ TEST_CASE("an Ambisonics channel shows the Ambisonics Decoder section", "[ui]")
 	CHECK(elements(app, window, section + " knob").size() == 9);
 	CHECK(elements(app, window, section + " button.toggle").size() == 6);
 	const auto control = [&](const char* param) { return s + " [param=\"surround." + param + "\"]"; };
+	CHECK(element(app, window, control("decoderFollowHead")).at("text") == "Follow");
+	CHECK(element(app, window, control("decoderHeadTracking")).at("text") == "Head");
 	app.call("channel.set", {{"channel", group}, {"surround", {{"decoderOutput", -6.0}}}});
 	CHECK(channelJson(app, group).at("surround").at("decoderOutput").get<double>() == -6.0);
 	REQUIRE(app.waitUntil(

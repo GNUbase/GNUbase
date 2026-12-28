@@ -9,7 +9,8 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   the head to the right, pitch up and roll towards the right shoulder, the sense of `ambisonicsRotation`. The
   orientation is read by the audio thread without waiting, like the transport's position: the command thread and the
   OSC receiver thread write it, and the decoder reads it once per block. `headTracking.get` returns the state now:
-  `device`, `port`, `yaw`, `pitch`, `roll` and `listening`, whether the OSC server is open.
+  `device`, `port`, `yaw`, `pitch`, `roll` and `listening`, whether the OSC server is open. The angles are wrapped to
+  -180 to 180 degrees.
 - **Commands.** `headTracking.set` sets the tracking device (`none` or `osc`), the OSC server's port and the
   orientation's yaw, pitch and roll, each when given. The device and port are the user settings `headTracking.device`
   (default `none`) and `headTracking.port` (default 7000), so they stay after a restart. The orientation stays until the
@@ -22,20 +23,28 @@ Ambisonics formats, the surround panner and the decoder's settings are in [surro
   degrees: `/head_pose` with `,fff` (pitch, yaw, roll) or `,iffffff` (a user id, a position and then pitch, yaw, roll),
   `/rotation` with `,fff` (pitch, yaw, roll), the IEM format's `/SceneRotator/yaw`, `/SceneRotator/pitch` and
   `/SceneRotator/roll` with `,f`, each changing one angle, and the quaternion messages `/SceneRotator/quaternions`
-  (IEM) and `/quaternion` (AmbiX) with `,ffff` (w, -x, y, z) and `/quaternions` (Unity: w, -y, z, -x). Quaternions are
-  the head's orientation in Ambisonics' axes (x to the front, y to the left, z up) from the head to the room; the engine
-  takes the inverse for the sound field's turn. Unrelated and damaged messages change nothing. A port that cannot be
-  opened is logged and leaves `listening` false.
+  (IEM) and `/quaternion` (AmbiX) with `,ffff` (w, -x, y, z) and `/quaternions` (Unity: w, -y, z, -x). The quaternions
+  use axes with x to the front, y to the right and z down, as the manual gives them. The IEM and AmbiX messages are the
+  scene's turn, the inverse of the head's, and the Unity one is the head's, whose y points up and whose turns are
+  left-handed; the engine converts them to Ambisonics' axes (x to the front, y to the left, z up) and turns the sound
+  field accordingly. The IEM single angles agree with its quaternions: a positive roll raises the left side, which is a
+  head tilted to the left. Unrelated and damaged messages change nothing. A port that cannot be opened is logged and
+  leaves `listening` false.
 - **Decoder** (`Panner::Decoder`, pp. 860–861). The decoder's settings `decoderHeadTracking` (default off),
   `decoderYaw`, `decoderPitch` and `decoderRoll` (degrees, default 0) are parameters of the channel strip (ids 102 to
   105), saved with the project, undone and automated like its other settings. With `decoderHeadTracking` on, the
   decoder turns the sound field by the head tracking orientation; off, by its yaw, pitch and roll, which the values
   blend between while the switch glides. The turn comes after the flips and Front Focus and before decoding, so a
   sector that Follow Head follows is in the room while the hearing turns. A setting that changes glides along its ramp
-  as the flips and the focus matrix do; an orientation the OSC server sends at once.
+  and an orientation the OSC server sends or a `headTracking` command sets glides over 5 ms, as the flips and the focus
+  matrix do. The turn and focus matrices start as identity, so a channel that starts decoding does not fade in from
+  silence.
 - **Follow Head.** With `decoderFollowHead` on, the Front Focus sector points where the listener faces, the direction
   that `ambisonicsHeadDirection(yaw, pitch, roll)` gives for the effective head angles: the head tracking orientation
   where `decoderHeadTracking` is on, the decoder's yaw, pitch and roll otherwise.
+- **Exports and renders in place.** Each render job has an engine of its own whose head tracking stays at zero, so the
+  field is unturned there even where `decoderHeadTracking` is on. The listener's head is not part of the mix, and a
+  render gives the same file every time.
 
 ## In the app
 
@@ -52,8 +61,10 @@ remote control of a 360-degree video player (pp. 862–869).
 ## Checks
 
 - `tests/headtracking_tests.cpp`: the OSC head tracking message formats and the IEM single angles, damaged and
-  unrelated messages, quaternions and the Unity and AmbiX quaternion messages, `headTracking` commands with reset and
-  recenter, and the OSC server over loopback UDP including recentering, resetting and switching the device off.
+  unrelated messages, quaternions with known turns (the IEM single angles against their quaternions, AmbiX and the
+  Unity head turned right and looking down), `headTracking` commands with reset and recenter, the angles wrapping into
+  range, and the OSC server over loopback UDP including recentering, resetting and switching the device off.
 - `tests/surround_tests.cpp`: the facing direction that Follow Head uses, the decoder's yaw, pitch and roll turning
-  the sound field, head tracking turning it and Follow Head's sector, a yaw change gliding while playing, the decoder's
+  the sound field, head tracking turning it and Follow Head's sector, a first turn gliding from no rotation, a yaw
+  change, head tracking change and Follow Head sector gliding while playing, exports staying unturned, the decoder's
   parameter list, and its settings undone and saved.

@@ -412,8 +412,8 @@ namespace gnubase::engine
 		double m_focusHeadYaw = 0.0;
 		double m_focusHeadPitch = 0.0;
 		double m_focusHeadRoll = 0.0;
-		// The decoder's rotation matrix and the head tracking orientation it was last worked out for, gliding from
-		// m_rotationFrom to m_rotationTo as the focus matrix does.
+		// The decoder's rotation matrix and the head tracking orientation it was last worked out for, identity before
+		// the first turn, gliding from m_rotationFrom to m_rotationTo as the focus matrix does.
 		RotationGains m_rotationFrom{};
 		RotationGains m_rotationTo{};
 		uint32_t m_rotationDone = 0;

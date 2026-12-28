@@ -72,13 +72,14 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   sound field's directions before decoding (1 inside the sector and Off-Focus outside, projected onto the components of
   every order), its head tracking or its yaw, pitch and roll turn the sound field (pp. 860–861), its output gain scales
   them, and its LFE output is the low-passed mean of the non-LFE outputs. A flip's sign, Front Focus's mix and the turn
-  glide along their parameter ramps, and the powers, angles, focus matrix and rotation matrix are kept until a decoder
-  setting moves; they are worked out only when one of their settings changes and glide after it. The head tracking
-  orientation comes from [head-tracking.md](head-tracking.md), and Follow Head points the Focus sector where the
-  listener faces. The settings are parameters of the channel strip (ids 91 to 105), so automation, quick controls,
-  write automation and `channel.set` treat them as the others, and `parameter.list` has them for the channel only
-  while it decodes. The decoded output's format is the destination's, so a group channel with `4OA` plays into a
-  stereo or 5.1 bus, and its post-fader slots run in the destination's format.
+  glide along their parameter ramps or over 5 ms for a head tracking orientation change, and the powers, angles, focus
+  matrix and rotation matrix are kept until a decoder setting moves; they are worked out only when one of their settings
+  changes and glide after it from the identity. The head tracking orientation comes from
+  [head-tracking.md](head-tracking.md), and Follow Head points the Focus sector where the listener faces. The settings
+  are parameters of the channel strip (ids 91 to 105), so automation, quick controls, write automation and
+  `channel.set` treat them as the others, and `parameter.list` has them for the channel only while it decodes. The
+  decoded output's format is the destination's, so a group channel with `4OA` plays into a stereo or 5.1 bus, and its
+  post-fader slots run in the destination's format.
 - **Ambisonics Converter** (`builtin:ambisonicsConverter`). An insert effect that converts an Ambisonics channel between
   FuMa and AmbiX (p. 869): its Direction chooses FuMa to AmbiX or AmbiX to FuMa, the FuMa channel order and maxN
   weighting (with W at -3 dB) apply to the first to third orders, and the fourth order passes unchanged. It goes by the
@@ -89,7 +90,9 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   formats with 4 or 9 (quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and 7.0.2), and passes those with any other number
   unchanged.
 - **Exports** (p. 836). Mixdowns write these formats into one interleaved file (WAV and AIFF; FLAC and Ogg Vorbis have
-  at most 8 channels) or one file per channel, named after the speaker or the component (`ACN0` and on).
+  at most 8 channels) or one file per channel, named after the speaker or the component (`ACN0` and on). Exports and
+  renders in place have the head tracking at zero, so the field is unturned there
+  ([head-tracking.md](head-tracking.md)).
 - **Persistence.** GNUbase's entry in the project file has the formats and the panner's settings; `project.xml` only has
   the channel count.
 
@@ -167,7 +170,8 @@ insert effect, and remote control of a 360-degree video player (pp. 858-869).
   no panner; interleaved and split exports of 7.1.4; the Ambisonics Rotator and Converter on group channels; the
   Ambisonics decoder's flips, gain, LFE also across a graph change, Front Focus's weighting of directions on stereo and
   5.1, also with a small sector and smooth azimuth steps, the facing direction Follow Head uses, yaw, pitch and roll
-  turning the sound field, head tracking turning it and Follow Head's sector, a yaw glide, gliding switches and listed
+  turning the sound field, head tracking turning it and Follow Head's sector, the first turn starting from no rotation,
+  a yaw, head tracking and Follow Head glide, gliding switches, exports left unturned and listed
   parameters; and 25-component fourth-order Ambisonics through the strip's low cut, limiter and meter, a bypassed
   plugin's delay, and an export imported again onto a 4OA track.
 - `tests/channelformat_tests.cpp`: every speaker format converts to every other without losing a channel.
