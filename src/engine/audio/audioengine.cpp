@@ -2018,6 +2018,10 @@ namespace gnubase::engine
 			if (problem.found || (problem.unknown && m_engine->pluginManager().scanning()))
 				return "loading";
 		}
+		// Made or activated, but the audio still passes it: audio.updatePlugins, which its job posted, puts it into the
+		// graph, or restarts it for what was set since the job began, such as its side-chain input (#3208).
+		if (status == "active" && m_slots->processor(slot) == nullptr)
+			return "loading";
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
