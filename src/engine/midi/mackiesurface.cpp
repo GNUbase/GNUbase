@@ -105,7 +105,6 @@ namespace gnubase::engine::midi::mackie
 			cell.kind = Cell::Kind::Parameter;
 			cell.text = std::move(text);
 			cell.channel = channel;
-			cell.target = toJson(parameter.target);
 			cell.parameter = parameter;
 			return cell;
 		}
@@ -335,29 +334,19 @@ namespace gnubase::engine::midi::mackie
 		}
 
 		// The value of a cell as the display shows it.
-		std::string valueText(CommandContext& context, const Cell& cell)
+		std::string valueText(const ProjectModel& model, const Cell& cell)
 		{
 			if (cell.kind == Cell::Kind::None)
 				return cell.text;
 			if (cell.kind != Cell::Kind::Parameter)
 				return cell.on ? "On" : "Off";
-			try
-			{
-				return context.call("parameter.get", {{"channel", cell.channel}, {"target", cell.target}})
-					.at("parameter")
-					.at("text")
-					.get<std::string>();
-			}
-			catch (const CommandError&)
-			{
-				return {}; // the parameter is gone
-			}
+			return model.controlText(cell.channel, cell.parameter);
 		}
 
 		// The displays' two rows: the page's title and the channels' names, or for the modes of the selected channel
 		// the parameters' names and the page's title. A V-pot that was just moved shows its value, and all do with
 		// NAME/VALUE (Remote Control Devices pp. 16-45).
-		void sendDisplays(ProjectModel& model, Surface& surface, const Page& page, CommandContext& context)
+		void sendDisplays(ProjectModel& model, Surface& surface, const Page& page)
 		{
 			std::array<std::string, 2> rows;
 			rows.fill(std::string(g_rowWidth * surface.devices.size(), ' '));
@@ -380,12 +369,12 @@ namespace gnubase::engine::midi::mackie
 					const ObjectId channel = channelAt(surface, project, static_cast<size_t>(surface.bank) + strip);
 					put(rows[1], strip * g_cellWidth, fit(channelName(project, channel), g_cellWidth - 1));
 					if (value)
-						putCell(rows[0], strip, valueText(context, cell));
+						putCell(rows[0], strip, valueText(model, cell));
 				}
 				else if (cell.kind != Cell::Kind::None)
 				{
 					putCell(rows[0], strip,
-						value && cell.kind == Cell::Kind::Parameter ? valueText(context, cell) : cell.text);
+						value && cell.kind == Cell::Kind::Parameter ? valueText(model, cell) : cell.text);
 				}
 				else
 				{
@@ -511,6 +500,12 @@ namespace gnubase::engine::midi::mackie
 		item = 0;
 		pushed.clear();
 		edited.clear();
+	}
+
+	void Surface::releaseButtons()
+	{
+		shift = false;
+		winding = 0;
 	}
 
 	std::vector<ObjectId> channelsOf(const Surface& surface, const Project& project)
@@ -756,9 +751,7 @@ namespace gnubase::engine::midi::mackie
 		{
 			for (Device& device : surface.devices)
 				device.sent.clear(); // the device may be back, without what it was sent before
-			// A device that went away while a button was held never tells that it was released.
-			surface.shift = false;
-			surface.winding = 0;
+			surface.releaseButtons();
 		}
 		// Nothing to send without a device that has an output.
 		if (std::all_of(surface.devices.begin(), surface.devices.end(),
@@ -807,7 +800,7 @@ namespace gnubase::engine::midi::mackie
 			if (index == 0)
 				sendMaster(model, surface, context.call("transport.get"));
 		}
-		sendDisplays(model, surface, page, context);
+		sendDisplays(model, surface, page);
 		sendTime(model, surface, context);
 	}
 }

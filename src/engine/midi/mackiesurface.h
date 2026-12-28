@@ -157,6 +157,8 @@ namespace gnubase::engine::midi::mackie
 
 		size_t width() const { return g_strips * devices.size(); }
 		void setMode(Mode to);
+		// Lets go of the held buttons: a device that went away while one was held never tells that it was released.
+		void releaseButtons();
 	};
 
 	// The channels that the channel set moves over, in the track list's order: the tracks that have a channel, of the
@@ -192,7 +194,7 @@ namespace gnubase::engine::midi::mackie
 		enum class Kind : uint8_t
 		{
 			None,
-			Parameter, // target of channel (or of a bus)
+			Parameter, // parameter of channel (or of a bus)
 			Item,      // selects the mode's item
 			Active,    // switches the plugin in slot on or off
 			Monitor,   // switches the channel's monitoring
@@ -200,7 +202,6 @@ namespace gnubase::engine::midi::mackie
 		Kind kind = Kind::None;
 		std::string text; // the parameter's short name, or what a cell without a parameter shows
 		ObjectId channel = 0;
-		Json target;
 		ControlledParameter parameter;
 		ObjectId slot = 0;
 		bool on = false; // Active and Monitor

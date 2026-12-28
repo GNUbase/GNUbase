@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -1005,9 +1006,28 @@ TEST_CASE("the Mackie Control's V-pots set plugins, instruments and quick contro
 			  .at("parameter")
 			  .at("value") != all.front().at("value"));
 
-	// SENDS: the first insert of the effect channels, none here.
+	// SENDS: the first insert of the effect channel that V-pot 1 selects, none here at first.
 	unit.press({76});
 	CHECK(unit.look().upper().substr(14, 10) == "Not Loaded");
+	insert(run(client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>(), "builtin:eq");
+	const ObjectId effect = run(client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId dynamics = insert(effect, "builtin:compressor");
+	unit.turn(0, 1);
+	CHECK(list(client).at("item") == 1);
+	CHECK(unit.look().upper().substr(14, 10) == "Compressor");
+	unit.turn(1, -1);
+	CHECK(run(client, "plugin.get", {{"slot", dynamics}}).at("slot").at("active") == false);
+	unit.press({49});
+	Json its;
+	const Json effectParameters = run(client, "parameter.list", {{"channel", effect}});
+	for (const Json& parameter : effectParameters.at("parameters"))
+		if (its.is_null() && parameter.at("target").value("slot", ObjectId{0}) == dynamics)
+			its = parameter;
+	REQUIRE(!its.is_null());
+	unit.turn(0, its.at("value") == its.at("maximum") ? -8 : 8);
+	CHECK(
+		run(client, "parameter.get", {{"channel", effect}, {"target", its.at("target")}}).at("parameter").at("value") !=
+		its.at("value"));
 
 	// INSTRUMENT: the selected channel's instrument; with SHIFT, any instrument.
 	const Json added = run(client, "track.add", {{"type", "instrument"}});
@@ -1022,8 +1042,8 @@ TEST_CASE("the Mackie Control's V-pots set plugins, instruments and quick contro
 	const auto instrument = [&](size_t index)
 	{
 		std::vector<Json> found;
-		const Json its = run(client, "parameter.list", {{"channel", player}});
-		for (const Json& parameter : its.at("parameters"))
+		const Json listedThere = run(client, "parameter.list", {{"channel", player}});
+		for (const Json& parameter : listedThere.at("parameters"))
 			if (parameter.at("target").at("type") == "instrument")
 				found.push_back(parameter);
 		return found.at(index);
@@ -1075,6 +1095,79 @@ TEST_CASE("the Mackie Control's FLIP switches the faders and the V-pots, and MOT
 	const int low = static_cast<int>(std::lround(volumePosition(-60.0, maximum) * 16383));
 	const std::vector<Bytes> moved = unit.sent();
 	CHECK(std::find(moved.begin(), moved.end(), Bytes{0xE0, low & 0x7F, low >> 7}) != moved.end());
+}
+
+TEST_CASE(
+	"with FLIP, a plugin parameter in Hz sends the Mackie Control's fader back to where it was put", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const ObjectId channel = unit.channels[0].channel;
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	constexpr uint32_t reported = 1234;
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", slot},
+				{"parameters",
+					{{{"id", reported}, {"name", "Cutoff"}, {"module", ""}, {"unit", "Hz"}, {"minimum", 20.0},
+						{"maximum", 20000.0}, {"default", 1000.0}, {"stepCount", 0}, {"stepped", false},
+						{"automatable", true}, {"hidden", false}, {"readOnly", false}, {"value", 1000.0}}}}}}}});
+	const Json target = {{"type", "plugin"}, {"slot", slot}, {"parameter", reported}};
+	run(client, "quickControl.assign", {{"track", unit.channels[0].track}, {"slot", 0}, {"target", target}});
+	run(client, "mackieControl.select", {{"track", unit.channels[0].track}});
+	unit.press({g_shift, 81}); // the quick controls
+	CHECK(list(client).at("mode") == "quickControls");
+	unit.look();
+	unit.press({50});
+	unit.sent();
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, 0, 64)})); // the middle
+	CHECK(unit.value(0, target) == Approx(std::sqrt(20.0 * 20000.0)).epsilon(0.001));
+	CHECK(unit.sent() == std::vector<Bytes>{{0xE0, 0, 64}});
+	// The V-pot's ring stands in the middle too.
+	unit.press({50});
+	CHECK(unit.look().rings.at(0) == (0x20 | 6));
+}
+
+TEST_CASE("the Mackie Control's V-pots and display go by the value that the automation plays", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	const TestTrack track = unit.channels[0];
+	const Json level = sendOf("sendLevel", 1);
+	run(client, "parameter.set", {{"channel", track.channel}, {"target", level}, {"value", 0.0}});
+	const Json lane = run(client, "automationLane.add", {{"track", track.track}, {"target", level}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	REQUIRE(unit.value(0, level) == 0.0); // the static value
+	run(client, "mackieControl.select", {{"track", track.track}});
+	unit.press({41}); // the selected channel's sends
+	unit.press({52}); // NAME/VALUE
+	CHECK_THAT(unit.look().upperCell(0), ContainsSubstring("-6"));
+
+	const double maximum = run(client, "project.get").at("maxVolume").get<double>();
+	const auto down = [&](int clicks) { return volumeAt(volumePosition(-6.0, maximum) - (clicks / 64.0), maximum); };
+	unit.turn(0, -1);
+	CHECK(unit.value(0, level) == Approx(down(1)));
+	// The clicks of one batch add up, whether a button stands between them or not.
+	const Json click = message(0xB0, 0, 16, 0x41);
+	input(client, Json::array({click, click}));
+	CHECK(unit.value(0, level) == Approx(down(2)));
+	input(client, Json::array({click, message(0x90, 0, 89, 127), click}));
+	CHECK(unit.value(0, level) == Approx(down(2)));
+
+	// Linked channels move by as much as the played value did, not by as much as the static one.
+	run(client, "linkGroup.add", {{"channels", {track.channel, unit.channels[1].channel}}, {"volume", true}});
+	const Json volume = {{"type", "volume"}};
+	const Json fader = run(client, "automationLane.add", {{"track", track.track}, {"target", volume}}).at("lane");
+	run(client, "automationPoint.add",
+		{{"lane", fader.at("id")}, {"points", {{{"position", 0}, {"value", -20.0}, {"shape", "step"}}}}});
+	const int at = static_cast<int>(std::lround(volumePosition(-20.0, maximum) * 16383));
+	inputAt(client, 0.0, Json::array({message(0xE0, 0, at & 0x7F, at >> 7)}));
+	CHECK(unit.value(0, volume) == Approx(-20.0).margin(0.01));
+	CHECK(unit.value(1, volume) == Approx(0.0).margin(0.01));
 }
 
 TEST_CASE("the Mackie Control's transport section runs the transport, the locators and the markers", "[integration]")
@@ -1147,6 +1240,19 @@ TEST_CASE("the Mackie Control's transport section runs the transport, the locato
 	unit.backend->addLoopback("Another");
 	run(client, "midi.refresh");
 	run(client, "mackieControl.refresh", {{"time", 9000.0}});
+	CHECK(transport("position") == 48000);
+	// Neither does one that gets another input or is removed while REWIND, FAST FWD or SHIFT is held.
+	run(client, "transport.locate", {{"position", 0}});
+	inputAt(client, 10000.0, Json::array({message(0x90, 0, 92, 127), message(0x90, 0, g_shift, 127)}));
+	run(client, "mackieControl.set", {{"device", unit.id}, {"input", ""}});
+	run(client, "mackieControl.refresh", {{"time", 12000.0}});
+	CHECK(transport("position") == 48000);
+	unit.press({91}, 12000.0); // without SHIFT
+	CHECK(transport("position") == 0);
+	const int second = addDevice(client);
+	inputAt(client, 13000.0, Json::array({message(0x90, 0, 92, 127)}));
+	run(client, "mackieControl.remove", {{"device", second}});
+	run(client, "mackieControl.refresh", {{"time", 15000.0}});
 	CHECK(transport("position") == 48000);
 	run(client, "transport.locate", {{"position", 0}});
 
@@ -1295,6 +1401,11 @@ TEST_CASE("the Mackie Control's time display follows playback on its own", "[int
 {
 	Unit unit(1);
 	Client& client = *unit.client;
+	if (GENERATE(false, true)) // the output is chosen when the device is there already
+	{
+		run(client, "mackieControl.remove", {{"device", unit.id}});
+		run(client, "mackieControl.set", {{"device", addDevice(client)}, {"output", "dummy/out/Lights"}});
+	}
 	unit.input.reset(); // what the running engine sends goes to this listener instead, on the command thread
 	std::mutex mutex;
 	std::condition_variable arrived;

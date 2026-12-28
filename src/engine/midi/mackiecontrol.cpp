@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/document/volumescale.h"
 #include "engine/engine.h"
 #include "engine/midi/mackiesurface.h"
@@ -180,9 +181,10 @@ namespace gnubase::engine::midi
 				if (!(described.at("maximum").get<double>() > described.at("minimum").get<double>()))
 					return;
 				const Scale scale(described);
-				set["value"] = change.at("mode") == "absolute"
-					? scale.value(amount)
-					: scale.turned(described.at("value").get<double>(), amount);
+				const double from = change.value("from", described.at("value").get<double>());
+				set["value"] = change.at("mode") == "absolute" ? scale.value(amount) : scale.turned(from, amount);
+				if (change.contains("from"))
+					set["from"] = from; // the linked channels move from there too
 				set["held"] = false;
 				set["automate"] = true;
 				model.runEdit("parameter.set", project, set, context);
@@ -256,6 +258,8 @@ namespace gnubase::engine::midi
 			void runInUi(const std::string& command, const Json& parameters = Json::object());
 			void runUserCommand(const Device& device, const std::string& button);
 			void toggle(ObjectId channel, const char* state, bool on);
+			void change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount);
+			void changeVolume(size_t strip, const char* mode, double amount);
 			void selectAt(size_t position);
 			void shiftBank(int delta);
 			void showChannels(int button);
@@ -275,6 +279,7 @@ namespace gnubase::engine::midi
 			CommandContext& m_context;
 			const Project& m_project;
 			Json m_pending = Json::array();
+			std::set<std::pair<ObjectId, std::string>> m_moved; // the automated parameters this input has changed
 		};
 
 		void Input::flush()
@@ -323,6 +328,28 @@ namespace gnubase::engine::midi
 		void Input::toggle(ObjectId channel, const char* state, bool on)
 		{
 			m_pending.push_back({{"channel", channel}, {"state", state}, {"value", !on}});
+		}
+
+		// Changes a parameter from the value that its automation plays, which the device shows, as the controls on the
+		// screen do. Only the first change of one input: the next ones go on from the value that it set, as the played
+		// values are announced after the command.
+		void Input::change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount)
+		{
+			Json target = toJson(parameter.target);
+			const bool first = parameter.played && m_moved.emplace(channel, target.dump()).second;
+			Json change = {{"channel", channel}, {"target", std::move(target)}, {"mode", mode}, {"amount", amount}};
+			if (first)
+				change["from"] = parameter.value;
+			m_pending.push_back(std::move(change));
+		}
+
+		// Changes the volume of the strip's channel, if it has one.
+		void Input::changeVolume(size_t strip, const char* mode, double amount)
+		{
+			const ObjectId id = channelAt(m_surface, m_project, static_cast<size_t>(m_surface.bank) + strip);
+			for (const ControlledParameter& parameter : m_model.controlledParameters(id))
+				if (parameter.target.type == AutomationTargetType::Volume)
+					change(id, parameter, mode, amount);
 		}
 
 		// Selects the channel at this position among the shown channels: the selected channel of the surface, kept by
@@ -433,16 +460,12 @@ namespace gnubase::engine::midi
 				const Page page = pageOf(m_model, m_surface);
 				if (const Cell& cell = page.cells[strip]; cell.kind == Cell::Kind::Parameter)
 				{
-					m_pending.push_back(
-						{{"channel", cell.channel}, {"target", cell.target}, {"mode", "absolute"}, {"amount", amount}});
+					change(cell.channel, cell.parameter, "absolute", amount);
 					showValue(strip);
 				}
 				return;
 			}
-			if (const ObjectId id = channelAt(m_surface, m_project, static_cast<size_t>(m_surface.bank) + strip);
-				id != 0)
-				m_pending.push_back(
-					{{"channel", id}, {"target", {{"type", "volume"}}}, {"mode", "absolute"}, {"amount", amount}});
+			changeVolume(strip, "absolute", amount);
 		}
 
 		void Input::turn(size_t index, int strip, int clicks)
@@ -450,10 +473,7 @@ namespace gnubase::engine::midi
 			const size_t at = (g_strips * index) + static_cast<size_t>(strip);
 			if (m_surface.flip)
 			{
-				if (const ObjectId id = channelAt(m_surface, m_project, static_cast<size_t>(m_surface.bank) + at);
-					id != 0)
-					m_pending.push_back(
-						{{"channel", id}, {"target", {{"type", "volume"}}}, {"mode", "clicks"}, {"amount", clicks}});
+				changeVolume(at, "clicks", clicks);
 				return;
 			}
 			const Page page = pageOf(m_model, m_surface);
@@ -461,8 +481,7 @@ namespace gnubase::engine::midi
 			switch (cell.kind)
 			{
 			case Cell::Kind::Parameter:
-				m_pending.push_back(
-					{{"channel", cell.channel}, {"target", cell.target}, {"mode", "clicks"}, {"amount", clicks}});
+				change(cell.channel, cell.parameter, "clicks", clicks);
 				showValue(at);
 				break;
 			case Cell::Kind::Item:
@@ -766,7 +785,8 @@ namespace gnubase::engine::midi
 				run("transport.locate", {{"position", transport.at("start")}});
 		}
 
-		// The navigation buttons are the arrow keys, or zoom the active window (pp. 51-52).
+		// The navigation buttons select tracks and events, or zoom, always in the project window: the app runs
+		// mackieControl.uiCommand there and not in the active window, as pp. 51-52 have it.
 		void Input::navigationButton(int note)
 		{
 			if (note == NoteZoom)
@@ -955,6 +975,7 @@ namespace gnubase::engine::midi
 					device.sent.clear();
 				mackie->bank = 0;
 				mackie->selected = 0;
+				mackie->releaseButtons();
 				save(*mackie, model.project(), context);
 				setInputs(inputKeys(*mackie));
 				return listOf(*mackie, model.project());
@@ -977,7 +998,7 @@ namespace gnubase::engine::midi
 								 {"autoSelect", {{"type", "boolean"}}}, {"commands", commandsSchema()}},
 					{"device"}),
 				listResult, false},
-			[mackie, setInputs, &model](CommandContext& context)
+			[mackie, setInputs, followDisplay, &model](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const int id = parameters.at("device").get<int>();
@@ -987,7 +1008,10 @@ namespace gnubase::engine::midi
 				if (parameters.contains("name"))
 					device->name = parameters.at("name").get<std::string>();
 				if (inputChanged)
+				{
 					device->input = parameters.at("input").get<std::string>();
+					mackie->releaseButtons();
+				}
 				if (parameters.contains("output"))
 					device->output = parameters.at("output").get<std::string>();
 				if (parameters.contains("autoSelect"))
@@ -998,6 +1022,7 @@ namespace gnubase::engine::midi
 				save(*mackie, model.project(), context);
 				if (inputChanged)
 					setInputs(inputKeys(*mackie));
+				followDisplay(); // the output may have come or gone
 				return listOf(*mackie, model.project());
 			});
 		engine.registerCommand(
@@ -1114,7 +1139,9 @@ namespace gnubase::engine::midi
 				"target, a parameter's as parameter.list names it, with channel (a channel or bus id), mode and amount "
 				"(absolute: the position in the parameter's range from 0 to 1, for volumes and send levels on the "
 				"mixer's fader scale, where 0 dB is at three quarters, and logarithmic for frequencies; or clicks: "
-				"steps of a stepped parameter, else 1/64 of that range each); state (mute, solo, recordEnable, listen "
+				"steps of a stepped parameter, else 1/64 of that range each), and from, the value that it moves from "
+				"in place of the static one, such as what its automation plays (see parameter.set); state (mute, solo, "
+				"recordEnable, listen "
 				"or monitor) with channel and value, the state to set; or bus (a bus id) with amount, the position of "
 				"its fader. Changes of channels that don't exist, of parameters that no longer exist and of states the "
 				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) are skipped. "
@@ -1129,7 +1156,7 @@ namespace gnubase::engine::midi
 										 {"bus", {{"type", "integer"}, {"minimum", 1}}},
 										 {"target", {{"type", "object"}}},
 										 {"mode", {{"type", "string"}, {"enum", {"absolute", "clicks"}}}},
-										 {"amount", {{"type", "number"}}},
+										 {"amount", {{"type", "number"}}}, {"from", {{"type", "number"}}},
 										 {"state",
 											 {{"type", "string"},
 												 {"enum", {"mute", "solo", "recordEnable", "listen", "monitor"}}}},

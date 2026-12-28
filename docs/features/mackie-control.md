@@ -40,6 +40,8 @@ page is `resources/ui/mackie-control.lua`.
   - A **V-pot** is a control change 16 to 23: bit 6 of the value is the direction, the lower six bits the number of
     clicks. It changes what its mode assigns to it (below): each click is a step of a stepped parameter, else 1/64 of the
     parameter's range, which is the mixer's fader scale for volumes and send levels and logarithmic for frequencies.
+    While automation plays the parameter, a click starts from the played value, which the ring and the display show, as
+    the controls on the screen do.
     A V-pot's push (notes 32 to 39) switches its channel's monitoring in the pan mode (p. 12).
   - The **REC, SOLO, MUTE and SELECT** buttons (notes 0 to 7, 8 to 15, 16 to 23, 24 to 31) switch the channel's record
     arm, solo, mute, or select it (pp. 11–12); the buttons act on their press, not their release. SHIFT and PROJECT (77)
@@ -54,9 +56,9 @@ page is `resources/ui/mackie-control.lua`.
   - The **master section** (pp. 13–14, 49–52): UNDO and REDO (70, 71; SHIFT and UNDO opens the edit history), SAVE (72;
     with SHIFT to a new version), REVERT (73), READ and WRITE (74, 75) for the selected track's automation, with SHIFT for
     all tracks', MIXER (78; with SHIFT it ends every listen), EDIT (51) for the channel settings, SOLO DEFEAT (82; with
-    SHIFT it ends every mute), MOTORS (79), and the navigation buttons (96 to 99), which are the arrow keys, or zoom
-    after ZOOM (100). The buttons' numbers and names are those of the layout the manual shows (p. 7), which puts SHIFT at
-    the place of the protocol's ENTER button.
+    SHIFT it ends every mute), MOTORS (79), and the navigation buttons (96 to 99), which select the previous or
+    next track or event in the project window, or zoom it after ZOOM (100). The buttons' numbers and names are those of
+    the layout the manual shows (p. 7), which puts SHIFT at the place of the protocol's ENTER button.
   - The **function buttons** F1 to F8 (54 to 61), the same with SHIFT, and the foot switches (102, 103) run the user
     commands assigned to them on the setup page (`commands` of `mackieControl.set`, reference manual p. 1082): any command
     that a key command can run, as `{type: "command"}` for one of the engine's and `{type: "uiCommand"}` for one of the
@@ -125,8 +127,11 @@ page is `resources/ui/mackie-control.lua`.
 - The connection handshake's SysEx messages, which only the oldest devices of the protocol ask for: the inputs hand on
   channel messages only.
 - Of the V-pots' modes: loading plugins, strip modules and instruments (V-pot 3 of their first page), switching
-  instruments off, the sends' pan and destination, the output and input busses of the routing, the cue sends (SHIFT and
-  SENDS), the surround panner's other parameters (SHIFT and PAN), and an instrument's own quick controls.
+  instruments off, the sends' pan and destination, the page that switches all sends of a channel (SHIFT and LAST,
+  p. 24), the output and input busses of the routing, the cue sends (SHIFT and SENDS), the surround panner's other
+  parameters (SHIFT and PAN), and an instrument's own quick controls.
+- The navigation and zoom buttons in the active window (pp. 51–52): they always act on the project window, never on the
+  mixer window or a focused editor. A second press of EDIT that closes the channel settings window (p. 50).
 - The level meters in the display (SHIFT and SMPTE/BEATS), the SIGNAL LEDs and the relay click, the jog mode (SCRUB), the
   mixer's visibility configurations (1 to 8), the project window to the front (PROJECT), closing the active window (SHIFT
   and EDIT), the I/O busses as channel set (SHIFT and 7), and Smart Switch Delay for the user commands.
@@ -147,8 +152,9 @@ messages echoed back (a strip, the master, and a fader whose strip has no channe
 every press and following the project window's selection (`mackieControl.select`), with its LED following the channel
 when tracks around it go away; the channel set held when channels go away, with fader 0 and ring 0 on empty strips; a
 refused button losing none of its batch; fader touch with Enable Auto Select; one movement as one undo step; the
-displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes; FLIP and MOTORS; the transport section with the
-wheel, the locators, the markers, winding and the time display, also while the engine plays by itself; the master
-section; the user commands. All use dummy ports and the dummy device. `tests/studiosetup_tests.cpp` drives the page: add,
-set ports, name, Enable Auto Select and user commands, apply, reset, remove and OK, and opens the
-mixer with the MIXER button.
+displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes; clicks and the display while automation
+plays another value than the static one; FLIP, also with a plugin parameter in Hz, and MOTORS; the transport section with
+the wheel, the locators, the markers, winding (which ends with the device) and the time display, also while the engine
+plays by itself; the master section; the user commands. All use dummy ports and the dummy device.
+`tests/studiosetup_tests.cpp` drives the page: add, set ports, name, Enable Auto Select and user commands, apply, reset,
+remove and OK, and opens the mixer with the MIXER button.

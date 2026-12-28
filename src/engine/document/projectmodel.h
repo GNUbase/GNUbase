@@ -109,7 +109,8 @@ namespace gnubase::engine
 		std::string unit;
 		double minimum = 0.0;
 		double maximum = 1.0;
-		double value = 0.0; // what the automation plays, else the static value
+		double value = 0.0;  // what the automation plays, else the static value
+		bool played = false; // value is what the automation plays
 	};
 
 	// How many parameters automation.touched lists at most.
@@ -581,6 +582,8 @@ namespace gnubase::engine
 		// Every parameter of a channel, or of the plugins on a bus, that has a range, in parameter.list's order, with
 		// the value its control shows, as controlPosition has it; none for an id that is neither.
 		std::vector<ControlledParameter> controlledParameters(ObjectId id) const;
+		// The value of one of them as parameter.get would display it; empty when it is gone.
+		std::string controlText(ObjectId id, const ControlledParameter& control) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
