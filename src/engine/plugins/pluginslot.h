@@ -9,6 +9,7 @@
 #include "plugin/plugin.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -316,6 +317,13 @@ namespace gnubase::engine::plugins
 		bool outputsActivated() const;
 		void addParameterChanges() noexcept;
 		bool readParameters(std::vector<PluginParameter>& parameters) const;
+		// [main] The values that the audio thread last gave parameters with events, by parameter; none for the others.
+		std::map<uint32_t, double> givenValues() const;
+		// [main] Reads the parameter's value again while no block runs, and says whether it isn't the one that the
+		// plugin was last given, so the plugin's own change. nullopt if every read until then met a block, or the
+		// plugin doesn't answer.
+		std::optional<bool> readBetweenBlocks(
+			PluginParameter& parameter, std::chrono::steady_clock::time_point until) const;
 		void captureParameters();
 		// [main] Under m_parameterDataMutex: whether the parameters have the current table's ids in its order.
 		bool sameIds(const std::vector<PluginParameter>& parameters) const;

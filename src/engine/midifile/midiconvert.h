@@ -28,6 +28,7 @@ namespace gnubase::engine::midifile
 		bool automation = false;         // the tracks' MIDI automation lanes as controller events
 		bool inserts = false;            // the tracks' MIDI modifiers and inserts
 		bool sends = false;              // the tracks' MIDI sends
+		bool delay = false;              // the events where the tracks' delays play them
 	};
 
 	// The project's MIDI and instrument tracks as a MIDI file: notes and controllers as they play (cut at the end of

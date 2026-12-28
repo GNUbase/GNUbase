@@ -101,6 +101,18 @@ namespace gnubase::engine
 		return AutomationWriteMode::Latch;
 	}
 
+	// A parameter as a remote control's display and controls show it (ProjectModel::controlledParameters).
+	struct ControlledParameter
+	{
+		AutomationTarget target;
+		std::string name;
+		std::string unit;
+		double minimum = 0.0;
+		double maximum = 1.0;
+		double value = 0.0;  // what the automation plays, else the static value
+		bool played = false; // value is what the automation plays
+	};
+
 	// How many parameters automation.touched lists at most.
 	inline constexpr size_t g_maxTouchedParameters = 16;
 
@@ -296,6 +308,9 @@ namespace gnubase::engine
 		"and the generic remote's inputs together: a call joins the last call's step unless something else changed "
 		"the project since or its time, when its messages came in, in ms on any steady clock (left out, now), is more "
 		"than 500 ms later.";
+
+	// The pause that ends a movement of the remote controls (ProjectModel::remoteMovement), in ms.
+	constexpr double g_remoteMovementPause = 500.0;
 
 	class ProjectModel
 	{
@@ -569,10 +584,17 @@ namespace gnubase::engine
 			m_remoteFeedback.push_back(std::move(send));
 		}
 		void sendRemoteFeedback(CommandContext& context) const;
+		// What the automation plays of a channel's parameter, as automation.values last announced it, or nothing.
+		std::optional<double> playedValue(ObjectId channel, const Json& target) const;
 		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
 		// automation.values last announced it, else the static value. named is the parameter's target as
 		// parameter.list names it; nothing for one the channel lacks, such as a MIDI channel's volume and pan.
 		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
+		// Every parameter of a channel, or of the plugins on a bus, that has a range, in parameter.list's order, with
+		// the value its control shows, as controlPosition has it; none for an id that is neither.
+		std::vector<ControlledParameter> controlledParameters(ObjectId id) const;
+		// The value of one of them as parameter.get would display it; empty when it is gone.
+		std::string controlText(ObjectId id, const ControlledParameter& control) const;
 		// The same for a MIDI channel's volume and pan (MidiFader), as a share of 0 to 127: not a share of the volume
 		// parameter's decibels, so only for a control that shows shares of any range. Nothing for other targets.
 		std::optional<double> midiFaderPosition(const Channel& channel, const Json& named) const;

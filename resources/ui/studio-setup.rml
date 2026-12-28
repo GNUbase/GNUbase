@@ -137,7 +137,13 @@
 			width: 190dp;
 		}
 
-		#generic-bank-field, #generic-category-field, #generic-action-field
+		#mackie-button-field select, #mackie-category-field select, #mackie-command-field select
+		{
+			width: 160dp;
+		}
+
+		#mackie-button-field, #mackie-category-field, #mackie-command-field, #generic-bank-field, #generic-category-field,
+		#generic-action-field
 		{
 			display: flex;
 		}
@@ -347,6 +353,25 @@
 				arguments={value=string.format("%.1f", frames * 1000 / sampleRate)}}
 		end
 
+		-- How far ahead of the device the inserts of tracks that nothing live reaches are processed, each level with its
+		-- latency.
+		local function prefetchSelect(status)
+			local rate = status.device ~= nil and status.device.sampleRate or status.projectSampleRate
+			local prefetch = status.prefetch
+			local options = {option("off", gnubase.ui.translate{id="studioSetup.prefetchOff"}, prefetch.level == "off")}
+			local function add(level, text)
+				options[#options + 1] = option(level, text, prefetch.level == level)
+			end
+			local function latency(level)
+				return {latency=milliseconds(prefetch.latencies[level], rate)}
+			end
+			add("low", gnubase.ui.translate{id="studioSetup.prefetchLow", arguments=latency("low")})
+			add("normal", gnubase.ui.translate{id="studioSetup.prefetchNormal", arguments=latency("normal")})
+			add("high", gnubase.ui.translate{id="studioSetup.prefetchHigh", arguments=latency("high")})
+			add("extra", gnubase.ui.translate{id="studioSetup.prefetchExtra", arguments=latency("extra")})
+			return '<select id="prefetch">' .. table.concat(options) .. "</select>"
+		end
+
 		local function numberText(value)
 			return math.tointeger(value) and tostring(math.tointeger(value)) or tostring(value)
 		end
@@ -416,7 +441,8 @@
 						'<input type="text" id="record-shift" value="' .. device.recordShift .. '"/>')
 			end
 			return rml .. field(gnubase.ui.translate{id="studioSetup.multiProcessing"},
-				checkbox('id="multi-processing"', status.processing.multiProcessing))
+				checkbox('id="multi-processing"', status.processing.multiProcessing)) ..
+				field(gnubase.ui.translate{id="studioSetup.prefetch"}, prefetchSelect(status))
 		end
 
 		-- A select of values with current selected; current is added when values lack it, so that the select never
@@ -1018,7 +1044,8 @@
 				system = edits(document, "system")
 				ofDevice = sameDevice and edits(document, "device") or {}
 				if not sameDevice then
-					system = {driver = system.driver, ["multi-processing"] = system["multi-processing"]}
+					system = {driver = system.driver, ["multi-processing"] = system["multi-processing"],
+						prefetch = system.prefetch}
 				end
 			end
 			local touched = sameDevice and setup.driverTouched
@@ -1513,6 +1540,11 @@
 				if running then
 					call(errors, gnubase.audio.start)
 				end
+			end
+
+			local prefetch = valueOf(document:GetElementById("prefetch"))
+			if prefetch ~= nil and prefetch ~= setup.status.prefetch.level then
+				call(errors, gnubase.settings.set, {key = "audio.prefetch", value = prefetch})
 			end
 
 			for _, row in ipairs(rowsOf(document, "midi-ports")) do

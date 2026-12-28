@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -782,6 +783,11 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 	stack.addLayer({{"keyHigh", 59}});
 	stack.addLayer({{"keyLow", 60}, {"transpose", -12}});
 	stack.addLayer({{"channels", {1}}});
+	// The source's lane plays on its channel, so on the first two layers.
+	const Json lane = run(stack.client, "automationLane.add",
+		{{"track", stack.source}, {"target", {{"type", "controller"}, {"number", 11}, {"channel", 0}}}});
+	run(stack.client, "automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
 	const Json before = stack.list();
 	const std::string file = (dir.path() / "layered.dawproject").u8string();
 	run(stack.client, "project.save", {{"path", file}});
@@ -789,6 +795,7 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 	run(stack.client, "project.new");
 	run(stack.client, "project.load", {{"path", file}});
 	CHECK(stack.list() == before);
+	CHECK(stack.project().at("automation").size() == 1);
 	const auto layerTrack = [&before](size_t index)
 	{ return before.at("layers").at(index).at("track").get<ObjectId>(); };
 	CHECK(Stack::pitches(stack.notes(layerTrack(0))).empty());
@@ -826,6 +833,16 @@ TEST_CASE("a layered instrument is saved and loaded, and other applications see 
 	}
 	std::sort(instrumentParts.begin(), instrumentParts.end());
 	CHECK(instrumentParts == std::vector<std::vector<int>>{{38, 68}});
+	int lanes = 0;
+	for (const Json& each : loaded.at("automation"))
+		if (tracks.at(each.at("track").get<ObjectId>()).at("type") == "instrument")
+		{
+			++lanes;
+			CHECK(each.at("target").at("number") == 11);
+			CHECK(each.at("target").at("channel") == 1);
+			CHECK(each.at("points").size() == 1);
+		}
+	CHECK(lanes == 2);
 }
 
 TEST_CASE(
@@ -1498,4 +1515,496 @@ TEST_CASE("layers fed through the source's inserts render bit-identically for an
 	CHECK(std::any_of(one.begin(), one.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
 	CHECK(render(2) == one);
 	CHECK(render(8) == one);
+}
+
+namespace
+{
+	// An articulation map whose one slot sends the key switch 24.
+	void addKeySwitches(Stack& stack)
+	{
+		const Json map = {{"name", "Strings"},
+			{"slots",
+				{{{"name", "Arco"}, {"trigger", 36},
+					{"outputs", {{{"status", "note"}, {"data1", 24}, {"data2", 100}}}}}}}};
+		const Json id = run(stack.client, "articulationMap.add", map).at("map").at("id");
+		run(stack.client, "track.set", {{"track", stack.source}, {"articulationMap", id}});
+	}
+
+	ObjectId addLane(Stack& stack, ObjectId track, Json target, Json points)
+	{
+		const auto id = run(stack.client, "automationLane.add", {{"track", track}, {"target", std::move(target)}})
+							.at("lane")
+							.at("id")
+							.get<ObjectId>();
+		run(stack.client, "automationPoint.add", {{"lane", id}, {"points", std::move(points)}});
+		return id;
+	}
+
+	// What the project has of a kind on a track.
+	std::vector<Json> listed(Stack& stack, const std::string& kind, ObjectId track)
+	{
+		std::vector<Json> result;
+		const Json project = stack.project();
+		for (const Json& each : project.at(kind))
+			if (each.at("track") == track)
+				result.push_back(each);
+		return result;
+	}
+
+	// The messages {position, status, data 1, data 2} that a layer's instrument gets from a position on, with do's
+	// commands at the positions they are listed with.
+	using Actions = std::vector<std::pair<int64_t, std::function<void()>>>;
+	std::vector<std::array<int, 4>> playedWith(Stack& stack, ObjectId layer, int64_t frames, const Actions& actions)
+	{
+		run(stack.client, "transport.stop");
+		run(stack.client, "transport.locate", {{"position", 0}});
+		run(stack.client, "audio.render", {{"frames", 64}});
+		const int start = run(stack.client, "audio.get").at("position").get<int>();
+		run(stack.client, "midi.capture", {{"start", true}});
+		run(stack.client, "transport.play");
+		int64_t at = 0;
+		for (const auto& [position, act] : actions)
+		{
+			run(stack.client, "audio.render", {{"frames", position - at}});
+			act();
+			at = position;
+		}
+		run(stack.client, "audio.render", {{"frames", frames - at}});
+		std::vector<std::array<int, 4>> result;
+		const Json capture = run(stack.client, "midi.capture");
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == stack.channelOf(layer))
+				result.push_back({message.at("position").get<int>() - start, bytes.at(0), bytes.at(1),
+					bytes.size() > 2 ? bytes.at(2) : 0});
+		return result;
+	}
+
+	using Full = std::vector<std::array<int, 4>>;
+
+	// Those of one status and first data byte, without them.
+	std::vector<std::pair<int64_t, int>> valuesOf(const Full& messages, int status, int data)
+	{
+		std::vector<std::pair<int64_t, int>> result;
+		for (const std::array<int, 4>& each : messages)
+			if (each[1] == status && each[2] == data)
+				result.emplace_back(each[0], each[3]);
+		return result;
+	}
+
+	using Values = std::vector<std::pair<int64_t, int>>;
+}
+
+TEST_CASE("layered.split gives the layers the source's inserts, articulation map and lanes, and they play on", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}, {57, 0.5, 0}}, 0);
+	const ObjectId all = stack.addLayer();
+	const ObjectId octave = stack.addLayer({{"transpose", 12}});
+	const ObjectId sourceChannel = stack.channelOf(stack.source);
+	addKeySwitches(stack);
+	// Two slots above the divider play the source's input alone; the second insert below it is off.
+	run(stack.client, "channel.set",
+		{{"channel", sourceChannel},
+			{"midiInserts",
+				{{"divider", 1},
+					{"slots",
+						{{{"effect", "arpeggiator"}},
+							{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+	addLane(stack, stack.source, {{"type", "controller"}, {"number", 11}, {"channel", 0}},
+		{{{"position", 0}, {"value", 0.25}, {"shape", "step"}},
+			{{"position", g_beatTicks}, {"value", 0.75}, {"shape", "step"}}});
+	// The chord, from the octave to the fifth of the power chord on beat 2.
+	addLane(stack, stack.source, {{"type", "midiEffect"}, {"number", 1}, {"parameter", 0}},
+		{{{"position", 0}, {"value", 10.0}, {"shape", "step"}},
+			{{"position", g_beatTicks}, {"value", 9.0}, {"shape", "step"}}});
+	// The layer has an insert of its own, which a lane of its own moves: it comes after the source's.
+	const auto own = [&] { return listed(stack, "automation", octave); };
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(octave)},
+			{"midiInserts", {{"slots", {{{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}}}}}}});
+	addLane(stack, octave, {{"type", "midiEffect"}, {"number", 0}, {"parameter", 0}},
+		{{{"position", 0}, {"value", 10.0}, {"shape", "step"}}});
+
+	// Quick controls of that insert: the track's own, and the other layer's.
+	const auto quickControl = [&](ObjectId track, size_t slot)
+	{ return run(stack.client, "quickControl.list", {{"track", track}}).at("quickControls").at(slot).at("target"); };
+	const Json chord = {{"type", "midiEffect"}, {"number", 0}, {"parameter", 0}};
+	run(stack.client, "quickControl.assign", {{"track", octave}, {"slot", 2}, {"target", chord}});
+	Json others = chord;
+	others["track"] = octave;
+	run(stack.client, "quickControl.assign", {{"track", all}, {"slot", 1}, {"target", others}});
+
+	const auto play = [&](ObjectId layer) { return playedWith(stack, layer, 2 * g_beat, {}); };
+	const Full allBefore = play(all);
+	const Full octaveBefore = play(octave);
+	CHECK(valuesOf(allBefore, 0x90, 24).size() == 1); // the key switch, which no insert changes
+	CHECK(valuesOf(allBefore, 0x90, 62).size() == 1);
+	CHECK(valuesOf(allBefore, 0x90, 64).size() == 1);
+	CHECK(valuesOf(allBefore, 0xB0, 11).size() == 2);
+	CHECK(octaveBefore.size() > allBefore.size());
+	const Json document = stack.project();
+
+	const Json split = run(stack.client, "layered.split", {{"folder", stack.folder}});
+	CHECK(split.at("leftOut").empty());
+	CHECK(play(all) == allBefore);
+	CHECK(play(octave) == octaveBefore);
+	REQUIRE(own().size() == 3);
+	CHECK(own().at(0).at("target").at("number") == 1); // its own effect moved behind the source's
+	CHECK(quickControl(octave, 2).at("number") == 1);
+	CHECK(quickControl(all, 1).at("number") == 1);
+	CHECK(quickControl(all, 1).at("track") == octave);
+
+	run(stack.client, "history.undo");
+	CHECK(quickControl(octave, 2).at("number") == 0);
+	CHECK(quickControl(all, 1).at("number") == 0);
+	CHECK(stack.project().at("channels") == document.at("channels"));
+	CHECK(stack.project().at("automation") == document.at("automation"));
+	CHECK(play(all) == allBefore);
+	CHECK(play(octave) == octaveBefore);
+	run(stack.client, "history.redo");
+	CHECK(play(octave) == octaveBefore);
+}
+
+TEST_CASE("layered.split names what doesn't fit a layer's track", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}}, 0);
+	const ObjectId full = stack.addLayer({{"keyHigh", 59}});
+	const ObjectId open = stack.addLayer(); // it has room for everything
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(full)}, {"mute", true}});
+	addLane(stack, stack.source, {{"type", "mute"}}, {{{"position", 0}, {"value", 0.0}}});
+	addKeySwitches(stack);
+	const Json octave = {{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}};
+	const Json off = {{"effect", "chordGenerator"}, {"on", false}};
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(stack.source)},
+			{"midiInserts", {{"slots", {off, octave, {{"effect", "arpeggiator"}}}}}}});
+	run(stack.client, "channel.set",
+		{{"channel", stack.channelOf(full)},
+			{"midiInserts", {{"slots", {octave, Json::object(), octave, octave}}, {"divider", 1}}}});
+	const Json points = {{{"position", 0}, {"value", 0.25}, {"shape", "step"}}};
+	const Json expression = {{"type", "controller"}, {"number", 11}, {"channel", 0}};
+	addLane(stack, stack.source, expression, points);
+	addLane(stack, stack.source, {{"type", "controller"}, {"number", 1}, {"channel", 0}}, points);
+	const ObjectId own = addLane(stack, full, expression, points);
+	const Json map = run(stack.client, "articulationMap.add", {{"name", "Own"}}).at("map").at("id");
+	run(stack.client, "track.set", {{"track", full}, {"articulationMap", map}});
+
+	const Json split = run(stack.client, "layered.split", {{"folder", stack.folder}});
+	std::string all;
+	for (const Json& each : split.at("leftOut"))
+	{
+		CHECK(each.at("track") == full);
+		all += each.at("what").get<std::string>() + "\n";
+	}
+	CAPTURE(all);
+	CHECK(split.at("leftOut").size() == 6);
+	CHECK_THAT(all, ContainsSubstring("mute button"));
+	CHECK_THAT(all, ContainsSubstring("insert chordGenerator, which is off"));
+	const std::vector<Json> given = listed(stack, "automation", open);
+	CHECK(given.size() == 3);
+	CHECK(given.at(0).at("target").at("type") == "mute");
+	CHECK_THAT(all, ContainsSubstring("insert arpeggiator"));
+	CHECK_THAT(all, ContainsSubstring("articulation map"));
+	CHECK_THAT(all, ContainsSubstring("lane"));
+	CHECK_THAT(all, ContainsSubstring("filter"));
+	// One slot was free: it has the first insert that plays, before the layer's own two.
+	const Json project = stack.project();
+	for (const Json& channel : project.at("channels"))
+		if (channel.at("track") == full)
+		{
+			const Json& slots = channel.at("midiInserts").at("slots");
+			CHECK(channel.at("midiInserts").at("divider") == 1);
+			CHECK(std::all_of(slots.begin(), slots.end(),
+				[](const Json& slot) { return slot.at("effect") == "chordGenerator" && slot.at("on") == true; }));
+		}
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == full)
+			CHECK(track.at("articulationMap") == map);
+	const std::vector<Json> lanes = listed(stack, "automation", full);
+	REQUIRE(lanes.size() == 2);
+	CHECK(lanes.at(0).at("id") == own);
+	CHECK(lanes.at(1).at("target").at("number") == 1);
+}
+
+TEST_CASE("layered.split names the settings that make a layer's track play something else", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}}, 1);
+	const ObjectId layer = stack.layers.at(0);
+	const auto set = [&](ObjectId track, const std::string& key, Json value)
+	{ run(stack.client, "channel.set", {{"channel", stack.channelOf(track)}, {key, std::move(value)}}); };
+	const auto leftOut = [&]
+	{
+		std::vector<std::string> result;
+		const Json split = run(stack.client, "layered.split", {{"folder", stack.folder}});
+		for (const Json& each : split.at("leftOut"))
+			result.push_back(each.at("what").get<std::string>());
+		return result;
+	};
+	std::string named;
+	SECTION("nothing, with modifiers of the layer's own and an insert that is off")
+	{
+		set(layer, "modifiers", {{"transpose", 3}});
+		set(stack.source, "midiInserts", {{"slots", {{{"effect", "chordGenerator"}, {"on", false}}}}});
+		CHECK(leftOut().empty());
+		return;
+	}
+	SECTION("the layer's modifiers, which come before the inserts")
+	{
+		set(layer, "modifiers", {{"transpose", 3}});
+		set(stack.source, "midiInserts", octaves());
+		named = "the track's MIDI modifiers";
+	}
+	SECTION("the source's modifiers")
+	{
+		set(stack.source, "modifiers", {{"transpose", 3}});
+		named = "the source's MIDI modifiers";
+	}
+	SECTION("the source's drum map")
+	{
+		const Json map = run(stack.client, "drumMap.add", {{"name", "Kit"}}).at("map").at("id");
+		run(stack.client, "track.set", {{"track", stack.source}, {"drumMap", map}});
+		named = "drum map";
+	}
+	SECTION("the source's chord following")
+	{
+		run(stack.client, "track.add", {{"type", "chord"}});
+		run(stack.client, "chord.follow",
+			{{"track", stack.source}, {"mode", "chords"}, {"sync", "known"}, {"chord", "C"}});
+		named = "chord track";
+	}
+	SECTION("the source's mute button")
+	{
+		set(stack.source, "mute", true);
+		named = "mute button";
+	}
+	SECTION("the source's disabled track")
+	{
+		run(stack.client, "track.set", {{"track", stack.source}, {"enabled", false}});
+		named = "disabled track";
+	}
+	const std::vector<std::string> all = leftOut();
+	REQUIRE(all.size() == 1);
+	CHECK_THAT(all.at(0), ContainsSubstring(named));
+}
+
+TEST_CASE("layered.split joins racks that are bypassed or whose divider is in the way", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}}, 1);
+	const ObjectId layer = stack.layers.at(0);
+	const Json octave = {{"effect", "chordGenerator"}, {"parameters", {{"chord", "Octave"}}}};
+	const Json fifth = {{"effect", "chordGenerator"}, {"parameters", {{"chord", "Power"}}}};
+	const auto set = [&](ObjectId track, const Json& rack)
+	{ run(stack.client, "channel.set", {{"channel", stack.channelOf(track)}, {"midiInserts", rack}}); };
+	const auto play = [&] { return playedWith(stack, layer, g_beat, {}); };
+	// Splits, checks that the layer plays on as before, and gives its inserts.
+	const auto split = [&]
+	{
+		const Full before = play();
+		CHECK(run(stack.client, "layered.split", {{"folder", stack.folder}}).at("leftOut").empty());
+		CHECK(play() == before);
+		const Json project = stack.project();
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("track") == layer)
+				return channel.at("midiInserts");
+		return Json();
+	};
+	const auto on = [](const Json& rack)
+	{
+		std::vector<bool> result;
+		for (const Json& slot : rack.at("slots"))
+			if (!slot.at("effect").get<std::string>().empty())
+				result.push_back(slot.at("on").get<bool>());
+		return result;
+	};
+	SECTION("the layer's rack is bypassed: its own inserts are off")
+	{
+		set(stack.source, {{"slots", {octave}}});
+		set(layer, {{"bypass", true}, {"slots", {fifth}}});
+		const Json rack = split();
+		CHECK(rack.at("bypass") == false);
+		CHECK(on(rack) == std::vector<bool>{true, false});
+	}
+	SECTION("the source's rack is bypassed: its inserts are off")
+	{
+		set(stack.source, {{"bypass", true}, {"slots", {octave}}});
+		set(layer, {{"slots", {fifth}}});
+		const Json rack = split();
+		CHECK(rack.at("bypass") == false);
+		CHECK(on(rack) == std::vector<bool>{false, true});
+	}
+	SECTION("the layer's divider moves up over empty slots to make room")
+	{
+		set(stack.source, {{"slots", {octave, fifth}}});
+		set(layer, {{"divider", 3}, {"slots", {fifth, Json::object(), Json::object(), octave}}});
+		const Json rack = split();
+		CHECK(rack.at("divider") == 1);
+		CHECK(on(rack) == std::vector<bool>{true, true, true, true});
+	}
+}
+
+TEST_CASE("layered.split moves poly pressure with the notes it presses", "[unit]")
+{
+	Stack stack({{50, 0.5, 0}, {120, 0.5, 0}}, 0);
+	const ObjectId layer = stack.addLayer({{"transpose", 12}});
+	run(stack.client, "controller.add",
+		{{"part", stack.part},
+			{"controllers",
+				{{{"type", "polyPressure"}, {"position", g_beatTicks / 4}, {"number", 50}, {"value", 0.5}},
+					{{"type", "polyPressure"}, {"position", (5 * g_beatTicks) / 4}, {"number", 120},
+						{"value", 0.5}}}}});
+	const Full before = playedWith(stack, layer, 2 * g_beat, {});
+	CHECK(valuesOf(before, 0xA0, 62).size() == 1);
+	run(stack.client, "layered.split", {{"folder", stack.folder}});
+	CHECK(playedWith(stack, layer, 2 * g_beat, {}) == before);
+	const std::vector<Json> parts = listed(stack, "midiParts", layer);
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts.at(0).at("controllers").size() == 1); // key 132 is none
+	CHECK(parts.at(0).at("controllers").at(0).at("number") == 62);
+}
+
+TEST_CASE("a pedal that the source's lane holds goes up where its mute lane mutes", "[unit]")
+{
+	Stack stack({{60, 0.5, 0}}, 1);
+	const ObjectId layer = stack.layers.at(0);
+	addLane(stack, stack.source, {{"type", "controller"}, {"number", 64}, {"channel", 0}},
+		{{{"position", 0}, {"value", 1.0}, {"shape", "step"}}, {{"position", 3 * g_beatTicks}, {"value", 0.0}}});
+	const auto pedal = [&](const Actions& actions)
+	{ return valuesOf(playedWith(stack, layer, 4 * g_beat, actions), 0xB0, 64); };
+	CHECK(pedal({}) == Values{{0, 127}, {3 * g_beat, 0}});
+	SECTION("the mute lane")
+	{
+		addLane(stack, stack.source, {{"type", "mute"}},
+			{{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks / 2}, {"value", 1.0}},
+				{{"position", 2 * g_beatTicks}, {"value", 0.0}}});
+		CHECK(pedal({}) == Values{{0, 127}, {g_beat / 2, 0}, {2 * g_beat, 127}, {3 * g_beat, 0}});
+	}
+	SECTION("a mute lane that ends after the pedal went up")
+	{
+		addLane(stack, stack.source, {{"type", "mute"}},
+			{{{"position", 0}, {"value", 0.0}}, {{"position", g_beatTicks / 2}, {"value", 1.0}},
+				{{"position", (7 * g_beatTicks) / 2}, {"value", 0.0}}});
+		const Values values = pedal({});
+		REQUIRE(values.size() >= 2);
+		CHECK(values.at(0) == std::pair<int64_t, int>{0, 127});
+		CHECK(std::all_of(values.begin() + 1, values.end(),
+			[](const auto& each) { return each.first >= g_beat / 2 && each.second == 0; }));
+	}
+	SECTION("the mute button")
+	{
+		const auto mute = [&](bool on)
+		{ run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"mute", on}}); };
+		constexpr int64_t on = g_beat / 64 * 64;
+		CHECK(pedal({{on, [&] { mute(true); }}, {2 * on, [&] { mute(false); }}}) ==
+			Values{{0, 127}, {on, 0}, {2 * on, 127}, {3 * g_beat, 0}});
+	}
+	SECTION("the mute button, or the disabled track, on a layer whose own part plays the pedal")
+	{
+		const auto addPedal = [&](int64_t down, int64_t up)
+		{
+			const Json part = run(stack.client, "midiPart.add",
+				{{"track", layer}, {"position", down * g_beatTicks}, {"length", 3 * g_beatTicks}});
+			run(stack.client, "controller.add",
+				{{"part", part.at("part").at("id")},
+					{"controllers",
+						{{{"position", 0}, {"number", 64}, {"value", 1.0}},
+							{{"position", (up - down) * g_beatTicks}, {"number", 64}, {"value", 0.0}}}}});
+		};
+		const bool disable = GENERATE(false, true);
+		INFO("disabled " << disable);
+		const auto silence = [&]
+		{
+			if (disable)
+				run(stack.client, "track.set", {{"track", stack.source}, {"enabled", false}});
+			else
+				run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"mute", true}});
+		};
+		constexpr int64_t at = g_beat / 64 * 64;
+		addPedal(6, 7);
+		const auto play = [&] { return valuesOf(playedWith(stack, layer, 8 * g_beat, {{at, silence}}), 0xB0, 64); };
+		SECTION("later")
+		{
+			if (GENERATE(false, true)) // the source's parts play through a feed then
+				run(stack.client, "channel.set",
+					{{"channel", stack.channelOf(stack.source)}, {"midiInserts", octaves()}});
+			CHECK(play() == Values{{0, 127}, {at, 0}, {6 * g_beat, 127}, {7 * g_beat, 0}});
+		}
+		SECTION("and holds it there: it goes down again")
+		{
+			addPedal(0, 2);
+			const Values values = play();
+			CAPTURE(Json(values).dump());
+			CHECK(values == Values{{0, 127}, {at, 0}, {at, 127}, {2 * g_beat, 0}, {6 * g_beat, 127}, {7 * g_beat, 0}});
+		}
+	}
+	SECTION("a lane of the layer's own, which plays on")
+	{
+		addLane(stack, layer, {{"type", "controller"}, {"number", 64}, {"channel", 0}},
+			{{{"position", 0}, {"value", 1.0}, {"shape", "step"}}, {{"position", 2 * g_beatTicks}, {"value", 0.0}}});
+		const Actions mute = {{g_beat / 64 * 64,
+			[&] { run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"mute", true}}); }}};
+		const Values values = pedal(mute);
+		CHECK(std::none_of(values.begin(), values.end(),
+			[](const auto& each) { return each.first < 2 * g_beat && each.second == 0; }));
+	}
+}
+
+TEST_CASE("muting the source ends the notes and pedals that its parts hold on the layers", "[unit]")
+{
+	Stack stack({}, 1);
+	const ObjectId layer = stack.layers.at(0);
+	run(stack.client, "note.add",
+		{{"part", stack.part},
+			{"notes", {{{"position", 0}, {"length", 4 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	run(stack.client, "controller.add",
+		{{"part", stack.part}, {"controllers", {{{"position", 0}, {"number", 64}, {"value", 1.0}}}}});
+	// A note of the layer's own part, which plays on.
+	const Json own =
+		run(stack.client, "midiPart.add", {{"track", layer}, {"position", 0}, {"length", 8 * g_beatTicks}});
+	run(stack.client, "note.add",
+		{{"part", own.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 4 * g_beatTicks}, {"pitch", 40}, {"velocity", 0.5}}}}});
+	const bool insert = GENERATE(false, true);
+	INFO("with an insert " << insert);
+	if (insert)
+		run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"midiInserts", octaves()}});
+	constexpr int64_t at = g_beat / 64 * 64;
+	// The note's start, then where it ends.
+	const auto ends = [](const Full& messages, int pitch)
+	{
+		std::vector<int> result;
+		for (const std::array<int, 4>& each : messages)
+			if (each[2] == pitch && (each[1] == 0x80 || (each[1] == 0x90 && each[3] == 0)))
+				result.push_back(each[0]);
+		return result;
+	};
+	SECTION("the mute button, and the pedal goes down again as it is let go")
+	{
+		const auto mute = [&](bool on)
+		{ run(stack.client, "channel.set", {{"channel", stack.channelOf(stack.source)}, {"mute", on}}); };
+		const Full messages =
+			playedWith(stack, layer, 5 * g_beat, {{at, [&] { mute(true); }}, {2 * at, [&] { mute(false); }}});
+		CHECK(ends(messages, 60) == std::vector<int>{at});
+		CHECK(ends(messages, 40) == std::vector<int>{4 * g_beat});
+		CHECK(valuesOf(messages, 0xB0, 64) == Values{{0, 127}, {at, 0}, {2 * at, 127}});
+	}
+	SECTION("a disabled source")
+	{
+		const Full messages = playedWith(stack, layer, 2 * g_beat,
+			{{at, [&] { run(stack.client, "track.set", {{"track", stack.source}, {"enabled", false}}); }}});
+		CHECK(ends(messages, 60) == std::vector<int>{at});
+		CHECK(ends(messages, 40).empty());
+		CHECK(valuesOf(messages, 0xB0, 64) == Values{{0, 127}, {at, 0}});
+	}
+	SECTION("a mute lane whose Read is switched on during the note")
+	{
+		const ObjectId lane = addLane(stack, stack.source, {{"type", "mute"}},
+			{{{"position", 0}, {"value", 0.0}}, {{"position", 2 * g_beatTicks}, {"value", 1.0}},
+				{{"position", 3 * g_beatTicks}, {"value", 0.0}}});
+		const auto read = [&](bool on) { run(stack.client, "automationLane.set", {{"lane", lane}, {"read", on}}); };
+		read(false);
+		const Full messages = playedWith(stack, layer, 5 * g_beat, {{at, [&] { read(true); }}});
+		CHECK(ends(messages, 60) == std::vector<int>{2 * g_beat});
+		CHECK(ends(messages, 40) == std::vector<int>{4 * g_beat});
+		CHECK(valuesOf(messages, 0xB0, 64) == Values{{0, 127}, {2 * g_beat, 0}, {3 * g_beat, 127}});
+	}
 }

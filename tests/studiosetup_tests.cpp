@@ -690,6 +690,17 @@ TEST_CASE("the studio setup dialog's Cancel drops the changes, Apply sends them 
 	CHECK(status.at("running") == true);
 	CHECK(element(app, "#studio-setup-message").value("text", "").empty());
 
+	// The level of anticipative processing, which shows its latency, applies while the device runs.
+	CHECK(element(app, "#prefetch").at("value") == "off");
+	choose(app, "#prefetch", -4);
+	CHECK_THAT(selected(app, "prefetch"), ContainsSubstring("170.7"));
+	click(app, "#apply");
+	CHECK(open(app));
+	status = app.call("audio.get");
+	CHECK(status.at("prefetch").at("level") == "extra");
+	CHECK(status.at("running") == true);
+	CHECK(element(app, "#prefetch").at("value") == "extra");
+
 	// What the engine refuses stays in the dialog, with the message.
 	type(app, "#record-shift", 0, "soon");
 	click(app, "#ok");
@@ -1321,6 +1332,16 @@ TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes 
 	pick(app, "mackie-output", "dummy - Keys");
 	type(app, "#mackie-name", 0, "Main");
 	click(app, "#mackie-auto-select");
+	// A user command: the button, the category and the command. The button's list shows what it runs.
+	pick(app, "mackie-button", "F2");
+	pick(app, "mackie-category", "window");
+	pick(app, "mackie-command", "pool");
+	CHECK(selected(app, "mackie-button") == "F2 - window.pool");
+	pick(app, "mackie-button", "Shift+F1");
+	pick(app, "mackie-category", "transport");
+	pick(app, "mackie-command", "play");
+	pick(app, "mackie-button", "F3");
+	CHECK(selected(app, "mackie-category") == "None");
 	click(app, "#mackie-add");
 	CHECK(selected(app, "mackie-device") == "Mackie Control 2");
 	CHECK(app.call("mackieControl.list").at("devices").empty());
@@ -1332,19 +1353,47 @@ TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes 
 	CHECK(devices[0].at("input") == "dummy/in/Keys");
 	CHECK(devices[0].at("output") == "dummy/out/Keys");
 	CHECK(devices[0].at("autoSelect") == true);
+	const Json& commands = devices[0].at("commands");
+	REQUIRE(commands.size() == 2);
+	CHECK(commands[0].at("button") == "F2");
+	CHECK(commands[0].at("target").at("type") == "uiCommand");
+	CHECK(commands[0].at("target").at("command") == "window.pool");
+	CHECK(commands[1].at("button") == "Shift+F1");
+	CHECK(commands[1].at("target").at("type") == "command");
+	CHECK(commands[1].at("target").at("command") == "transport.play");
 	CHECK(devices[1].at("name") == "Mackie Control 2");
+	CHECK(devices[1].at("commands").empty());
 
 	// Reset keeps the dialog open and sends the device everything again; the second device is removed, and OK saves.
 	click(app, "#mackie-reset");
 	CHECK(open(app));
 	pick(app, "mackie-device", "Mackie Control 2");
 	click(app, "#mackie-remove");
+	pick(app, "mackie-button", "F2 - window.pool");
+	pick(app, "mackie-category", "None"); // F2 runs nothing again
 	CHECK(test::selectOptions(app, "#mackie-device").size() == 1);
 	click(app, "#ok");
 	CHECK(closed(app));
 	devices = app.call("mackieControl.list").at("devices");
 	REQUIRE(devices.size() == 1);
 	CHECK(devices[0].at("name") == "Main");
+	CHECK(devices[0].at("commands").size() == 1);
 	CHECK(devices[0].at("input") == "dummy/in/Keys");
 	CHECK(devices[0].at("autoSelect") == true);
+}
+
+TEST_CASE("the Mackie Control's MIXER button opens and closes the mixer", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("mackieControl.add");
+	const auto press = [&]
+	{
+		app.call("mackieControl.remoteInput",
+			{{"events", Json::array({{{"status", 0x90}, {"channel", 0}, {"data1", 78}, {"data2", 127}}})}});
+	};
+	const auto mixer = [&] { return app.appUi().mixer(1) != nullptr; };
+	press();
+	REQUIRE(app.waitUntil(mixer));
+	press();
+	CHECK(app.waitUntil([&] { return !mixer(); }));
 }

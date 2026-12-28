@@ -21,9 +21,10 @@ namespace gnubase::engine::analysis
 	};
 
 	// The pitch of a single voice or instrument between 50 and 1200 Hz, every 5 ms, by the YIN method (de Cheveigné and
-	// Kawahara, 2002) on the audio averaged down to about 12 kHz. checkCancelled, if given, runs now and then.
-	PitchCurve pitchCurve(
-		const std::vector<float>& mono, double sampleRate, const std::function<void()>& checkCancelled = {});
+	// Kawahara, 2002) on the audio averaged down to about 12 kHz. checkCancelled, if given, runs now and then,
+	// and progress gets the part of the audio done, 0 to 1.
+	PitchCurve pitchCurve(const std::vector<float>& mono, double sampleRate,
+		const std::function<void()>& checkCancelled = {}, const std::function<void(double)>& progress = {});
 
 	// A note of monophonic audio: its samples and its middle pitch, around which its vibrato moves.
 	struct PitchSegment

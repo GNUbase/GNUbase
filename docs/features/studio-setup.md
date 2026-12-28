@@ -14,8 +14,9 @@ MCP and Lua scripts can do all it does.
 - **Pages.** The devices list on the left selects a page, as in the reference:
   - *Audio System*: the audio driver, a device of any backend in `audio.devices` (unavailable devices say so), the
     device's input and output latency in ms, its sample rate, Adjust for Record Latency (`adjustRecordLatency`,
-    [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples and multi-processing
-    (`audio.setProcessing`).
+    [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples, multi-processing
+    (`audio.setProcessing`) and Anticipative Processing, off or a level with its latency (the user setting
+    `audio.prefetch`, [prefetch.md](prefetch.md)).
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
     none; Open Config App for a CoreAudio device, [coreaudio.md](coreaudio.md)), the latencies, the sample rate, buffer
     size and clock source the driver offers, Externally Clocked (`externallyClocked`,
@@ -61,8 +62,9 @@ MCP and Lua scripts can do all it does.
   - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
     banks of assignments ([generic-remote.md](generic-remote.md)).
   - *Mackie Control* (#194, Remote Control Devices pp. 5–8, reference manual pp. 1079–1081): the Mackie Control
-    protocol's devices with their name, MIDI Input and MIDI Output lists and Enable Auto Select, with Add Device,
-    Remove Device and Reset ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
+    protocol's devices with their name, MIDI Input and MIDI Output lists, Enable Auto Select and the user commands of
+    their buttons (p. 1082: a button, a category and a command), with Add Device, Remove Device and Reset
+    ([mackie-control.md](mackie-control.md)); Apply and OK send the list with
     `mackieControl.add`, `mackieControl.set` and `mackieControl.remove`, and Reset sends `mackieControl.reset`.
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
   Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
@@ -128,7 +130,7 @@ MCP and Lua scripts can do all it does.
   shows its input with the preset, and the MIDI Activity display shows the device's messages, and none of them on
   another input's fields, and no activity once the dialog is closed; with two keyboards, switching between them keeps
   each one's edits, and after Apply the page still shows the second; Cancel drops a change, Apply changes
-  multi-processing while the device runs, a bad record shift keeps the dialog open with the message, and Reset reopens
+  multi-processing and the level of anticipative processing while the device runs, a bad record shift keeps the dialog open with the message, and Reset reopens
   the device. With a fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches
   to its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source
   until the user picks one. The message line says why the device chosen last can't be used and names the fallback that

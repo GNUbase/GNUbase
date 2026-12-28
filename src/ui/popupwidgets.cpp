@@ -212,6 +212,9 @@ namespace gnubase::ui
 				m_opened = at;
 				m_settling = true;
 				moveTo(*this, at);
+				// Before the update: a new focus, like a menu that shows, has RmlUi style the whole document anew, once
+				// for both this way (#3175).
+				Focus();
 				GetOwnerDocument()->UpdateDocument(); // for the menu's size
 				// The room it needs where it opens, which its window may give it by growing, as a floating strip's
 				// does (#2443).
@@ -222,7 +225,6 @@ namespace gnubase::ui
 				if (fitHeight(*this))
 					GetOwnerDocument()->UpdateDocument();
 				moveTo(*this, inside(*this, at));
-				Focus();
 			}
 
 			// Opens the menu under its button. A press on the button took the focus from what pressedFrom has, if it
@@ -236,6 +238,17 @@ namespace gnubase::ui
 				m_buttonPath = pathOf(button);
 				if (pressedFrom != nullptr && !wasOpen)
 					m_before = *pressedFrom;
+			}
+
+			// Opens the menu under its title in place of the open menu of another title. The focus goes from that menu
+			// right to this one, which gives it back where that would have: giving it back in between would style and
+			// lay out the document twice more (#3175).
+			void openInstead(Menu& open, Rml::Element& title)
+			{
+				FocusPath before = std::exchange(open.m_before, {});
+				open.hide();
+				openUnder(title);
+				m_before = std::move(before);
 			}
 
 			// Whether the menu is open under the button: of the buttons that share a menu, such as the list editor's
@@ -264,13 +277,7 @@ namespace gnubase::ui
 			// the element that a click elsewhere hit.
 			void close()
 			{
-				SetClass("open", false);
-				SetClass("keys", false);
-				m_at.reset();
-				Rml::ElementList open;
-				QuerySelectorAll(open, "menu.open");
-				for (Rml::Element* submenu : open)
-					submenu->SetClass("open", false);
+				hide();
 				const FocusPath before = std::exchange(m_before, {});
 				if (GetContext() == nullptr)
 					return;
@@ -613,9 +620,8 @@ namespace gnubase::ui
 					Rml::Element* next = titles[static_cast<size_t>((start + (step * direction) + count) % count)];
 					if (opens(*next))
 					{
-						current.close();
 						Menu* menu = menuOf(*next);
-						menu->openUnder(*next);
+						menu->openInstead(current, *next);
 						menu->focusFirst();
 						return;
 					}
@@ -668,6 +674,18 @@ namespace gnubase::ui
 				item.ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest,
 					Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
 				return true;
+			}
+
+			// Takes the menu and its open submenus off the screen; the focus stays.
+			void hide()
+			{
+				SetClass("open", false);
+				SetClass("keys", false);
+				m_at.reset();
+				Rml::ElementList open;
+				QuerySelectorAll(open, "menu.open");
+				for (Rml::Element* submenu : open)
+					submenu->SetClass("open", false);
 			}
 
 			// Remembers where the focus is as the place to give it back to when the menu closes, unless the
@@ -1482,8 +1500,7 @@ namespace gnubase::ui
 				for (const Rml::Element* other : titlesOf(*bar))
 					if (Menu* open = menuOf(*other); open != nullptr && open->IsClassSet("open"))
 					{
-						open->close();
-						menuOf(*title)->openUnder(*title);
+						menuOf(*title)->openInstead(*open, *title);
 						return;
 					}
 			}

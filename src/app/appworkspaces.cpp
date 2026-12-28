@@ -74,6 +74,9 @@ namespace gnubase::app
 			opener(
 				[this] { return m_shell.find(m_maxRecordTimeWindow) != nullptr; }, [this] { toggleMaxRecordTime(); }));
 		m_docking.addWindow(
+			"mmcMaster", [this] { return m_mmcMasterWindow; },
+			opener([this] { return m_shell.find(m_mmcMasterWindow) != nullptr; }, [this] { toggleMmcMaster(); }));
+		m_docking.addWindow(
 			"scriptConsole", [this] { return m_scriptConsoleWindow; },
 			opener(
 				[this] { return m_shell.find(m_scriptConsoleWindow) != nullptr; }, [this] { toggleScriptConsole(); }));

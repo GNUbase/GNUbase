@@ -281,7 +281,7 @@ made in time and without dropouts; exhausting the attempts fails the test (#1893
 
 ## Arranging to an external timecode
 
-With external sync following MIDI timecode ([sync.md](sync.md), pp. 412-413), the timecode is a time along the chain:
+With external sync following timecode ([sync.md](sync.md), pp. 412-413), the timecode is a time along the chain:
 the steps one after the other, each as long as its event times its repeats. The master's start, a locate of it and a
 drift of more than a frame move playback to the step, repeat and position where that time falls
 (`arrangerAtChainTime`, `arrangerChainTime`, `SyncOutput::follow`). The example of the manual, events of a minute each

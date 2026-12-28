@@ -63,6 +63,10 @@ namespace gnubase::ui::widgets
 	// A part of a widget, which the themes draw by its class, e.g. a knob's pointer.
 	Rml::Element* appendPart(Rml::Element& parent, const std::string& className);
 
+	// Shows a text in an element that has no other content. A text without spaces that takes the space of the one
+	// before, such as the time during playback, is changed in place: others have RmlUi lay out the whole document.
+	void showText(Rml::Element& element, const std::string& text);
+
 	// A drop-down list's choices: each option's value and text.
 	using Options = std::vector<std::pair<std::string, std::string>>;
 
@@ -79,6 +83,10 @@ namespace gnubase::ui::widgets
 	// Marks a drop-down list's options that have a value as user data, such as names, which the pseudo-localization
 	// audit skips (docs/features/localization.md); an entry without one, such as "None", stays a fixed text.
 	void markUserOptions(Rml::Element& element);
+
+	// The same for the options whose value matches user, for example names among fixed entries. Options that are
+	// marked already are left alone, since setting the attribute makes RmlUi restyle the option and its siblings.
+	void markUserOptions(Rml::Element* element, const std::function<bool(const std::string&)>& user);
 
 	// Hands events to a function: a widget listens with a member, since an element can't be its own listener
 	// without a second base class. Listeners must go before the elements they listen to, so a widget removes them in

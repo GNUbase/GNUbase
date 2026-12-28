@@ -3,7 +3,7 @@
    the inspector beside the waveform display and the regions list. Code places the event's edges, the selection, the
    snap point and the region shown in dp from the display's left, and the overview's in percent of the clip. The root
    gets .empty without an event, .no-info, .no-overview and .no-regions for the parts the window layout hides, and
-   .edit-hitpoints while Edit Hitpoints is on, .free-warp while Free Warp is; the tools and switches get .checked, regions in the list .selected,
+   .edit-hitpoints while Edit Hitpoints is on, .free-warp while Free Warp is, .edit-pitch while Edit Pitch is; the tools and switches get .checked, regions in the list .selected,
    and what isn't there .off. The themes color
    them. */
 .sample-editor
@@ -70,6 +70,7 @@
 /* The project cursor, over everything else; presses go through it. */
 .se-cursor, .se-overview-cursor
 {
+	height: 100%; /* over bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 	z-index: 2;
@@ -390,6 +391,66 @@
 	bottom: 0;
 	width: 7dp;
 	height: 7dp;
+}
+
+/* The pitch segments (docs/features/pitch-editing.md), while Edit Pitch is on: a block each at the pitch it plays, with
+   its note's name, under a hand, as a drag moves it (reference manual p. 674), and their pitch curves over them. Code
+   places them; .selected, .edited and .dragged are for the themes. */
+.se-pitch
+{
+	display: none;
+	pointer-events: none;
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.sample-editor.edit-pitch .se-pitch
+{
+	display: block;
+}
+
+.sample-editor.edit-pitch .se-wave, .sample-editor.edit-pitch .se-volume-curve
+{
+	opacity: 0.3;
+}
+
+.se-pitch-segment
+{
+	pointer-events: auto;
+	position: absolute;
+	box-sizing: border-box;
+	min-height: 8dp;
+	cursor: pointer;
+}
+
+.se-pitch-name
+{
+	pointer-events: none;
+	position: absolute;
+	left: 2dp;
+	bottom: 100%;
+	white-space: nowrap;
+}
+
+/* Too narrow for their names, which would cover each other: only the one under the mouse and those selected. */
+.se-pitch-segment.narrow:not(:hover):not(.selected) .se-pitch-name
+{
+	display: none;
+}
+
+.se-pitch-curve
+{
+	display: block;
+	pointer-events: none;
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 1;
 }
 
 /* Free Warp: a press inserts a warp marker or moves one, under a clock with arrows (reference manual p. 655). */

@@ -887,6 +887,13 @@ namespace gnubase::engine::settings
 					"back once the lost device returns. With default, a device that the windowed app can't open when "
 					"it starts gives way to its backend's default device too, instead of the dummy device.",
 					Json{{"type", "string"}, {"enum", {"none", "default", "dummy"}}}, "none"},
+				{"audio.prefetch",
+					"Anticipative processing (reference manual pp. 1591-1592): off, or how far ahead of the device "
+					"the inserts of audio tracks that aren't monitored or record-enabled are processed, on threads of "
+					"their own. The higher the level, the fewer dropouts, but the later a changed parameter is heard: "
+					"by 2, 4, 8 and 16 blocks of 512 frames at 48 kHz (audio.get's prefetch has the latencies). "
+					"extra is for big projects with many heavy plugins. A new level applies while playing.",
+					Json{{"type", "string"}, {"enum", {"off", "low", "normal", "high", "extra"}}}, "off"},
 				{"audio.preRecordSeconds",
 					"Audio pre-record: how many seconds of input from before recording starts go into the files of "
 					"record-enabled audio tracks, 0 to 60 (0: none). The events start where recording started; "
@@ -1309,6 +1316,10 @@ namespace gnubase::engine::settings
 				{"midi.exportAutomation",
 					"Export Automation (reference manual p. 1611): File > Export > MIDI File includes automation as "
 					"MIDI controller events.",
+					Json{{"type", "boolean"}}, true, true},
+				{"midi.exportDelay",
+					"Export includes Delay (reference manual p. 1612): File > Export > MIDI File writes the events "
+					"where the tracks' delays play them.",
 					Json{{"type", "boolean"}}, true, true},
 				{"midi.exportInspectorPatch",
 					"Export Inspector Patch (reference manual p. 1611): File > Export > MIDI File includes each "

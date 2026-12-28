@@ -313,6 +313,25 @@ namespace gnubase::engine
 		return std::llround(channel.delay * project.sampleRate / 1000.0);
 	}
 
+	time::Ticks delayedTicks(const Project& project, time::Ticks tick, time::Samples delay)
+	{
+		if (delay == 0)
+			return tick;
+		// Ticks are finer than samples: the exact place keeps the distances between events where it plays on the
+		// sample playback moves the event to.
+		const time::Ticks exact =
+			project.tempo.toTicks(project.tempo.toSeconds(tick) + (static_cast<double>(delay) / project.sampleRate));
+		const time::Samples plays = project.tempo.toSamples(tick, project.sampleRate) + delay;
+		return project.tempo.toSamples(exact, project.sampleRate) == plays
+			? exact
+			: project.tempo.toTicks(plays, project.sampleRate);
+	}
+
+	time::Samples noteDelay(const Project& project, time::Ticks start, time::Samples delay)
+	{
+		return std::max(delay, -project.tempo.toSamples(start, project.sampleRate));
+	}
+
 	std::vector<ObjectId> videoTracks(const Project& project)
 	{
 		std::vector<ObjectId> tracks;

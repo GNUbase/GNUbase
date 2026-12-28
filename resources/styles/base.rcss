@@ -917,12 +917,13 @@ meter .meter
 	height: 100%;
 }
 
+/* As tall as the meter, as are the fill and the slices in it: code moves the level's top edge. */
 meter .meter-level
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -931,17 +932,16 @@ meter .meter-fill
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
+	height: 100%;
 }
 
-/* A meter's RMS level: the fill again over its level, up to the RMS level's height; themes dim the level under it. */
+/* A meter's RMS level: the fill again over its level, up to the RMS level; themes dim the level under it. */
 meter .meter-rms
 {
 	position: absolute;
 	left: 0;
-	bottom: 0;
 	width: 100%;
-	height: 0;
+	height: 100%;
 	overflow: hidden;
 	clip: always;
 }
@@ -953,14 +953,14 @@ meter.colored .meter-fill
 	display: none;
 }
 
-/* The bar's slices, as tall as the meter and anchored at its bottom (ui/metercolors.cpp), so that a level crops them:
+/* The bar's slices, as tall as the meter (ui/metercolors.cpp), so that a level crops them:
    the colors up to the level show, and the color at its top is the level it reads. */
 meter .meter-colors
 {
 	position: absolute;
 	left: 0;
-	right: 0;
-	bottom: 0;
+	width: 100%;
+	height: 100%;
 }
 
 meter .meter-color-slice
@@ -1199,7 +1199,7 @@ meter .meter-peak
 {
 	position: absolute;
 	top: 0;
-	bottom: 0;
+	height: 100%; /* not bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 }
@@ -3030,6 +3030,23 @@ splitter
 splitter.column
 {
 	cursor: ns-resize;
+}
+
+/* Keeps the mouse over the splitter while it is dragged. */
+splitter .splitter-cover
+{
+	display: none;
+	position: fixed;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 1000;
+}
+
+splitter:active .splitter-cover
+{
+	display: block;
 }
 
 splitter .splitter-grip-horizontal, splitter.column .splitter-grip-vertical

@@ -12,10 +12,14 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace gnubase::engine
 {
@@ -81,21 +85,26 @@ namespace gnubase::engine
 		int64_t m_stoppedAt = -1;   // the cursor while stopped, -1 while playing: a locate there sends the full frame
 	};
 
-	// The project synchronization setup (reference manual pp. 1507-1511): sync.get and sync.set, the generator that
-	// sends the destinations' messages to the MIDI output ports, and the follower of incoming MIDI timecode that the
-	// Sources page sets up. The settings are the user setting sync.setup.
+	// The project synchronization setup (reference manual pp. 1507-1512): sync.get and sync.set, the generator that
+	// sends the destinations' messages to the MIDI output ports, the follower of incoming timecode that the Sources
+	// page sets up, and MIDI machine control both ways. The settings are the user setting sync.setup.
 	class SyncOutput
 	{
 	public:
 		static constexpr size_t g_maxPorts = 16; // per kind
 
-		// Registers sync.get and sync.set; the ports open through midi.
+		static constexpr int g_maxMachineTracks = 64; // machineControl.tracks
+
+		SyncOutput(); // with the default settings, which an engine without the commands keeps, as an offline render's
+
+		// Registers the sync commands; the ports open through midi.
 		void registerCommands(Engine& engine, MidiPorts& midi);
 		// Command thread: the user setting sync.setup, all settings or some; the others get their defaults. Emits
 		// sync.changed if they changed.
 		void apply(const Json& setup, CommandContext* context);
 		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it,
-		// and posts the machine control SysEx that came in at the machine control input (sync.machineControl).
+		// posts the machine control SysEx that came in at the machine control inputs (sync.machineControl), and polls
+		// the machine that the MMC Master Panel has online (sync.pollMachine).
 		void poll();
 
 		// Audio thread, after the graph processed the block: makes its messages and queues them for the ports, at
@@ -106,26 +115,35 @@ namespace gnubase::engine
 
 		// Audio thread, before the transport plays the block that starts at device frame blockStart: while external
 		// sync follows MIDI timecode, the quarter frames that came in (MidiPorts::timecode) start, move or stop the
-		// transport (SyncFollower), latency the device's output latency in frames. While arranger mode plays a chain
+		// transport (SyncFollower), and while it follows linear timecode, the block of the audio input it comes in at
+		// (of the device's inputs, at deviceRate) does; the latencies are the device's, in frames. While arranger mode
+		// plays a chain
 		// (plan), the timecode is a time along the chain, not a project position: it is compared with where the
 		// transport is along the chain, and playback moves to the step, repeat and position it falls at (pp. 412-413).
-		void follow(const audio::MidiBuffer& timecode, int64_t blockStart, uint32_t frames, uint32_t latency,
-			Transport& transport, double sampleRate, time::FrameRate rate, double startTime,
-			const ArrangerPlan* plan) noexcept;
+		void follow(const audio::MidiBuffer& timecode, const float* const* inputs, int inputChannels, double deviceRate,
+			int64_t blockStart, uint32_t frames, uint32_t inputLatency, uint32_t latency, Transport& transport,
+			double sampleRate, time::FrameRate rate, double startTime, const ArrangerPlan* plan) noexcept;
 
 		// The start or move the follower waits on (#2318): the cue thread and the offline render loop cue its target,
 		// so that the audio tracks' disk streams are ready where playback lands, and answer it.
 		CuedChase& chase() { return m_follower.chase(); }
-		// Command thread, after every command: the project's frame rate.
-		void setProjectRate(time::FrameRate rate) { m_projectRate = rate; }
-		// Audio thread: whether playback follows MIDI timecode, as of the last block.
-		bool following() const { return m_following; }
+		// Command thread, after every command: the project's frame rate, sample rate and start time.
+		void setProject(time::FrameRate rate, double sampleRate, double startTime)
+		{
+			m_projectRate = rate;
+			m_sampleRate = sampleRate;
+			m_startTime = startTime;
+		}
+		// Command thread: the names of the audio device's input ports, as sources.ltcInput has one.
+		void setAudioInputs(std::vector<std::string> names);
+		// Audio thread: whether playback follows timecode, as of the last block.
+		bool following() const { return m_following != Source::Internal; }
 
 		// Command thread: whether MMC master routes the transport commands to the machine control output
 		// (machineControl.active while external sync is on, reference manual pp. 1511-1513).
 		bool mmcMaster() const;
 		// Command thread: whether a Play waits for the incoming timecode instead of starting playback on the
-		// internal clock: MMC master while following MIDI timecode (p. 1513).
+		// internal clock: MMC master while following timecode (p. 1513).
 		bool mmcPlayWaits() const;
 		// Command thread, with MMC master on: the MMC commands to machineControl.output, sent now — a locate to
 		// position (project samples, at the project's frame rate and start time), play, stop, record on or off.
@@ -140,8 +158,15 @@ namespace gnubase::engine
 		bool mmcOutputConnected() const;
 
 	private:
+		enum class Source : uint8_t
+		{
+			Internal,
+			Mtc,
+			Ltc
+		};
+
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and
-		// whether and how it follows MIDI timecode.
+		// whether and how it follows timecode.
 		struct Config
 		{
 			std::array<int, g_maxPorts> clockSlots{};
@@ -149,32 +174,61 @@ namespace gnubase::engine
 			std::array<int, g_maxPorts> mtcSlots{};
 			size_t mtcCount = 0;
 			SyncOptions options;
-			bool follow = false;
+			Source follow = Source::Internal;
 			FollowOptions followOptions;
 		};
 
 		Json status() const; // the settings with the status, as sync.get returns them
-		// Command thread: applies a machine control command that came in at the machine control input (the
-		// sync.machineControl command the cue thread posts): the transport commands move the transport, Record Strobe
-		// and Record Exit start and end recording.
-		void applyMachineControl(CommandContext& context) const;
+		// Command thread: applies what came in at the machine control inputs (the sync.machineControl command the cue
+		// thread posts): a master's commands, or a machine's response.
+		void applyMachineControl(CommandContext& context);
+		// One command of a master, its byte and the data after its count: the transport commands move the transport,
+		// Record Strobe and Record Exit start and end recording, Write and Masked Write arm the audio tracks, and Read
+		// is answered with the position.
+		void applyMachineCommand(CommandContext& context, uint8_t command, const std::vector<uint8_t>& data);
+		// A response of the machine: its timecode, for the MMC Master Panel.
+		void applyMachineResponse(CommandContext& context, const std::vector<uint8_t>& message);
 		// Command thread, with MMC master on: the command to the machine control output, or nothing without one.
 		// Returns whether the output took it.
 		bool mmcSend(const audio::MidiMessage& message);
+		// The MMC Master Panel (reference manual p. 1512): sync.machine, sync.setMachine, sync.machineCommand and
+		// sync.pollMachine.
+		void registerMachineCommands();
+		Json machine() const;
+		void setMachine(CommandContext& context);
+		// Sends the machine a command, whether MMC master is on or not. Throws CommandError where the output is
+		// missing.
+		void sendToMachine(std::initializer_list<uint8_t> command);
+		void sendToMachine(const audio::MidiMessage& message);
+		void findLtcInput(); // sets m_ltcInput
 
 		Engine* m_engine = nullptr;
 		MidiPorts* m_midi = nullptr;
 		Json m_settings;               // command thread
-		time::FrameRate m_projectRate; // command thread: for the name of the timecode's
-		std::atomic<int> m_locked{-1}; // written by the audio thread: SyncFollower::lockedCode()
-		int m_polled = -1;             // cue thread: as it last saw that
+		time::FrameRate m_projectRate; // command thread: for the name of the timecode's, as the next two for MMC's
+		double m_sampleRate = 48000.0;
+		double m_startTime = 0.0;
+		std::vector<std::string> m_audioInputs; // command thread
+		std::atomic<int> m_ltcInput{-1};        // the device input sources.ltcInput names, -1 for none there
+		std::atomic<int> m_locked{-1};          // written by the audio thread: SyncFollower::lockedCode()
+		int m_polled = -1;                      // cue thread: as it last saw that
 		rt::TripleBuffer<Config> m_config;
 		SyncGenerator m_generator;
 		SyncFollower m_follower;
-		bool m_following = false; // audio thread: the follower's config.follow
+		Source m_following = Source::Internal; // audio thread: the follower's config.follow
 		// Command thread: the machine control (MMC master) settings, and the output port they name, kept open.
 		bool m_mmcActive = false;
 		std::string m_mmcOutput;
 		uint8_t m_mmcDeviceId = 0x7F;
+		// Command thread: the machine that the MMC Master Panel controls. The armed tracks by their bit in MMC's
+		// standard track bitmap: 0 video, 2 timecode, 3 and 4 the auxiliary tracks, from 5 on the audio tracks.
+		using MachineTracks = std::bitset<5 + g_maxMachineTracks>;
+		// MMC's Write of the Track Record Ready field: the bitmap of the armed tracks, with that many audio tracks.
+		static audio::MidiMessage trackRecordReady(uint8_t deviceId, const MachineTracks& armed, size_t tracks);
+		MachineTracks m_machineArmed;
+		std::atomic<bool> m_machineOnline{false};                // the cue thread polls the machine
+		std::chrono::steady_clock::time_point m_machinePolled;   // cue thread
+		std::chrono::steady_clock::time_point m_machineAnswered; // the last response
+		std::string m_machineTimecode;                           // empty while the machine doesn't answer
 	};
 }
