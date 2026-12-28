@@ -851,6 +851,9 @@ again only when tracks, channels or routes change, and closes when its plugin go
   channel that also plays into the input, whose Edit Channel Settings opens its channel settings window; a fader on
   another channel doesn't read the project again; a pseudo-localization audit covers the controls and the panel and its
   rows.
+- `tests/inserts_ui_tests.cpp` (`the Side-Chain Routing panel opens when a track has only its second quick control
+  assigned`): a track with only its second quick control assigned leaves a gap in `project.get`'s quick-control list,
+  and the panel still opens and offers its sources.
 - `tests/instrumentrack_ui_tests.cpp` (`the instrument panel sets a hosted instrument's side-chain and opens the routing
   panel`): a hosted instrument's panel shows the switch, its Routing button and its context-menu item for a plugin with
   side-chain inputs, switches the instrument's side-chain, and opens the routing panel to add and list a source.
