@@ -18,7 +18,6 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -747,8 +746,8 @@ namespace gnubase::testformat
 			std::vector<float> m_line;
 		};
 
-		// test:slownote, only in this format: an instrument whose first note takes 300 ms, as one that loads its
-		// sounds then, and that keeps its voices when it is reset or activated again.
+		// test:slownote, only in this format: an instrument that takes 300 ms for a note at full velocity, as one that
+		// loads its sounds then, and that keeps its voices when it is reset or activated again.
 		class SlowNote final : public testplugins::TestPlugin
 		{
 		public:
@@ -759,7 +758,7 @@ namespace gnubase::testformat
 			{
 				if (event.type == testplugins::EventType::NoteOn)
 				{
-					if (std::exchange(m_first, false))
+					if (event.value >= 1.0)
 						std::this_thread::sleep_for(std::chrono::milliseconds(300));
 					m_sounding = true;
 				}
@@ -776,14 +775,13 @@ namespace gnubase::testformat
 			}
 
 		private:
-			bool m_first = true;
 			bool m_sounding = false;
 		};
 
 		const testplugins::Descriptor& slowNoteDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.slownote", "GNUbase Test Slow Note",
-				"Plays a steady tone while a note is held, and takes 300 ms for its first note", true};
+				"Plays a steady tone while a note is held, and takes 300 ms for one at full velocity", true};
 			return descriptor;
 		}
 
