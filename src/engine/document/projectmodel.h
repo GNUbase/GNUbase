@@ -588,6 +588,8 @@ namespace gnubase::engine
 		// It may be gone.
 		void setRemoteFocus(ObjectId track) { m_remoteFocus = track; }
 		ObjectId remoteFocus() const { return m_remoteFocus; }
+		// What the automation plays of a channel's parameter, as automation.values last announced it, or nothing.
+		std::optional<double> playedValue(ObjectId channel, const Json& target) const;
 		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
 		// automation.values last announced it, else the static value. named is the parameter's target as
 		// parameter.list names it; nothing for one the channel lacks, such as a MIDI channel's volume and pan.

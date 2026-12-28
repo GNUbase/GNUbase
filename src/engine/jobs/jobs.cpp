@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <future>
+#include <set>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -94,9 +95,13 @@ namespace gnubase::engine
 			return std::move(result.value);
 		}
 
+		void missingFile(const std::string& path) override { m_missing.insert(path); }
+		const std::set<std::string>& missing() const { return m_missing; }
+
 	private:
 		Jobs& m_jobs;
 		Job& m_job;
+		std::set<std::string> m_missing; // missingFile's
 	};
 
 	Jobs::Jobs(Engine& engine) : m_engine(engine)
@@ -247,6 +252,8 @@ namespace gnubase::engine
 					try
 					{
 						Json result = work(context);
+						if (!context.missing().empty())
+							result["missingFiles"] = context.missing();
 						finish(*job, "done", std::move(result), {});
 					}
 					catch (const JobCancelled&)

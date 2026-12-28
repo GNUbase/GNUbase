@@ -55,6 +55,10 @@ namespace gnubase::engine
 		// changes the project. Its events reach every client before job.finished. Throws CommandError if it fails or
 		// the engine stops first. It waits for the command even if the job is cancelled meanwhile.
 		virtual Json command(std::string name, Json parameters) = 0;
+
+		// Tells of a file that was missing before the job began and that the job goes on without, such as an audio file
+		// that a render plays as silence: once the job is done, its result names them all in missingFiles.
+		virtual void missingFile(const std::string& path) = 0;
 	};
 
 	// One of a job's count equal steps, by index: what it reports as its progress is the job's within that step.
@@ -74,6 +78,7 @@ namespace gnubase::engine
 		{
 			return m_job.command(std::move(name), std::move(parameters));
 		}
+		void missingFile(const std::string& path) override { m_job.missingFile(path); }
 
 	private:
 		JobContext& m_job;

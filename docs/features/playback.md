@@ -122,8 +122,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
     That of a track that plays a frozen one otherwise, a MIDI track through a MIDI send or a layered instrument's source
     with a frozen layer, can change, as its events can: the freeze file stays as it is until the track is unfrozen, and
     what else the source plays moves. Track presets have the delay ([track-presets.md](track-presets.md)). Auditioning and
-    scrubbing a track ([audition.md](audition.md)) play its events where they are, without the delay. Links between
-    channels don't pass the delay on.
+    scrubbing a track ([audition.md](audition.md)) play its events where they are, without the delay. Notes restart
+    modulators ([modulators.md](modulators.md)) where the delay plays them. Links between channels don't pass it on.
+    Freeze MIDI Modifiers writes the delay into the events ([midi-modifiers.md](midi-modifiers.md)), and MIDI file export
+    can write them where it plays them ([midi-files.md](midi-files.md), #3101).
 - **Chase** (#105): where playback starts or jumps (a locate, a cycle jump), each sequencer sends what is in effect
   there, so instruments sound as they would have if playback had run up to that position. Right after the jump's
   note-offs come the controller events: the last control change of each channel and number, the last program change and
