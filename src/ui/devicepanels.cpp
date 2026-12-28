@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/devicepanels.h"
 
+#include "engine/midi/deviceparameters.h"
 #include "platform/log.h"
 #include "ui/stringtable.h"
 #include "ui/widgetutils.h"
@@ -224,7 +225,7 @@ namespace gnubase::ui
 			if (name != chosen)
 				continue;
 			value = number;
-			panel = each;
+			panel = engine::midi::resolvedPanel(m_devices.at(section.device), each);
 		}
 		m_filling = true;
 		if (Rml::Element* select = element.QuerySelector("[device-panel=choose]"))
