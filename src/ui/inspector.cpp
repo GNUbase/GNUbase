@@ -2443,6 +2443,15 @@ namespace gnubase::ui
 			row("Keys", field(g_layerFields[0]) + field(g_layerFields[1]));
 			row("Velocity", field(g_layerFields[2]) + field(g_layerFields[3]));
 			row("Transpose", field(g_layerFields[4]));
+			std::string channels = R"(<div class="inspector-layer-channels">)";
+			for (int channel = 1; channel <= 16; ++channel)
+			{
+				const std::string number = std::to_string(channel);
+				channels.append(R"(<button class="toggle inspector-layer-channel" channel=")").append(number);
+				channels.append(R"(" title="Plays MIDI Channel )").append(number).append(R"(">)").append(number);
+				channels.append("</button>");
+			}
+			row("Channels", channels.append("</div>"));
 			rml += "</div>";
 		}
 		// The fields stay while only their values change, so that a gesture on one goes on.
@@ -2452,6 +2461,7 @@ namespace gnubase::ui
 			list->SetAttribute("layers", rml);
 		}
 		for (const Json& layer : layers)
+		{
 			for (const LayerField& each : g_layerFields)
 			{
 				const std::string control = "layer-" + layer.at("track").dump() + "-" + each.key;
@@ -2459,6 +2469,15 @@ namespace gnubase::ui
 					field->SetAttribute(
 						"value", fieldValue(m_stepOwner + control, widgets::format(layer.at(each.key).get<float>())));
 			}
+			const Json& passing = layer.at("channels");
+			Rml::ElementList buttons;
+			list->QuerySelectorAll(
+				buttons, ".inspector-layer[layer=\"" + layer.at("track").dump() + "\"] .inspector-layer-channel");
+			for (Rml::Element* button : buttons)
+				setClass(*button, "checked",
+					std::find(passing.begin(), passing.end(), button->GetAttribute<int>("channel", 0)) !=
+						passing.end());
+		}
 	}
 
 	void Inspector::createLayered()
@@ -2479,6 +2498,30 @@ namespace gnubase::ui
 			return;
 		parameters["layers"] = std::move(layers);
 		m_binding.send("layered.create", std::move(parameters), whenRefused());
+	}
+
+	void Inspector::toggleLayerChannel(uint64_t track, int channel)
+	{
+		const Json* layered = layeredOf(m_project, m_track);
+		if (layered == nullptr)
+			return;
+		for (const Json& layer : layered->at("layers"))
+		{
+			if (layer.at("track") != track)
+				continue;
+			Json channels = Json::array();
+			for (const Json& each : layer.at("channels"))
+				if (each != channel)
+					channels.push_back(each);
+			if (channels.size() == layer.at("channels").size())
+				channels.push_back(channel);
+			else if (channels.empty())
+				return; // a layer plays at least one
+			m_binding.send("layered.setLayer",
+				{{"folder", layered->at("folder")}, {"track", track}, {"channels", std::move(channels)}},
+				whenRefused());
+			return;
+		}
 	}
 
 	void Inspector::changeLayer(const std::string& control, const Rml::Event& event)
@@ -3701,6 +3744,10 @@ namespace gnubase::ui
 				if (target->IsClassSet("inspector-layer-add"))
 					m_binding.send(
 						"layered.addLayer", {{"folder", layered->at("folder")}, {"instrument", ""}}, whenRefused());
+				if (target->IsClassSet("inspector-layer-channel"))
+					if (const Rml::Element* of = target->Closest(".inspector-layer"))
+						toggleLayerChannel(
+							of->GetAttribute<uint64_t>("layer", 0), target->GetAttribute<int>("channel", 0));
 				const Rml::Element* block =
 					target->IsClassSet("inspector-layer-remove") ? target->Closest(".inspector-layer") : nullptr;
 				if (block != nullptr)

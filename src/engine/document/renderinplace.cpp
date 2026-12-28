@@ -267,6 +267,9 @@ namespace gnubase::engine
 					}
 				for (const RenderNote& note : candidate.notes)
 					add(note.start, note.end);
+				if (candidate.layerFeed) // a layer's notes that play through its source's inserts or mute lane
+					for (const RenderNote& note : candidate.layerFeed->notes)
+						add(note.start, note.end);
 			}
 			return span;
 		}

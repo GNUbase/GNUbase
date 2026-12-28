@@ -2277,16 +2277,9 @@ namespace gnubase::engine
 				const auto kept = m_sequencers.find(channel.id);
 				sequencers[channel.id] = kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			}
-		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
-		std::map<ObjectId, Instrument> instruments;
-		const bool replaced = snapshot.opened != m_opened; // another project
-		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
-		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
-		for (const RenderChannel& channel : snapshot.channels)
+		// What a channel, or the feed of a layer (RenderChannel::layerFeed), plays, without where it goes.
+		const auto makeSequence = [this, generation](const RenderChannel& channel)
 		{
-			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
-				continue;
-			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
 			auto sequence = std::make_unique<MidiSequence>();
 			sequence->generation = generation;
 			sequence->notes = channel.notes;
@@ -2323,7 +2316,19 @@ namespace gnubase::engine
 			resolve(sequence->controllers);
 			resolve(sequence->preControllers);
 			resolve(sequence->drumInput);
-
+			return sequence;
+		};
+		std::map<ObjectId, std::shared_ptr<processors::InputTransformerProcessor>> transformers;
+		std::map<ObjectId, Instrument> instruments;
+		const bool replaced = snapshot.opened != m_opened; // another project
+		// The tempo where the transport is, for a sampler that warps its sample in sync with the project.
+		const double tempo = snapshot.tempo.bpmAt(snapshot.tempo.toTicks(m_transport.position(), snapshot.sampleRate));
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.type != TrackType::Midi && channel.type != TrackType::Instrument)
+				continue;
+			const std::shared_ptr<MidiSequencer>& sequencer = sequencers.at(channel.id);
+			std::unique_ptr<MidiSequence> sequence = makeSequence(channel);
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
 				if (const int output = channel.midiSendOutputs[s]; output >= 0)
@@ -2356,10 +2361,20 @@ namespace gnubase::engine
 						sequence->liveSources.push_back(
 							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
+			sequence->layer = channel.layer;
 			if (channel.layerOf >= 0)
-			{
 				sequence->layerSource = sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
-				sequence->layer = channel.layer;
+			if (channel.layerFeed)
+			{
+				const RenderChannel& feed = *channel.layerFeed;
+				sequence->feed = makeSequence(feed);
+				sequence->feed->chase.push_back(chaseTrack(feed, *sequence->feed));
+				for (const RenderAutomationLane& lane : feed.automation)
+					if (lane.target.type == AutomationTargetType::Mute)
+						sequence->feedMute = lane.points;
+				// The pedals held in the source's input come through the feed, not through the layer's own.
+				if (sequence->layerSource)
+					sequence->liveSources.push_back({sequence->layerSource->liveControls(), false});
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -6542,12 +6557,17 @@ namespace gnubase::engine
 				end = std::max(end,
 					static_cast<time::Samples>(std::llround(std::min(eventEnd, static_cast<double>(g_maxPosition)))));
 			}
-			for (const RenderNote& note : channel.notes)
-				if (!note.repeated)
-					end = std::max(end, note.end);
-			for (const RenderController& controller : channel.controllers)
-				if (!controller.repeated)
-					end = std::max(end, controller.position);
+			for (const RenderChannel* plays : {&channel, channel.layerFeed.get()})
+			{
+				if (plays == nullptr)
+					continue;
+				for (const RenderNote& note : plays->notes)
+					if (!note.repeated)
+						end = std::max(end, note.end);
+				for (const RenderController& controller : plays->controllers)
+					if (!controller.repeated)
+						end = std::max(end, controller.position);
+			}
 		}
 		// Where the transport would clamp it to, so that a locate cues the voices where the cursor goes (#596).
 		return std::min(end, g_maxPosition);
