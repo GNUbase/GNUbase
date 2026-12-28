@@ -104,14 +104,20 @@ namespace
 	{
 		app.ui().move(std::nullopt, {"#menu-bar", 0, ui::Point{1, 1}});
 		step(app);
-		app.ui().move(std::nullopt, {selector, 0, std::nullopt});
 		const auto shown = [&app]() -> std::string
 		{
 			for (const Json& each : app.ui().dom(std::nullopt, "tooltip.shown", 0).at("elements"))
 				return each.value("text", std::string());
 			return {};
 		};
-		CHECK(app.waitUntil([&] { return !shown().empty(); }));
+		CHECK(app.waitUntil(
+			[&]
+			{
+				// Again in every step: what arrives late can move the element from under the mouse. A move over the
+				// same element doesn't start its tooltip's wait anew.
+				app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+				return !shown().empty();
+			}));
 		return shown();
 	}
 
