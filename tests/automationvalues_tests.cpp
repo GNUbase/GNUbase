@@ -514,6 +514,13 @@ namespace
 			REQUIRE(app.waitUntil([&] { return count(fader) == 1; }));
 		}
 
+		// Shows a section of the mixer's strips, which get its controls then (#3177).
+		void showSection(const std::string& section)
+		{
+			app.appUi().docking().setSectionHidden("project", "channel", section, false);
+			REQUIRE(app.waitUntil([&] { return count(strip + " [section=" + section + "] *") > 0; }));
+		}
+
 		size_t count(const std::string& selector) { return app.ui().dom({}, selector, 0).at("elements").size(); }
 
 		bool has(const std::string& selector, const std::string& name)
@@ -699,6 +706,8 @@ TEST_CASE("a send's level and a bus's strip follow their lanes", "[ui]")
 {
 	App f;
 	f.app.appUi().docking().open("inspector");
+	f.showSection("sends");
+	f.showSection("pre");
 	f.app.appUi().trackList()->select({f.track.get<uint64_t>()});
 	f.lane({{"type", "sendLevel"}, {"number", 1}}, {point(0, -6.0, "step"), point(9600, -20.0, "step")});
 	const Json busses = f.app.call("project.get").at("busses");
@@ -735,10 +744,13 @@ TEST_CASE("direct routing switches follow their lanes in the mixer and the chann
 			{{"channel", f.channel},
 				{"directRouting", {{"routes", Json::array({{{"slot", 2}, {"destination", destination}}})}}}});
 	};
+	f.showSection("directRouting");
 	route(effect);
 	REQUIRE(f.app.appUi().openChannelSettings(f.track.get<uint64_t>()) != nullptr);
 	const auto window = f.app.appUi().channelSettingsWindow();
 	const std::string settings = ".mixer-channel[channel=" + f.channel.dump() + "]";
+	REQUIRE(f.app.waitUntil([&] { return !f.app.ui().dom(window, settings, 0).at("elements").empty(); }));
+	f.app.appUi().docking().setSectionHidden("channelSettings", "channel", "directRouting", false);
 	const auto lit = [&](const std::optional<ui::WindowId>& in, const std::string& strip, int slot)
 	{
 		const std::string control = strip + " [param=\"directRouting.routes." + std::to_string(slot) + ".active\"]";
