@@ -175,9 +175,9 @@ namespace gnubase::ui
 		engine::Json m_effectFavorites = engine::Json::array();
 		engine::Json m_externalEffects = engine::Json::object(); // the user setting audio.externalEffects, by name
 		engine::Json m_externalChanges = engine::Json::object(); // by name, the values that wait to be sent
-		bool m_externalSending = false;
-		std::map<uint64_t, std::string> m_measureJobs;       // externalEffect.measureDelay jobs, and their effects
-		std::map<std::string, std::string> m_measureMessage; // per effect, what its panel says of its measurement
+		engine::Json m_externalSent = engine::Json::object();    // the same, those whose command is on its way
+		std::map<uint64_t, std::string> m_measureJobs;           // externalEffect.measureDelay jobs, and their effects
+		std::map<std::string, std::string> m_measureMessage;     // per effect, what its panel says of its measurement
 		std::optional<engine::Json> m_effectFavoritesSent;
 		bool m_favoritesKnown = false;
 		const engine::Json* m_project = nullptr;

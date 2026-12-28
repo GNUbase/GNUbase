@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -623,6 +624,9 @@ TEST_CASE("Audio Connections sets up, connects, measures and removes external ef
 	click(app, "#connections-add-external");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#add-bus.external").size() == 1; }));
 	CHECK(elements(app, "#add-bus-title")[0].at("text") == "Add External Effect");
+	const Json document = elements(app, "[data-i18n-help='help.dialog.addBus']");
+	REQUIRE(document.size() == 1);
+	CHECK(document[0].at("attributes").at("help").get<std::string>().find("hardware effect") != std::string::npos);
 	click(app, "#bus-create"); // it needs a name
 	CHECK(!elements(app, "#add-bus-message")[0].at("text").get<std::string>().empty());
 	type(app, "#bus-name", "Tank & <spring>");
@@ -658,6 +662,47 @@ TEST_CASE("Audio Connections sets up, connects, measures and removes external ef
 	CHECK(elements(app, "#connections-message")[0].value("text", "").empty()); // nothing was refused
 	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"returnGain", -6.0}});
 	REQUIRE(app.waitUntil([&] { return shows("returnGain", "-6.00 dB"); }));
+	settle(app);
+
+	// A drag sends its last value once, as each command writes the settings file, and neither it nor another client's
+	// change reads the project. The other pages leave them alone.
+	REQUIRE(!app.lua()
+			.run(R"lua(
+		externalCalls = {}
+		for _, command in ipairs({{"project", "get"}, {"externalEffect", "set"}, {"audio", "ports"}}) do
+			local group, name = gnubase[command[1]], command[2]
+			local run = group[name]
+			externalCalls[name] = 0
+			group[name] = function(...)
+				externalCalls[name] = externalCalls[name] + 1
+				return run(...)
+			end
+		end
+	)lua",
+				"count the page's commands")
+			.has_value());
+	app.ui().drag(std::nullopt, {field("sendGain"), 0, std::nullopt}, {"#connections-external", 0, std::nullopt});
+	const std::string dragged = elements(app, field("sendGain") + " .valuefield-text")[0].at("text").get<std::string>();
+	CHECK(std::stod(dragged) > 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return std::abs(effects()[0].at("sendGain").get<double>() - std::stod(dragged)) < 0.01; }));
+	settle(app);
+	CHECK(shows("sendGain", dragged));
+	CHECK(!app.lua().run("assert(externalCalls.set == 1, externalCalls.set)", "one command per drag").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 0.0}});
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "0.00 dB"); }));
+	CHECK(!app.lua().run("assert(externalCalls.get == 0, externalCalls.get)", "no project reads").has_value());
+	click(app, "#connections-inputs");
+	settle(app);
+	REQUIRE(!app.lua().run("externalCalls.get, externalCalls.ports = 0, 0", "count again").has_value());
+	app.call("externalEffect.set", {{"name", "Tank & <spring>"}, {"sendGain", 1.0}});
+	settle(app);
+	CHECK(!app.lua()
+			.run("assert(externalCalls.get == 0 and externalCalls.ports == 0)", "no refresh of another page")
+			.has_value());
+	click(app, "#connections-external");
+	REQUIRE(app.waitUntil([&] { return shows("sendGain", "1.00 dB"); }));
+	settle(app);
 
 	// Measure Delay says why it failed: at once, and at the end of its job, as nothing comes back here.
 	const auto message = [&app] { return elements(app, "#connections-message")[0].value("text", std::string()); };

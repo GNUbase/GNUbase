@@ -72,6 +72,7 @@
 			dialog.external = tostring(document:GetAttribute("direction")) == "external"
 			document:GetElementById("add-bus"):SetClass("external", dialog.external)
 			if dialog.external then
+				document:SetAttribute("help", gnubase.ui.translate{id="help.dialog.addExternalEffect"})
 				document:GetElementById("bus-return-format").inner_rml = table.concat(options)
 				document:GetElementById("add-bus-title").inner_rml =
 					escape(gnubase.ui.translate{id="bus.addExternalEffectTitle"})

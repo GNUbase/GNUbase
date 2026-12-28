@@ -3,6 +3,7 @@
 // rack as the inspector's, driven with ui::Automation as MCP's UI tools drive it, including a pseudo-localization
 // audit.
 #include "engine/plugins/hostmanager.h"
+#include "testutils/commandholds.h"
 #include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
@@ -560,6 +561,59 @@ TEST_CASE("an external effect's control panel sets its delay and gains and measu
 	REQUIRE(app.waitUntil([&] { return message().find("isn't set up") != std::string::npos; }));
 	CHECK(element(app, window, field("delay")).at("attributes").contains("disabled"));
 	CHECK(element(app, window, first + " .insert-measure").at("attributes").contains("disabled"));
+}
+
+TEST_CASE(
+	"an external effect's control panel goes on from the newest value while an older one's command is out", "[ui]")
+{
+	test::CommandHolds holds; // declared before the app: its engine's command thread waits in hold()
+	test::UiApp app({1280, 680});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	app.call("externalEffect.add", {{"name", "Tank"}});
+	const Added vox = addTrack(app, "audio", "Vox");
+	REQUIRE(app.appUi().openChannelSettings(vox.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(vox.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first).size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string item = "#mixer-effect-menu.open menuitem[effect=\"external:Tank\"]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	click(app, window, item);
+	const std::string field = first + " valuefield[control=inserts-0-external-returnGain]";
+	const auto shown = [&] { return element(app, window, field + " .valuefield-text").at("text").get<std::string>(); };
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field).size() == 1 && shown() == "0.0 dB"; }));
+	click(app, window, field);
+
+	int changes = 0;
+	const ui::Subscription changed = app.appUi().binding().on("settings.changed", [&changes](const engine::Event& event)
+		{ changes += event.data.at("values").contains("audio.externalEffects") ? 1 : 0; });
+	// The first step's command waits behind one hold, the next one's behind another.
+	holder.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	app.ui().key(window, "Up");
+	app.ui().key(window, "Up");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.appUi().binding().waiting("externalEffect.set") == 1);
+	CHECK(shown() == "1.0 dB");
+	holder.send("test.hold");
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	REQUIRE(app.waitUntil([&] { return changes == 1; }));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown() == "1.0 dB");
+	app.ui().key(window, "Up");
+	CHECK(shown() == "1.5 dB");
+	holds.release(2);
+	REQUIRE(app.waitUntil(
+		[&] { return app.call("externalEffect.list").at("effects")[0].at("returnGain").get<double>() == 1.5; }));
+	REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting("externalEffect.set") == 0; }));
+	CHECK(shown() == "1.5 dB");
 }
 
 TEST_CASE("a click on a star in the insert effect selector gives the focus back to its search field", "[ui]")

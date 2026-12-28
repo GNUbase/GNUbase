@@ -354,8 +354,15 @@ namespace gnubase::ui
 					panel.QuerySelector(std::string("valuefield[control$=-external-") + field + "]"))
 			{
 				enable(*control);
-				if (known)
-					setAttribute(*control, "value", widgets::format(effect->at(field).get<float>()));
+				if (!known)
+					continue;
+				// The newest value the user gave it, which the engine may not have yet, so that the next step goes on
+				// from there.
+				float value = effect->at(field).get<float>();
+				for (const Json* changes : {&m_externalSent, &m_externalChanges})
+					if (const auto changed = changes->find(name); changed != changes->end())
+						value = changed->value(field, value);
+				setAttribute(*control, "value", widgets::format(value));
 			}
 		if (Rml::Element* message = panel.QuerySelector(".insert-external-message"))
 		{
@@ -389,23 +396,25 @@ namespace gnubase::ui
 	void InsertRack::setExternalEffect(const std::string& name, const std::string& field, double value)
 	{
 		m_externalChanges[name][field] = value;
-		if (!m_externalSending)
+		if (m_externalSent.empty())
 			sendExternalEffects();
 	}
 
 	void InsertRack::sendExternalEffects()
 	{
-		m_externalSending = !m_externalChanges.empty();
-		if (!m_externalSending)
+		if (m_externalChanges.empty())
 			return;
+		const std::string name = m_externalChanges.begin().key();
 		Json parameters = m_externalChanges.begin().value();
-		parameters["name"] = m_externalChanges.begin().key();
+		m_externalSent[name] = parameters;
+		parameters["name"] = name;
 		m_externalChanges.erase(m_externalChanges.begin());
 		m_binding.send("externalEffect.set", std::move(parameters),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
+				m_externalSent = Json::object();
 				if (!result.ok())
 					showExternalPanels();
 				sendExternalEffects();

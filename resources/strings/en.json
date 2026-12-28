@@ -933,6 +933,7 @@
 	"help.convertTracks": "Converts tracks between multi-channel and mono.",
 	"help.cursor": "Moves the project cursor, for instance to the next or the previous marker.",
 	"help.dialog.addBus": "Adds an input or output bus to the project, with its name and channel format.",
+	"help.dialog.addExternalEffect": "Sets up a hardware effect on this computer for every project, with its name and the channel formats of its send and return.",
 	"help.dialog.addRackInstrument": "Adds an instrument to the rack, with its name and outputs.",
 	"help.dialog.addTrack": "Adds tracks of one type to the project: how many, with which name, color and settings.",
 	"help.dialog.addWorkspace": "Saves the window layout and the open windows as a new workspace.",

@@ -14,7 +14,8 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   each effect's row has a Device Port selector per send and return channel, value fields for the delay and the gains,
   Measure Delay (the reference's Check User Delay), whose failure the message line tells, and Remove. Backspace and the
   context menu remove the selected effects. An effect's name can't be changed, since projects find it by its name. The
-  setup isn't part of the project, so undo doesn't take it back.
+  setup isn't part of the project, so undo doesn't take it back. The steps of a drag in a value field wait for the
+  page's next refresh, which sends the newest value, and a changed effect refreshes the page without reading the project.
 - **Favorites** (pp. 50–51) keep an effect's settings, by its name, in the user setting `audio.externalEffectFavorites`:
   Favorites > Add Selected Effect to Favorites (`externalEffect.saveFavorite`), a click on one to set the effect up with
   them, a new one or in place of its settings (`externalEffect.applyFavorite`), and Remove Favorite
@@ -30,7 +31,7 @@ pp. 45–53, 563). External instruments and one view for each piece of hardware 
   Delay, Send Gain and Return Gain instead of presets and A/B settings: they are the effect's, for every slot that uses
   it, and apply while playing. The slot's own switches bypass and activate it, and its edit button opens the panel, as
   there is no other editor. While a drag changes a value, the newest one waits for the command before, as each writes
-  the settings file. The safe mode doesn't refuse external effects, as they load no code.
+  the settings file, and the field shows it meanwhile. The safe mode doesn't refuse external effects, as they load no code.
 - **Delay compensation** (pp. 45, 994). A slot reports the device's input and output latency plus the effect's `delay` as
   its latency, so the graph delays the other paths by as much, a bypassed slot too, and `channel.latency` shows it. The
   reference compensates only effects with a MIDI device; GNUbase always does. When the device's latency, the delay or a
