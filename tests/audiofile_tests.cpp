@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/audiofile/audiofile.h"
+#include "engine/audiofile/channelorder.h"
 #include "engine/audiofile/file.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
@@ -276,7 +277,160 @@ TEST_CASE("MP3 and Ogg Vorbis files read back as the signal, with its exact leng
 		CHECK(reader->info().sampleRate == c.sampleRate);
 		CHECK(reader->info().channels == c.channels);
 		CHECK(reader->info().frames == 20001);
+		if (c.channels == 6) // written in Vorbis's order, L C R Ls Rs LFE, and read in WAVE's (#3117)
+		{
+			const std::array<size_t, 6> written{0, 2, 1, 5, 3, 4};
+			test::Audio expected = audio;
+			for (size_t frame = 0; frame < audio.frames(); ++frame)
+				for (size_t channel = 0; channel < 6; ++channel)
+					expected.samples[(frame * 6) + channel] = audio.samples[(frame * 6) + written.at(channel)];
+			audio = std::move(expected);
+		}
 		CHECK(relativeError(readAll(*reader).samples, audio.samples) < 0.05);
+	}
+}
+
+TEST_CASE("surround Ogg Vorbis files are read in WAVE's speaker order (#3117)", "[integration]")
+{
+	// Each channel of the file as it is written has a level of its own. sources: the written channel of each one read.
+	struct Layout
+	{
+		std::vector<int> channelOrder; // WriteOptions'
+		std::vector<int> sources;
+		std::vector<uint32_t> speakers; // read; empty if unknown
+	};
+	const std::vector<Layout> layouts{
+		{{}, {0, 2, 1}, {1, 2, 4}},
+		{{}, {0, 1, 2, 3}, {1, 2, 0x10, 0x20}},
+		{{}, {0, 2, 1, 3, 4}, {1, 2, 4, 0x10, 0x20}},
+		{{}, {0, 2, 1, 5, 3, 4}, {1, 2, 4, 8, 0x10, 0x20}},
+		{{}, {0, 2, 1, 6, 5, 3, 4}, {1, 2, 4, 8, 0x100, 0x200, 0x400}},
+		{{}, {0, 2, 1, 7, 5, 6, 3, 4}, {1, 2, 4, 8, 0x10, 0x20, 0x200, 0x400}},
+		// The order is what Vorbis's own layout gives: nothing to say.
+		{{0, 2, 1, 4, 5, 3}, {0, 2, 1, 5, 3, 4}, {1, 2, 4, 8, 0x10, 0x20}},
+		// 5.0.2, LRS and LRC+LFE, which Vorbis doesn't have.
+		{{0, 2, 1, 3, 4, 5, 6}, {0, 2, 1, 3, 4, 5, 6}, {}},
+		{{0, 1, 2}, {0, 1, 2}, {}},
+		{{0, 2, 1, 3}, {0, 2, 1, 3}, {}},
+	};
+	const test::TempDir dir;
+	for (size_t i = 0; i < layouts.size(); ++i)
+	{
+		CAPTURE(i);
+		const Layout& layout = layouts[i];
+		const auto channels = layout.sources.size();
+		test::Audio audio;
+		audio.channels = static_cast<int>(channels);
+		audio.sampleRate = 48000;
+		for (size_t frame = 0; frame < 24000; ++frame)
+			for (size_t c = 0; c < channels; ++c)
+				audio.samples.push_back(static_cast<float>(0.1 * static_cast<double>(c + 1) *
+					std::sin(2.0 * g_pi * 40.0 * static_cast<double>(frame) / 48000.0)));
+		WriteOptions options;
+		options.format = AudioFormat::OggVorbis;
+		options.oggQuality = 8;
+		options.channelOrder = layout.channelOrder;
+		const std::string path = utf8(dir.path() / ("surround" + std::to_string(i) + ".ogg"));
+		writeFile(path, audio, options);
+
+		const auto reader = AudioFileReader::open(path);
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.frames() == 24000);
+		for (size_t c = 0; c < channels; ++c)
+		{
+			CAPTURE(c);
+			double sum = 0.0;
+			for (size_t frame = 1200; frame < 22800; ++frame) // 18 periods
+				sum += std::pow(static_cast<double>(read.samples[(frame * channels) + c]), 2.0);
+			const double amplitude = std::sqrt(sum / 10800.0);
+			const auto source = static_cast<size_t>(layout.sources[c]);
+			CHECK(amplitude > (0.1 * static_cast<double>(source + 1)) - 0.05);
+			if (source + 1 < channels) // the last one written is the loudest; libvorbis raises it if it is 5.1's LFE
+				CHECK(amplitude < (0.1 * static_cast<double>(source + 1)) + 0.05);
+		}
+
+		const auto& speakers = reader->info().channelSpeakers;
+		CHECK(speakers.has_value() == !layout.speakers.empty());
+		if (speakers)
+			CHECK(std::equal(layout.speakers.begin(), layout.speakers.end(), speakers->begin()));
+
+		// A seek and reads of a few frames give the same samples.
+		reader->seek(12345);
+		std::vector<float> part(100 * channels);
+		REQUIRE(reader->read(part.data(), 7) == 7);
+		REQUIRE(reader->read(part.data() + (7 * channels), 93) == 93);
+		CHECK(relativeError(part,
+				  {read.samples.begin() + static_cast<std::ptrdiff_t>(12345 * channels),
+					  read.samples.begin() + static_cast<std::ptrdiff_t>(12445 * channels)}) < 1e-6);
+
+		CHECK((head(path, 4096).find("GNUBASE_CHANNEL_ORDER") != std::string::npos) == layout.speakers.empty());
+	}
+}
+
+TEST_CASE(
+	"an Ogg Vorbis file with a channel order that isn't one of its channels has Vorbis's (#3117)", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string path = utf8(dir.path() / "comment.ogg");
+	test::Audio audio;
+	audio.channels = 3;
+	audio.sampleRate = 48000;
+	for (size_t frame = 0; frame < 9600; ++frame)
+		for (size_t c = 0; c < 3; ++c)
+			audio.samples.push_back(static_cast<float>(0.2 * static_cast<double>(c + 1) *
+				std::sin(2.0 * g_pi * 200.0 * static_cast<double>(frame) / 48000.0)));
+	for (const char* order : {"0 1 1", "0 1 7", "0,1,2", "0 1", "0 1 2 3 4 5", ""})
+	{
+		CAPTURE(order);
+		// The writer refuses such an order: the title's comment becomes the order's, which is as long.
+		const std::string comment = std::string("GNUBASE_CHANNEL_ORDER=") + order;
+		WriteOptions options;
+		options.format = AudioFormat::OggVorbis;
+		options.oggQuality = 8;
+		options.tags.emplace();
+		options.tags->title = std::string(comment.size() - 6, 'x');
+		writeFile(path, audio, options);
+		std::string bytes = allBytes(path);
+		const size_t at = bytes.find("TITLE=x");
+		REQUIRE(at != std::string::npos);
+		bytes.replace(at, comment.size(), comment);
+		const std::vector<size_t> pages = oggPages(bytes);
+		REQUIRE(at > pages.at(1));
+		REQUIRE(at + comment.size() < pages.at(2));
+		setGranule(bytes, pages.at(1), pages.at(2), 0); // for the checksum
+		writeBytes(path, bytes);
+
+		const auto reader = AudioFileReader::open(path);
+		CHECK(reader->info().channelSpeakers == std::array<uint32_t, 8>{1, 2, 4});
+		const test::Audio read = readAll(*reader);
+		REQUIRE(read.frames() == 9600);
+		for (const auto& [channel, source] : {std::pair<size_t, size_t>{0, 0}, {1, 2}, {2, 1}})
+		{
+			double sum = 0.0;
+			for (size_t frame = 1200; frame < 8400; ++frame) // 30 periods
+				sum += std::pow(static_cast<double>(read.samples[(frame * 3) + channel]), 2.0);
+			CHECK(std::abs(std::sqrt(sum / 3600.0) - (0.2 * static_cast<double>(source + 1))) < 0.05);
+		}
+	}
+}
+
+TEST_CASE("channels whose speakers aren't all known and different keep their order (#3117)", "[unit]")
+{
+	using Order = detail::ChannelOrder;
+	CHECK(detail::waveOrder({4, 1, 2, 0x10, 0x20, 8}, 6) == Order{1, 2, 0, 5, 3, 4});
+	CHECK(detail::waveOrder({4, 1, 2, 0x100}, 4) == Order{1, 2, 0, 3});
+	CHECK(detail::waveOrder({4, 1, 2, 0}, 4) == Order{0, 1, 2, 3});
+	CHECK(detail::waveOrder({4, 1, 2, 1, 2}, 5) == Order{0, 1, 2, 3, 4});
+	CHECK(detail::waveOrder({4, 1, 2, 8, 0x10, 0x20, 0x200, 0x400}, 9) == Order{0, 1, 2, 3, 4, 5, 6, 7, 8});
+	CHECK(!detail::vorbisSpeakers(0));
+	CHECK(!detail::vorbisSpeakers(9));
+
+	CHECK(detail::parseChannelOrder(detail::channelOrderText({2, 0, 1}), 3) == Order{2, 0, 1});
+	for (const char* text : {"", "0 1", "0 1 2 3", "0 1 1", "0 1 3", "0 1 -2", "0  1 2", " 0 1 2", "0 1 2 ", "0,1,2",
+			 "0 1 99999999999999999999999"})
+	{
+		CAPTURE(text);
+		CHECK(!detail::parseChannelOrder(text, 3));
 	}
 }
 
@@ -920,6 +1074,9 @@ TEST_CASE("formats and sample formats that can't be written are rejected", "[int
 	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.channels = 9; });
 	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.sampleRate = 384000.0; });
 	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.oggQuality = 11; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.channelOrder = {0}; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.channelOrder = {1, 1}; });
+	rejectOptions(AudioFormat::OggVorbis, [](WriteOptions& options) { options.channelOrder = {0, 2}; });
 	rejectOptions(AudioFormat::Flac, [](WriteOptions& options) { options.tags.emplace(); });
 	CHECK(!std::filesystem::exists(std::filesystem::u8path(path)));
 	WriteOptions noChannels;

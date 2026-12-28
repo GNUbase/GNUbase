@@ -1214,17 +1214,22 @@ TEST_CASE("mixdown Ogg Vorbis files have the surround channels in Vorbis's order
 	Session project;
 	constexpr float step = 0.1F; // each speaker's level is this much above the one before
 	const auto bus = project.addFormatTrack("5.1", step).second;
-	const Read read = readFile(
-		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}}));
+	const std::string path =
+		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}});
+	// The file has no order of its own, so AudioFileReader takes it for Vorbis's, L C R Ls Rs LFE, and gives
+	// L R C LFE Ls Rs (#3117).
+	std::ifstream stream(fs::u8path(path), std::ios::binary);
+	const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+	CHECK(bytes.find("GNUBASE_CHANNEL_ORDER") == std::string::npos);
+	const Read read = readFile(path);
 	REQUIRE(read.info.channels == 6);
-	const std::array<int, 6> sources{0, 2, 1, 4, 5, 3}; // L C R Ls Rs LFE in the project's L R C LFE Ls Rs
-	for (size_t channel = 0; channel < sources.size(); ++channel)
+	for (size_t channel = 0; channel < 6; ++channel)
 	{
 		INFO(channel);
 		double mean = 0.0;
 		for (size_t frame = 1000; frame < 5000; ++frame)
 			mean += read.samples[(frame * 6) + channel] / 4000.0;
-		CHECK(std::abs(mean - (63.0 / 1024.0) - ((sources.at(channel) + 1) * step)) < step / 4.0);
+		CHECK(std::abs(mean - (63.0 / 1024.0) - (static_cast<double>(channel + 1) * step)) < step / 4.0);
 	}
 }
 
@@ -2875,6 +2880,44 @@ TEST_CASE("After Export makes audio tracks in the 3D or Ambisonics format of the
 		const Json created = run(project.client, "project.get");
 		REQUIRE(created.at("tracks").size() == 1);
 		CHECK(formatOf(created.at("tracks").at(0).at("id")) == format);
+	}
+}
+
+TEST_CASE("After Export plays a surround Ogg Vorbis file on the speakers it was exported from (#3117)", "[integration]")
+{
+	Session project;
+	// Vorbis has 5.1 and 7.1. The others it takes for another layout with as many channels.
+	const std::string format =
+		GENERATE("LRC", "LRS", "LRC+LFE", "quadro", "5.0", "5.1", "7.0", "7.1", "5.0.2", "5.1.2", "6.0 cine", "1OA");
+	CAPTURE(format);
+	constexpr float step = 0.08F; // each speaker's level is this much above the one before
+	const auto [channel, bus] = project.addFormatTrack(format, step);
+	const Json range = {{"channels", {bus}}, {"start", 0}, {"end", 6000}};
+	Json parameters = range;
+	parameters.update({{"format", "ogg"}, {"oggQuality", 8}, {"afterExport", "createAudioTrack"}});
+	const Json placed = project.exportMixdown(parameters);
+	REQUIRE(placed.at("tracks").size() == 1);
+	const Json state = run(project.client, "project.get");
+	for (const Json& each : state.at("channels"))
+		if (each.at("track") == placed.at("tracks").at(0))
+		{
+			CHECK(each.at("format") == format);
+			run(project.client, "channel.set", {{"channel", each.at("id")}, {"output", bus}});
+		}
+	run(project.client, "channel.set", {{"channel", channel}, {"mute", true}});
+
+	Json played = range;
+	played["sampleFormat"] = "float32";
+	const Read read = readFile(project.exportedFile(played));
+	const auto channels = static_cast<size_t>(read.info.channels);
+	REQUIRE(channels == speakers(formatFromName(format).value_or(ChannelFormat::None)).size());
+	for (size_t c = 0; c < channels; ++c)
+	{
+		INFO(c);
+		double mean = 0.0;
+		for (size_t frame = 1000; frame < 5000; ++frame)
+			mean += read.samples[(frame * channels) + c] / 4000.0;
+		CHECK(std::abs(mean - (63.0 / 1024.0) - (static_cast<double>(c + 1) * step)) < step / 4.0);
 	}
 }
 
