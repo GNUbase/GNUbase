@@ -1553,9 +1553,14 @@ namespace gnubase::ui
 
 	void TrackList::setLayout(Json parameters)
 	{
+		const bool folds = parameters.contains("folded");
+		if (folds)
+			++m_foldsSent;
 		m_binding.send("trackLayout.set", std::move(parameters),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			[this, folds, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
+				if (!alive.expired() && folds)
+					--m_foldsSent;
 				// A set fails as a whole, e.g. for a track that another client removed before the list heard of it. The
 				// project keeps what it had, so the list shows that again (#1131).
 				if (!alive.expired() && !result.ok())
@@ -1590,8 +1595,10 @@ namespace gnubase::ui
 				heights[track] = height;
 		}
 		m_display.setOwnTrackHeights(std::move(heights));
+		// While changes of the list's own are on their way, this is from before the last of them, which replaces it in
+		// the engine too (#3191), or is that change itself.
 		const auto folded = layout.at("folded").get<std::set<uint64_t>>();
-		if (folded != m_folded)
+		if (m_foldsSent == 0 && folded != m_folded)
 		{
 			m_folded = folded;
 			hide();

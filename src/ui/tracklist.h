@@ -402,6 +402,7 @@ namespace gnubase::ui
 		std::vector<Row> m_tracks;                  // every track in the project's order
 		std::map<uint64_t, size_t> m_index;
 		std::set<uint64_t> m_folded;
+		int m_foldsSent = 0; // the list's own changes of the folded folders that the engine hasn't answered yet
 		std::set<uint64_t> m_filtered;                    // what the track visibility hides (#166)
 		engine::Json m_controls = engine::Json::object(); // ui.trackControls
 		engine::Json m_widths = engine::Json::object();   // ui.trackWidths
