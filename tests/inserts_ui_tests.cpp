@@ -2352,10 +2352,9 @@ TEST_CASE("the effect control panel and Side-Chain Routing panel set an effect's
 	CHECK(element(app, window, sourceRow + " .sidechain-row-pre").at("text") == "Post");
 	const auto offers = [&](uint64_t channel)
 	{
-		for (const Json& option : test::selectOptions(app, add, window))
-			if (option.at("value") == std::to_string(channel))
-				return true;
-		return false;
+		const Json options = test::selectOptions(app, add, window);
+		return std::any_of(options.begin(), options.end(),
+			[&](const Json& option) { return option.at("value") == std::to_string(channel); });
 	};
 	REQUIRE(app.waitUntil([&] { return !offers(kick.channel); }));
 	CHECK(offers(guitar.channel));
