@@ -52,6 +52,13 @@ starts of the segments to change, by default all; each returns the clip's segmen
 | `clip.quantizePitchSegments` | Moves them `amount` percent of the way to the nearest semitone, or pitch of a `scale` | pp. 676-677 |
 | `clip.straightenPitchSegments` | Sets how much of the curve is taken out, `amount` percent | p. 681 |
 | `clip.resetPitchSegments` | Takes back the pitch changes, the curve changes or both | p. 686 |
+| `clip.splitPitchSegments` | Splits the chosen segments that span frame `at` into two notes meeting there | p. 669 |
+| `clip.gluePitchSegments` | Joins one chosen segment to the next one (default) or with `direction` `previous` to the one before it, or several contiguous chosen segments into one; the first's edits stay | p. 670 |
+| `clip.deletePitchSegments` | Deletes them, so they play as their audio does | p. 670 |
+| `clip.resizePitchSegments` | Moves one segment's `start` and/or `end` in clip frames, stopping at the clip's bounds and its neighbours | p. 671 |
+
+Splitting, gluing and resizing recalculate a segment's `pitch` as the median of the audio's pitch over it and its
+`curve` from that, carrying the last value into gaps and beyond the audio the pieces covered.
 
 ## Playback
 
@@ -105,7 +112,8 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
 
 ## Not yet
 
-- Editing segments: splitting, gluing, deleting, and moving their starts and ends (pp. 668-671).
+- The sample editor's gestures for editing segments: splitting, gluing, deleting and moving their starts and ends
+  (pp. 668-671). The commands do them.
 - Tilting and rotating the pitch curve, and straightening a range of it (pp. 679-682).
 - Formant shift and volume of a segment (pp. 684-685).
 - Moving segments in time (pp. 682-683); the clip's free warp markers do it meanwhile.
@@ -128,9 +136,10 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
 `tests/pitchsegments_tests.cpp`: a pitch map that glides, whatever the blocks it is read in and after a seek; the map
 made of segments, alone and with transposition; the notes found with their curves, in a section, with undo; the job
 returned while it runs, cancelled, and refused by a removed clip and another project; moving with each snap mode,
-quantizing to semitones and scales; a render in tune and in time, the same on 1, 2 and 8 threads, transposed, flattened
-and reset, and an event without an edited note as it was; pitch edits through warp markers; saving and loading; segments
-following inserted silence; and segments from elsewhere refused. `tests/pitchsegments_ui_tests.cpp`: the Pitch section
-and the gestures, with the modifier keys. Segments of a conformed file are tested in `pool_tests.cpp`, Close Gaps (Time
-Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and
-harmony voices without them in `harmonyvoices_tests.cpp`.
+quantizing to semitones and scales; splitting, gluing, deleting and resizing segments with their pitches recalculated
+and their edits kept, bounded by their neighbours and the clip; a render in tune and in time, the same on 1, 2 and 8
+threads, transposed, flattened and reset, and an event without an edited note as it was; pitch edits through warp
+markers; saving and loading; segments following inserted silence; and segments from elsewhere refused.
+`tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys. Segments of a conformed
+file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`,
+merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.

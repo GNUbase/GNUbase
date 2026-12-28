@@ -41,6 +41,7 @@ namespace gnubase::engine
 	std::vector<ClipPitchSegment> pitchSegmentsFromJson(const Json& json, time::Samples length);
 
 	// clip.detectPitch (a job), clip.setPitchSegments, clip.getPitchSegments, clip.movePitchSegments,
-	// clip.quantizePitchSegments, clip.straightenPitchSegments and clip.resetPitchSegments.
+	// clip.quantizePitchSegments, clip.straightenPitchSegments, clip.resetPitchSegments, clip.splitPitchSegments,
+	// clip.gluePitchSegments, clip.deletePitchSegments and clip.resizePitchSegments.
 	void registerPitchSegmentCommands(ProjectModel& model, Engine& engine, Jobs& jobs);
 }
