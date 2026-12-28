@@ -2329,6 +2329,7 @@ namespace gnubase::engine
 				}
 			sequence->layer = channel.layer;
 			sequence->layerMuted = channel.layerMuted;
+			sequence->layerPedals = channel.layerPedals;
 			if (channel.layerOf >= 0)
 				sequence->layerSource = sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
 			if (channel.layerFeed)

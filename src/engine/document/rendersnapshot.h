@@ -479,6 +479,9 @@ namespace gnubase::engine
 		// A layer that the source's mute button or its disabled track silences: what the source's parts hold on it
 		// ends.
 		bool layerMuted = false;
+		// The pedals that the source's automation lanes play on such a layer, where it has no lane of its own for them:
+		// CC 64, 66 and 69, one bit per MIDI channel. None while layerMuted, which lets go of those that were played.
+		std::array<uint16_t, 3> layerPedals = {};
 		// Such a layer whose source has MIDI inserts for its parts or a mute lane that plays: the source's parts,
 		// modifiers and inserts as a channel of their own, later by the layer's delay too, whose notes and controllers
 		// pass layer's filter as they play. Its automation is the source's mute lane. Else the parts are in the

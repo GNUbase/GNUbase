@@ -953,6 +953,7 @@ namespace gnubase::engine
 		m_layerDirect = {};
 		m_layerFed = {};
 		m_fedPedals = {};
+		m_layerPedals = {};
 		m_injectedMpe.reset();
 		for (auto& held : m_assignedHeld)
 			held.reset();
@@ -2812,6 +2813,20 @@ namespace gnubase::engine
 				sequence.feeder->m_chasePending = m_layerMuted && !sequence.layerMuted;
 			}
 		}
+		if (sequence.layerMuted)
+		{
+			// The source's button mutes its automation lanes too, which leave the pedals as they are: those go up once,
+			// past the inserts as the lanes play them. The chase then sends where the layer's own parts have them.
+			m_direct.nextSource();
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (size_t control = 0; control < m_layerPedals.size(); ++control)
+					if ((m_layerPedals.at(control) & (1U << channel)) != 0)
+					{
+						m_direct.addEnd(controlAtRest(control, channel, 0));
+						m_chasePending = true;
+					}
+		}
+		m_layerPedals = sequence.layerPedals;
 		if (m_layerSource == nullptr)
 			return;
 		if (!sequence.feeder) // else what is played into the source comes through it

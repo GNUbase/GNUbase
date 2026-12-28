@@ -61,6 +61,10 @@ namespace gnubase::engine
 	// The notes of a part of a track that play, by id.
 	std::map<ObjectId, SourceNote> sourceNotes(const Project& project, const MidiPart& part);
 
+	// Whether a track's mute button, or that of a folder around it, mutes the track, and no mute lane overrides it, as
+	// the render snapshot plays it.
+	bool mutedByButton(const Project& project, ObjectId track);
+
 	// A track left the project: its layered instrument goes if it is the folder or the source, its layer if it is one.
 	// Whether anything changed.
 	bool layeredTrackRemoved(Project& project, ObjectId track);

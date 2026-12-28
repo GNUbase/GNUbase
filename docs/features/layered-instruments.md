@@ -84,7 +84,8 @@ holds it: the snapshot writes that into the lane (`liftPedal`), after it merged 
 
 The source's own mute button and its disabled state silence the layers. In the next block they end the notes and lift the
 pedals that the source's parts or lanes hold on them (`RenderChannel::layerMuted`, `MidiSequencer::endLayered`), as a
-MIDI track's strip does. Unmuted, the layers chase the controllers that went by, the pedals among them. A mute lane whose
+MIDI track's strip does. The pedals that its lanes play (`RenderChannel::layerPedals`) go up once, and the layer's own
+parts play theirs on from there. Unmuted, the layers chase the controllers that went by, the pedals among them. A mute lane whose
 Read is switched on during a note ends it where it mutes, too. A layer's mute, solo and disabled state are its
 track's, and a solo on the source or on any layer keeps the other layers' notes in place while the solo rules decide
 what is heard (the source feeds its layers).
@@ -94,7 +95,7 @@ what is heard (the source feeds its layers).
 `layered.split` gives each layer's track what the source does with its parts, as far as it fits:
 
 - **MIDI inserts:** those below the divider, which play the parts, before the layer's own there, whose automation lanes
-  move with them. Where not all of them fit in the four slots, those that are off stay away first, then the last ones.
+  and quick controls, also other tracks', move with them. Where not all of them fit in the four slots, those that are off stay away first, then the last ones.
   The layer's own bypass becomes own inserts that are off, as the source's still play.
 - **The articulation map**, if the track has none. Its key switches go past the inserts on any track, as they do on the
   layers ([midi-effects.md](midi-effects.md)).
@@ -106,8 +107,9 @@ what is heard (the source feeds its layers).
 The notes and controllers of the copies are on the source's MIDI channel, if it plays on one. `leftOut` names, for each
 track, what of this didn't fit, and where the track plays something else than the layer did: the filter's key and velocity
 ranges choose the notes before the inserts now, not after them, and own parts of the track go through the source's
-inserts and map, too. The layer's transposition and modifiers also come before the inserts. The source's modifiers, drum
-map and chord following only decide the filter, as for the file (see Files).
+inserts and map, too. The layer's transposition and modifiers also come before the inserts, and `leftOut` names the
+modifiers. The source's modifiers, drum map and chord following only decide the filter, as for the file (see Files), so
+`leftOut` names them, as well as a mute button or a disabled track that silences the source: the copies sound.
 
 ### Live input
 
@@ -133,7 +135,7 @@ on each layer, and an export of the group channel has the whole instrument; a MI
 
 The layered instruments are in GNUbase's entry of the project file (`layered`). The DAWproject part of the file holds
 the folder as a group track with the layers as instrument tracks in it, each with copies of the source's parts (the
-filter applied as the source plays the notes, and the notes transposed), so that other applications get the layer's
+filter applied as the source plays the notes, and the notes and their pressure transposed), so that other applications get the layer's
 notes; the source stays as a MIDI track next to them. A copy keeps the part's own velocity and transposition, but not the
 source track's modifiers, drum map or chord following, which only the filter's decision used; it is on the source's MIDI
 channel, if the source plays on one. The layers' tracks also get copies of the source's automation lanes that play them
@@ -166,8 +168,8 @@ MIDI track, has none, and they don't move the parameters of MIDI inserts ([modul
 `tests/layered_tests.cpp`: the folder, source and layers `layered.create` makes; every filter (key, velocity, channel,
 transposition and its limits) on a part's notes at the same samples, through the source's modifiers and the layers' own; filter changes, also while notes and a pedal are held (no note or pedal hangs); the mute button and solo; adding,
 moving, replacing and removing layers, each one undo step and undone and redone; `track.remove` and `track.removeEmpty`;
-`layered.split`, which gives the instruments the same messages through an insert, an articulation map and lanes, and what
-it leaves out; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
+`layered.split`, which gives the instruments the same messages through an insert, an articulation map and lanes, moves
+quick controls, with either rack bypassed and with a divider that makes room, and what it leaves out; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
 sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads; live input through the filters, its
 note-offs and pedals after a filter change, with the source muted and a layer removed; the source's inserts on its
 parts and its input, also with a layer's delay, a filter change, an insert that goes while a note is held and one that

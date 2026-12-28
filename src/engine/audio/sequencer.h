@@ -251,7 +251,8 @@ namespace gnubase::engine
 		// (graph::NodeKind::LayerInput), and the filter that what is played into the source passes on its way here.
 		std::shared_ptr<const MidiSequencer> layerSource;
 		InstrumentLayer layer;
-		bool layerMuted = false; // RenderChannel::layerMuted
+		bool layerMuted = false;                  // RenderChannel::layerMuted
+		std::array<uint16_t, 3> layerPedals = {}; // RenderChannel::layerPedals
 		// Such a layer whose source's parts play through its MIDI inserts or a mute lane (RenderChannel::layerFeed):
 		// what the source plays, which setSequence hands to feeder, a sequencer that plays it for this layer alone,
 		// and the points of the mute lane, or none. What feeder plays, the source's input among it, passes the filter
@@ -702,6 +703,7 @@ namespace gnubase::engine
 		const MidiSequencer* m_fedBy = nullptr;  // the MidiSequence::feeder of the last block
 		bool m_fedMuted = false;                 // MidiSequence::feedMute muted where the last block ended
 		bool m_layerMuted = false;               // MidiSequence::layerMuted of the last block
+		std::array<uint16_t, 3> m_layerPedals{}; // MidiSequence::layerPedals of the last block
 		std::shared_ptr<MidiSequencer> m_feeder; // command thread: MidiSequence::feeder while the layer needs it
 		bool m_feeds = false;                    // it is one: the source sends the slots' output events to the layer
 		graph::EventBuffer m_feedOut;            // what the feeder played in the block
