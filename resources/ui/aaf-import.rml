@@ -1,0 +1,74 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The AAF Import Options dialog (docs/features/aaf.md, reference manual pp. 1543-1545): app::AppUi opens it with the
+     path of the file. exchange-import.lua lists the tracks and sends aafFile.import. -->
+<rml>
+<head>
+	<title>AAF Import Options</title>
+	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script src="exchange-import.lua"/>
+	<script>
+		AafImport = createExchangeImport("aaf-import", gnubase.aafFile, function()
+			if AafImport.checked("-cursor") then
+				return "position", gnubase.transport.get().position
+			end
+			return AafImport.checked("-relative") and "absolute" or "timecode"
+		end, function(listed)
+			local text = gnubase.ui.translate{id="aaf.info", arguments={media=tostring(listed.media),
+				embedded=tostring(listed.embeddedMedia)}}
+			if listed.start then
+				text = gnubase.ui.translate{id="aaf.infoStart", arguments={start=listed.start,
+					fps=("%g"):format(listed.framesPerSecond)}} .. " " .. text
+			end
+			AafImport.element("-info").inner_rml = text
+			-- In a new project the events go to their own timecode: there is nothing to place them relative to.
+			if AafImport.document:HasAttribute("new-project") then
+				for _, id in ipairs{"-timecode", "-relative", "-cursor"} do
+					AafImport.element(id):SetAttribute("disabled", "")
+				end
+			end
+		end)
+	</script>
+</head>
+<body data-i18n-help="help.dialog.aafImport" onshow="AafImport.load(document)" data-i18n-document-title="aaf.importTitle">
+	<dialog class="exchange-dialog" id="aaf-import-dialog">
+		<div class="dialog-titlebar" data-i18n="aaf.importTitle"/>
+		<div class="exchange-tracks" id="aaf-import-tracks"/>
+		<div class="row">
+			<button id="aaf-import-select-all" onclick="AafImport.selectAll()" data-i18n="exchange.selectAllTracks"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="aaf-import-all-media"/>
+			<label for="aaf-import-all-media" data-i18n="exchange.importAllMedia"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="aaf-import-gain"/>
+			<label for="aaf-import-gain" data-i18n="exchange.clipGainAsAutomation"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="aaf-import-markers"/>
+			<label for="aaf-import-markers" data-i18n="exchange.videoMarkers"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="aaf-import-timecode" name="aaf-import-placement" value="timecode" checked=""/>
+			<label for="aaf-import-timecode" data-i18n="aaf.atAbsolute"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="aaf-import-relative" name="aaf-import-placement" value="relative"/>
+			<label for="aaf-import-relative" data-i18n="aaf.atRelative"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="aaf-import-cursor" name="aaf-import-placement" value="cursor"/>
+			<label for="aaf-import-cursor" data-i18n="aaf.atCursor"/>
+		</div>
+		<div class="row">
+			<label class="exchange-info" data-i18n="aaf.fileInfo"/>
+			<div id="aaf-import-info"/>
+		</div>
+		<div class="row">
+			<div class="exchange-message" id="aaf-import-message" data-i18n-user=""/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="aaf-import-ok" class="primary" onclick="AafImport.ok()" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>
