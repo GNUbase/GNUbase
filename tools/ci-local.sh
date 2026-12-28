@@ -29,7 +29,8 @@ if [ "${1:-}" = --wsl ]; then
 	source=$2 repository=$3 commit=$4
 	shift 4
 	mirror=$HOME/gnubase-ci/$(basename "$source")
-	export GIT_LFS_SKIP_SMUDGE=1 # as in CI: only the test data, the golden files, the fonts and the program icon come from Git LFS
+	# As in CI: only the test data, the golden files, the fonts and the program icon come from Git LFS.
+	export GIT_LFS_SKIP_SMUDGE=1
 	mkdir -p "$source/build/ci-local"
 	if ! { { [ -d "$mirror/.git" ] || git clone -q --no-checkout "$repository" "$mirror"; } && cd "$mirror" &&
 		git fetch -q --no-tags "$repository" "$commit" && git checkout -q --force --detach FETCH_HEAD &&
