@@ -2661,13 +2661,17 @@ namespace gnubase::engine
 			parameters;                   // the values set, by ModulatorParameter; the others are at their defaults
 		std::vector<ModulatorNode> nodes; // a shaper's, by position
 		ObjectId trigger = 0; // the MIDI or instrument track whose notes retrigger it, or 0 for its own track
+		// The side-chain sources of an Envelope Follower's or Sample & Hold's input (reference manual pp. 1075-1076):
+		// each a send from a channel, summed in this order. Empty: the track's own audio (Envelope Follower) or the
+		// Input parameter (Sample & Hold).
+		std::vector<SideChainSource> sideChain;
 		std::vector<ModulatorConnection> connections;
 
 		bool operator==(const Modulator& other) const
 		{
-			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, connections) ==
+			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, sideChain, connections) ==
 				std::tie(other.id, other.track, other.type, other.name, other.bypass, other.parameters, other.nodes,
-					other.trigger, other.connections);
+					other.trigger, other.sideChain, other.connections);
 		}
 	};
 

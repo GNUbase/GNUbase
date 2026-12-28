@@ -5403,6 +5403,12 @@ namespace gnubase::engine
 			for (auto& [id, slot] : project.slots)
 				if (lower(slot.sideChain))
 					context.emit("plugin.changed", {{"slot", toJson(slot)}});
+			// The modulators' side-chain levels come down to it too (#187, pp. 1075-1076).
+			bool modulatorsLowered = false;
+			for (Modulator& modulator : project.modulators)
+				modulatorsLowered = lower(modulator.sideChain) || modulatorsLowered;
+			if (modulatorsLowered)
+				context.emit("modulators.changed", {{"modulators", modulatorsJson(project)}});
 			for (auto& [id, channel] : project.channels)
 			{
 				const Channel before = channel;

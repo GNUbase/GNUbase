@@ -37,6 +37,7 @@ namespace gnubase::engine
 		std::array<double, g_modulatorParameters> values{}; // by ModulatorParameter
 		std::vector<ModulatorNode> nodes;
 		std::vector<int64_t> triggers; // the note starts that retrigger it (RenderModulator::triggers)
+		int sideChainPort = -1; // its side-chain input's port on the channel's node, or -1 for the track's own audio
 	};
 
 	// A parameter of the channel that modulators move.
@@ -87,17 +88,34 @@ namespace gnubase::engine
 	public:
 		ModulationPlayer();
 
-		// Changes a block's automation events (AutomationPlayer::play): the ones of the plan's targets are the values
-		// that the modulation moves, and events with the moved values replace them, every g_modulationInterval frames.
-		// automation: what plays, with the plan; its revision tells a new one. slots and delays: as for
-		// AutomationPlayer::play; a target whose audio arrives late gets the signal of that many frames ago.
-		// processors: the source and the slots' plugins, in the order of slots, whose parameters get their moved values
-		// again when graph::Processor::settingsSerial says so. fresh: the channel's first block, in which nothing
-		// glides, as the fader has no value yet.
+		// The pass before the source renders. It changes a block's automation events (AutomationPlayer::play): the
+		// ones of the plan's targets are the values that the modulation moves, and events with the moved values
+		// replace them, every g_modulationInterval frames. automation: what plays, with the plan; its revision tells
+		// a new one. slots and delays: as for AutomationPlayer::play; a target whose audio arrives late gets the
+		// signal of that many frames ago. processors: the source and the slots' plugins, in the order of slots, whose
+		// parameters get their moved values again when graph::Processor::settingsSerial says so. sideChain,
+		// sideChainCount: the channel's node's side-chain input buses, which arrive with the block and which a
+		// side-chained Envelope Follower or Sample & Hold takes its input from. The events for the source (source)
+		// go to it, which takes them in this block. fresh: the channel's first block, in which nothing glides, as
+		// the fader has no value yet. The modulators that take the track's own audio run in processLate, after the
+		// source rendered.
 		void process(const ChannelAutomation& automation, bool fresh, const graph::TransportBlock& transport,
+			const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames, double sampleRate,
+			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+			const AutomationDelays& delays, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
+		// The pass after the source rendered: the followers that take the track's own audio (audio, audioChannels),
+		// together with what they move. Their targets behind the source get their events in this block — the audio
+		// they hear is already late by the source's latency, so those targets need delays.pre less — and those on
+		// the source go to `source` with the next block, their offsets inside it. sourceEvents: the block's source
+		// events, which the late targets are moved around (the source has taken them already). fresh: as in
+		// process.
+		void processLate(const ChannelAutomation& automation, const graph::TransportBlock& transport,
+			const float* const* audio, int audioChannels, const graph::AudioBus* sideChain, int sideChainCount,
 			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
 			const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
-			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+			const graph::EventBuffer& sourceEvents, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
 
 	private:
 		// A modulator's state from step to step.
@@ -112,8 +130,9 @@ namespace gnubase::engine
 			int64_t cycle = 0;              // Random and Sample & Hold: the cycle whose value they hold
 			double from = 0.5;              // Random's drift
 			double to = 0.5;
-			double output = 0.0; // 0 to 1
-			int64_t since = 0;   // the frame it started at (Step::begin), and its output there, which it has before
+			double output = 0.0;   // 0 to 1
+			double envelope = 0.0; // an Envelope Follower's smoothed level
+			int64_t since = 0;     // the frame it started at (Step::begin), and its output there, which it has before
 			double first = 0.0;
 		};
 		// The outputs of a step, each at its modulator's index in m_states.
@@ -121,6 +140,7 @@ namespace gnubase::engine
 		{
 			int64_t begin = 0; // counted in the frames processed
 			uint32_t frames = 0;
+			int64_t position = 0; // the project position of its first frame (run)
 			std::array<double, g_maxModulators> outputs{};
 		};
 		struct Moved
@@ -143,10 +163,23 @@ namespace gnubase::engine
 			const ChannelAutomation& automation, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept;
 		static double play(const PlayedModulator& modulator, const std::array<double, g_modulatorParameters>& values,
 			State& state, const graph::TransportBlock& transport, uint32_t at, int64_t position, uint32_t frames,
+			double sampleRate, double input) noexcept;
+		// Runs the modulators of the pass before the source over the block, step by step, and makes the block's
+		// steps. sideChain, sideChainCount: the channel's node's side-chain buses, for the modulators that take an
+		// audio input from one.
+		void run(const ModulationPlan& plan, const graph::TransportBlock& transport, const graph::AudioBus* sideChain,
+			int sideChainCount, uint32_t frames, double sampleRate) noexcept;
+		// Runs the modulators of the pass after the source over the block's steps, which run made. audio,
+		// audioChannels: the channel's node's audio after the source rendered, for the followers that take it as their
+		// input.
+		void runLate(const ModulationPlan& plan, const graph::TransportBlock& transport, const float* const* audio,
+			int audioChannels, const graph::AudioBus* sideChain, int sideChainCount, uint32_t frames,
 			double sampleRate) noexcept;
-		// Runs the modulators over the block, step by step.
-		void run(const ModulationPlan& plan, const graph::TransportBlock& transport, uint32_t frames,
-			double sampleRate) noexcept;
+		// Moves the targets of one pass around their events and puts the moved values out. late: the pass after the
+		// source; sourceEvents: the block's source events, which the late pass's source targets are moved around.
+		void moveTargets(const ModulationPlan& plan, const Buffers& buffers, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays, uint32_t frames,
+			const graph::EventBuffer& sourceEvents, bool late) noexcept;
 		// Follows a target's events over a block of frames frames, delay frames after the steps, and puts out the moved
 		// values.
 		void move(const ModulationPlan& plan, size_t index, int key, const graph::EventBuffer& events, uint32_t frames,
@@ -162,14 +195,20 @@ namespace gnubase::engine
 		size_t stepAt(int64_t frame) const noexcept;
 
 		uint64_t m_revision = 0;
-		bool m_fresh = false; // process's fresh, until a block with frames
+		bool m_fresh = false; // process's fresh, until a block with frames (processLate ends it)
 		int64_t m_idle = 0;   // frames since playback stopped, for modulators in sync with the project
 		std::array<State, g_maxModulators> m_states{};
 		std::array<size_t, g_maxModulators> m_running{}; // the index in m_states of each of the plan's modulators
+		// The modulators of the pass after the source, by their index in the plan: the followers that take the
+		// track's own audio, and the modulators they move (take).
+		std::array<bool, g_maxModulators> m_late{};
+		// The targets moved in the pass after the source, by their index in m_moved: those a late modulator moves.
+		std::array<bool, g_maxModulatorConnections> m_targetLate{};
 		// ponytail: the last 4096 steps, 5 s at 48 kHz or half of that with blocks of 32 frames, for later audio the
 		// oldest one; sized by the delays if a path is ever later than that.
 		std::vector<Step> m_steps;
 		uint64_t m_stepCount = 0; // all there were
+		uint64_t m_blockStep = 0; // the first of the last block's steps (run)
 		int64_t m_end = 0;        // the frames processed
 		std::array<Moved, g_maxModulatorConnections> m_moved{};
 		size_t m_movedCount = 0;
