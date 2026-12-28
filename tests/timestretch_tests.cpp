@@ -799,8 +799,8 @@ TEST_CASE("audio shorter than a window stretches offline", "[unit]")
 			stretcher.study(&in, frames, true);
 			stretcher.process(&in, frames, true);
 			std::vector<float> output(1000);
-			float* const out = output.data();
-			const size_t got = stretcher.retrieve(&out, std::min(stretcher.available(), output.size()));
+			const std::vector<float*> out{output.data()};
+			const size_t got = stretcher.retrieve(out.data(), std::min(stretcher.available(), output.size()));
 			CHECK(got >= frames);
 			CHECK(std::all_of(output.begin(), output.end(), [](float sample) { return std::isfinite(sample); }));
 		}
