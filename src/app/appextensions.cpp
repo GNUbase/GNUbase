@@ -422,5 +422,12 @@ namespace gnubase::app
 			[this](ui::Window& window, const ProcessTarget& target) { changeExtensions(window, target, ""); });
 		m_extensionSubscriptions.push_back(m_binding.on(
 			"job.finished", [this](const engine::Event& event) { extensionJobEnded(event.data.at("job")); }));
+		m_extensionSubscriptions.push_back(m_binding.on("project.reset",
+			[this](const engine::Event&)
+			{
+				// Ids of the project before, which the new one may use for other things.
+				m_leftExtension.clear();
+				m_wantedExtension = 0;
+			}));
 	}
 }
