@@ -1119,10 +1119,10 @@ namespace gnubase::engine
 		};
 		void writeRouteSwitches(Project& project, CommandContext& context, ObjectId owner,
 			const RouteSwitches& switches, const Json& transport);
-		// The same for bus.set's pre, eq, strip and directRouting keys (#2339, #108): sections and actives are the
-		// bus's before the command.
+		// The same for bus.set's volume, pre, eq, strip and directRouting keys (#2339, #108): before and its sections
+		// and actives are the bus's before the command.
 		void writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
-			const ChannelSections& sections, uint8_t actives);
+			const Bus& before, const ChannelSections& sections, uint8_t actives);
 		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
 		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the

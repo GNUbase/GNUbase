@@ -642,6 +642,7 @@
 	"studioSetup.mackieDeviceName": "Mackie Control {number}",
 	"studioSetup.mackieRemoveDevice": "Gerät entfernen",
 	"studioSetup.mackieResetDevice": "Gerät zurücksetzen",
+	"studioSetup.relayClick": "Relais-Klick",
 	"studioSetup.max127": "Max (127)",
 	"studioSetup.memberChannels": "Notenkanäle",
 	"studioSetup.midiActivity": "MIDI-Aktivität",

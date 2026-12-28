@@ -3398,7 +3398,7 @@ namespace gnubase::engine
 				// turn it on.
 				const RenderBus none;
 				const RenderBus& renderBus = bus != snapshot.busses.end() ? *bus : none;
-				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus);
+				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus, snapshot.maxVolume);
 				if (kept != m_channelStates.end())
 					for (PlayedLane& lane : automation->lanes)
 						for (const PlayedLane& old : state->automation.latest().lanes)

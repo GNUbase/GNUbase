@@ -170,7 +170,8 @@ namespace
 			strips.erase(std::remove_if(strips.begin(), strips.end(),
 							 [](const Bytes& message)
 							 {
-								 return message[0] == 0xF0 || (message[0] == 0xB0 && message[1] >= 64) ||
+								 return message[0] == 0xF0 || message[0] == 0xD0 ||
+									 (message[0] == 0xB0 && message[1] >= 64) ||
 									 (message[0] == 0x90 && message[1] >= 40);
 							 }),
 				strips.end());
@@ -190,7 +191,7 @@ namespace
 		void take(const std::vector<Bytes>& messages)
 		{
 			for (const Bytes& message : messages)
-				if (message[0] == 0xF0)
+				if (message[0] == 0xF0 && message.size() > 6 && message[5] == 0x12)
 				{
 					// F0 00 00 66 <model> 12 <offset> <text> F7
 					for (size_t i = 7; i + 1 < message.size(); ++i)
@@ -934,7 +935,7 @@ TEST_CASE("the Mackie Control's V-pots set the sends of the selected channel and
 	CHECK(unit.look().leds.at(41) == 1); // it blinks
 	unit.press({g_shift, 41});
 	CHECK(list(client).at("item") == 1);
-	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/03");
+	CHECK(unit.look().upper() == "FX Send2         Level                        Page:01/04");
 	unit.turn(2, -8);
 	CHECK(unit.value(2, sendOf("sendLevel", 2)) < before);
 	CHECK(unit.value(0, sendOf("sendLevel", 2)) == Approx(before));
@@ -1457,8 +1458,230 @@ TEST_CASE("the Mackie Control's function buttons run their user commands", "[uni
 			{message(0x90, 0, 78, 127), message(0x90, 0, 51, 127), message(0x90, 0, 72, 127), message(0x90, 0, 73, 127),
 				message(0x90, 0, 97, 127), message(0x90, 0, 100, 127), message(0x90, 0, 97, 127)}));
 	CHECK(announced() ==
-		std::vector<std::string>{"window.mixer", "window.channelSettings", "file.save", "file.revert",
+		std::vector<std::string>{"window.mixer", "window.channelSettingsToggle", "file.save", "file.revert",
 			"track.selectNext", "zoom.inVertically"});
+}
+
+TEST_CASE("the Mackie Control's master fader follows the main mix bus's volume automation", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const Json project = run(client, "project.get");
+	ObjectId bus = 0;
+	for (const Json& each : project.at("busses"))
+		if (each.at("mainMix") == true)
+			bus = each.at("id").get<ObjectId>();
+	REQUIRE(bus != 0);
+	const double maximum = project.at("maxVolume").get<double>();
+	const Json volume = {{"type", "volume"}};
+	run(client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"bus", bus}, {"target", volume}}).at("lane").at("id").get<ObjectId>();
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -20.0}, {"shape", "step"}}}}});
+	const auto masterFader = [&](double decibels)
+	{
+		const int at = static_cast<int>(std::lround(volumePosition(decibels, maximum) * 16383));
+		return Bytes{0xE8, at & 0x7F, at >> 7};
+	};
+	run(client, "mackieControl.reset", {{"device", unit.id}});
+	std::vector<Bytes> sent = unit.sent();
+	CHECK(std::find(sent.begin(), sent.end(), masterFader(-20.0)) != sent.end());
+	// The lane is also what automation.values announces for the bus.
+	bool announced = false;
+	const Json values = run(client, "automation.values");
+	for (const Json& each : values.at("channels"))
+		if (each.value("bus", ObjectId{0}) == bus)
+			for (const Json& value : each.at("values"))
+				if (value.at("target") == volume)
+					announced = value.at("value") == -20.0;
+	CHECK(announced);
+	// When the lane stops reading, the static volume comes back.
+	run(client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	run(client, "mackieControl.reset", {{"device", unit.id}});
+	sent = unit.sent();
+	const int at = static_cast<int>(std::lround(volumePosition(0.0, maximum) * 16383));
+	CHECK(std::find(sent.begin(), sent.end(), Bytes{0xE8, at & 0x7F, at >> 7}) != sent.end());
+}
+
+TEST_CASE("the Mackie Control's level meters and SIGNAL LEDs follow the signal", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	run(client, "channel.set", {{"channel", unit.channels[0].channel}, {"monitor", true}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 60},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 9600}});
+	const Json measured =
+		run(client, "meter.get", {{"channels", Json::array({unit.channels[0].channel})}}).at("channels").at(0);
+	REQUIRE(measured.at("peak").at(0).is_number());
+	run(client, "mackieControl.reset", {{"device", unit.id}});
+	const std::vector<Bytes> all = std::exchange(unit.received, {});
+	run(client, "transport.stop");
+	const auto has = [&all](const Bytes& expected) { return std::find(all.begin(), all.end(), expected) != all.end(); };
+	// The SIGNAL LED is driven by the channel pressure meter message; the channel without a signal stays at 0.
+	int level0 = -1;
+	int level1 = -1;
+	for (const Bytes& message : all)
+		if (message.size() == 2 && message[0] == 0xD0)
+		{
+			if ((message[1] >> 4) == 0)
+				level0 = message[1] & 0x0F;
+			if ((message[1] >> 4) == 1)
+				level1 = message[1] & 0x0F;
+		}
+	CHECK(level0 > 0);
+	CHECK(level1 == 0);
+	// The hardware meters show in the displays only with SHIFT and SMPTE/BEATS: the channel meter mode has bit 2.
+	CHECK(has({0xF0, 0x00, 0x00, 0x66, 0x14, 0x21, 0x01, 0xF7}));
+	CHECK(has({0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x01, 0xF7}));
+	unit.received.clear();
+	unit.press({g_shift, 53});
+	const std::vector<Bytes> on = std::exchange(unit.received, {});
+	CHECK(std::find(on.begin(), on.end(), Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x05, 0xF7}) != on.end());
+	unit.press({g_shift, 53});
+	const std::vector<Bytes> off = std::exchange(unit.received, {});
+	CHECK(std::find(off.begin(), off.end(), Bytes{0xF0, 0x00, 0x00, 0x66, 0x14, 0x20, 0, 0x01, 0xF7}) != off.end());
+}
+
+TEST_CASE("the Mackie Control's Relay Click clicks the device on main transport buttons", "[unit]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const auto clicked = [&](int note)
+	{
+		const std::vector<Bytes> all = std::exchange(unit.received, {});
+		const Bytes expected{0xF0, 0x00, 0x00, 0x66, 0x14, 0x0A, note, 0xF7};
+		return std::find(all.begin(), all.end(), expected) != all.end();
+	};
+	run(client, "mackieControl.set", {{"device", unit.id}, {"relayClick", true}});
+	unit.received.clear();
+	unit.press({93});
+	CHECK(clicked(93));
+	unit.press({95});
+	CHECK(clicked(95));
+	unit.press({86}); // CYCLE is not a main transport button
+	CHECK(!clicked(86));
+	run(client, "mackieControl.set", {{"device", unit.id}, {"relayClick", false}});
+	unit.received.clear();
+	unit.press({94});
+	CHECK(!clicked(94));
+}
+
+TEST_CASE("the Mackie Control's user commands support Smart Switch Delay", "[unit]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	const Json commands = Json::array({{{"button", "F1"},
+		{"target",
+			{{"type", "command"}, {"command", "transport.toggle"}, {"parameters", {{"setting", "metronome"}}}}}}});
+	run(client, "mackieControl.set", {{"device", unit.id}, {"commands", commands}, {"smartSwitchDelay", 300}});
+	const auto metronome = [&] { return run(client, "transport.get").at("metronome").get<bool>(); };
+	const bool before = metronome();
+	// A short press stays switched when released.
+	inputAt(client, 1000.0, Json::array({message(0x90, 0, 54, 127)}));
+	CHECK(metronome() != before);
+	inputAt(client, 1100.0, Json::array({message(0x80, 0, 54, 0)}));
+	CHECK(metronome() != before);
+	// A press held at least the delay switches back on release.
+	inputAt(client, 2000.0, Json::array({message(0x90, 0, 54, 127)}));
+	CHECK(metronome() == before);
+	inputAt(client, 2500.0, Json::array({message(0x80, 0, 54, 0)}));
+	CHECK(metronome() != before);
+	// With the delay off, a release never switches back.
+	run(client, "mackieControl.set", {{"device", unit.id}, {"smartSwitchDelay", 0}});
+	inputAt(client, 3000.0, Json::array({message(0x90, 0, 54, 127)}));
+	CHECK(metronome() == before);
+	inputAt(client, 5000.0, Json::array({message(0x80, 0, 54, 0)}));
+	CHECK(metronome() == before);
+}
+
+TEST_CASE("the Mackie Control's SHIFT and LAST page switches all sends", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "parameter.set",
+		{{"channel", unit.channels[0].channel}, {"target", sendOf("sendOn", 1)}, {"value", 1.0}, {"held", false}});
+	run(client, "parameter.set",
+		{{"channel", unit.channels[0].channel}, {"target", sendOf("sendOn", 2)}, {"value", 1.0}, {"held", false}});
+	unit.press({g_shift, 41});
+	CHECK(list(client).at("mode") == "channelSends");
+	unit.press({49});
+	unit.press({49});
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 9) == "All Sends");
+	unit.turn(0, -1);
+	CHECK(unit.value(0, sendOf("sendOn", 1)) == 0.0);
+	CHECK(unit.value(0, sendOf("sendOn", 2)) == 0.0);
+	CHECK(unit.value(0, sendOf("sendOn", 16)) == 0.0);
+	unit.turn(0, 1);
+	CHECK(unit.value(0, sendOf("sendOn", 1)) == 1.0);
+	CHECK(unit.value(0, sendOf("sendOn", 16)) == 1.0);
+	CHECK(unit.value(1, sendOf("sendOn", 1)) == 0.0);
+}
+
+TEST_CASE("the Mackie Control's SHIFT and SENDS set the cue sends", "[integration]")
+{
+	Unit unit(2);
+	Client& client = *unit.client;
+	run(client, "cue.add", {{"name", "Cue A"}});
+	unit.press({g_shift, 76});
+	CHECK(list(client).at("mode") == "cueSends");
+	CHECK(unit.look().upper().substr(0, 5) == "Cue A");
+	CHECK(unit.look().upper().substr(17, 5) == "Level");
+	const auto cue = [&](const TestTrack& track, int slot)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == track.channel)
+				for (const Json& send : channel.at("cueSends"))
+					if (send.at("cue") == slot)
+						return send;
+		return Json();
+	};
+	unit.turn(0, -8);
+	CHECK(cue(unit.channels[0], 1).at("level").get<double>() < 0.0);
+	CHECK(cue(unit.channels[1], 1).at("level").get<double>() == 0.0);
+	unit.press({49});
+	CHECK(unit.look().upper().substr(17, 6) == "Enable");
+	unit.turn(0, 1);
+	CHECK(cue(unit.channels[0], 1).at("on") == true);
+	unit.turn(0, -1);
+	CHECK(cue(unit.channels[0], 1).at("on") == false);
+	unit.press({49});
+	unit.turn(0, 1);
+	CHECK(cue(unit.channels[0], 1).at("preFader") == true);
+	unit.press({49});
+	unit.turn(0, 8);
+	CHECK(cue(unit.channels[0], 1).at("pan").get<double>() > 0.0);
+	unit.press({49});
+	unit.turn(0, 1);
+	CHECK(cue(unit.channels[0], 1).at("on") == true);
+	unit.turn(0, -1);
+	CHECK(cue(unit.channels[0], 1).at("on") == false);
+	// SHIFT and SENDS again goes on to the next cue send.
+	unit.press({g_shift, 76});
+	CHECK(list(client).at("item") == 1);
+}
+
+TEST_CASE("the Mackie Control's SCRUB button jogs playback with the wheel", "[integration]")
+{
+	Unit unit(1);
+	Client& client = *unit.client;
+	run(client, "project.set", {{"sampleRate", 48000}});
+	unit.press({101});
+	CHECK(unit.look().leds.at(101) == 127);
+	inputAt(client, 1000.0, Json::array({message(0xB0, 0, 60, 4)}));
+	CHECK(run(client, "transport.get").at("playing") == true);
+	CHECK(run(client, "transport.get").at("position") == 24000);
+	run(client, "mackieControl.refresh", {{"time", 2000.0}});
+	CHECK(run(client, "transport.get").at("playing") == false);
+	unit.press({101});
+	CHECK(unit.look().leds.at(101) == 0);
+	inputAt(client, 3000.0, Json::array({message(0xB0, 0, 60, 1)}));
+	CHECK(run(client, "transport.get").at("playing") == false);
 }
 
 TEST_CASE("the Mackie Control's time display follows playback on its own", "[integration]")

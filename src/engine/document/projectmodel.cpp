@@ -1070,6 +1070,13 @@ namespace gnubase::engine
 		AutomationTarget busAutomationTarget(const Project& project, const Bus& bus, const Json& json)
 		{
 			AutomationTarget target;
+			if (json.at("type") == "volume")
+			{
+				for (const auto& [key, value] : json.items())
+					require(key == "type", "target." + key + " doesn't apply to a bus's lane");
+				target.type = AutomationTargetType::Volume;
+				return target;
+			}
 			if (json.at("type") == "plugin")
 			{
 				const ConstInsertChain chain = insertChain(project, bus.id);
@@ -1089,8 +1096,8 @@ namespace gnubase::engine
 				return target;
 			}
 			require(json.at("type") == "strip",
-				"a bus has lanes of strip parameters, its plugins' parameters and direct routing switches only: "
-				"target.type must be strip, plugin or directRoute");
+				"a bus has lanes of volume, strip parameters, its plugins' parameters and direct routing switches "
+				"only: target.type must be volume, strip, plugin or directRoute");
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
@@ -6440,12 +6447,19 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
-		const ChannelSections& sections, uint8_t actives)
+		const Bus& before, const ChannelSections& sections, uint8_t actives)
 	{
 		if (!writesAutomation(project))
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
 		const Json transport = context.call("transport.get");
+		if (parameters.contains("volume"))
+		{
+			AutomationWrite write;
+			write.before = before.volume;
+			writeAutomationPoint(project, context, id, {AutomationTargetType::Volume, 0, 0, 0, 0},
+				findBus(project, id).volume, transport, write);
+		}
 		writeChangedSections(project, context, id, sections, findBus(project, id).sections, transport);
 		if (!parameters.contains("directRouting"))
 			return;
@@ -6467,7 +6481,10 @@ namespace gnubase::engine
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
 		for (const auto& [laneId, lane] : project.automation)
-			if (lane.bus == id && parameters.contains(stripKey(lane.target.parameter)))
+			if (lane.bus == id &&
+				(lane.target.type == AutomationTargetType::Volume
+						? parameters.contains("volume")
+						: parameters.contains(stripKey(lane.target.parameter))))
 				releaseAutomationLane(project, context, id, lane.target);
 	}
 
@@ -9113,9 +9130,9 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter, every "
-				"parameter of the plugins in its slots and every switch of directRouting writes while playback runs as "
-				"the lane's write does, one without a "
+				"writeAutomation is the bus's Write Automation (W): while it is on, its volume, every section "
+				"parameter, every parameter of the plugins in its slots and every switch of directRouting writes "
+				"while playback runs as the lane's write does, one without a "
 				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
 				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
 				"channel.set. "
@@ -9142,10 +9159,11 @@ namespace gnubase::engine
 				const Bus& before = findBus(project, id);
 				const ChannelSections sections = before.sections;
 				const uint8_t actives = before.directRouting.actives;
+				const Bus beforeBus = before;
 				Json result = setBus(project, context);
-				// A section parameter changed while playback runs is written as a point of its lane's write pass,
-				// as channel.set does, and the control released ends the pass in touch mode (#2339).
-				writeChangedBusAutomation(project, context, parameters, sections, actives);
+				// A section parameter or the volume changed while playback runs is written as a point of its lane's
+				// write pass, as channel.set does, and the control released ends the pass in touch mode (#2339).
+				writeChangedBusAutomation(project, context, parameters, beforeBus, sections, actives);
 				if (parameters.value("released", false))
 					releaseChangedBusAutomation(project, context, parameters);
 				// Write turned off punches out the passes it wrote.
@@ -10382,7 +10400,8 @@ namespace gnubase::engine
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
-				"of strip parameters, of the parameters of the plugins in its slots (target.type plugin, target.slot "
+				"of its fader's volume (target.type volume, in dB), of strip parameters, of the parameters of the "
+				"plugins in its slots (target.type plugin, target.slot "
 				"and target.parameter, as parameter.list names them; a top-level bus has slots, #3045) and, on a "
 				"top-level output bus, of its direct routing switches (directRoute): its pre, equalizer and strip "
 				"sections (target.type strip and target.parameter); the lane has track 0 and bus set, and plays on "
@@ -10447,8 +10466,9 @@ namespace gnubase::engine
 			const AutomationLane& lane =
 				find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const bool volume = lane.target.type == AutomationTargetType::Volume;
-			const bool trim = parameters.contains("trim") ? parameters.at("trim").get<bool>()
-														  : volume && inTrimMode(project.trackById.at(lane.track));
+			const bool trim = parameters.contains("trim")
+				? parameters.at("trim").get<bool>()
+				: volume && lane.bus == 0 && inTrimMode(project.trackById.at(lane.track));
 			require(!trim || volume, "only volume lanes have a trim curve");
 			return trim;
 		};

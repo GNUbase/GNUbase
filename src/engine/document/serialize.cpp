@@ -2580,11 +2580,11 @@ namespace gnubase::engine
 					[&lane](const Bus& each) { return each.id == lane.bus; });
 				if (bus == project.busses.end())
 					throw std::invalid_argument(name + " is on no bus");
-				if (const Json& type = item.at("target").at("type");
-					type != "strip" && type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
+				if (const Json& type = item.at("target").at("type"); type != "volume" && type != "strip" &&
+					type != "plugin" && !(type == "directRoute" && hasHardwareRouting(*bus)))
 					throw std::invalid_argument(name +
-						" is on a bus but its target isn't a strip parameter, a plugin parameter or one of its "
-						"direct routing switches");
+						" is on a bus but its target isn't the bus's volume, a strip parameter, a plugin parameter or "
+						"one of its direct routing switches");
 			}
 			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
 			{
@@ -2629,8 +2629,8 @@ namespace gnubase::engine
 			case AutomationTargetType::Pan:
 			case AutomationTargetType::PanLeft:
 			case AutomationTargetType::PanRight:
-				// A VCA fader has a volume without audio, as automationLane.add allows.
-				fits = project.channels.at(track.channel).format != ChannelFormat::None ||
+				// A VCA fader has a volume without audio, as automationLane.add allows; a bus has its volume.
+				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None ||
 					(track.type == TrackType::Vca && lane.target.type == AutomationTargetType::Volume);
 				minimum = lane.target.type == AutomationTargetType::Volume ? g_minChannelVolume : -1.0;
 				maximum = lane.target.type == AutomationTargetType::Volume ? project.maxVolume : 1.0;

@@ -3156,6 +3156,7 @@
 	"studioSetup.mackieDeviceName": "Mackie Control {number}",
 	"studioSetup.mackieRemoveDevice": "Remove Device",
 	"studioSetup.mackieResetDevice": "Reset Device",
+	"studioSetup.relayClick": "Relay Click",
 	"studioSetup.max127": "Max (127)",
 	"studioSetup.maxValue": "Max. Value",
 	"studioSetup.maxValueInvalid": "Max. Value must be a whole number from 1 to 16383",

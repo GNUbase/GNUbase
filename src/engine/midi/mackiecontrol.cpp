@@ -34,6 +34,7 @@ namespace gnubase::engine::midi
 		constexpr double g_valueTime = 2000.0; // ms: how long the display shows a value that was just changed
 		constexpr double g_windSpeed = 4.0;   // REWIND and FAST FWD wind as the transport bar's buttons do: a second at
 		constexpr double g_windDelay = 300.0; // once, and while held after this many ms, this many seconds a second
+		constexpr double g_jogRelease = 300.0; // ms: the jog wheel's playback goes on this long after it last moved
 
 		void require(bool condition, const std::string& message)
 		{
@@ -82,8 +83,10 @@ namespace gnubase::engine::midi
 			static const Json device =
 				objectSchema({{"id", {{"type", "integer"}, {"minimum", 1}}}, {"name", {{"type", "string"}}},
 								 {"input", {{"type", "string"}}}, {"output", {{"type", "string"}}},
-								 {"autoSelect", {{"type", "boolean"}}}, {"commands", commandsSchema()}},
-					{"id", "name", "input", "output", "autoSelect", "commands"});
+								 {"autoSelect", {{"type", "boolean"}}}, {"relayClick", {{"type", "boolean"}}},
+								 {"smartSwitchDelay", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
+								 {"commands", commandsSchema()}},
+					{"id", "name", "input", "output", "autoSelect", "relayClick", "smartSwitchDelay", "commands"});
 			static const Json schema = {{"type", "array"}, {"maxItems", g_maxDevices}, {"items", device}};
 			return schema;
 		}
@@ -91,7 +94,8 @@ namespace gnubase::engine::midi
 		Json deviceToJson(const Device& device)
 		{
 			return {{"id", device.id}, {"name", device.name}, {"input", device.input}, {"output", device.output},
-				{"autoSelect", device.autoSelect}, {"commands", device.commands}};
+				{"autoSelect", device.autoSelect}, {"relayClick", device.relayClick},
+				{"smartSwitchDelay", device.smartSwitchDelay}, {"commands", device.commands}};
 		}
 
 		// What mackieControl.list returns: the devices and the session state.
@@ -163,6 +167,77 @@ namespace gnubase::engine::midi
 					model.runEdit("bus.set", project, set, context);
 					++applied;
 				}
+				return;
+			}
+			if (change.contains("sendsAll"))
+			{
+				const ObjectId channelId = change.at("channel").get<ObjectId>();
+				const auto channel = project.channels.find(channelId);
+				if (channel == project.channels.end() || channel->second.format == ChannelFormat::None)
+					return;
+				Json sends = Json::array();
+				for (uint8_t number = 1; number <= g_maxSends; ++number)
+					sends.push_back({{"send", number}, {"on", change.at("sendsAll").get<bool>()}});
+				model.runEdit("channel.set", project, {{"channel", channelId}, {"sends", std::move(sends)}}, context);
+				++applied;
+				return;
+			}
+			if (change.contains("cue"))
+			{
+				const ObjectId channelId = change.at("channel").get<ObjectId>();
+				const auto found = project.channels.find(channelId);
+				if (found == project.channels.end() || found->second.format == ChannelFormat::None)
+					return;
+				const std::string setting = change.at("setting").get<std::string>();
+				const auto hasCue = [&project](int slot)
+				{
+					return std::any_of(project.cueMixes.begin(), project.cueMixes.end(),
+						[slot](const CueMix& mix) { return mix.slot == slot; });
+				};
+				if (setting == "all")
+				{
+					Json sends = Json::array();
+					for (const CueMix& mix : project.cueMixes)
+						sends.push_back({{"cue", mix.slot}, {"on", change.at("value").get<bool>()}});
+					if (sends.empty())
+						return;
+					model.runEdit(
+						"channel.set", project, {{"channel", channelId}, {"cueSends", std::move(sends)}}, context);
+					++applied;
+					return;
+				}
+				const int slot = change.at("cue").get<int>();
+				if (slot < 1 || slot > static_cast<int>(g_maxCueMixes) || !hasCue(slot))
+					return;
+				const CueSend& send = found->second.cueSends[static_cast<size_t>(slot - 1)];
+				Json item = {{"cue", slot}};
+				if (setting == "on" || setting == "preFader")
+					item[setting == "on" ? "on" : "preFader"] = change.at("value").get<bool>();
+				else if (setting == "level")
+				{
+					const std::string mode = change.at("mode").get<std::string>();
+					const double amount = change.at("amount").get<double>();
+					if (mode == "absolute")
+						item["level"] = volumeAt(std::clamp(amount, 0.0, 1.0), project.maxVolume);
+					else
+					{
+						const double position = volumePosition(
+							std::clamp(send.level, g_minChannelVolume, project.maxVolume), project.maxVolume);
+						item["level"] = volumeAt(std::clamp(position + (amount / 64.0), 0.0, 1.0), project.maxVolume);
+					}
+				}
+				else if (setting == "pan")
+				{
+					const std::string mode = change.at("mode").get<std::string>();
+					const double amount = change.at("amount").get<double>();
+					item["pan"] = mode == "absolute" ? std::clamp((amount * 2.0) - 1.0, -1.0, 1.0)
+													 : std::clamp(send.pan + (amount * 2.0 / 64.0), -1.0, 1.0);
+				}
+				else
+					return;
+				model.runEdit(
+					"channel.set", project, {{"channel", channelId}, {"cueSends", Json::array({item})}}, context);
+				++applied;
 				return;
 			}
 			if (change.contains("target"))
@@ -257,6 +332,9 @@ namespace gnubase::engine::midi
 			void run(const std::string& command, const Json& parameters = Json::object());
 			void runInUi(const std::string& command, const Json& parameters = Json::object());
 			void runUserCommand(const Device& device, const std::string& button);
+			void pressCommand(size_t index, int note, const std::string& button);
+			void releaseCommand(size_t index, int note);
+			void relayClick(int note);
 			void toggle(ObjectId channel, const char* state, bool on);
 			void change(ObjectId channel, const ControlledParameter& parameter, const char* mode, double amount);
 			void changeVolume(size_t strip, const char* mode, double amount);
@@ -278,6 +356,7 @@ namespace gnubase::engine::midi
 			Surface& m_surface;
 			CommandContext& m_context;
 			const Project& m_project;
+			size_t m_deviceIndex = 0;
 			Json m_pending = Json::array();
 		};
 
@@ -322,6 +401,33 @@ namespace gnubase::engine::midi
 						runInUi(command, parameters);
 					return;
 				}
+		}
+
+		void Input::pressCommand(size_t index, int note, const std::string& button)
+		{
+			Device& device = m_surface.devices[index];
+			if (device.smartSwitchDelay > 0)
+				device.held[note] = {button, m_surface.now};
+			runUserCommand(device, button);
+		}
+
+		// A user command's button went up: a smart switch held at least its delay switches back (p. 1081).
+		void Input::releaseCommand(size_t index, int note)
+		{
+			Device& device = m_surface.devices[index];
+			const auto found = device.held.find(note);
+			if (found == device.held.end())
+				return;
+			const HeldCommand held = found->second;
+			device.held.erase(found);
+			if (device.smartSwitchDelay > 0 && m_surface.now - held.time >= device.smartSwitchDelay)
+				runUserCommand(device, held.button);
+		}
+
+		void Input::relayClick(int note)
+		{
+			if (m_deviceIndex < m_surface.devices.size())
+				sendRelayClick(m_model, m_surface.devices[m_deviceIndex], m_deviceIndex, note);
 		}
 
 		void Input::toggle(ObjectId channel, const char* state, bool on)
@@ -428,10 +534,12 @@ namespace gnubase::engine::midi
 
 		void Input::setMode(Mode mode)
 		{
-			// SHIFT and LAST again goes on to the next send (p. 22).
-			if (mode == Mode::ChannelSends && m_surface.mode == mode)
+			// SHIFT and LAST or SENDS again goes on to the next send (pp. 22, 24).
+			if ((mode == Mode::ChannelSends || mode == Mode::CueSends) && m_surface.mode == mode)
 			{
-				m_surface.item = (m_surface.item + 1) % static_cast<int>(g_maxSends);
+				const int count =
+					mode == Mode::ChannelSends ? static_cast<int>(g_maxSends) : static_cast<int>(g_maxCueMixes);
+				m_surface.item = (m_surface.item + 1) % count;
 				m_surface.edited.clear();
 			}
 			else
@@ -460,9 +568,34 @@ namespace gnubase::engine::midi
 			if (m_surface.flip)
 			{
 				const Page page = pageOf(m_model, m_surface);
-				if (const Cell& cell = page.cells[strip]; cell.kind == Cell::Kind::Parameter)
+				const Cell& cell = page.cells[strip];
+				if (cell.kind == Cell::Kind::Parameter)
 				{
 					change(cell.channel, cell.parameter, "absolute", amount);
+					showValue(strip);
+				}
+				else if (cell.kind == Cell::Kind::AllSends)
+				{
+					m_pending.push_back({{"channel", cell.channel}, {"sendsAll", amount > 0.5}});
+					showValue(strip);
+				}
+				else if (cell.kind == Cell::Kind::CueSend)
+				{
+					Json change = {{"channel", cell.channel}, {"cue", cell.cue}};
+					if (cell.cueSetting == CueSetting::Level || cell.cueSetting == CueSetting::Pan)
+					{
+						change["setting"] = cell.cueSetting == CueSetting::Level ? "level" : "pan";
+						change["mode"] = "absolute";
+						change["amount"] = amount;
+					}
+					else
+					{
+						change["setting"] = cell.cueSetting == CueSetting::On ? "on"
+							: cell.cueSetting == CueSetting::PreFader         ? "preFader"
+																			  : "all";
+						change["value"] = amount > 0.5;
+					}
+					m_pending.push_back(std::move(change));
 					showValue(strip);
 				}
 				return;
@@ -498,6 +631,30 @@ namespace gnubase::engine::midi
 				toggle(cell.channel, "monitor", clicks < 0);
 				showValue(at);
 				break;
+			case Cell::Kind::AllSends:
+				m_pending.push_back({{"channel", cell.channel}, {"sendsAll", clicks > 0}});
+				showValue(at);
+				break;
+			case Cell::Kind::CueSend:
+			{
+				Json change = {{"channel", cell.channel}, {"cue", cell.cue}};
+				if (cell.cueSetting == CueSetting::Level || cell.cueSetting == CueSetting::Pan)
+				{
+					change["setting"] = cell.cueSetting == CueSetting::Level ? "level" : "pan";
+					change["mode"] = "clicks";
+					change["amount"] = clicks;
+				}
+				else
+				{
+					change["setting"] = cell.cueSetting == CueSetting::On ? "on"
+						: cell.cueSetting == CueSetting::PreFader         ? "preFader"
+																		  : "all";
+					change["value"] = clicks > 0;
+				}
+				m_pending.push_back(std::move(change));
+				showValue(at);
+				break;
+			}
 			case Cell::Kind::None:
 				break;
 			}
@@ -553,12 +710,17 @@ namespace gnubase::engine::midi
 			}
 			else if (note >= NoteFunction && note < NoteFaderBank)
 			{
-				runUserCommand(m_surface.devices[index],
-					(m_surface.shift ? "Shift+F" : "F") + std::to_string(note - NoteFunction + 1));
+				pressCommand(
+					index, note, (m_surface.shift ? "Shift+F" : "F") + std::to_string(note - NoteFunction + 1));
 			}
 			else if (note == NoteFootSwitch || note == NoteFootSwitch + 1)
 			{
-				runUserCommand(m_surface.devices[index], "FootSwitch" + std::to_string(note - NoteFootSwitch + 1));
+				pressCommand(index, note, "FootSwitch" + std::to_string(note - NoteFootSwitch + 1));
+			}
+			else if (note == NoteScrub)
+			{
+				m_surface.jog = !m_surface.jog;
+				changed();
 			}
 			else if (note >= NoteFaderBank && note < NoteUndo)
 			{
@@ -592,7 +754,7 @@ namespace gnubase::engine::midi
 			constexpr std::array<Assignment, 9> assignments{{{NoteFirst, Mode::Routing, Mode::Routing},
 				{NoteLast, Mode::Sends, Mode::ChannelSends}, {NotePan, Mode::Pan, Mode::Pan},
 				{NotePlugins, Mode::Inserts, Mode::QuickControls}, {NoteEq, Mode::Eq, Mode::EqPages},
-				{NoteDynamics, Mode::Strip, Mode::Strip}, {NoteSends, Mode::EffectInserts, Mode::EffectInserts},
+				{NoteDynamics, Mode::Strip, Mode::Strip}, {NoteSends, Mode::EffectInserts, Mode::CueSends},
 				{NoteInstrument, Mode::Instrument, Mode::Instruments},
 				{NoteMaster, Mode::MasterInserts, Mode::QuickControls}}};
 			for (const Assignment& each : assignments)
@@ -628,7 +790,11 @@ namespace gnubase::engine::midi
 				break;
 			case NoteTimeFormat:
 				if (shift)
-					break; // the level meters in the display
+				{
+					m_surface.meters = !m_surface.meters;
+					changed();
+					break;
+				}
 				m_surface.timecode = !m_surface.timecode;
 				run("project.setTimeFormat", {{"timeFormat", m_surface.timecode ? "timecode" : "barsBeats"}});
 				changed();
@@ -684,7 +850,7 @@ namespace gnubase::engine::midi
 				break;
 			case NoteEdit:
 				if (!shift) // with it, closes the active window
-					runInUi("window.channelSettings");
+					runInUi("window.channelSettingsToggle");
 				break;
 			case NoteSoloDefeat:
 				run("channel.deactivateAll", {{"state", shift ? "mute" : "solo"}});
@@ -730,6 +896,8 @@ namespace gnubase::engine::midi
 		{
 			const bool shift = m_surface.shift;
 			const bool left = note == NoteLeft || note == NoteRewind;
+			if (note >= NoteRewind && note <= NoteRecord)
+				relayClick(note);
 			switch (note)
 			{
 			case NoteLeft:
@@ -762,12 +930,15 @@ namespace gnubase::engine::midi
 					wind(left ? -1 : 1);
 				break;
 			case NoteStop:
+				m_surface.jogPlayback = false;
 				stop();
 				break;
 			case NotePlay:
+				m_surface.jogPlayback = false;
 				run("transport.play");
 				break;
 			case NoteRecord:
+				m_surface.jogPlayback = false;
 				run("transport.toggle", {{"setting", "record"}});
 				break;
 			default:
@@ -816,7 +987,8 @@ namespace gnubase::engine::midi
 		void Input::turnWheel(int clicks)
 		{
 			flush();
-			const auto position = m_context.call("transport.get").at("position").get<time::Samples>();
+			const Json transport = m_context.call("transport.get");
+			const auto position = transport.at("position").get<time::Samples>();
 			time::Samples to = 0;
 			if (m_surface.timecode)
 				to = position + std::llround(clicks * m_project.sampleRate / time::realRate(m_project.setup.frameRate));
@@ -825,6 +997,16 @@ namespace gnubase::engine::midi
 					m_project.tempo.toTicks(position, m_project.sampleRate) + (clicks * (time::g_ticksPerQuarter / 4)),
 					m_project.sampleRate);
 			run("transport.locate", {{"position", std::max(to, time::Samples{0})}});
+			if (!m_surface.jog)
+				return;
+			// The jog function hears playback while the wheel moves (p. 47): start it, and stop it after the wheel
+			// stands still.
+			if (!transport.at("playing").get<bool>())
+			{
+				m_context.call("transport.play");
+				m_surface.jogPlayback = true;
+			}
+			m_surface.jogUntil = m_surface.now + g_jogRelease;
 		}
 
 		void Input::take(const Json& event)
@@ -838,6 +1020,7 @@ namespace gnubase::engine::midi
 					++index;
 			if (index >= devices.size())
 				return;
+			m_deviceIndex = index;
 			const int channel = event.at("channel").get<int>();
 			const int data1 = event.at("data1").get<int>();
 			const int data2 = event.at("data2").get<int>();
@@ -868,6 +1051,10 @@ namespace gnubase::engine::midi
 				{
 					m_surface.winding = 0;
 				}
+				else if (!on)
+				{
+					releaseCommand(index, data1);
+				}
 				else if (on && data1 >= NoteFaderTouch && data1 < NoteFaderTouch + strips)
 				{
 					if (devices[index].autoSelect)
@@ -891,16 +1078,13 @@ namespace gnubase::engine::midi
 		const std::function<void(RemoteDisplay)>& setDisplay)
 	{
 		const auto mackie = std::make_shared<Surface>(engine.settingsDirectory());
-		// How often the engine runs mackieControl.refresh: for the time display while the cursor moves, and all the
-		// time while a value goes from the display again or a held button winds.
+		// How often the engine runs mackieControl.refresh: all the time while a device has an output, for the time
+		// display, the level meters and the SIGNAL LEDs, the values that go from the display and held buttons.
 		const auto followDisplay = [mackie, setDisplay]
 		{
 			const bool shows = std::any_of(mackie->devices.begin(), mackie->devices.end(),
 				[](const Device& device) { return !device.output.empty(); });
-			if (mackie->winding != 0 || (shows && !mackie->edited.empty()))
-				setDisplay(RemoteDisplay::Always);
-			else
-				setDisplay(shows ? RemoteDisplay::Position : RemoteDisplay::Off);
+			setDisplay(shows ? RemoteDisplay::Always : RemoteDisplay::Off);
 		};
 		const auto setInputs = [openInputs, followDisplay](const std::vector<std::string>& keys)
 		{
@@ -935,13 +1119,15 @@ namespace gnubase::engine::midi
 			{"mackieControl.add", 1,
 				"Adds a Mackie Control device (a main unit or an extender: its eight strips follow the devices before "
 				"it, as one continuous surface) with the given input and output MIDI ports (keys backend/in/id and "
-				"backend/out/id, empty for none), name (\"Mackie Control N\" by default), autoSelect and commands (see "
-				"mackieControl.set). At most 8 devices. It is "
+				"backend/out/id, empty for none), name (\"Mackie Control N\" by default), autoSelect, relayClick, "
+				"smartSwitchDelay and commands (see mackieControl.set). At most 8 devices. It is "
 				"saved globally in the settings folder, not in the project; emits mackieControl.changed and returns "
 				"the list (mackieControl.list).",
 				objectSchema(
 					{{"input", {{"type", "string"}}}, {"output", {{"type", "string"}}}, {"name", {{"type", "string"}}},
-						{"autoSelect", {{"type", "boolean"}}}, {"commands", commandsSchema()}},
+						{"autoSelect", {{"type", "boolean"}}}, {"relayClick", {{"type", "boolean"}}},
+						{"smartSwitchDelay", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
+						{"commands", commandsSchema()}},
 					{}),
 				listResult, false},
 			[mackie, setInputs, &model](CommandContext& context)
@@ -954,6 +1140,8 @@ namespace gnubase::engine::midi
 				device.input = parameters.value("input", "");
 				device.output = parameters.value("output", "");
 				device.autoSelect = parameters.value("autoSelect", false);
+				device.relayClick = parameters.value("relayClick", false);
+				device.smartSwitchDelay = parameters.value("smartSwitchDelay", 0);
 				device.commands = userCommands(parameters);
 				mackie->devices.push_back(device);
 				save(*mackie, model.project(), context);
@@ -985,7 +1173,11 @@ namespace gnubase::engine::midi
 		engine.registerCommand(
 			{"mackieControl.set", 1,
 				"Changes the Mackie Control device with this id: name, input and output MIDI ports (keys "
-				"backend/in/id and backend/out/id, empty for none), autoSelect (Enable Auto Select) and commands, the "
+				"backend/in/id and backend/out/id, empty for none), autoSelect (Enable Auto Select), relayClick (the "
+				"relay clicks when a main transport button is pressed, reference manual p. 46), smartSwitchDelay (ms, "
+				"0 "
+				"for never, reference manual p. 1081: a user command's button held at least this long switches back "
+				"when it is released) and commands, the "
 				"user commands of its buttons (reference manual pp. 1081-1082): each has a button, F1 to F8, the same "
 				"with Shift+ or FootSwitch1 and FootSwitch2, and a target, {type: \"command\", command, parameters} "
 				"for "
@@ -997,7 +1189,9 @@ namespace gnubase::engine::midi
 				"device shows is sent again.",
 				objectSchema({{"device", deviceParameter}, {"name", {{"type", "string"}}},
 								 {"input", {{"type", "string"}}}, {"output", {{"type", "string"}}},
-								 {"autoSelect", {{"type", "boolean"}}}, {"commands", commandsSchema()}},
+								 {"autoSelect", {{"type", "boolean"}}}, {"relayClick", {{"type", "boolean"}}},
+								 {"smartSwitchDelay", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10000}}},
+								 {"commands", commandsSchema()}},
 					{"device"}),
 				listResult, false},
 			[mackie, setInputs, followDisplay, &model](CommandContext& context)
@@ -1018,6 +1212,10 @@ namespace gnubase::engine::midi
 					device->output = parameters.at("output").get<std::string>();
 				if (parameters.contains("autoSelect"))
 					device->autoSelect = parameters.at("autoSelect").get<bool>();
+				if (parameters.contains("relayClick"))
+					device->relayClick = parameters.at("relayClick").get<bool>();
+				if (parameters.contains("smartSwitchDelay"))
+					device->smartSwitchDelay = parameters.at("smartSwitchDelay").get<int>();
 				if (parameters.contains("commands"))
 					device->commands = userCommands(parameters);
 				device->sent.clear();
@@ -1090,7 +1288,10 @@ namespace gnubase::engine::midi
 				"The buttons that belong to the user interface, such as MIXER and SAVE, and the user commands of type "
 				"uiCommand are announced as mackieControl.uiCommand with command and parameters, which the app runs. A "
 				"fader's touch (notes 104 to 111) selects its channel when the device has Enable Auto Select, and "
-				"mackieControl.selected announces it with the track, as a SELECT button's press. The changes of one "
+				"mackieControl.selected announces it with the track, as a SELECT button's press. With relayClick on, a "
+				"main transport button makes the device click its relay. SCRUB toggles the jog mode, in which the "
+				"wheel plays while it moves the cursor. A user command button held for smartSwitchDelay ms runs its "
+				"command again when it is released. The changes of one "
 				"call are undo steps of mackieControl.setChannels, one movement one step. time, in ms, is when the "
 				"messages came in (now when left out).",
 				objectSchema({{"events", {{"type", "array"}, {"items", eventSchema}}}, {"time", {{"type", "number"}}}},
@@ -1109,9 +1310,11 @@ namespace gnubase::engine::midi
 		engine.registerCommand(
 			{"mackieControl.refresh", 1,
 				"Brings the Mackie Control devices' displays up to date with the time: the time display follows the "
-				"project cursor, the value of a V-pot that was moved gives way to its name again after 2 seconds, and "
-				"the cursor winds on while REWIND or FAST FWD is held. The engine posts this command itself while a "
-				"device needs it, so clients need it only where playback is rendered offline (audio.render). time, in "
+				"project cursor, the value of a V-pot that was moved gives way to its name again after 2 seconds, the "
+				"level meters and SIGNAL LEDs follow the channels' levels, the cursor winds on while REWIND or FAST "
+				"FWD is held, and playback that the jog wheel started stops when the wheel stood still. The engine "
+				"posts this command itself while a device has an output, so clients need it only where playback is "
+				"rendered offline (audio.render). time, in "
 				"ms, is now on the clock of mackieControl.remoteInput's time (the steady clock when left out).",
 				objectSchema({{"time", {{"type", "number"}}}}), objectSchema(Json::object()), false},
 			[mackie, followDisplay, &model](CommandContext& context)
@@ -1124,13 +1327,21 @@ namespace gnubase::engine::midi
 					mackie->woundAt = mackie->now;
 					context.call("transport.locate", {{"by", seconds}});
 				}
-				const size_t shown = mackie->edited.size();
+				if (mackie->jogPlayback && mackie->now > mackie->jogUntil)
+				{
+					mackie->jogPlayback = false;
+					try
+					{
+						context.call("transport.stop");
+					}
+					catch (const CommandError& error)
+					{
+						logging::warning("The Mackie Control's jog playback didn't stop: {}", error.what());
+					}
+				}
 				for (auto each = mackie->edited.begin(); each != mackie->edited.end();)
 					each = each->second <= mackie->now ? mackie->edited.erase(each) : std::next(each);
-				if (mackie->edited.size() != shown)
-					sendFeedback(model, *mackie, context);
-				else
-					sendTime(model, *mackie, context);
+				sendFeedback(model, *mackie, context);
 				followDisplay();
 				return Json::object();
 			});
@@ -1144,9 +1355,13 @@ namespace gnubase::engine::midi
 				"steps of a stepped parameter, else 1/64 of that range each), and from, the value that it moves from "
 				"in place of the static one, such as what its automation plays (see parameter.set); state (mute, solo, "
 				"recordEnable, listen "
-				"or monitor) with channel and value, the state to set; or bus (a bus id) with amount, the position of "
-				"its fader. Changes of channels that don't exist, of parameters that no longer exist and of states the "
-				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) are skipped. "
+				"or monitor) with channel and value, the state to set; bus (a bus id) with amount, the position of "
+				"its fader; sendsAll (on or off) with channel, all of its sends; or cue (its slot 1 to 8, or 0 for "
+				"all) "
+				"with channel and setting (level or pan with mode and amount, or on, preFader or all with value), a "
+				"cue send. Changes of channels that don't exist, of parameters that no longer exist, of states the "
+				"channel doesn't have (record arm on a group or effect channel, listen on a MIDI channel) and of cue "
+				"sends without a cue mix are skipped. "
 				"Each is a parameter.set, channel.set or bus.set. Returns how many it applied. " +
 					std::string(g_remoteMovementText),
 				objectSchema(
@@ -1162,7 +1377,11 @@ namespace gnubase::engine::midi
 										 {"state",
 											 {{"type", "string"},
 												 {"enum", {"mute", "solo", "recordEnable", "listen", "monitor"}}}},
-										 {"value", {{"type", "boolean"}}}},
+										 {"value", {{"type", "boolean"}}}, {"sendsAll", {{"type", "boolean"}}},
+										 {"cue", {{"type", "integer"}, {"minimum", 0}, {"maximum", 8}}},
+										 {"setting",
+											 {{"type", "string"},
+												 {"enum", {"level", "on", "preFader", "pan", "all"}}}}},
 									 {})}}},
 						{"time", {{"type", "number"}}}},
 					{"changes"}),
@@ -1172,13 +1391,21 @@ namespace gnubase::engine::midi
 			{
 				int applied = 0;
 				for (const Json& change : context.parameters().at("changes"))
-					require((change.contains("channel") && change.contains("target") && change.contains("mode") &&
-								change.contains("amount")) ||
-							(change.contains("channel") && change.contains("state") && change.contains("value")) ||
-							(change.contains("bus") && change.contains("amount")),
-						"a change has a channel with a target, mode and amount or with a state and value, or a bus "
-						"with an "
-						"amount");
+				{
+					const bool parameter = change.contains("channel") && change.contains("target") &&
+						change.contains("mode") && change.contains("amount");
+					const bool state =
+						change.contains("channel") && change.contains("state") && change.contains("value");
+					const bool bus = change.contains("bus") && change.contains("amount");
+					const bool allSends = change.contains("channel") && change.contains("sendsAll");
+					const bool cueSwitch =
+						change.contains("channel") && change.contains("cue") && change.contains("value");
+					const bool cueTurn = change.contains("channel") && change.contains("cue") &&
+						change.contains("mode") && change.contains("amount");
+					require(parameter || state || bus || allSends || cueSwitch || cueTurn,
+						"a change has a channel with a target, mode and amount, a state and value, or a cue send, or "
+						"a bus with an amount");
+				}
 				for (const Json& change : context.parameters().at("changes"))
 					applyChange(model, project, context, change, applied);
 				if (applied == 0)

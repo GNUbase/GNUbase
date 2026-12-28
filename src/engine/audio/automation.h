@@ -156,10 +156,11 @@ namespace gnubase::engine
 	// curves. maxVolume is the project's, in dB.
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
-	// What an input or output bus's automation plays (#2339): a lane for each parameter of its strip's sections and for
-	// each direct routing switch (#108), with the bus's settings as static values and the points of its lanes, and one
-	// for each parameter of the plugins in its slots (#2911), which have static values only.
-	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
+	// What an input or output bus's automation plays (#2339): a lane for its volume, for each parameter of its strip's
+	// sections and for each direct routing switch (#108), with the bus's settings as static values and the points of
+	// its lanes, and one for each parameter of the plugins in its slots (#2911), which have static values only.
+	// maxVolume is the project's, in dB.
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume);
 
 	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
 	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).

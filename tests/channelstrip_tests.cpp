@@ -567,7 +567,7 @@ TEST_CASE("a bus limiter reports and applies its look-ahead only while enabled",
 			RenderBus bus;
 			bus.sections.limiter.on = enabled;
 			bus.sections.limiter.threshold = -20.0;
-			state->automation.setAutomation(busAutomation(bus));
+			state->automation.setAutomation(busAutomation(bus, 0.0));
 			BusStrip strip(state, 0.0, enabled);
 			strip.prepareFor(sampleRate, 256);
 			const auto latency = enabled ? static_cast<uint32_t>(sampleRate / 1000.0) : 0;

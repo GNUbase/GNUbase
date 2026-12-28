@@ -103,6 +103,18 @@ namespace
 	};
 }
 
+TEST_CASE("a bus's volume lane plays through the bus fader", "[integration]")
+{
+	Output output;
+	const ObjectId lane = output.lane({{"type", "volume"}});
+	run(output.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "step"}}}}});
+	run(output.client, "transport.play");
+	CHECK_THAT(output.render(9600), WithinAbs(-12.0, 0.2));
+	run(output.client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	CHECK_THAT(output.render(9600), WithinAbs(-6.0, 0.2));
+}
+
 TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 {
 	Output output;
@@ -120,8 +132,8 @@ TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", preGain()}}),
 		ContainsSubstring("already has this automation lane"));
-	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "volume"}}}}),
-		ContainsSubstring("direct routing switches"));
+	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "sendLevel"}}}}),
+		ContainsSubstring("must be volume, strip, plugin or directRoute"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "strip"}}}}),
 		ContainsSubstring("parameter"));
 	CHECK_THAT(
