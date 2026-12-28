@@ -440,6 +440,52 @@ TEST_CASE("the controls of a controller surface understand every message and rel
 	}
 }
 
+TEST_CASE("a controller surface's button whose press comes in several messages presses once", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const ObjectId channel = addChannel(client);
+	Json mapping = parameter(0, "mute");
+	mapping["mode"] = "toggle";
+	struct Button
+	{
+		const char* status;
+		int number;
+		std::vector<Json> press;
+		std::vector<Json> release;
+	};
+	const std::vector<Button> buttons = {
+		{"nrpn", 300, {cc(99, 2), cc(98, 44), cc(6, 127), cc(38, 127)}, {cc(6, 0), cc(38, 0)}},
+		{"cc14", 1, {cc(1, 127), cc(33, 127)}, {cc(1, 0), cc(33, 0)}},
+		{"polyPressure", 60, {message(0xA0, 0, 60, 20), message(0xA0, 0, 60, 90)}, {message(0xA0, 0, 60, 0)}},
+		{"channelPressure", 0, {message(0xD0, 0, 20), message(0xD0, 0, 90)}, {message(0xD0, 0, 0)}},
+		{"pitchBend", 0, {message(0xE0, 0, 0, 64), message(0xE0, 0, 127, 127)}, {message(0xE0, 0, 0, 0)}},
+	};
+	for (const Button& button : buttons)
+	{
+		CAPTURE(button.status);
+		Json midi = {{"status", button.status}};
+		if (button.number != 0)
+			midi["number"] = button.number;
+		run(client, "controllerSurface.define",
+			surface({{{"name", "Pad"}, {"type", "pad"}, {"message", midi}}}, {{"Pad", mapping}}));
+		for (const double muted : {1.0, 0.0})
+		{
+			input(client, button.press);
+			CHECK(valueOf(client, channel, "mute") == muted);
+			input(client, button.release);
+			CHECK(valueOf(client, channel, "mute") == muted);
+		}
+	}
+
+	// A button that sends no release still presses each time.
+	run(client, "controllerSurface.define", surface({control("Pad", "pad", "cc", 7)}, {{"Pad", mapping}}));
+	input(client, {cc(7, 127)});
+	CHECK(valueOf(client, channel, "mute") == 1.0);
+	input(client, {cc(7, 127)});
+	CHECK(valueOf(client, channel, "mute") == 0.0);
+}
+
 TEST_CASE("controls of a controller surface run commands and turn its mapping pages", "[unit]")
 {
 	Engine engine(gnubase::audio::makeBackends());

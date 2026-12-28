@@ -201,7 +201,7 @@ namespace gnubase::engine::midi
 		{
 			std::string name;
 			std::optional<MidiValue> message; // none for one that is only drawn, such as a blind panel
-			bool momentary = false;           // a button or pad: every press counts
+			bool momentary = false;           // a button or pad: any value above the minimum is a press
 			bool transmit = true;
 		};
 
@@ -216,7 +216,7 @@ namespace gnubase::engine::midi
 		struct State
 		{
 			int high = 0;           // the high byte of a cc14 control
-			bool down = false;      // a knob or fader in the upper half, which counts as pressed
+			bool down = false;      // pressed: a button or pad above its minimum, a knob or fader in the upper half
 			double hardware = -1.0; // its position from 0 to 1; negative as long as it hasn't moved
 			bool following = false; // it reached its parameter, which had value then (Pickup, Scaled)
 			double value = 0.0;
@@ -748,8 +748,13 @@ namespace gnubase::engine::midi
 				const double amount =
 					relative ? turnsOf(message.mode, value) / range : (held - message.minimum) / range;
 				State& state = surface.states[control.name];
-				const bool pressed = amount > 0.0 && (relative || control.momentary || (amount >= 0.5 && !state.down));
-				state.down = amount >= 0.5;
+				const bool down = relative || control.momentary ? amount > 0.0 : amount >= 0.5;
+				// Each note or controller message of a button is a press, as some buttons send no release. The others
+				// can come several times in one press: both bytes of a cc14 or nrpn, or a pad's pressure.
+				const bool repeats =
+					relative || (control.momentary && (message.status == Status::Note || message.status == Status::Cc));
+				const bool pressed = down && (repeats || !state.down);
+				state.down = down;
 				surface.touched = {{"control", control.name}, {"value", relative ? Json(nullptr) : Json(amount)}};
 				m_touched[surface.id] = surface.touched;
 
@@ -1141,10 +1146,13 @@ namespace gnubase::engine::midi
 				"\"page\"} with page, the mapping page to show, or step, how many pages to go on. mode says how the "
 				"control takes a parameter over: jump at once (the default), pickup once it reaches the parameter's "
 				"value, scaled moves both towards each other, and toggle switches between minimum and maximum with "
-				"each press. minimum and maximum, from 0 to 1, are the part of the parameter's range that the control "
-				"covers; minimum above maximum turns it around. Commands and pages run on a press: any value above "
-				"the minimum of a button or pad, a knob or fader that goes into its upper half, an encoder's turn to "
-				"the right. It is saved globally in the settings folder. Emits controllerSurface.changed and returns "
+				"each press. pickup and scaled are for controls that stay where the user left them; one that follows "
+				"the feedback, such as a motor fader or an encoder with an LED ring, uses jump, or transmit = false "
+				"in its definition. minimum and maximum, from 0 to 1, are the part of the parameter's range that the "
+				"control covers; minimum above maximum turns it around. Commands and pages run on a press: any value "
+				"above the minimum of a button or pad (for messages other than note and cc only when it leaves the "
+				"minimum), a knob or fader that goes into its upper half, an encoder's turn to the right. It is saved "
+				"globally in the settings folder. Emits controllerSurface.changed and returns "
 				"the surface.",
 				objectSchema(mapProperties, {"surface", "control", "target"}), surfaceResult, false},
 			[all](CommandContext& context)

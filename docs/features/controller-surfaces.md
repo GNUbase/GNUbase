@@ -45,7 +45,7 @@ gnubase.controllerSurface.define(surface)
   them out.
 - **Where they run.** On a thread of their own, each in a Lua state of its own with every engine command (generated from
   the command registry, as in all Lua), but in the sandbox: no files, processes, `require` or bytecode. A script that
-  runs longer than 5 s is stopped.
+  runs longer than 5 s is stopped, also while it waits with `gnubase.waitFor`.
 - **Which run.** Only those that the user put into the folder. A project brings no controller scripts, so opening one
   never runs any (CLAUDE.md, rule 8).
 - **What went wrong.** `controllerSurface.list` has the scripts of the last run, each with its error and what it
@@ -85,11 +85,16 @@ gnubase.controllerSurface.define(surface)
 - **Mode** (pp. 1036-1037). `jump` sets the parameter at once. `pickup` waits until the control reaches the parameter's
   value. `scaled` moves the parameter by the share of the way that the control has left to its end, so that both meet.
   `toggle` switches between `minimum` and `maximum` with each press. A parameter changed from elsewhere has to be
-  picked up again, and so has everything on another page.
+  picked up again, and so has everything on another page. `pickup` and `scaled` are for controls that stay where the
+  user left them. They compare with the last position that the control sent itself, not with where the feedback
+  moved it, so a control that follows the feedback, such as a motor fader or an encoder with an LED ring, uses `jump`,
+  or `transmit = false`.
 - **Range.** `minimum` and `maximum`, from 0 to 1, are the part of the parameter's range that the control covers;
   `minimum` above `maximum` inverts it, and both the same make a button that sets one value.
 - **Presses.** Commands, pages and `toggle` act on a press: a value above the minimum of a button or pad, a knob or
-  fader that comes into its upper half, or an encoder's turn to the right.
+  fader that comes into its upper half, or an encoder's turn to the right. Each `note` or `cc` above the minimum is a
+  press, for buttons that send no release. The other messages of a button or pad can come several times in one press
+  (both bytes of a `cc14` or `nrpn`, a pad's pressure), so they press only when the value leaves the minimum.
 
 What the user changed (ports, enabled, pages and mappings) is saved globally in the settings folder
 (`controller-surfaces.json`), by surface, and stays there while no script defines the surface. A mapping of a control
