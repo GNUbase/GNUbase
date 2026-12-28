@@ -129,6 +129,16 @@ namespace gnubase::app
 			return ui::Themes(resources);
 		}
 
+		// The windows with the program's icon, before the first one opens. On Windows they have the executable's.
+		ui::SdlWindowSystem& withIcon(
+			ui::SdlWindowSystem& windows, [[maybe_unused]] const std::filesystem::path& resources)
+		{
+#ifndef _WIN32
+			windows.loadIcon(resources / "icon" / "gnubase.png");
+#endif
+			return windows;
+		}
+
 		// The Lua state the documents run in: GNUbase's print, instead of the plugin's, which writes into RmlUi's
 		// log (kept in the registry: the plugin changes the stack), then the UI's functions.
 		void initLua(scripting::Runtime& lua, ui::Shell& shell)
@@ -956,7 +966,8 @@ namespace gnubase::app
 		std::ostream& output, int msaaSamples, bool pseudoLocalized)
 		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples), m_strings(resources / "strings/en.json"),
 		  m_lua(engine, scripting::Trust::Trusted, m_luaOutput), m_rmlui(m_windows),
-		  m_themes(fontsAndThemes(resources)), m_shell(m_windows, m_renderer), m_settings(engine, m_shell, m_themes),
+		  m_themes(fontsAndThemes(resources)), m_shell(withIcon(m_windows, resources), m_renderer),
+		  m_settings(engine, m_shell, m_themes),
 		  m_binding(
 			  engine, [this] { m_shell.wake(); }, [this] { m_shell.requestRender(); }),
 		  m_keys(engine, m_binding), m_contextHelp(m_keys), m_meters(engine, m_binding), m_main(m_shell.open(main)),
@@ -5116,24 +5127,26 @@ namespace gnubase::app
 			});
 	}
 
+	void AppUi::runRemoteCommand(const engine::Event& event)
+	{
+		const auto command = event.data.at("command").get<std::string>();
+		const engine::Json& parameters = event.data.at("parameters");
+		try
+		{
+			m_keys.check(command, parameters);
+			if (m_keys.canRun(command, m_main, nullptr))
+				m_keys.run(command, parameters, m_main, nullptr);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A remote control can't run {}: {}", command, error.what());
+		}
+	}
+
 	void AppUi::followGenericRemote()
 	{
-		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
-			[this](const engine::Event& event)
-			{
-				const auto command = event.data.at("command").get<std::string>();
-				const engine::Json& parameters = event.data.at("parameters");
-				try
-				{
-					m_keys.check(command, parameters);
-					if (m_keys.canRun(command, m_main, nullptr))
-						m_keys.run(command, parameters, m_main, nullptr);
-				}
-				catch (const std::exception& error)
-				{
-					logging::warning("The generic remote can't run {}: {}", command, error.what());
-				}
-			}));
+		m_genericRemote.push_back(
+			m_binding.on("genericRemote.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
 			[this](const engine::Event& event)
 			{
@@ -5144,6 +5157,8 @@ namespace gnubase::app
 
 	void AppUi::followMackieControl()
 	{
+		m_mackieControl.push_back(
+			m_binding.on("mackieControl.uiCommand", [this](const engine::Event& event) { runRemoteCommand(event); }));
 		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{

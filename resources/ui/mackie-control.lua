@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The studio setup dialog's Mackie Control page (#194, docs/features/mackie-control.md, reference manual pp. 1079-1081):
 -- the devices with their name, MIDI input and output ports and Enable Auto Select, with Add Device, Remove Device and
--- Reset. The page keeps a copy of the engine's list (mackieControl.list), which Apply and OK send.
+-- Reset, and the user commands of the device's buttons (p. 1082). The page keeps a copy of the engine's list
+-- (mackieControl.list), which Apply and OK send.
 local setup = StudioSetup
 local widgets = setup.widgets
 local escape, option, checkbox, field = widgets.escape, widgets.option, widgets.checkbox, widgets.field
 local valueOf, checked = widgets.valueOf, widgets.checked
 
-local mackie = {selected = 1}
+local mackie = {selected = 1, button = 1}
 setup.mackie = mackie
 
 local function select(id, options, title, change)
@@ -30,7 +31,75 @@ local function showDevices(document)
 		gnubase.ui.translate{id = "studioSetup.mackieDevices"}, "StudioSetup.mackie.deviceChanged(document, element)")
 end
 
--- The selected device's fields: its name, ports and Enable Auto Select.
+-- The buttons that a user command can be assigned to, as the engine names them.
+local buttons = {}
+for _, prefix in ipairs({"F", "Shift+F"}) do
+	for number = 1, 8 do
+		buttons[#buttons + 1] = prefix .. number
+	end
+end
+buttons[#buttons + 1], buttons[#buttons + 2] = "FootSwitch1", "FootSwitch2"
+
+-- The device's assignment of the button chosen on the page and its index, or nil.
+local function assigned(device, button)
+	for index, each in ipairs(device.commands) do
+		if each.button == button then
+			return each, index
+		end
+	end
+end
+
+local function areaOf(target)
+	return target.command:match("^([^.]+)")
+end
+
+-- The user commands: a button with the command it runs, and the category and command to choose for it. A list that
+-- was just changed isn't built again.
+local function showCommands(document, changed)
+	local device = mackie.state.devices[mackie.selected]
+	if device == nil then
+		return
+	end
+	local commands, areas = setup.generic.commandList()
+	local target = (assigned(device, buttons[mackie.button]) or {}).target
+	if changed ~= "button" then
+		local options = {}
+		for index, button in ipairs(buttons) do
+			local each = assigned(device, button)
+			options[index] = option(tostring(index), button .. (each and " - " .. each.target.command or ""),
+				index == mackie.button, true)
+		end
+		document:GetElementById("mackie-button-field").inner_rml = select("mackie-button", options,
+			gnubase.ui.translate{id = "studioSetup.userButton"}, "StudioSetup.mackie.buttonChanged(document, element)")
+	end
+	if changed ~= "category" then
+		local options = {option("", gnubase.ui.translate{id = "studioSetup.none"}, target == nil)}
+		for _, area in ipairs(areas) do
+			options[#options + 1] = option(area, area, target ~= nil and area == areaOf(target), true)
+		end
+		document:GetElementById("mackie-category-field").inner_rml = select("mackie-category", options,
+			gnubase.ui.translate{id = "studioSetup.commandCategory"},
+			"StudioSetup.mackie.categoryChanged(document, element)")
+	end
+	if changed ~= "command" then
+		local options, found = {}, false
+		if target ~= nil then
+			local key = setup.generic.keyOf(target)
+			for index, entry in ipairs(commands[areaOf(target)] or {}) do
+				local chosen = setup.generic.keyOf(entry.target) == key
+				found = found or chosen
+				options[index] = option(tostring(index), entry.text, chosen, true)
+			end
+			if not found then -- one that no key can run here, e.g. of a script that is gone
+				options[#options + 1] = option("", target.command, true, true)
+			end
+		end
+		document:GetElementById("mackie-command-field").inner_rml = target ~= nil and select("mackie-command", options,
+			gnubase.ui.translate{id = "studioSetup.command"}, "StudioSetup.mackie.commandChanged(document, element)") or ""
+	end
+end
+
+-- The selected device's fields: its name, ports, Enable Auto Select and user commands.
 local function showFields(document)
 	local device = mackie.state.devices[mackie.selected]
 	local fields = ""
@@ -43,9 +112,16 @@ local function showFields(document)
 			field(gnubase.ui.translate{id = "studioSetup.midiOutput"},
 				widgets.portSelect("mackie-output", setup.midiPorts, device.output, false, change)) ..
 			'<div class="remote-row">' .. checkbox('id="mackie-auto-select"' .. change, device.autoSelect) ..
-			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.autoSelect"}) .. "</span></div>"
+			'<span class="flag">' .. escape(gnubase.ui.translate{id = "studioSetup.autoSelect"}) .. "</span></div>" ..
+			'<div class="remote-row"><span class="label">' ..
+			escape(gnubase.ui.translate{id = "studioSetup.userCommands"}) .. '</span><div id="mackie-button-field"/>' ..
+			'<div id="mackie-category-field"/><div id="mackie-command-field"/></div>'
 	end
 	document:GetElementById("mackie-fields").inner_rml = fields
+	local building = mackie.building
+	mackie.building = true
+	showCommands(document)
+	mackie.building = building
 end
 
 -- Builds the page from its copy of the engine's list.
@@ -55,6 +131,7 @@ local function showPage(document)
 	document:GetElementById("page-mackie-control").inner_rml =
 		'<div class="remote-row"><span class="label">' ..
 		escape(gnubase.ui.translate{id = "studioSetup.mackieDevices"}) .. '</span><div id="mackie-device-field"/>' ..
+		'</div><div class="remote-row">' ..
 		button("add", "add(document)", gnubase.ui.translate{id = "studioSetup.mackieAddDevice"}) ..
 		button("remove", "remove(document)", gnubase.ui.translate{id = "studioSetup.mackieRemoveDevice"}) ..
 		button("reset", "reset(document)", gnubase.ui.translate{id = "studioSetup.mackieResetDevice"}) ..
@@ -135,11 +212,57 @@ function mackie.fieldsChanged(document)
 	mackie.dirty = true
 end
 
+function mackie.buttonChanged(document, element)
+	if document == nil or mackie.building then
+		return
+	end
+	mackie.button = tonumber(valueOf(element)) or 1
+	mackie.building = true
+	showCommands(document, "button")
+	mackie.building = false
+end
+
+-- Assigns a target to the chosen button, or nothing for nil.
+local function assign(document, target, changed)
+	local device = mackie.state.devices[mackie.selected]
+	local button = buttons[mackie.button]
+	local _, index = assigned(device, button)
+	if target ~= nil then
+		device.commands[index or #device.commands + 1] = {button = button, target = target}
+	elseif index ~= nil then
+		table.remove(device.commands, index)
+	end
+	mackie.dirty, mackie.building = true, true
+	showCommands(document, changed)
+	mackie.building = false
+end
+
+function mackie.categoryChanged(document, element)
+	if document == nil or mackie.building then
+		return
+	end
+	local commands = setup.generic.commandList()[valueOf(element)]
+	assign(document, commands ~= nil and commands[1].target or nil, "category")
+end
+
+function mackie.commandChanged(document, element)
+	if document == nil or mackie.building then
+		return
+	end
+	local current = assigned(mackie.state.devices[mackie.selected], buttons[mackie.button])
+	local entry = current and
+		setup.generic.commandList()[areaOf(current.target)][math.tointeger(tonumber(valueOf(element)))]
+	if entry ~= nil then
+		assign(document, entry.target, "command")
+	end
+end
+
 function mackie.add(document)
 	mackie.fieldsChanged(document)
 	local devices = mackie.state.devices
 	devices[#devices + 1] = {id = 0, name = gnubase.ui.translate{id = "studioSetup.mackieDeviceName",
-		arguments = {number = tostring(#devices + 1)}}, input = "", output = "", autoSelect = false}
+		arguments = {number = tostring(#devices + 1)}}, input = "", output = "", autoSelect = false,
+		commands = {}}
 	mackie.selected, mackie.dirty = #devices, true
 	-- Not the whole page: its buttons are what runs this, and replacing them would end the handler.
 	showDevices(document)
@@ -181,7 +304,8 @@ function mackie.apply(document, errors)
 	for _, device in ipairs(mackie.state.devices) do
 		if device.id == 0 then
 			local ok, result = pcall(gnubase.mackieControl.add,
-				{name = device.name, input = device.input, output = device.output})
+				{name = device.name, input = device.input, output = device.output, autoSelect = device.autoSelect,
+					commands = device.commands})
 			if not ok then
 				errors[#errors + 1] = tostring(result)
 			else
@@ -210,6 +334,9 @@ function mackie.apply(document, errors)
 			end
 			if current.autoSelect ~= device.autoSelect then
 				changes.autoSelect = device.autoSelect
+			end
+			if setup.generic.keyOf(current.commands) ~= setup.generic.keyOf(device.commands) then
+				changes.commands = device.commands
 			end
 			if next(changes) ~= nil then
 				widgets.call(errors, gnubase.mackieControl.set, changes)

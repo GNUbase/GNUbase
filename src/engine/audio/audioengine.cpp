@@ -391,6 +391,8 @@ namespace gnubase::engine
 				auto activityTaken = std::chrono::steady_clock::now();
 				auto valuesTaken = activityTaken;
 				auto metersTaken = activityTaken;
+				auto displayTaken = activityTaken;
+				time::Samples displayed = -1;
 				Json metersPosted;
 				while (m_cueing)
 				{
@@ -460,6 +462,17 @@ namespace gnubase::engine
 						if (m_playsAutomation())
 							m_engine->post("automation.syncValues");
 					}
+					// The Mackie Control devices' displays follow the cursor (#194), as often.
+					if (const midi::RemoteDisplay display = m_remoteDisplay.load(std::memory_order_relaxed);
+						m_engine != nullptr && display != midi::RemoteDisplay::Off)
+						if (const auto now = std::chrono::steady_clock::now(); now - displayTaken >= g_valuesInterval)
+						{
+							displayTaken = now;
+							const time::Samples position = m_transport.position();
+							if (display == midi::RemoteDisplay::Always || position != displayed)
+								m_engine->post("mackieControl.refresh");
+							displayed = position;
+						}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).
 					if (const auto now = std::chrono::steady_clock::now();

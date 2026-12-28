@@ -195,6 +195,18 @@ namespace gnubase::engine
 			return busSlots;
 		}
 
+		// The same for what a remote control shows, or nullptr for an id that is neither.
+		const Channel* controlledChannel(const Project& project, ObjectId id, Channel& busSlots)
+		{
+			if (const auto found = project.channels.find(id); found != project.channels.end())
+				return &found->second;
+			const ConstInsertChain chain = insertChain(project, id);
+			if (!chain)
+				return nullptr;
+			busSlots.slots = *chain.slots;
+			return &busSlots;
+		}
+
 		void addPluginParameters(
 			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters);
 
@@ -2347,6 +2359,45 @@ namespace gnubase::engine
 		}
 	}
 
+	std::vector<ControlledParameter> ProjectModel::controlledParameters(ObjectId id) const
+	{
+		Channel busSlots;
+		const Channel* channel = controlledChannel(m_project, id, busSlots);
+		if (channel == nullptr)
+			return {};
+		std::vector<ControlledParameter> controls;
+		for (const ChannelParameter& parameter : channelParameters(m_project, *channel))
+			if (const processors::ParameterInfo& info = parameter.info; info.maximum > info.minimum)
+				controls.push_back({parameter.target, info.name, parameter.pluginText ? parameter.unit : info.unit,
+					info.minimum, info.maximum, value(m_project, *channel, parameter)});
+		for (const Json& played : m_announcedValues)
+			if (played.value("channel", played.value("bus", ObjectId{0})) == id)
+				for (const Json& each : played.at("values"))
+				{
+					const AutomationTarget named = target(each.at("target"));
+					for (ControlledParameter& control : controls)
+						if (control.target == named)
+						{
+							control.value = each.at("value").get<double>();
+							control.played = true;
+						}
+				}
+		return controls;
+	}
+
+	std::string ProjectModel::controlText(ObjectId id, const ControlledParameter& control) const
+	{
+		Channel busSlots;
+		const Channel* channel = controlledChannel(m_project, id, busSlots);
+		if (channel == nullptr)
+			return {};
+		SlotTexts texts(*this);
+		for (const ChannelParameter& parameter : channelParameters(m_project, *channel))
+			if (parameter.target == control.target)
+				return displayText(parameter, control.value, texts);
+		return {};
+	}
+
 	void ProjectModel::sendRemoteFeedback(CommandContext& context) const
 	{
 		for (const auto& send : m_remoteFeedback)
@@ -2355,10 +2406,9 @@ namespace gnubase::engine
 
 	std::string ProjectModel::remoteMovement(const Json& parameters)
 	{
-		constexpr double pause = 500.0; // ms
 		const double time = parameters.value("time",
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		if (std::abs(time - m_remoteTime) > pause)
+		if (std::abs(time - m_remoteTime) > g_remoteMovementPause)
 			++m_remoteMovement;
 		m_remoteTime = time;
 		return "remote control " + std::to_string(m_remoteMovement);

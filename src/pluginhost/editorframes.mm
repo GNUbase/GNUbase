@@ -31,6 +31,16 @@ namespace
 {
 	return self.offscreen ? frame : [super constrainFrameRect:frame toScreen:screen];
 }
+
+// AppKit gives the click that gives a window the keys only to a view that accepts it, which few plugins' views do. A
+// panel that has the keys already gives its view every click.
+- (void)sendEvent:(NSEvent*)event
+{
+	if (event.type == NSEventTypeLeftMouseDown && !self.keyWindow &&
+		NSPointInRect(event.locationInWindow, self.contentView.frame))
+		[self makeKeyWindow];
+	[super sendEvent:event];
+}
 @end
 
 @interface GNUbaseEditorPanelDelegate : NSObject <NSWindowDelegate>

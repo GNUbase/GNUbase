@@ -137,7 +137,13 @@
 			width: 190dp;
 		}
 
-		#generic-bank-field, #generic-category-field, #generic-action-field
+		#mackie-button-field select, #mackie-category-field select, #mackie-command-field select
+		{
+			width: 160dp;
+		}
+
+		#mackie-button-field, #mackie-category-field, #mackie-command-field, #generic-bank-field, #generic-category-field,
+		#generic-action-field
 		{
 			display: flex;
 		}
