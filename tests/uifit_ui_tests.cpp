@@ -29,6 +29,10 @@
 #include <string>
 #include <vector>
 
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+
 using namespace gnubase;
 using Catch::Matchers::ContainsSubstring;
 using engine::Json;
@@ -127,7 +131,7 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 {
 	const std::string language = GENERATE("en", "de");
 	INFO(language);
-	test::UiApp app({1024, 768});
+	test::UiApp app({1024, 684}); // CI's Windows and macOS windows get no higher
 	setLanguage(app, language);
 	app.appUi().showProject();
 	step(app);
@@ -173,12 +177,12 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 		std::nullopt, {"#menu-bar button[menu=transport-menu]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.ui().move(std::nullopt, {"#locators-submenu", 0, std::nullopt});
 	step(app);
-	app.screenshot("uifit-locators-" + language, {1024, 768});
+	app.screenshot("uifit-locators-" + language, {1024, 684});
 }
 
 TEST_CASE("the transport bar shows by default, set apart from the event display in every theme (#3161, #3163)", "[ui]")
 {
-	test::UiApp app({1024, 700});
+	test::UiApp app({1024, 684});
 	app.appUi().showProject();
 	step(app);
 	ui::Docking& docking = app.appUi().docking();
@@ -202,7 +206,7 @@ TEST_CASE("the transport bar shows by default, set apart from the event display 
 			CHECK(line.alpha == 255);
 			CHECK(line != computed.background_color());
 			CHECK(line != one(app, "#event-display").GetComputedValues().background_color());
-			app.screenshot(std::string("uifit-transport-").append(place).append("-").append(theme), {1024, 700});
+			app.screenshot(std::string("uifit-transport-").append(place).append("-").append(theme), {1024, 684});
 		}
 	}
 }

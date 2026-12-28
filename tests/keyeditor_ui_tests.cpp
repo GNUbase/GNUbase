@@ -4263,6 +4263,7 @@ TEST_CASE("a drag of the divider in a low lower-zone key editor keeps the contro
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	f.app.setDpRatio(2.0F);
 	f.app.appUi().showProject();
+	f.app.appUi().docking().setVisible("project", "transportBar", false); // the zones have the window's height
 	f.window = f.app.main().id();
 	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .controller-lane").size() == 1; }));
@@ -4298,6 +4299,7 @@ TEST_CASE("a lower zone made lower after a drag of the divider keeps the note di
 	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
 	f.app.setDpRatio(1.0F);
 	f.app.appUi().showProject();
+	f.app.appUi().docking().setVisible("project", "transportBar", false); // the zones have the window's height
 	f.app.appUi().docking().setSize("project", "lower", 560.0);
 	f.window = f.app.main().id();
 	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
