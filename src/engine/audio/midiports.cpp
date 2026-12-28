@@ -587,12 +587,15 @@ namespace gnubase::engine
 
 	bool MidiPorts::followSettings()
 	{
-		const auto wanted = [this](const Port& port)
+		const auto among = [](const std::vector<std::string>& keys, const std::string& key)
+		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+		const auto wanted = [this, among](const Port& port)
 		{
 			const bool remote = (!m_remoteControlKey.empty() && key(port) == m_remoteControlKey) ||
 				(!m_globalRemoteControlKey.empty() && key(port) == m_globalRemoteControlKey) ||
 				(!m_genericRemoteKey.empty() && key(port) == m_genericRemoteKey) ||
-				(!m_machineControlKey.empty() && key(port) == m_machineControlKey);
+				(!m_machineControlKey.empty() && key(port) == m_machineControlKey) ||
+				among(m_mackieControlKeys, key(port)) || among(m_controllerSurfaceKeys, key(port));
 			return port.present && port.info.input && (visible(port) || remote);
 		};
 		for (const auto& [key, slot] : m_outputSlots)
@@ -659,6 +662,18 @@ namespace gnubase::engine
 			m_mackieControlPorts[index].store(
 				index < keys.size() && !keys[index].empty() ? chordPadPortHash(keys[index]) : 0,
 				std::memory_order_relaxed);
+		followSettings();
+	}
+
+	void MidiPorts::setControllerSurfaceInputs(const std::vector<std::string>& keys)
+	{
+		for (const std::string& key : keys)
+			if (!key.empty())
+				listOnce();
+		m_controllerSurfaceKeys = keys;
+		for (size_t index = 0; index < m_controllerSurfacePorts.size(); ++index)
+			m_controllerSurfacePorts[index].store(
+				index < keys.size() ? chordPadPortHash(keys[index]) : 0, std::memory_order_relaxed);
 		followSettings();
 	}
 
@@ -835,17 +850,19 @@ namespace gnubase::engine
 					if (const uint64_t mackiePort = port.load(std::memory_order_relaxed);
 						mackiePort != 0 && mackiePort == hash)
 						mackie = true;
+				bool surface = false;
+				for (const auto& port : m_controllerSurfacePorts)
+					surface = surface || (hash != 0 && port.load(std::memory_order_relaxed) == hash);
 				const bool controlChange = status == 0xB0 && message.size == 3 &&
 					((remoteControl != 0 && hash == remoteControl) ||
 						(globalRemoteControl != 0 && hash == globalRemoteControl));
-				if (controlChange ||
-					(genericRemote != 0 && hash == genericRemote && status >= 0x80 && status < 0xF0 &&
-						message.size >= 2) ||
-					(mackie && status >= 0x80 && status < 0xF0 && message.size >= 2))
+				const bool channelMessage = status >= 0x80 && status < 0xF0 && message.size >= 2;
+				const bool forRemote = controlChange || (genericRemote != 0 && hash == genericRemote && channelMessage);
+				if (forRemote || ((mackie || surface) && channelMessage))
 					m_remoteControls.tryPush(RemoteControlEvent{static_cast<uint8_t>(message.bytes[0] & 0x0F),
 						static_cast<uint8_t>(message.bytes[1] & 0x7F),
 						static_cast<uint8_t>(message.size > 2 ? message.bytes[2] & 0x7F : 0), hash,
-						static_cast<uint8_t>(status), mackie});
+						static_cast<uint8_t>(status), mackie, surface, forRemote});
 				const bool remote = padKeys.portHash == 0 ? inAll : hash == padKeys.portHash;
 				const bool sysex =
 					message.size >= 2 && message.bytes[0] == 0xF0 && message.bytes[message.size - 1] == 0xF7;

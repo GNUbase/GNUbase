@@ -1138,6 +1138,21 @@ TEST_CASE("the generic remote runs commands of the user interface and selects th
 	CHECK(app.waitUntil([&] { return app.call("quickControl.remote").at("track") == second; }));
 	move(2);
 	CHECK(app.waitUntil([&] { return open(app); }));
+
+	// And so does a controller surface (#193).
+	click(app, "#cancel");
+	CHECK(closed(app));
+	const Json command = {{"type", "uiCommand"}, {"command", "dialog.studioSetup"}};
+	app.call("controllerSurface.define",
+		{{"vendor", "Acme"}, {"model", "Mini"},
+			{"controls",
+				Json::array(
+					{Json{{"name", "Setup"}, {"type", "button"}, {"message", {{"status", "cc"}, {"number", 3}}}}})},
+			{"pages", Json::array({Json{{"name", "Mix"}, {"mappings", {{"Setup", {{"target", command}}}}}}})}});
+	app.call("controllerSurface.remoteInput",
+		{{"surface", "Acme/Mini"},
+			{"events", Json::array({Json{{"status", 0xB0}, {"channel", 0}, {"data1", 3}, {"data2", 127}}})}});
+	CHECK(app.waitUntil([&] { return open(app); }));
 }
 
 TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes a device", "[ui]")

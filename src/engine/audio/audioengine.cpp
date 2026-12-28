@@ -423,6 +423,9 @@ namespace gnubase::engine
 						if (!remote.mackie.is_null())
 							m_engine->post(
 								"mackieControl.remoteInput", {{"events", std::move(remote.mackie)}, {"time", time}});
+						if (!remote.surfaces.is_null())
+							m_engine->post("controllerSurface.remoteInput",
+								{{"events", std::move(remote.surfaces)}, {"time", time}});
 					}
 					// What the slots' plugins changed themselves and their gestures, for touch automation (#70).
 					postPluginChanges();
@@ -733,18 +736,20 @@ namespace gnubase::engine
 		MidiPorts::RemoteControlEvent event;
 		while (m_midi.takeRemoteControl(event))
 		{
+			const Json message = {{"status", event.status}, {"channel", event.channel}, {"data1", event.controller},
+				{"data2", event.value}, {"port", event.port}};
+			if (event.surface)
+				events.surfaces.push_back(message);
 			if (event.mackie)
 			{
-				events.mackie.push_back({{"status", event.status}, {"channel", event.channel},
-					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+				events.mackie.push_back(message);
 			}
-			else
+			else if (event.remote)
 			{
 				if (event.status == 0xB0)
 					events.controlChanges.push_back({{"channel", event.channel}, {"controller", event.controller},
 						{"value", event.value}, {"port", event.port}});
-				events.messages.push_back({{"status", event.status}, {"channel", event.channel},
-					{"data1", event.controller}, {"data2", event.value}, {"port", event.port}});
+				events.messages.push_back(message);
 			}
 		}
 		return events;
@@ -5640,6 +5645,8 @@ namespace gnubase::engine
 					context.call("genericRemote.remoteInput", {{"events", std::move(remote.messages)}});
 				if (!remote.mackie.is_null())
 					context.call("mackieControl.remoteInput", {{"events", std::move(remote.mackie)}});
+				if (!remote.surfaces.is_null())
+					context.call("controllerSurface.remoteInput", {{"events", std::move(remote.surfaces)}});
 				// Nor what the slots' plugins changed themselves, which touch automation writes (#70).
 				for (const Json& change : takePluginChanges())
 					context.call("automation.pluginChanges", change);

@@ -162,6 +162,11 @@ namespace gnubase::engine
 		// Command thread: the MIDI input ports whose channel messages go to the Mackie Control devices
 		// (mackieControl.remoteInput, #194), in the devices' order, "" for none.
 		void setMackieControlInputs(const std::vector<std::string>& keys) { m_midi.setMackieControlInputs(keys); }
+		// Command thread: the same for the controller surfaces (controllerSurface.remoteInput, #193).
+		void setControllerSurfaceInputs(const std::vector<std::string>& keys)
+		{
+			m_midi.setControllerSurfaceInputs(keys);
+		}
 		// Any thread: reads the samplers' samples asked for from now on with read (SampleLoader::setRead).
 		void setSampleReader(SampleLoader::Read read);
 		// Any thread: stretches the samplers' warped samples asked for from now on with stretch
@@ -752,6 +757,7 @@ namespace gnubase::engine
 			Json controlChanges;
 			Json messages;
 			Json mackie;
+			Json surfaces; // of the controller surfaces' inputs, as controllerSurface.remoteInput takes them
 		};
 		RemoteEvents remoteControlEvents();
 		// [cue thread] Sends what the slots' plugins changed themselves to the command thread, which applies it

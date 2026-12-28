@@ -99,6 +99,7 @@ flowchart TD
 | Log writer | Writes what audio threads logged, every 10 ms (#8) | Low priority |
 | MCP I/O thread | The MCP server's HTTP or stdio transport | Only forwards to the command thread |
 | Script thread | Lua in headless mode; with a UI, Lua runs on the UI thread | Never an audio thread |
+| Controller script thread | The controller scripts ([features/controller-surfaces.md](features/controller-surfaces.md)), each in a sandboxed Lua state of its own that ends with it | Never an audio thread; at most 5 s for each script |
 
 Data moves between threads only through:
 

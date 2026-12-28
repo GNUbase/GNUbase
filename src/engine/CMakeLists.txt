@@ -437,6 +437,7 @@ add_library(gnubase-engine STATIC
 	midi/chords.cpp midi/chords.h
 	midi/controllerlanes.cpp midi/controllerlanes.h
 	midi/controllernames.cpp midi/controllernames.h
+	midi/controllersurfaces.cpp midi/controllersurfaces.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/drumscore.cpp midi/drumscore.h

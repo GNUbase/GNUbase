@@ -87,6 +87,9 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   the setup that Apply and OK send whole; Learn, Import and Export send it first, since the engine learns into its own
   setup and exports that. While the engine doesn't have the copy, because a number is wrong or the engine refused it,
   the page keeps it, so that it can be corrected.
+- **Controller surfaces** ([controller-surfaces.md](controller-surfaces.md)) are the other way to use a MIDI controller:
+  a Lua script describes the device, and its controls have mapping pages. They follow the focused track of
+  `genericRemote.focus` too.
 - **Not yet:** the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie Control and HUI
   protocols (the Mackie Control's devices, channel set, faders, V-pots, channel and transport buttons are in
   [mackie-control.md](mackie-control.md)). Output busses and MIDI tracks' volume and pan can't be assigned, and

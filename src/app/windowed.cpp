@@ -11,6 +11,7 @@
 #include "mcp/server.h"
 #include "mcp/transport.h"
 #include "platform/log.h"
+#include "scripting/controllerscripts.h"
 #include "ui/livereload.h"
 #include "ui/sdlwindowsystem.h"
 #include "ui/shell.h"
@@ -112,6 +113,7 @@ namespace gnubase::app
 		{
 			return cannotShow(err, error);
 		}
+		const scripting::ControllerScripts controllers(engine);
 		ui::Shell& shell = appUi->shell();
 		if (g_liveReload)
 			shell.every(
