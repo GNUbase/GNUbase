@@ -508,7 +508,10 @@ The built-in plugins are left out: the slot's parameter values are all they have
 ## Status and events
 
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
-audio device, `noDevice`. `plugin.changed` announces a slot whenever its status changes:
+audio device, `noDevice`. A plugin is `active` once the graph plays it: one that is made and activated stays `loading`
+until `audio.updatePlugins` has built the graph with it, or longer when that restarts it for something set since its job
+began, such as the side-chain input of a send added meanwhile (#3208). `plugin.changed` announces a slot whenever its
+status changes:
 
 - after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, when a
   scan found one that a slot waits for, or when a scan starts or ends without the plugin that a slot waits for;
