@@ -1831,7 +1831,8 @@ namespace gnubase::engine
 				"target; the values in them are ignored, and so are channels and busses that are gone. In touch mode "
 				"this punches their running write passes out at the project cursor, in latch and cross-over mode they "
 				"go on without a held control, and a lane that a jump punched out while its control was held writes "
-				"again from the next touch (reference manual pp. 885, 894). In a history.transaction with the merge "
+				"again from the next touch (reference manual pp. 885, 894). A waiting touch write is cancelled, "
+				"and its lane plays again. In a history.transaction with the merge "
 				"key "
 				"of the drag's steps, it joins their undo step. No undo step when no pass ended.",
 				objectSchema({{"controls", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"controls"}),

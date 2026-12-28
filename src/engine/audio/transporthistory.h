@@ -18,6 +18,8 @@ namespace gnubase::engine
 	class TransportHistory
 	{
 	public:
+		static constexpr size_t g_capacity = 256;
+
 		// Frames of the current block that played consecutive positions, or during which the transport stood.
 		struct Part
 		{
@@ -26,6 +28,7 @@ namespace gnubase::engine
 			int64_t position = 0; // of its first frame, or where the transport stood
 			bool playing = false;
 			bool moved = false; // playback jumped or started here, or the stopped cursor moved (TransportJumps)
+			graph::TransportSegment stamp;
 		};
 
 		// The current block, of frames frames.
@@ -40,8 +43,9 @@ namespace gnubase::engine
 					if (segment.offset > at) // the count-in
 						stand(segment.position, false, segment.offset - at);
 					const bool moved = m_jumps.plays(segment);
-					if (moved || m_count == 0 || !run(0).playing)
-						begin({m_end, segment.position, true, moved});
+					if (moved || m_count == 0 || !run(0).playing || run(0).stamp.recording != segment.recording ||
+						run(0).stamp.punchedOut != segment.punchedOut || run(0).stamp.locates != segment.locates)
+						begin({m_end, segment.position, true, moved, segment});
 					m_end += segment.frames;
 					at = segment.offset + segment.frames;
 				}
@@ -71,7 +75,7 @@ namespace gnubase::engine
 			if (const Run& oldest = run(back); oldest.start > begin)
 			{
 				at = std::min(oldest.start, end);
-				visit(Part{0, static_cast<uint32_t>(at - begin), oldest.position, false, false});
+				visit(Part{0, static_cast<uint32_t>(at - begin), oldest.position, false, false, {}});
 			}
 			for (; at < end; --back)
 			{
@@ -79,7 +83,7 @@ namespace gnubase::engine
 				const int64_t until = back > 0 ? std::min(run(back - 1).start, end) : end;
 				visit(Part{static_cast<uint32_t>(at - begin), static_cast<uint32_t>(until - at),
 					current.position + (current.playing ? at - current.start : 0), current.playing,
-					current.moved && at == current.start});
+					current.moved && at == current.start, current.stamp});
 				at = until;
 			}
 		}
@@ -92,12 +96,13 @@ namespace gnubase::engine
 			int64_t position = 0;
 			bool playing = false;
 			bool moved = false;
+			graph::TransportSegment stamp;
 		};
 
 		void stand(int64_t position, bool moved, uint32_t frames) noexcept
 		{
 			if (moved || m_count == 0 || run(0).playing || run(0).position != position)
-				begin({m_end, position, false, moved});
+				begin({m_end, position, false, moved, {}});
 			m_end += frames;
 		}
 
@@ -112,7 +117,7 @@ namespace gnubase::engine
 
 		// ponytail: the last 256 jumps; what is older counts as standing where the oldest one kept began. Only a
 		// cycle shorter than the latency / 256 gets there.
-		std::array<Run, 256> m_runs{};
+		std::array<Run, g_capacity> m_runs{};
 		size_t m_newest = 0;
 		size_t m_count = 0;
 		int64_t m_end = 0; // the frames added so far
