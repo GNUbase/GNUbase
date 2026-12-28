@@ -131,50 +131,11 @@ namespace gnubase::engine
 		Json detect(const MediaFile& media, const Json& subject, JobContext& job)
 		{
 			const auto start = subject.at("start").get<time::Samples>();
-			const auto frames = static_cast<size_t>(subject.at("end").get<time::Samples>() - start);
-			job.progress(0.0, media.path);
-			// ponytail: the whole section in memory, 11 MB a minute; the editor asks for an event's section only.
-			std::vector<float> mono;
-			mono.reserve(frames);
-			try
-			{
-				const auto reader = AudioFileReader::open(media.path);
-				const auto channels = static_cast<size_t>(std::max(reader->info().channels, 1));
-				reader->seek(start);
-				constexpr size_t block = 65536;
-				std::vector<float> buffer(block * channels);
-				while (mono.size() < frames)
-				{
-					job.checkCancelled();
-					const size_t got = reader->read(buffer.data(), std::min(block, frames - mono.size()));
-					if (got == 0)
-						break;
-					for (size_t i = 0; i < got; ++i)
-					{
-						float sum = 0.0F;
-						for (size_t c = 0; c < channels; ++c)
-							sum += buffer[(i * channels) + c];
-						mono.push_back(sum);
-					}
-				}
-			}
-			catch (const AudioFileError& error)
-			{
-				throw CommandError("can't read " + media.path + ": " + error.what());
-			}
-			const analysis::PitchCurve curve = analysis::pitchCurve(
-				mono, media.sampleRate, [&job] { job.checkCancelled(); },
-				[&](double part) { job.progress(part, media.path); });
+			const auto end = subject.at("end").get<time::Samples>();
+			const std::vector<DetectedNote> found = detectNotes(media, start, end, job);
 			Json segments = Json::array();
-			for (const analysis::PitchSegment& note : analysis::pitchSegments(curve, static_cast<int64_t>(mono.size())))
-			{
-				ClipPitchSegment segment;
-				segment.start = start + note.start;
-				segment.end = start + note.end;
-				segment.pitch = note.pitch;
-				segment.curve = curveOf(curve, note, media.sampleRate);
-				segments.push_back(toJson(segment));
-			}
+			for (const DetectedNote& detected : found)
+				segments.push_back(toJson(detected.segment));
 			require(!segments.empty(), "no notes found: pitch editing needs monophonic audio");
 			job.checkCancelled(); // the last time
 			Json parameters = subject;
@@ -244,6 +205,56 @@ namespace gnubase::engine
 			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 			return segmentsResult(clip);
 		}
+	}
+
+	std::vector<DetectedNote> detectNotes(
+		const MediaFile& media, time::Samples start, time::Samples end, JobContext& job)
+	{
+		const auto frames = static_cast<size_t>(end - start);
+		job.progress(0.0, media.path);
+		// ponytail: the whole section in memory, 11 MB a minute; the editor asks for an event's section only.
+		std::vector<float> mono;
+		mono.reserve(frames);
+		try
+		{
+			const auto reader = AudioFileReader::open(media.path);
+			const auto channels = static_cast<size_t>(std::max(reader->info().channels, 1));
+			reader->seek(start);
+			constexpr size_t block = 65536;
+			std::vector<float> buffer(block * channels);
+			while (mono.size() < frames)
+			{
+				job.checkCancelled();
+				const size_t got = reader->read(buffer.data(), std::min(block, frames - mono.size()));
+				if (got == 0)
+					break;
+				for (size_t i = 0; i < got; ++i)
+				{
+					float sum = 0.0F;
+					for (size_t c = 0; c < channels; ++c)
+						sum += buffer[(i * channels) + c];
+					mono.push_back(sum);
+				}
+			}
+		}
+		catch (const AudioFileError& error)
+		{
+			throw CommandError("can't read " + media.path + ": " + error.what());
+		}
+		const analysis::PitchCurve curve = analysis::pitchCurve(
+			mono, media.sampleRate, [&job] { job.checkCancelled(); },
+			[&](double part) { job.progress(part, media.path); });
+		std::vector<DetectedNote> found;
+		for (const analysis::PitchSegment& note : analysis::pitchSegments(curve, static_cast<int64_t>(mono.size())))
+		{
+			ClipPitchSegment segment;
+			segment.start = start + note.start;
+			segment.end = start + note.end;
+			segment.pitch = note.pitch;
+			segment.curve = curveOf(curve, note, media.sampleRate);
+			found.push_back(DetectedNote{note, std::move(segment)});
+		}
+		return found;
 	}
 
 	bool edited(const ClipPitchSegment& segment)

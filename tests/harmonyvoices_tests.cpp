@@ -400,6 +400,32 @@ TEST_CASE("harmony voices follow the voices of the chord track's voicings", "[in
 	CHECK(plainPitches.at(1) == Approx(67.0).margin(0.25));
 }
 
+TEST_CASE("a voice moves a note by octaves when its pitch of the chord is beyond 24 semitones", "[integration]")
+{
+	{
+		Fixture f(sing({{74.0, 1.0}})); // D5 over C: the bass's C3 is -26 semitones
+		f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+		const Json made = f.generate();
+		const Json bass = f.item("audioEvents", made.at("events").at(3));
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", bass.at("clip")}}).at("segments");
+		REQUIRE(segments.size() == 1);
+		CHECK(segments.at(0).at("shift") == Approx(-14.0).margin(0.05)); // C4, not D3: a C
+		CHECK(segments.at(0).at("pitch").get<double>() + segments.at(0).at("shift").get<double>() ==
+			Approx(60.0).margin(0.25));
+	}
+	{
+		Fixture f(sing({{45.0, 1.0}})); // A2 over F: the soprano's C5 is +27 semitones
+		f.call("chord.add", {{"position", 0}, {"chord", "F"}});
+		const Json made = f.generate({{"voices", 1}});
+		const Json soprano = f.item("audioEvents", made.at("events").at(0));
+		const Json segments = f.call("clip.getPitchSegments", {{"clip", soprano.at("clip")}}).at("segments");
+		REQUIRE(segments.size() == 1);
+		CHECK(segments.at(0).at("shift") == Approx(15.0).margin(0.05)); // C4, not A4: a C
+		CHECK(segments.at(0).at("pitch").get<double>() + segments.at(0).at("shift").get<double>() ==
+			Approx(60.0).margin(0.25));
+	}
+}
+
 TEST_CASE("harmony voices take the fixed intervals under an undefined chord", "[integration]")
 {
 	Fixture f(sing({{62.0, 1.0}, {64.0, 1.0}})); // from 1 s and 2 s, beats 2 and 4

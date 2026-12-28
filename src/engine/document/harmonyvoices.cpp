@@ -5,7 +5,6 @@
 #include "engine/document/harmonyvoices.h"
 
 #include "engine/analysis/pitch.h"
-#include "engine/audiofile/audiofile.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
 #include "engine/document/pitchsegments.h"
@@ -22,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,12 +29,7 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		constexpr size_t g_block = 65536;
 		constexpr int g_mostVoices = 4;
-		constexpr double g_curveSeconds = 0.01; // between two values of a segment's curve
-		// Semitones from its middle that a note's pitch can be: a slide from another note is cut in its middle, and
-		// what is further off is a harmonic that the detection took for the pitch.
-		constexpr double g_mostDeviation = 7.0;
 
 		struct Voice
 		{
@@ -99,85 +92,32 @@ namespace gnubase::engine
 			return midi::followPitch(pitch, "singleVoice", *harmony, *harmony, voice) - pitch;
 		}
 
-		// The event's section of the audio, its channels mixed.
-		std::vector<float> readMono(const Task& task, JobContext& job)
+		// The shift a voice moves a note: a shift further off than a segment can move goes by octaves until it fits, so
+		// that the voice keeps its note of the chord.
+		double fittedShift(const Task& task, int voice, const analysis::PitchSegment& note)
 		{
-			const auto reader = AudioFileReader::open(task.media.path);
-			reader->seek(task.start);
-			const auto channels = static_cast<size_t>(task.media.channels);
-			const auto frames = static_cast<size_t>(task.end - task.start);
-			std::vector<float> mono(frames);
-			std::vector<float> buffer(g_block * channels);
-			for (size_t at = 0; at < frames;)
-			{
-				job.checkCancelled();
-				const size_t count = reader->read(buffer.data(), std::min(g_block, frames - at));
-				require(count != 0, "the audio file ends before the event does");
-				for (size_t i = 0; i < count; ++i)
-				{
-					float sum = 0.0F;
-					for (size_t c = 0; c < channels; ++c)
-						sum += buffer[(i * channels) + c];
-					mono[at + i] = sum;
-				}
-				at += count;
-			}
-			return mono;
-		}
-
-		// The values of a note's pitch curve, in cents from its pitch, evenly spaced from its start to its end.
-		std::vector<int> noteCurve(const analysis::PitchCurve& pitch, const analysis::PitchSegment& note, double rate)
-		{
-			const auto length = static_cast<double>(note.end - note.start);
-			const auto steps = static_cast<size_t>(std::max(1L, std::lround(length / rate / g_curveSeconds)));
-			std::vector<std::optional<int>> found;
-			for (size_t i = 0; i <= steps; ++i)
-			{
-				const double at =
-					static_cast<double>(note.start) + (length * static_cast<double>(i) / static_cast<double>(steps));
-				const double value = pitch.at(at);
-				const bool there = value != 0.0 && std::abs(value - note.pitch) <= g_mostDeviation;
-				found.push_back(
-					there ? std::optional(static_cast<int>(std::lround((value - note.pitch) * 100.0))) : std::nullopt);
-			}
-			// Where the audio has no pitch, the curve goes on as it was, and before the first pitch as that starts.
-			const auto first =
-				std::find_if(found.begin(), found.end(), [](const auto& value) { return value.has_value(); });
-			int last = first != found.end() ? first->value_or(0) : 0;
-			std::vector<int> curve;
-			curve.reserve(found.size());
-			for (const std::optional<int>& value : found)
-			{
-				last = value.value_or(last);
-				curve.push_back(last);
-			}
-			return curve;
+			double shift = shiftOf(task, voice, note);
+			while (shift > dsp::g_maxRealtimePitchSemitones)
+				shift -= 12.0;
+			while (shift < -dsp::g_maxRealtimePitchSemitones)
+				shift += 12.0;
+			return shift;
 		}
 
 		Json generate(const Task& task, JobContext& job)
 		{
-			const auto checkCancelled = [&job] { job.checkCancelled(); };
-			job.progress(0.0, task.media.path);
-			const std::vector<float> mono = readMono(task, job);
-			const analysis::PitchCurve curve = analysis::pitchCurve(mono, task.media.sampleRate, checkCancelled,
-				[&job, &task](double part) { job.progress(part, task.media.path); });
-			const std::vector<analysis::PitchSegment> notes = analysis::pitchSegments(curve, task.end - task.start);
-			require(!notes.empty(), "no notes found in the audio event: harmony voices need monophonic audio");
+			const std::vector<DetectedNote> found = detectNotes(task.media, task.start, task.end, job);
+			require(!found.empty(), "no notes found in the audio event: harmony voices need monophonic audio");
 
 			Json voices = Json::array();
 			for (int voice = 0; voice < task.voices; ++voice)
 			{
 				const std::string name = g_voices.at(static_cast<size_t>(voice)).name;
 				Json segments = Json::array();
-				for (const analysis::PitchSegment& note : notes)
+				for (const DetectedNote& detected : found)
 				{
-					ClipPitchSegment segment;
-					segment.start = task.start + note.start;
-					segment.end = task.start + note.end;
-					segment.pitch = note.pitch;
-					segment.curve = noteCurve(curve, note, task.media.sampleRate);
-					segment.shift = std::clamp(shiftOf(task, voice, note), -dsp::g_maxRealtimePitchSemitones,
-						dsp::g_maxRealtimePitchSemitones);
+					ClipPitchSegment segment = detected.segment;
+					segment.shift = fittedShift(task, voice, detected.note);
 					segment.straighten = task.reduceVibrato;
 					segments.push_back(toJson(segment));
 				}
@@ -323,11 +263,15 @@ namespace gnubase::engine
 				"its notes as pitch segments at the voice's pitches (see clip.getPitchSegments and the other pitch "
 				"edits): they stay editable in the sample editor, and the clip shares the original's media file, so "
 				"nothing is rendered. Where the chord track has a chord, each note moves to the voice's pitch in the "
-				"voicing of the chord playing at the note's start; before the first chord, under an undefined one, and "
-				"with no or a muted chord track, soprano is 3 semitones above the original, and alto, tenor and bass "
-				"are 3, 6 and 9 semitones below it. reduceVibrato (0 to 100 percent, default 0) straightens the notes' "
-				"pitch curves, taking that much of their vibrato out. What is between the notes, such as breath and "
-				"consonants, and the timing stay as they are. A cancellable job, whose result has the new tracks, "
+				"voicing of the chord playing at the note's start; a shift of more than 24 semitones, the most a "
+				"pitch segment can move, goes by octaves until it fits, so that the voice keeps its note of the chord. "
+				"Before the first chord, under an undefined one, and with no or a muted chord track, soprano is 3 "
+				"semitones above the original, and alto, tenor and bass are 3, 6 and 9 semitones below it. "
+				"reduceVibrato (0 to 100 percent, default 0) straightens the notes' pitch curves, taking that much of "
+				"their vibrato out; it straightens whole segments, the slides at their ends included, so at 100 "
+				"percent the notes play level and two notes with a slide between them meet in a step. What is between "
+				"the notes, such as breath and consonants, and the timing stay as they are. A cancellable job, whose "
+				"result has the new tracks, "
 				"events and clips. One undo step. Fails for an event in an audio part, on a frozen track or without "
 				"notes, and if the project changes while the job runs. Emits clip.added, track.added and "
 				"audioEvent.added. Not usable inside history.transaction.",

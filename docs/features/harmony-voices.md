@@ -17,8 +17,9 @@ voice's pitches, on new tracks. The notes are the copies' pitch segments, so the
    slide, belongs to the notes next to it: two notes with a slide between them meet in its middle. Audio without any
    note fails the job.
 2. **Reduce Vibrato Strength** sets each segment's `straighten`: that much of its pitch curve, 0 to 1, is taken out
-   when it plays, so that 100 % leaves a nearly level pitch. The note starts and ends where it did, and the slides from
-   and to other notes stay as they are.
+   when it plays, so that 100 % leaves a nearly level pitch. It straightens the whole segment, slides and all, as
+   Straighten Curve does (p. 681): the halves of the slides at its ends are part of its curve, so at 100 % two notes
+   with a slide between them meet in a step instead of a slide.
 3. **Moving the notes** sets each segment's `shift`: by whole semitones from its pitch to the voice's pitch, which keeps
    the singer's intonation. What is between the notes, such as breath and consonants, and the timing stay as they are.
 4. **The voices' clips** are copies of the event's clip, each sharing the original's media file, so the copy keeps its
@@ -42,8 +43,10 @@ With chord events on the chord track ([chord-track.md](chord-track.md)), a note 
 voicing of the chord playing at the note's start, as Single Voice maps the notes of MIDI tracks, with the chord track's
 voicing settings and Shift Chords. The chord counts that plays 50 ms after the note reaches its pitch, or in the middle
 of a shorter note, so that a note sung a little early or slid to belongs to its chord. The note's place on the timeline
-follows the clip's warp. Notes move by whole semitones, which keeps the singer's intonation. Before the first chord
-event, under an undefined chord and while the chord track is muted, the intervals without a chord track count.
+follows the clip's warp. Notes move by whole semitones, which keeps the singer's intonation. A segment moves at most 24
+semitones from its audio's pitch; where a voice's pitch lies further off, the shift goes by octaves until it fits, so
+that the voice keeps its note of the chord: a D5 over a C chord gives the bass a C, C4 rather than D3. Before the first
+chord event, under an undefined chord and while the chord track is muted, the intervals without a chord track count.
 
 The voices' segments are copies, so they don't follow later changes of the chord track or of the original.
 
@@ -77,11 +80,12 @@ The dialog stays open while the job runs, shows how far it is, and closes when i
 noise, a line with legato, a pause and vibrato split into its notes, slides between notes and alone, the four voices
 without a chord track with their tracks, names, channel settings, clips sharing the source file and segments with their
 shifts and curves, a render through the segments, one undo step, the voices over a chord progression on a stereo file of
-another sample rate and with a muted chord track, under an undefined chord, with Shift Chords and with a slide into the
-next chord, over a stretched clip, over the part of a clip that an event plays, tracks with versions, the refusals, and
-jobs that are cancelled or that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its
-dialog, its options in the command, what it keeps, the voices' segments in the sample editor afterwards, a failure's
-message and Cancel. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
+another sample rate and with a muted chord track, a note too far from its voice's pitch moving by octaves to the voice's
+note of the chord, under an undefined chord, with Shift Chords and with a slide into the next chord, over a stretched
+clip, over the part of a clip that an event plays, tracks with versions, the refusals, and jobs that are cancelled or
+that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its dialog, its options in the
+command, what it keeps, the voices' segments in the sample editor afterwards, a failure's message and Cancel.
+`tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
 
 ## Not yet
 
