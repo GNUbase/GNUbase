@@ -56,12 +56,18 @@ namespace gnubase::engine
 		// Command thread: plays the subject from position on, streamed from its clips, up to end (exclusive, a
 		// position of source's playlist), then nothing until stop. channels: the main mix's; maxFrames: the device's
 		// block size. together: further tracks that play with source, each from its own playlist. loop: from end on it
-		// goes back to position without a gap, until stop; the stretch is then at least shortestLoop long.
+		// goes back to position without a gap, until stop; the stretch is then at least shortestLoop long. warps: media
+		// played through a stretcher of their own, as the previewer plays a file at another speed or pitch (#196).
 		void play(const Subject& subject, const Playback::Track& source, std::map<ObjectId, std::string> mediaPaths,
 			double sampleRate, time::Samples position, time::Samples end, int channels, uint32_t maxFrames,
 			float level = 1.0f,
 			std::optional<std::vector<std::pair<time::Samples, time::Samples>>> sections = std::nullopt,
-			const std::vector<Playback::Track>& together = {}, bool loop = false);
+			const std::vector<Playback::Track>& together = {}, bool loop = false,
+			const std::map<ObjectId, Playback::Warp>& warps = {});
+
+		// Command thread: changes the level of what plays, without restarting it: the state's serial stays, so the
+		// audio thread goes on where it is (audition.setLevel, the previewer's Preview Level fader).
+		void setLevel(float level);
 
 		// The shortest stretch play loops, in samples: each pass needs disk streams of its own, and a track has only
 		// so many for the passes in a block and those cued ahead.
@@ -168,6 +174,7 @@ namespace gnubase::engine
 		// Audio thread.
 		uint64_t m_playing = 0; // the serial of the state it plays
 		time::Samples m_position = 0;
+		float m_gain = 1.0F;   // the level it last played at, ramped to the state's level over a block
 		size_t m_scrubbed = 0; // frames of the scrub played
 		graph::EventBuffer m_eventsIn;
 		graph::EventBuffer m_eventsOut;

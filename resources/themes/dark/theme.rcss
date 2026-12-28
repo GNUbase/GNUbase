@@ -2268,6 +2268,12 @@
 	{
 		color: #d76a73;
 	}
+	.media-rack .media-selection
+	{
+		border-width: 1dp;
+		border-color: #f3f4f5;
+		background-color: #f3f4f533;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
 		color: #b7bbc0;
