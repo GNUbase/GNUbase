@@ -707,6 +707,16 @@ namespace gnubase::engine
 		m_audio->setOfflineSampleWait(wait);
 	}
 
+	void Engine::setOfflineStreamWait(std::chrono::milliseconds wait)
+	{
+		m_audio->setOfflineStreamWait(wait);
+	}
+
+	void Engine::setOpenFile(std::function<std::unique_ptr<AudioFileReader>(const std::string& path)> open)
+	{
+		m_audio->setOpenFile(std::move(open));
+	}
+
 	void Engine::setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook)
 	{
 		m_jobs->setProgressHook(std::move(hook));
