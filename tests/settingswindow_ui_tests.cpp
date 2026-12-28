@@ -706,6 +706,46 @@ TEST_CASE("the studio setup follows the devices and ports in the settings window
 	CHECK(f.app.ui().dom(std::nullopt, "#project-error-dialog", 0).at("elements").empty());
 }
 
+TEST_CASE("the studio setup's MPE output follows the port in the settings window (#1516)", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-midi");
+	const std::string mode = ".mpe-output select.mpe-mode";
+	const std::string channels = ".mpe-output select.mpe-channels";
+	const std::string range = ".mpe-output input.mpe-pitch-range";
+	const auto enabled = [&f](const std::string& selector)
+	{ return !f.element(selector).at("attributes").contains("disabled"); };
+	const auto zone = [&f](const Json& mpe)
+	{ f.app.call("midi.setPort", {{"id", "Keys"}, {"input", false}, {"mpeOutput", mpe}}); };
+
+	zone({{"mode", "upper"}, {"channels", 5}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(mode) == "upper"; }));
+	CHECK(f.value(channels) == "5");
+	CHECK(enabled(channels));
+	zone({{"mode", "off"}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(mode) == "off"; }));
+	CHECK(!enabled(channels));
+
+	// A mode chosen but not applied yet stays, with its fields enabled, while the others follow.
+	f.choose(mode, 1);
+	CHECK(f.value(mode) == "lower");
+	zone({{"pitchRange", 12}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(range) == "12"; }));
+	CHECK(f.value(mode) == "lower");
+	REQUIRE(f.app.waitUntil([&] { return enabled(channels) && enabled(range); }));
+	f.click("#apply");
+	const Json expected = {{"mode", "lower"}, {"channels", 5}, {"upperChannels", 7}, {"pitchRange", 12}};
+	const Json ports = f.app.call("midi.ports");
+	for (const Json& port : ports.at("ports"))
+		if (port.at("input") == false)
+			CHECK(port.at("mpeOutput") == expected);
+}
+
 TEST_CASE("the studio setup follows the choice of Windows MIDI Services in the settings window (#1871)", "[ui]")
 {
 	std::vector<std::unique_ptr<midi::Backend>> backends;

@@ -18,6 +18,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -489,6 +490,9 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
 		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
+		constexpr uint32_t g_editorScaleId = 10; // its scale: 0 takes one and keeps its size, 1 follows it, 2 refuses
+		// Where it makes its view: 0 in its parent, 1 in guiCreate, 2 there too, but only once.
+		constexpr uint32_t g_editorEarlyId = 11;
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -574,7 +578,8 @@ namespace gnubase::testformat
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
 					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
-					param(g_editorAttachId, "Attach time", 10000.0, 0.0)};
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0), param(g_editorScaleId, "Scale", 2.0, 0.0),
+					param(g_editorEarlyId, "Early view", 2.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -591,6 +596,67 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createEditorRequests(testplugins::Host& host)
 		{
 			return std::make_unique<EditorRequests>(host);
+		}
+
+		// test:menu, only in this format: runs entries of its host's menu when Ask (id 1) is set on its main thread.
+		// 1 runs entries 1 and 2 from onMainThread, so outside a request as from an editor, and tells the host nothing
+		// after that; 2 only marks its state as changed; 3 runs entry 3 at once, in the request that sets it.
+		class MenuAsker final : public testplugins::TestPlugin
+		{
+		public:
+			explicit MenuAsker(testplugins::Host& host) : TestPlugin({askParam()}), m_host(host) {}
+
+			void onMainThread() override
+			{
+				if (!m_ask.exchange(false))
+					return;
+				m_host.performHostMenuAction(1);
+				m_host.performHostMenuAction(2);
+			}
+
+		protected:
+			void paramChanged(uint32_t /*id*/, double value) override
+			{
+				if (value == 1.0)
+				{
+					m_ask = true;
+					m_host.requestCallback();
+				}
+				else if (value == 2.0)
+				{
+					m_host.requestStateDirty();
+				}
+				else if (value == 3.0)
+				{
+					m_host.performHostMenuAction(3);
+				}
+			}
+
+		private:
+			static testplugins::ParamInfo askParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ask";
+				info.maxValue = 3.0;
+				info.stepped = true;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<bool> m_ask{false};
+		};
+
+		const testplugins::Descriptor& menuDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.menu", "GNUbase Test Menu", "Runs entries of its host's menu", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createMenuAsker(testplugins::Host& host)
+		{
+			return std::make_unique<MenuAsker>(host);
 		}
 
 		// test:latencyinstrument and test:plaininstrument, only in this format: instruments that play a steady tone
@@ -1341,6 +1407,7 @@ namespace gnubase::testformat
 			Entry{"patchsynth", patchSynthDescriptor, createPatch},
 			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
+			Entry{"menu", menuDescriptor, createMenuAsker},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
@@ -1802,15 +1869,46 @@ namespace gnubase::testformat
 			{
 				if (m_guiCreated || !guiIsApiSupported(api, floating))
 					return false;
+#ifdef _WIN32
+				const double early = editorParam(g_editorEarlyId);
+				if (early > 1.5 && std::exchange(m_viewMade, true))
+					return false;
+				if (early > 0.5 && !floating)
+				{
+					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(editorParam(g_editorAttachId))));
+					m_view = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, static_cast<int>(m_guiWidth),
+						static_cast<int>(m_guiHeight), nullptr, nullptr, nullptr, nullptr);
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
+#endif
 				m_guiCreated = true;
 				m_guiFloating = floating;
 				m_guiApi = api;
 				return true;
 			}
 
-			void guiDestroy() override { m_guiCreated = false; }
+			void guiDestroy() override
+			{
+				m_guiCreated = false;
+#ifdef _WIN32
+				if (m_view != nullptr)
+					DestroyWindow(m_view);
+				m_view = nullptr;
+#endif
+			}
 
-			bool guiSetScale(double scale) override { return m_guiCreated && scale > 0.0; }
+			bool guiSetScale(double scale) override
+			{
+				const double kind = editorParam(g_editorScaleId);
+				if (!m_guiCreated || !(scale > 0.0) || kind > 1.5)
+					return false;
+				if (kind > 0.5)
+				{
+					m_guiWidth = static_cast<uint32_t>(std::lround(640.0 * scale));
+					m_guiHeight = static_cast<uint32_t>(std::lround(480.0 * scale));
+				}
+				return true;
+			}
 
 			bool guiSize(uint32_t& width, uint32_t& height) const override
 			{
@@ -1838,15 +1936,30 @@ namespace gnubase::testformat
 					return false;
 				m_guiWidth = width;
 				m_guiHeight = height;
+#ifdef _WIN32
+				noteAwareness();
+#endif
 				return true;
 			}
 
 			bool guiSetParent(const WindowHandle& parent) override
 			{
 				const bool taken = m_guiCreated && !m_guiFloating && validWindow(parent);
-				double attachTime = 0.0;
-				if (m_entry.create == &createEditorRequests && m_core->paramValue(g_editorAttachId, attachTime))
-					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(attachTime)));
+#ifdef _WIN32
+				// As a plugin does that makes its view in guiCreate: Windows refuses a parent of another DPI awareness.
+				if (m_view != nullptr && editorParam(g_editorEarlyId) > 0.5)
+				{
+					auto* const frame = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
+					SetWindowLongPtrW(m_view, GWL_STYLE, WS_CHILD);
+					if (!taken || SetParent(m_view, frame) == nullptr)
+						return false;
+					SetWindowPos(m_view, nullptr, 0, 0, static_cast<int>(m_guiWidth), static_cast<int>(m_guiHeight),
+						SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+					noteAwareness();
+					return true;
+				}
+#endif
+				std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(editorParam(g_editorAttachId))));
 #ifdef _WIN32
 				// A view for tests to find in a real window, as large as that; the parent destroys it with itself.
 				if (auto* const window = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
@@ -1854,9 +1967,10 @@ namespace gnubase::testformat
 				{
 					RECT content = {};
 					GetClientRect(window, &content);
-					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
+					m_view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
 						content.bottom, window, nullptr, nullptr, nullptr);
-					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					SetWindowLongPtrW(m_view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+					noteAwareness();
 				}
 #endif
 				return taken;
@@ -2097,9 +2211,28 @@ namespace gnubase::testformat
 
 		private:
 #ifdef _WIN32
+			// Keeps for tests how aware of the monitors' scales the thread is in this call, as the view's property
+			// "awareness": 1 not at all, 2 per monitor (version 2), 3 otherwise.
+			void noteAwareness() const
+			{
+				if (m_view == nullptr)
+					return;
+				const DPI_AWARENESS_CONTEXT context = GetThreadDpiAwarenessContext();
+				uintptr_t awareness = 3;
+				if (AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_UNAWARE) != FALSE)
+					awareness = 1;
+				else if (AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE)
+					awareness = 2;
+				SetPropW(m_view, L"awareness", reinterpret_cast<HANDLE>(awareness));
+			}
+
 			// The view's window procedure. It paints an orange area with a blue square in its bottom right corner, for
 			// tests of the editor's picture. On WM_APP it runs a message loop until the view is gone, as Windows does
-			// while the user moves a window; the property "loop" tells tests that it runs.
+			// while the user moves a window; the property "loop" tells tests that it runs. Tests set the property
+			// "keys" to have it want every key, as plugin frameworks do: it uses the keys with 1 and sends them on to
+			// its parent with 2. With 3 it sends them on too, but doesn't say that it wants them.
+			// On WM_APP + 1 its frame becomes the active window of this thread, which Windows opens menus only for, but
+			// not the user's.
 			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
 			{
 				if (message == WM_PAINT)
@@ -2118,6 +2251,21 @@ namespace gnubase::testformat
 					EndPaint(view, &paint);
 					return 0;
 				}
+				const auto keys = reinterpret_cast<uintptr_t>(GetPropW(view, L"keys"));
+				if (message == WM_GETDLGCODE && (keys == 1 || keys == 2))
+					return DLGC_WANTALLKEYS;
+				if (message >= WM_KEYFIRST && message <= WM_KEYLAST && keys != 0)
+				{
+					if (keys != 1)
+						PostMessageW(GetParent(view), message, wParam, lParam);
+					return 0;
+				}
+				if (message == WM_APP + 1)
+				{
+					SetActiveWindow(GetAncestor(view, GA_ROOT));
+					SetFocus(view);
+					return 0;
+				}
 				if (message != WM_APP)
 					return DefWindowProcW(view, message, wParam, lParam);
 				SetPropW(view, L"loop", view);
@@ -2133,6 +2281,15 @@ namespace gnubase::testformat
 			}
 #endif
 
+			// The value of one of test:editor's parameters; 0 for the other plugins.
+			double editorParam(uint32_t id) const
+			{
+				double value = 0.0;
+				if (m_entry.create == &createEditorRequests)
+					m_core->paramValue(id, value);
+				return value;
+			}
+
 			bool validWindow(const WindowHandle& window) const
 			{
 				if (window.api != m_guiApi)
@@ -2142,6 +2299,11 @@ namespace gnubase::testformat
 
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
+			bool performHostMenuAction(uint32_t action) override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				return menu != nullptr && menu->performHostContextMenuAction(g_noParam, action);
+			}
 			void requestStateDirty() override
 			{
 				if (auto* state = plugin::extension<HostState>(m_host))
@@ -2237,6 +2399,10 @@ namespace gnubase::testformat
 			std::atomic<uint32_t> m_notePortRescan{0};
 			std::atomic<bool> m_voiceInfoChanged{false};
 			// The fake editor's state.
+#ifdef _WIN32
+			HWND m_view = nullptr;   // the editor's, in its parent
+			bool m_viewMade = false; // the one that is made only once
+#endif
 			bool m_guiCreated = false;
 			bool m_guiFloating = false;
 			WindowApi m_guiApi = WindowApi::Win32;

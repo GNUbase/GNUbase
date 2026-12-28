@@ -28,6 +28,17 @@ namespace gnubase::ui
 {
 	class EngineBinding;
 
+	// The channel that an output or a send to an object reaches (engine::routedObject): a slot's own channel, or
+	// the object itself.
+	engine::Json routedObject(const engine::Json& project, const engine::Json& destination);
+
+	// The format of a channel's output destination (an output bus or a group or effect channel), or none.
+	std::optional<engine::ChannelFormat> destinationFormatOf(const engine::Json& project, const engine::Json& channel);
+
+	// The panner a channel's routing gives it (engine::pannerFor): none for mono into mono, a channel wider than
+	// stereo, nor without a destination.
+	engine::Panner pannerOf(const engine::Json& project, const engine::Json& channel);
+
 	// Whether a history.changed announces a change that is all in events of these names: the engine names the events
 	// of a command's step ("events"), and a view that follows them itself, or shows nothing that they change, needn't
 	// read the project again, e.g. for each step of a fader drag (#1881). False for undo, redo and the history's other

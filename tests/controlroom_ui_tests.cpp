@@ -386,3 +386,220 @@ TEST_CASE("the Control Room window sets the click, the listen mode and the momen
 	app.call("transport.stop");
 	app.call("audio.stop");
 }
+namespace
+{
+	// The channel's cue sends as project.get shows them.
+	Json sendsOf(test::UiApp& app, uint64_t channel)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& item : project.at("channels"))
+			if (item.at("id") == channel)
+				return item.at("cueSends");
+		FAIL("no channel " << channel);
+	}
+
+	bool hasClass(test::UiApp& app, const std::optional<ui::WindowId>& window, const std::string& selector,
+		const std::string& name)
+	{
+		const Json found = elements(app, window, selector);
+		return found.size() == 1 && found[0].value("classes", Json::array()).dump().find(name) != std::string::npos;
+	}
+
+	// Opens the cue channel's context menu on a right click, and its submenu of one cue or of all of them.
+	void openCueMenu(test::UiApp& app, ui::WindowId window, int slot, bool all)
+	{
+		app.ui().click(
+			window, {"[room=cue" + std::to_string(slot) + "]", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&] { return !elements(app, window, "#cue-menu-" + std::to_string(slot) + ".open").empty(); }));
+		const std::string own = "#cue-" + std::to_string(slot) + (all ? "-all" : "-own");
+		app.ui().move(window, {own, 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json menu = elements(app, window, own + " > menu");
+				return menu.size() == 1 && menu[0].at("visible") == true;
+			}));
+	}
+
+	// Opens a cue channel's own submenu of the Functions menu's Control Room Cue Channels (p. 462).
+	void openMixerCue(test::UiApp& app, ui::WindowId window, int slot)
+	{
+		click(app, window, "#mixer-functions");
+		REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-functions-menu.open").empty(); }));
+		app.ui().move(window, {"#mixer-cue-channels", 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json menu = elements(app, window, "#mixer-cue-channels > menu");
+				return menu.size() == 1 && menu[0].at("visible") == true;
+			}));
+		const std::string cue = "#mixer-cue-" + std::to_string(slot);
+		app.ui().move(window, {cue, 0, std::nullopt});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json menu = elements(app, window, cue + " > menu");
+				return menu.size() == 1 && menu[0].at("visible") == true;
+			}));
+	}
+}
+
+TEST_CASE("the Control Room window's cue mix context menu applies its functions to the selected channels", "[ui]")
+{
+	test::UiApp app({1100, 700});
+	app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t channel = track.at("channel").at("id").get<uint64_t>();
+	app.call("cue.add", {{"name", "Singer"}}); // slot 1
+	app.call("cue.add", {{"name", "Bass"}});   // slot 2
+	app.call("channel.set",
+		{{"channel", channel}, {"volume", -10.0}, {"pan", -0.5},
+			{"cueSends", {{{"cue", 1}, {"on", true}, {"level", -6.0}}, {{"cue", 2}, {"on", true}, {"level", -3.0}}}}});
+
+	// Select the channel in a mixer window, as the context menu's functions work on the selected channels.
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId mixer = app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, mixer, strip + " .mixer-channel-name").empty(); }));
+	click(app, mixer, strip + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return hasClass(app, mixer, strip, "selected"); }));
+
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#control-room-enable").empty(); }));
+	click(app, window, "#control-room-enable");
+	REQUIRE(app.waitUntil([&] { return room(app).at("enabled") == true; }));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "[room=cue1]").empty(); }));
+
+	// Deactivate Cue Sends for this cue only.
+	openCueMenu(app, window, 1, false);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=deactivate][cue-all=false]");
+	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("on") == false; }));
+	CHECK(sendsOf(app, channel)[1].at("on") == true);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("on") == true; }));
+
+	// Use Current Mix Levels copies the fader and makes the send pre-fader; Use Current Pan Settings the pan.
+	openCueMenu(app, window, 1, false);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=useMixLevels][cue-all=false]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sends = sendsOf(app, channel);
+			return sends[0].at("level") == -10.0 && sends[0].at("preFader") == true;
+		}));
+	CHECK(sendsOf(app, channel)[1].at("level") == -3.0); // only this cue
+	openCueMenu(app, window, 1, false);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=usePanSettings][cue-all=false]");
+	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("pan") == -0.5; }));
+	app.call("history.undo");
+	app.call("history.undo");
+
+	// All Cues applies to every cue mix: Reset Cue Sends switches them off, at 0 dB, after the fader.
+	openCueMenu(app, window, 1, true);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=reset][cue-all=true]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sends = sendsOf(app, channel);
+			return sends[0].at("on") == false && sends[1].at("on") == false && sends[0].at("level") == 0.0 &&
+				sends[0].at("preFader") == false;
+		}));
+	app.call("history.undo");
+
+	// Change Cue Sends Levels asks for a level and Relative Mode in the cue value dialog (pp. 531-532): relative
+	// moves the existing levels by it. OK confirms the dialog, Escape cancels it.
+	openCueMenu(app, window, 1, false);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// Relative Mode belongs to Change Cue Sends Levels: the row is shown, not hidden by cue-value.rml.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == true;
+		}));
+	click(app, window, "#cue-value-relative");
+	enter(app, window, "#cue-value-field", "-3"); // its Enter confirms the dialog, as OK does
+	REQUIRE(app.waitUntil([&] { return sendsOf(app, channel)[0].at("level") == -9.0; }));
+	CHECK(sendsOf(app, channel)[1].at("level") == -3.0);
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	// Escape cancels the dialog: the sends stay as they are.
+	openCueMenu(app, window, 1, false);
+	click(app, window, "#cue-menu-1 menuitem[cue-action=changeLevels][cue-all=false]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	click(app, window, "#cue-value-field", 2);
+	app.ui().key(window, "Mod+A");
+	app.ui().text(window, "0");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(sendsOf(app, channel)[0].at("level") == -9.0);
+}
+
+TEST_CASE("the mixer's Functions menu switches the control room's cue channels", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json track = app.call("track.add", {{"type", "audio"}, {"name", "Guitar"}});
+	const uint64_t channel = track.at("channel").at("id").get<uint64_t>();
+	app.call("cue.add", {{"name", "Singer"}});
+
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const ui::WindowId window = app.appUi().mixerWindow(1);
+	const std::string strip = ".mixer-channel[channel=" + std::to_string(channel) + "]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, strip + " .mixer-channel-name").empty(); }));
+	click(app, window, strip + " .mixer-channel-name");
+	REQUIRE(app.waitUntil([&] { return hasClass(app, window, strip, "selected"); }));
+
+	// The Functions menu's Control Room Cue Channels (p. 462): the cue channel's on, then its level in the cue
+	// value dialog, which Enter confirms too.
+	openMixerCue(app, window, 1);
+	CHECK(room(app).at("cues").at("1").at("on") == true);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-on=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("on") == false; }));
+	openMixerCue(app, window, 1);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-level=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// No Relative Mode for a cue channel's level: cue-value.rml hides the row.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == false;
+		}));
+	enter(app, window, "#cue-value-field", "-6"); // its Enter confirms the dialog, as OK does
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("level") == -6.0; }));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	openMixerCue(app, window, 1);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-level=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	click(app, window, "#cue-value-cancel"); // Cancel closes the dialog without sending
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(room(app).at("cues").at("1").at("level") == -6.0);
+
+	// Click Pan... sets the cue channel's click pan, the only pan p. 524 gives a cue channel, read back from
+	// controlRoom.get.
+	openMixerCue(app, window, 1);
+	click(app, window, "#mixer-cue-1 > menu menuitem[cue-click-pan=\"1\"]");
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#cue-value-dialog").empty(); }));
+	// No Relative Mode for the click pan either: cue-value.rml hides the row.
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json row = elements(app, window, "#cue-value-relative-row");
+			return row.size() == 1 && row[0].at("visible") == false;
+		}));
+	enter(app, window, "#cue-value-field", "0.5");
+	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("clickPan") == 0.5; }));
+	CHECK(app.waitUntil([&] { return elements(app, window, "#cue-value-dialog").empty(); }));
+	CHECK(!room(app).at("cues").at("1").contains("pan")); // a cue channel has no pan of its own
+}

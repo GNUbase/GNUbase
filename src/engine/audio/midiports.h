@@ -71,9 +71,9 @@ namespace gnubase::engine
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
-		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midiDevice.sendControl,
-		// midi.refresh, midi.monitor and midi.activity. When a backend's ports change, the engine refreshes them on its
-		// own.
+		// Registers midi.padListen, midi.activityListen, midi.ports, midi.setPort, midi.refresh, midi.monitor,
+		// midi.activity and what plays MIDI devices (registerDeviceCommands). When a backend's ports change, the engine
+		// refreshes them on its own.
 		void registerCommands(Engine& engine);
 
 		// Lists the ports again, opens new and returning visible inputs, closes the others, and opens the outputs
@@ -119,16 +119,8 @@ namespace gnubase::engine
 		// Audio thread: queues the same reset at the block's host time, without opening ports or doing I/O.
 		void queueReset(HostTime time) noexcept;
 
-		// Command thread: midiDevice.sendControl, a control of a MIDI device's panel to the device's output now.
-		// False if the device has no output.
-		bool sendControl(const Json& parameters);
-
-		// Command thread: midiDevice.panelValues, the values of a MIDI device's controls by panel and control: what
-		// sendControl got last, else their defaults.
-		Json panelValues(const std::string& device) const;
-
 		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
-		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
+		// a device's panel does (drumMap.audition). False if no such port is present.
 		bool playOutput(const std::string& key, const audio::MidiMessage& message);
 
 		// Command thread: whether an output port with this key (backend/out/id) is present now.
@@ -399,8 +391,28 @@ namespace gnubase::engine
 		Json toJson(const Port& port) const;
 		Json list() const;
 
+		// MIDI devices (midiportsdevices.cpp), all on the command thread. Registers midiDevice.sendControl,
+		// panelValues, setParameter, parameterMessage, parameterValues, storeSnapshot and recallSnapshot.
+		void registerDeviceCommands(Engine& engine);
+		// An installed device (midi.devices); throws if there is none of the name.
+		Json device(const std::string& name) const;
+		// The values of the device's controls by panel and control: what was sent last, else their defaults.
+		Json panelValues(const std::string& name) const;
+		// Sends messages to the device's output now. False if it has none.
+		bool sendToDevice(const Json& device, const std::vector<std::vector<uint8_t>>& messages);
+		// These keep the values and send them; false if the device has no output.
+		bool sendControl(const Json& parameters);
+		bool setParameter(const std::string& name, const Json& device, const std::string& node,
+			const std::string& parameter, int value);
+		bool recall(const std::string& name, const std::string& snapshotName);
+		// The values that the device, or one node and those below it, has now, as a snapshot without a name.
+		Json snapshot(const std::string& name, const std::string& node) const;
+
 		const settings::Store& m_settings;
-		Json m_panelValues = Json::object(); // the values sent since the start, by device, panel and control
+		// The values sent since the start: those of controls with a controller of their own by device, panel and
+		// control, and those of parameters by device, node and parameter.
+		Json m_panelValues = Json::object();
+		Json m_parameterValues = Json::object();
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> m_backends;
 		std::vector<Port> m_ports;
 		bool m_listed = false;

@@ -170,9 +170,7 @@ namespace gnubase::engine
 	double automationValue(const std::vector<RenderAutomationPoint>& points, int64_t position);
 
 	// How many frames after the transport the audio that a channel's automation applies to arrives where the automation
-	// is applied (#71): the path latency from the channel's source, or from the graph's sources on a channel or bus
-	// that only sums its inputs, to the processor that takes the lane's events. The lanes of the source itself (the
-	// instrument, MIDI) aren't late.
+	// is applied (#71): the path latency up to the processor that takes the lane's events.
 	struct AutomationDelays
 	{
 		uint32_t frames = 0; // of the block, for which the others are looked up; needed while any of them isn't 0
@@ -180,6 +178,7 @@ namespace gnubase::engine
 		uint32_t strip = 0;  // its other sections
 		uint32_t fader = 0;  // the fader, the panner, the mute and the sends
 		std::array<uint32_t, g_maxSlots> slots{}; // the plugins in the slots, by the slot's index in the program
+		uint32_t instrument = 0; // the instrument's input, also for the MIDI events its track plays into it
 
 		// The delay of a lane, on a plugin lane that of the slot at index slot.
 		uint32_t of(const PlayedLane& lane, size_t slot) const noexcept;
@@ -196,6 +195,11 @@ namespace gnubase::engine
 	{
 	public:
 		AutomationPlayer();
+
+		// The phases that reach a late instrument input, after play() has added the current block to the history.
+		graph::TransportBlock instrumentTransport(const graph::TransportBlock& transport, uint32_t delay,
+			uint32_t frames, double sampleRate,
+			std::array<graph::TransportSegment, TransportHistory::g_capacity>& segments) const noexcept;
 
 		// Command thread: what to play from the next block of its graph on (ChannelAutomation::generation). Gives it
 		// the next revision. blocks: the graphs a block may still run, which keep theirs.
@@ -323,6 +327,8 @@ namespace gnubase::engine
 		// For Panner::Decoder: the gains of decoding the channel's Ambisonics components into its output's speakers,
 		// gains[to * components + from], computed with the graph off the audio thread (ambisonicsGains).
 		std::shared_ptr<const std::vector<float>> decodeGains;
+		SpeakerStates speakers =
+			{}; // the panner window's solo, mute and disable of the destination's speakers (p. 829)
 	};
 
 	class PreFaderTap;
@@ -747,12 +753,11 @@ namespace gnubase::engine
 		}
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
-		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
+		void delayAutomation(const AutomationDelays& delays);
 		// Command thread, after prepare: what the sections before the fader add to latency.
 		uint32_t sectionsLatency() const;
-		// Command thread: whether the strip has a source of its own (a track player, a sequencer or an instrument), not
-		// only the sum of its inputs.
-		bool hasSource() const { return m_source != nullptr; }
+		// The graph brings the aligned clip audio on a separate input, independent of the monitor gain.
+		void mixesClips(bool enabled) { m_mixesClips = enabled; }
 		// Command thread, before the graph compiles, MIDI tracks: the project the strip's track is in
 		// (RenderSnapshot::opened). The first strip of another project on the channel's state forgets what the old
 		// track's mute kept and releases the pedals it had down (ChannelState::midiProject).
@@ -800,6 +805,8 @@ namespace gnubase::engine
 		std::shared_ptr<graph::Processor> m_source;
 		Panning m_panning;
 		std::optional<Monitoring> m_monitoring;
+		bool m_mixesClips = false;
+		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;

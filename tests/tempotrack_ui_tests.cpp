@@ -582,7 +582,7 @@ TEST_CASE("the tempo track editor switches the tempo mode and edits the tempo ev
 	REQUIRE(points.size() == 2);
 	app.ui().click(window, centre(*points[1]), ui::MouseButton::Left, 1, {});
 	REQUIRE(app.waitUntil([&document] { return !document.GetElementById("tempo-info")->IsClassSet("hidden"); }));
-	CHECK(document.GetElementById("tempo-position")->GetInnerRML() == "3.1.1.0");
+	CHECK(document.GetElementById("tempo-position")->GetInnerRML() == "0003.01.01.000");
 	app.ui().click(window, {"#tempo-value", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 	app.ui().key(window, "Mod+A");
 	app.ui().text(window, "95.5");

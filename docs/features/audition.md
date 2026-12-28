@@ -42,8 +42,18 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   result's `clip` is the clip and its `media` the clip's media file, so that a client tells a clip with its fades
   from its media file without them.
 - **A file outside the project** (#196): `file`, a path, instead of `track`, `media` or `clip` plays an audio file that
-  needn't be the project's, as the [media rack](media-rack.md)'s previewer does (reference manual p. 784); `position` and
-  `end` are its sample frames. The status then has `file`, and the project stays as it is.
+  needn't be the project's, as the [media rack](media-rack.md)'s previewer does (reference manual p. 784);
+  `position` and `end` are its sample frames. The status then has `file`, and the project stays as it is. `speed`
+  (0.25 to 4) plays it tape-style with the pitch that comes with it (Tapemachine Style, p. 785), or with `keepPitch`
+  stretches the time keeping the pitch (Half and Double Speed Playback, p. 785); `transpose` (-24 to 24 semitones)
+  shifts its pitch without changing its length, and `linkTempo` stretches it from its own tempo (`fileTempo`, or the
+  project's at the cursor without one) to the project's tempo at the cursor, keeping the pitch (Link to Project Tempo,
+  p. 785); `position`, `end` and `sections` stay the file's frames then. A loop of slices (.rx2, .rex, .rcy) plays its
+  slices at the loop's own tempo, where the import places them, with `position` and `end` in the frames of that
+  timeline and no speed, transpose, keepPitch or tempo link.
+- `audition.setLevel` with `level` changes the level of what `audition.start` plays without restarting it, as the
+  media rack's Preview Level fader does while a preview plays (reference manual p. 784), ramping from the old level to
+  the new one over a block.
 - **An audio CD's track** (#479): `cd` instead of `track`, `media` or `clip` names a `drive` (`audioCd.drives`) and the
   number of a `track` of the disc in it, with `position` and `end` in its sample frames at 44.1 kHz. The result then has
   `cd` too. `Playback::Track::source` opens the reader that its disk stream reads instead of a media file.
@@ -142,6 +152,10 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
   audio block; on the dummy device, scrubbing while the transport plays leaving the playback without dropouts, and an
   `audition.start` while another plays starting at its position without a frame left out (the cue thread held off,
   the audition before keeping its voices).
+- `tests/rexfile_tests.cpp`: a REX loop previews its slices at its own tempo and refuses the speed, transpose and tempo
+  link options; a file plays at half and double speed with and without kept pitch, transposed, and stretched to the
+  tempo at the project cursor (with and without a file tempo), with its errors; `audition.setLevel` changing what plays
+  without restarting it, ramping over a block.
 - `tests/renderinplace_tests.cpp`: a frozen channel's freeze file is no media file to audition.
 - `tests/poolpanel_tests.cpp`: the pool's Audition button and Space local preview with
   `transport.playbackToggleLocalPreview`, the button following `audition.changed`, and an audition failure in the

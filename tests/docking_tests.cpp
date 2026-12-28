@@ -301,13 +301,13 @@ TEST_CASE("the project window's zones and strips show and hide with buttons, key
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	app.shell().step(std::chrono::milliseconds(0)); // fit the toolbar before clicking its zone controls
-	for (const char* zone :
-		{"#channel-zone", "#left-zone", "#lower-zone", "#right-zone", "#info-line", "#status-line", "#transport-bar"})
+	for (const char* zone : {"#channel-zone", "#left-zone", "#lower-zone", "#right-zone", "#info-line", "#status-line"})
 	{
 		INFO(zone);
 		CHECK(!shown(app, zone)); // the defaults
 	}
 	CHECK(shown(app, "#toolbar"));
+	CHECK(shown(app, "#transport-bar"));
 	CHECK(shown(app, ".overview"));
 
 	app.ui().click(std::nullopt, at("#show-left-zone"), ui::MouseButton::Left, 1, {});
@@ -322,6 +322,8 @@ TEST_CASE("the project window's zones and strips show and hide with buttons, key
 	CHECK(element(app, "#show-lower-zone").at("attributes").contains("checked"));
 	app.ui().key(std::nullopt, "Mod+I");
 	CHECK(shown(app, "#info-line"));
+	app.ui().key(std::nullopt, "Mod+Alt+T");
+	CHECK(!shown(app, "#transport-bar"));
 	app.ui().key(std::nullopt, "Mod+Alt+T");
 	CHECK(shown(app, "#transport-bar"));
 	app.ui().key(std::nullopt, "Alt+O");
@@ -1009,8 +1011,8 @@ TEST_CASE("documents that live reload loads again are docking windows again", "[
 	CHECK(lowerHeight == 200);
 	const std::vector<std::string> inspectorOrder = docking.sections("project", "inspector");
 	CHECK(inspectorOrder.front() == inspector.back());
-	// The channel strip's sections are hidden by default; notepad was hidden above.
-	const std::vector<std::string> hidden{"pre", "eq", "strip", "notepad"};
+	// The channel strip's and surround pan's sections are hidden by default; notepad was hidden above.
+	const std::vector<std::string> hidden{"pre", "eq", "strip", "surround", "notepad"};
 
 	// The project window's document and the panel window's are loaded again, once for each file that changes. What
 	// the panels' create returned for the old documents goes, and they fill the new ones.
@@ -2292,7 +2294,7 @@ TEST_CASE(
 		[&app, stripWindow]
 		{
 			const Json found = elements(app, "#strip #primary-time", stripWindow);
-			return found.size() == 1 && found[0].at("text").get<std::string>() == "1.3.1.0";
+			return found.size() == 1 && found[0].at("text").get<std::string>() == "0001.03.01.000";
 		}));
 
 	// The floating bar keeps its own context menu: a right click on it opens its setup pane, with the dock items at

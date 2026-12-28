@@ -318,7 +318,9 @@ namespace gnubase::ui
 				Rml::StringUtilities::EncodeRml(offered->id) + R"(" match=")" +
 				Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
 				(offered->id == loaded ? " checked" : "") + R"( data-i18n-user="">)" +
-				Rml::StringUtilities::EncodeRml(offered->name) + "</menuitem>";
+				Rml::StringUtilities::EncodeRml(offered->name) +
+				widgets::tagRml(pluginFormatName(m_strings, plugin->second->value("format", std::string()))) +
+				"</menuitem>";
 		};
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			localizedText(m_strings, "inserts.search") + R"("/><menuitem class="instrument-none">)" +

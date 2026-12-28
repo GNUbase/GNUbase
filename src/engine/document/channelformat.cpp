@@ -105,6 +105,14 @@ namespace gnubase::engine
 		return names[static_cast<size_t>(speaker)];
 	}
 
+	std::optional<Speaker> speakerFromName(const std::string& name)
+	{
+		for (size_t i = 0; i < g_speakerCount; ++i)
+			if (name == speakerName(static_cast<Speaker>(i)))
+				return static_cast<Speaker>(i);
+		return std::nullopt;
+	}
+
 	std::string splitChannelName(int channels, int channel)
 	{
 		if (channels > g_maxFormatChannels)
