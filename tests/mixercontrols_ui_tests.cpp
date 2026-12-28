@@ -590,7 +590,7 @@ TEST_CASE("a gain reduction bar moves without a layout of the channel settings w
 	f.set({{"strip", {{"limiter", {{"threshold", -9.0}}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.value("[param=\"strip.limiter.threshold\"]") == -9.0; }));
 	f.app.shell().step(std::chrono::milliseconds(0));
-	const test::LayoutProbe probe(f.app.shell().find(*f.window)->context(), ".mixer-reduction");
+	const test::LayoutProbe probe(f.app.shell().find(f.window.value_or(0))->context(), ".mixer-reduction");
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(test::LayoutProbe::take() > 0);
 	REQUIRE(renderUntil(3.0)); // it falls back
