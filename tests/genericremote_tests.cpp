@@ -691,6 +691,71 @@ TEST_CASE("the generic remote's feedback follows what the automation plays", "[i
 	CHECK(panOf(client, track) == Approx(0.0)); // the static value stays
 }
 
+TEST_CASE("relative, toggle and pick-up controls start from what the automation plays", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const TestTrack track = addTrack(client);
+	const TestTrack linked = addTrack(client);
+	run(client, "linkGroup.add", {{"channels", {track.channel, linked.channel}}, {"pan", true}});
+	setup(client,
+		Json::array({control("noteOn", 36), control("cc", 10, true, true), control("cc", 11, true, false, true)}),
+		Json::array({parameterAssignment(track.position, "mute", true, true),
+			parameterAssignment(track.position, "pan"), parameterAssignment(track.position, "pan")}));
+	const auto play = [&](const char* type, double value)
+	{
+		const Json lane =
+			run(client, "automationLane.add", {{"track", track.track}, {"target", {{"type", type}}}}).at("lane");
+		run(client, "automationPoint.add",
+			{{"lane", lane.at("id")}, {"points", {{{"position", 0}, {"value", value}, {"shape", "step"}}}}});
+		return lane.at("id").get<ObjectId>();
+	};
+	const ObjectId pan = play("pan", 0.5);
+	play("mute", 1.0);
+	const double step = 2.0 / 127.0;
+
+	// One turn from the played value, by which the linked channel moves too; several in one call add up.
+	input(client, Json::array({message(0xB0, 0, 10, 1)}));
+	CHECK(panOf(client, track) == Approx(0.5 + step));
+	CHECK(panOf(client, linked) == Approx(step));
+	input(client, Json::array({message(0xB0, 0, 10, 1), message(0xB0, 0, 10, 1)}));
+	CHECK(panOf(client, track) == Approx(0.5 + (2 * step)));
+	CHECK(panOf(client, linked) == Approx(3 * step));
+
+	// The played mute goes off, although the static one is.
+	const auto mute = [&] { return parameterOf(client, track, "mute").at("value").get<double>(); };
+	CHECK(mute() == 0.0);
+	input(client, Json::array({message(0x90, 0, 36, 100)}));
+	CHECK(mute() == 0.0);
+
+	// Pick-up waits for the played value, 95.25 of 127, not for the static one.
+	run(client, "parameter.set", {{"channel", track.channel}, {"target", {{"type", "pan"}}}, {"value", 0.0}});
+	input(client, Json::array({message(0xB0, 0, 11, 0), message(0xB0, 0, 11, 90)}));
+	CHECK(panOf(client, track) == Approx(0.0));
+	input(client, Json::array({message(0xB0, 0, 11, 97), message(0xB0, 0, 11, 100)}));
+	CHECK(panOf(client, track) == Approx((100.0 / 127.0 * 2.0) - 1.0));
+
+	// While it writes, the control keeps what it picked up and the turns go on from what they wrote.
+	run(client, "automationLane.set", {{"lane", pan}, {"write", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 640}});
+	input(client, Json::array({message(0xB0, 0, 11, 90)}));
+	for (const int value : {80, 70, 90, 110})
+	{
+		run(client, "audio.render", {{"frames", 640}});
+		input(client, Json::array({message(0xB0, 0, 11, value)}));
+		CHECK(panOf(client, track) == Approx((value / 127.0 * 2.0) - 1.0));
+	}
+	for (int turn = 1; turn <= 3; ++turn)
+	{
+		run(client, "audio.render", {{"frames", 640}});
+		input(client, Json::array({message(0xB0, 0, 10, 1)}));
+		CHECK(panOf(client, track) == Approx((110.0 / 127.0 * 2.0) - 1.0 + (turn * step)));
+	}
+	run(client, "transport.stop");
+}
+
 TEST_CASE("a smart switch switches back when its button was held for the delay", "[unit]")
 {
 	Engine engine(gnubase::audio::makeBackends());

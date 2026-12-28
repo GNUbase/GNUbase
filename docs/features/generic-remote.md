@@ -45,7 +45,8 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   `maxValue`. `pickup` holds an absolute change back until the control reaches the parameter's value from the side it
   started on. `toggle` switches the parameter between its minimum and maximum on each message; `pushButton` ignores
   messages with value 0, so a button's release doesn't act (with both, press and release together make one toggle,
-  p. 1093). A command assignment runs its command for each message, or only for those with a value other than 0 with
+  p. 1093). `relative`, `toggle` and `pickup` start from what the screen and the feedback show: the value that the
+  automation plays (`ProjectModel::playedValue`), or else the parameter's own; linked channels move from there too. A command assignment runs its command for each message, or only for those with a value other than 0 with
   `pushButton`. `notAutomated` sets the parameter without writing automation (`parameter.set` with `automate` false,
   p. 1093).
 - **Feedback** (`transmit` and `output`, pp. 1091-1092). After every command that announced something, each control with
