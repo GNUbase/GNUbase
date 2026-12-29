@@ -218,7 +218,7 @@ namespace gnubase::ui
 		void finishRange(const Rml::Event& event);
 		void selectRange();
 		void renderVolumes();
-		VolumeCurveEvent curveEvent(const Event& event) const;
+		static VolumeCurveEvent curveEvent(const Event& event);
 		VolumeCurvePlace curvePlace(const Event& event) const;
 		std::pair<double, double> displayPoint(Rml::Vector2f mouse) const;
 		double displayWidthDp() const;

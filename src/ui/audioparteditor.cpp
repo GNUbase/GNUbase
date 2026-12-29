@@ -1480,7 +1480,7 @@ namespace gnubase::ui
 			m_waveforms->setVolumes(std::move(volumes));
 	}
 
-	VolumeCurveEvent AudioPartEditor::curveEvent(const Event& event) const
+	VolumeCurveEvent AudioPartEditor::curveEvent(const Event& event)
 	{
 		return VolumeCurveEvent{
 			event.start, event.shownStart, event.shownEnd, event.offset, event.length, event.timeRate, event.volume};

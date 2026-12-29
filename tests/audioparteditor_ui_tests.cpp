@@ -5016,7 +5016,7 @@ TEST_CASE(
 	f.knows(f.first,
 		[](const Json& each)
 		{
-			const Json curve = each.at("volumeCurve");
+			const Json& curve = each.at("volumeCurve");
 			return std::abs(each.at("volume").get<double>() - 4.0) < 1e-6 && curve.size() == 1 &&
 				curve.at(0).at("position") == 9600 && std::abs(curve.at(0).at("volume").get<double>() - 6.0) < 1e-6;
 		});
