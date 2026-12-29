@@ -2108,7 +2108,7 @@
 		background-color: #1e2022;
 		border-color: #484c50;
 	}
-	.midi-controller-name, .midi-field-value
+	.midi-controller-name, .midi-field-description, .midi-field-value
 	{
 		color: #f3f4f5;
 	}

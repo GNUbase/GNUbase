@@ -9,12 +9,15 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Rml
@@ -48,7 +51,6 @@ namespace gnubase::ui
 		struct Channel
 		{
 			uint64_t id = 0;
-			std::string name;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -72,6 +74,10 @@ namespace gnubase::ui
 		void showLastHovered();
 		void showHoveredText();
 		void showTouchedText();
+		void updateIncoming();
+		void clearIncoming();
+		void requestSurfaceFit();
+		std::pair<double, double> availableSize() const;
 		void selectSurface(const std::string& id);
 		void stepController(int step);
 		void stepPage(int step);
@@ -91,6 +97,8 @@ namespace gnubase::ui
 		std::function<void(const std::string& folder)> m_openFolder;
 		std::function<void()> m_separateWindow;
 		Rml::ObserverPtr<Rml::Element> m_root;
+		Rml::ObserverPtr<Rml::Element> m_document;
+		Rml::ObserverPtr<Rml::Element> m_setupPane;
 		engine::Json m_list = {{"folder", ""}, {"running", false}, {"scripts", engine::Json::array()},
 			{"surfaces", engine::Json::array()}};
 		std::string m_selected;
@@ -98,6 +106,10 @@ namespace gnubase::ui
 		double m_zoom = 1.0;
 		bool m_rectangles = false;
 		std::string m_incoming;
+		std::chrono::steady_clock::time_point m_incomingAt;
+		std::optional<Subscription> m_incomingWatch;
+		std::optional<Subscription> m_layoutWatch;
+		std::pair<double, double> m_fittedSize{0.0, 0.0};
 		std::string m_hoveredSurface;
 		std::string m_hoveredControl;
 		std::string m_hoveredFunction;

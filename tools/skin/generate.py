@@ -1470,7 +1470,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # the touched one in the accent and the hovered one in the second accent, the element places shown while
         # developing a script, and the controllers overview with the connected ones lit
         (".midi-remote-info-line", {"background-color": c["surface"], "border-color": c["border"]}),
-        (".midi-controller-name, .midi-field-value", {"color": c["text"]}),
+        (".midi-controller-name, .midi-field-description, .midi-field-value", {"color": c["text"]}),
         (".midi-field-label, .midi-overview-title, .midi-empty", {"color": c["textMuted"]}),
         (".midi-incoming svg.icon", {"image-color": c["textMuted"]}),
         (".midi-incoming.active svg.icon", {"image-color": c["accent"]}),

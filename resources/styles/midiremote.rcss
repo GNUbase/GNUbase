@@ -27,6 +27,13 @@
 	border-bottom-width: 1dp;
 }
 
+.midi-remote-section
+{
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+}
+
 .midi-remote-group
 {
 	display: flex;
@@ -84,16 +91,21 @@
 
 .midi-field-label
 {
-	font-size: 11dp;
 	flex-shrink: 0;
+}
+
+.midi-field-description
+{
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .midi-field-value
 {
-	font-size: 11dp;
-	overflow: hidden;
+	flex-shrink: 0;
 	white-space: nowrap;
-	text-overflow: ellipsis;
 }
 
 .midi-remote-body
@@ -110,6 +122,7 @@
 
 .midi-surface-canvas
 {
+	box-sizing: border-box;
 	height: 100%;
 	overflow: auto;
 	padding: 4dp;
@@ -123,11 +136,18 @@
 .midi-control
 {
 	position: absolute;
+	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
 	padding: 2dp 4dp;
 	border-width: 1dp;
+}
+
+.midi-control.compact
+{
+	padding: 0;
+	border-width: 0;
 }
 
 .midi-control-name
@@ -139,7 +159,6 @@
 
 .midi-control-function
 {
-	font-size: 10dp;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -148,7 +167,6 @@
 .midi-control-place
 {
 	display: none;
-	font-size: 9dp;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -173,7 +191,6 @@
 
 .midi-overview-title
 {
-	font-size: 11dp;
 	margin-bottom: 4dp;
 }
 
@@ -187,9 +204,4 @@
 	margin-bottom: 2dp;
 	border-width: 1dp;
 	cursor: pointer;
-}
-
-.midi-overview-status
-{
-	font-size: 11dp;
 }
