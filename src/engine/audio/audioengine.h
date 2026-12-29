@@ -5,6 +5,7 @@
 #include "engine/audio/automation.h"
 #include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/headtracking.h"
 #include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
@@ -130,6 +131,8 @@ namespace gnubase::engine
 		void setStopAfterPunchOut(bool stop);
 		// Command thread: the synchronization setup, for its user setting.
 		SyncOutput& syncSetup() { return m_sync; }
+		// Head tracking, for its user settings and the decoder.
+		HeadTracking& headTracking() { return m_headTracking; }
 		// Command thread: Ableton Link, for its user settings and tests.
 		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
@@ -206,6 +209,8 @@ namespace gnubase::engine
 		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
 		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
 		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
+		// For tests: how many graphs the audio engine has built so far.
+		uint64_t graphBuilds() const { return m_graphBuilds.load(std::memory_order_relaxed); }
 		// Command thread: blocks wait for a prefetch thread as long as it takes, and audio.render processes chains
 		// ahead on threads too, as a running device does (Engine::waitForPrefetch).
 		void waitForPrefetch(bool wait)
@@ -1280,6 +1285,7 @@ namespace gnubase::engine
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
 		ControlRoom m_controlRoom{m_settings};
+		HeadTracking m_headTracking{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread
@@ -1354,6 +1360,7 @@ namespace gnubase::engine
 		FaderClock m_faderClock; // written only as blocks run
 		rt::TripleBuffer<FaderClock> m_faderClockForWrites;
 		uint64_t m_acrossFrames = 0; // renderAcrossNextGraph
+		std::atomic<uint64_t> m_graphBuilds{0};
 		// Its block calls this after it took its program; set while no other thread processes.
 		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo

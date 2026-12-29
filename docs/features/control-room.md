@@ -21,6 +21,25 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   `mix` (the main mix), `cue1` to `cue8` or `external1` to `external6`. A cue channel plays its own cue mix by default.
   The control room channel also has `dim`, which turns it down by `dimLevel`, a `referenceLevel` for its button, and the
   `monitor` it plays on, one at a time.
+- **Speaker solos** (pp. 524–525, 834). The control room channel's main mix input has `soloLeftRight`, `soloFront`,
+  `soloSurround`, `soloLfe`, `soloCenter` and `soloSurroundFront` (`controlRoom.set`). The four solo groups mute every
+  speaker but the soloed ones, and add up; `soloSurroundFront` solos the surround channels too. `soloCenter` puts all
+  soloed speakers on the center channel, or on left and right at -3.01 dB each when the format has no center (a mono
+  format keeps its speaker); `soloSurroundFront` folds the surround channels onto the front speaker on their side at
+  -6.02 dB, the surround center onto both at a further -3.01 dB. They act on the control room channel's main mix
+  input, so the monitors hear them: the main mix on its own ports, and the phones and cue channels playing `mix`, stay
+  as they are. They last for the session only, as talk does, and solos whose speakers the main mix does not have are
+  left out. A change of them reaches the audio thread through the levels buffer and fades the whole solo matrix from the
+  last block's to this one's, without a new graph.
+- **Downmix presets** (pp. 525–526, 834–835). Each monitor has a `downmix` object, its downmix preset, saved with the
+  user settings: its `format`, the output configuration the main mix is converted to (the monitor's `format` by
+  default and while it is not set), `centerLevel`, `lfeLevel` and `surroundLevel` in dB on the center, LFE and
+  surround (including side and top) channels of the main mix, and `gain` over all of them. The monitor keeps its own
+  `format` and `ports`: the main mix is converted to the downmix format and then that to the monitor's format, both
+  with `conversionGains`, so speakers of the same name stay as they are and the others fold as on the busses. The
+  conversion is plain gains in the routing; the levels reach the audio thread through the levels buffer and scale the
+  source speakers while mixing, gliding over a block, so a drag builds no graph. A change of the downmix `format` or of
+  the monitor's while no downmix format is set builds the graph again.
 - **Listen.** With `listen`, the control room channel (by default) or the phones play the listening channels, and
   auditioned clips, at `audio.listenLevel` and turn the main mix down to `audio.listenDim`
   ([solo-mute-listen.md](solo-mute-listen.md)). `listenMode` says where the listen bus taps a listening channel:
@@ -52,11 +71,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   ports. Disabled, everything plays as if there were no control room, and its settings stay.
 - **Rendering.** `ControlRoom::process` runs on the audio thread after the graph: it reads the main mix's and the cue
   mixes' nodes and the device's inputs and adds what the channels play to the device's outputs, converted between
-  formats as busses are ([channel-formats.md](channel-formats.md)). Channels, formats and ports are in
-  `ControlRoomRouting`, built with the graph; levels, sources and switches reach the audio thread through a triple
-  buffer without a new graph and glide over a block, so switching a source or a monitor crossfades. Levels that
-  come with a change of the channels, their formats or their ports wait for the graph built from it, by a number
-  that both have. A mixdown never has it.
+  formats as busses are ([channel-formats.md](channel-formats.md)). Channels, formats, ports and the downmix formats
+  are in `ControlRoomRouting`, built with the graph; levels, downmix levels, sources, switches and the speaker solos
+  reach the audio thread through a triple buffer without a new graph and glide over a block, so switching a source, a
+  monitor or a solo crossfades. Levels that come with a change of the channels, their formats or their ports wait for
+  the graph built from it, by a number that both have. A mixdown never has it.
 - **Commands** return the control room, as `controlRoom.get` does, and announce it as `controlRoom.changed`. `save`
   false changes what is heard without writing the user settings, for the steps of a drag. `audio.ports` lists the
   enabled control room's channels at the ports they use (`controlRoom`).
@@ -103,16 +122,19 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
   switches, source, levels and, for the control room channel, the monitor, the reference level (Ref sets it) and the
   listen level and dim; the control room channel's section also has the metronome click's switch, level and pan, the
   AFL/PFL listen mode and its signal meter, and every source select has its signal indicator, lit from
-  `controlRoom.meters`; below them each channel's input gain and phase, which the reference has on an Inserts tab. While
-  the control room is disabled it offers to enable it. A level's drag is heard at once and saved when it ends.
-  Ctrl-click sets the control room's and the phones' level to the reference level (pp. 526–527) and the others to
-  their defaults. A source without its cue mix or external input stays and is listed as missing. The Talk button
-  latches the talkback on a click and is momentary when held (p. 528). A cue channel's section opens, on a right click,
-  the cue mix context menu (pp. 530–532): for this cue channel or for all of them, over the channels selected in the
-  mixers, it changes the cue send levels (`cue.applyToSends` `changeLevels`, with the cue value dialog that asks for
-  the level and Relative Mode, which moves the existing levels by it instead of setting them), copies the selected channels' fader
-  levels to the sends and makes them pre-fader (`useMixLevels`), copies their pans (`usePanSettings`), and switches the
-  sends on (`activate`), off (`deactivate`) or back to off, 0 dB and after the fader (`reset`).
+  `controlRoom.meters`; a Channels section has the speaker solo switches, disabled for speakers the main mix does not
+  have (p. 524), and a Downmix Presets section the selected monitor's output configuration and downmix levels, which
+  follow the selected monitor and change `controlRoom.set` and `controlRoom.setChannel`; below them each channel's input
+  gain and phase, which the reference has on an Inserts tab. While the control room is disabled it offers to enable it.
+  A level's drag is heard at once and saved when it ends. Ctrl-click sets the control room's and the phones' level to
+  the reference level (pp. 526–527) and the others to their defaults. A source without its cue mix or external input
+  stays and is listed as missing. The Talk button latches the talkback on a click and is momentary when held (p. 528). A
+  cue channel's section opens, on a right click, the cue mix context menu (pp. 530–532): for this cue channel or for all
+  of them, over the channels selected in the mixers, it changes the cue send levels (`cue.applyToSends` `changeLevels`,
+  with the cue value dialog that asks for the level and Relative Mode, which moves the existing levels by it instead of
+  setting them), copies the selected channels' fader levels to the sends and makes them pre-fader (`useMixLevels`),
+  copies their pans (`usePanSettings`), and switches the sends on (`activate`), off (`deactivate`) or back to off, 0 dB
+  and after the fader (`reset`).
 - **Control Room page** (p. 40). The Control Room tab of Audio Connections (`#connections-cues`,
   `resources/ui/audio-connections.rml`) has Enable Control Room, Open Control Room and Add Channel (External Input,
   Talkback, Phones, Monitor), and lists the control room's channels (`.connection-room[room=<type><number>]`) with their
@@ -164,9 +186,11 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 
 ## Not yet
 
-Of the control room (#191): downmix presets and the Channels section's speaker solos (pp. 524–526), inserts and the
-presets that save them (pp. 528–530), the Control Room in the right zones of the mixer and the project window (p. 520),
-recording an external input or the talkback as a track's input (p. 522), and cue send automation.
+Of the control room (#191): inserts of its channels and the presets that save them (pp. 528–530), the Control Room in
+the right zones of the mixer and the project window (p. 520), recording an external input or the talkback as a track's
+input (p. 522), cue send automation, levels of their own for the side and top channels (p. 835; here they go with
+Surround), the LFE low-pass filter and Lt/Rt encoding (p. 835), several downmix presets to switch between (p. 528), and
+the display of the speakers (p. 524).
 
 ## Checks
 
@@ -181,11 +205,18 @@ recording an external input or the talkback as a track's input (p. 522), and cue
   main mix's meter; a removed channel's levels waiting for the new graph; and the commands: limits, refusals, shared and
   taken ports, renumbering, unsaved steps, a restart, `audio.ports` and a change of the setting itself; Exclusive Device
   Ports for Monitor Channels keeping monitors from sharing their ports; auditions playing on the phones channel when Use
-  Phones Channel as Preview Channel is on, and on the monitors while it is off.
+  Phones Channel as Preview Channel is on, and on the monitors while it is off; the speaker solos on a 5.1 main mix,
+  their groups adding up, in the center and on the front channels, fading over a block without a new graph, and leaving
+  out speakers a stereo main mix lacks; a monitor's downmix preset levels gliding over a block without a new graph, its
+  output configuration converted to the monitor's format so speakers the monitor lacks fold as on the busses, the
+  preset's format following the monitor's until one is chosen, with a saved setting from before them, a restart, and
+  the solos lasting only for the session.
 - `tests/controlroom_ui_tests.cpp`: the Control Room page enabling the control room and adding, connecting, renaming and
   removing channels; the Control Room window's switches, sources, monitor and levels, Use Reference Level, a cue
   channel's talkback, Ctrl-click on the levels, a missing source kept, and following other clients; its click, listen
-  mode, signal meter and source indicators, and the Talk button latching on a click and going momentary when held.
+  mode, signal meter and source indicators, and the Talk button latching on a click and going momentary when held; its
+  speaker solo switches, disabled for the speakers the main mix lacks, and the Downmix Presets section following the
+  selected monitor's levels and output configuration without changing the monitor's own format or ports.
   `tests/localizeddialogs_ui_tests.cpp` audits both in pseudo mode.
 - `tests/cuemixes_tests.cpp`: eight cue mixes render on their own hardware outputs while the main mix stays the track
   alone; cue sends follow the fader or play before it, pan (including a mono channel with the pan law), switch off and

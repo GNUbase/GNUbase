@@ -377,6 +377,8 @@ namespace gnubase::engine
 		// on the graph from before, as the audio thread's may be: it has taken its graph, and plays it once all of the
 		// build is published. Only on the dummy device while it is stopped. Set it between commands.
 		void renderAcrossNextGraph(uint64_t frames);
+		// For tests: how many graphs the engine has built so far.
+		uint64_t graphBuilds() const;
 		// For tests: with the user setting audio.prefetch on, blocks wait for a prefetch thread as long as it takes, so
 		// that the output doesn't depend on the machine's load, and audio.render processes inserts ahead on those
 		// threads too, as a running device does. Set it between commands while no device runs.
