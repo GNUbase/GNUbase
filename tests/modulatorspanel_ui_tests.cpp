@@ -775,13 +775,18 @@ TEST_CASE("a modulator's Functions menu and control panel switch and apply its A
 	};
 	REQUIRE(window.wait([&] { return panelText("#modulator-switch-setting") == "Switch to A Setting"; }));
 	CHECK(panelText("#modulator-apply-compare") == "Apply Current Settings to A and B");
-	window.clickIn(*panel, "#modulator-switch-setting");
+	const auto clickPanel = [&](const std::string& selector)
+	{
+		window.app.ui().click(panel, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		window.step();
+	};
+	clickPanel("#modulator-switch-setting");
 	CHECK(window.wait([&] { return modulator().at("settingsB") == false; }));
 	CHECK(window.wait([&] { return panelText("#modulator-switch-setting") == "Switch to B Setting"; }));
 	window.call("modulator.set", {{"modulator", lfo}, {"parameters", {{"frequency", 6.5}}}});
-	window.clickIn(*panel, "#modulator-apply-compare");
+	clickPanel("#modulator-apply-compare");
 	REQUIRE(window.wait([&] { return modulator().at("parameters").at("frequency") == 6.5; }));
-	window.clickIn(*panel, "#modulator-switch-setting");
+	clickPanel("#modulator-switch-setting");
 	CHECK(window.wait([&] { return modulator().at("settingsB") == true; }));
 	CHECK(window.wait([&] { return modulator().at("parameters").at("frequency") == 6.5; }));
 }
