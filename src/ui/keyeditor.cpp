@@ -436,12 +436,18 @@ namespace gnubase::ui
 					strings.text(drumstick ? "keyEditorMenu.drumstick" : g_toolTitleIds[i]));
 				const std::string classes = button ? "key-tool" : "";
 				if (drumstick)
+				{
 					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second +
-						R"(" title=")" + title + R"(">)" + title + "</" + tag + ">";
+						R"(" title=")" + title + R"(">)";
+					rml += title + "</" + tag + ">";
+				}
 				else
+				{
 					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "") +
-						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)" +
-						R"(<svg class="icon" src="../icons/)" + g_toolIcons[i] + R"(.svg"/></)" + tag + ">";
+						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)";
+					rml += R"(<svg class="icon" src="../icons/)" + std::string(g_toolIcons[i]) + R"(.svg"/></)" + tag +
+						">";
+				}
 			}
 			return rml;
 		};
@@ -486,8 +492,9 @@ namespace gnubase::ui
 		{
 			const std::string label = Rml::StringUtilities::EncodeRml(m_strings.text(labelId));
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
-				R"(" label=")" + label + R"("><span class="info-label">)" + label +
-				R"(</span><textdisplay class="display" data-i18n-user="" field=")" + field + R"("/>)" +
+				R"(" label=")" + label + R"("><span class="info-label">)";
+			info += label;
+			info += std::string(R"(</span><textdisplay class="display" data-i18n-user="" field=")") + field + R"("/>)" +
 				// The warning sign for attributes the track's map doesn't have (.unknown, #1580, p. 1291).
 				(field == std::string("articulations")
 						? R"(<button class="articulation-menu" menu="key-articulations-menu)" + m_menuSuffix +
@@ -507,8 +514,10 @@ namespace gnubase::ui
 		{
 			const std::string label = Rml::StringUtilities::EncodeRml(m_strings.text(labelId));
 			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
-				R"(" label=")" + label + R"("><span class="info-label">)" + label +
-				R"(</span><textdisplay class="display" data-i18n-user="" field=")" + field + R"(" disabled/></div>)";
+				R"(" label=")" + label + R"("><span class="info-label">)";
+			info += label;
+			info += std::string(R"(</span><textdisplay class="display" data-i18n-user="" field=")") + field +
+				R"(" disabled/></div>)";
 		}
 		info += R"(<div class="info-field" info-field="curveType" section="curveType" label=")" +
 			Rml::StringUtilities::EncodeRml(m_strings.text("keyEditor.curveType")) + R"(">)" +
