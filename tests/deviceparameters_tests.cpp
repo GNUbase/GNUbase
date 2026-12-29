@@ -523,3 +523,30 @@ TEST_CASE("snapshots of one name in different folders are separate", "[integrati
 	CHECK_THAT(rack.reject("midiDevice.recallSnapshot", {{"device", "Rack"}, {"name", "Drums"}, {"folder", "Verse"}}),
 		ContainsSubstring("top level"));
 }
+
+TEST_CASE("MIDI device panels belong to nodes of the device", "[integration]")
+{
+	Rack rack;
+	const Json nodes = tutorialNodes();
+	const Json panel = {{"name", "Main"}, {"node", "Drums"}, {"controls", Json::array()}};
+	const Json rootPanel = {{"name", "Top"}, {"controls", Json::array()}};
+	const Json messages = Json::array({tutorialMessage()});
+	const Json device = rack.set({{"nodes", nodes}, {"sysexMessages", messages}, {"panels", {panel, rootPanel}}});
+	CHECK(device.at("panels")[0].at("node") == "Drums");
+	CHECK(!device.at("panels")[1].contains("node"));
+	// A node that the device doesn't have is refused, also when the nodes go later.
+	CHECK_THAT(rack.refused({{"nodes", nodes}, {"sysexMessages", messages},
+				   {"panels", {{{"name", "Main"}, {"node", "Other"}, {"controls", Json::array()}}}}}),
+		ContainsSubstring("Main of Rack is assigned to node Other"));
+	CHECK_THAT(rack.refused({{"nodes", Json::array({nodes[0]})}}),
+		ContainsSubstring("Main of Rack is assigned to node Drums"));
+	// Export Setup and Import Setup carry the node.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "Rack.xml").u8string();
+	rack.run("midiDevice.export", {{"path", path}});
+	const Json read = rack.run("midiDevice.readSetup", {{"path", path}}).at("devices").at(0);
+	CHECK(read.at("panels") == device.at("panels"));
+	rack.run("midiDevice.remove", {{"name", "Rack"}});
+	rack.run("midiDevice.import", {{"path", path}});
+	CHECK(rack.set(Json::object()).at("panels") == device.at("panels"));
+}
