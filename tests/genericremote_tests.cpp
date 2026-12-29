@@ -7,6 +7,7 @@
 #include "engine/engine.h"
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -736,8 +737,12 @@ TEST_CASE("a control with Transmit shows its parameter's value on the device's M
 	device.input.reset();
 	device.backend->removeLoopback("Lights");
 	run(client, "midi.refresh");
-	device.backend->addLoopback("Lights");
-	device.listen();
+	gnubase::test::whileCommandsHeld(*device.engine,
+		[&]
+		{
+			device.backend->addLoopback("Lights");
+			device.listen();
+		});
 	run(client, "midi.refresh");
 	CHECK(device.sent().size() == 7);
 }
