@@ -87,8 +87,10 @@ speed, transpose, tempo-link, level and wait-for-play options, dropping a wavefo
 selected, the Presets and User Presets pages with their files and the FX chain preset loaded from one, the Loops &
 Samples page's types, inserting MIDI loops and refusing the other types, inserting and dropping files, instruments,
 effects and track presets with their undo steps, dropping instruments, effects, FX chain presets and track presets onto
-the inspector, effects and FX chain presets onto a mixer window's Inserts and Sends sections, the window that F5 opens
-and a drag from it into the project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp`
-checks that a loop of slices previews as its slices at its own tempo, and the previewer's speed with and without kept
-pitch, transpose, tempo link at the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks
-`audioFile.peaks`, including long files and a cancelled job.
+the inspector, effects and FX chain presets onto the Inserts and Sends sections of a mixer window, the channel settings
+window and the lower zone's mixer, across windows with known window positions and as on native Wayland, from a docked
+and a floating rack, a mixer window overlapping the track list, the window that F5 opens and a drag from it into the
+project, and the pseudo-localization of the rack and its dialog. `tests/rexfile_tests.cpp` checks that a loop of slices
+previews as its slices at its own tempo, and the previewer's speed with and without kept pitch, transpose, tempo link at
+the cursor, and live level ramp on other files; `tests/peaks_tests.cpp` checks `audioFile.peaks`, including long files
+and a cancelled job.
