@@ -1836,6 +1836,17 @@ namespace gnubase::engine
 		// Moves by the delay, sorts and merges what a channel plays. early: some of it plays earlier by a delay.
 		void finishChannel(const Project& project, RenderChannel& channel, bool early)
 		{
+			// The Object Mode's settings reach the audio only on an ADM object's source track (p. 853); the saved
+			// values stay on the project's channel.
+			channel.objectMode =
+				std::any_of(project.adm.objects.begin(), project.adm.objects.end(), [&channel](const AdmObject& object)
+					{ return !object.bed && object.track != 0 && object.track == channel.track; });
+			if (!channel.objectMode)
+			{
+				channel.sections.surround.objectZones = g_objectZonesAll;
+				channel.sections.surround.speakerSnap = false;
+				channel.sections.surround.objectSize = 0.0;
+			}
 			if (channel.delay != 0)
 				moveAudio(channel.audioEvents, channel.delay);
 			if (early)
@@ -2014,10 +2025,6 @@ namespace gnubase::engine
 		for (const auto& [id, clip] : project.clips)
 			snapshot->clips.push_back({id, clip.media, clip.fadeIn, clip.fadeOut});
 
-		std::set<ObjectId> objectSources;
-		for (const AdmObject& object : project.adm.objects)
-			if (!object.bed && object.track != 0)
-				objectSources.insert(object.track);
 		std::map<ObjectId, int> channelIndex;
 		std::map<ObjectId, int> trackChannel;
 		// The event edges (channel, instrument output) already left out below because they would close a loop, so
@@ -2091,13 +2098,6 @@ namespace gnubase::engine
 			render.panRight = channel.panRight;
 			render.panBypass = channel.panBypass;
 			render.sections = channel.sections;
-			render.objectMode = objectSources.count(trackId) != 0;
-			if (!render.objectMode)
-			{
-				render.sections.surround.objectZones = g_objectZonesAll;
-				render.sections.surround.speakerSnap = false;
-				render.sections.surround.objectSize = 0.0;
-			}
 			render.midiVolume = channel.midiVolume;
 			render.midiPan = channel.midiPan;
 			render.program = channel.program;
