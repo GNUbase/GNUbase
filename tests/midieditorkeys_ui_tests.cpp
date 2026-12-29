@@ -1075,10 +1075,8 @@ TEST_CASE("a linked lower key editor leaves the project window's view alone when
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			for (const Json& part : f.display.project().value("midiParts", Json::array()))
-				if (part.at("id") == another)
-					return true;
-			return false;
+			const Json parts = f.display.project().value("midiParts", Json::array());
+			return std::any_of(parts.begin(), parts.end(), [&](const Json& part) { return part.at("id") == another; });
 		}));
 	// The project window shows 12 seconds: much more than any part's 2.
 	f.display.zoomTo(0.0, 12.0);
