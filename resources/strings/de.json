@@ -259,6 +259,8 @@
 	"menu.studio.pluginManager": "Plug-in-Manager",
 	"menu.studio.studioSetup": "Studio einrichten...",
 	"menu.studio.videoPlayer": "Video-Player",
+	"mixer.decoderFollowHead": "Folgen",
+	"mixer.decoderHeadTracking": "Kopf",
 	"mmcMaster.motion": "Bewegungszustand der Maschine",
 	"mmcMaster.motionEject": "Auswerfen",
 	"mmcMaster.motionFastForward": "Schneller Vorlauf",

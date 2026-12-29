@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/text.h"
+#include "ui/stringtable.h"
 #include "ui/widgetutils.h"
 
 #include <array>
@@ -60,6 +61,28 @@ namespace gnubase::ui::channelstrip
 			return {{"bell", "Parametric"}, {"lowShelf", "Low Shelf"}, {"lowCut", "Low Cut"}};
 		if (param == "eq.bands.4.type")
 			return {{"bell", "Parametric"}, {"highShelf", "High Shelf"}, {"highCut", "High Cut"}};
+		return {};
+	}
+
+	// The same with the choices' texts from the string table (mixer strips and channel settings, #52).
+	inline widgets::Options choices(const std::string& param, const StringTable& strings)
+	{
+		if (text::endsWith(param, ".panner"))
+			return {
+				{"balance", strings.text("channelStrip.balance")}, {"combined", strings.text("channelStrip.combined")}};
+		if (text::endsWith(param, ".slope"))
+			return {{"6", strings.text("channelStrip.db", {{"value", "6"}})},
+				{"12", strings.text("channelStrip.db", {{"value", "12"}})},
+				{"24", strings.text("channelStrip.db", {{"value", "24"}})},
+				{"36", strings.text("channelStrip.db", {{"value", "36"}})},
+				{"48", strings.text("channelStrip.db", {{"value", "48"}})}};
+		if (param == "eq.bands.1.type")
+			return {{"bell", strings.text("channelStrip.parametric")},
+				{"lowShelf", strings.text("channelStrip.lowShelf")}, {"lowCut", strings.text("channelStrip.lowCut")}};
+		if (param == "eq.bands.4.type")
+			return {{"bell", strings.text("channelStrip.parametric")},
+				{"highShelf", strings.text("channelStrip.highShelf")},
+				{"highCut", strings.text("channelStrip.highCut")}};
 		return {};
 	}
 }
