@@ -135,19 +135,30 @@ MCP and Lua scripts can do all it does.
   each one's edits, and after Apply the page still shows the second; Cancel drops a change, Apply changes
   multi-processing and the level of anticipative processing while the device runs, a bad record shift keeps the dialog
   open with the message, and Reset reopens the device. The Joysticks page deactivates a connected joystick with Apply,
-  keeps it deactivated with Cancel, and says when none is connected; the project window's selection focuses the track for
-  the joystick. With a fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches
-  to its device's driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source
-  until the user picks one. The message line says why the device chosen last can't be used and names the fallback that
-  plays instead, the dummy device or the backend's default device; Apply and OK leave the fallback alone until the driver
-  list is touched, and then Apply saves it as the user's choice at the block size it plays with. Outside the open dialog a
+  follows a joystick that connects after Apply, keeps a switch changed elsewhere on OK, keeps it deactivated with
+  Cancel, and says when none is connected; the project window's selection focuses the track for the joystick. With a
+  fake audio backend (`test::UiApp` takes audio backends as it takes MIDI backends), Apply switches to its device's
+  driver with `audio.setDevice`, and OK sends no `audio.set` for a device without a current clock source until the user
+  picks one. The message line says why the device chosen last can't be used and names the fallback that plays instead,
+  the dummy device or the backend's default device; Apply and OK leave the fallback alone until the driver list is
+  touched, and then Apply saves it as the user's choice at the block size it plays with. Outside the open dialog a
   fallback shows as an Audio Device notice. Running the command again keeps the one open dialog. `tests/audio_tests.cpp`
-  checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with the same settings folder,
-  wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`; that two engines on one
-  settings folder each change a port and the file keeps both; that a later GNUbase's members of an entry stay, and an
-  entry that doesn't fit stays in the file while the others count; that an `audio.setPort`, `midi.setPort`, `settings.set`
-  or `settings.reset` that changes nothing sends no `settings.changed`, `audio.portsChanged` or `midi.changed`; that
-  `settings.set` and `settings.reset` on the port settings send `audio.portsChanged` and `midi.changed`, while no settings
-  change lists the MIDI ports again, counted with a dummy MIDI backend; that port settings changed before the ports are
-  listed send no `midi.changed`; and that a port plugged in before a settings change reaches the clients with the
-  `midi.refresh` after it.
+  checks `audio.set` and `audio.setPort`, and that port settings survive an engine restart with the same settings
+  folder, wait for an unplugged MIDI port and a device that is not open, and follow `settings.reset`; that two engines
+  on one settings folder each change a port and the file keeps both; that a later GNUbase's members of an entry stay,
+  and an entry that doesn't fit stays in the file while the others count; that an `audio.setPort`, `midi.setPort`,
+  `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`, `audio.portsChanged` or
+  `midi.changed`; that `settings.set` and `settings.reset` on the port settings send `audio.portsChanged` and
+  `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy MIDI backend; that port
+  settings changed before the ports are listed send no `midi.changed`; and that a port plugged in before a settings
+  change reaches the clients with the `midi.refresh` after it.
+  Outside the open dialog a fallback shows as an Audio Device notice. Running the command again keeps the one open
+  dialog. `tests/audio_tests.cpp` checks `audio.set` and `audio.setPort`, and that port settings survive an engine
+  restart with the same settings folder, wait for an unplugged MIDI port and a device that is not open, and follow
+  `settings.reset`; that two engines on one settings folder each change a port and the file keeps both; that a later
+  GNUbase's members of an entry stay, and an entry that doesn't fit stays in the file while the others count; that an
+  `audio.setPort`, `midi.setPort`, `settings.set` or `settings.reset` that changes nothing sends no `settings.changed`,
+  `audio.portsChanged` or `midi.changed`; that `settings.set` and `settings.reset` on the port settings send
+  `audio.portsChanged` and `midi.changed`, while no settings change lists the MIDI ports again, counted with a dummy
+  MIDI backend; that port settings changed before the ports are listed send no `midi.changed`; and that a port plugged
+  in before a settings change reaches the clients with the `midi.refresh` after it.

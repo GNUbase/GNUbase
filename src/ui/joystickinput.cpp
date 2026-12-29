@@ -52,7 +52,6 @@ namespace gnubase::ui
 	JoystickInput::JoystickInput(DevicesHandler devices, InputHandler input)
 		: m_onDevices(std::move(devices)), m_onInput(std::move(input))
 	{
-		SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 		if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK))
 			logging::warning("SDL cannot start its joystick subsystem: {}", SDL_GetError());
 		else

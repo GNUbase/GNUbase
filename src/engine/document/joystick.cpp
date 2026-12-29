@@ -70,6 +70,7 @@ namespace gnubase::engine
 			{
 				bool held = false;
 				uint64_t gesture = 0;
+				ObjectId channel = 0; // the channel the trigger was pressed on
 			};
 
 			settings::Store store;
@@ -254,13 +255,14 @@ namespace gnubase::engine
 						context.markUnchanged();
 						return Json{{"applied", false}};
 					}
-					const ObjectId channel = pannerChannel(project, joystick->track);
-					if (channel == 0)
+					const ObjectId channel = std::exchange(running.channel, 0);
+					const auto found = project.channels.find(channel);
+					if (found == project.channels.end())
 					{
 						context.markUnchanged();
 						return Json{{"applied", false}};
 					}
-					const Channel& current = project.channels.at(channel);
+					const Channel& current = found->second;
 					const Json release = {{"controls",
 						Json::array({Json{{"channel", channel}, {"pan", current.pan},
 							{"surround", {{"front", current.sections.surround.front}}}}})}};
@@ -279,16 +281,18 @@ namespace gnubase::engine
 				{
 					running.held = true;
 					running.gesture = ++joystick->gestures;
+					running.channel = pannerChannel(project, joystick->track);
 				}
-				const ObjectId channel = pannerChannel(project, joystick->track);
-				if (channel == 0)
+				const auto found = project.channels.find(running.channel);
+				if (found == project.channels.end())
 				{
 					context.markUnchanged();
 					return Json{{"applied", false}};
 				}
+				const ObjectId channel = running.channel;
 				const double pan = parameters.value("pan", 0.0);
 				const double front = parameters.value("front", 0.0);
-				const Channel& current = project.channels.at(channel);
+				const Channel& current = found->second;
 				if (current.pan == pan && current.sections.surround.front == front)
 				{
 					context.markUnchanged();

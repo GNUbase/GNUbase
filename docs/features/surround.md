@@ -132,9 +132,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   along with the rear view (pp. 815, 818-820). The window keeps only its channel and destination, fills the views and
   the knobs when the project was read or changed or the channel's output changes, and follows the automation's pan and
   surround values as the mixer's miniatures do.
-- **Joystick** (p. 831, [joystick.md](joystick.md)). While its trigger is held, a connected joystick moves the focused
-  channel's surround panner's left-right pan and rear-front pan through `joystick.input`, one undo step per trigger
-  press; the Studio Setup page Joysticks deactivates it.
+- **Joystick** (p. 831, [joystick.md](joystick.md)). While its trigger is held, a connected joystick moves the channel
+  that was focused when the trigger was pressed: its surround panner's left-right pan and rear-front pan through
+  `joystick.input`, one undo step per trigger press, and the focus changing meanwhile keeps it on that channel; the
+  Studio Setup page Joysticks deactivates it.
 - **Speaker buttons** (p. 829). Around the pan area in the panner window and the inspector's miniature, one per
   destination speaker, lit by its state: click solos the speaker, Ctrl/Cmd-click solos it alone, Shift-click mutes it,
   Alt/Opt-click disables it, and all go through `channel.set`'s `speakerStates`, sending only the flag the click

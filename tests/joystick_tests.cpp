@@ -76,6 +76,24 @@ namespace
 		return run(
 			client, "joystick.input", {{"device", device}, {"trigger", trigger}, {"pan", pan}, {"front", front}});
 	}
+
+	std::vector<ObjectId> writingLanes(Client& client)
+	{
+		const Json settings = run(client, "automation.get");
+		std::vector<ObjectId> lanes;
+		for (const Json& id : settings.at("writingLanes"))
+			lanes.push_back(id.get<ObjectId>());
+		return lanes;
+	}
+
+	std::vector<Json> pointsOf(Client& client, ObjectId track, ObjectId lane)
+	{
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& each : listed.at("lanes"))
+			if (each.at("id").get<ObjectId>() == lane)
+				return each.at("points").get<std::vector<Json>>();
+		return {};
+	}
 }
 
 TEST_CASE("joystick.list and joystick.set keep the connected joysticks and which are enabled", "[unit]")
@@ -147,13 +165,17 @@ TEST_CASE(
 	CHECK(initial.at("pan").get<double>() == Approx(0.0));
 	CHECK(initial.at("surround").at("front").get<double>() == Approx(1.0));
 	CHECK(input(client, true, 0.5, 0.25).at("applied") == false); // no focused track
+	CHECK(input(client, false, 0.0, 0.0).at("applied") == false);
 	run(client, "joystick.focus", {{"track", stereoTrack}});
 	CHECK(input(client, true, 0.5, 0.25).at("applied") == false);
+	CHECK(input(client, false, 0.0, 0.0).at("applied") == false);
 	run(client, "joystick.focus", {{"track", midi}});
 	CHECK(input(client, true, 0.5, 0.25).at("applied") == false);
+	CHECK(input(client, false, 0.0, 0.0).at("applied") == false);
 	const Json stereoBefore = channelOf(client, stereo);
 	run(client, "joystick.focus", {{"track", stereoTrack}});
 	CHECK(input(client, true, 0.5, 0.25).at("applied") == false);
+	CHECK(input(client, false, 0.0, 0.0).at("applied") == false);
 	CHECK(channelOf(client, stereo) == stereoBefore);
 
 	// The focused surround channel moves with the joystick's position, and a second move while the trigger is held
@@ -195,4 +217,62 @@ TEST_CASE(
 	CHECK(channelOf(client, surround.channel).at("pan").get<double>() == Approx(-0.5));
 	CHECK_THAT(reject(client, "joystick.input", {{"device", "stick-1"}, {"trigger", true}, {"pan", 1.5}}),
 		ContainsSubstring("pan"));
+}
+
+TEST_CASE("a joystick keeps the channel it pressed and releases that one when the focus changes", "[integration]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const ObjectId bus = run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "5.1"}})
+							 .at("bus")
+							 .at("id")
+							 .get<ObjectId>();
+	const auto addSurround = [&](const std::string& name)
+	{
+		const Json added = run(client, "track.add", {{"type", "audio"}, {"name", name}, {"timeBase", "linear"}});
+		const ObjectId track = added.at("track").at("id").get<ObjectId>();
+		const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+		run(client, "channel.set", {{"channel", channel}, {"output", bus}});
+		return std::pair{track, channel};
+	};
+	const auto [firstTrack, firstChannel] = addSurround("First");
+	const auto [secondTrack, secondChannel] = addSurround("Second");
+	const auto addLane = [&](ObjectId track)
+	{
+		return run(client, "automationLane.add", {{"track", track}, {"target", {{"type", "pan"}}}, {"write", true}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const ObjectId firstLane = addLane(firstTrack);
+	const ObjectId secondLane = addLane(secondTrack);
+	report(client);
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "joystick.focus", {{"track", firstTrack}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+
+	// Pressing the trigger starts a write pass on the first track's pan lane.
+	CHECK(input(client, true, 0.5, 0.25).at("applied") == true);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(writingLanes(client) == std::vector<ObjectId>{firstLane});
+
+	// The focus changes to the second track while the trigger is held: moves stay on the channel pressed.
+	run(client, "joystick.focus", {{"track", secondTrack}});
+	CHECK(input(client, true, -0.5, 0.75).at("applied") == true);
+	CHECK(channelOf(client, firstChannel).at("pan").get<double>() == Approx(-0.5));
+	CHECK(channelOf(client, firstChannel).at("surround").at("front").get<double>() == Approx(0.75));
+	CHECK(channelOf(client, secondChannel).at("pan").get<double>() == Approx(0.0));
+	CHECK(channelOf(client, secondChannel).at("surround").at("front").get<double>() == Approx(1.0));
+	run(client, "audio.render", {{"frames", 64}});
+
+	// Releasing the trigger punches out the first track's pass; the second track was never written.
+	CHECK(input(client, false, 0.0, 0.0).at("applied") == false);
+	CHECK(writingLanes(client).empty());
+	CHECK(!pointsOf(client, firstTrack, firstLane).empty());
+	CHECK(pointsOf(client, secondTrack, secondLane).empty());
+	CHECK(channelOf(client, secondChannel).at("pan").get<double>() == Approx(0.0));
+	CHECK(channelOf(client, secondChannel).at("surround").at("front").get<double>() == Approx(1.0));
+	run(client, "transport.stop");
 }

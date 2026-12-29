@@ -68,6 +68,10 @@ end
 
 -- Sends the switches that changed, without adding to errors (a joystick that went away meanwhile is left out).
 function joystick.apply(document, errors)
+	if not joystick.dirty then
+		return true
+	end
+	local count = #errors
 	local engine = gnubase.joystick.list()
 	local enabled = {}
 	for _, box in ipairs(document:QuerySelectorAll("#page-joystick input.joystick-enabled")) do
@@ -78,4 +82,9 @@ function joystick.apply(document, errors)
 			widgets.call(errors, gnubase.joystick.set, {device = device.id, enabled = enabled[device.id]})
 		end
 	end
+	joystick.dirty = #errors > count
+	if not joystick.dirty then
+		joystick.state = gnubase.joystick.list()
+	end
+	return not joystick.dirty
 end

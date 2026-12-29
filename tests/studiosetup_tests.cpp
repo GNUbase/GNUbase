@@ -1366,6 +1366,42 @@ TEST_CASE("the studio setup dialog's Joystick page deactivates a joystick, and C
 	CHECK(closed(app));
 }
 
+TEST_CASE("the studio setup dialog's Joystick page follows changes after Apply and keeps them on OK", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("joystick.devices", {{"devices", Json::array({Json{{"id", "flight-1"}, {"name", "Flight Stick"}}})}});
+	openDialog(app);
+	click(app, "#devices-joystick");
+	click(app, "#page-joystick input.joystick-enabled");
+	click(app, "#apply");
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == false);
+	CHECK(!element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+
+	// A joystick connected while the dialog is open shows up after Apply.
+	app.call("joystick.devices",
+		{{"devices",
+			Json::array({Json{{"id", "flight-1"}, {"name", "Flight Stick"}},
+				Json{{"id", "flight-2"}, {"name", "Second Stick"}}})}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			return element(app, "#page-joystick").at("text").get<std::string>().find("Second Stick") !=
+				std::string::npos;
+		}));
+
+	// A switch changed elsewhere reaches the page, and OK sends nothing that would undo it.
+	app.call("joystick.set", {{"device", "flight-1"}, {"enabled", true}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json boxes = elements(app, "#page-joystick input.joystick-enabled");
+			return boxes.size() == 2 && boxes[0].at("attributes").contains("checked");
+		}));
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == true);
+}
+
 TEST_CASE("the project window's selection focuses the track for the joystick", "[ui]")
 {
 	test::UiApp app({900, 640});
