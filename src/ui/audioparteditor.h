@@ -9,6 +9,7 @@
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
+#include "ui/volumecurve.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -39,6 +40,8 @@ namespace gnubase::ui
 	enum class AudioPartTool : uint8_t
 	{
 		ObjectSelection,
+		RangeSelection,
+		Draw,
 		Erase,
 		Split,
 		Glue,
@@ -77,6 +80,12 @@ namespace gnubase::ui
 		// The project as show() last had it.
 		const engine::Json& project() const { return m_project; }
 		void setTool(AudioPartTool tool);
+		// The tool a key command names (tool.rangeSelection, tool.draw, ...) and tool.next and tool.previous.
+		void chooseTool(const std::string& name);
+		// Combine Selection Tools (p. 253): the object selection tool selects ranges in the upper half of a lane and
+		// events in its lower half.
+		void toggleCombineSelection();
+		bool combineSelectionTools() const { return m_combine; }
 		// The editor's focus zone: the key commands bound to it act on this editor.
 		Rml::Element* zone() const { return m_root.get(); }
 		// The selected events, by id.
@@ -131,6 +140,17 @@ namespace gnubase::ui
 			engine::ClipWarp warp;           // its clip's
 			double definitionTempo = 0.0;    // its clip's definition tempo, from project.get
 			std::optional<double> snapPoint; // where its clip's snap point plays, when inside the event
+			std::vector<engine::VolumePoint> volumeCurve;
+			double timeRate = 0.0; // clip frames per second the event plays at
+		};
+
+		// The Range Selection tool's range (pp. 285-289): seconds and the lanes it spans, both ends inside.
+		struct Range
+		{
+			double start = 0.0;
+			double end = 0.0;
+			int topLane = 0;
+			int bottomLane = 0;
 		};
 
 		// A part the editor shows: its time in seconds and track, and whether the editing mode reaches it.
@@ -155,6 +175,8 @@ namespace gnubase::ui
 			SelectRectangle,
 			MuteRectangle,
 			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
+			Range,         // the Range Selection tool's drag
+			Curve,         // the Draw tool's curve point, curve or click
 			Zoom,          // a drag in the ruler
 			PartStart,     // a part border in the ruler
 			PartEnd,
@@ -188,7 +210,21 @@ namespace gnubase::ui
 		void startRectangle(bool mute, bool add);
 		std::pair<Rml::Vector2f, Rml::Vector2f> rectangleBounds() const;
 		void renderRectangle();
+		void renderRange();
 		void releaseRectangle(Rml::Event& event);
+		void startRange(Rml::Event& event);
+		bool upperHalf(int lane, Rml::Vector2f mouse) const;
+		void updateRange(Rml::Vector2f mouse);
+		void finishRange(const Rml::Event& event);
+		void selectRange();
+		void renderVolumes();
+		static VolumeCurveEvent curveEvent(const Event& event);
+		VolumeCurvePlace curvePlace(const Event& event) const;
+		std::pair<double, double> displayPoint(Rml::Vector2f mouse) const;
+		double displayWidthDp() const;
+		void curveDown(const Event& pressed, bool ctrl);
+		void curveMove(Rml::Vector2f mouse);
+		void curveUp(Rml::Vector2f mouse);
 		void releaseZoomRectangle(Rml::Event& event);
 		bool resizing() const;
 		void clearResize();
@@ -277,6 +313,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::string m_name;
 		AudioPartTool m_tool = AudioPartTool::ObjectSelection;
+		bool m_combine = false;
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_view = engine::Json::object();
 		std::vector<Event> m_events;
@@ -364,6 +401,16 @@ namespace gnubase::ui
 		std::unique_ptr<ColorMenu> m_colorMenu;
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
+		Rml::ObserverPtr<Rml::Element> m_volumeElement; // the <fade-lines> over the events
+		std::optional<Range> m_range;
+		double m_rangePress = 0.0;
+		int m_rangeLane = 0;
+		uint64_t m_curveEvent = 0;
+		std::vector<engine::VolumePoint> m_curveBase;
+		std::vector<engine::VolumePoint> m_curvePreview;
+		std::optional<size_t> m_curvePoint;
+		std::vector<std::pair<double, double>> m_drawnCurve;
+		std::pair<double, double> m_curvePressDp;
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
 		std::function<void(uint64_t)> m_openSample;
 		AutoScroll m_autoScroll; // the user setting ui.editorAutoScroll

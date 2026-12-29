@@ -2,6 +2,7 @@
 #include "testutils/heldjob.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -213,6 +214,14 @@ namespace gnubase::test
 		// plugin.get knows inserts only.
 		waitForStatus(client, channel, "active", [&client, &channel]
 			{ return run(client, "plugin.sideChainRouting", {{"slot", channel}}).at("status").get<std::string>(); });
+	}
+
+	void setPatientDeadlines(engine::Engine& engine)
+	{
+		plugin::remote::Deadlines patient;
+		patient.realtimeMinimum = patient.offline;
+		patient.realtimeMaximum = patient.offline;
+		engine.pluginHosts().setDeadlines(patient);
 	}
 
 	engine::Json whileHeld(engine::Engine& engine, engine::Client& client, const std::string& command,

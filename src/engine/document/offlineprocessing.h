@@ -2,7 +2,7 @@
 #pragma once
 
 // Non-destructive offline processing of clips (#141, docs/features/offline-processing.md): a stack of built-in audio
-// processes per clip that renders into a new media file while the original file stays as it is.
+// processes and plug-in effects per clip that renders into a new media file while the original file stays as it is.
 #include "engine/document/document.h"
 #include "engine/schema.h"
 #include "engine/time/tempomap.h"
@@ -86,8 +86,8 @@ namespace gnubase::engine
 	std::vector<float> decodeSampleData(const std::string& text, size_t samples);
 
 	// Where the frames of a clip's source file are in the file its processes render: apart from where they were only
-	// with active processes that change the length (Cut, Delete, Insert Silence, Paste, Resample, Time Stretch and
-	// Pitch Shift without time correction).
+	// with active processes that change the length (Cut, Delete, Insert Silence, Paste, Resample, Time Stretch, Pitch
+	// Shift without time correction and a plug-in effect's tail).
 	struct OfflineFrames
 	{
 		// The section of a process, in frames of the audio it gets, and how long it is after the process.
@@ -127,6 +127,8 @@ namespace gnubase::engine
 
 		// The source frames where one of the changes starts or ends.
 		std::vector<double> breaks() const;
+		// The frames of the rendered audio where one of the changes starts or ends.
+		std::vector<double> renderedBreaks() const;
 		bool sameChanges(const OfflineFrames& other) const;
 
 		// Whether a rendered file length frames long is these processes': conforming rounds the source's and the

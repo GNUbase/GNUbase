@@ -39,7 +39,8 @@ The channel settings window (`resources/ui/channel-settings.rml`) is a docking w
 zone has a `ui::Mixer` of the kind `MixerKind::ChannelSettings`: the mixer's strip for one track's channel, with its
 sections side by side and the pre section, the Inserts section (the shared `ui::InsertRack` rack,
 [plugin-slots.md](plugin-slots.md)), the equalizer, the strip, the sends and the fader shown by default (the pictures
-and the notepad too with Set up Window Layout, which keeps the window's own layout in `ui.layout`).
+and the notepad too with Set up Window Layout, which keeps the window's own layout in `ui.layout`). The sections scroll
+when an open control panel is taller than the window.
 
 ```
 .mixer.channel-settings

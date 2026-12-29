@@ -17,6 +17,9 @@ tool in [tools.md](tools.md).
 | The sample editor's snap point | `pointer`, a hand | p. 628 |
 | A mixer channel's name, which a drag moves | `pointer` | p. 496 |
 | The pitch segments in the sample editor, which a drag moves up and down | `pointer`, a hand | p. 674 |
+| The start or end of a pitch segment in the sample editor with Alt held, which a drag resizes | `resize` | p. 671 |
+| A pitch segment's bottom edge in the sample editor, which a click splits | `tool-split` | p. 669 |
+| A pitch segment's bottom corners in the sample editor, which a click glues to the segment before or after | `tool-glue` | p. 670 |
 | Free Warp in the sample editor, the time warp tool in the event display | `tool-timewarp`, a clock with arrows | pp. 655, 1466 |
 | The key editor keyboard's left part, which scrolls and zooms | `move`, the four-way arrow | p. 1261 |
 | The key editor's note display, by the tool (`[tool]` on `.key-editor`) | `tool-draw`, `tool-line`, `tool-erase`, `tool-split` for trim and split, `tool-glue`, `tool-mute` | p. 1215 |
@@ -67,7 +70,8 @@ field, the ruler's locator range and handles, a mixer channel's name, the event 
 key editor's note display with each tool and at a note's ends, also with the modifier keys going down and up while the
 mouse rests, through the automation API and reads the pointer as MCP's `ui_windows` reports it, and checks that a
 splitter's drag keeps its pointer outside it until release; `tests/sampleeditor_ui_tests.cpp` does so for the snap point
-and Free Warp, `tests/pitchsegments_ui_tests.cpp` for the pitch segments, `tests/hitpoints_ui_tests.cpp` for Edit Hitpoints' modifiers, also while the mouse rests,
+and Free Warp, `tests/pitchsegments_ui_tests.cpp` for the pitch segments and their split and glue controls,
+`tests/hitpoints_ui_tests.cpp` for Edit Hitpoints' modifiers, also while the mouse rests,
 `tests/audioparteditor_ui_tests.cpp` for the audio part editor's tools, `tests/drumeditor_ui_tests.cpp` for the
 drumstick, `tests/controllerlanes_ui_tests.cpp` for pitchbend events and the tools on the lanes
 (`tests/pointers_ui_tests.cpp` in the drum and in-place editors, also with the project window's draw tool chosen),

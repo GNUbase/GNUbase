@@ -135,6 +135,10 @@ add_library(gnubase-ui STATIC
 	midievents.h
 	midipatches.cpp
 	midipatches.h
+	modulation.cpp
+	modulation.h
+	modulationconnections.cpp
+	modulationconnections.h
 	modulatorspanel.cpp
 	modulatorspanel.h
 	mixer.cpp
@@ -212,7 +216,11 @@ add_library(gnubase-ui STATIC
 	uisettings.cpp
 	uisettings.h
 	valuewidgets.cpp
+	videoplayer.cpp
+	videoplayer.h
 	viewwidgets.cpp
+	volumecurve.cpp
+	volumecurve.h
 	wheel.h
 	widgets.cpp
 	widgets.h

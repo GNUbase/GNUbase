@@ -38,9 +38,10 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
 `audition.*` and `editor.set`; several commands go in one `history.transaction`.
 
 ```
-.audio-part-editor[tool=objectSelection|erase|split|glue|mute|play|scrub]
+.audio-part-editor[tool=objectSelection|rangeSelection|draw|erase|split|glue|mute|play|scrub]
   .toolbar.audio-part-editor-toolbar
     button.ape-tool[ape-tool]       the tools; .checked for the current one
+    button.ape-combine-selection    Combine Selection Tools; .checked while on
     button.ape-colors               Select Color for Selected Events; disabled without an editable selection
     button.ape-info-toggle          Show/Hide Info; .checked while the info line shows
     button.ape-nudge-settings       the Nudge Settings menu
@@ -72,6 +73,8 @@ the audio parts. It shows the project and the view as `MidiEditor` hands them on
       .ape-events                   an .ape-event[part][event][color] per event (.selected, .muted, .inactive outside
                                     the part editing mode, .outside where its part hides it entirely)
       .ape-waveforms                a waveform per event (ui::EventWaveforms, peaks.md)
+      .ape-range                    the range a range drag made; .shown while there is one
+      fade-lines.ape-volume         the events' volume lines and curve points (volume-curves.md)
       .project-cursor               the project cursor; .off outside the stretch shown
       .ape-rectangle                the selection or mute rectangle; .shown while dragging
       .ape-event .ape-resize-handle[edge=start|end]  lower-corner resize hit regions
@@ -134,6 +137,8 @@ it, which may be older than it, leaves that selection as it is.
 | Mute | A click mutes or unmutes the event on release; a rectangle mutes the editable events it touches in one undo step, leaving their selection and already muted events as they are | pp. 695, 699, 277 |
 | Play | Auditions the event's track (or the active part's) from the mouse until the release, up to the end of the event's part (or the active part) (`audition.start` with `end`, [audition.md](audition.md)) | pp. 695, 700 |
 | Scrub | A drag scrubs the track (`audition.scrub`) | p. 701 |
+| Range Selection | A drag makes the selection range from the snapped press to the snapped mouse across the lanes it passes, leaving no selection while it shows; a click makes a range of no length; another tool selects the editable events in it and ends the range | pp. 285-289, 699 |
+| Draw | A click on an audio event adds a volume curve point, a drag moves one, and a Ctrl (Cmd) drag draws a curve in place of the points between its ends; each release sends `audioEvent.setVolumeCurve`, one undo step | pp. 399-400, 694 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range, a drag zooms to its rectangle's time; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
 
 - **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
@@ -146,6 +151,19 @@ it, which may be older than it, leaves that selection as it is.
   without a modifier key; off, a right click with one. A click on a tool chooses it. The other right click opens nothing
   yet, as the audio part editor has no context menu: the display's `contextmenu` or `modifiercontextmenu` is empty. A
   right click doesn't change the selection.
+- **Selection tools** (pp. 253, 285-289, 694, 699): the Range Selection tool's drag makes the range (`.ape-range`)
+  across the lanes from the press to the mouse, snapped as moves are. While the range shows, no events are selected;
+  choosing another tool selects the editable events on its lanes that it touches (the event at a click's range of no
+  length) and ends the range, as Combine Selection Tools switched off does with the object selection tool. Combined,
+  the object selection tool selects ranges in the upper half of a lane and events in its lower half, as in the
+  project window. The tool keys (`1` to `9`, F9, F10 and Alt+Shift+1) choose the editor's tools and switch combining
+  when the editor has the focus. The selection range is this editor's own, like its zoom, and adds no undo steps.
+- **Draw** (pp. 399-400, 694): the Draw tool edits the volume curve of the audio event pressed (volume-curves.md): a
+  click adds a point, a drag on a point moves it in time and volume inside the event, and a Ctrl (Cmd) drag draws a
+  curve, replacing the points between its ends. A point pressed on an unselected event selects it first. The point's
+  own volume is kept when the drag goes sideways or up beyond the line's top, as in the project window (#683). The
+  volume lines and the waveforms follow the drag, and the release sends one `audioEvent.setVolumeCurve` when the
+  curve changed, one undo step.
 - **Quantize** (p. 697): the toolbar's Quantize section is the project window's (`ui::QuantizePanel`,
   [audio-quantize.md](audio-quantize.md), ids `#ape-quantize-apply`, `-presets`, `-soft`, `-warp` and `-panel`): Apply
   Quantize, the Quantize Presets menu, Soft Quantize, Warp Quantize On/Off and Open Quantize Panel. Apply runs
@@ -263,10 +281,11 @@ it, which may be older than it, leaves that selection as it is.
   places with neighbouring events in the project window, they go unsnapped. Splits and the mouse's and the nudge
   buttons' resizes (and the previews of those) send `zeroCrossing` while it is on: the cut or the edge goes to the
   nearest crossing of the audio, as in the project window.
-- **Audition** (pp. 700-701): the toolbar's Audition button plays the section from the first to the last selected
-  event on every track that has a selected event (`audition.start` with `tracks`; with one track, `track`); with no
-  event selected it plays the active part's track from the project cursor to the part's end, and nothing when the
-  cursor is past it ([audition.md](audition.md)). The button stays `.checked` until a second click stops it
+- **Audition** (pp. 700-701): the toolbar's Audition button plays the selection range when there is one (`.ape-range`
+  with a length), on the tracks of the events on its lanes; without a range it plays the section from the first to
+  the last selected event on every track that has a selected event (`audition.start` with `tracks`; with one track,
+  `track`); with neither it plays the active part's track from the project cursor to the part's end, and nothing when
+  the cursor is past it ([audition.md](audition.md)). The button stays `.checked` until a second click stops it
   (`audition.stop`), another audition replaces it (the play tool's, or one of another track, a media file or a clip:
   `audition.changed` names it) or the section has played: the engine then ends the audition and announces
   `audition.changed` with the mode `off`, so the next click plays it again. Closing the editor stops it.
@@ -313,11 +332,14 @@ it, which may be older than it, leaves that selection as it is.
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
 change a playing audition's level). Solo Editor following the editor's focus (p. 1222; it soloes while it is on); the
-Combine Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; the independent track loop; the
-quantize panel's Open Crossfade Editor acting on the editor's selected events (it opens the crossfade of the project
-window's selection instead); the toolbar's context menu and the part display's context menu (the manual describes
-neither); the zoom tool's rectangle zooming vertically too (p. 101: with Zoom Tool Standard Mode off; the editor has no
-vertical zoom) and zoom presets. The waveforms follow a change of the window's size, not yet one of the lower zone's.
+Comp, Line, Time Warp and Color tools (their commands are disabled in this editor); double-clicking an event or a gap
+to select its range (p. 285); the range's volume handle and range editing commands, and its fields on the info line
+(p. 286); the Draw tool's bend handle, point selection with Delete and nudge, rectangle and smart controls of the
+volume curve editor; the independent track loop; the quantize panel's Open Crossfade Editor acting on the editor's
+selected events (it opens the crossfade of the project window's selection instead); the toolbar's context menu and the
+part display's context menu (the manual describes neither); the zoom tool's rectangle zooming vertically too (p. 101:
+with Zoom Tool Standard Mode off; the editor has no vertical zoom) and zoom presets. The waveforms follow a change of
+the window's size, not yet one of the lower zone's.
 
 ## Checks
 
@@ -452,3 +474,9 @@ focus in the editor; the Snap Type and Grid Type menus setting `snap.set`, a mov
   selected events to the grid and back in one undo step each, the lower zone's Q sending the selected event, never the
   project window's part, and nothing without a selection; Create Groove Quantize Preset asking for the selected event
   and disabled without one; Quantize from no zone taking the editor's selected event before the project window's part.
+- `tests/audioparteditor_ui_tests.cpp`: the Range Selection tool's drag making the range in the snapped range and its
+  band over the lanes, no selection while it shows and the nudge commands changing no event, a click's range of no
+  length, another tool selecting the events in the range and ending it, the selection tools combined in a lane's upper
+  and lower halves, and the tool keys; the Audition button playing a range; Comp, Line, Time Warp and Color disabled;
+  the Draw tool adding and moving a volume curve point, keeping its own volume when dragged sideways above the lane's
+  top, and drawing a curve with Ctrl, with the engine's curve and one undo step each.

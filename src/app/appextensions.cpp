@@ -405,7 +405,9 @@ namespace gnubase::app
 		// selected.
 		if (m_extensionRun.running && !m_extensionRun.open)
 			m_selectedExtension = {};
-		panel->update(m_selectedExtension);
+		// Nor does the panel open another one while events get extensions one after the other: the plug-in may edit its
+		// clip as its editor opens, and the next event's job fails when the project changes meanwhile.
+		panel->update(m_extensionRun.running ? ui::SelectedExtension{} : m_selectedExtension);
 		return showing && panel->docked();
 	}
 

@@ -51,6 +51,7 @@
 #include "ui/transportpanelfit.h"
 #include "ui/transposetrack.h"
 #include "ui/uisettings.h"
+#include "ui/videoplayer.h"
 #include "ui/workspacesmenu.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -143,6 +144,21 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the video player window (#198, reference manual p. 1533) in a window of its own
+		// (resources/ui/video-player.rml), hidden like the main window, or closes it if it is open: the UI command
+		// window.videoPlayer, which the Studio menu runs. Returns it, or null when it closed it. Throws
+		// std::runtime_error if the document can't be loaded.
+		ui::VideoPlayer* toggleVideoPlayer();
+		// The video player window while it is open, or null.
+		ui::VideoPlayer* videoPlayer()
+		{
+			return m_shell.find(m_videoPlayerWindow) != nullptr ? m_videoPlayer.get() : nullptr;
+		}
+		ui::WindowId videoPlayerWindow() const { return m_videoPlayerWindow; }
+		// Resizes the video player window to the video settings' playerSize (video.get), when a video plays and its
+		// size is a scale of the video's own. Fullscreen Mode waits for a real full screen mode
+		// (docs/features/video.md).
+		void applyVideoPlayerSize();
 		// Opens the on-screen keyboard (#103, docs/features/onscreen-keyboard.md) in a window of its own
 		// (resources/ui/onscreen-keyboard.rml), hidden like the main window, or closes it if it is open: the UI
 		// command window.onScreenKeyboard, Alt+K, which the Studio menu runs. While it is open, it takes the keys
@@ -391,11 +407,23 @@ namespace gnubase::app
 		void addMixers();
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
+		// A modulator's control panel (reference manual p. 1068, docs/features/modulators.md) in a window of its own,
+		// or that window in front if it is open.
+		void openModulatorPanel(uint64_t track, uint64_t modulator);
+		// An insert effect's control panel: a hosted plugin's editor, or a built-in effect's in the channel settings.
+		void openEffectPanel(uint64_t track, uint64_t slot);
+		ui::ModulatorActions modulatorActions();
+		// Updates the modulators' panels and closes those whose modulator is gone.
+		void updateModulators(uint64_t track);
 		// Edit Instrument on a channel: opens the instrument's own editor for a hosted plug-in, falling back to the
 		// generic control panel when it has none, and the generic panel for a built-in instrument.
 		void editInstrument(uint64_t channel);
 		bool isHostedInstrument(uint64_t channel) const;
-		void editInstrumentJobEnded(const engine::Json& job);
+		void editorJobEnded(const engine::Json& job);
+		// Opens a hosted plugin's own editor, or its generic control panel if it has none or can't open it: the
+		// instrument's of the channel slot, or with effectOf, a track, the insert effect's.
+		void openEditor(uint64_t slot, uint64_t effectOf);
+		void openGenericPanel(uint64_t slot, uint64_t effectOf);
 		// A key of a plugin's editor that the editor didn't handle: runs the key command bound to it or ends it.
 		void editorKey(const engine::Json& data);
 		// The open instrument panels, the plug-in windows of Window > Hide Plug-in Windows and Close All Plug-in
@@ -770,6 +798,10 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
+		ui::WindowId m_videoPlayerWindow = 0;
+		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
+		engine::Json m_videoPlayerSettings; // video.get's answer while the window is open, for its size and check marks
 		std::shared_ptr<ui::PannerPanel> m_pannerPanel;
 		ui::WindowId m_pannerWindow = 0;
 		ui::OnScreenKeyboard::Settings m_keyboardSettings; // kept while its window is closed
@@ -864,6 +896,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
+		ui::Subscription m_externalEffectMeasuring;   // externalEffect.measuring
 		std::optional<std::string> m_audioDevice;     // audio.get's device, as far as its ports depend on it
 		bool m_audioStandsIn = false;                 // that device is a fallback for one lost or failed
 		bool m_askPortsLater = false;                 // showMissingPorts waits for the start screen to be left
@@ -888,15 +921,19 @@ namespace gnubase::app
 		// write it (path). A failure shows as the notice.
 		void exportFile(ui::Window& window, const std::string& title, const ui::FileFilter& filter,
 			const std::string& name, const std::string& command, const std::string& notice);
-		Rml::ObserverPtr<Rml::Element> m_projectSetup;        // the open project setup dialog's document
-		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;      // the open metronome setup dialog's document
-		Rml::ObserverPtr<Rml::Element> m_preferences;         // the open preferences dialog's document
-		std::weak_ptr<ui::PoolPanel> m_pool;                  // the docking system owns it while it is there
-		std::weak_ptr<ui::Inspector> m_inspector;             // so too
-		std::weak_ptr<ui::InstrumentRack> m_instrumentRack;   // and the instrument rack
-		std::weak_ptr<ui::SamplerPanel> m_sampler;            // so too
-		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
-		std::weak_ptr<ui::ModulatorsPanel> m_modulators;      // so too
+		Rml::ObserverPtr<Rml::Element> m_projectSetup;      // the open project setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_metronomeSetup;    // the open metronome setup dialog's document
+		Rml::ObserverPtr<Rml::Element> m_preferences;       // the open preferences dialog's document
+		std::weak_ptr<ui::PoolPanel> m_pool;                // the docking system owns it while it is there
+		std::weak_ptr<ui::Inspector> m_inspector;           // so too
+		std::weak_ptr<ui::InstrumentRack> m_instrumentRack; // and the instrument rack
+		std::weak_ptr<ui::SamplerPanel> m_sampler;          // so too
+		std::weak_ptr<ui::DrumMachinePanel> m_drums;        // so too
+		std::weak_ptr<ui::ModulatorsPanel> m_modulators;    // so too
+		std::map<ui::WindowId, std::pair<uint64_t, std::unique_ptr<ui::ModulatorsPanel>>>
+			m_modulatorPanels; // the control panels' windows with their modulators
+		std::map<ui::WindowId, std::unique_ptr<ui::ModulationConnections>>
+			m_instrumentModulation;                           // the instrument panels' connections
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
 		std::vector<ui::Subscription> m_genericRemote;        // followGenericRemote
@@ -1093,8 +1130,9 @@ namespace gnubase::app
 		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
-		std::set<uint64_t> m_openPluginEditors;            // slots whose plugin's own editor is open
-		std::map<uint64_t, uint64_t> m_editInstrumentJobs; // plugin.openEditor jobs editInstrument started, by job
+		std::set<uint64_t> m_openPluginEditors; // slots whose plugin's own editor is open
+		// The plugin.openEditor jobs openEditor started, by job, with its parameters.
+		std::map<uint64_t, std::pair<uint64_t, uint64_t>> m_editorJobs;
 		// What fills the project window again when live reload loads its document again: the app lets go of what
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.

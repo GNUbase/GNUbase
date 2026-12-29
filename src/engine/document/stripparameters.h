@@ -71,6 +71,10 @@ namespace gnubase::engine
 			DecoderFollowHead = 99,
 			DecoderAzimuth = 100,
 			DecoderElevation = 101,
+			DecoderHeadTracking = 102,
+			DecoderYaw = 103,
+			DecoderPitch = 104,
+			DecoderRoll = 105,
 		};
 
 		// The id of an EQ band's (1 to 4) parameter.
@@ -128,7 +132,7 @@ namespace gnubase::engine
 		double SurroundPan::* member;
 		bool flag = false;
 	};
-	inline constexpr std::array<SurroundField, 22> g_surroundFields = {{{"front", &SurroundPan::front},
+	inline constexpr std::array<SurroundField, 26> g_surroundFields = {{{"front", &SurroundPan::front},
 		{"height", &SurroundPan::height}, {"width", &SurroundPan::width}, {"rotation", &SurroundPan::rotation},
 		{"centerDistribution", &SurroundPan::centerDistribution}, {"frontDivergence", &SurroundPan::frontDivergence},
 		{"sideDivergence", &SurroundPan::sideDivergence}, {"rearDivergence", &SurroundPan::rearDivergence},
@@ -139,7 +143,9 @@ namespace gnubase::engine
 		{"decoderOutput", &SurroundPan::decoderOutput}, {"decoderFrontFocus", &SurroundPan::decoderFrontFocus, true},
 		{"decoderOffFocus", &SurroundPan::decoderOffFocus}, {"decoderSize", &SurroundPan::decoderSize},
 		{"decoderFollowHead", &SurroundPan::decoderFollowHead, true}, {"decoderAzimuth", &SurroundPan::decoderAzimuth},
-		{"decoderElevation", &SurroundPan::decoderElevation}}};
+		{"decoderElevation", &SurroundPan::decoderElevation},
+		{"decoderHeadTracking", &SurroundPan::decoderHeadTracking, true}, {"decoderYaw", &SurroundPan::decoderYaw},
+		{"decoderPitch", &SurroundPan::decoderPitch}, {"decoderRoll", &SurroundPan::decoderRoll}}};
 
 	// The channel.set key a parameter's section is under: pre, eq, strip (the gate, compressor and limiter) or
 	// surround.
