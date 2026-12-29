@@ -121,6 +121,55 @@ namespace gnubase::engine
 			}
 		}
 
+		bool pannerRampsGliding(const PannerRamps& ramps) noexcept
+		{
+			return std::any_of(ramps.pan.begin(), ramps.pan.end(),
+					   [](const ParameterRamp& ramp) { return ramp.length != 0; }) ||
+				std::any_of(ramps.surround.begin(), ramps.surround.end(),
+					[](const ParameterRamp& ramp) { return ramp.length != 0; });
+		}
+
+		void setPannerRamps(PannerRamps& ramps, double pan, double panLeft, double panRight,
+			const SurroundPan& surround, uint32_t smoothing, bool fresh) noexcept
+		{
+			const std::array<double, 3> values{pan, panLeft, panRight};
+			const uint32_t length = fresh ? 0 : smoothing;
+			for (size_t c = 0; c < ramps.pan.size(); ++c)
+				if (fresh || ramps.pan[c].target != values[c])
+					ramps.pan[c].set(values[c], length);
+			for (size_t field = 0; field < g_pannerFieldCount; ++field)
+			{
+				const double value = surround.*g_surroundFields[field].member;
+				if (fresh || ramps.surround[field].target != value)
+					ramps.surround[field].set(value, length);
+			}
+		}
+
+		// Applies a send's or cue send's panner ramps to frames begin to end. Bypassed, the surround panner plays as
+		// the channel's does: pan at the center and the default surround settings.
+		void applySendPanner(const graph::ProcessContext& context, const Panning& panning, PannerRamps& ramps,
+			uint32_t begin, uint32_t end) noexcept
+		{
+			const double pan = ramps.pan[0].next();
+			const double panLeft = ramps.pan[1].next();
+			const double panRight = ramps.pan[2].next();
+			SurroundPan settings;
+			for (size_t field = 0; field < g_pannerFieldCount; ++field)
+				settings.*g_surroundFields[field].member = ramps.surround[field].next();
+			if (panning.panner == Panner::Surround)
+			{
+				SurroundGains gains{};
+				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
+					panning.bypass ? SurroundPan{} : settings, gains,
+					panning.bypass ? SpeakerStates{} : panning.speakers);
+				applySurround(context, panning.output, begin, end, 1.0, gains);
+			}
+			else
+			{
+				applyGains(context, panning, begin, end, 1.0, pan, panLeft, panRight);
+			}
+		}
+
 		using Points = std::vector<RenderAutomationPoint>;
 		using Kind = PlayedLane::Kind;
 
@@ -961,24 +1010,26 @@ namespace gnubase::engine
 		return automation;
 	}
 
-	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus)
+	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus, double maxVolume)
 	{
-		// The channel's strip lanes, direct routing switches and plugin lanes are the bus's: it has no fader, panner or
-		// sends to automate.
+		// The channel's volume, strip lanes, direct routing switches and plugin lanes are the bus's: it has no panner,
+		// mute or sends to automate.
 		RenderChannel channel;
 		channel.format = bus.format;
+		channel.volume = volumeGain(bus.volume);
 		channel.sections = bus.sections;
 		channel.automation = bus.automation;
 		channel.slots = bus.slots;
 		for (int slot = 0; slot < static_cast<int>(g_maxDirectRoutes); ++slot)
 			channel.directRoutes.push_back({slot, {}, ((bus.directRouting.actives >> slot) & 1) != 0});
-		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 0.0);
+		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, maxVolume);
 		automation->lanes.erase(std::remove_if(automation->lanes.begin(), automation->lanes.end(),
 									[](const PlayedLane& lane)
 									{
 										return lane.kind != PlayedLane::Kind::Strip &&
 											lane.kind != PlayedLane::Kind::Plugin &&
-											lane.target.type != AutomationTargetType::DirectRoute;
+											lane.target.type != AutomationTargetType::DirectRoute &&
+											lane.target.type != AutomationTargetType::Volume;
 									}),
 			automation->lanes.end());
 		return automation;
@@ -1824,6 +1875,12 @@ namespace gnubase::engine
 				const std::array<double, 3> values{pan, panLeft, panRight};
 				for (size_t c = 0; c < values.size(); ++c)
 					std::fill_n(positions->channel(static_cast<int>(c)) + i, until - i, static_cast<float>(values[c]));
+				// A channel without the surround panner has no lanes for its settings: its linked sends get the
+				// defaults.
+				const SurroundPan shown = surround ? settings : SurroundPan{};
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					std::fill_n(positions->channel(static_cast<int>(3 + field)) + i, until - i,
+						static_cast<float>(shown.*g_surroundFields[field].member));
 			}
 			if (decoder)
 			{
@@ -2034,11 +2091,10 @@ namespace gnubase::engine
 		}
 	}
 
-	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition,
-		StripPart part, std::vector<const void*> plugins, std::vector<ObjectId> slots)
-		: m_state(std::move(state)), m_volume(volume), m_lookAhead(lookAhead), m_meterPosition(meterPosition),
-		  m_part(part), m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)),
-		  m_slots(std::move(slots))
+	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, bool lookAhead, MeterPosition meterPosition, StripPart part,
+		std::vector<const void*> plugins, std::vector<ObjectId> slots)
+		: m_state(std::move(state)), m_lookAhead(lookAhead), m_meterPosition(meterPosition), m_part(part),
+		  m_sourceEvents(graph::g_maxEventsPerBlock), m_processors(std::move(plugins)), m_slots(std::move(slots))
 	{
 		m_processors.insert(m_processors.begin(), nullptr);
 	}
@@ -2074,18 +2130,30 @@ namespace gnubase::engine
 		if (m_part == StripPart::Source)
 			return;
 		ParameterRamp& fader = m_state->busVolume;
-		if (!m_set)
-		{
-			fader.set(volumeGain(m_volume), context.transport.playing && fader.value >= 0.0 ? m_smoothing : 0);
-			m_set = true;
-		}
 		m_state->sections.processPost(events, m_lookAhead, context.audio, context.channels, context.frames);
-		for (uint32_t frame = 0; frame < context.frames; ++frame)
+		uint32_t position = 0;
+		const auto apply = [&](uint32_t until) noexcept
 		{
-			const auto gain = static_cast<float>(fader.next());
-			for (int c = 0; c < context.channels; ++c)
-				context.audio[c][frame] *= gain;
-		}
+			until = std::min(until, context.frames);
+			for (uint32_t frame = position; frame < until; ++frame)
+			{
+				const auto gain = static_cast<float>(fader.next());
+				for (int c = 0; c < context.channels; ++c)
+					context.audio[c][frame] *= gain;
+			}
+			position = until;
+		};
+		for (const graph::ProcessEvent& event : events)
+			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter == ChannelFader::Volume)
+			{
+				const uint32_t offset = std::min(event.offset, context.frames);
+				if (offset > position)
+					apply(offset);
+				// A bus's fader change while stopped jumps to its value: only playback glides it, unlike a channel's
+				// fader, which glides there too.
+				fader.set(event.parameterValue, context.transport.playing ? event.ramp : 0);
+			}
+		apply(context.frames);
 		if (m_metered && m_meterPosition != MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
 	}
@@ -2177,31 +2245,44 @@ namespace gnubase::engine
 				: m_settings.preFader;
 		std::atomic<float>& stored = m_state->sends[m_number][m_slot].gain;
 		auto& ramps = m_state->sendPanners[m_number][m_slot].ramps;
-		const std::array<double, 3> targets{m_settings.pan, m_settings.panLeft, m_settings.panRight};
-		for (size_t c = 0; c < ramps.size(); ++c)
-			if (stored.load(std::memory_order_relaxed) < 0.0f || ramps[c].target != targets[c])
-				ramps[c].set(targets[c], stored.load(std::memory_order_relaxed) < 0.0f ? 0 : m_smoothing);
+		const bool fresh = stored.load(std::memory_order_relaxed) < 0.0f;
+		if (!m_positions)
+			setPannerRamps(ramps, m_settings.pan, m_settings.panLeft, m_settings.panRight, m_settings.surround,
+				m_smoothing, fresh);
 		const graph::ProcessContext raw{context.audio, m_tap ? m_tap->channels() : context.channels, context.frames,
 			context.eventsIn, context.eventsOut, context.transport};
+		const int outputChannels =
+			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
+		const auto positionsMatch = [&](uint32_t at) noexcept
+		{
+			for (size_t c = 0; c < ramps.pan.size(); ++c)
+				if (m_positions->channel(static_cast<int>(c))[at] != static_cast<float>(ramps.pan[c].value))
+					return false;
+			if (m_panning.panner == Panner::Surround)
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					if (m_positions->channel(static_cast<int>(3 + field))[at] !=
+						static_cast<float>(ramps.surround[field].value))
+						return false;
+			return true;
+		};
 		for (uint32_t frame = 0; frame < context.frames;)
 		{
 			uint32_t until = frame + 1;
 			if (m_positions)
 			{
-				for (size_t c = 0; c < ramps.size(); ++c)
-					ramps[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
+				for (size_t c = 0; c < ramps.pan.size(); ++c)
+					ramps.pan[c].set(m_positions->channel(static_cast<int>(c))[frame], 0);
+				for (size_t field = 0; field < g_pannerFieldCount; ++field)
+					ramps.surround[field].set(m_positions->channel(static_cast<int>(3 + field))[frame], 0);
 				// Constant linked positions need the panning gains only once per run, not once per sample.
-				while (until < context.frames && m_positions->channel(0)[until] == ramps[0].value &&
-					m_positions->channel(1)[until] == ramps[1].value &&
-					m_positions->channel(2)[until] == ramps[2].value)
+				while (until < context.frames && positionsMatch(until))
 					++until;
 			}
-			else if (std::none_of(
-						 ramps.begin(), ramps.end(), [](const ParameterRamp& ramp) { return ramp.length != 0; }))
+			else if (!pannerRampsGliding(ramps))
 			{
 				until = context.frames;
 			}
-			applyGains(raw, m_panning, frame, until, 1.0, ramps[0].next(), ramps[1].next(), ramps[2].next());
+			applySendPanner(raw, m_panning, ramps, frame, until);
 			frame = until;
 		}
 		const bool fadeIn = m_fromSilence ||
@@ -2212,7 +2293,7 @@ namespace gnubase::engine
 			const PreFaderTap& values = automated ? *m_controls : *m_levels;
 			const float* enabled = automatedOn ? m_controls->channel(static_cast<int>(g_maxSends + m_number)) : nullptr;
 			const float* levels = values.channel(static_cast<int>(m_number));
-			for (int c = 0; c < context.channels; ++c)
+			for (int c = 0; c < outputChannels; ++c)
 				for (uint32_t frame = 0; frame < context.frames; ++frame)
 					context.audio[c][frame] *= levels[frame] * (enabled != nullptr ? enabled[frame] : 1.0f) *
 						(fadeIn ? static_cast<float>(frame + 1) / static_cast<float>(context.frames) : 1.0f);
@@ -2224,15 +2305,21 @@ namespace gnubase::engine
 		}
 		float gain = m_fromSilence ? 0.0f : stored.load(std::memory_order_relaxed);
 		m_fromSilence = false;
-		ChannelStrip::glide(context, context.channels, gain, m_gain);
+		ChannelStrip::glide(context, outputChannels, gain, m_gain);
 		stored.store(gain, std::memory_order_relaxed);
 	}
 
 	CueSendStrip::CueSendStrip(std::shared_ptr<ChannelState> state, size_t slot, float gain,
-		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan)
+		std::shared_ptr<PreFaderTap> tap, Panner panner, PanLaw law, double pan, SurroundPan surround,
+		ChannelFormat output)
 		: m_state(std::move(state)), m_slot(slot), m_gain(gain), m_tap(std::move(tap)),
-		  m_panning{panner, StereoPanner::Balance, false, law, ChannelFormat::None, {}}, m_pan(pan)
+		  m_panning{panner, StereoPanner::Balance, false, law, output, {}, {}}, m_pan(pan), m_surround(surround)
 	{
+	}
+
+	void CueSendStrip::prepare(double sampleRate, uint32_t /*maxFrames*/)
+	{
+		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
 	}
 
 	void CueSendStrip::process(const graph::ProcessContext& context) noexcept
@@ -2244,10 +2331,21 @@ namespace gnubase::engine
 			return;
 		std::atomic<float>& stored = m_state->cueSends[m_slot].gain;
 		float gain = stored.load(std::memory_order_relaxed);
-		ChannelStrip::glide(context, context.channels, gain, m_gain);
+		auto& ramps = m_state->cueSends[m_slot].panners;
+		const bool fresh = gain < 0.0f;
+		setPannerRamps(ramps, m_pan, -1.0, 1.0, m_surround, m_smoothing, fresh);
+		const int outputChannels =
+			m_panning.panner == Panner::Surround ? channelCount(m_panning.output) : context.channels;
+		ChannelStrip::glide(context, outputChannels, gain, m_gain);
 		stored.store(gain, std::memory_order_relaxed);
-		if (m_panning.panner != Panner::None)
-			applyGains(context, m_panning, 0, context.frames, 1.0, m_pan, -1.0, 1.0);
+		if (m_panning.panner == Panner::None)
+			return;
+		for (uint32_t frame = 0; frame < context.frames;)
+		{
+			const uint32_t until = pannerRampsGliding(ramps) ? frame + 1 : context.frames;
+			applySendPanner(context, m_panning, ramps, frame, until);
+			frame = until;
+		}
 	}
 
 	SideChainStrip::SideChainStrip(std::shared_ptr<ChannelState> state, size_t source, float gain,

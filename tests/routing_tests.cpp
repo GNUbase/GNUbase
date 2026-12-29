@@ -2,11 +2,13 @@
 // Sends to group and effect channels, and routing that never closes a loop (#108, docs/features/routing.md).
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -15,11 +17,13 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace gnubase::engine;
+using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 using gnubase::test::ticks;
 
@@ -111,6 +115,100 @@ namespace
 		return added.at("track").at("id").get<ObjectId>();
 	}
 
+	void checkLevels(const std::vector<double>& actual, std::initializer_list<double> wanted)
+	{
+		REQUIRE(actual.size() == wanted.size());
+		size_t c = 0;
+		for (const double gain : wanted)
+		{
+			INFO("speaker " << c);
+			CHECK(actual[c++] == Approx(gain).margin(2e-3));
+		}
+	}
+
+	std::vector<double> speakerLevels(Client& client, int64_t start, int64_t frames = 2177)
+	{
+		const double full = 0.5 / std::sqrt(2.0);
+		std::vector<double> result;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples =
+				run(client, "audio.capture", {{"channel", 2 + c}, {"start", start}, {"frames", frames}})
+					.at("samples")
+					.get<std::vector<float>>();
+			double sum = 0.0;
+			for (const float sample : samples)
+				sum += static_cast<double>(sample) * sample;
+			result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
+		}
+		return result;
+	}
+
+	// A mono track with the surround panner on a 5.1 output bus, sending to a 5.1 effect channel on the same bus. Its
+	// fader is silent, so only the send plays on the bus.
+	class SurroundSend
+	{
+	public:
+		explicit SurroundSend(bool linked = false)
+		{
+			run(client, "audio.setDevice",
+				{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+			const Json added = run(client, "track.add", {{"type", "audio"}, {"format", "mono"}});
+			track = added.at("channel").at("id").get<ObjectId>();
+			trackId = added.at("track").at("id").get<ObjectId>();
+			const ObjectId input = run(
+				client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+									   .at("bus")
+									   .at("id")
+									   .get<ObjectId>();
+			bus = run(client, "bus.add",
+				{{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"},
+					{"ports", {"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}}})
+					  .at("bus")
+					  .at("id")
+					  .get<ObjectId>();
+			effect = run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}})
+						 .at("channel")
+						 .at("id")
+						 .get<ObjectId>();
+			run(client, "channel.set", {{"channel", effect}, {"output", bus}});
+			run(client, "channel.set",
+				{{"channel", track}, {"input", input}, {"output", bus}, {"monitor", true}, {"volume", -144.0},
+					{"pan", -1.0}, {"surround", {{"front", -1.0}}},
+					{"sends",
+						{{{"send", 1}, {"destination", effect}, {"on", true}, {"preFader", true},
+							{"linkPan", linked}}}}});
+		}
+
+		void set(Json parameters)
+		{
+			parameters["channel"] = track;
+			run(client, "channel.set", std::move(parameters));
+		}
+
+		void render(int64_t frames)
+		{
+			run(client, "audio.render", {{"frames", frames}});
+			end += frames;
+		}
+
+		std::vector<double> levels(int64_t start = -1, int64_t frames = 2177)
+		{
+			if (start < 0)
+				start = end - frames;
+			return speakerLevels(client, start, frames);
+		}
+
+		Engine engine;
+		Client client{engine};
+		ObjectId track = 0;
+		ObjectId trackId = 0;
+		ObjectId bus = 0;
+		ObjectId effect = 0;
+		int64_t end = 0;
+	};
+
 	// The sine as the track alone passes it on, which is never silent: a silent reference would pass any gain.
 	const std::vector<float>& sine()
 	{
@@ -174,6 +272,218 @@ TEST_CASE("send panners persist and refuse edits while linked to the channel", "
 	run(mixer.client, "channel.copySettings", {{"channel", mixer.track}});
 	run(mixer.client, "channel.pasteSettings", {{"channels", {mixer.effect}}});
 	CHECK(channel(mixer.client, mixer.effect).at("sends") == before);
+}
+
+TEST_CASE("send panners on surround destinations place the send in the room", "[integration][send-panners]")
+{
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id").get<ObjectId>();
+	const ObjectId input =
+		run(client, "bus.add", {{"direction", "input"}, {"name", "In"}, {"format", "mono"}, {"ports", {"Input 1"}}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	const ObjectId bus = run(client, "bus.add",
+		{{"direction", "output"}, {"name", "Surround"}, {"format", "5.1"},
+			{"ports", {"Output 3", "Output 4", "Output 5", "Output 6", "Output 7", "Output 8"}}})
+							 .at("bus")
+							 .at("id")
+							 .get<ObjectId>();
+	const ObjectId effect =
+		run(client, "track.add", {{"type", "effect"}, {"format", "5.1"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", effect}, {"output", bus}});
+	run(client, "channel.set", {{"channel", track}, {"input", input}, {"monitor", true}});
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}}));
+
+	int64_t end = 0;
+	const auto render = [&](int64_t frames)
+	{
+		run(client, "audio.render", {{"frames", frames}});
+		end += frames;
+	};
+	const auto levels = [&]()
+	{
+		constexpr int64_t frames = 2177;
+		const double full = 0.5 / std::sqrt(2.0);
+		std::vector<double> result;
+		for (int c = 0; c < 6; ++c)
+		{
+			const std::vector<float> samples =
+				run(client, "audio.capture", {{"channel", 2 + c}, {"start", end - frames}, {"frames", frames}})
+					.at("samples")
+					.get<std::vector<float>>();
+			double sum = 0.0;
+			for (const float sample : samples)
+				sum += static_cast<double>(sample) * sample;
+			result.push_back(std::sqrt(sum / static_cast<double>(frames)) / full);
+		}
+		return result;
+	};
+	const auto expect = [](const std::vector<double>& actual, std::initializer_list<double> wanted)
+	{
+		REQUIRE(actual.size() == wanted.size());
+		size_t c = 0;
+		for (const double gain : wanted)
+		{
+			INFO("speaker " << c);
+			CHECK(actual[c++] == Catch::Approx(gain).margin(2e-3));
+		}
+	};
+
+	// Default: a mono send at the front center plays on C.
+	render(3000);
+	expect(levels(), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0});
+
+	// Pan and front-rear places it at Ls, then L.
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"pan", -1.0}, {"surround", {{"front", -1.0}}}}}));
+	render(3000);
+	expect(levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0});
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 1.0}}}}}));
+	render(3000);
+	expect(levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+
+	// It is undone, saved, loaded and refuses values out of range.
+	run(client, "history.undo");
+	CHECK(channel(client, track).at("sends")[0].at("surround").at("front") == -1.0);
+	run(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 1.0}, {"rotation", 30.0}}}}}));
+	const Json before = channel(client, track).at("sends");
+	CHECK(before[0].at("surround").at("front") == 1.0);
+	CHECK(before[0].at("surround").at("rotation") == 30.0);
+	CHECK(before[0].at("pan") == -1.0);
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "surround-send.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.load", {{"path", file}});
+	CHECK(channel(client, track).at("sends") == before);
+	CHECK_THAT(reject(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"front", 2.0}}}}})),
+		ContainsSubstring("front"));
+	CHECK_THAT(reject(client, "channel.set", sends(track, {{{"send", 1}, {"surround", {{"bogus", 1.0}}}}})),
+		ContainsSubstring("surround.bogus is not allowed"));
+	CHECK_THAT(reject(client, "channel.set",
+				   sends(track, {{{"send", 1}, {"linkPan", true}, {"surround", {{"height", 0.5}}}}})),
+		ContainsSubstring("linked send panner"));
+}
+
+TEST_CASE("linked surround send panners follow the channel's room position and bypass", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, the channel's left rear
+	mixer.set({{"panBypass", true}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 1.0, 0.0, 0.0, 0.0}); // C, with pan 0 and the default surround settings
+}
+
+TEST_CASE("a channel without the surround panner gives its linked send the default surround settings",
+	"[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls, front -1
+	const Json busses = run(mixer.client, "project.get").at("busses");
+	ObjectId stereo = 0;
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "output" && bus.at("format") == "stereo")
+			stereo = bus.at("id").get<ObjectId>();
+	REQUIRE(stereo != 0);
+	mixer.set({{"output", stereo}});
+	mixer.render(3000);
+	checkLevels(mixer.levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}); // L: pan -1 at the default front
+	// A new session starts from the defaults too and plays the same.
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "linked-send-stereo-channel.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", file}});
+	Engine engine;
+	Client client{engine};
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"inputChannels", 1}, {"outputChannels", 8}, {"captureSeconds", 1},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 441.0}, {"Level", 0.5}}}}}});
+	run(client, "project.load", {{"path", file}});
+	run(client, "audio.render", {{"frames", 3000}});
+	checkLevels(speakerLevels(client, 3000 - 2177), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+}
+
+TEST_CASE("linked surround send panners follow the channel's surround automation", "[integration][send-panners]")
+{
+	SurroundSend mixer(true);
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}});
+	const ObjectId lane = run(mixer.client, "automationLane.add",
+		{{"track", mixer.trackId}, {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<ObjectId>();
+	run(mixer.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 24000}, {"value", 1.0}}}}});
+	run(mixer.client, "transport.play");
+	mixer.render(30000);
+	const std::vector<double> early = mixer.levels(100, 1000);
+	const std::vector<double> late = mixer.levels(25000, 2000);
+	CHECK(early[4] > 0.9);
+	CHECK(early[0] < 0.2);
+	CHECK(late[0] > 0.95);
+	CHECK(late[4] < 0.05);
+}
+
+TEST_CASE("a send's surround panner change while playing glides", "[integration][send-panners]")
+{
+	SurroundSend mixer;
+	mixer.set({{"sends", {{{"send", 1}, {"pan", -1.0}}}}});
+	run(mixer.client, "transport.play");
+	mixer.render(4800);
+	checkLevels(mixer.levels(), {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}); // L
+	mixer.set({{"sends", {{{"send", 1}, {"surround", {{"front", -1.0}}}}}}});
+	mixer.render(4800);
+	checkLevels(mixer.levels(), {0.0, 0.0, 0.0, 0.0, 1.0, 0.0}); // Ls
+	const auto capture = [&](int channel)
+	{
+		return run(mixer.client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 9600}})
+			.at("samples")
+			.get<std::vector<float>>();
+	};
+	const std::vector<float> left = capture(2);
+	const std::vector<float> rear = capture(6);
+	double most = 0.0;
+	for (size_t i = 1; i < left.size(); ++i)
+		most = std::max({most, static_cast<double>(std::abs(left[i] - left[i - 1])),
+			static_cast<double>(std::abs(rear[i] - rear[i - 1]))});
+	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
+}
+
+TEST_CASE("send schemas take only the surround panner fields", "[unit]")
+{
+	const Engine engine;
+	const std::vector<CommandInfo> commands = engine.commands();
+	const auto command = std::find_if(
+		commands.begin(), commands.end(), [](const CommandInfo& info) { return info.name == "channel.set"; });
+	REQUIRE(command != commands.end());
+	std::set<std::string> pannerFields;
+	for (size_t field = 0; field < g_pannerFieldCount; ++field)
+		pannerFields.insert(g_surroundFields[field].key);
+	const Json& properties = command->parameters.at("properties");
+	for (const Json* schema : {&properties.at("sends").at("items").at("properties").at("surround"),
+			 &properties.at("cueSends").at("items").at("properties").at("surround")})
+	{
+		std::set<std::string> fields;
+		for (auto field = schema->at("properties").begin(); field != schema->at("properties").end(); ++field)
+			fields.insert(field.key());
+		CHECK(fields == pannerFields);
+	}
+}
+
+TEST_CASE("send panners choose the surround panner only for room destinations", "[unit]")
+{
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Surround51) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Stereo, ChannelFormat::Surround714) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Ambisonics1) == Panner::Surround);
+	CHECK(sendPannerFor(ChannelFormat::Stereo, ChannelFormat::Stereo) == Panner::Stereo);
+	CHECK(sendPannerFor(ChannelFormat::Mono, ChannelFormat::Mono) == Panner::None);
+	CHECK(sendPannerFor(ChannelFormat::Surround51, ChannelFormat::Surround71) == Panner::None);
+	CHECK(sendPannerFor(ChannelFormat::Ambisonics1, ChannelFormat::Stereo) == Panner::None);
 }
 
 TEST_CASE("new tracks take the link send panners preference without changing existing tracks",

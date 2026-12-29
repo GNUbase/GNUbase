@@ -458,10 +458,11 @@ workspaces ([workspaces.md](workspaces.md)).
   refusing MIDI and VCA channels, busses and files that aren't a mixer channel settings file; and the Functions menu's
   Scroll to Selected Channel toggle, which displays and selects a channel picked on the Visibility tab, Reset Mixer
   Channels on the selection or on every channel, Save and Load Selected Channels through the file dialog in the mixer's
-  window, and EQ/Filter Transition, whose Quick item saves the user setting `audio.eqTransition` and whose checks follow
-  it when the engine changes it. The Quick Controls section header's Show Quick Controls as menu switches its strips
-  between combined and separate layouts, its Show Automated QC Assignments opens the strip's automated parameters'
-  automation tracks without an undo step, and the header and menu are translated in pseudo mode.
+  window, and EQ/Filter Transition, whose Soft and Quick items save the user setting `audio.eqTransition`, whose checks
+  follow it when the engine changes it, and whose item already set keeps its mark when clicked. The Quick Controls
+  section header's Show Quick Controls as menu switches its strips between combined and separate layouts, its Show
+  Automated QC Assignments opens the strip's automated parameters' automation tracks without an undo step, and the
+  header and menu are translated in pseudo mode.
 - `tests/mixerwindow_tests.cpp`: Shift+Alt routing with the mouse and the keyboard, including a bus already selected, No
   Bus, plain choices after modified ones, mixed channel selections, MIDI outputs, one-step undo and redo, routing to a
   selected group while it keeps its output, and skipping a selected audio input whose own list excludes the source.
@@ -508,3 +509,6 @@ workspaces ([workspaces.md](workspaces.md)).
   slot 1's destination changes the output, and another client's change shows (see [routing.md](routing.md)).
 - `tests/mixerwindow_tests.cpp`: `window.lowerZoneMixer` brings the lower zone mixer's window to the front while the
   panel is in a window of its own, and its description says so.
+- `tests/mixerwindow_tests.cpp`: the window's toolbar, its audio, MIDI, VCA and bus strips with every section shown, its
+  menus and pop-up menus, and its Visibility, Zones, History and Snapshots tabs are audited in pseudo mode, with
+  channel, track, bus, group, snapshot and parameter names as user data and fixed options still checked.

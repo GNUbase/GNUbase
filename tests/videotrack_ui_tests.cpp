@@ -392,3 +392,49 @@ TEST_CASE("the Add Track dialog's Video page adds a named video track (#198)", "
 	CHECK(tracks.at(0).at("type") == "video");
 	CHECK(tracks.at(0).at("name") == "Film");
 }
+
+TEST_CASE("File > Export > Video replaces the audio in a video event's file (#198)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const auto movie = dir.path() / "clip.mp4";
+	test::writeBytes(movie, test::makeH264Mp4(320, 240, 1000, 40, 50)); // 25 fps, 2 s
+	const uint64_t media = app.call("media.add", {{"path", movie.u8string()}}).at("media").at("id").get<uint64_t>();
+	const uint64_t track =
+		app.call("track.add", {{"type", "video"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t event =
+		app.call("videoEvent.add", {{"media", media}, {"track", track}, {"position", 0}, {"end", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	CHECK(elements(app, std::nullopt, "#file-menu menuitem[command='file.exportVideo']").size() == 1);
+
+	app.keys().run("file.exportVideo", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#export-video-dialog").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, std::nullopt, "#export-video-event-" + std::to_string(event)).size() == 1; }));
+	const Json files = elements(app, std::nullopt, "#export-video-files div");
+	REQUIRE(files.size() == 1);
+	CHECK(files[0].value("text", std::string()) == "clip.mp4");
+
+	const std::string out = (dir.path() / "out").u8string();
+	click(app, std::nullopt, "#export-video-folder");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, out);
+	click(app, std::nullopt, "#export-video-suffix");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, " - mixed");
+	click(app, std::nullopt, "#export-video-dialog .dialog-titlebar");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json listed = elements(app, std::nullopt, "#export-video-files div");
+			return listed.size() == 1 && listed[0].value("text", std::string()) == "clip - mixed.mp4";
+		}));
+	click(app, std::nullopt, "#export-video-replace");
+	REQUIRE(app.waitUntil([&]
+		{ return std::filesystem::is_regular_file(std::filesystem::u8path(out) / "clip - mixed.mp4"); },
+		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, "#export-video-dialog").empty(); }));
+}

@@ -1528,6 +1528,7 @@ namespace gnubase::engine
 
 	void AudioEngine::rebuild(bool takeOverDelayLines)
 	{
+		m_graphBuilds.fetch_add(1, std::memory_order_relaxed);
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		m_autoMonitoring = autoMonitoring();
 		m_listenGains = listenGains();
@@ -3055,10 +3056,15 @@ namespace gnubase::engine
 					const auto to = indices.find(gains[slot].destination);
 					if (to != indices.end() && gains[slot].destination != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
-						sends.push_back(
-							{{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
-								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain},
-								number, slot});
+					{
+						const ChannelFormat target = to->second.bus >= 0
+							? snapshot.busses[static_cast<size_t>(to->second.bus)].format
+							: snapshot.channels[static_cast<size_t>(to->second.channel)].format;
+						sends.push_back({{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
+											 static_cast<uint32_t>(number), static_cast<uint32_t>(slot),
+											 to->second.sideChain, sendPannerFor(channel.format, target)},
+							number, slot});
+					}
 				}
 				if (sends.size() == gains.size() && destination != 0)
 				{
@@ -3337,7 +3343,8 @@ namespace gnubase::engine
 					if (gate.kind == graph::NodeKind::DirectRoute && gate.object == channel.id)
 						gate.processor = std::make_shared<DirectRouteSwitch>(controls(), gate.identity);
 			const auto addSend = [&](size_t number, size_t slot, float gain, bool preFader, bool fromSilence,
-									 bool on = false, const RenderSend* settings = nullptr)
+									 bool on = false, const RenderSend* settings = nullptr,
+									 ChannelFormat target = ChannelFormat::None)
 			{
 				if (!tap)
 				{
@@ -3348,7 +3355,7 @@ namespace gnubase::engine
 					post = fader->tapPostFader(channelCount(channel.format));
 				if (!positions)
 				{
-					positions = std::make_shared<PreFaderTap>(3);
+					positions = std::make_shared<PreFaderTap>(static_cast<int>(g_pannerPositionChannels));
 					fader->tapSendPans(positions);
 				}
 				controls();
@@ -3362,7 +3369,8 @@ namespace gnubase::engine
 				strip->controls(tap, post, levels, !channel.quiet, settings == nullptr);
 				strip->pan(saved,
 					{saved.panner, saved.linkPan ? channel.stereoPanner : saved.stereo,
-						saved.linkPan && channel.panBypass, snapshot.panLaw, ChannelFormat::None, {}},
+						saved.linkPan && channel.panBypass, snapshot.panLaw,
+						saved.panner == Panner::Surround ? target : ChannelFormat::None, {}, {}},
 					positions);
 				desc.nodes[sendNode++].processor = std::move(strip);
 			};
@@ -3390,7 +3398,10 @@ namespace gnubase::engine
 					}
 				// Mute Pre-Send when Mute (reference manual p. 1623) mutes pre-fader sends through the tap, which the
 				// fader's mute scales, from the mute button as from mute automation.
-				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send);
+				const ChannelFormat target = send.bus >= 0
+					? snapshot.busses[static_cast<size_t>(send.bus)].format
+					: snapshot.channels[static_cast<size_t>(send.destination)].format;
+				addSend(number, slot, send.gain, send.preFader, fromSilence, send.on, &send, target);
 				next[number][slot] = {destination, send.preFader};
 			}
 			for (const GoingSend& send : going)
@@ -3399,8 +3410,8 @@ namespace gnubase::engine
 					const ChannelFormat target = send.node.bus >= 0
 						? snapshot.busses[static_cast<size_t>(send.node.bus)].format
 						: snapshot.channels[static_cast<size_t>(send.node.destination)].format;
-					state->sendPanners[send.number][send.slot].settings.panner = sendPannerFor(channel.format, target);
-					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
+					state->sendPanners[send.number][send.slot].settings.panner = send.node.panner;
+					addSend(send.number, send.slot, 0.0f, send.node.preFader, false, false, nullptr, target);
 				}
 			for (const RenderCueSend& cue : channel.cueSends)
 			{
@@ -3415,8 +3426,10 @@ namespace gnubase::engine
 					++sendNode;
 				if (sendNode >= desc.nodes.size())
 					break;
+				const ChannelFormat target = snapshot.busses[static_cast<size_t>(cue.destination)].format;
 				desc.nodes[sendNode++].processor = std::make_shared<CueSendStrip>(state, static_cast<size_t>(cue.slot),
-					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan);
+					cue.gain, cue.preFader ? tap : post, cue.panner, snapshot.panLaw, cue.pan, cue.surround,
+					cue.panner == Panner::Surround ? target : ChannelFormat::None);
 			}
 			// A side-chain source's node (#74), after the channel's sends, as graph::describe puts it: from the source
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
@@ -3540,7 +3553,7 @@ namespace gnubase::engine
 				// turn it on.
 				const RenderBus none;
 				const RenderBus& renderBus = bus != snapshot.busses.end() ? *bus : none;
-				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus);
+				std::unique_ptr<ChannelAutomation> automation = busAutomation(renderBus, snapshot.maxVolume);
 				if (kept != m_channelStates.end())
 					for (PlayedLane& lane : automation->lanes)
 						for (const PlayedLane& old : state->automation.latest().lanes)
@@ -3562,7 +3575,7 @@ namespace gnubase::engine
 				const auto source = busSources.find(node.object);
 				if (source == busSources.end())
 				{
-					node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
+					node.processor = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition);
 					continue;
 				}
 				// Plugin slots (#2911), as on a channel: the source node plays the automation, the slot nodes give
@@ -3578,10 +3591,9 @@ namespace gnubase::engine
 						slot.processor =
 							std::make_shared<SlotStrip>(state, slot.processor, static_cast<uint8_t>(index));
 				}
-				source->second->processor = std::make_shared<BusStrip>(state, renderBus.volume, false, m_meterPosition,
-					StripPart::Source, std::move(plugins), std::move(slotIds));
-				const auto strip =
-					std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition, StripPart::Fader);
+				source->second->processor = std::make_shared<BusStrip>(
+					state, false, m_meterPosition, StripPart::Source, std::move(plugins), std::move(slotIds));
+				const auto strip = std::make_shared<BusStrip>(state, lookAhead, m_meterPosition, StripPart::Fader);
 				const auto fader = busFaders.find(node.object);
 				(fader != busFaders.end() ? *fader->second : node).processor = strip;
 				// The meter shows the bus's output, after the post-fader slots too.
@@ -6183,6 +6195,7 @@ namespace gnubase::engine
 			});
 		registerAnalysisCommands(engine);
 		registerMixdownCommands(engine);
+		registerVideoExportCommands(engine);
 		registerAdmCommands(engine);
 		registerMeterCommands(engine);
 		registerTransportCommands(engine);
