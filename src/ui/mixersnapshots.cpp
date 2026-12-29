@@ -2,6 +2,7 @@
 #include "ui/mixersnapshots.h"
 
 #include "engine/document/document.h"
+#include "ui/localization.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -28,6 +29,11 @@ namespace gnubase::ui
 		std::string text(const Rml::Element& element, const char* name)
 		{
 			return element.GetAttribute<Rml::String>(name, "");
+		}
+
+		std::string encode(const std::string& value)
+		{
+			return Rml::StringUtilities::EncodeRml(value);
 		}
 
 		int number(const Rml::Element& element, const char* name)
@@ -88,9 +94,9 @@ namespace gnubase::ui
 		}
 	}
 
-	MixerSnapshots::MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar,
+	MixerSnapshots::MixerSnapshots(EngineBinding& binding, const StringTable& strings, Rml::Element& toolbar,
 		std::function<std::vector<uint64_t>()> selected, std::shared_ptr<Json> recall, RecallSnapshot recallSnapshot)
-		: m_binding(binding), m_channels(std::move(selected)),
+		: m_binding(binding), m_strings(strings), m_channels(std::move(selected)),
 		  m_recall(recall ? std::move(recall) : std::make_shared<Json>(Json::object())),
 		  m_recallSnapshot(std::move(recallSnapshot)), m_toolbar(toolbar.GetObserverPtr())
 	{
@@ -113,7 +119,7 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				// A message informs that the snapshot is recalled (pp. 452-453).
-				notify("Recalled " + event.data.at("name").get<std::string>());
+				notify(m_strings.text("snapshot.recalled", {{"name", event.data.at("name").get<std::string>()}}));
 			}));
 		request();
 	}
@@ -140,12 +146,14 @@ namespace gnubase::ui
 		m_message.reset();
 	}
 
-	std::string MixerSnapshots::toolbarRml()
+	std::string MixerSnapshots::toolbarRml(const StringTable& strings)
 	{
-		return R"(<button id="mixer-save-snapshot" class="icon-only" title="Save Mixer Snapshot">)"
-			   R"(<svg class="icon" src="../icons/general-save.svg"/></button>)"
-			   R"(<button id="mixer-snapshot-functions" menu="mixer-snapshot-menu" )"
-			   R"(title="Mixer Snapshot Functions">Snapshots</button>)";
+		return R"(<button id="mixer-save-snapshot" class="icon-only" title=")" +
+			encode(strings.text("snapshot.saveTip")) +
+			R"("><svg class="icon" src="../icons/general-save.svg"/></button>)" +
+			R"(<button id="mixer-snapshot-functions" menu="mixer-snapshot-menu" title=")" +
+			encode(strings.text("snapshot.functionsTip")) + R"(">)" + encode(strings.text("snapshot.functions")) +
+			"</button>";
 	}
 
 	void MixerSnapshots::showTab(Rml::Element& element)
@@ -157,10 +165,12 @@ namespace gnubase::ui
 			document != nullptr && (!m_toolbar || m_toolbar->GetOwnerDocument() != document))
 			m_tabMenu = addMenu(*document, *this);
 		element.SetInnerRML(R"(<div class="toolbar mixer-snapshots-toolbar">)"
-							R"(<button id="mixer-snapshot-recall" disabled="">Recall Snapshot</button></div>)"
-							R"(<listview class="mixer-snapshots" contextmenu="mixer-snapshot-menu"/>)"
-							R"(<div class="mixer-snapshot-notes-label">Snapshot Notes</div>)"
-							R"(<textarea class="mixer-snapshot-notes" disabled=""></textarea>)");
+							R"(<button id="mixer-snapshot-recall" disabled="">)" +
+			encode(m_strings.text("snapshot.recallButton")) +
+			R"(</button></div><listview class="mixer-snapshots" contextmenu="mixer-snapshot-menu"/>)"
+			R"(<div class="mixer-snapshot-notes-label">)" +
+			encode(m_strings.text("snapshot.notes")) +
+			R"(</div><textarea class="mixer-snapshot-notes" data-i18n-user="" disabled=""></textarea>)");
 		element.AddEventListener(Rml::EventId::Click, this);
 		element.AddEventListener(Rml::EventId::Change, this);
 		element.AddEventListener(Rml::EventId::Dblclick, this);
@@ -191,17 +201,18 @@ namespace gnubase::ui
 		// Save Mixer Snapshot: up to ten, then Update Selected Snapshot (p. 451).
 		if (Rml::Element* save = m_toolbar ? m_toolbar->QuerySelector("#mixer-save-snapshot") : nullptr)
 			setDisabled(*save, m_snapshots.size() >= engine::g_maxMixerSnapshots);
-		std::string menuRml = m_selected != 0
-			? R"(<menuitem snapshot-function="update">Update Selected Snapshot: )" +
-				Rml::StringUtilities::EncodeRml(name(m_selected)) + "</menuitem>"
-			: std::string(R"(<menuitem snapshot-function="update" disabled="">Update Selected Snapshot</menuitem>)");
+		std::string menuRml = m_selected != 0 ? R"(<menuitem snapshot-function="update">)" +
+				localizedRml(m_strings, "snapshot.updateNamed", {{"name", name(m_selected)}}) + "</menuitem>"
+											  : std::string(R"(<menuitem snapshot-function="update" disabled="">)") +
+				encode(m_strings.text("snapshot.update")) + "</menuitem>";
 		menuRml += "<menuseparator/>";
 		for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
-			menuRml += R"(<menuitem snapshot-recall=")" + std::to_string(i) + R"(">)" +
-				Rml::StringUtilities::EncodeRml(name(i)) + "</menuitem>";
+			menuRml += R"(<menuitem snapshot-recall=")" + std::to_string(i) + R"(" data-i18n-user="">)" +
+				encode(name(i)) + "</menuitem>";
 		if (!m_snapshots.empty())
 			menuRml += "<menuseparator/>";
-		menuRml += R"(<menuitem snapshot-function="settings">Mixer Snapshot Recall Settings...</menuitem>)";
+		menuRml += R"(<menuitem snapshot-function="settings">)" +
+			encode(m_strings.text("snapshot.recallSettingsItem")) + "</menuitem>";
 		for (Rml::Element* menu : {m_menu.get(), m_tabMenu.get()})
 			if (menu != nullptr)
 				menu->SetInnerRML(menuRml);
@@ -217,8 +228,8 @@ namespace gnubase::ui
 				std::string rml;
 				for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
 					rml += R"(<listitem value=")" + std::to_string(i) +
-						R"("><span class="mixer-snapshot-name"/><input type="text" class="mixer-snapshot-field"/>)"
-						R"(</listitem>)";
+						R"("><span class="mixer-snapshot-name" data-i18n-user=""/>)"
+						R"(<input type="text" class="mixer-snapshot-field"/></listitem>)";
 				list->SetInnerRML(rml);
 			}
 			for (int i = 1; i <= static_cast<int>(m_snapshots.size()); ++i)
@@ -230,7 +241,9 @@ namespace gnubase::ui
 		}
 		if (Rml::Element* button = tab->QuerySelector("#mixer-snapshot-recall"))
 		{
-			setText(*button, m_selected != 0 ? "Recall Snapshot " + std::to_string(m_selected) : "Recall Snapshot");
+			setText(*button,
+				m_selected != 0 ? m_strings.text("snapshot.recallNumbered", {{"number", std::to_string(m_selected)}})
+								: m_strings.text("snapshot.recallButton"));
 			setDisabled(*button, m_selected == 0);
 		}
 		if (auto* notes = dynamic_cast<Rml::ElementFormControl*>(tab->QuerySelector(".mixer-snapshot-notes")))
@@ -386,6 +399,10 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
+		if (event.GetId() == Rml::EventId::Click && target->GetTagName() != "button" &&
+			target->GetTagName() != "menuitem")
+			if (Rml::Element* button = target->Closest("button, menuitem"))
+				target = button;
 		switch (event.GetId())
 		{
 		case Rml::EventId::Click:

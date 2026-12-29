@@ -203,6 +203,16 @@ TEST_CASE("the Functions menu's EQ/Filter Transition switches the mode and follo
 	app.call("settings.set", {{"key", "audio.eqTransition"}, {"value", "soft"}});
 	REQUIRE(app.waitUntil([&] { return checked(items + "menuitem[eq-transition=soft]"); }));
 	CHECK(!checked(items + "menuitem[eq-transition=quick]"));
+
+	// Clicking the one that is set keeps its mark.
+	openFunctions(app, mixer.window);
+	app.ui().move(mixer.window, {"#mixer-functions-menu menuitem[submenu=eqTransition]", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, mixer.window, items + "menuitem[eq-transition=soft]");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(checked(items + "menuitem[eq-transition=soft]"));
+	CHECK(!checked(items + "menuitem[eq-transition=quick]"));
+	CHECK(app.call("settings.get", {{"key", "audio.eqTransition"}}).at("value") == "soft");
 }
 
 TEST_CASE("the Functions menu's Reset Mixer Channels resets the selected channels, or all without a selection", "[ui]")

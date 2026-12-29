@@ -24,6 +24,7 @@ namespace gnubase::engine::midi::mackie
 	inline constexpr size_t g_strips = 8;      // one device's channel strips; together the devices form one surface
 	inline constexpr size_t g_maxDevices = 8;  // a main unit and its extenders
 	inline constexpr int g_faderRange = 16383; // the faders' 14-bit range
+	inline constexpr double g_meterModeHold = 600.0; // ms: the device ignores its display after a meter mode change
 
 	// The protocol's messages, on MIDI channel 0: the buttons as notes, which also switch their LEDs, the V-pots as
 	// control changes 16 to 23 (48 to 55 are their LED rings, output only), the faders as pitch bends on the strip's
@@ -83,6 +84,7 @@ namespace gnubase::engine::midi::mackie
 		NoteArrowLeft = 98,
 		NoteArrowRight = 99,
 		NoteZoom = 100,
+		NoteScrub = 101,
 		NoteFootSwitch = 102,  // + 0 or 1
 		NoteFaderTouch = 104,  // + strip; the master fader's touch is note 112
 		NoteTimecodeLed = 113, // output only, as those below
@@ -113,8 +115,15 @@ namespace gnubase::engine::midi::mackie
 		Instrument,    // the selected channel's instrument
 		Instruments,   // a selected one of all instruments
 		MasterInserts, // a selected insert effect of the main mix
+		CueSends,      // one cue send of the channel set's channels
 	};
 	const std::vector<std::string>& modeNames();
+
+	struct HeldCommand
+	{
+		std::string button;
+		double time = 0.0;
+	};
 
 	struct Device
 	{
@@ -123,9 +132,18 @@ namespace gnubase::engine::midi::mackie
 		std::string input;
 		std::string output;
 		bool autoSelect = false;
+		bool relayClick = false;
+		int smartSwitchDelay = 0;      // ms, 0 for never
 		Json commands = Json::array(); // the user commands: {button, target}
 		// The message that the device last got on its output for each thing it shows, such as "fader:<strip>".
 		std::map<std::string, std::vector<uint8_t>> sent;
+		// User command buttons held now, for the smart switch: the command's button name and when it was pressed.
+		std::map<int, HeldCommand> held;
+		// The display text waits after a meter mode change: textHeld marks it, and the next refresh sets textHoldUntil
+		// to its own now plus g_meterModeHold, in the time base of Surface::now.
+		bool textHeld = false;
+		double textHoldUntil = 0.0;
+		int meterMode = -1; // the last meter mode bits sent, 1 or 5
 	};
 
 	struct Surface
@@ -151,6 +169,11 @@ namespace gnubase::engine::midi::mackie
 		bool soloListens = false;     // the SOLO buttons are listen buttons
 		bool motors = true;           // the motor faders follow
 		bool zoom = false;            // the navigation buttons zoom
+		bool meters = false;          // SHIFT and SMPTE/BEATS: level meters in the displays
+		bool jog = false;             // SCRUB: the jog wheel plays while it moves the cursor
+		bool jogPlayback = false;     // the jog wheel started playback
+		double jogUntil = 0.0;        // ms: playback stops after this when the wheel stands still
+		int64_t jogPosition = 0;      // samples: where the wheel last put the cursor while it was moving
 		int winding = 0;              // the REWIND (-1) or FAST FWD (1) button is held
 		double woundAt = 0.0;         // ms: up to when the held button has wound
 		double now = 0.0;             // ms: when the last input or refresh came
@@ -194,6 +217,15 @@ namespace gnubase::engine::midi::mackie
 	};
 
 	// What one V-pot controls in the current mode and page.
+	enum class CueSetting : uint8_t
+	{
+		Level,
+		On,
+		PreFader,
+		Pan,
+		All,
+	};
+
 	struct Cell
 	{
 		enum class Kind : uint8_t
@@ -203,13 +235,18 @@ namespace gnubase::engine::midi::mackie
 			Item,      // selects the mode's item
 			Active,    // switches the plugin in slot on or off
 			Monitor,   // switches the channel's monitoring
+			AllSends,  // switches all sends of channel on or off
+			CueSend,   // a cue send's level, switch, pre-fader, pan, or all of channel
 		};
 		Kind kind = Kind::None;
 		std::string text; // the parameter's short name, or what a cell without a parameter shows
 		ObjectId channel = 0;
 		ControlledParameter parameter;
 		ObjectId slot = 0;
-		bool on = false; // Active and Monitor
+		bool on = false; // Active, Monitor, AllSends and the cue send's switches
+		CueSetting cueSetting = CueSetting::Level;
+		uint8_t cue = 0;    // the cue mix's slot, 1 to g_maxCueMixes (0 for All)
+		double value = 0.0; // the cue send's level in dB or pan
 	};
 	struct Page
 	{
@@ -229,6 +266,11 @@ namespace gnubase::engine::midi::mackie
 
 	// Sends the main unit the digits of its time display that changed.
 	void sendTime(ProjectModel& model, Surface& surface, CommandContext& context);
-	// Sends each device what changed since it last got it: faders, LED rings, button LEDs and displays.
+	// Whether the device's display text still waits after a meter mode change.
+	bool displayTextHeld(const Device& device, const Surface& surface);
+	// Each strip's meter level, and the SIGNAL LED, with the channels' levels as they are now.
+	void sendMeters(ProjectModel& model, Surface& surface, CommandContext& context);
+	// Sends each device what changed since it last got it: faders, LED rings, button LEDs, meter modes, meters and
+	// displays.
 	void sendFeedback(ProjectModel& model, Surface& surface, CommandContext& context);
 }

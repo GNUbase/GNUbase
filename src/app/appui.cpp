@@ -2229,6 +2229,9 @@ namespace gnubase::app
 		// file chosen in the OS's file dialog.
 		m_keys.add({"file.exportMixdown", "Opens the Export Audio Mixdown dialog.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-mixdown.rml"); }});
+		m_keys.add({"file.exportVideo", "Opens the Export Video dialog, which replaces the audio in video files.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "export-video.rml"); }});
+		m_keys.enableWhen("file.exportVideo", [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		m_keys.add({"file.quickExport", "Exports the main mix of the whole project into a WAV file.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -4575,6 +4578,12 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("window.channelSettings",
 			[this](ui::Window&, Rml::Element*) { return m_trackList != nullptr && !m_trackList->selection().empty(); });
+		// The Mackie Control's EDIT: a second press closes the window (reference manual p. 50).
+		m_keys.add({"window.channelSettingsToggle",
+			"Opens the channel settings window for the first selected track's channel, or closes it.",
+			[this](ui::Window&, Rml::Element*) { toggleChannelSettings(); }});
+		m_keys.enableWhen("window.channelSettingsToggle", [this](ui::Window&, Rml::Element*)
+			{ return channelSettings() != nullptr || (m_trackList != nullptr && !m_trackList->selection().empty()); });
 		// Edit Channel Settings for a track named by a control outside the track list, such as a side-chain source in
 		// the Side-Chain Routing panel (#74).
 		m_lua.addFunction("ui.editChannel",
@@ -4792,6 +4801,25 @@ namespace gnubase::app
 				if (!tracks.empty() && settings->track() != tracks.front())
 					settings->showTrack(tracks.front());
 		}
+	}
+
+	void AppUi::toggleChannelSettings()
+	{
+		// Later in the step: the key may be the channel settings window's own, which closing it would destroy.
+		m_shell.post(
+			[this]
+			{
+				if (channelSettings() != nullptr)
+				{
+					m_channelSettings.mixer.reset();
+					m_shell.close(m_channelSettings.window);
+					m_channelSettings.window = 0;
+					m_docking.saveWindows();
+					return;
+				}
+				if (m_trackList && !m_trackList->selection().empty())
+					openChannelSettings(m_trackList->selection().front());
+			});
 	}
 
 	ui::Mixer* AppUi::openChannelSettings(uint64_t track)

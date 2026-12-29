@@ -3232,6 +3232,196 @@ TEST_CASE("the mixer's Quick Controls header and menu are translated in pseudo m
 	audit("#mixer-quickcontrols-menu");
 }
 
+TEST_CASE("the mixer's strips, tabs, toolbar and menus have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added reverb = addTrack(app, "effect", "Reverb");
+	const Added keys = addTrack(app, "midi", "Keys");
+	addTrack(app, "instrument", "Synth");
+	const Added band = addTrack(app, "vca", "Band");
+	const uint64_t output = bus(app, "output");
+	app.call("linkGroup.add", {{"channels", {guitar.channel}}, {"name", "Rhythm"}, {"vca", band.channel}});
+	app.call("linkGroup.add", {{"channels", {guitar.channel}}, {"name", "Solo"}});
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("channel.set",
+		{{"channel", guitar.channel},
+			{"sends", {{{"send", 1}, {"destination", reverb.channel}, {"on", true}, {"level", -6.0}}}}});
+	app.call("channel.set", {{"channel", guitar.channel}, {"volume", -3.0}});
+	app.call("mixer.saveSnapshot", {{"name", "Verse"}});
+	app.call("settings.set", {{"key", "mixer.showTrimAutomation"}, {"value", true}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1200, 900});
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 7; }));
+
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+	const auto openMenu = [&](const std::string& button, const std::string& menu)
+	{
+		click(app, window, button);
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json found = elements(app, window, menu);
+				return found.size() == 1 && has(found[0], "open");
+			}));
+	};
+	const auto openPopup = [&](const std::string& target, const std::string& menu)
+	{
+		INFO(target << " -> " << menu);
+		app.ui().click(window, {target, 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(app.waitUntil(
+			[&]
+			{
+				const Json found = elements(app, window, menu);
+				return found.size() == 1 && has(found[0], "open");
+			}));
+	};
+	const auto closeMenu = [&]
+	{
+		app.ui().key(window, "Escape");
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// A snapshot saved with the toolbar is selected, so that the menu's named update item shows too.
+	click(app, window, "#mixer-save-snapshot");
+	REQUIRE(app.waitUntil([&] { return app.call("mixer.snapshots").at("snapshots").size() == 2; }));
+
+	audit(".mixer-toolbar");
+	for (const auto& [button, menu] :
+		{std::pair{"#mixer-filter", "#mixer-filter-menu"}, std::pair{"#mixer-agents", "#mixer-agents-menu"},
+			std::pair{"#mixer-find", "#mixer-find-menu"}, std::pair{"#mixer-functions", "#mixer-functions-menu"},
+			std::pair{"#mixer-snapshot-functions", "#mixer-snapshot-menu"}})
+	{
+		INFO(button);
+		openMenu(button, menu);
+		if (std::string_view(menu) == "#mixer-snapshot-menu")
+			REQUIRE(app.waitUntil([&]
+				{ return elements(app, window, "#mixer-snapshot-menu menuitem[snapshot-recall=\"1\"]").size() == 1; }));
+		audit(menu);
+		closeMenu();
+	}
+	openMenu("#mixer-functions", "#mixer-functions-menu");
+	app.ui().move(window, {"#mixer-functions-menu menuitem[submenu=meters]", 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#mixer-functions-menu menuitem[meter=holdPeaks]");
+			return found.size() == 1 && found[0].at("visible") == true;
+		}));
+	audit("#mixer-functions-menu");
+	closeMenu();
+	const std::string name = strip(guitar.channel) + " .mixer-channel-name";
+	openPopup(name, "#mixer-channel-menu");
+	audit("#mixer-channel-menu");
+	closeMenu();
+	const Json channelsBox = element(app, window, ".mixer-channels").at("box");
+	app.ui().click(window,
+		{"", 0,
+			ui::Point{channelsBox.at("x").get<int>() + channelsBox.at("width").get<int>() - 4,
+				channelsBox.at("y").get<int>() + 4}},
+		ui::MouseButton::Right, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json found = elements(app, window, "#mixer-channels-menu");
+			return found.size() == 1 && has(found[0], "open");
+		}));
+	audit("#mixer-channels-menu");
+	closeMenu();
+	openPopup(strip(guitar.channel) + " [param=\"pan\"]", "#mixer-panner-menu");
+	audit("#mixer-panner-menu");
+	closeMenu();
+	openMenu(strip(guitar.channel) + " .mixer-link", "#mixer-link-menu");
+	audit("#mixer-link-menu");
+	closeMenu();
+
+	// Show every section of the audio strip, so that its controls, labels and option lists are visible.
+	click(app, window, "#mixer-layout");
+	for (const char* section :
+		{"routing", "sends", "directRouting", "cueSends", "pre", "eq", "strip", "latency", "quickControls"})
+	{
+		const std::string inStrip = strip(guitar.channel) + " [section=" + section + "]";
+		if (elements(app, window, inStrip).size() == 1 && has(element(app, window, inStrip), "hidden"))
+		{
+			click(app, window, std::string("#mixer-layout-pane [setup-section=") + section + "]");
+			REQUIRE(app.waitUntil([&] { return !has(element(app, window, inStrip), "hidden"); }));
+		}
+	}
+	audit("#mixer-layout-pane");
+	closeMenu();
+	for (const uint64_t channel : {guitar.channel, keys.channel, band.channel, output})
+		audit(strip(channel));
+	openPopup(strip(guitar.channel) + " [param=\"sends.1.preFader\"]", "#mixer-send-slot-menu");
+	audit("#mixer-send-slot-menu");
+	closeMenu();
+	openPopup(strip(guitar.channel) + " [section=directRouting]", "#mixer-direct-routing-menu");
+	audit("#mixer-direct-routing-menu");
+	closeMenu();
+}
+
+TEST_CASE("the mixer window's panels have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1200, 900}, true);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.call("channel.set", {{"channel", guitar.channel}, {"volume", -3.0}});
+	app.call("mixer.saveSnapshot", {{"name", "Verse"}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1200, 900});
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 3; }));
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(window, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found[0].dump());
+		CHECK(test::translatedTree(found[0]));
+	};
+
+	ui::Docking& docking = app.appUi().docking();
+	docking.setVisible("mixer1", "left", true);
+	docking.open("mixer1Snapshots");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return elements(app, window, ".mixer-snapshots-toolbar").size() == 1; }));
+	click(app, window, ".mixer-snapshots listitem[value=\"1\"]");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return !element(app, window, "#mixer-snapshot-recall")
+						.value("attributes", Json::object())
+						.contains("disabled");
+		}));
+	audit(".mixer-snapshots-toolbar");
+	audit(".mixer-snapshots");
+	audit(".mixer-snapshot-notes-label");
+	audit("#mixer-snapshot-recall");
+
+	docking.showTab("mixer1Visibility");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".mixer-visibility-item").empty(); }));
+	audit(".mixer-visibility-toolbar");
+	audit(".mixer-visibility");
+
+	docking.showTab("mixer1Zones");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".mixer-zone-item").empty(); }));
+	audit(".mixer-zones");
+
+	docking.showTab("mixer1History");
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return !elements(app, window, ".mixer-history-step").empty(); }));
+	audit(".mixer-history-list");
+}
+
 TEST_CASE(
 	"the sends section picks a send's destination, switches it on and before the fader and sets its level", "[ui]")
 {

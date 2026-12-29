@@ -35,6 +35,7 @@ namespace gnubase::engine::graph
 		{
 			uint64_t frame = 0;
 			ProcessEvent event;
+			bool instrument = false; // from the chain's instrumentMade, not its made
 		};
 
 		const int channels;
@@ -66,6 +67,11 @@ namespace gnubase::engine::graph
 		// a block that still plays what ran ahead they are kept in line with the audio: they come as much later, and
 		// there are none where the chain has nothing to process.
 		std::shared_ptr<EventBuffer> direct = nullptr;
+		// What the chain's instrument played (InstrumentChannel::played), made in each block and played at the frames
+		// where it is heard, for midi.capture (#3209), as made and played are for the fader's events.
+		std::shared_ptr<const EventBuffer> instrumentMade = nullptr;
+		std::shared_ptr<EventBuffer> instrumentPlayed = nullptr;
+		uint64_t channel = 0; // the channel whose chain this is
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from

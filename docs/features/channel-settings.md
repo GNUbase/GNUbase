@@ -128,7 +128,8 @@ channel selection in the mixer.
   Track to Send through the add track dialog, below the track whose send it is; the inspector's `e`; the fader, an EQ
   gain, a dynamics threshold and a send level dragged while the engine answers late, which follow the mouse and take one
   undo step each (#716); and a send knob's Ctrl-click value, which follows the default send level also while the knob is
-  ahead of the engine.
+  ahead of the engine. The window, its toolbar, its strip with Direct Routing and Cue Sends shown, its Set up Window
+  Layout pane and its Functions menu are audited in pseudo mode.
 - `tests/inserts_ui_tests.cpp` checks the Inserts section in the channel settings window: shown by default, its sixteen
   rows, the effect selector and control panel, a loaded slot's effect replaced in one undo step, the mixer's rack
   matching it, and the pseudo-localization audit of the rack and its menus.

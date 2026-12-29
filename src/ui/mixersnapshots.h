@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -39,8 +40,9 @@ namespace gnubase::ui
 	public:
 		using RecallSnapshot = std::function<void(const Rml::Element& from, engine::Json parameters)>;
 
-		MixerSnapshots(EngineBinding& binding, Rml::Element& toolbar, std::function<std::vector<uint64_t>()> selected,
-			std::shared_ptr<engine::Json> recall, RecallSnapshot recallSnapshot = {});
+		MixerSnapshots(EngineBinding& binding, const StringTable& strings, Rml::Element& toolbar,
+			std::function<std::vector<uint64_t>()> selected, std::shared_ptr<engine::Json> recall,
+			RecallSnapshot recallSnapshot = {});
 		~MixerSnapshots() override;
 		MixerSnapshots(const MixerSnapshots&) = delete;
 		MixerSnapshots& operator=(const MixerSnapshots&) = delete;
@@ -48,7 +50,7 @@ namespace gnubase::ui
 		MixerSnapshots& operator=(MixerSnapshots&&) = delete;
 
 		// The toolbar's buttons, which the mixer puts into its toolbar before it makes this.
-		static std::string toolbarRml();
+		static std::string toolbarRml(const StringTable& strings);
 		// Fills an element with the Snapshots tab. It shows nothing more once the element goes.
 		void showTab(Rml::Element& element);
 		// Recalls snapshot number with the recall settings, asked in from, else in the toolbar (a key command, p. 452).
@@ -73,6 +75,7 @@ namespace gnubase::ui
 		void notify(const std::string& text);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		std::function<std::vector<uint64_t>()> m_channels; // the selected channels
 		std::shared_ptr<engine::Json> m_recall;
 		RecallSnapshot m_recallSnapshot;
