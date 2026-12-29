@@ -17,10 +17,13 @@ namespace gnubase::engine
 
 	// An exchange file (OMF #202, AAF #201) read into the shared file model, with a way to write the media files
 	// embedded in it: the model plus copyEmbedded, which writes the media's embedded bytes to a target file.
+	// movesProjectStart moves the project's start back to the earliest timecode of the imported data when
+	// placement timecode or absolute puts it before the project's start (aafFile.import, reference manual p. 1545).
 	struct ExchangeFile
 	{
 		omf::File model;
 		std::function<void(const omf::Media&, const std::filesystem::path&)> copyEmbedded;
+		bool movesProjectStart = false;
 	};
 
 	// The import of an exchange file into a project: omfFile.import and aafFile.import both run this on the file they
