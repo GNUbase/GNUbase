@@ -864,6 +864,7 @@ namespace gnubase::app
 		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
 		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
 		ui::Subscription m_audioChangedEvent;         // audio.changed
+		ui::Subscription m_externalEffectMeasuring;   // externalEffect.measuring
 		std::optional<std::string> m_audioDevice;     // audio.get's device, as far as its ports depend on it
 		bool m_audioStandsIn = false;                 // that device is a fallback for one lost or failed
 		bool m_askPortsLater = false;                 // showMissingPorts waits for the start screen to be left

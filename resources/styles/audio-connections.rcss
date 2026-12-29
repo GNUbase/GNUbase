@@ -89,6 +89,11 @@
 	width: 90dp;
 }
 
+#audio-connections .external-midi-device
+{
+	width: 240dp;
+}
+
 #audio-connections .bus-port
 {
 	width: 360dp;

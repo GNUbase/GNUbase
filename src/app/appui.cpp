@@ -1027,6 +1027,24 @@ namespace gnubase::app
 			  "job.finished", [this](const engine::Event& event) { editInstrumentJobEnded(event.data.at("job")); })),
 		  m_audioChangedEvent(
 			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
+		  m_externalEffectMeasuring(m_binding.on("externalEffect.measuring",
+			  [this](const engine::Event& event)
+			  {
+				  const std::string device = event.data.value("midiDevice", std::string());
+				  if (device.empty())
+					  return;
+				  m_shell.post(
+					  [this, device]
+					  {
+						  const engine::Result settings =
+							  engine::Client(m_engine).call("settings.get", {{"key", "midi.devices"}});
+						  if (!settings.ok())
+							  return;
+						  const engine::Json& devices = settings.value.at("value");
+						  if (devices.is_object() && devices.contains(device))
+							  openDevicePanel(device);
+					  });
+			  })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
