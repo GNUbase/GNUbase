@@ -182,7 +182,7 @@ namespace gnubase::engine
 		const Json replaceResult = {
 			{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}};
 		engine.registerCommand(
-			{"video.replaceAudio", 2,
+			{"video.replaceAudio", 1,
 				"Replaces the audio of video files with a stereo output bus's mixdown (Replace Audio in Video, "
 				"reference "
 				"manual pp. 1536-1538). events are the project's video events whose media files are copied, one output "

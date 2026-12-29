@@ -8,6 +8,7 @@
 #include "testutils/moviefiles.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -245,4 +246,153 @@ TEST_CASE("video.replaceAudio refuses a non-H.264 video, another container and a
 	CHECK_THAT(reject(f.client, "video.replaceAudio",
 				   {{"events", Json::array({event})}, {"folder", (f.dir.path() / "out").u8string()}}),
 		ContainsSubstring("44100 and 48000"));
+}
+
+TEST_CASE("video.replaceAudio keeps the source movie time scale for a video over two minutes", "[integration]")
+{
+	Fixture f;
+	test::H264Mp4Options options;
+	options.width = 160;
+	options.height = 120;
+	options.timescale = 29970;
+	options.frameDuration = 1001;
+	options.frames = 3600; // 120.24 s
+	options.movieScale = 29970;
+	const fs::path movie = f.dir.path() / "long.mp4";
+	test::writeBytes(movie, test::makeH264Mp4(options));
+	const ObjectId event = f.addVideo(movie);
+	const Json result = run(f.client, "video.replaceAudio",
+		{{"events", Json::array({event})}, {"folder", (f.dir.path() / "out").u8string()}});
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(result.at("files").at(0).at("frames") == 48000);
+	const fs::path output = f.dir.path() / "out" / "long.mp4";
+	REQUIRE(fs::is_regular_file(output));
+
+	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
+	REQUIRE(video.has_value());
+	CHECK(video->width == 160);
+	CHECK(video->height == 120);
+	CHECK(video->frames == 3600);
+	CHECK(video->framesPerSecond == Catch::Approx(29970.0 / 1001.0).epsilon(0.001));
+	const std::pair<uint32_t, uint64_t> times = test::movieHeaderTimes(test::readBytes(output));
+	CHECK(times.first == 29970);
+	CHECK(times.second == static_cast<uint64_t>(3600) * 1001);
+	CHECK(readAudio(output.u8string()).size() == 48000 * 2);
+}
+
+TEST_CASE(
+	"video.replaceAudio refuses to overwrite the source video through another spelling of its path", "[integration]")
+{
+	Fixture f;
+	const fs::path movie = f.dir.path() / "clip.mp4";
+	test::writeBytes(movie, test::makeH264Mp4(160, 120, 1000, 40, 50));
+	const std::vector<uint8_t> original = test::readBytes(movie);
+	const ObjectId event = f.addVideo(movie);
+	const fs::path sub = f.dir.path() / "sub";
+	fs::create_directories(sub);
+	const fs::path spelled = sub / "..";
+	CHECK_THAT(reject(f.client, "video.replaceAudio",
+				   {{"events", Json::array({event})}, {"folder", spelled.u8string()}, {"overwrite", true}}),
+		ContainsSubstring("source video file"));
+	CHECK(test::readBytes(movie) == original);
+	CHECK(!fs::exists(f.dir.path() / "clip.mp4.part"));
+}
+
+TEST_CASE("video.replaceAudio drops the old audio track and its samples and takes the length from the video track",
+	"[integration]")
+{
+	Fixture f;
+	test::H264Mp4Options options;
+	options.width = 160;
+	options.height = 120;
+	options.timescale = 1000;
+	options.frameDuration = 40;
+	options.frames = 50; // 2 s of pictures
+	options.movieScale = 1000;
+	options.oldAudioSeconds = 8; // longer than the pictures, so the source movie box says 8 s
+	options.timecodeReference = true;
+	const fs::path movie = f.dir.path() / "old.mp4";
+	test::writeBytes(movie, test::makeH264Mp4(options));
+	REQUIRE(test::containsBytes(test::readBytes(movie), "OLDAUDIO"));
+	REQUIRE(test::containsBytes(test::readBytes(movie), "tref"));
+	// The project event lasts 5 s, longer than the 2 s of pictures, and the old audio is 8 s.
+	const ObjectId event = f.addVideo(movie, 0, 240000);
+	const Json result = run(f.client, "video.replaceAudio",
+		{{"events", Json::array({event})}, {"folder", (f.dir.path() / "out").u8string()}});
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(result.at("files").at(0).at("frames") == 96000);
+	const fs::path output = f.dir.path() / "out" / "old.mp4";
+	REQUIRE(fs::is_regular_file(output));
+
+	const std::vector<uint8_t> bytes = test::readBytes(output);
+	const std::vector<std::string> handlers = test::movieTrackHandlers(bytes);
+	CHECK(handlers.size() == 2);
+	CHECK(std::count(handlers.begin(), handlers.end(), "vide") == 1);
+	CHECK(std::count(handlers.begin(), handlers.end(), "soun") == 1);
+	CHECK(!test::containsBytes(bytes, "OLDAUDIO"));
+	CHECK(!test::containsBytes(bytes, "tref"));
+	CHECK(test::movieHeaderTimes(bytes).second == 2000);
+	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
+	REQUIRE(video.has_value());
+	CHECK(video->frames == 50);
+	CHECK(readAudio(output.u8string()).size() == 96000 * 2);
+}
+
+TEST_CASE("video.replaceAudio writes an MP4 from a MOV without a file type box", "[integration]")
+{
+	Fixture f;
+	test::H264Mp4Options options;
+	options.width = 160;
+	options.height = 120;
+	options.timescale = 1000;
+	options.frameDuration = 40;
+	options.frames = 50;
+	options.fileType = false;
+	const fs::path movie = f.dir.path() / "clip.mov";
+	test::writeBytes(movie, test::makeH264Mp4(options));
+	const ObjectId event = f.addVideo(movie);
+	const Json result = run(f.client, "video.replaceAudio",
+		{{"events", Json::array({event})}, {"folder", (f.dir.path() / "out").u8string()}});
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(result.at("files").at(0).at("frames") == 48000);
+	const fs::path output = f.dir.path() / "out" / "clip.mp4";
+	REQUIRE(fs::is_regular_file(output));
+	const std::vector<uint8_t> bytes = test::readBytes(output);
+	const std::vector<test::TestBox> tops = test::readBoxes(bytes, 0, bytes.size());
+	REQUIRE(!tops.empty());
+	CHECK(tops.front().type == test::boxType("ftyp"));
+	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
+	REQUIRE(video.has_value());
+	CHECK(video->frames == 50);
+	CHECK(readAudio(output.u8string()).size() == 48000 * 2);
+}
+
+TEST_CASE("video.replaceAudio writes 64-bit headers for a movie with 64-bit times", "[integration]")
+{
+	Fixture f;
+	test::H264Mp4Options options;
+	options.width = 160;
+	options.height = 120;
+	options.timescale = 1000000000;
+	options.frameDuration = 40000000; // 25 fps
+	options.frames = 125;             // 5 s, more than 32 bits of ticks in both time scales
+	options.movieScale = 1000000000;
+	const fs::path movie = f.dir.path() / "wide.mp4";
+	test::writeBytes(movie, test::makeH264Mp4(options));
+	const ObjectId event = f.addVideo(movie, 0, 240000); // 5 s
+	const Json result = run(f.client, "video.replaceAudio",
+		{{"events", Json::array({event})}, {"folder", (f.dir.path() / "out").u8string()}});
+	REQUIRE(result.at("files").size() == 1);
+	CHECK(result.at("files").at(0).at("frames") == 240000);
+	const fs::path output = f.dir.path() / "out" / "wide.mp4";
+	REQUIRE(fs::is_regular_file(output));
+	const std::vector<uint8_t> bytes = test::readBytes(output);
+	const std::pair<uint32_t, uint64_t> times = test::movieHeaderTimes(bytes);
+	CHECK(times.first == 1000000000U);
+	CHECK(times.second == 5000000000ULL);
+	const std::optional<VideoStream> video = detail::readVideoStream(output.u8string());
+	REQUIRE(video.has_value());
+	CHECK(video->frames == 125);
+	CHECK(video->framesPerSecond == Catch::Approx(25.0).epsilon(0.001));
+	CHECK(readAudio(output.u8string()).size() == 240000 * 2);
 }

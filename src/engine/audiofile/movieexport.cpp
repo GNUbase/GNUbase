@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Replacing the audio of a video file (#198, reference manual pp. 1536-1538). The video stream is copied without
-// re-encoding: its movie track box is kept as it is, with only its chunk offsets moved if a file type box has to be
-// put in front of the source, and its movie durations scaled to a movie time scale that also holds the audio's sample
-// rate (so that the audio's edit list is exact). The new audio is an MP3 stream in an MP4 audio track, with an edit
-// list that starts it at the video event's offset and trims the encoder's delay and padding.
+// re-encoding: a new file type box, an mdat with only the video track's chunks and the new audio, and a movie box
+// with the source's time scale, the video track's chunk offsets pointing into the new mdat and an audio track. The
+// source's movie header duration is replaced by the video track's own duration, so a longer old audio track does not
+// stretch the result. The new audio is an MP3 stream in an MP4 audio track, with an edit list that starts it at the
+// video event's offset and trims the encoder's delay and padding; its two edit times are rounded to the movie's time
+// scale, while the media time stays in the audio's sample rate.
 #include "engine/audiofile/movieexport.h"
 
 #include "engine/audiofile/audiofile.h"
@@ -18,7 +20,6 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -154,21 +155,6 @@ namespace gnubase::engine::detail
 			return tellFile(file);
 		}
 
-		struct Patch
-		{
-			uint64_t offset = 0;
-			std::array<uint8_t, 4> bytes{};
-			size_t size = 0;
-		};
-
-		struct TopBox
-		{
-			uint32_t type = 0;
-			uint64_t start = 0;
-			uint64_t size = 0;
-			size_t header = 0;
-		};
-
 		// The fourcc of the first sample entry, as "avc1" and so on.
 		uint32_t sampleEntryType(const uint8_t* data, const InBox& stsd)
 		{
@@ -177,14 +163,11 @@ namespace gnubase::engine::detail
 			return big32(data + stsd.payload + 12);
 		}
 
-		// The movie box's time scale, duration and next track id (mvhd), with the offsets of what a new movie changes.
+		// The movie box's time scale, and whether its times are 64-bit.
 		struct MovieHeader
 		{
 			bool wide = false;
-			size_t length = 0;
 			uint32_t timeScale = 0;
-			uint64_t duration = 0;
-			uint32_t nextTrack = 0;
 		};
 
 		MovieHeader readMovieHeader(const std::vector<uint8_t>& moov, const InBox& mvhd)
@@ -193,22 +176,18 @@ namespace gnubase::engine::detail
 			if (mvhd.payload + 20 > mvhd.end)
 				throw ParseError("the movie header (mvhd box) is cut off");
 			header.wide = payloadVersion(moov, mvhd) == 1;
-			header.length = mvhd.end - mvhd.payload;
+			const size_t length = mvhd.end - mvhd.payload;
 			if (header.wide)
 			{
-				if (header.length < 112)
+				if (length < 112)
 					throw ParseError("the movie header (mvhd box) is cut off");
 				header.timeScale = readAt32(moov, mvhd.payload + 20, mvhd.end);
-				header.duration = readAt64(moov, mvhd.payload + 24, mvhd.end);
-				header.nextTrack = readAt32(moov, mvhd.payload + 108, mvhd.end);
 			}
 			else
 			{
-				if (header.length < 100)
+				if (length < 100)
 					throw ParseError("the movie header (mvhd box) is cut off");
 				header.timeScale = readAt32(moov, mvhd.payload + 12, mvhd.end);
-				header.duration = readAt32(moov, mvhd.payload + 16, mvhd.end);
-				header.nextTrack = readAt32(moov, mvhd.payload + 96, mvhd.end);
 			}
 			if (header.timeScale == 0)
 				throw ParseError("the movie's time scale is 0");
@@ -219,6 +198,17 @@ namespace gnubase::engine::detail
 		{
 			const bool wide = payloadVersion(bytes, tkhd) == 1;
 			return readAt32(bytes, tkhd.payload + (wide ? 20 : 12), tkhd.end);
+		}
+
+		// The track header's duration, in the movie's time scale; known is false when the header leaves it unset.
+		uint64_t trackDurationOf(const std::vector<uint8_t>& bytes, const InBox& tkhd, bool& known)
+		{
+			const bool wide = payloadVersion(bytes, tkhd) == 1;
+			const uint64_t duration =
+				wide ? readAt64(bytes, tkhd.payload + 28, tkhd.end) : readAt32(bytes, tkhd.payload + 20, tkhd.end);
+			const uint64_t unset = wide ? std::numeric_limits<uint64_t>::max() : std::numeric_limits<uint32_t>::max();
+			known = duration != 0 && duration != unset;
+			return duration;
 		}
 
 		double mediaDurationSeconds(const std::vector<uint8_t>& mdiaBytes, const InBox& mdia)
@@ -234,112 +224,189 @@ namespace gnubase::engine::detail
 			return static_cast<double>(duration) / static_cast<double>(scale);
 		}
 
-		// Scales the movie times of a track copied from the source: its header's duration and its edit list's segment
-		// durations. Media times are in the media's own time scale and stay as they are.
-		void scaleMovieTimes(std::vector<uint8_t>& trak, uint64_t factor)
+		std::vector<InBox> trakBoxes(const std::vector<uint8_t>& trak)
 		{
-			if (factor == 1)
-				return;
-			const std::vector<InBox> boxes = scanBoxes(trak.data(), big32(trak.data()) == 1 ? 16 : 8, trak.size());
-			const InBox& header = requireBox(boxes, fourcc("tkhd"), "track header (tkhd box)");
-			const bool wide = payloadVersion(trak, header) == 1;
-			if (wide)
+			const size_t header = trak.size() >= 4 && big32(trak.data()) == 1 ? 16 : 8;
+			return scanBoxes(trak.data(), header, trak.size());
+		}
+
+		InBox sampleTableOf(const std::vector<uint8_t>& trak)
+		{
+			const InBox mdia = requireBox(trakBoxes(trak), fourcc("mdia"), "media box");
+			const InBox minf = requireBox(childBoxes(trak, mdia), fourcc("minf"), "media information");
+			return requireBox(childBoxes(trak, minf), fourcc("stbl"), "sample table");
+		}
+
+		struct VideoChunk
+		{
+			uint64_t offset = 0;
+			uint64_t size = 0;
+		};
+
+		// The video track's chunks: where each starts in the source and how many bytes it holds, from the sample
+		// tables of its stbl box.
+		std::vector<VideoChunk> videoChunks(const std::vector<uint8_t>& trak, uint64_t sourceSize)
+		{
+			const InBox stbl = sampleTableOf(trak);
+			const std::vector<InBox> sampleBoxes = childBoxes(trak, stbl);
+			const InBox& stsz = requireBox(sampleBoxes, fourcc("stsz"), "sample size table (stsz box)");
+			const InBox& stsc = requireBox(sampleBoxes, fourcc("stsc"), "sample-to-chunk table (stsc box)");
+			const InBox* chunkTable = findBox(sampleBoxes, fourcc("stco"));
+			bool wideChunks = false;
+			if (chunkTable == nullptr)
 			{
-				const uint64_t old = readAt64(trak, header.payload + 28, header.end);
-				if (old != 0 && old != std::numeric_limits<uint64_t>::max())
+				chunkTable = findBox(sampleBoxes, fourcc("co64"));
+				wideChunks = true;
+			}
+			if (chunkTable == nullptr)
+				throw ParseError("no chunk offset table (stco box)");
+
+			if (stsz.payload + 12 > stsz.end)
+				throw ParseError("the sample size table (stsz box) is cut off");
+			const uint32_t fixedSize = readAt32(trak, stsz.payload + 4, stsz.end);
+			const uint32_t sampleCount = readAt32(trak, stsz.payload + 8, stsz.end);
+			if (fixedSize == 0 && static_cast<uint64_t>(sampleCount) * 4 > stsz.end - (stsz.payload + 12))
+				throw ParseError("the sample size table (stsz box) is cut off");
+			const auto sampleSize = [&](uint32_t index)
+			{
+				return fixedSize != 0 ? fixedSize
+									  : readAt32(trak, stsz.payload + 12 + (static_cast<size_t>(index) * 4), stsz.end);
+			};
+
+			if (stsc.payload + 8 > stsc.end)
+				throw ParseError("the sample-to-chunk table (stsc box) is cut off");
+			const uint32_t runCount = readAt32(trak, stsc.payload + 4, stsc.end);
+			if (runCount == 0 || static_cast<uint64_t>(runCount) * 12 > stsc.end - (stsc.payload + 8))
+				throw ParseError("the sample-to-chunk table (stsc box) is cut off");
+			struct Run
+			{
+				uint32_t firstChunk = 0;
+				uint32_t samples = 0;
+			};
+			std::vector<Run> runs;
+			runs.reserve(runCount);
+			for (uint32_t i = 0; i < runCount; ++i)
+			{
+				const size_t at = stsc.payload + 8 + (static_cast<size_t>(i) * 12);
+				runs.push_back({readAt32(trak, at, stsc.end), readAt32(trak, at + 4, stsc.end)});
+			}
+
+			const InBox& chunks = *chunkTable;
+			if (chunks.payload + 8 > chunks.end)
+				throw ParseError("the chunk offset table is cut off");
+			const uint32_t chunkCount = readAt32(trak, chunks.payload + 4, chunks.end);
+			const size_t stride = wideChunks ? 8 : 4;
+			if (static_cast<uint64_t>(chunkCount) * stride > chunks.end - (chunks.payload + 8))
+				throw ParseError("the chunk offset table is cut off");
+			if (chunkCount == 0)
+				throw ParseError("the video track has no samples");
+			std::vector<uint64_t> offsets;
+			offsets.reserve(chunkCount);
+			for (uint32_t i = 0; i < chunkCount; ++i)
+			{
+				const size_t at = chunks.payload + 8 + (static_cast<size_t>(i) * stride);
+				offsets.push_back(wideChunks ? readAt64(trak, at, chunks.end) : readAt32(trak, at, chunks.end));
+			}
+
+			std::vector<VideoChunk> result;
+			result.reserve(chunkCount);
+			uint32_t sample = 0;
+			size_t run = 0;
+			for (uint32_t chunk = 1; chunk <= chunkCount; ++chunk)
+			{
+				while (run + 1 < runs.size() && runs[run + 1].firstChunk <= chunk)
+					++run;
+				if (runs[run].firstChunk > chunk)
+					throw ParseError("the sample-to-chunk table doesn't cover the video's chunks");
+				uint64_t size = 0;
+				for (uint32_t i = 0; i < runs[run].samples; ++i)
 				{
-					if (old > std::numeric_limits<uint64_t>::max() / factor)
-						throw ParseError("the video's duration is too large");
-					put64(trak.data() + header.payload + 28, old * factor);
+					if (sample >= sampleCount)
+						throw ParseError("the video's sample tables disagree on the number of samples");
+					const uint32_t each = sampleSize(sample);
+					if (each > std::numeric_limits<uint64_t>::max() - size)
+						throw ParseError("the video's samples are too large");
+					size += each;
+					++sample;
 				}
+				VideoChunk entry;
+				entry.offset = offsets[chunk - 1];
+				entry.size = size;
+				if (entry.offset > sourceSize || entry.size > sourceSize - entry.offset)
+					throw ParseError("the video's samples reach beyond the file");
+				result.push_back(entry);
+			}
+			if (sample != sampleCount)
+				throw ParseError("the video's sample tables disagree on the number of samples");
+			return result;
+		}
+
+		// Removes the trak box's child box of the given type, such as its tref, and updates the trak box's size.
+		void removeChildBox(std::vector<uint8_t>& box, uint32_t type)
+		{
+			const bool extended = box.size() >= 4 && big32(box.data()) == 1;
+			const size_t header = extended ? 16 : 8;
+			const std::vector<InBox> children = scanBoxes(box.data(), header, box.size());
+			bool removed = false;
+			for (auto it = children.rbegin(); it != children.rend(); ++it)
+			{
+				if (it->type != type)
+					continue;
+				box.erase(box.begin() + static_cast<std::ptrdiff_t>(it->start),
+					box.begin() + static_cast<std::ptrdiff_t>(it->end));
+				removed = true;
+			}
+			if (!removed)
+				return;
+			if (extended)
+			{
+				put64(box.data() + 8, static_cast<uint64_t>(box.size()));
 			}
 			else
 			{
-				const uint32_t old = readAt32(trak, header.payload + 20, header.end);
-				if (old != 0 && old != std::numeric_limits<uint32_t>::max())
-				{
-					if (old > std::numeric_limits<uint32_t>::max() / factor)
-						throw ParseError("the video's duration is too large");
-					put32(trak.data() + header.payload + 20, static_cast<uint32_t>(old * factor));
-				}
-			}
-			for (const InBox& edts : boxes)
-			{
-				if (edts.type != fourcc("edts"))
-					continue;
-				const std::vector<InBox> editBoxes = scanBoxes(trak.data(), edts.payload, edts.end);
-				const InBox* edits = findBox(editBoxes, fourcc("elst"));
-				if (edits == nullptr)
-					continue;
-				const bool editWide = payloadVersion(trak, *edits) == 1;
-				const uint32_t count = readAt32(trak, edits->payload + 4, edits->end);
-				const size_t stride = editWide ? 20 : 12;
-				for (uint32_t i = 0; i < count; ++i)
-				{
-					const size_t at = edits->payload + 8 + (static_cast<size_t>(i) * stride);
-					if (editWide)
-					{
-						const uint64_t old = readAt64(trak, at, edits->end);
-						if (old != 0 && old != std::numeric_limits<uint64_t>::max())
-						{
-							if (old > std::numeric_limits<uint64_t>::max() / factor)
-								throw ParseError("the video's edit is too long");
-							put64(trak.data() + at, old * factor);
-						}
-					}
-					else
-					{
-						const uint32_t old = readAt32(trak, at, edits->end);
-						if (old != 0 && old != std::numeric_limits<uint32_t>::max())
-						{
-							if (old > std::numeric_limits<uint32_t>::max() / factor)
-								throw ParseError("the video's edit is too long");
-							put32(trak.data() + at, static_cast<uint32_t>(old * factor));
-						}
-					}
-				}
+				if (box.size() > std::numeric_limits<uint32_t>::max())
+					throw ParseError("a box is too large");
+				put32(box.data(), static_cast<uint32_t>(box.size()));
 			}
 		}
 
-		// Moves a track's chunk offsets by delta, for a file type box written in front of the source.
-		void shiftChunkOffsets(std::vector<uint8_t>& trak, uint64_t delta)
+		// Points a video track's chunk offset table at the chunks' new offsets in the output's mdat box.
+		void rewriteChunkOffsets(std::vector<uint8_t>& trak, const std::vector<uint64_t>& offsets)
 		{
-			if (delta == 0)
-				return;
-			const std::vector<InBox> boxes = scanBoxes(trak.data(), big32(trak.data()) == 1 ? 16 : 8, trak.size());
-			const InBox& mdia = requireBox(boxes, fourcc("mdia"), "media box");
-			const std::vector<InBox> mediaBoxes = scanBoxes(trak.data(), mdia.payload, mdia.end);
-			const InBox& minf = requireBox(mediaBoxes, fourcc("minf"), "media information");
-			const std::vector<InBox> minfBoxes = scanBoxes(trak.data(), minf.payload, minf.end);
-			const InBox& stbl = requireBox(minfBoxes, fourcc("stbl"), "sample table");
-			const std::vector<InBox> sampleBoxes = scanBoxes(trak.data(), stbl.payload, stbl.end);
+			const InBox stbl = sampleTableOf(trak);
+			const std::vector<InBox> sampleBoxes = childBoxes(trak, stbl);
+			bool found = false;
 			for (const InBox& box : sampleBoxes)
 			{
-				if (box.type == fourcc("stco"))
+				if (box.type != fourcc("stco") && box.type != fourcc("co64"))
+					continue;
+				found = true;
+				const bool wide = box.type == fourcc("co64");
+				if (box.payload + 8 > box.end)
+					throw ParseError("the chunk offset table is cut off");
+				const uint32_t count = readAt32(trak, box.payload + 4, box.end);
+				const size_t stride = wide ? 8 : 4;
+				if (static_cast<uint64_t>(count) * stride > box.end - (box.payload + 8))
+					throw ParseError("the chunk offset table is cut off");
+				if (static_cast<size_t>(count) != offsets.size())
+					throw ParseError("the video's chunk offset table changed");
+				for (uint32_t i = 0; i < count; ++i)
 				{
-					const uint32_t count = readAt32(trak, box.payload + 4, box.end);
-					for (uint32_t i = 0; i < count; ++i)
+					const size_t at = box.payload + 8 + (static_cast<size_t>(i) * stride);
+					if (wide)
 					{
-						const size_t at = box.payload + 8 + (static_cast<size_t>(i) * 4);
-						const uint64_t old = readAt32(trak, at, box.end);
-						if (old + delta > std::numeric_limits<uint32_t>::max())
-							throw ParseError("the video's chunk offsets are too large");
-						put32(trak.data() + at, static_cast<uint32_t>(old + delta));
+						put64(trak.data() + at, offsets[i]);
 					}
-				}
-				else if (box.type == fourcc("co64"))
-				{
-					const uint32_t count = readAt32(trak, box.payload + 4, box.end);
-					for (uint32_t i = 0; i < count; ++i)
+					else
 					{
-						const size_t at = box.payload + 8 + (static_cast<size_t>(i) * 8);
-						const uint64_t old = readAt64(trak, at, box.end);
-						if (old > std::numeric_limits<uint64_t>::max() - delta)
+						if (offsets[i] > std::numeric_limits<uint32_t>::max())
 							throw ParseError("the video's chunk offsets are too large");
-						put64(trak.data() + at, old + delta);
+						put32(trak.data() + at, static_cast<uint32_t>(offsets[i]));
 					}
 				}
 			}
+			if (!found)
+				throw ParseError("no chunk offset table (stco box)");
 		}
 
 		class ByteWriter
@@ -567,17 +634,32 @@ namespace gnubase::engine::detail
 		}
 
 		void writeAudioTrack(ByteWriter& writer, const Mp3Stream& audio, uint32_t trackId, uint32_t sampleRate,
-			uint32_t mediaDuration, uint32_t emptyEdit, uint32_t audioEdit, uint32_t delay, uint64_t chunkOffset)
+			uint64_t mediaDuration, uint64_t emptyEdit, uint64_t audioEdit, uint32_t delay, uint64_t chunkOffset)
 		{
-			const uint32_t trackDuration = emptyEdit + audioEdit;
+			const uint64_t trackDuration = emptyEdit + audioEdit;
+			const bool wideTimes = trackDuration > std::numeric_limits<uint32_t>::max();
+			const bool wideEdit = emptyEdit > std::numeric_limits<uint32_t>::max() ||
+				audioEdit > std::numeric_limits<uint32_t>::max() || delay > 0x7fffffffU;
+			const bool wideMedia = mediaDuration > std::numeric_limits<uint32_t>::max();
 			const size_t trak = writer.beginBox("trak");
 			{
-				const size_t tkhd = writer.beginFull("tkhd", 3); // enabled, in movie
-				writer.u32(0);                                   // creation time
-				writer.u32(0);                                   // modification time
-				writer.u32(trackId);
-				writer.u32(0); // reserved
-				writer.u32(trackDuration);
+				const size_t tkhd = writer.beginFull("tkhd", wideTimes ? 0x01000003U : 3U); // enabled, in movie
+				if (wideTimes)
+				{
+					writer.u64(0); // creation time
+					writer.u64(0); // modification time
+					writer.u32(trackId);
+					writer.u32(0); // reserved
+					writer.u64(trackDuration);
+				}
+				else
+				{
+					writer.u32(0); // creation time
+					writer.u32(0); // modification time
+					writer.u32(trackId);
+					writer.u32(0); // reserved
+					writer.u32(static_cast<uint32_t>(trackDuration));
+				}
 				writer.u32(0);
 				writer.u32(0);      // reserved
 				writer.u16(0);      // layer
@@ -599,17 +681,33 @@ namespace gnubase::engine::detail
 			}
 			{
 				const size_t edts = writer.beginBox("edts");
-				const size_t elst = writer.beginFull("elst");
+				const size_t elst = writer.beginFull("elst", wideEdit ? 0x01000000U : 0U);
 				writer.u32(emptyEdit > 0 ? 2 : 1);
 				if (emptyEdit > 0)
 				{
-					writer.u32(emptyEdit);
-					writer.u32(0xffffffffU); // an empty edit: media time -1
+					if (wideEdit)
+					{
+						writer.u64(emptyEdit);
+						writer.u64(0xffffffffffffffffULL); // an empty edit: media time -1
+					}
+					else
+					{
+						writer.u32(static_cast<uint32_t>(emptyEdit));
+						writer.u32(0xffffffffU); // an empty edit: media time -1
+					}
 					writer.u16(1);
 					writer.u16(0);
 				}
-				writer.u32(audioEdit);
-				writer.u32(delay);
+				if (wideEdit)
+				{
+					writer.u64(audioEdit);
+					writer.u64(delay);
+				}
+				else
+				{
+					writer.u32(static_cast<uint32_t>(audioEdit));
+					writer.u32(delay);
+				}
 				writer.u16(1);
 				writer.u16(0);
 				writer.endBox(elst);
@@ -617,11 +715,21 @@ namespace gnubase::engine::detail
 			}
 			{
 				const size_t mdia = writer.beginBox("mdia");
-				const size_t mdhd = writer.beginFull("mdhd");
-				writer.u32(0);
-				writer.u32(0);
-				writer.u32(sampleRate);
-				writer.u32(mediaDuration);
+				const size_t mdhd = writer.beginFull("mdhd", wideMedia ? 0x01000000U : 0U);
+				if (wideMedia)
+				{
+					writer.u64(0);
+					writer.u64(0);
+					writer.u32(sampleRate);
+					writer.u64(mediaDuration);
+				}
+				else
+				{
+					writer.u32(0);
+					writer.u32(0);
+					writer.u32(sampleRate);
+					writer.u32(static_cast<uint32_t>(mediaDuration));
+				}
 				writer.u16(0x55c4); // language "und"
 				writer.u16(0);
 				writer.endBox(mdhd);
@@ -700,11 +808,11 @@ namespace gnubase::engine::detail
 			writer.endBox(trak);
 		}
 
-		void copyRange(std::FILE* source, std::FILE* target, uint64_t from, uint64_t length)
+		void copyRange(
+			std::FILE* source, std::FILE* target, uint64_t from, uint64_t length, std::vector<uint8_t>& buffer)
 		{
 			if (!seekFile(source, static_cast<int64_t>(from), SEEK_SET))
 				throw AudioFileError("can't read the source video: " + lastError());
-			std::vector<uint8_t> buffer(1U << 20U);
 			while (length > 0)
 			{
 				const auto want = static_cast<size_t>(std::min<uint64_t>(length, buffer.size()));
@@ -713,6 +821,29 @@ namespace gnubase::engine::detail
 				if (std::fwrite(buffer.data(), 1, want, target) != want)
 					throw AudioFileError("can't write the video file: " + lastError());
 				length -= want;
+			}
+		}
+
+		// Frames of audio in the movie's time scale, rounded to its nearest tick.
+		uint64_t movieTicks(uint64_t frames, uint32_t sampleRate, uint32_t timeScale)
+		{
+			const uint64_t whole = (frames / sampleRate) * timeScale;
+			const uint64_t remainder = frames % sampleRate;
+			return whole + (((remainder * timeScale) + (sampleRate / 2)) / sampleRate);
+		}
+
+		void writeMdatHeader(ByteWriter& header, uint64_t boxSize, bool wide)
+		{
+			if (wide)
+			{
+				header.u32(1);
+				header.text("mdat");
+				header.u64(boxSize);
+			}
+			else
+			{
+				header.u32(static_cast<uint32_t>(boxSize));
+				header.text("mdat");
 			}
 		}
 
@@ -747,9 +878,10 @@ namespace gnubase::engine::detail
 		if (rate != 44100 && rate != 48000)
 			fail(replacement, "video export supports sample rates of 44100 and 48000 Hz only");
 		std::error_code error;
-		if (fs::u8path(replacement.source) == fs::u8path(replacement.target))
+		if (fs::equivalent(fs::u8path(replacement.source), fs::u8path(replacement.target), error) && !error)
 			fail(replacement,
 				"the output file would be the source video file; choose another folder or add to the file name");
+		error.clear();
 		if (!replacement.overwrite && fs::exists(fs::u8path(replacement.target), error))
 			fail(replacement, "the file " + replacement.target + " exists already");
 		const File source = openFile(replacement.source, "rb");
@@ -766,11 +898,7 @@ namespace gnubase::engine::detail
 				fail(replacement, "it is an AVI file; only MOV and MP4 video files can have their audio replaced");
 		}
 
-		// The top-level boxes of the source: where its movie box is, whether a file type box comes first, and which
-		// boxes have a size of 0 (then the output patches their sizes in place).
-		std::vector<TopBox> tops;
-		std::vector<Patch> patches;
-		bool hasFtyp = false;
+		// Where the source's movie box is; its other top-level boxes (mdat, ftyp, free) are not copied.
 		uint64_t moovStart = 0;
 		uint64_t moovSize = 0;
 		size_t moovHeader = 0;
@@ -794,33 +922,19 @@ namespace gnubase::engine::detail
 				else if (size == 0)
 				{
 					size = static_cast<uint64_t>(sourceSize - at);
-					if (size > std::numeric_limits<uint32_t>::max())
-						fail(replacement, "a box without a size is larger than 4 GB");
-					Patch patch;
-					patch.offset = static_cast<uint64_t>(at);
-					patch.size = 4;
-					put32(patch.bytes.data(), static_cast<uint32_t>(size));
-					patches.push_back(patch);
 				}
 				if (size < boxHeader || size > static_cast<uint64_t>(sourceSize - at))
 					fail(replacement, "a box reaches beyond the end of the file");
-				if (tops.empty() && type == fourcc("ftyp"))
-				{
-					if (size < 12)
-						fail(replacement, "its file type box is damaged");
-					hasFtyp = true;
-				}
 				if (type == fourcc("moov"))
 				{
 					if (moovSize != 0)
 						fail(replacement, "it has more than one movie box");
-					if (size == 0 || size - boxHeader > (64ULL << 20U))
+					if (size - boxHeader > (64ULL << 20U))
 						fail(replacement, "its movie box is too large");
 					moovStart = static_cast<uint64_t>(at);
 					moovSize = size;
 					moovHeader = boxHeader;
 				}
-				tops.push_back({type, static_cast<uint64_t>(at), size, boxHeader});
 				at += static_cast<int64_t>(size);
 			}
 			if (at != sourceSize)
@@ -836,11 +950,12 @@ namespace gnubase::engine::detail
 			const std::vector<InBox> boxes = scanBoxes(moov.data(), 0, moov.size());
 			const InBox& mvhd = requireBox(boxes, fourcc("mvhd"), "movie header (mvhd box)");
 			const MovieHeader header = readMovieHeader(moov, mvhd);
+			const uint32_t scale = header.timeScale;
 			std::vector<uint8_t> videoTrack;
+			bool foundVideo = false;
 			uint32_t maxTrackId = 0;
-			double videoSeconds = header.duration > 0
-				? static_cast<double>(header.duration) / static_cast<double>(header.timeScale)
-				: 0.0;
+			double videoSeconds = 0.0;
+			uint64_t videoDurationMovie = 0;
 			for (const InBox& box : boxes)
 			{
 				if (box.type != fourcc("trak"))
@@ -854,10 +969,24 @@ namespace gnubase::engine::detail
 				const InBox& hdlr = requireBox(mediaBoxes, fourcc("hdlr"), "handler box");
 				if (readAt32(moov, hdlr.payload + 8, hdlr.end) != fourcc("vide"))
 					continue;
-				if (!videoTrack.empty())
+				if (foundVideo)
 					continue;
-				if (videoSeconds <= 0.0)
+				foundVideo = true;
+				bool tkhdKnown = false;
+				const uint64_t tkhdDuration = trackDurationOf(moov, tkhd, tkhdKnown);
+				if (tkhdKnown)
+				{
+					videoDurationMovie = tkhdDuration;
+					videoSeconds = static_cast<double>(videoDurationMovie) / static_cast<double>(scale);
+				}
+				else
+				{
 					videoSeconds = mediaDurationSeconds(moov, mdia);
+					const double ticks = videoSeconds * static_cast<double>(scale);
+					if (!(ticks >= 1.0) || ticks > static_cast<double>(std::numeric_limits<uint64_t>::max() / 2))
+						fail(replacement, "its video has no duration or is too long");
+					videoDurationMovie = static_cast<uint64_t>(std::llround(ticks));
+				}
 				const InBox& minf = requireBox(mediaBoxes, fourcc("minf"), "media information");
 				const std::vector<InBox> minfBoxes = childBoxes(moov, minf);
 				const InBox& stbl = requireBox(minfBoxes, fourcc("stbl"), "sample table");
@@ -869,25 +998,14 @@ namespace gnubase::engine::detail
 				videoTrack.assign(moov.begin() + static_cast<std::ptrdiff_t>(box.start),
 					moov.begin() + static_cast<std::ptrdiff_t>(box.end));
 			}
-			if (videoTrack.empty())
+			if (!foundVideo)
 				fail(replacement, "it has no video stream");
 			if (!(videoSeconds > 0.0))
 				fail(replacement, "its video has no duration");
-
-			// A movie time scale divisible by the audio's sample rate makes the audio's edit list exact.
-			const uint64_t scale = static_cast<uint64_t>(header.timeScale) /
-				std::gcd<uint64_t>(header.timeScale, static_cast<uint64_t>(rate)) * static_cast<uint64_t>(rate);
-			if (scale > std::numeric_limits<uint32_t>::max())
-				fail(replacement, "its movie time scale is too large");
-			const uint64_t factor = scale / header.timeScale;
-			const uint64_t oldDuration = header.duration > 0
-				? header.duration
-				: static_cast<uint64_t>(std::llround(videoSeconds * header.timeScale));
-			if (oldDuration > std::numeric_limits<uint64_t>::max() / std::max<uint64_t>(factor, 1))
-				fail(replacement, "its duration is too large");
-			const uint64_t movieDuration = oldDuration * factor;
-			if (!header.wide && movieDuration > std::numeric_limits<uint32_t>::max())
-				fail(replacement, "its duration is too large");
+			if (!header.wide && videoDurationMovie > std::numeric_limits<uint32_t>::max())
+				fail(replacement, "its video is too long");
+			if (maxTrackId == std::numeric_limits<uint32_t>::max())
+				fail(replacement, "it has too many tracks");
 			const uint32_t audioTrackId = maxTrackId + 1;
 
 			const Mp3Stream audio = [&]
@@ -908,75 +1026,74 @@ namespace gnubase::engine::detail
 				static_cast<int64_t>(std::floor((availableSeconds * replacement.sampleRate) + 1e-6)));
 			if (playable <= 0)
 				fail(replacement, "there is no room for the audio in the video");
+			if (audio.frames.size() > std::numeric_limits<uint32_t>::max())
+				fail(replacement, "the audio is too long");
 			const uint64_t rawFrames =
 				static_cast<uint64_t>(audio.frames.size()) * static_cast<uint64_t>(audio.samplesPerFrame);
 			if (static_cast<uint64_t>(playable) + audio.delay > rawFrames)
 				fail(replacement, "the audio is longer than the MP3 data");
-			if (rawFrames > std::numeric_limits<uint32_t>::max())
-				fail(replacement, "the audio is too long");
-			const uint64_t scalePerFrame = scale / static_cast<uint64_t>(rate);
-			const uint64_t audioEdit = static_cast<uint64_t>(playable) * scalePerFrame;
-			const uint64_t emptyEdit = replacement.delaySeconds > 0.0
-				? static_cast<uint64_t>(std::llround(replacement.delaySeconds * static_cast<double>(scale)))
-				: 0;
-			if (emptyEdit > std::numeric_limits<uint32_t>::max() || audioEdit > std::numeric_limits<uint32_t>::max() ||
-				emptyEdit + audioEdit > std::numeric_limits<uint32_t>::max())
+			const double delayTicks = replacement.delaySeconds * static_cast<double>(scale);
+			if (!(delayTicks >= 0.0) || delayTicks > static_cast<double>(std::numeric_limits<uint64_t>::max() / 2))
 				fail(replacement, "the audio's timing is too long for the video file");
-			if (audio.delay > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
-				fail(replacement, "the MP3 encoder's delay is too large");
+			const uint64_t emptyEdit =
+				replacement.delaySeconds > 0.0 ? static_cast<uint64_t>(std::llround(delayTicks)) : 0;
+			uint64_t audioEdit = movieTicks(static_cast<uint64_t>(playable), static_cast<uint32_t>(rate), scale);
+			if (emptyEdit >= videoDurationMovie)
+				fail(replacement, "its video ends before the audio starts");
+			if (audioEdit > videoDurationMovie - emptyEdit)
+				audioEdit = videoDurationMovie - emptyEdit;
+			if (audioEdit == 0)
+				fail(replacement, "there is no room for the audio in the video");
 
-			// The video track copied from the source, its movie times in the new scale and its chunk offsets moved if a
-			// file type box goes in front.
-			const std::vector<uint8_t> ftyp = hasFtyp ? std::vector<uint8_t>() : fileTypeBox();
-			shiftChunkOffsets(videoTrack, ftyp.size());
-			scaleMovieTimes(videoTrack, factor);
+			// The video track copied from the source: its tref points to a track that isn't in the output, its chunks
+			// move into the new mdat box and its chunk offsets with them.
+			removeChildBox(videoTrack, fourcc("tref"));
+			const std::vector<VideoChunk> chunks = videoChunks(videoTrack, static_cast<uint64_t>(sourceSize));
+			uint64_t videoBytes = 0;
+			for (const VideoChunk& chunk : chunks)
+			{
+				if (chunk.size > std::numeric_limits<uint64_t>::max() - videoBytes)
+					fail(replacement, "its video is too large");
+				videoBytes += chunk.size;
+			}
+			if (audio.dataSize > std::numeric_limits<uint64_t>::max() - videoBytes)
+				fail(replacement, "the video file is too large");
+			const uint64_t payloadBytes = videoBytes + audio.dataSize;
+			if (payloadBytes > std::numeric_limits<uint64_t>::max() - 16)
+				fail(replacement, "the video file is too large");
+			const bool wideMdat = payloadBytes > std::numeric_limits<uint32_t>::max() - 8;
+			const uint64_t mdatHeaderSize = wideMdat ? 16 : 8;
+			const std::vector<uint8_t> ftyp = fileTypeBox();
+			const uint64_t chunkBase = static_cast<uint64_t>(ftyp.size()) + mdatHeaderSize;
+			std::vector<uint64_t> newOffsets;
+			newOffsets.reserve(chunks.size());
+			uint64_t offset = 0;
+			for (const VideoChunk& chunk : chunks)
+			{
+				newOffsets.push_back(chunkBase + offset);
+				offset += chunk.size;
+			}
+			const uint64_t audioChunkOffset = chunkBase + videoBytes;
+			rewriteChunkOffsets(videoTrack, newOffsets);
 
-			// The output: the source with its movie box turned into free space (and its file type box made MP4's, and
-			// a size-less box given its size), then a movie data box with the audio, then the new movie box.
 			std::vector<uint8_t> movieHeader(moov.begin() + static_cast<std::ptrdiff_t>(mvhd.start),
 				moov.begin() + static_cast<std::ptrdiff_t>(mvhd.end));
 			{
 				const auto payload = static_cast<size_t>(mvhd.payload - mvhd.start);
-				put32(movieHeader.data() + payload + (header.wide ? 20 : 12), static_cast<uint32_t>(scale));
 				if (header.wide)
-					put64(movieHeader.data() + payload + 24, movieDuration);
+					put64(movieHeader.data() + payload + 24, videoDurationMovie);
 				else
-					put32(movieHeader.data() + payload + 16, static_cast<uint32_t>(movieDuration));
+					put32(movieHeader.data() + payload + 16, static_cast<uint32_t>(videoDurationMovie));
 				put32(movieHeader.data() + payload + (header.wide ? 108 : 96), audioTrackId + 1);
 			}
-			if (hasFtyp)
-			{
-				Patch brand;
-				brand.offset = 8;
-				brand.size = 4;
-				memcpy(brand.bytes.data(), "mp42", 4);
-				patches.push_back(brand);
-			}
-			{
-				Patch oldMovie;
-				oldMovie.offset = moovStart + 4;
-				oldMovie.size = 4;
-				memcpy(oldMovie.bytes.data(), "free", 4);
-				patches.push_back(oldMovie);
-			}
-			std::sort(
-				patches.begin(), patches.end(), [](const Patch& a, const Patch& b) { return a.offset < b.offset; });
-			for (size_t i = 1; i < patches.size(); ++i)
-				if (patches[i].offset < patches[i - 1].offset + patches[i - 1].size)
-					fail(replacement, "the file has boxes that overlap");
-			const uint64_t outputPrefix = ftyp.size() + static_cast<uint64_t>(sourceSize);
-			const uint64_t audioBoxSize = 8 + audio.dataSize;
-			const uint64_t chunkOffset = outputPrefix + (audioBoxSize > std::numeric_limits<uint32_t>::max() ? 16 : 8);
-			const uint64_t mediaDuration = rawFrames;
 
 			ByteWriter movie;
 			{
 				const size_t moovBox = movie.beginBox("moov");
 				movie.bytesOf(movieHeader.data(), movieHeader.size());
 				movie.bytesOf(videoTrack.data(), videoTrack.size());
-				writeAudioTrack(movie, audio, audioTrackId, static_cast<uint32_t>(rate),
-					static_cast<uint32_t>(mediaDuration), static_cast<uint32_t>(emptyEdit),
-					static_cast<uint32_t>(audioEdit), audio.delay, chunkOffset);
+				writeAudioTrack(movie, audio, audioTrackId, static_cast<uint32_t>(rate), rawFrames, emptyEdit,
+					audioEdit, audio.delay, audioChunkOffset);
 				movie.endBox(moovBox);
 			}
 
@@ -988,60 +1105,41 @@ namespace gnubase::engine::detail
 					const File target = openFile(tempPath, "wb");
 					if (!target)
 						fail(replacement, "can't write " + tempPath + ": " + lastError());
-					uint64_t written = 0;
-					if (!hasFtyp)
+					const auto write = [&](const uint8_t* data, size_t size)
 					{
-						if (std::fwrite(ftyp.data(), 1, ftyp.size(), target.get()) != ftyp.size())
+						if (std::fwrite(data, 1, size, target.get()) != size)
 							fail(replacement, "can't write " + tempPath + ": " + lastError());
-						written += ftyp.size();
-					}
-					uint64_t position = 0;
-					for (const Patch& patch : patches)
-					{
-						copyRange(source.get(), target.get(), position, patch.offset - position);
-						if (std::fwrite(patch.bytes.data(), 1, patch.size, target.get()) != patch.size)
-							fail(replacement, "can't write " + tempPath + ": " + lastError());
-						written += patch.offset - position + patch.size;
-						position = patch.offset + patch.size;
-					}
-					copyRange(source.get(), target.get(), position, static_cast<uint64_t>(sourceSize) - position);
-					written += static_cast<uint64_t>(sourceSize) - position;
-					if (written != outputPrefix)
-						fail(replacement,
-							"internal error: the copied video is " + std::to_string(written) + " bytes, not " +
-								std::to_string(outputPrefix));
-					// The new audio's movie data box.
+					};
+					write(ftyp.data(), ftyp.size());
 					ByteWriter mdatHeader;
-					if (audioBoxSize > std::numeric_limits<uint32_t>::max())
+					writeMdatHeader(mdatHeader, payloadBytes + (wideMdat ? 16 : 8), wideMdat);
+					write(mdatHeader.bytes.data(), mdatHeader.bytes.size());
+					std::vector<uint8_t> buffer(1U << 20U);
+					for (size_t i = 0; i < chunks.size();)
 					{
-						mdatHeader.u32(1);
-						mdatHeader.text("mdat");
-						mdatHeader.u64(audioBoxSize);
+						const uint64_t from = chunks[i].offset;
+						uint64_t length = chunks[i].size;
+						size_t next = i + 1;
+						while (next < chunks.size() && chunks[next].offset == from + length)
+						{
+							length += chunks[next].size;
+							++next;
+						}
+						copyRange(source.get(), target.get(), from, length, buffer);
+						i = next;
 					}
-					else
-					{
-						mdatHeader.u32(static_cast<uint32_t>(audioBoxSize));
-						mdatHeader.text("mdat");
-					}
-					if (std::fwrite(mdatHeader.bytes.data(), 1, mdatHeader.bytes.size(), target.get()) !=
-						mdatHeader.bytes.size())
-						fail(replacement, "can't write " + tempPath + ": " + lastError());
 					const File mp3 = openFile(replacement.audio, "rb");
 					if (!mp3)
 						fail(replacement, "can't read its new audio: " + lastError());
-					copyRange(mp3.get(), target.get(), audio.dataStart, audio.dataSize);
-					if (std::fwrite(movie.bytes.data(), 1, movie.bytes.size(), target.get()) != movie.bytes.size())
-						fail(replacement, "can't write " + tempPath + ": " + lastError());
+					copyRange(mp3.get(), target.get(), audio.dataStart, audio.dataSize, buffer);
+					write(movie.bytes.data(), movie.bytes.size());
 					if (std::fflush(target.get()) != 0)
 						fail(replacement, "can't write " + tempPath + ": " + lastError());
 				}
 				if (!replacement.overwrite && fs::exists(fs::u8path(replacement.target), error))
 					fail(replacement, "the file " + replacement.target + " exists already");
-				if (replacement.overwrite)
-					fs::remove(fs::u8path(replacement.target), error);
-				fs::rename(fs::u8path(tempPath), fs::u8path(replacement.target), error);
-				if (error)
-					fail(replacement, "can't write " + replacement.target + ": " + error.message());
+				if (!replaceFile(tempPath, replacement.target))
+					fail(replacement, "can't write " + replacement.target + ": " + lastError());
 				done = true;
 			}
 			catch (...)

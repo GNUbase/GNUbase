@@ -105,9 +105,11 @@ refused. The project's sample rate must be 44100 or 48000 Hz (p. 1540). Each eve
 `offset` into the video, with silence where the event is trimmed; the output lasts as long as the source video. The
 command returns a cancellable job whose result lists each file with its event, media, source video, name, path and the
 frames the audio track plays. `detail::replaceMovieAudio` (`src/engine/audiofile/movieexport.cpp`) writes the MP4: it
-copies the source video track's samples and movie header, scales the movie time scale so that the new audio edit list is
-sample-exact, and adds an MP3 audio track with the LAME delay trimmed; the embedded audio is MPEG-1 Layer III at 192
-kbit/s constant rate until Kuhbeat has an AAC encoder, where the reference uses AAC LC at 192 kbit/s (p. 1538).
+copies only the video track's samples into a new mdat with new chunk offsets, leaves the track's timecode reference out,
+keeps the source's movie time scale with the movie's duration taken from the video track, rounds the new audio's empty
+and audio edit durations to that time scale, and adds an MP3 audio track with the LAME delay trimmed; the embedded
+audio is MPEG-1 Layer III at 192 kbit/s constant rate until Kuhbeat has an AAC encoder, where the reference uses AAC LC
+at 192 kbit/s (p. 1538).
 
 ## Not yet
 
@@ -148,7 +150,10 @@ need a maintainer's decision.
   with the suffix, and replacing the audio.
 - `tests/videoexport_tests.cpp`: `video.replaceAudio` embedding a stereo bus mixdown in a copy of an H.264 video without
   re-encoding the video, the output's video stream and exact audio length, the embedded audio matching the mixdown, the
-  offset and the video's end fitting the audio, an existing file refused without overwrite and replaced with it, and
+  offset and the video's end fitting the audio, an existing file refused without overwrite and replaced with it, a
+  source movie time scale of 29970 over two minutes kept, the source video refused as its own target through another
+  spelling of its path even with overwrite, an old audio track longer than the pictures dropped with its samples and
+  timecode reference and the length taken from the video track, a MOV without a file type box, 64-bit headers, and
   refusals of a non-H.264 video, an AVI file, a non-stereo bus and another sample rate.
 - `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their non-ASCII media
   file.
