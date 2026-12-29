@@ -1851,7 +1851,14 @@ namespace gnubase::testformat
 				{
 					for (size_t i = 0; i < page.params.size(); ++i)
 						page.params[i] = m_entry.remotePage[i] == 0 ? g_noParam : m_entry.remotePage[i];
-					return {std::move(page)};
+					RemoteControlsPage preset;
+					preset.section = "Main";
+					preset.name = "Preset";
+					preset.pageId = 8;
+					preset.forPreset = true;
+					preset.params.fill(g_noParam);
+					preset.params[0] = 2;
+					return {std::move(preset), std::move(page)};
 				}
 				const std::vector<testplugins::ParamInfo>& parameters = m_core->params();
 				for (size_t i = 0; i < page.params.size(); ++i)

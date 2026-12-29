@@ -25,6 +25,7 @@ namespace gnubase::engine::midi
 		constexpr size_t g_maxPages = 32;
 		constexpr size_t g_maxCells = 8;
 		constexpr size_t g_maxSwitches = 8;
+		constexpr size_t g_maxLabelLong = 128;
 
 		// The hardware controller types that the editor offers (p. 1083, "Add New Hardware Layout").
 		struct Hardware
@@ -67,9 +68,9 @@ namespace gnubase::engine::midi
 
 		Json labelSchema()
 		{
-			return objectSchema(
-				{{"long", {{"type", "string"}, {"maxLength", 128}}}, {"short", {{"type", "string"}, {"maxLength", 8}}},
-					{"tiny", {{"type", "string"}, {"maxLength", 4}}}},
+			return objectSchema({{"long", {{"type", "string"}, {"maxLength", g_maxLabelLong}}},
+									{"short", {{"type", "string"}, {"maxLength", 8}}},
+									{"tiny", {{"type", "string"}, {"maxLength", 4}}}},
 				{"long", "short", "tiny"});
 		}
 
@@ -203,16 +204,31 @@ namespace gnubase::engine::midi
 			return parameters;
 		}
 
+		// The long label a cell schema allows: at most 128 characters, cut as JSON Schema counts them.
+		std::string clipLabel(const std::string& text)
+		{
+			size_t characters = 0;
+			for (size_t at = 0; at < text.size(); ++at)
+			{
+				if ((static_cast<unsigned char>(text.at(at)) & 0xC0U) == 0x80U)
+					continue;
+				if (characters == g_maxLabelLong)
+					return text.substr(0, at);
+				++characters;
+			}
+			return text;
+		}
+
 		Json cellOf(const Json& parameter, const std::string& name, const char* type)
 		{
-			return {{"label", {{"long", name}, {"short", ""}, {"tiny", ""}}},
+			return {{"label", {{"long", clipLabel(name)}, {"short", ""}, {"tiny", ""}}},
 				{"knob", {{"parameter", parameter}, {"type", type}, {"invert", false}, {"hideWhenInactive", false}}},
 				{"switches", Json::array()}};
 		}
 
 		// The default factory layout of a hardware type: the plugin's remote control pages for the device, one cell
-		// per control with the page's parameter, or else its first 8 assignable parameters; a cell without a
-		// parameter stays empty.
+		// per control with the page's parameter, or else pages of 8 of its assignable parameters; a cell without a
+		// parameter stays empty. At most 32 pages, as the layout schema allows.
 		Json factoryPages(const ProjectModel& model, const EditorSlot& slot, const std::vector<Parameter>& parameters)
 		{
 			std::map<uint32_t, std::string> names;
@@ -224,6 +240,8 @@ namespace gnubase::engine::midi
 				{
 					if (page.forPreset)
 						continue;
+					if (pages.size() == g_maxPages)
+						break;
 					Json cells = Json::array();
 					for (size_t index = 0; index < g_maxCells; ++index)
 					{
@@ -237,15 +255,24 @@ namespace gnubase::engine::midi
 					pages.push_back({{"cells", std::move(cells)}});
 				}
 			if (pages.empty())
+				for (size_t first = 0; first < parameters.size() && pages.size() < g_maxPages; first += g_maxCells)
+				{
+					Json cells = Json::array();
+					for (size_t index = 0; index < g_maxCells; ++index)
+					{
+						const size_t at = first + index;
+						if (at < parameters.size())
+							cells.push_back(cellOf(parameters.at(at).id, parameters.at(at).name, "standard"));
+						else
+							cells.push_back(cellOf(Json(nullptr), std::string(), "standard"));
+					}
+					pages.push_back({{"cells", std::move(cells)}});
+				}
+			if (pages.empty())
 			{
 				Json cells = Json::array();
 				for (size_t index = 0; index < g_maxCells; ++index)
-				{
-					if (index < parameters.size())
-						cells.push_back(cellOf(parameters.at(index).id, parameters.at(index).name, "standard"));
-					else
-						cells.push_back(cellOf(Json(nullptr), std::string(), "standard"));
-				}
+					cells.push_back(cellOf(Json(nullptr), std::string(), "standard"));
 				pages.push_back({{"cells", std::move(cells)}});
 			}
 			return pages;
@@ -280,18 +307,30 @@ namespace gnubase::engine::midi
 				{"factory", factoryLayouts(model, slot, parameters)}};
 		}
 
-		// Checks that every parameter the layouts assign is one of the plugin's assignable parameters.
-		void checkAssignments(const Json& layouts, const std::vector<Parameter>& parameters)
+		// Checks that every parameter the layouts assign is one of the plugin's assignable parameters, or one that
+		// the plugin's saved layouts already have: hidden, dropped or unloaded plugins keep their assignments.
+		void checkAssignments(const Json& layouts, const Json& saved, const std::vector<Parameter>& parameters)
 		{
 			std::set<uint32_t> available;
 			for (const Parameter& parameter : parameters)
 				available.insert(parameter.id);
+			std::set<uint32_t> kept;
+			for (const Json& layout : saved)
+				for (const Json& page : layout.at("pages"))
+					for (const Json& cell : page.at("cells"))
+					{
+						if (!cell.at("knob").at("parameter").is_null())
+							kept.insert(cell.at("knob").at("parameter").get<uint32_t>());
+						for (const Json& each : cell.at("switches"))
+							if (!each.at("parameter").is_null())
+								kept.insert(each.at("parameter").get<uint32_t>());
+					}
 			const auto check = [&](const Json& control)
 			{
 				if (control.at("parameter").is_null())
 					return;
 				const uint32_t id = control.at("parameter").get<uint32_t>();
-				require(available.count(id) != 0,
+				require(available.count(id) != 0 || kept.count(id) != 0,
 					"parameter " + std::to_string(id) + " is not one of the plugin's assignable parameters");
 			};
 			for (const Json& layout : layouts)
@@ -316,14 +355,15 @@ namespace gnubase::engine::midi
 				"Returns plugin and name, parameters (the plugin's assignable parameters, each with id and name), "
 				"hardware (the hardware types the editor offers, each with id and name), layouts (the saved layouts of "
 				"the plugin, empty when it has none) and factory (the default factory layouts, one per hardware type: "
-				"the plugin's remote control pages for the device, or else its first 8 assignable parameters). A "
-				"layout has a hardware type and pages of cells; a cell has a label (long, short of at most 8 "
-				"characters and tiny of at most 4), a knob and switches, each control a parameter id or null for none, "
-				"its type (knob: standard, toggleSwitch, ledRing, ledRingCounterClockwise, centerWidth, centerNeutral "
-				"or singleDot; switch: momentary, increasingStepwise, decreasingStepwise, increasingStepwiseCycle, "
-				"decreasingStepwiseCycle or smartSwitch), invert and hideWhenInactive. A page has at most 8 cells and "
-				"a cell at most 8 switches. The layouts are saved globally in the settings folder, by plugin id, not "
-				"in the project.",
+				"the plugin's remote control pages for the device, or else its assignable parameters in pages of 8, "
+				"at most 32 pages, with long labels cut at 128 characters). A layout has a hardware type and pages of "
+				"cells; a cell has a label (long, short of at most 8 characters and tiny of at most 4), a knob and "
+				"switches, each control a parameter id or null for none, its type (knob: standard, toggleSwitch, "
+				"ledRing, ledRingCounterClockwise, centerWidth, centerNeutral or singleDot; switch: momentary, "
+				"increasingStepwise, decreasingStepwise, increasingStepwiseCycle, decreasingStepwiseCycle or "
+				"smartSwitch), invert and hideWhenInactive. A page has at most 8 cells and a cell at most 8 switches. "
+				"The layouts are saved globally in the settings folder, by plugin id, not in the project. No "
+				"controller reads the layouts yet.",
 				objectSchema({{"slot", idSchema()}}, {"slot"}), result, true},
 			[editor, &model](CommandContext& context)
 			{ return stateOf(model, *editor, findEditorSlot(model, context.parameters())); });
@@ -331,15 +371,17 @@ namespace gnubase::engine::midi
 			{"remoteControlEditor.set", 1,
 				"Saves the plugin's Remote Control Editor layouts (see remoteControlEditor.get; Apply Current Layout, "
 				"reference manual p. 1084) and replaces the layouts saved for the plugin; an empty layouts list "
-				"removes them, so that the factory layouts apply again. Each assigned parameter must be one of the "
-				"plugin's assignable parameters, which the slot provides now. Emits remoteControlEditor.changed with "
-				"plugin and layouts, and returns the state as remoteControlEditor.get does.",
+				"removes them, so that remoteControlEditor.get returns the factory layouts again. Each assigned "
+				"parameter must be one of the plugin's assignable parameters or one that the plugin's saved layouts "
+				"already have, which keeps hidden or dropped parameters assigned. No controller reads the layouts "
+				"yet. Emits remoteControlEditor.changed with plugin and layouts, and returns the state as "
+				"remoteControlEditor.get does.",
 				objectSchema({{"slot", idSchema()}, {"layouts", layoutsSchema()}}, {"slot", "layouts"}), result, false},
 			[editor, &model](CommandContext& context)
 			{
 				const EditorSlot slot = findEditorSlot(model, context.parameters());
 				const Json& layouts = context.parameters().at("layouts");
-				checkAssignments(layouts, assignableParameters(model.project(), slot));
+				checkAssignments(layouts, layoutsOf(*editor, slot.plugin), assignableParameters(model.project(), slot));
 				editor->modify("remoteControlEditor.layouts",
 					[&](const Json& saved)
 					{
@@ -359,9 +401,9 @@ namespace gnubase::engine::midi
 			{"remoteControlEditor.reset", 1,
 				"Goes back to the default factory layouts (Get Default Factory Layout, reference manual p. 1084): "
 				"removes the plugin's saved layouts, or with hardware only the saved layout for that hardware type, so "
-				"that the factory layouts of remoteControlEditor.get apply again. Emits remoteControlEditor.changed "
-				"with plugin and layouts when the saved layouts changed, and returns the state as "
-				"remoteControlEditor.get does.",
+				"that remoteControlEditor.get returns the factory layouts again. No controller reads the layouts yet. "
+				"Emits remoteControlEditor.changed with plugin and layouts when the saved layouts changed, and returns "
+				"the state as remoteControlEditor.get does.",
 				objectSchema(
 					{{"slot", idSchema()}, {"hardware", {{"type", "string"}, {"enum", hardwareIds()}}}}, {"slot"}),
 				result, false},

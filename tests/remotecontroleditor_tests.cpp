@@ -6,13 +6,21 @@
 #include "engine/engine.h"
 #include "testutils/testutils.h"
 
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "engine/plugins/pluginmanager.h"
+#include "pluginhost/testformat.h"
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -89,6 +97,59 @@ namespace
 			cell("", "", "", control(Json(nullptr), "standard"), Json::array({control(Json(nullptr), "smartSwitch")})));
 		return {{"hardware", "mackieControl"}, {"pages", Json::array({Json{{"cells", std::move(cells)}}})}};
 	}
+
+	Json reportedParameter(uint32_t id, const std::string& name, bool hidden = false)
+	{
+		return {{"id", id}, {"name", name}, {"module", ""}, {"unit", ""}, {"minimum", 0.0}, {"maximum", 1.0},
+			{"default", 0.0}, {"stepCount", 0}, {"stepped", false}, {"automatable", true}, {"hidden", hidden},
+			{"readOnly", false}, {"value", 0.5}};
+	}
+
+	bool listsParameter(const Json& state, uint32_t id)
+	{
+		for (const Json& each : state.at("parameters"))
+			if (each.at("id") == id)
+				return true;
+		return false;
+	}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+	void registerTestPlugin(Engine& engine, const std::string& name, const char* feature)
+	{
+		gnubase::plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {feature};
+		engine.pluginManager().noteLoaded({"test:" + name, "", "GNUbase"}, descriptor);
+	}
+
+	bool until(const std::function<bool()>& condition, std::chrono::milliseconds timeout = std::chrono::seconds(30))
+	{
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			if (condition())
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return condition();
+	}
+
+	Json parameterNamed(Client& client, ObjectId channel, const std::string& name)
+	{
+		const Json listed = run(client, "parameter.list", {{"channel", channel}});
+		if (!listed.is_object() || !listed.contains("parameters") || !listed.at("parameters").is_array())
+			return {};
+		for (const Json& each : listed.at("parameters"))
+			if (each.is_object() && each.value("name", std::string()) == name)
+				return each;
+		return {};
+	}
+#endif
 }
 
 TEST_CASE("remoteControlEditor.get describes a plugin's parameters and its factory layout", "[unit]")
@@ -216,3 +277,160 @@ TEST_CASE("remoteControlEditor.set saves layouts, checks them and reset goes bac
 		CHECK(cleared.at("layouts").empty());
 	}
 }
+
+TEST_CASE("the factory layout pages through every parameter and goes through set", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Json added = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	const Json state = run(client, "remoteControlEditor.get", {{"slot", slot}});
+	const Json& parameters = state.at("parameters");
+	REQUIRE(parameters.size() > 8);
+	const Json& pages = state.at("factory")[0].at("pages");
+	REQUIRE(pages.size() == (parameters.size() + 7) / 8);
+	for (size_t index = 0; index < pages.size(); ++index)
+	{
+		const Json& cells = pages[index].at("cells");
+		REQUIRE(cells.size() == 8);
+		for (size_t cellIndex = 0; cellIndex < cells.size(); ++cellIndex)
+		{
+			const size_t at = index * 8 + cellIndex;
+			if (at < parameters.size())
+			{
+				CHECK(cells[cellIndex].at("knob").at("parameter") == parameters[at].at("id"));
+				CHECK(cells[cellIndex].at("label").at("long") == parameters[at].at("name"));
+			}
+			else
+			{
+				CHECK(cells[cellIndex].at("knob").at("parameter").is_null());
+				CHECK(cells[cellIndex].at("label").at("long") == "");
+			}
+		}
+	}
+	const Json layout = state.at("factory")[0];
+	const Json saved = run(client, "remoteControlEditor.set", {{"slot", slot}, {"layouts", Json::array({layout})}});
+	CHECK(saved.at("layouts") == Json::array({layout}));
+}
+
+TEST_CASE("the factory layout stays within the editor's schema limits", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Plugin plugin(client);
+	Json reported = Json::array();
+	for (uint32_t index = 0; index < 1024; ++index)
+		reported.push_back(
+			reportedParameter(100 + index, index == 0 ? std::string(140, 'x') : "P" + std::to_string(index)));
+	run(client, "plugin.parameters", {{"slots", {{{"slot", plugin.slot}, {"parameters", reported}}}}});
+	const Json state = run(client, "remoteControlEditor.get", {{"slot", plugin.slot}});
+	const Json& pages = state.at("factory")[0].at("pages");
+	REQUIRE(pages.size() == 32);
+	// The built-in gain and pan come first; the long reported name is the third parameter.
+	const Json& third = pages[0].at("cells")[2];
+	CHECK(third.at("label").at("long") == std::string(128, 'x'));
+	CHECK(third.at("knob").at("parameter") == 100);
+	// The last page's last cell is the 256th parameter: the 254th reported one.
+	CHECK(pages.back().at("cells")[7].at("knob").at("parameter") == 353);
+	const Json layout = state.at("factory")[0];
+	const Json saved =
+		run(client, "remoteControlEditor.set", {{"slot", plugin.slot}, {"layouts", Json::array({layout})}});
+	CHECK(saved.at("layouts") == Json::array({layout}));
+}
+
+TEST_CASE("remoteControlEditor.set keeps assignments to parameters that become hidden or go", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const Plugin plugin(client);
+	const auto post = [&](const Json& parameters)
+	{ run(client, "plugin.parameters", {{"slots", {{{"slot", plugin.slot}, {"parameters", parameters}}}}}); };
+	const auto state = [&] { return run(client, "remoteControlEditor.get", {{"slot", plugin.slot}}); };
+
+	Json savedLayout = layoutFor(client, plugin);
+	savedLayout["pages"][0]["cells"][0]["knob"]["parameter"] = 100;
+	savedLayout["pages"][0]["cells"][0]["label"]["long"] = "Extra";
+	post(Json::array({reportedParameter(100, "Extra")}));
+	REQUIRE(listsParameter(state(), 100));
+	const Json saved =
+		run(client, "remoteControlEditor.set", {{"slot", plugin.slot}, {"layouts", Json::array({savedLayout})}});
+	CHECK(saved.at("layouts") == Json::array({savedLayout}));
+
+	// Hidden: changing a label keeps the assignment.
+	post(Json::array({reportedParameter(100, "Extra", true)}));
+	CHECK(!listsParameter(state(), 100));
+	Json renamed = savedLayout;
+	renamed["pages"][0]["cells"][0]["label"]["long"] = "Hidden";
+	const Json hiddenSaved =
+		run(client, "remoteControlEditor.set", {{"slot", plugin.slot}, {"layouts", Json::array({renamed})}});
+	CHECK(hiddenSaved.at("layouts") == Json::array({renamed}));
+	CHECK(hiddenSaved.at("layouts")[0]["pages"][0]["cells"][0]["knob"]["parameter"] == 100);
+
+	// Gone: a parameter the plugin no longer reports keeps its assignment too.
+	post(Json::array());
+	CHECK(!listsParameter(state(), 100));
+	Json renamedAgain = renamed;
+	renamedAgain["pages"][0]["cells"][0]["label"]["long"] = "Gone";
+	const Json goneSaved =
+		run(client, "remoteControlEditor.set", {{"slot", plugin.slot}, {"layouts", Json::array({renamedAgain})}});
+	CHECK(goneSaved.at("layouts") == Json::array({renamedAgain}));
+
+	// A parameter the saved layouts don't have is still refused.
+	post(Json::array({reportedParameter(101, "New", true)}));
+	Json bad = renamedAgain;
+	bad["pages"][0]["cells"][1]["knob"]["parameter"] = 101;
+	CHECK_THAT(reject(client, "remoteControlEditor.set", {{"slot", plugin.slot}, {"layouts", Json::array({bad})}}),
+		ContainsSubstring("101"));
+	CHECK(state().at("layouts") == Json::array({renamedAgain}));
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("remoteControlEditor reads a hosted instrument by its channel and uses its remote control page for factory",
+	"[integration]")
+{
+	Engine engine;
+	engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/,
+									  gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	registerTestPlugin(engine, "remotepage", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	const Json added = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = added.at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:remotepage"}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+	REQUIRE(until([&] { return !parameterNamed(client, channel, "Gamma").is_null(); }));
+
+	const Json state = run(client, "remoteControlEditor.get", {{"slot", channel}});
+	CHECK(state.at("plugin") == "test:remotepage");
+	CHECK(!state.at("name").get<std::string>().empty());
+	// The page for the device is the factory page; the preset page is left out, and an unused control is an empty
+	// cell.
+	const Json& factory = state.at("factory");
+	REQUIRE(factory.size() == 1);
+	const Json& pages = factory[0].at("pages");
+	REQUIRE(pages.size() == 1);
+	const Json& cells = pages[0].at("cells");
+	REQUIRE(cells.size() == 8);
+	CHECK(cells[0].at("label").at("long") == "Gamma");
+	CHECK(cells[0].at("knob") == control(3, "standard"));
+	CHECK(cells[1].at("label").at("long") == "");
+	CHECK(cells[1].at("knob") == control(Json(nullptr), "standard"));
+	CHECK(cells[2].at("label").at("long") == "Alpha");
+	CHECK(cells[2].at("knob") == control(1, "standard"));
+	for (size_t index = 3; index < cells.size(); ++index)
+	{
+		CHECK(cells[index].at("label").at("long") == "");
+		CHECK(cells[index].at("knob").at("parameter").is_null());
+	}
+	const Json saved =
+		run(client, "remoteControlEditor.set", {{"slot", channel}, {"layouts", Json::array({factory[0]})}});
+	CHECK(saved.at("layouts") == Json::array({factory[0]}));
+}
+#endif
