@@ -136,20 +136,18 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 	app.appUi().showProject();
 	step(app);
 	size_t withKeys = 0;
-	for (Rml::Element* menu : all(app, "menu"))
+	// All open at once, so that one layout does for all of them, submenus included, which show beside their item. An
+	// item with a submenu can be hidden until its menu has a use for it, such as Assign to Modulator (#187).
+	const Rml::ElementList menus = all(app, "menu");
+	for (Rml::Element* menu : menus)
 	{
-		// Open with the menus it is in, as a submenu shows beside its item.
-		std::vector<Rml::Element*> with{menu};
-		while (with.back()->GetParentNode() != nullptr)
-			with.push_back(with.back()->GetParentNode());
-		const auto open = [&with](bool shown)
-		{
-			for (Rml::Element* each : with)
-				if (each->GetTagName() == "menu")
-					each->SetClass("open", shown);
-		};
-		open(true);
-		app.main().context().Update();
+		menu->SetClass("open", true);
+		if (Rml::Element* item = menu->GetParentNode(); item != nullptr && item->GetTagName() == "menuitem")
+			item->SetClass("hidden", false);
+	}
+	app.main().context().Update();
+	for (const Rml::Element* menu : menus)
+	{
 		for (int i = 0; i < menu->GetNumChildren(); ++i)
 		{
 			Rml::Element& item = *menu->GetChild(i);
@@ -169,8 +167,9 @@ TEST_CASE("every menu is wide enough for its labels, a gap and their keys (#3164
 						item.GetAbsoluteOffset(Rml::BoxArea::Border).y + item.GetBox().GetSize().y);
 				}
 		}
-		open(false);
 	}
+	for (Rml::Element* menu : menus)
+		menu->SetClass("open", false);
 	CHECK(withKeys > 50);
 	// The submenu of the ticket, for a look.
 	app.ui().click(

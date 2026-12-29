@@ -110,6 +110,7 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Mod+M | `window.markers` (the app's) | Open Markers |
 | Mod+T | `window.tempoTrack` (the app's) | Open Tempo Track Editor ([tempo-track.md](tempo-track.md)) |
 | F7 | `window.offlineProcessing` (the app's) | Open/Close Offline Processing window ([offline-processing.md](offline-processing.md)) |
+| F8 | `window.videoPlayer` (the app's) | Open/Close Video Player ([video.md](video.md)) |
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 
