@@ -1477,6 +1477,7 @@ namespace
 
 	void click(test::UiApp& app, const std::string& selector, int count = 1)
 	{
+		INFO("click " << selector);
 		REQUIRE(app.waitUntil([&app, &selector] { return shown(app, selector); }));
 		app.ui().click(std::nullopt, {selector, 0, std::nullopt}, gnubase::ui::MouseButton::Left, count, {});
 		app.shell().step(std::chrono::milliseconds(0));
@@ -3347,6 +3348,9 @@ TEST_CASE("a file that can't be deleted with a discarded project shows before an
 	REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
 	// The empty project between keeps the busses, whose ports the device doesn't have: Missing Ports doesn't ask yet.
 	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 2}});
+	// The new project and the new device make the app look for missing ports: it has to be done before there are some.
+	settle(app);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().binding().waiting("audio.ports") == 0; }));
 	const Json busses = app.call("project.get").at("busses");
 	REQUIRE(!busses.empty());
 	app.call("bus.set", {{"bus", busses.at(0).at("id")}, {"ports", {"Studio 1", "Studio 2"}}});
