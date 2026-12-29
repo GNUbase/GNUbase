@@ -556,6 +556,42 @@ TEST_CASE("a MIDI Remote mapping to a plug-in parameter shows its name after the
 			{"target", {{"type", "parameter"}, {"channel", 0}, {"target", pluginTarget}}}});
 	REQUIRE(window.app.waitUntil(
 		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: " + name; }));
+	// Every step of a gesture sends history.changed, so the panel reads the project again while the fader moves. The
+	// mapped plug-in parameter keeps its name throughout, not only once parameter.list has answered.
+	for (int changed = 0; changed < 4; ++changed)
+	{
+		window.call(
+			"parameter.set", {{"channel", channel}, {"target", {{"type", "volume"}}}, {"value", -3.0 - changed}});
+		for (int frame = 0; frame < 6; ++frame)
+		{
+			window.step();
+			CHECK(window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: " + name);
+		}
+	}
+}
+
+TEST_CASE("the MIDI Remote surface follows the lower zone's splitter", "[ui]")
+{
+	Window window;
+	window.open();
+	window.call("controllerSurface.define",
+		surface("Mini",
+			{placedControl("Knob", "knob", "cc", 7, 0.0, 0.0, 1.0, 1.0),
+				placedControl("Fader", "fader", "cc", 8, 1.0, 0.0, 1.0, 1.0)},
+			Json::array({{{"name", "Mix"}, {"mappings", Json::object()}}})));
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Mini"; }));
+	window.step();
+	REQUIRE(window.elements(".midi-control").size() == 2);
+	const double before = window.box(".midi-control[control=\"Knob\"]").at("width").get<double>();
+	REQUIRE(before > 0.0);
+	const Json splitter = window.box("splitter[for=lower]");
+	REQUIRE(splitter.at("height").get<int>() > 0);
+	const ui::Point at{splitter.at("x").get<int>() + (splitter.at("width").get<int>() / 2),
+		splitter.at("y").get<int>() + (splitter.at("height").get<int>() / 2)};
+	window.app.ui().drag(std::nullopt, {"", 0, at}, {"", 0, ui::Point{at.x, at.y - 30}});
+	window.step();
+	const double after = window.box(".midi-control[control=\"Knob\"]").at("width").get<double>();
+	CHECK(after > before + 1.0);
 }
 
 TEST_CASE("the MIDI Remote tab has no untranslated text in pseudo mode", "[ui]")

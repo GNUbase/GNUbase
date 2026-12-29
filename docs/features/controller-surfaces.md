@@ -125,7 +125,8 @@ The project window's lower zone has a MIDI Remote tab, `ui::MidiRemotePanel` in 
 - **The surface.** The selected controller's controls are drawn at the places that their `x`, `y`, `width` and `height`
   give them, or in a grid when the script gives none, each with its name and the function that the active mapping page
   maps to it. The places can be in any unit: zoom 1 shows the whole surface in the tab, which is also how a controller
-  first shows, and the zoom limits are relative to that. A control that moved is marked, and so is the one under the
+  first shows, and the zoom limits are relative to that. The surface is fitted to the tab again whenever its size
+  changes, such as when the lower zone's splitter moves. A control that moved is marked, and so is the one under the
   mouse. Small controls stay within their places, so the gap and the 12 dp minimum size don't make them overlap. A
   mapping with a parameter target shows the channel and the parameter's name, a command the command's description and
   a page its number or Next Page and Previous Page.
@@ -169,4 +170,5 @@ folder, a failing one, the sandbox and a reload. `tests/studiosetup_tests.cpp` c
 command. `tests/midiremote_ui_tests.cpp` covers the MIDI Remote tab: the surface's controls and mappings in any unit,
 the info line's controller and page selection, the overview and its incoming indicator, the last touched and hovered
 controls and their value, the info line's sections and context menu, zoom and Fit, a mapping to an inserted plug-in's
-parameter, the scripting tools, opening it in a separate window, and that it has no untranslated text in pseudo mode.
+parameter that keeps its name while channel parameters change, the surface following the lower zone's splitter, the
+scripting tools, opening it in a separate window, and that it has no untranslated text in pseudo mode.

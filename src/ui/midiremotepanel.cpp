@@ -31,6 +31,25 @@ namespace gnubase::ui
 
 	namespace
 	{
+		class MidiRemoteFrame final : public Rml::Element
+		{
+		public:
+			explicit MidiRemoteFrame(const Rml::String& tag) : Rml::Element(tag) {}
+
+			void setOnResize(std::function<void()> onResize) { m_onResize = std::move(onResize); }
+
+		protected:
+			void OnResize() override
+			{
+				Rml::Element::OnResize();
+				if (m_onResize)
+					m_onResize();
+			}
+
+		private:
+			std::function<void()> m_onResize;
+		};
+
 		// The gap between controls and the smallest size a control may take, in dp; a control never grows past its
 		// place in the surface, so small controls don't overlap. Zoom 1 shows the whole surface in the tab; the zoom
 		// limits are relative to that, and g_fallbackUnit is used until the tab has a size.
@@ -177,7 +196,7 @@ namespace gnubase::ui
 		std::string panelRml()
 		{
 			return R"(
-<div class="midi-remote-panel">
+<midi-remoteframe class="midi-remote-panel">
 	<div class="midi-remote-info-line" data-i18n-help="help.midiRemote.infoLine" help-link="controller-surfaces.md" sections="midiRemoteInfoLine" contextmenu="midi-remote-info-setup">
 		<div class="midi-remote-section" section="overview" data-i18n-label="midiRemote.section.overview">
 			<button class="icon-only" action="overview" data-i18n-title="midiRemote.overview" data-i18n-help="help.midiRemote.overview"><svg class="icon" src="../icons/general-menu.svg"/></button>
@@ -225,7 +244,7 @@ namespace gnubase::ui
 			<div class="midi-empty" data-i18n="midiRemote.noSurfaces"></div>
 		</div>
 	</div>
-</div>)";
+</midi-remoteframe>)";
 		}
 	}
 
@@ -237,7 +256,8 @@ namespace gnubase::ui
 	{
 		root.SetInnerRML(panelRml());
 		localize(root, m_strings);
-		m_root = root.GetFirstChild()->GetObserverPtr();
+		Rml::Element* content = root.GetFirstChild();
+		m_root = content != nullptr ? content->GetObserverPtr() : nullptr;
 		if (m_root)
 		{
 			m_root->AddEventListener(Rml::EventId::Click, this);
@@ -245,6 +265,13 @@ namespace gnubase::ui
 			m_root->AddEventListener(Rml::EventId::Mouseover, this);
 			m_root->AddEventListener(Rml::EventId::Keydown, this);
 		}
+		if (auto* frame = dynamic_cast<MidiRemoteFrame*>(content))
+			frame->setOnResize(
+				[this, alive = std::weak_ptr<bool>(m_alive)]
+				{
+					if (!alive.expired())
+						fitSurface();
+				});
 		if (Rml::ElementDocument* document = root.GetOwnerDocument())
 		{
 			m_document = document->GetObserverPtr();
@@ -350,8 +377,8 @@ namespace gnubase::ui
 			if (const auto channel = track.value("channel", uint64_t{0}); channel != 0)
 				channels.push_back({channel});
 		// A project change may add or remove a plug-in or an instrument, whose parameter names the channel didn't have
-		// when parameter.list was read.
-		m_parameters.clear();
+		// when parameter.list was read. Ask again, but keep the names shown until the answer arrives, so that the
+		// history.changed of every gesture doesn't make mapped parameters flicker.
 		m_parametersAsked.clear();
 		m_channels = std::move(channels);
 		render();
@@ -359,7 +386,7 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::ensureParameters(uint64_t channel)
 	{
-		if (m_parameters.find(channel) != m_parameters.end() || !m_parametersAsked.insert(channel).second)
+		if (!m_parametersAsked.insert(channel).second)
 			return;
 		m_binding.send("parameter.list", {{"channel", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive), channel](const engine::Result& result)
@@ -861,6 +888,14 @@ namespace gnubase::ui
 			std::max(0.0, (body->GetClientHeight() / ratio) - (2.0 * g_padding))};
 	}
 
+	void MidiRemotePanel::fitSurface()
+	{
+		const std::pair<double, double> available = availableSize();
+		if (available.first <= 0.0 || available.second <= 0.0 || available == m_fittedSize)
+			return;
+		renderSurface();
+	}
+
 	void MidiRemotePanel::requestSurfaceFit()
 	{
 		if (m_layoutWatch || !m_root)
@@ -1069,5 +1104,10 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void registerMidiRemotePanel(RmlUi& rmlui)
+	{
+		rmlui.registerElement<MidiRemoteFrame>("midi-remoteframe");
 	}
 }

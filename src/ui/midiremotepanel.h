@@ -28,6 +28,7 @@ namespace Rml
 namespace gnubase::ui
 {
 	class KeyCommands;
+	class RmlUi;
 
 	// The MIDI Remote tab in the project window's lower zone (#193, docs/features/controller-surfaces.md, reference
 	// manual pp. 1014-1018): the surfaces that the scripts in the controllers folder define, and the MIDI Remote info
@@ -76,6 +77,7 @@ namespace gnubase::ui
 		void showTouchedText();
 		void updateIncoming();
 		void clearIncoming();
+		void fitSurface();
 		void requestSurfaceFit();
 		std::pair<double, double> availableSize() const;
 		void selectSurface(const std::string& id);
@@ -126,4 +128,8 @@ namespace gnubase::ui
 		std::vector<Subscription> m_subscriptions;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
+
+	// The panel's root element, which tells the panel when the tab's own size changes, such as when the lower zone's
+	// splitter moves.
+	void registerMidiRemotePanel(RmlUi& rmlui);
 }
