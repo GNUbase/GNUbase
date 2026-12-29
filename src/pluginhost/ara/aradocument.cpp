@@ -75,44 +75,44 @@ namespace gnubase::pluginhost::ara
 		}
 	}
 
-	static bool validMusicalContent(const plugin::MusicalContent& content)
-	{
-		if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch))
-			return false;
-		for (size_t i = 0; i < content.tempo.size(); ++i)
-		{
-			const plugin::MusicalTempoEntry& entry = content.tempo[i];
-			if (!std::isfinite(entry.seconds) || !std::isfinite(entry.quarters))
-				return false;
-			if (i > 0 &&
-				(entry.seconds <= content.tempo[i - 1].seconds || entry.quarters <= content.tempo[i - 1].quarters))
-				return false;
-		}
-		if (content.tempo.front().quarters != 0.0)
-			return false;
-		if (content.bars.empty() || content.bars.front().quarters != 0.0)
-			return false;
-		for (size_t i = 0; i < content.bars.size(); ++i)
-		{
-			const plugin::MusicalBarSignature& bar = content.bars[i];
-			if (bar.numerator <= 0 || bar.denominator <= 0 || !std::isfinite(bar.quarters))
-				return false;
-			if (i > 0 && bar.quarters <= content.bars[i - 1].quarters)
-				return false;
-		}
-		for (size_t i = 0; i < content.keys.size(); ++i)
-			if (!std::isfinite(content.keys[i].quarters) ||
-				(i > 0 && content.keys[i].quarters <= content.keys[i - 1].quarters))
-				return false;
-		for (size_t i = 0; i < content.chords.size(); ++i)
-			if (!std::isfinite(content.chords[i].quarters) ||
-				(i > 0 && content.chords[i].quarters <= content.chords[i - 1].quarters))
-				return false;
-		return true;
-	}
-
 	namespace
 	{
+		bool validMusicalContent(const plugin::MusicalContent& content)
+		{
+			if (content.tempo.size() < 2 || !(content.concertPitch > 0.0f) || !std::isfinite(content.concertPitch))
+				return false;
+			for (size_t i = 0; i < content.tempo.size(); ++i)
+			{
+				const plugin::MusicalTempoEntry& entry = content.tempo[i];
+				if (!std::isfinite(entry.seconds) || !std::isfinite(entry.quarters))
+					return false;
+				if (i > 0 &&
+					(entry.seconds <= content.tempo[i - 1].seconds || entry.quarters <= content.tempo[i - 1].quarters))
+					return false;
+			}
+			if (content.tempo.front().quarters != 0.0)
+				return false;
+			if (content.bars.empty() || content.bars.front().quarters != 0.0)
+				return false;
+			for (size_t i = 0; i < content.bars.size(); ++i)
+			{
+				const plugin::MusicalBarSignature& bar = content.bars[i];
+				if (bar.numerator <= 0 || bar.denominator <= 0 || !std::isfinite(bar.quarters))
+					return false;
+				if (i > 0 && bar.quarters <= content.bars[i - 1].quarters)
+					return false;
+			}
+			for (size_t i = 0; i < content.keys.size(); ++i)
+				if (!std::isfinite(content.keys[i].quarters) ||
+					(i > 0 && content.keys[i].quarters <= content.keys[i - 1].quarters))
+					return false;
+			for (size_t i = 0; i < content.chords.size(); ++i)
+				if (!std::isfinite(content.chords[i].quarters) ||
+					(i > 0 && content.chords[i].quarters <= content.chords[i - 1].quarters))
+					return false;
+			return true;
+		}
+
 		// The content reader of one ARA content type, built when the plugin asks for it.
 		struct ContentReader
 		{
@@ -505,7 +505,8 @@ namespace gnubase::pluginhost::ara
 			{
 				m_onPlayback(play);
 			}
-			catch (...) // NOLINT(bugprone-empty-catch): the callback is noexcept; a failed request leaves the transport
+			// NOLINTNEXTLINE(bugprone-empty-catch): the callback is noexcept; a failed request leaves the transport
+			catch (...)
 			{
 			}
 		}

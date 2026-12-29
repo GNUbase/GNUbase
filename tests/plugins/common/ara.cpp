@@ -288,8 +288,8 @@ namespace gnubase::testplugins
 						}
 					}
 				}
-				catch (
-					...) // NOLINT(bugprone-empty-catch): the callback is noexcept; the observed content stays as it was
+				// NOLINTNEXTLINE(bugprone-empty-catch): the callback is noexcept; the observed content stays as it was
+				catch (...)
 				{
 				}
 			}
