@@ -7,6 +7,7 @@
 #include "platform/hosttime.h"
 #include "platform/midi/dummyport.h"
 #include "scripting/controllerscripts.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -606,9 +607,13 @@ TEST_CASE("a controller surface finds its MIDI ports, takes their messages and s
 	device.backend->removeLoopback("Mini Out");
 	run(client, "midi.refresh");
 	CHECK(run(client, "controllerSurface.list").at("surfaces")[0].at("connected") == false);
-	device.backend->addLoopback("Mini In");
-	device.backend->addLoopback("Mini Out");
-	device.listen();
+	gnubase::test::whileCommandsHeld(*device.engine,
+		[&]
+		{
+			device.backend->addLoopback("Mini In");
+			device.backend->addLoopback("Mini Out");
+			device.listen();
+		});
 	run(client, "midi.refresh");
 	CHECK(device.shown().size() == 3);
 	device.send(0xB0, 7, 0);
