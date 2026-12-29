@@ -958,7 +958,13 @@ namespace gnubase::engine
 		m_streamer->close(voice->stream); // the audio thread may still read it until the next table
 	}
 
-	void Playback::cue(const Cue& cue)
+	void Playback::setReadAhead(std::map<ObjectId, ReadAhead> channels)
+	{
+		const std::scoped_lock lock(m_mutex);
+		m_readAhead = std::move(channels);
+	}
+
+	void Playback::cue(const Cue& everyTrack)
 	{
 		const std::scoped_lock lock(m_mutex);
 		const uint64_t now = m_block.load(std::memory_order_acquire);
@@ -1012,15 +1018,65 @@ namespace gnubase::engine
 					mine.push_back(i);
 			// A voice the audio thread is reading from stays where it is: while playing, and for an exact cue while
 			// playback plays on elsewhere until it goes there (playsOn).
-			const bool playsOn = !cue.playing && cue.playsOn >= 0;
+			const Playlist& playlist = *track.playlist;
+			const bool playsOn = !everyTrack.playing && everyTrack.playsOn >= 0;
 			std::vector<bool> reading(m_voices.size(), false);
 			for (const size_t i : mine)
-				reading[i] = (cue.playing || playsOn) && states[i].started && states[i].lastBlock + 2 > now;
+				reading[i] = (everyTrack.playing || playsOn) && states[i].started && states[i].lastBlock + 2 > now;
+
+			// A track that reads ahead of the audio thread (#1866) is cued from where it has got to: what it has read
+			// past needs no voice any more. It goes no further than the voices are there, so the entry it stops at gets
+			// one exactly there, and the voice it reads on from stays, however long it has waited for the audio thread.
+			Cue cue = everyTrack;
+			time::Samples readsAt = everyTrack.playing ? everyTrack.position : everyTrack.playsOn;
+			if (const auto source = m_readAhead.find(track.channel); source != m_readAhead.end() &&
+				(everyTrack.playing || playsOn) && (cue.arranger == nullptr || !cue.arranger->plays()))
+			{
+				const time::Samples got = source->second.position();
+				// Its voices read on from there, or from a block further while it is still processing that block: one
+				// for each entry, the one read last. Those of earlier entries that play the same part of the clip may
+				// have ended at the same frame.
+				const time::Samples read = got + source->second.block;
+				std::vector<bool> given(m_voices.size(), false);
+				for (size_t l = 0; got >= 0 && l < playlist.layers.size(); ++l)
+				{
+					const PlaylistLayer& layer = playlist.layers[l];
+					auto entry = std::upper_bound(layer.begin(), layer.end(), got,
+						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
+					for (; entry != layer.end() && entry->start <= read; ++entry)
+					{
+						const auto readsOn = [&](size_t i)
+						{
+							const time::Samples at = entry->start + (states[i].next - entry->frame);
+							return states[i].started && !given[i] && m_voices[i]->media == entry->media &&
+								((at == got && entry->start <= got) || (at == read && read < entry->end));
+						};
+						size_t last = m_voices.size();
+						for (const size_t i : mine)
+							if (readsOn(i) && (last == m_voices.size() || states[i].lastBlock > states[last].lastBlock))
+								last = i;
+						if (last == m_voices.size())
+							continue;
+						given[last] = true;
+						reading[last] = true;
+					}
+				}
+				if (got > readsAt && got - readsAt <= source->second.most)
+				{
+					Cue from = everyTrack;
+					from.position = readsAt;
+					readsAt = ahead(from, got - readsAt); // along the path: past a jump it has got to
+					if (cue.playing)
+					{
+						cue.position = readsAt;
+						cue.starting = true;
+					}
+				}
+			}
 			std::vector<bool> taken = reading;
 			std::vector<bool> claimed(m_voices.size(), false); // has one of the entries at the cursor
 
 			std::vector<Point> unmet;
-			const Playlist& playlist = *track.playlist;
 			const auto slack = static_cast<time::Samples>(m_sampleRate / 10.0);
 			// Keeps a free voice that waits at the point, unread since its cue, if there is one.
 			const auto keepWaiting = [&](const Point& point)
@@ -1042,13 +1098,19 @@ namespace gnubase::engine
 			// yet, as where a locate still waits for the audio thread: the exact cue gets others.
 			if (playsOn)
 			{
-				for (const PlaylistLayer& layer : playlist.layers)
+				const auto keepAt = [&](time::Samples position)
 				{
-					if (const PlaylistEntry* at = entryAt(layer, cue.playsOn))
-						keepWaiting({at->media, at->frame + (cue.playsOn - at->start)});
-				}
+					for (const PlaylistLayer& layer : playlist.layers)
+					{
+						if (const PlaylistEntry* at = entryAt(layer, position))
+							keepWaiting({at->media, at->frame + (position - at->start)});
+					}
+				};
+				keepAt(cue.playsOn);
+				if (readsAt != cue.playsOn)
+					keepAt(readsAt);
 				Cue onward = cue;
-				onward.position = cue.playsOn;
+				onward.position = readsAt;
 				onward.playing = true;
 				onward.window = std::max(cue.window, 5 * slack);
 				onward.enter = -1;
@@ -1282,14 +1344,17 @@ namespace gnubase::engine
 		return total;
 	}
 
-	void Playback::beginBlock() noexcept
+	void Playback::beginBlock(bool renew) noexcept
 	{
 		m_block.fetch_add(1, std::memory_order_acq_rel);
-		m_table = &m_tables.acquire();
+		if (renew)
+			m_table = &m_tables.acquire();
 	}
 
-	void Playback::endBlock() noexcept
+	void Playback::endBlock(bool keep) noexcept
 	{
+		if (keep)
+			return;
 		m_tables.release();
 		m_table = nullptr;
 	}
@@ -1347,6 +1412,31 @@ namespace gnubase::engine
 			return nullptr;
 		lead = soonestNext - frame;
 		return soonest;
+	}
+
+	bool Playback::canRead(
+		ObjectId channel, ObjectId media, time::Samples first, time::Samples last, size_t others) const noexcept
+	{
+		if (m_table == nullptr)
+			return false;
+		const auto& voices = m_table->voices;
+		auto voice = std::lower_bound(voices.begin(), voices.end(), channel,
+			[](const std::shared_ptr<Voice>& v, ObjectId id) { return v->channel < id; });
+		size_t found = 0;
+		for (; voice != voices.end() && (*voice)->channel == channel && found <= others; ++voice)
+		{
+			const Voice& v = **voice;
+			if (v.media != media)
+				continue;
+			const uint64_t state = v.state.load(std::memory_order_acquire);
+			if (state == g_cueing || (isWaiting(state) && !v.stream->ready()))
+				continue;
+			const time::Samples next = (isWaiting(state) ? v.cueFrame : v.next).load(std::memory_order_relaxed);
+			// Reading ahead must not outrun the disk: half the buffer stays for the audio thread's own pace.
+			if (next >= first && next <= last && v.stream->load() <= 0.5)
+				++found;
+		}
+		return found > others;
 	}
 
 	bool Playback::startReading(Voice& voice, uint64_t seen, time::Samples next) const noexcept
@@ -1455,6 +1545,48 @@ namespace gnubase::engine
 				}
 			}
 		}
+	}
+
+	bool TrackPlayer::readyAhead(const graph::TransportBlock& transport) const noexcept
+	{
+		// Calls visit(entry, frame, before) for each entry in the block, with the clip's frame it plays from and how
+		// long after the segment's start, until it returns false.
+		const auto all = [&](const auto& visit)
+		{
+			for (size_t s = 0; s < transport.segmentCount; ++s)
+			{
+				const time::Samples begin = transport.segments[s].position;
+				const time::Samples end = begin + transport.segments[s].frames;
+				for (const PlaylistLayer& layer : m_playlist->layers)
+				{
+					auto entry = std::upper_bound(layer.begin(), layer.end(), begin,
+						[](time::Samples at, const PlaylistEntry& e) { return at < e.end; });
+					for (; entry != layer.end() && entry->start < end; ++entry)
+					{
+						const time::Samples start = std::max(begin, entry->start);
+						if (!visit(*entry, entry->frame + (start - entry->start), start - begin))
+							return false;
+					}
+				}
+			}
+			return true;
+		};
+		return all(
+			[&](const PlaylistEntry& entry, time::Samples frame, time::Samples before)
+			{
+				// Entries that play the clip from the same frame need a voice each. One that begins in the block may
+				// read on from the voice of an entry before it, which isn't there yet.
+				size_t others = 0;
+				all(
+					[&](const PlaylistEntry& other, time::Samples otherFrame, time::Samples /*before*/)
+					{
+						if (&other == &entry)
+							return false;
+						others += other.media == entry.media && otherFrame == frame ? 1 : 0;
+						return true;
+					});
+				return m_playback.canRead(m_channel, entry.media, frame - before, frame, others);
+			});
 	}
 
 	void TrackPlayer::play(const PlaylistEntry& entry, size_t layer, time::Samples position, time::Samples frames,

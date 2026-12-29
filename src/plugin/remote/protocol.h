@@ -22,7 +22,7 @@ namespace gnubase::plugin::remote
 {
 	// The version of these messages. Hosts refuse an engine with another version in the handshake; the IPC transport
 	// checks its own version when the host opens the connection.
-	inline constexpr uint32_t g_protocolVersion = 13;
+	inline constexpr uint32_t g_protocolVersion = 14;
 	inline constexpr uint16_t g_messageVersion = 1;
 
 	// Control messages. Every one starts with a ControlHeader.
@@ -70,6 +70,7 @@ namespace gnubase::plugin::remote
 		GuiCapture = 38,          // Reply: width, height and the pixels of the editor's frame (EditorImage)
 		OpenAudioSource = 39,     // AudioSource; Reply: 1 if the plugin took it, 0 if not. Only while inactive
 		HostMenuClosed = 40,      // popup id, chosen, action (MenuPopup::hostMenuClosed); Reply: nothing
+		GuiDock = 41,             // docked, then an EditorArea; Reply: 1 if the editor's frame is there now, 0 if not
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns

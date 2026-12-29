@@ -357,14 +357,17 @@ namespace gnubase::engine
 			bool worked = false;
 			for (const auto& stream : streams)
 			{
+				// A stop ends a pass over many streams and blocks before the next block is filled (#3228).
+				if (m_stopping.load())
+					break;
 				// Another disk thread fills it: its disk-thread state is that one's until it lets go.
 				if (stream->m_filling.exchange(true, std::memory_order_acquire))
 					continue;
-				for (size_t i = 0; i < stream->m_settings.blocks && stream->fill(); ++i)
+				for (size_t i = 0; i < stream->m_settings.blocks && !m_stopping.load() && stream->fill(); ++i)
 					worked = true;
 				stream->m_filling.store(false, std::memory_order_release);
 			}
-			if (!worked)
+			if (!worked && !m_stopping.load())
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 	}

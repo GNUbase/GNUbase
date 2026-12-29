@@ -74,6 +74,8 @@ namespace gnubase::engine
 		void registerCommands(Engine& engine, std::function<bool()> playing);
 		// For tests: sessions made from now on.
 		void setFactory(LinkFactory factory) { m_factory = std::move(factory); }
+		// Any thread: whether Ableton Link is on, whose session may move playback.
+		bool enabled() const { return m_enabled.load(std::memory_order_acquire); }
 		// The user settings link.enabled and link.startStopSync.
 		void apply(bool enabled, bool startStopSync);
 		// After every command: a new tempo of the project goes to the session, unless a newly opened project joins

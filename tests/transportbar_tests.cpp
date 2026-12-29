@@ -2436,6 +2436,88 @@ TEST_CASE("typing the position the primary time display showed during playback j
 	app.call("audio.stop");
 }
 
+TEST_CASE("the transport bar and panel show the control room's volume while it is enabled", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	showBar(app);
+	CHECK(!element(app, "#transport-bar #transport-control-room").at("visible").get<bool>());
+	app.call("controlRoom.set", {{"enabled", true}, {"level", -6.0}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	CHECK(std::stod(shows(app, "#control-room-level")) == -6.0);
+
+	// Shift makes the wheel finer: steps of 0.05 dB, each from the step before, not from a rounded field.
+	const auto level = [&] { return app.call("controlRoom.get").at("level").get<double>(); };
+	for (const double expected : {-6.05, -6.10, -6.15, -6.20})
+	{
+		INFO(expected);
+		app.ui().wheel(std::nullopt, at("#control-room-level"), 0, 1, {"shift"});
+		REQUIRE(app.waitUntil([&] { return std::abs(level() - expected) < 1e-6; }));
+		settle(app);
+	}
+
+	// A level typed is heard at once and saved.
+	type(app, "#control-room-level", "-12");
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("level") == -12.0; }));
+	const auto savedLevel = [&]
+	{ return app.call("settings.get", {{"key", "audio.controlRoom"}}).at("value").at("level").get<double>(); };
+	REQUIRE(app.waitUntil([&] { return savedLevel() == -12.0; }));
+
+	// Ctrl-click sets the level to the reference level.
+	app.call("controlRoom.set", {{"referenceLevel", -20.0}});
+	REQUIRE(app.waitUntil([&]
+		{ return std::stod(element(app, "#control-room-level").at("attributes").value("default", "0")) == -20.0; }));
+	app.ui().click(std::nullopt, at("#control-room-level"), ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return app.call("controlRoom.get").at("level") == -20.0; }));
+
+	// Show Control Room Volume in Transport Panel hides it, and showing it again brings it back.
+	app.call("settings.set", {{"key", "audio.controlRoomShowVolume"}, {"value", false}});
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	app.call("settings.set", {{"key", "audio.controlRoomShowVolume"}, {"value", true}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+
+	// The transport panel shows it too, until the control room is disabled.
+	app.ui().key(std::nullopt, "F2");
+	REQUIRE(app.appUi().transportPanel() != nullptr);
+	const ui::WindowId panel = app.appUi().transportPanel()->id();
+	REQUIRE(app.waitUntil([&] { return element(app, "#control-room-level", panel).at("visible").get<bool>(); }));
+	app.call("controlRoom.set", {{"enabled", false}});
+	REQUIRE(app.waitUntil([&] { return !element(app, "#control-room-level", panel).at("visible").get<bool>(); }));
+	REQUIRE(
+		app.waitUntil([&] { return !element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+}
+
+TEST_CASE("the control room's volume steps on from each Shift step over older answers (#569)", "[ui]")
+{
+	test::CommandHolds holds;
+	test::UiApp app({1200, 700});
+	const test::ReleaseHolds releaseHolds{holds};
+	app.engine().registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", engine::CommandInfo{}.parameters, Json::object(), false},
+		[&holds](engine::CommandContext&) { return holds.hold(); });
+	engine::Client holder(app.engine(), "holder");
+	showBar(app);
+	app.call("controlRoom.set", {{"enabled", true}, {"level", -6.0}});
+	REQUIRE(
+		app.waitUntil([&] { return element(app, "#transport-bar #control-room-level").at("visible").get<bool>(); }));
+	const auto level = [&] { return app.call("controlRoom.get").at("level").get<double>(); };
+	REQUIRE(app.waitUntil([&] { return std::stod(shows(app, "#control-room-level")) == -6.0; }));
+	settle(app);
+
+	int echoes = 0;
+	const ui::Subscription counting =
+		app.appUi().binding().on("controlRoom.changed", [&echoes](const engine::Event&) { ++echoes; });
+	size_t runs = 0;
+	turnsBetweenEchoes(app, holds, holder, runs, echoes,
+		[&app] { app.ui().wheel(std::nullopt, at("#control-room-level"), 0, 1, {"shift"}); });
+	REQUIRE(app.waitUntil([&] { return std::abs(level() - (-6.15)) < 1e-6; }));
+	settle(app);
+	CHECK(shows(app, "#control-room-level") == "-6.15");
+}
+
 TEST_CASE("the time display window shows beat counts only and changes its size", "[ui]")
 {
 	test::UiApp app({1000, 700});

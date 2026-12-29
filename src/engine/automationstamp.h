@@ -38,5 +38,8 @@ namespace gnubase::engine
 		// The value before the write, if it is known (controller input's isn't): a lane without points keeps it from
 		// the project's start up to the write (initial values).
 		std::optional<double> before;
+		// False for one write of many: the caller announces the lane once they are all written, as each announcement
+		// has all of the lane's points (#3172).
+		bool announce = true;
 	};
 }

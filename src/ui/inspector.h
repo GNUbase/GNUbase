@@ -6,6 +6,7 @@
 #include "ui/controllernames.h"
 #include "ui/devicepanels.h"
 #include "ui/enginebinding.h"
+#include "ui/extensionchoices.h"
 #include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
 
@@ -90,6 +91,12 @@ namespace gnubase::ui
 		void setOpenDevicePanel(std::function<void(const std::string& device)> open)
 		{
 			m_openDevicePanel = std::move(open);
+		}
+		// What a choice in an audio track's Select Extension (reference manual pp. 706-707) runs: with a plugin's id,
+		// "" for No Extension or g_permanentExtension for Make Extension Permanent.
+		void setExtension(std::function<void(uint64_t track, const std::string& choice)> choose)
+		{
+			m_chooseExtension = std::move(choose);
 		}
 		// What Edit Instrument beside an instrument track's instrument runs: opens the panel of the channel's.
 		void setEditInstrument(std::function<void(uint64_t channel)> edit) { m_editInstrument = std::move(edit); }
@@ -371,6 +378,8 @@ namespace gnubase::ui
 					m_openDevicePanel(device);
 			}};
 		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
+		ExtensionChoices m_extensions{m_binding, [this] { m_stale = true; }};   // an audio track's Select Extension
+		std::function<void(uint64_t track, const std::string& choice)> m_chooseExtension;
 		std::set<uint64_t> m_writing; // the automation lanes write passes run on (automation.writing)
 		std::vector<Subscription> m_writingChanged;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

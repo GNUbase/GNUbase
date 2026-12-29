@@ -492,7 +492,7 @@ TEST_CASE("the Mackie Control's MIDI input drives the mixer while the engine ren
 	Engine engine(gnubase::audio::makeBackends(), {}, std::move(midi));
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
-	run(client, "midi.ports");
+	run(client, "midi.setPort", {{"id", "Keys"}, {"input", true}, {"visible", false}}); // opened all the same
 	const auto keys = backend.openOutput("Keys");
 	const auto send = [&](uint8_t status, uint8_t channel, uint8_t data1, uint8_t data2)
 	{
