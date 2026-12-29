@@ -230,6 +230,15 @@ namespace gnubase::app
 			return html.str();
 		}
 
+		// Whether an editor view can link its cursors and zoom with the project window (reference manual p. 89): the
+		// lower zone's key, drum or audio part editor, not the list editor or the sample editor.
+		bool linksCursors(const engine::Json& view)
+		{
+			const std::string content = view.value("content", std::string("key"));
+			return view.value("open", false) && !view.value("trackLoop", false) &&
+				(content == "key" || content == "drum" || content == "audioPart");
+		}
+
 		struct ProjectPanel
 		{
 			const char* id;
@@ -256,7 +265,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 123> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 124> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -279,6 +288,10 @@ namespace gnubase::app
 				"Switches the auto-scroll of the project window, or of the focused key, drum or audio part editor, on "
 				"or off.",
 				"F"},
+			{"edit.linkProjectCursors",
+				"Links the timelines and zoom of the project window and the lower zone's key, drum or audio part "
+				"editor.",
+				nullptr},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
@@ -1050,6 +1063,19 @@ namespace gnubase::app
 		addSettingsWindow();
 		addWorkspaces();
 		addAutomationCommands();
+		m_joystickInput = std::make_unique<ui::JoystickInput>(
+			[this](const std::vector<ui::JoystickDeviceInfo>& devices)
+			{
+				engine::Json list = engine::Json::array();
+				for (const ui::JoystickDeviceInfo& device : devices)
+					list.push_back({{"id", device.id}, {"name", device.name}});
+				m_binding.sendState("joystick.devices", {{"devices", std::move(list)}});
+			},
+			[this](const std::string& device, double pan, double front, bool trigger)
+			{
+				m_binding.send(
+					"joystick.input", {{"device", device}, {"pan", pan}, {"front", front}, {"trigger", trigger}});
+			});
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1074,6 +1100,8 @@ namespace gnubase::app
 				if (scripted)
 					m_shell.requestRender(); // what documents' gnubase.on handlers changed, wherever it shows
 				bool follows = m_binding.update();
+				if (m_joystickInput)
+					m_joystickInput->poll();
 				for (auto it = m_audioFunctions.begin(); it != m_audioFunctions.end();)
 				{
 					if (!it->second.document || it->second.document->GetParentNode() == nullptr ||
@@ -1192,6 +1220,7 @@ namespace gnubase::app
 							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
+						m_binding.sendState("joystick.focus", focus);
 					}
 					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
 					if (tracks != m_recordFocus)
@@ -1383,7 +1412,11 @@ namespace gnubase::app
 					shown->setCommandRunner([this](const std::string& command, Rml::Element* zone)
 						{ m_keys.run(command, engine::Json::object(), m_main, zone); });
 					if (editor)
+					{
 						m_lowerEditor = shown;
+						shown->setLinkCursors([this] { return m_linkCursors; }, [this] { toggleLinkCursors(); },
+							[this] { lowerViewChanged(); }, [this] { followLinkedCursors(); });
+					}
 					return std::shared_ptr<void>(shown);
 				};
 			// The left zone's Editor tab: the lower zone editor's inspector sections, the key editor's Chord
@@ -3662,6 +3695,7 @@ namespace gnubase::app
 		if (root == nullptr)
 			throw std::runtime_error("the project window has no #event-display");
 		m_eventDisplay = std::make_unique<ui::EventDisplay>(m_engine, m_binding, m_projectReads, m_strings, *root);
+		m_eventDisplay->onViewChanged([this] { followLinkedCursors(); });
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
@@ -4888,6 +4922,83 @@ namespace gnubase::app
 		m_windowMenus[window.id()] = std::make_unique<ui::MainMenu>(m_keys, *m_shell.find(window.id()), *document);
 	}
 
+	void AppUi::toggleLinkCursors()
+	{
+		if (!m_linkCursors)
+		{
+			const ui::MidiEditor* lower = lowerZoneEditor();
+			if (lower == nullptr || !linksCursors(lower->view()))
+				return;
+		}
+		setLinkCursors(!m_linkCursors);
+	}
+
+	void AppUi::setLinkCursors(bool on)
+	{
+		if (m_linkCursors == on)
+			return;
+		m_linkCursors = on;
+		if (ui::MidiEditor* lower = lowerZoneEditor())
+		{
+			lower->refreshLinkCursors();
+			if (on)
+				followLinkedCursors();
+		}
+	}
+
+	// The project window's stretch shown goes to the lower zone's key, drum or audio part editor (reference manual
+	// p. 89).
+	void AppUi::followLinkedCursors()
+	{
+		if (!m_linkCursors || m_linkingCursors || m_eventDisplay == nullptr)
+			return;
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr || !lower->view().value("open", false))
+			return;
+		const double length = m_eventDisplay->visibleLength();
+		if (!(length > 0.0))
+			return;
+		const double start = m_eventDisplay->view().start;
+		const bool linking = std::exchange(m_linkingCursors, true);
+		if (ui::KeyEditor* keys = lower->keyEditor())
+		{
+			const time::TempoMap& tempo = m_eventDisplay->time().tempo;
+			keys->setLinkedRange(tempo.toTicks(start), tempo.toTicks(start + length));
+		}
+		else if (ui::AudioPartEditor* audio = lower->audioPartEditor())
+		{
+			audio->setLinkedRange(start, length);
+		}
+		m_linkingCursors = linking;
+	}
+
+	// The lower zone editor's zoom or scroll goes back to the project window while they are linked.
+	void AppUi::lowerViewChanged()
+	{
+		if (!m_linkCursors || m_linkingCursors || m_eventDisplay == nullptr)
+			return;
+		ui::MidiEditor* lower = lowerZoneEditor();
+		if (lower == nullptr)
+			return;
+		const bool linking = std::exchange(m_linkingCursors, true);
+		if (const ui::KeyEditor* keys = lower->keyEditor())
+		{
+			const auto [from, to] = keys->shownTicks();
+			const time::TempoMap& tempo = m_eventDisplay->time().tempo;
+			const double start = tempo.toSeconds(from);
+			const double end = tempo.toSeconds(to);
+			if (end > start)
+				m_eventDisplay->setLinkedRange(start, end - start);
+		}
+		else if (const ui::AudioPartEditor* audio = lower->audioPartEditor())
+		{
+			const auto [from, to] = audio->shownRange();
+			if (to > from)
+				m_eventDisplay->setLinkedRange(from, to - from);
+		}
+		m_linkingCursors = linking;
+	}
+
 	void AppUi::followEditor(const engine::Json& view)
 	{
 		const std::string editor = view.at("editor").get<std::string>();
@@ -4906,6 +5017,8 @@ namespace gnubase::app
 				m_docking.open("editor");
 			if (!open && wasOpen)
 				m_emptyEditorTab = false; // so that the tab shows the selection again, even if it opened in between
+			if (m_linkCursors && !linksCursors(view))
+				setLinkCursors(false);
 			return;
 		}
 		const bool shown = m_editor.window != 0 && m_shell.find(m_editor.window) != nullptr;
@@ -5925,6 +6038,11 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
+		if (id == "edit.linkProjectCursors")
+		{
+			toggleLinkCursors();
+			return;
+		}
 		if (const std::optional<EditorCommand> command = editorCommand(id, window, zone))
 		{
 			if (command->enabled)
@@ -6029,6 +6147,11 @@ namespace gnubase::app
 
 	bool AppUi::projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone)
 	{
+		if (id == "edit.linkProjectCursors")
+		{
+			const ui::MidiEditor* lower = lowerZoneEditor();
+			return lower != nullptr && linksCursors(lower->view());
+		}
 		if ((id == "audio.detectSilence" || id == "audio.spectrumAnalyzer" || id == "audio.statistics") &&
 			poolAudioTarget(window, zone))
 		{
