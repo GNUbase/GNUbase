@@ -4,12 +4,12 @@ lookup, translations, named arguments, plural selection and pseudo-localized loo
 exposes it to RML, Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool
 dialogs, the track and bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs,
 the project and event color setup dialogs, the start screen, the transport controls and time display, the Windows
-dialog, the preferences and key commands dialogs, the channel settings window's title, the Audio Connections dialog, the
-track controls settings dialog, the track list, the chord pads, the sampler and drum machine panels, the pattern editor,
-the history panel, the meter display and the project window's File, Edit, Media, Project, Audio and MIDI menus, menu
-bar, toolbar and layout menus are migrated, as are the panels' and strips' titles, the windows' native titles, the undo
-step names the UI gives its transactions, the Track Versions pop-up menu and the Tap Tempo message. The rest of the UI
-follows in later slices of #52.
+dialog, the preferences and key commands dialogs, the mixer's strips, snapshot controls and channel settings window, the
+Audio Connections dialog, the track controls settings dialog, the track list, the chord pads, the sampler and drum
+machine panels, the pattern editor, the history panel, the meter display and the project window's File, Edit, Media,
+Project, Audio and MIDI menus, menu bar, toolbar and layout menus are migrated, as are the panels' and strips' titles,
+the windows' native titles, the undo step names the UI gives its transactions, the Track Versions pop-up menu and the
+Tap Tempo message. The rest of the UI follows in later slices of #52.
 
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
@@ -220,19 +220,39 @@ follows in later slices of #52.
   versions' names and IDs as user data, as do the panels' and strips' titles: `ui::Panel` and `ui::Strip` carry the
   string-table id of their title, which `ui::Docking` looks up for the tab, the zone's tab menu item and the window's
   title (`panel.*` and `windowLayout.*`).
-- **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
-choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
-preset list from the table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data,
-marked option by option or in a `data-i18n-user` span, so fixed entries such as No Preset stay audited. The key
-commands dialog takes its labels, filter options, preset list, macro names and commands, messages and Remove and
-Defaults questions from the table (`keyCommands.*`, `common.*`); command names, descriptions, key names, macro names
-and engine errors stay as supplied, marked `data-i18n-user`, and messages with user data around them keep their user
-values in `data-i18n-user` spans. The color picker's H, S, V, R, G and B labels come from the table too
-(`colorPicker.*`), so the picker in preferences and other dialogs follows the language. The channel settings window's
-document title is `channelSettings.title`; its strip content is the mixer's and still uses English.
-`tests/localizeddialogs_ui_tests.cpp` audits every preferences page, its tool modifiers question and messages, the key
-commands dialog with selected commands, assigned keys, Press Key, Remove and Defaults questions and macros in pseudo
-mode, and checks the channel settings window's title.
+- **Preferences and key commands.** The preferences dialog takes its title, page names, labels, choices, units, tool
+  modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and preset list from the
+  table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data, marked option by
+  option or in a `data-i18n-user` span, so fixed entries such as No Preset stay audited. The key commands dialog takes
+  its labels, filter options, preset list, macro names and commands, messages and Remove and Defaults questions from the
+  table (`keyCommands.*`, `common.*`); command names, descriptions, key names, macro names and engine errors stay as
+  supplied, marked `data-i18n-user`, and messages with user data around them keep their user values in `data-i18n-user`
+  spans. The color picker's H, S, V, R, G and B labels come from the table too (`colorPicker.*`), so the picker in
+  preferences and other dialogs follows the language. `tests/localizeddialogs_ui_tests.cpp` audits every preferences
+  page, its tool modifiers question and messages, the key commands dialog with selected commands, assigned keys, Press
+  Key, Remove and Defaults questions and macros in pseudo mode, and checks the channel settings window's title.
+- **Mixer strips, snapshots and channel settings window.** The mixer's toolbar, channel type filter, visibility agents
+  and their menus, zoom palette, level and link controls, the strips' sections (Routing, Pre, Inserts, Equalizer, Strip,
+  Surround Pan, Ambisonics Decoder, Sends, Cue Sends, Direct Routing and Channel Latency), their controls, tooltips,
+  labels and drop-down choices, the strip and fader-section menus, the link, send and panner menus, and the Device Panel
+  title take their text from the table (`mixer.*`, `channelSettings.*`, `channelStrip.*`, `automation.*`, `toolbar.*`
+  and `format.*`). Track, bus, plugin, channel, group, snapshot and parameter names and the surround and Ambisonics
+  parameters' engine names stay user data: mixed lists mark only the name options `data-i18n-user`, so fixed entries
+  such as 'No Bus', 'No Destination', 'Not Connected', 'None', 'No Parameter' and 'Add Effect Track to Send' stay
+  audited. The channel settings window's toolbar, sections, menus and document title (`channelSettings.title`) use the
+  same entries; its Functions menu takes `mixer.copyChannelSettings`, `mixer.pasteChannelSettings` and `mixer.follow`,
+  and its Go to Output button keeps the output's name in a `data-i18n-user` span. The mixer's snapshot buttons, Snapshot
+  Functions menu, Snapshots tab and recalled message use `snapshot.*`, with the snapshot name as an argument or in a
+  `data-i18n-user` span; the mixer's Visibility, Zones and History tabs use `mixer.*`, with channel names, step names
+  and times as user data. `channelstrip::choices` has an overload with the table for the mixer's choices, and
+  `ui::EqDisplay` takes the table for its kilohertz tick labels (`eqDisplay.kilo`). The channel latency readout and its
+  samples tooltip take their numbers as named arguments (`mixer.milliseconds`, `mixer.sampleCount`), the fader's silence
+  shows `mixer.silence`, and the frequency value fields take `mixer.unitHz`. `tests/mixerwindow_tests.cpp` audits the
+  mixer window's toolbar, audio, MIDI, VCA and bus strips with every section shown, its menus and pop-up menus, and the
+  Visibility, Zones, History and Snapshots tabs in pseudo mode; `tests/channelsettings_tests.cpp` audits the channel
+  settings window, its layout pane and Functions menu in pseudo mode. The inspector's own calls to
+  `channelstrip::choices` and the drum sound Output choices (`ui::soundOutputChoices`) stay as they are for the later
+  slices of their surfaces.
 - **Track controls settings.** The Track Controls Settings dialog takes its title, track types, labels, buttons,
   drop-down entries, preset names list and Lua-built control names and group numbers from the table (`trackControls.*`,
   `addTrack.type*` and `common.*`), and the control tooltips and shortcut letters of the track list and the dialog's
@@ -505,5 +525,7 @@ mode, and checks the channel settings window's title.
   `tests/localizeddialogs_ui_tests.cpp` the project window's zone tabs and tab menu, the floating panel window's native
   and document titles, the markers, on-screen keyboard, tempo track and arranger windows' native titles, and a UI-named
   undo step after removing a selected track, all in pseudo mode; `tests/tempocontrols_ui_tests.cpp` checks the Tap Tempo
-  message's English and pseudo lookups. `tests/tracklist_tests.cpp` audits the track list's rows, controls, menus,
-  automation rows and undo step names in pseudo mode.
+  message's English and pseudo lookups. `tests/mixerwindow_tests.cpp` audits the mixer window's toolbar, strips, menus
+  and Visibility, Zones, History and Snapshots tabs in pseudo mode, `tests/channelsettings_tests.cpp` audits the channel
+  settings window, its layout pane and Functions menu, and `tests/tracklist_tests.cpp` audits the track list's rows,
+  controls, menus, automation rows and undo step names in pseudo mode.

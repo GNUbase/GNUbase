@@ -360,6 +360,7 @@ add_executable(gnubase-tests
 	uisettings_tests.cpp
 	uithemes_tests.cpp
 	uitools_tests.cpp
+	videoexport_tests.cpp
 	videotrack_tests.cpp
 	videotrack_ui_tests.cpp
 	volumecurve_tests.cpp

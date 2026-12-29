@@ -97,17 +97,20 @@ studio, not to a project, and is no undo step. Only the cue mixes are the projec
 - **Cue sends** (`channel.set` `cueSends`, p. 522). Every audio channel (audio, instrument, group and effect channels,
   folders' group channels) has a send to each cue mix, keyed by the cue's slot 1 to 8. Each has `on` (off by default),
   `level` in dB from -144 to the project's maximum volume (0 dB by default, clamped like the fader), `pan` from -1 to 1
-  (centered by default) and `preFader` (false by default: after the fader). A send may be changed only for a slot that
-  has a cue mix. MIDI and VCA channels have no cue sends. Lowering the project's maximum volume brings cue send levels
-  above it down in the same undo step. Q-Link (`quickLink`, p. 461) passes cue sends on, levels and pans by as much as
-  they moved and the switches as they are, or everything as given with `absolute`; no link group links them. Removing a
+  (centered by default), `preFader` (false by default: after the fader) and, for a cue mix wider than stereo, its own
+  `surround` panner settings (front, height, width, rotation, centerDistribution, the divergences, lfe and sourceSize),
+  as a send has them ([surround.md](surround.md)). A send may be changed only for a slot that has a cue mix. MIDI and
+  VCA channels have no cue sends. Lowering the project's maximum volume brings cue send levels above it down in the same
+  undo step. Q-Link (`quickLink`, p. 461) passes cue sends on, levels and pans by as much as they moved, the switches as
+  they are and surround settings as given, or everything as given with `absolute`; no link group links them. Removing a
   cue mix clears its sends on every channel. Cue sends are document state: they undo with their channel, duplicate with
   it and save with the project.
 - **Rendering** (pp. 522, 524). Each cue mix is an output bus node at the end of the render snapshot's busses that
   plays to its device ports, summed after the channels; it never feeds the main mix or a mixdown. Each cue send is a
   graph node (`cueSend`) that reads its channel's pre-fader tap before the fader (after the strip's sections) or its
   post-fader tap immediately after the fader and mute, before the channel panner and post-fader inserts. It applies its
-  own balance panner for its cue mix's format, or the project's pan law on a mono channel, and its gain glides over one
+  own balance panner for its cue mix's format, or the project's pan law on a mono channel, the surround panner with its
+  `surround` settings when a mono or stereo channel sends into a cue mix wider than stereo, and its gain glides over one
   audio block, so switching it on or changing its level doesn't click. Post-fader sends follow the fader, mute and mute
   automation; pre-fader sends don't follow the mute button, unless the user setting `audio.mutePreSends` is on, and are
   silent while another channel's solo silences their channel or its track is disabled.
@@ -223,7 +226,8 @@ the display of the speakers (p. 524).
   keep playing while muted before the fader; `cue.add`, `cue.set`, `cue.remove` and `channel.set` `cueSends` validate,
   clamp, undo and round-trip in GNUbase's entry, and projects without cue mix data load unchanged;
   `audio.ports` lists cue mixes with their ports, users and missing ports, and `bus.remapPorts` re-routes a cue mix
-  opened on a smaller device, which then plays, in one undo step.
+  opened on a smaller device, which then plays, in one undo step; a mono cue send into a 5.1 cue mix places its audio
+  with the cue send's surround panner settings, kept across undo and the project round-trip and refused out of range.
 - `tests/linkgroups_tests.cpp`: `quickLink` passes cue sends on relatively, or as given with `absolute`, skips MIDI
   channels, and a link group with `sends` doesn't.
 - `tests/audioconnections_ui_tests.cpp`: the device port menu names cue mixes and follows their changes; the Control

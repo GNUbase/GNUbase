@@ -292,7 +292,7 @@ namespace gnubase::ui
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
-		registerEqDisplay(rmlui);
+		registerEqDisplay(rmlui, strings);
 		registerPannerView(rmlui);
 		registerMidiRemotePanel(rmlui);
 	}

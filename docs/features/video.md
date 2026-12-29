@@ -1,9 +1,9 @@
 # Video tracks, video events and the video player
 
 Video (#198, reference manual pp. 166, 1526–1542): video tracks with their video events, the playback mapping of the
-project position to the video's frames, the video output and player settings and the video player window. Decoding the
-pictures themselves needs a codec library Kuhbeat doesn't have yet, so this describes the model, the commands and the
-window shell; see "Not yet" below.
+project position to the video's frames, the video output and player settings, the video player window and Replace Audio
+in Video, which embeds a stereo bus mixdown in a copy of a video file. Decoding the pictures themselves needs a codec
+library Kuhbeat doesn't have yet, so this describes the model, the commands and the window shell; see "Not yet" below.
 
 ## Video tracks and video events in the engine
 
@@ -93,19 +93,40 @@ window opens without saved bounds, and only when a size changes, so an aspect ra
 the window to; a reopened window keeps its saved bounds. It restores a maximized window before it sets the size. The Add
 Track dialog has a Video page (`Name`, `Count`, [add-track.md](add-track.md)).
 
+## Video export: Replace Audio in Video
+
+`video.replaceAudio` (reference manual pp. 1536-1538) copies one or more video events' media files into MP4 files whose
+audio track is a stereo output bus's mixdown, without re-encoding the pictures. `events` names the video events,
+`folder` where the copies go, `fileSuffix` what is added to the source file's name before `.mp4`, `channel` the stereo
+output bus (default: the main mix), `realTime` renders as `mixdown.export`'s `realTime` does, and `overwrite` allows
+replacing existing files. The source must be H.264 video in a MOV or MP4 container (p. 1537); AVI and other codecs are
+refused. The project's sample rate must be 44100 or 48000 Hz (p. 1540). Each event's mixdown runs over its project range
+`positionSamples` to `endSamples`, through the audio mixdown's own renderer, and is placed in the copy at the event's
+`offset` into the video, with silence where the event is trimmed; the output lasts as long as the source video. The
+command returns a cancellable job whose result lists each file with its event, media, source video, name, path and the
+frames the audio track plays. `detail::replaceMovieAudio` (`src/engine/audiofile/movieexport.cpp`) writes the MP4: it
+copies only the video track's samples into a new mdat with new chunk offsets, leaves the track's timecode reference out,
+keeps the source's movie time scale with the movie's duration taken from the video track, rounds the new audio's empty
+and audio edit durations to that time scale, and adds an MP3 audio track with the LAME delay trimmed; the embedded
+audio is MPEG-1 Layer III at 192 kbit/s constant rate until Kuhbeat has an AAC encoder, where the reference uses AAC LC
+at 192 kbit/s (p. 1538).
+
 ## Not yet
 
-Decoding the pictures, video export with the audio mixdown, extracting audio from video, File > Import > Video File...
-and the thumbnails and frame numbers on the events (p. 166) need a codec library that isn't in `ext/` yet. The aspect
-ratio mode has no effect on the window yet, Fullscreen Mode needs a real full screen window, and the video track's
-inspector (Reveal Video Window, Show Frame Numbers, Show Thumbnails, p. 187) and scrubbing in the player window (p.
-1534) come later. Studio Setup's Video Player page, the Project Setup Get Frame Rate from Video button, the output
-device, offset and color space conversion, and the editing operations Video Follows Editing follows come later.
-Splitting video events and the range commands (Delete Time, Insert Silence, Cut and Paste), which move the music but
-leave video events where they are, are not there yet, nor are selecting, dragging, copying and trimming video events in
-the project window and importing and exporting video tracks (pp. 201, 205). Track versions for video tracks come later.
-Multiple simultaneous video outputs (#1874) are a proposal beyond the reference manual's single output and need a
-maintainer's decision.
+Decoding the pictures, Render New Video File (which re-encodes the video at a chosen resolution, encoder preset and
+timecode, pp. 1538-1541), File > Import > Video File... and the thumbnails and frame numbers on the events (p. 166) need
+a codec library that isn't in `ext/` yet. The Export Video dialog has the Replace Audio in Video tab only; its Render
+New Video File tab comes with that encoder. The aspect ratio mode has no effect on the window yet, Fullscreen Mode needs
+a real full screen window, and the video track's inspector (Reveal Video Window, Show Frame Numbers, Show Thumbnails, p.
+187) and scrubbing in the player window (p. 1534) come later. Studio Setup's Video Player page, the Project Setup Get
+Frame Rate from Video button, the output device, offset and color space conversion, the editing operations Video Follows
+Editing follows, and File > Import > Video File... with its Extract Audio from Video option and preference come later.
+Extracting the audio of a video file into a WAV file and audio events is in [file-import.md](file-import.md#audio-from-
+video-files). Splitting video events and the range commands (Delete Time, Insert Silence, Cut and Paste), which move the
+music but leave video events where they are, are not there yet, nor are selecting, dragging, copying and trimming video
+events in the project window and importing and exporting video tracks (pp. 201, 205). Track versions for video tracks
+come later. Multiple simultaneous video outputs (#1874) are a proposal beyond the reference manual's single output and
+need a maintainer's decision.
 
 ## Tests
 
@@ -124,8 +145,16 @@ maintainer's decision.
   corner, the no-video text while the playing track is muted, undo of `videoEvent.add` showing the no-video text, the
   context menu's checked size and aspect ratio items with its Aspect Ratio submenu, the chosen window size, an aspect
   ratio item keeping it, choosing the same size again after a drag, a reopened window keeping a dragged size, a
-  maximized window restored when a size is chosen, and the window, its title and its context menu translated in pseudo
-  mode.
+  maximized window restored when a size is chosen, the window, its title and its context menu translated in pseudo mode,
+  and File > Export > Video opening the Export Video dialog, listing the event's file, updating the resulting file name
+  with the suffix, and replacing the audio.
+- `tests/videoexport_tests.cpp`: `video.replaceAudio` embedding a stereo bus mixdown in a copy of an H.264 video without
+  re-encoding the video, the output's video stream and exact audio length, the embedded audio matching the mixdown, the
+  offset and the video's end fitting the audio, an existing file refused without overwrite and replaced with it, a
+  source movie time scale of 29970 over two minutes kept, the source video refused as its own target through another
+  spelling of its path even with overwrite, an old audio track longer than the pictures dropped with its samples and
+  timecode reference and the length taken from the video track, a MOV without a file type box, 64-bit headers, and
+  refusals of a non-H.264 video, an AVI file, a non-stereo bus and another sample rate.
 - `tests/eventdisplay_tests.cpp`: video events drawn as blocks on the video track named after their non-ASCII media
   file.
 - `tests/eventediting_tests.cpp`: video events drawn but not selectable, with Select All and Delete still editing the
