@@ -576,6 +576,11 @@ knob:disabled, fader:disabled, slider:disabled, valuefield:disabled, listview[di
 	tab-index: none;
 }
 
+knob:disabled
+{
+	opacity: 0.4;
+}
+
 knob
 {
 	display: inline-block;
