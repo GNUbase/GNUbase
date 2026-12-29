@@ -101,6 +101,8 @@ add_library(gnubase-ui STATIC
 	instrumentchoices.h
 	instrumentrack.cpp
 	instrumentrack.h
+	joystickinput.cpp
+	joystickinput.h
 	keycommands.cpp
 	keycommands.h
 	keyeditor.cpp

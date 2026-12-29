@@ -1331,6 +1331,91 @@ TEST_CASE("the generic remote runs commands of the user interface and selects th
 	CHECK(app.waitUntil([&] { return open(app); }));
 }
 
+TEST_CASE("the studio setup dialog's Joystick page deactivates a joystick, and Cancel keeps it active", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("joystick.devices", {{"devices", Json::array({Json{{"id", "flight-1"}, {"name", "Flight Stick"}}})}});
+	openDialog(app);
+	click(app, "#devices-joystick");
+	CHECK(element(app, "#page-joystick").at("visible") == true);
+	CHECK(element(app, "#page-joystick").at("text").get<std::string>().find("Flight Stick") != std::string::npos);
+	CHECK(element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+
+	// Deactivating it reaches the engine with Apply; nothing happens before.
+	click(app, "#page-joystick input.joystick-enabled");
+	CHECK(!element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == true);
+	click(app, "#apply");
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == false);
+	CHECK(!element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+
+	// Cancel drops a change: it stays deactivated.
+	click(app, "#page-joystick input.joystick-enabled");
+	CHECK(element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+	click(app, "#cancel");
+	CHECK(closed(app));
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == false);
+
+	// With no joystick connected the page says so.
+	app.call("joystick.devices", {{"devices", Json::array()}});
+	openDialog(app);
+	click(app, "#devices-joystick");
+	CHECK(elements(app, "#page-joystick input.joystick-enabled").empty());
+	CHECK(element(app, "#page-joystick").at("text").get<std::string>().find("No joystick") != std::string::npos);
+	click(app, "#cancel");
+	CHECK(closed(app));
+}
+
+TEST_CASE("the studio setup dialog's Joystick page follows changes after Apply and keeps them on OK", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	app.call("joystick.devices", {{"devices", Json::array({Json{{"id", "flight-1"}, {"name", "Flight Stick"}}})}});
+	openDialog(app);
+	click(app, "#devices-joystick");
+	click(app, "#page-joystick input.joystick-enabled");
+	click(app, "#apply");
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == false);
+	CHECK(!element(app, "#page-joystick input.joystick-enabled").at("attributes").contains("checked"));
+
+	// A joystick connected while the dialog is open shows up after Apply.
+	app.call("joystick.devices",
+		{{"devices",
+			Json::array({Json{{"id", "flight-1"}, {"name", "Flight Stick"}},
+				Json{{"id", "flight-2"}, {"name", "Second Stick"}}})}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			return element(app, "#page-joystick").at("text").get<std::string>().find("Second Stick") !=
+				std::string::npos;
+		}));
+
+	// A switch changed elsewhere reaches the page, and OK sends nothing that would undo it.
+	app.call("joystick.set", {{"device", "flight-1"}, {"enabled", true}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const Json boxes = elements(app, "#page-joystick input.joystick-enabled");
+			return boxes.size() == 2 && boxes[0].at("attributes").contains("checked");
+		}));
+	click(app, "#ok");
+	CHECK(closed(app));
+	CHECK(app.call("joystick.list").at("devices")[0].at("enabled") == true);
+}
+
+TEST_CASE("the project window's selection focuses the track for the joystick", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	app.call("track.add", {{"type", "audio"}, {"name", "First"}});
+	const engine::ObjectId second =
+		app.call("track.add", {{"type", "audio"}, {"name", "Second"}}).at("track").at("id").get<engine::ObjectId>();
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(second) + "\"]";
+	REQUIRE(app.waitUntil([&] { return !elements(app, row).empty(); }));
+	click(app, row + " .track-name");
+	CHECK(app.waitUntil([&] { return app.call("joystick.list").at("track") == second; }));
+	CHECK(app.call("joystick.list").at("track") == second);
+}
+
 TEST_CASE("the studio setup dialog's Mackie Control page adds, sets and removes a device", "[ui]")
 {
 	test::UiApp app({900, 640}, keyboard());
