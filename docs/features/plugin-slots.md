@@ -23,6 +23,13 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+Every note-on a plugin gets is followed by a note-off (#3168). `PluginSlot` keeps which notes sound in its plugin. A
+note-off the plugin can't get goes out at the start of its next block: one that comes while the plugin is inactive or
+the main thread uses it, or in a block the host process never got, as it was still busy with the blocks before, e.g.
+with a plugin that loads its sounds with its first note. When a plugin was activated again, e.g. as its latency changed,
+the notes that sounded before end in its first block. The reset after a lost block isn't enough, as some plugins keep
+their voices over it.
+
 A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
 values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
 list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
