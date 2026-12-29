@@ -80,7 +80,9 @@ namespace gnubase::engine
 				channel["listen"] = false;
 			}
 			else if (std::string(type.type) == "monitor")
+			{
 				channel["downmix"] = {{"centerLevel", 0.0}, {"lfeLevel", 0.0}, {"surroundLevel", 0.0}, {"gain", 0.0}};
+			}
 			return channel;
 		}
 
@@ -108,7 +110,9 @@ namespace gnubase::engine
 						whole["downmix"] = std::move(downmix);
 					}
 					else
+					{
 						whole.update(channel);
+					}
 					channel = std::move(whole);
 				}
 			return state;
@@ -290,7 +294,7 @@ namespace gnubase::engine
 					gains[(c * count) + c] = 1.0f;
 				return gains;
 			}
-			constexpr size_t none = static_cast<size_t>(-1);
+			constexpr auto none = static_cast<size_t>(-1);
 			const auto indexOf = [&layout](Speaker speaker)
 			{
 				const auto found = std::find(layout.begin(), layout.end(), speaker);
@@ -299,7 +303,7 @@ namespace gnubase::engine
 			const size_t center = indexOf(Speaker::C);
 			const size_t left = indexOf(Speaker::L);
 			const size_t right = indexOf(Speaker::R);
-			const float minus3 = static_cast<float>(std::sqrt(0.5));
+			const auto minus3 = static_cast<float>(std::sqrt(0.5));
 			for (size_t c = 0; c < count; ++c)
 			{
 				const Speaker speaker = layout[c];
@@ -308,14 +312,18 @@ namespace gnubase::engine
 				if (solo.center)
 				{
 					if (center != none)
+					{
 						gains[(center * count) + c] += 1.0f;
+					}
 					else if (left != none && right != none)
 					{
 						gains[(left * count) + c] += minus3;
 						gains[(right * count) + c] += minus3;
 					}
 					else
+					{
 						gains[(c * count) + c] += 1.0f;
+					}
 				}
 				else if (solo.surroundFront && isSurround(speaker))
 				{
@@ -324,19 +332,27 @@ namespace gnubase::engine
 					const bool rightSide = speaker == Speaker::Rs || speaker == Speaker::Sr ||
 						speaker == Speaker::Tfr || speaker == Speaker::Tbr || speaker == Speaker::Tsr;
 					if (leftSide && left != none)
+					{
 						gains[(left * count) + c] += 0.5f;
+					}
 					else if (rightSide && right != none)
+					{
 						gains[(right * count) + c] += 0.5f;
+					}
 					else if (speaker == Speaker::Cs && left != none && right != none)
 					{
 						gains[(left * count) + c] += 0.5f * minus3;
 						gains[(right * count) + c] += 0.5f * minus3;
 					}
 					else
+					{
 						gains[(c * count) + c] += 1.0f;
+					}
 				}
 				else
+				{
 					gains[(c * count) + c] += 1.0f;
+				}
 			}
 			return gains;
 		}
@@ -346,8 +362,8 @@ namespace gnubase::engine
 		std::vector<float> monitorGains(ChannelFormat from, ChannelFormat to, double centerGain, const Json& downmix)
 		{
 			std::vector<float> gains = conversionGains(from, to, centerGain);
-			const size_t sources = static_cast<size_t>(channelCount(from));
-			const size_t targets = static_cast<size_t>(channelCount(to));
+			const auto sources = static_cast<size_t>(channelCount(from));
+			const auto targets = static_cast<size_t>(channelCount(to));
 			if (sources == 0 || targets == 0)
 				return gains;
 			const float global = gainOf(downmix.at("gain"));
