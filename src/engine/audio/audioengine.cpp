@@ -1196,7 +1196,7 @@ namespace gnubase::engine
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
-				(prefetching && !hadPrefetch) ||
+				(prefetching != hadPrefetch) ||
 				(prefetching && m_slots && m_slots->openEditors() != m_prefetchEditors) ||
 				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
@@ -1542,6 +1542,13 @@ namespace gnubase::engine
 		m_constrainThreshold = constrainThreshold();
 		const audio::DeviceFormat& format = m_device->format();
 		const std::set<ObjectId> queued = queuedChains();
+		// Instrument tracks run ahead too: with prefetching on, their source node is kept apart from the fader so
+		// that the instrument and its pre-fader inserts can be processed ahead of the device (#3209).
+		std::set<ObjectId> sources = queued;
+		if (prefetchLevel().has_value())
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.type == TrackType::Instrument)
+					sources.insert(channel.id);
 		// Channels that stopped listening stay on the listen bus until their listen node glided them out.
 		std::vector<ObjectId> fading;
 		for (const RenderChannel& channel : snapshot.channels)
@@ -1557,7 +1564,7 @@ namespace gnubase::engine
 			fadingSends.push_back(send.node);
 		// With listenMode pfl, the listen nodes read their channel's pre-fader tap instead of its output.
 		const bool listenPreFader = m_controlRoom.listenPreFader();
-		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, queued);
+		graph::GraphDesc desc = graph::describe(snapshot, fading, fadingSends, listenPreFader, sources);
 		if (!going.empty())
 			try
 			{
@@ -1566,7 +1573,7 @@ namespace gnubase::engine
 			catch (const std::invalid_argument&)
 			{
 				going.clear();
-				desc = graph::describe(snapshot, fading, {}, listenPreFader, queued);
+				desc = graph::describe(snapshot, fading, {}, listenPreFader, sources);
 			}
 		m_sourceNodes.clear();
 		m_busFaderNodes.clear();
@@ -1711,6 +1718,9 @@ namespace gnubase::engine
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		for (const graph::PrefetchChainDesc& chain : desc.chains)
+			if (chain.ahead)
+				program->aheadChannels.insert(chain.channel);
 		program->externalSlots = std::move(external);
 		delayAutomation(snapshot, desc, *program);
 		program->tempo = snapshot.tempo;
@@ -1802,6 +1812,20 @@ namespace gnubase::engine
 			}
 			program->controllerInput.push_back(controllerInput);
 		}
+		// What the audio thread may touch: the chains that run ahead belong to the prefetch threads.
+		for (size_t i = 0; i < program->sequencers.size(); ++i)
+		{
+			const ObjectId channel = program->sequencers[i].first;
+			if (program->aheadChannels.count(channel) != 0)
+				continue;
+			program->liveSequencers.push_back(program->sequencers[i]);
+			program->liveThru.push_back(program->thru.at(i));
+			for (size_t player = 0; player < program->padThru.size(); ++player)
+				program->livePadThru[player].push_back(program->padThru[player].at(i));
+		}
+		for (const auto& [channel, instrument] : program->instruments)
+			if (program->aheadChannels.count(channel) == 0)
+				program->liveInstruments.emplace_back(channel, instrument);
 		program->chordPadKeys = snapshot.chordPadKeys;
 		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
 		// clickBus is this graph's, which the audio thread reads while this program plays; m_clickNode may already
@@ -4033,6 +4057,14 @@ namespace gnubase::engine
 				else
 					release.channel->releaseNotesOf(*release.departed, release.staying, release.stayingSends,
 						release.passed, release.stayingSounds, release.delivered);
+			for (const auto& entry : program.sequencers)
+				if (program.aheadChannels.count(entry.first) != 0)
+				{
+					// The prefetch threads take it from here; what its MIDI input held before it went live is left.
+					entry.second->input().clear();
+					entry.second->direct().clear();
+					entry.second->clearOverdubbed();
+				}
 			for (size_t i = 0; i < program.sequencers.size(); ++i)
 				program.sequencers[i].second->playOn(program.destinations[i]);
 			m_started.store(program.generation, std::memory_order_release);
@@ -4085,7 +4117,10 @@ namespace gnubase::engine
 			if (stopped)
 				m_midi.queueReset(portTime);
 			for (const auto& entry : program.sequencers)
-				(*entry.second).reset();
+				if (program.aheadChannels.count(entry.first) != 0)
+					entry.second->requestReset(); // the prefetch thread resets it in its next block
+				else
+					(*entry.second).reset();
 			for (const auto& entry : program.instruments)
 				(*entry.second).reset();
 			for (const auto& tap : program.midiSendTaps)
@@ -4113,8 +4148,8 @@ namespace gnubase::engine
 		}
 		m_played.add(block.position, block.frames, transport);
 		captureInput(block);
-		m_tap.deliver(block.position, block.frames, program.sequencers);
-		MidiTap::thru(m_midiInput, m_portInputs, program.sequencers, program.thru);
+		m_tap.deliver(block.position, block.frames, program.liveSequencers);
+		MidiTap::thru(m_midiInput, m_portInputs, program.liveSequencers, program.liveThru);
 		// Snap Playback to Musical Grid: the pads' note-ons wait for the next grid position while playing (#1089).
 		const int64_t snap = program.chordPadKeys.snapTicks;
 		// The pattern player mode plays the pattern at the tempo where the transport is (#1089).
@@ -4136,10 +4171,11 @@ namespace gnubase::engine
 				});
 			m_padPattern.at(player).process(
 				m_padOutput.at(player), program.chordPadKeys.pattern, block.frames, ticksPerFrame);
-			MidiTap::thru(m_padOutput.at(player), program.sequencers, program.padThru.at(player));
+			MidiTap::thru(m_padOutput.at(player), program.liveSequencers, program.livePadThru.at(player));
 		}
 		for (size_t i = 0; i < program.sequencers.size() && i < program.inputTransformers.size(); ++i)
-			if (const InputTransform& transform = program.inputTransformers[i]; transform.processor)
+			if (const InputTransform& transform = program.inputTransformers[i];
+				transform.processor && program.aheadChannels.count(program.sequencers[i].first) == 0)
 				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
@@ -4167,10 +4203,10 @@ namespace gnubase::engine
 		}
 		// After the graph: the MIDI inserts above the divider played the input there, with their automation, before
 		// it is recorded (MidiSequencer::process).
-		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
+		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.liveSequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
 			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
-		m_tap.capture(block.position, program.instruments);
+		m_tap.capture(block.position, program.liveInstruments);
 		m_playback.endBlock(m_prefetch->attached());
 		output(block, program);
 		processExternalSends(block, program);
@@ -4381,7 +4417,8 @@ namespace gnubase::engine
 		for (size_t i = 0; i < program.sequencers.size() && i < program.controllerInput.size(); ++i)
 		{
 			const Program::ControllerInput& target = program.controllerInput[i];
-			if (target.track == 0 || target.controllers.none())
+			if (target.track == 0 || target.controllers.none() ||
+				program.aheadChannels.count(program.sequencers[i].first) != 0)
 				continue;
 			for (const graph::ProcessEvent& event : program.sequencers[i].second->input())
 			{

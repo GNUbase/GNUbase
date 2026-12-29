@@ -508,7 +508,14 @@ namespace gnubase::engine
 				bool latencyCompensation = false;
 			};
 			std::vector<ControllerInput> controllerInput;
-			MidiTap::Instruments instruments;                       // for midi.capture
+			MidiTap::Instruments instruments; // for midi.capture
+			// Channels whose chains run ahead on the prefetch threads (#3209): the audio thread must not touch their
+			// sequencers or instruments, which the prefetch threads process. The same lists below leave them out.
+			std::set<ObjectId> aheadChannels;
+			MidiTap::Sequencers liveSequencers;
+			std::vector<uint8_t> liveThru;
+			std::array<std::vector<uint8_t>, ChordPadKeys::g_maxPlayers> livePadThru;
+			MidiTap::Instruments liveInstruments;                   // for midi.capture
 			std::vector<std::shared_ptr<ChannelState>> midiStates;  // the strips' held notes and deferred controllers
 			std::vector<std::shared_ptr<MidiSendTap>> midiSendTaps; // instrument sends' held notes
 			std::vector<std::shared_ptr<SoundTap>> soundTaps;       // drum sounds' held notes on other instruments

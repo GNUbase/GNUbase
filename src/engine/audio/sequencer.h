@@ -424,6 +424,8 @@ namespace gnubase::engine
 		const graph::EventBuffer& sendOutput(size_t slot) const noexcept { return m_sendOut[slot % m_sendOut.size()]; }
 		// Audio thread, before processing: forgets held notes and effect voices without moving the playback cursor.
 		void reset() noexcept override;
+		// Any thread while another processes it (a prefetched chain): resets at the start of its next block.
+		void requestReset() noexcept { m_resetRequested.store(true, std::memory_order_release); }
 
 		// Audio thread: whether the note, channel * 128 + pitch, sounds.
 		bool sounds(uint16_t index) const noexcept;
@@ -523,6 +525,8 @@ namespace gnubase::engine
 			uint32_t frames, const graph::TransportBlock& transport) noexcept;
 		// process without playing registered and assignable controllers as control changes.
 		void processEvents(const graph::ProcessContext& context) noexcept;
+		// reset's, with the sequence it plays.
+		void resetState(const MidiSequence& sequence) noexcept;
 		// Runs the inserts above the divider on m_input, which then holds what they play.
 		void runInputEffects(const MidiSequence& sequence, const graph::ProcessContext& context) noexcept;
 		// Runs the effects below the divider on the events in m_own and adds what they play to out.
@@ -783,6 +787,7 @@ namespace gnubase::engine
 		// The latch buffer: the latest event of each assigned expression but poly pressure's, which is one key's.
 		std::array<std::optional<graph::ProcessEvent>, g_pointExpressionNames.size()> m_latched{};
 		std::atomic<bool> m_resetLatch{false};
+		std::atomic<bool> m_resetRequested{false};
 		bool m_playsLatched = false; // the parts' notes that start get them, in place of their own points
 		graph::EventBuffer m_chainA; // what the effects play, in turns
 		graph::EventBuffer m_chainB;
@@ -914,7 +919,7 @@ namespace gnubase::engine
 		// Whether a built-in instrument plays here: an empty slot or an unknown id has none.
 		bool hasInstrument() const noexcept { return m_instrument != nullptr; }
 		// Audio thread: the next block ends held notes and resets controllers before playing new events.
-		void reset() noexcept override { m_resetMidi = true; }
+		void reset() noexcept override { m_resetMidi.store(true, std::memory_order_release); }
 
 		// Command thread, before the graph compiles: the events of the channel's drum sounds that play on an
 		// output of their own (SoundTap or MIDI output port) leave for those outputs here, before its own instrument
@@ -985,7 +990,7 @@ namespace gnubase::engine
 		std::array<bool, MidiSequencer::g_notes> m_ending{}; // held notes to end as soon as the buffer has room
 		size_t m_endingCount = 0;                            // how many m_ending are set
 		bool m_playing = false;                              // in the last block
-		bool m_resetMidi = false;
+		std::atomic<bool> m_resetMidi{false};
 		ControlReset m_controls; // where the events left the pedals, modulation and pitch bend
 		rt::GenerationPublisher<Sends> m_sends{std::make_unique<Sends>()}; // see playsSends
 		MidiHolds m_others;     // what the sources that aren't MIDI sends hold

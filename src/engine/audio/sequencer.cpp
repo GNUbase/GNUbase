@@ -934,7 +934,11 @@ namespace gnubase::engine
 
 	void MidiSequencer::reset() noexcept
 	{
-		const MidiSequence& sequence = m_sequence.held();
+		resetState(m_sequence.held());
+	}
+
+	void MidiSequencer::resetState(const MidiSequence& sequence) noexcept
+	{
 		m_soundingCount = 0;
 		m_routedLive.fill(false);
 		m_inputHeld.fill(false);
@@ -1018,6 +1022,8 @@ namespace gnubase::engine
 	{
 		// The sequence stays in use until the next block, so SysEx data lives as long as the events pointing at it.
 		const MidiSequence& sequence = m_sequence.acquire(context.transport.generation);
+		if (m_resetRequested.exchange(false, std::memory_order_acquire))
+			resetState(sequence);
 		const bool sequenceChanged = sequence.serial != m_serial;
 		// The parameter events of the effects' automation go to the effects, not on.
 		if (!sequence.effects.empty())
@@ -3199,7 +3205,7 @@ namespace gnubase::engine
 	void InstrumentChannel::process(const graph::ProcessContext& context) noexcept
 	{
 		m_events.clear();
-		if (std::exchange(m_resetMidi, false))
+		if (m_resetMidi.exchange(false, std::memory_order_acquire))
 		{
 			endPreviousRoutedNotes(context);
 			for (size_t note = 0; note < m_held.size(); ++note)

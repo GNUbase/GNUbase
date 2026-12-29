@@ -1176,7 +1176,7 @@ namespace gnubase::engine
 		bool chaseSendLevels, const AutomationDelays& delays, bool keepsControls) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
-		const bool midiReset = std::exchange(m_midiReset, false);
+		const bool midiReset = m_midiReset.exchange(false, std::memory_order_acquire);
 		m_quiet = automation.quiet;
 		m_readingSends.store(automation.readingSends.to_ullong(), std::memory_order_relaxed);
 		if (sentAgain != nullptr)

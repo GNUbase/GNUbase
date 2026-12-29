@@ -66,6 +66,7 @@ namespace gnubase::engine::graph
 		// a block that still plays what ran ahead they are kept in line with the audio: they come as much later, and
 		// there are none where the chain has nothing to process.
 		std::shared_ptr<EventBuffer> direct = nullptr;
+		uint64_t channel = 0; // the channel whose chain this is
 	};
 
 	// The device's stream as the prefetch threads see it: which frame plays next, where the transport will be from

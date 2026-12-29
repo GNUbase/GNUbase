@@ -26,15 +26,16 @@ namespace gnubase::engine
 		constexpr std::array<graph::PrefetchLevel, 4> g_levels = {graph::PrefetchLevel::Low,
 			graph::PrefetchLevel::Normal, graph::PrefetchLevel::High, graph::PrefetchLevel::Extra};
 
-		// Whether the audio track's own settings let its inserts run ahead of the device: no input that is heard, no
-		// channel or output bus that plays into it, which its clips are lined up with, no modulator, whose sources may
-		// be live, and no automation of its sends or direct routes, which the nodes behind the fader read from its
-		// source node in the same block.
+		// Whether an audio or instrument track's own settings let its source and inserts run ahead of the device: no
+		// input that is heard, no MIDI input from a device, no channel or output bus that plays into it, which its
+		// clips are lined up with, no modulator, whose sources may be live, and no automation of its sends or direct
+		// routes, which the nodes behind the fader read from its source node in the same block.
 		bool runsAhead(const RenderChannel& channel)
 		{
-			return channel.type == TrackType::Audio && channel.format != ChannelFormat::None && !channel.monitor &&
-				!channel.recordEnable && channel.inputMix.kind == RenderTarget::Kind::None &&
-				channel.modulators.empty() &&
+			const bool chainable = channel.type == TrackType::Audio || channel.type == TrackType::Instrument;
+			return chainable && channel.format != ChannelFormat::None && !channel.monitor && !channel.recordEnable &&
+				!channel.midiThru && channel.midiPort == 0 && !channel.padThru &&
+				channel.inputMix.kind == RenderTarget::Kind::None && channel.modulators.empty() &&
 				std::none_of(channel.automation.begin(), channel.automation.end(),
 					[](const RenderAutomationLane& lane)
 					{
@@ -135,9 +136,14 @@ namespace gnubase::engine
 			const RenderChannel& channel = snapshot.channels[i];
 			const int fader = static_cast<int>(snapshot.busses.size() + i);
 			const int source = sourceNode(channel.id);
+			const bool instrument = channel.type == TrackType::Instrument;
 			bool ahead = on && runsAhead(channel) && m_renderTaps.count(channel.id) == 0;
+			// A hosted instrument is a plugin like an insert: its editor and an external instrument keep it live.
+			if (instrument && channel.instrumentSlot)
+				ahead = ahead && externalSetup(channel.instrumentSlot->plugin) == nullptr &&
+					m_prefetchEditors.count(channel.instrumentSlot->id) == 0;
 			if (source == fader || source < 0 || (!ahead && queued.count(channel.id) == 0) ||
-				channel.type != TrackType::Audio)
+				(channel.type != TrackType::Audio && !instrument))
 				continue;
 			graph::PrefetchChainDesc chain;
 			// A track that ran ahead before a channel or a bus played into it: its clips go on after what plays out.
@@ -164,9 +170,14 @@ namespace gnubase::engine
 				// heard at once.
 				ahead = ahead && externalSetup(slot.plugin) == nullptr && m_prefetchEditors.count(slot.id) == 0;
 			}
-			if (split || (!plugins && queued.count(channel.id) == 0))
+			// An instrument is what an instrument track runs ahead for, its inserts too; an empty one has nothing.
+			const bool hasInstrument =
+				instrument && (channel.instrumentSlot.has_value() || !channel.instrument.empty());
+			const bool gain = plugins || hasInstrument;
+			if (split || (!gain && queued.count(channel.id) == 0))
 				continue;
-			chain.ahead = ahead && plugins;
+			chain.ahead = ahead && gain;
+			chain.channel = channel.id;
 			for (const int node : chain.nodes)
 				chainOf[static_cast<size_t>(node)] = static_cast<int>(desc.chains.size());
 			inputs.push_back(channel.input >= 0 ? 1 : 0);

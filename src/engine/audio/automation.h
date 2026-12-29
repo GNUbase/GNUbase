@@ -273,7 +273,7 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
-		void midiReset() noexcept { m_midiReset = true; }
+		void midiReset() noexcept { m_midiReset.store(true, std::memory_order_release); }
 
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
@@ -299,9 +299,9 @@ namespace gnubase::engine
 		std::shared_ptr<std::atomic<bool>> m_buttonMuted = std::make_shared<std::atomic<bool>>(false);
 
 		// Audio thread.
-		uint64_t m_played = 0;    // the revision played last
-		bool m_quiet = false;     // the quiet of the automation played last
-		bool m_midiReset = false; // see midiReset
+		uint64_t m_played = 0;                // the revision played last
+		bool m_quiet = false;                 // the quiet of the automation played last
+		std::atomic<bool> m_midiReset{false}; // see midiReset; a prefetch thread may play the automation
 		// The revision played last while not silent; 0 when playback moved, or ran while the track was soloed out or
 		// disabled, or the processors changed while silent, so that the program and MIDI lanes all go out again once
 		// it is heard.
