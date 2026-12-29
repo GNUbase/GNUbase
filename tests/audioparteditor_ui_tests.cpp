@@ -2758,96 +2758,117 @@ TEST_CASE("a Ctrl drag of the audio part editor along its event's lane moves not
 	CHECK(f.event(f.second).at("lane") == 0);
 }
 
-// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole dp
-// its top row may read as the lane above, and its last row is next to the display's next lane: a press on either is on
-// the event's lane all the same, and the drag goes from there (#1226).
-TEST_CASE("a move of the audio part editor pressed on its event's edge keeps the event's lane", "[ui]")
+namespace
 {
-	const std::string edge = GENERATE("bottom", "bottom, dragged a pixel up", "top");
-	const bool ctrl = GENERATE(false, true);
-	const double scale = GENERATE(1.0, 1.2);
-	CAPTURE(edge, ctrl, scale);
-	Fixture f;
-	// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
-	int lane = 1;
-	f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
-	const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
-	f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
-	f.open();
-	// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
-	// lanes at the larger scale.
-	if (f.elements("#menu-bar.hidden").empty())
-		f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
-	REQUIRE(f.app.waitUntil(
-		[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
-	f.settle();
-	const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
-	// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM tool
-	// rounds it.
-	const auto row = [&]
+	// RmlUi's hit test gives an event the pixel rows whose centre is in its box. At a scale whose pixels aren't whole
+	// dp its top row may read as the lane above, and its last row is next to the display's next lane: a press on either
+	// is on the event's lane all the same, and the drag goes from there (#1226).
+	void moveFromEdge(const std::string& edge)
 	{
-		Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
-		REQUIRE(shown != nullptr);
-		const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
-		const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
-		return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
-	};
-	if (edge == "top" && scale != 1.0)
-	{
-		// The lane a row reads as by the editor's rule for the mouse, in float as it has it (AudioPartEditor::at()).
-		Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
-		REQUIRE(display != nullptr);
-		// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
-		// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
-		const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
-		display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
-		f.app.shell().step(std::chrono::milliseconds(0));
-		const auto readAs = [&](int y)
+		const bool ctrl = GENERATE(false, true);
+		const double scale = GENERATE(1.0, 1.2);
+		CAPTURE(edge, ctrl, scale);
+		Fixture f;
+		// The first event on lane 1, with nothing on lane 0 above it: a move read a lane up or down from there shows.
+		int lane = 1;
+		f.app.call("event.set", {{"events", {f.first}}, {"lane", lane}});
+		const float ratio = f.app.main().context().GetDensityIndependentPixelRatio();
+		f.app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+		f.open();
+		// Without the menu bar, which shows by default where the title bar can't show it (#2092), to leave room for the
+		// lanes at the larger scale.
+		if (f.elements("#menu-bar.hidden").empty())
+			f.app.keys().run("window.menuBar", Json::object(), *f.app.shell().find(f.window), nullptr);
+		REQUIRE(f.app.waitUntil(
+			[&] { return std::abs(f.context().GetDensityIndependentPixelRatio() - (ratio * scale)) < 0.01; }));
+		f.settle();
+		const int modifiers = ctrl ? Rml::Input::KM_CTRL : 0;
+		// The event's first or last pixel row that RmlUi's hit test gives it, from its box as RmlUi has it: the DOM
+		// tool rounds it.
+		const auto row = [&]
 		{
-			const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
-				f.context().GetDensityIndependentPixelRatio();
-			return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			Rml::Element* shown = f.context().GetDocument(0)->QuerySelector(eventSelector(f.first));
+			REQUIRE(shown != nullptr);
+			const float top = shown->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+			const float bottom = top + shown->GetBox().GetSize(Rml::BoxArea::Border).y;
+			return static_cast<int>(edge == "top" ? std::ceil(top - 0.5F) : std::ceil(bottom - 0.5F) - 1.0F);
 		};
-		// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its number
-		// add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top row as the
-		// lane above: the event goes onto such a lane.
-		while (readAs(row()) == lane && lane < 5)
+		if (edge == "top" && scale != 1.0)
 		{
-			f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
-			f.settle();
+			// The lane a row reads as by the editor's rule for the mouse, in float as it has it
+			// (AudioPartEditor::at()).
+			Rml::Element* display = f.context().GetDocument(0)->QuerySelector(".ape-display");
+			REQUIRE(display != nullptr);
+			// Put the display's origin on a device pixel, independently of the toolbar and ruler heights. Then the five
+			// lanes below cover every fifth of a pixel, including a top row whose float division reads the lane above.
+			const float origin = display->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+			display->SetProperty(Rml::PropertyId::Top, {std::ceil(origin) - origin, Rml::Unit::PX});
+			f.app.shell().step(std::chrono::milliseconds(0));
+			const auto readAs = [&](int y)
+			{
+				const float dp = (static_cast<float>(y) - display->GetAbsoluteOffset(Rml::BoxArea::Padding).y) /
+					f.context().GetDensityIndependentPixelRatio();
+				return static_cast<int>(std::floor(static_cast<double>(dp) / 48.0));
+			};
+			// At 1.2 a lane's top is on a whole pixel only where the display's top and the lane's 57.6 px times its
+			// number add up to one, and five lanes in a row cover every fifth of a pixel. There the rule reads its top
+			// row as the lane above: the event goes onto such a lane.
+			while (readAs(row()) == lane && lane < 5)
+			{
+				f.app.call("event.set", {{"events", {f.first}}, {"lane", ++lane}});
+				f.settle();
+			}
+			REQUIRE(readAs(row()) == lane - 1);
 		}
-		REQUIRE(readAs(row()) == lane - 1);
+		const int pressed = row();
+		const auto onRow = [&](double seconds, int y)
+		{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
+		f.press(onRow(0.25, pressed), modifiers);
+		const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		if (!ctrl)
+			CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
+		// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event
+		// there.
+		const int beyond = edge == "top" ? lane - 1 : lane + 1;
+		f.moveTo(f.at(0.77, beyond), modifiers);
+		CHECK(f.onLane(f.first, beyond));
+		f.moveTo(along, modifiers);
+		CHECK(f.onLane(f.first, lane));
+		const size_t before = f.steps();
+		f.release(modifiers);
+		if (ctrl)
+		{
+			// Along the lane, a Ctrl drag moves nothing.
+			CHECK(f.steps() == before);
+			CHECK(f.event(f.first).at("position") == 0);
+		}
+		else
+		{
+			REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
+			CHECK(f.event(f.first).at("position") == g_second / 2);
+		}
+		CHECK(f.event(f.first).at("lane") == lane);
+		f.settle();
 	}
-	const int pressed = row();
-	const auto onRow = [&](double seconds, int y)
-	{ return ui::Target{"", 0, ui::Point{pointOf(f.at(seconds, lane)).x, y}}; };
-	f.press(onRow(0.25, pressed), modifiers);
-	const ui::Target along = onRow(0.77, edge == "bottom, dragged a pixel up" ? pressed - 1 : pressed);
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	if (!ctrl)
-		CHECK(std::abs(f.shownX(f.first) - pointOf(f.at(0.5, lane)).x) <= 2.0);
-	// The press is a pixel at most into the event's lane: the middle of the lane beyond the edge takes the event there.
-	const int beyond = edge == "top" ? lane - 1 : lane + 1;
-	f.moveTo(f.at(0.77, beyond), modifiers);
-	CHECK(f.onLane(f.first, beyond));
-	f.moveTo(along, modifiers);
-	CHECK(f.onLane(f.first, lane));
-	const size_t before = f.steps();
-	f.release(modifiers);
-	if (ctrl)
-	{
-		// Along the lane, a Ctrl drag moves nothing.
-		CHECK(f.steps() == before);
-		CHECK(f.event(f.first).at("position") == 0);
-	}
-	else
-	{
-		REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") != 0; }));
-		CHECK(f.event(f.first).at("position") == g_second / 2);
-	}
-	CHECK(f.event(f.first).at("lane") == lane);
-	f.settle();
+}
+
+// A test for each edge, as each starts the app four times: together they took a sanitizer build five minutes.
+TEST_CASE("a move of the audio part editor pressed on its event's bottom edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("bottom");
+}
+
+TEST_CASE(
+	"a move of the audio part editor pressed on its event's bottom edge and dragged a pixel up keeps the lane", "[ui]")
+{
+	moveFromEdge("bottom, dragged a pixel up");
+}
+
+TEST_CASE("a move of the audio part editor pressed on its event's top edge keeps the event's lane", "[ui]")
+{
+	moveFromEdge("top");
 }
 
 // Until the editor shows the engine's answer to a move, the moved events' elements stay where the move took them: a
