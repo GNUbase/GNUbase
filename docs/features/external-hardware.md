@@ -7,10 +7,10 @@ reference manual pp. 45–53, 563, 998). One view for each piece of hardware com
   mono, 2 for stereo, up to 25), a delay in milliseconds, a send and a return gain in dB, and `midiDevice`, the
   installed MIDI device it is associated with (empty for none). They belong to the computer, not to a project (p. 51):
   the user setting `audio.externalEffects`, by name, which `externalEffect.add`, `externalEffect.set` and
-  `externalEffect.remove` change. An association stays when its MIDI device is removed, and settings entries from before
-  it load with none. `externalEffect.list` lists them with `used` (a slot of the project has it) and `missingPorts`
-  (ports the open device doesn't have, which stay silent). Ports aren't exclusive (p. 53): effects and busses may share
-  them, and outputs that share a port add up there.
+  `externalEffect.remove` change. An association stays when its MIDI device is removed, and settings entries from
+  before it load with none. `externalEffect.list` lists them with `used` (a slot of the project has it) and
+  `missingPorts` (ports the open device doesn't have, which stay silent). Ports aren't exclusive (p. 53): effects and
+  busses may share them, and outputs that share a port add up there.
 - **External instruments** (pp. 48–50, 998). An external instrument has a name, a return with one device input port per
   channel (1 for mono, 2 for stereo, up to 16), a delay in milliseconds, a return gain in dB, and `midiDevice`, the
   installed MIDI device whose output port plays the track's MIDI (empty for none). They belong to the computer, not to a

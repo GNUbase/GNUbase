@@ -154,16 +154,6 @@ namespace
 		registerTestPlugin(engine, "synth", "instrument");
 	}
 
-	// Patient deadlines, so a host process a loaded CI machine doesn't run for a few milliseconds is never late and
-	// the hosted blocks stay bit-identical to the in-process render (#950).
-	void setPatientDeadlines(Engine& engine)
-	{
-		gnubase::plugin::remote::Deadlines patient;
-		patient.realtimeMinimum = patient.offline;
-		patient.realtimeMaximum = patient.offline;
-		engine.pluginHosts().setDeadlines(patient);
-	}
-
 	// An instrument track playing the test synth, rendered offline in the engine's process (the tests' plugin factory)
 	// or through a plugin host process, with the given number of processing threads. edit changes the project before
 	// the render; with a roundTrip file the project is saved and loaded again before the render.
@@ -175,7 +165,7 @@ namespace
 		if (hosted)
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-			setPatientDeadlines(engine);
+			gnubase::test::setPatientDeadlines(engine);
 			if (!mode.empty())
 				run(client, "pluginhost.setMode", {{"mode", mode}});
 		}
@@ -272,7 +262,7 @@ TEST_CASE("a standalone rack instrument plays the test synth through a host proc
 	Engine engine;
 	Client client(engine);
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	setPatientDeadlines(engine);
+	gnubase::test::setPatientDeadlines(engine);
 	registerTestSynth(engine);
 	run(client, "audio.setDevice",
 		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
@@ -384,7 +374,7 @@ TEST_CASE("a hosted instrument's state blob is saved, loaded and rendered in eve
 		if (hosted)
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-			setPatientDeadlines(engine);
+			gnubase::test::setPatientDeadlines(engine);
 			if (!mode.empty())
 				run(client, "pluginhost.setMode", {{"mode", mode}});
 		}
@@ -567,7 +557,7 @@ namespace
 		HostedSong()
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-			setPatientDeadlines(engine);
+			gnubase::test::setPatientDeadlines(engine);
 			registerTestSynth(engine);
 			run(client, "audio.setDevice",
 				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 2}});
@@ -690,7 +680,7 @@ namespace
 			if (hosted)
 			{
 				engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-				setPatientDeadlines(engine);
+				gnubase::test::setPatientDeadlines(engine);
 			}
 			else
 			{

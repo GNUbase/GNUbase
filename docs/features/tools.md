@@ -121,7 +121,8 @@ toolbar, around at the ends) and `tool.combineSelectionTools` Alt+Shift+1.
 A tool chosen with one of these commands, by its key or from Lua's `gnubase.ui.command`, shows its name for a
 moment over the event display (p. 1602): `#tool-notification`, a `<notification>` ([widgets.md](widgets.md)), also
 "Combine Selection Tools On" or "Off". The user setting `ui.toolSwitchNotification` (default on) switches it off.
-The toolbar's buttons and the toolbox show none.
+The toolbar's buttons and the toolbox show none. The audio part editor's zone binds the same tool keys, F9 and F10
+and Alt+Shift+1 for its own tools ([audio-part-editor.md](audio-part-editor.md)).
 
 ## Toolbox and context menu
 
