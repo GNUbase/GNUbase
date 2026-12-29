@@ -11,13 +11,16 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/chordtrack.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
 #include "engine/omf/exchangeexport.h"
 #include "engine/omf/omf.h"
 #include "engine/omf/omfwriter.h"
+#include "engine/time/tempomap.h"
 #include "engine/time/timecode.h"
 
 #include <algorithm>
@@ -178,6 +181,155 @@ namespace gnubase::engine
 			return crossfade;
 		}
 
+		// A tempo map moved later by ticks: the first tempo holds over the time prepended before it, and a ramp from
+		// the first event starts at a new point there so that it keeps its length and shape.
+		std::vector<time::TempoPoint> shiftedTempo(const time::TempoMap& map, time::Ticks ticks)
+		{
+			const std::vector<time::TempoPoint>& points = map.points();
+			if (points.size() < 2 || ticks <= 0)
+				return points;
+			std::vector<time::TempoPoint> moved;
+			moved.reserve(points.size() + 1);
+			moved.push_back(points.front());
+			if (points[1].ramp)
+				moved.push_back({ticks, points.front().bpm, true});
+			for (size_t index = 1; index < points.size(); ++index)
+				moved.push_back({points[index].position + ticks, points[index].bpm, points[index].ramp});
+			return moved;
+		}
+
+		time::Ticks tempoTicks(const time::TempoMap& map, double seconds)
+		{
+			return static_cast<time::Ticks>(
+				std::llround(seconds * map.points().front().bpm * time::g_ticksPerQuarter / 60.0));
+		}
+
+		// Moves everything already on the project's timeline later by seconds, as when the project's start moves back
+		// to an imported file's timecode: linear positions by the samples, musical ones by the ticks, and the tempo,
+		// signature, arranger, transpose and chord tracks with them. Announce the changed objects; the caller
+		// changes the project setup and moves the transport.
+		void shiftTimeline(Project& project, double seconds, CommandContext& context)
+		{
+			const time::Samples samples = frames(seconds, project.sampleRate);
+			const time::Ticks ticks = tempoTicks(project.tempo, seconds);
+			const auto moved = [&](time::Position& position)
+			{ position.value += position.base == time::TimeBase::Musical ? ticks : samples; };
+			forEveryEventAndPart(
+				project,
+				[&](AudioEvent& event, bool plays)
+				{
+					// Where it was before quantizing and before slicing moves with it, so resetting puts it back.
+					if (event.quantizeOrigin)
+					{
+						moved(event.quantizeOrigin->original.position);
+						moved(event.quantizeOrigin->quantized.position);
+					}
+					if (event.sliceOrigin)
+						moved(event.sliceOrigin->timing.position);
+					moved(event.position);
+					if (plays)
+						context.emit("audioEvent.changed", {{"event", toJson(event)}});
+				},
+				[&](AudioPart& part, bool plays)
+				{
+					moved(part.position);
+					if (plays)
+						context.emit("audioPart.changed", {{"part", toJson(part)}});
+				},
+				[&](MidiPart& part, bool plays)
+				{
+					moved(part.position);
+					if (plays)
+						context.emit("midiPart.changed", {{"part", toJson(part)}});
+				});
+			for (auto& [id, lane] : project.automation)
+			{
+				for (auto* points : {&lane.points, &lane.trim})
+					for (auto& [pointId, point] : *points)
+						moved(point.position);
+				if (!lane.points.empty() || !lane.trim.empty())
+					context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			}
+			for (auto& [id, marker] : project.markers)
+			{
+				moved(marker.position);
+				moved(marker.end);
+				context.emit("marker.changed", {{"marker", toJson(marker)}});
+			}
+			for (auto& [id, event] : project.videoEvents)
+			{
+				moved(event.position);
+				moved(event.end);
+				context.emit("videoEvent.changed", {{"event", toJson(event)}});
+			}
+			if (!project.arranger.events.empty())
+			{
+				for (ArrangerEvent& event : project.arranger.events)
+				{
+					moved(event.position);
+					moved(event.end);
+				}
+				context.emit("arranger.changed", arrangerJson(project));
+			}
+			if (!project.transpose.events.empty())
+			{
+				for (TransposeEvent& event : project.transpose.events)
+					moved(event.position);
+				context.emit("transpose.changed", transposeJson(project));
+			}
+			bool chordsMoved = false;
+			for (std::vector<ChordEvent>* events : {&project.chords.events, &project.chords.scales})
+				for (ChordEvent& event : *events)
+				{
+					moved(event.position);
+					chordsMoved = true;
+				}
+			for (auto& [track, follow] : project.chords.follow)
+				for (ChordSource& source : follow.source)
+				{
+					source.position += ticks;
+					chordsMoved = true;
+				}
+			if (chordsMoved)
+				context.emit("chord.changed", chordJson(project));
+			bool tempoMoved = false;
+			const time::TempoMap shifted(shiftedTempo(project.tempo, ticks));
+			if (shifted != project.tempo)
+			{
+				project.tempo = shifted;
+				tempoMoved = true;
+			}
+			const time::TempoMap otherShifted(shiftedTempo(project.otherTempo, ticks));
+			if (otherShifted != project.otherTempo)
+			{
+				project.otherTempo = otherShifted;
+				tempoMoved = true;
+			}
+			if (tempoMoved)
+				context.emit("tempo.changed", tempoJson(project));
+			if (ticks > 0)
+			{
+				std::vector<time::SignatureChange> changes = project.signatures.changes();
+				const time::Ticks bar = project.signatures.barStart(1);
+				const int64_t bars = bar > 0
+					? static_cast<int64_t>(std::llround(static_cast<double>(ticks) / static_cast<double>(bar)))
+					: 0;
+				bool signaturesMoved = false;
+				if (bars != 0)
+					for (time::SignatureChange& change : changes)
+						if (change.bar != 0)
+						{
+							change.bar += bars;
+							signaturesMoved = true;
+						}
+				if (signaturesMoved)
+				{
+					project.signatures = time::SignatureMap(changes);
+					context.emit("signature.changed", signaturesJson(project));
+				}
+			}
+		}
+
 		// Imports an exchange file (OMF #202, AAF #201) into the project: its audio tracks become new linear audio
 		// tracks with an event per clip. exchange is the file's model with a way to write its embedded media.
 		Json importFile(ProjectModel& model, Project& project, CommandContext& context, const fs::path& mediaFolder,
@@ -192,6 +344,67 @@ namespace gnubase::engine
 			require(placement == "position" || !parameters.contains("position"),
 				"position is only for placement position: the file's timecode says where the others are");
 			const bool automation = parameters.value("clipGainAsAutomation", false);
+			std::vector<size_t> chosen;
+			if (parameters.contains("tracks"))
+				chosen = parameters.at("tracks").get<std::vector<size_t>>();
+			else
+				for (size_t i = 0; i < file.tracks.size(); ++i)
+					if (file.tracks[i].kind == "audio")
+						chosen.push_back(i);
+			for (const size_t index : chosen)
+			{
+				require(index < file.tracks.size(), "the file has no track " + std::to_string(index));
+				require(file.tracks[index].kind == "audio",
+					"track " + std::to_string(index) + " is a " + file.tracks[index].kind +
+						" track: only audio tracks are imported");
+			}
+			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
+			{ return model.runEdit(command, project, commandParameters, context); };
+			const time::TempoMap tempoBefore = project.tempo;
+			// AAF import at a timecode before the project's start (reference manual p. 1545): the project's start
+			// moves back to the earliest imported timecode, and everything on the timeline moves later by that time,
+			// in the import's undo step.
+			time::Samples shiftSamples = 0;
+			time::Ticks tickShift = 0;
+			if (exchange.movesProjectStart && placement != "position")
+			{
+				std::optional<double> earliest;
+				const auto consider = [&](const omf::Track& track, const omf::Clip& clip)
+				{
+					if (!track.start)
+						return;
+					const double at = placement == "timecode"
+						? timecodeSeconds(*track.start, clip.position, project.setup.frameRate)
+						: timecodeSeconds(*track.start, 0.0, project.setup.frameRate) + clip.position;
+					earliest = earliest ? std::min(*earliest, at) : at;
+				};
+				for (const size_t index : chosen)
+					for (const omf::Clip& clip : file.tracks[index].clips)
+						if (clip.length > 0.0)
+							consider(file.tracks[index], clip);
+				if (parameters.value("videoMarkers", false))
+					for (const omf::Track& track : file.tracks)
+						if (track.kind == "video")
+							for (const omf::Clip& clip : track.clips)
+								consider(track, clip);
+				if (earliest && frames(*earliest - project.setup.startTime, project.sampleRate) < 0)
+				{
+					require(*earliest >= 0.0, "the file's timecode lies before 00:00:00:00");
+					const Json transport = context.call("transport.get");
+					require(!transport.at("recording").get<bool>() && !transport.at("countingIn").get<bool>(),
+						"stop recording first");
+					for (const auto& entry : project.trackById)
+						require(!entry.second.frozen,
+							entry.second.name + " is frozen: unfreeze it to move the project's start");
+					const double shift = project.setup.startTime - *earliest;
+					tickShift = tempoTicks(tempoBefore, shift);
+					shiftTimeline(project, shift, context);
+					shiftSamples = frames(shift, project.sampleRate);
+					run("project.set",
+						{{"startTime", *earliest},
+							{"length", std::min(project.setup.length + shift, g_maxProjectLength)}});
+				}
+			}
 			// The sample of a time on a track, in seconds from its composition's start. A composition without a
 			// timecode starts at the project's start.
 			const auto sampleAt = [&](const omf::Track& track, double seconds)
@@ -207,23 +420,6 @@ namespace gnubase::engine
 					"project's start time to it first");
 				return sample;
 			};
-			std::vector<size_t> chosen;
-			if (parameters.contains("tracks"))
-				chosen = parameters.at("tracks").get<std::vector<size_t>>();
-			else
-				for (size_t i = 0; i < file.tracks.size(); ++i)
-					if (file.tracks[i].kind == "audio")
-						chosen.push_back(i);
-			for (const size_t index : chosen)
-			{
-				require(index < file.tracks.size(), "the file has no track " + std::to_string(index));
-				require(file.tracks[index].kind == "audio",
-					"track " + std::to_string(index) + " is a " + file.tracks[index].kind +
-						" track: only audio tracks are imported");
-			}
-
-			const auto run = [&model, &project, &context](const char* command, const Json& commandParameters)
-			{ return model.runEdit(command, project, commandParameters, context); };
 			Json tracks = Json::array();
 			Json mediaIds = Json::array();
 			Json events = Json::array();
@@ -401,6 +597,30 @@ namespace gnubase::engine
 			{
 				removeFiles(written);
 				throw;
+			}
+			if (shiftSamples > 0)
+			{
+				const Json transport = context.call("transport.get");
+				const bool retimed = project.tempo != tempoBefore;
+				const auto later = [&](const Json& value)
+				{
+					const time::Samples at = value.get<time::Samples>();
+					if (!retimed)
+						return std::min<time::Samples>(at + shiftSamples, time::g_maxPosition);
+					// The engine moves the transport, when the tempo map changes, to the same musical tick: put it
+					// where the shift takes its old tick, so that it lands at the timecode the content kept.
+					const time::Ticks tick = time::gridTicks(at, tempoBefore, project.sampleRate) + tickShift;
+					return std::min<time::Samples>(
+						tempoBefore.toSamples(tick, project.sampleRate), time::g_maxPosition);
+				};
+				Json locators = {{"left", later(transport.at("left"))}, {"right", later(transport.at("right"))}};
+				if (!transport.at("lockPunchToLocators").get<bool>())
+				{
+					locators["punchInPosition"] = later(transport.at("punchInPosition"));
+					locators["punchOutPosition"] = later(transport.at("punchOutPosition"));
+				}
+				context.call("transport.set", locators);
+				context.call("transport.locate", {{"position", later(transport.at("position"))}});
 			}
 			return {{"tracks", std::move(tracks)}, {"media", std::move(mediaIds)}, {"events", std::move(events)},
 				{"markers", std::move(markers)}};
