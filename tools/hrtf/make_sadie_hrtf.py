@@ -3,9 +3,11 @@
 
 Usage: python tools/hrtf/make_sadie_hrtf.py <D1_48K_24bit_256tap_FIR_SOFA.sofa> <output.hrtf>
 
-The input is D1_48K_24bit_256tap_FIR_SOFA.sofa from D1_HRIR_SOFA.zip in the SADIE II Database, version 2-2, Zenodo
-record 12092466 (https://doi.org/10.5281/zenodo.12092466; the database is linked from
-https://www.york.ac.uk/sadie-project/database.html). It holds the KU100 HRIRs at 48 kHz for all measured directions.
+The input is D1_48K_24bit_256tap_FIR_SOFA.sofa from D1_HRIR_SOFA.zip (38,151,804 bytes) in the SADIE II Database,
+version 2-2, Zenodo record 12092466 (https://doi.org/10.5281/zenodo.12092466; the database is linked from
+https://www.york.ac.uk/sadie-project/database.html). The SOFA file is 36,310,650 bytes with SHA-256
+9af7cb19531e52fb7ae8ec92621e6ab62b1d5fe584b3742be36699a0ddb0ccd4. It holds the KU100 HRIRs at 48 kHz for all
+measured directions.
 Their angles are rounded to 0.1 degrees, so the script picks the measured direction closest to each point of the
 26-point Lebedev grid, refusing one that is more than 0.2 degrees away. Needs numpy and h5py.
 
