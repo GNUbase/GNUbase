@@ -247,16 +247,20 @@ namespace
 				}));
 		}
 
-		// A point of the part display: seconds from the part's start, in the middle of the lane, with the display
+		// A point of the part display: seconds from the part's start, at fraction down the lane, with the display
 		// showing range seconds.
-		ui::Target at(double seconds, int lane, double range = 2.0)
+		ui::Target atFraction(double seconds, int lane, double fraction, double range = 2.0)
 		{
 			const Json shown = box(".ape-display");
 			const Json row = box(".ape-lane[lane=\"" + std::to_string(lane) + "\"]");
 			const double x = shown.at("x").get<double>() + (seconds / range * shown.at("width").get<double>());
-			const double y = row.at("y").get<double>() + (row.at("height").get<double>() / 2.0);
+			const double y = row.at("y").get<double>() + (row.at("height").get<double>() * fraction);
 			return {"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}};
 		}
+
+		// A point of the part display: seconds from the part's start, in the middle of the lane, with the display
+		// showing range seconds.
+		ui::Target at(double seconds, int lane, double range = 2.0) { return atFraction(seconds, lane, 0.5, range); }
 
 		void click(const ui::Target& target, int count = 1, const std::vector<std::string>& modifiers = {})
 		{
@@ -3354,7 +3358,7 @@ TEST_CASE("a right click in the audio part editor's display opens the toolbox, b
 	CHECK(!toolbox());
 	rightClick(f.at(0.25, 0), {"shift"});
 	REQUIRE(toolbox());
-	CHECK(f.elements("#ape-toolbox > menuitem").size() == 8);
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 10);
 	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
 	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
 	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
@@ -4790,4 +4794,243 @@ TEST_CASE(
 	f.app.call("event.resize", {{"events", {f.other}}, {"edge", "end"}, {"delta", 20 * g_second}});
 	REQUIRE(editorShows(0.0, 12.0));
 	REQUIRE(projectStays());
+}
+
+TEST_CASE("the audio part editor's range selection tool selects events and combines with object selection", "[ui]")
+{
+	// Reference manual pp. 253, 285-289, 699: a drag makes a selection range across the lanes it passes, which
+	// selects nothing while the range shows; choosing another tool selects the events in it. With the selection
+	// tools combined, the object selection tool selects ranges in the upper half of a lane and events in its lower
+	// half.
+	Fixture f;
+	f.open();
+	f.tool("rangeSelection");
+	f.selects({});
+	// On the grid, 0.25 to 0.75 seconds covers the first event (0 to 0.5) only.
+	f.drag(f.at(0.25, 0), f.at(0.75, 0));
+	f.selects({});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	const Json display = f.box(".ape-display");
+	const Json lane = f.box(".ape-lane[lane=\"0\"]");
+	const Json band = f.box(".ape-range");
+	CHECK(std::abs(band.at("x").get<double>() -
+			  (display.at("x").get<double>() + (0.125 * display.at("width").get<double>()))) <= 1.5);
+	CHECK(std::abs(band.at("width").get<double>() - (0.25 * display.at("width").get<double>())) <= 1.5);
+	CHECK(std::abs(band.at("y").get<double>() - lane.at("y").get<double>()) <= 1.5);
+	CHECK(std::abs(band.at("height").get<double>() - lane.at("height").get<double>()) <= 1.5);
+
+	// Edges snap: a drag just off the grid takes the grid's edges.
+	f.drag(f.at(0.26, 0), f.at(0.74, 0));
+	f.selects({});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.box(".ape-range");
+			return std::abs(now.at("x").get<double>() - band.at("x").get<double>()) <= 1.5 &&
+				std::abs(now.at("width").get<double>() - band.at("width").get<double>()) <= 1.5;
+		}));
+
+	// Nudge commands while the range shows change no event (reference manual pp. 288-290: they act on the range).
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	const int64_t firstPosition = f.event(f.first).at("position").get<int64_t>();
+	const int64_t firstLength = f.event(f.first).at("length").get<int64_t>();
+	const int64_t secondPosition = f.event(f.second).at("position").get<int64_t>();
+	const int64_t secondLength = f.event(f.second).at("length").get<int64_t>();
+	const size_t steps = f.steps();
+	f.app.keys().run("edit.nudgeRight", Json::object(), *window, zone);
+	f.app.keys().run("edit.nudgeStartRight", Json::object(), *window, zone);
+	f.app.call("engine.version");
+	CHECK(f.event(f.first).at("position") == firstPosition);
+	CHECK(f.event(f.first).at("length") == firstLength);
+	CHECK(f.event(f.second).at("position") == secondPosition);
+	CHECK(f.event(f.second).at("length") == secondLength);
+	CHECK(f.steps() == steps);
+
+	// Another tool selects the events in the range and ends the range (p. 286).
+	f.tool("objectSelection");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
+	f.selects({f.first});
+
+	// A click makes a range of no length and leaves no selection; another tool selects the events at it.
+	f.tool("rangeSelection");
+	f.selects({});
+	f.click(f.at(1.25, 0));
+	f.selects({});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	f.tool("objectSelection");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
+	f.selects({f.second});
+
+	// Combined, the upper half of the lane selects a range, the lower half selects events.
+	f.click(of(".ape-combine-selection"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-combine-selection", "checked"); }));
+	f.press(f.atFraction(0.25, 0, 0.25));
+	f.moveTo(f.atFraction(0.75, 0, 0.25));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	f.release();
+	f.selects({});
+	// Choosing another tool selects the events in the range and ends it.
+	f.tool("split");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
+	f.selects({f.first});
+	// The lower half still selects events directly.
+	f.tool("objectSelection");
+	f.click(f.atFraction(1.25, 0, 0.75));
+	f.selects({f.second});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-range", "shown"); }));
+
+	// The tool keys choose the tools here too.
+	f.app.ui().key(f.window, "2");
+	REQUIRE(f.app.waitUntil([&] { return f.audioPartEditor()->tool() == ui::AudioPartTool::RangeSelection; }));
+	CHECK(f.has(".ape-tool[ape-tool=rangeSelection]", "checked"));
+}
+
+TEST_CASE("the audio part editor's Audition button plays the range when there is one", "[ui]")
+{
+	// Reference manual p. 700: with a range, Audition plays the range on its tracks.
+	Fixture f;
+	f.open();
+	f.tool("rangeSelection");
+	// On the quantize grid, 0.125 to 0.375 seconds lies inside the first event (0 to 0.5).
+	f.drag(f.at(0.13, 0), f.at(0.38, 0));
+	f.selects({});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-range", "shown"); }));
+	f.click(of(".ape-audition"));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("audition.start").size() == 1; }));
+	const Json started = f.ran("audition.start").at(0).at("parameters");
+	CHECK(started.at("track") == f.track);
+	CHECK(started.at("position") == 6000);
+	CHECK(started.at("end") == 18000);
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-audition", "checked"); }));
+}
+
+TEST_CASE("the audio part editor disables the tools it doesn't have", "[ui]")
+{
+	Fixture f;
+	f.open();
+	ui::Window* window = f.app.shell().find(f.window);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	for (const char* command :
+		{"tool.objectSelection", "tool.rangeSelection", "tool.draw", "tool.erase", "tool.split", "tool.glue",
+			"tool.mute", "tool.zoom", "tool.play", "tool.previous", "tool.next", "tool.combineSelectionTools"})
+	{
+		INFO(command);
+		CHECK(f.app.keys().canRun(command, *window, zone));
+	}
+	// Comp, Line, Time Warp and Color aren't tools of this editor (p. 694), so their commands are disabled here.
+	for (const char* command : {"tool.comp", "tool.line", "tool.timeWarp", "tool.color"})
+	{
+		INFO(command);
+		CHECK(!f.app.keys().canRun(command, *window, zone));
+	}
+	const ui::AudioPartTool before = f.audioPartEditor()->tool();
+	f.app.keys().run("tool.comp", Json::object(), *window, zone);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.audioPartEditor()->tool() == before);
+}
+
+TEST_CASE("the audio part editor's draw tool adds and moves volume curve points and draws a curve", "[ui]")
+{
+	// Reference manual pp. 399-400: a click adds a volume curve point, a drag moves it, and a Ctrl drag draws a
+	// curve in place of the points between its ends.
+	Fixture f;
+	f.open();
+	f.tool("draw");
+	CHECK(f.has(".ape-tool[ape-tool=draw]", "checked"));
+	const size_t before = f.steps();
+	// A click in the empty lane adds nothing.
+	f.click(f.at(0.25, 1));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == before);
+	CHECK(f.selection().empty());
+
+	// A click in the first event selects it and adds a point there.
+	f.click(f.atFraction(0.25, 0, 0.25));
+	f.selects({f.first});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json curve = f.event(f.first).at("volumeCurve");
+			return curve.size() == 1;
+		}));
+	Json curve = f.event(f.first).at("volumeCurve");
+	const int64_t position = curve.at(0).at("position").get<int64_t>();
+	const double volume = curve.at(0).at("volume").get<double>();
+	CHECK(std::abs(position - 12000) <= 300);
+	CHECK(volume > 0.0);
+	CHECK(f.steps() == before + 1);
+
+	// Dragging the point up raises its volume without moving it across.
+	f.press(f.atFraction(0.25, 0, 0.25));
+	f.moveTo(f.atFraction(0.25, 0, 0.05));
+	f.release();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.event(f.first).at("volumeCurve");
+			return now.size() == 1 && now.at(0).at("volume").get<double>() > volume + 0.5;
+		}));
+	curve = f.event(f.first).at("volumeCurve");
+	CHECK(std::abs(curve.at(0).at("position").get<int64_t>() - position) <= 120);
+	CHECK(f.steps() == before + 2);
+
+	// A Ctrl drag from 0.1 to 0.4 seconds draws a curve, replacing the point between its ends.
+	const Json moved = curve;
+	const int ctrl = Rml::Input::KM_CTRL;
+	f.press(f.atFraction(0.1, 0, 0.5), ctrl);
+	f.moveTo(f.atFraction(0.2, 0, 0.4), ctrl);
+	f.moveTo(f.atFraction(0.3, 0, 0.35), ctrl);
+	f.moveTo(f.atFraction(0.4, 0, 0.3), ctrl);
+	f.release(ctrl);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json now = f.event(f.first).at("volumeCurve");
+			return now.size() >= 3 && now.at(0).at("position").get<int64_t>() < 7000 &&
+				now.at(now.size() - 1).at("position").get<int64_t>() > 17000;
+		}));
+	curve = f.event(f.first).at("volumeCurve");
+	for (size_t i = 1; i < curve.size(); ++i)
+		CHECK(curve.at(i - 1).at("position").get<int64_t>() <= curve.at(i).at("position").get<int64_t>());
+	CHECK(f.steps() == before + 3);
+
+	// Undo takes the drawn curve back to the point that was there before.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("volumeCurve") == moved; }));
+}
+
+TEST_CASE(
+	"the audio part editor's draw tool keeps a curve point's volume when dragged sideways above the lane's top", "[ui]")
+{
+	// #683 for the audio part editor: an event at +4 dB with a point at +6 dB draws it at the top of the lane
+	// (+10 dB in all), and a sideways drag keeps its own volume instead of reading the top as +6 dB in all.
+	Fixture f;
+	f.open();
+	f.app.call("audioEvent.set", {{"event", f.first}, {"volume", 4.0}});
+	f.app.call("audioEvent.setVolumeCurve", {{"event", f.first}, {"points", {{{"position", 9600}, {"volume", 6.0}}}}});
+	f.knows(f.first,
+		[](const Json& each)
+		{
+			const Json& curve = each.at("volumeCurve");
+			return std::abs(each.at("volume").get<double>() - 4.0) < 1e-6 && curve.size() == 1 &&
+				curve.at(0).at("position") == 9600 && std::abs(curve.at(0).at("volume").get<double>() - 6.0) < 1e-6;
+		});
+	f.tool("draw");
+	// Press 2 dp below the lane's top, where the point is drawn, and drag 0.04 seconds to the side only.
+	f.press(f.atFraction(0.2, 0, 0.05));
+	f.moveTo(f.atFraction(0.24, 0, 0.05));
+	f.release();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json curve = f.event(f.first).at("volumeCurve");
+			return curve.size() == 1 && curve.at(0).at("position").get<int64_t>() > 10000;
+		}));
+	const Json point = f.event(f.first).at("volumeCurve").at(0);
+	CHECK(std::abs(point.at("volume").get<double>() - 6.0) < 0.05);
 }
