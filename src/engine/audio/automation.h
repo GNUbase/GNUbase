@@ -544,9 +544,6 @@ namespace gnubase::engine
 		// Audio thread: the fader's automation events of the block, from a channel's source node to its fader node
 		// when plugin slots are between them; the source node always runs first.
 		graph::EventBuffer faderEvents{graph::g_maxEventsPerBlock};
-		// Audio thread: the same as the fader node plays them on a channel whose source node and slots may run ahead
-		// of the device (#1866), with the audio they belong to. No room before the channel's first such graph.
-		graph::EventBuffer prefetchedEvents;
 		// Audio thread: what the channel's instrument played, carried with the audio from a chain that runs ahead
 		// for midi.capture (#3209). No room before the channel's first such graph.
 		graph::EventBuffer prefetchedPlayed;
@@ -797,9 +794,6 @@ namespace gnubase::engine
 		// Command thread, once the graph compiled and before it plays, on the strip that runs the source: how late the
 		// channel's audio is where its automation applies (AutomationDelays, whose frames each block sets).
 		void delayAutomation(const AutomationDelays& delays);
-		// Command thread, before the graph compiles, on the strip with the fader: the nodes before it are a chain that
-		// may run ahead of the device (graph::PrefetchChainDesc), whose events come with its audio (prefetchedEvents).
-		void followsPrefetched() { m_followsPrefetched = true; }
 		// Audio thread, at a chain's restart in the device's block, after it is claimed: a MIDI reset's, which a
 		// prefetch thread may have taken on a block that was thrown away (#3209).
 		void resetMidi() noexcept override;
@@ -862,7 +856,6 @@ namespace gnubase::engine
 		std::unique_ptr<std::array<graph::TransportSegment, TransportHistory::g_capacity>> m_instrumentSegments;
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
-		bool m_followsPrefetched = false;
 		bool m_lookAhead = false;
 		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
 		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play

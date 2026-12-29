@@ -2301,8 +2301,8 @@ namespace gnubase::engine
 		m_state->played.store(true, std::memory_order_relaxed);
 		if (m_part == StripPart::Fader)
 		{
-			// The source node played the automation in this block already, or ahead of it.
-			fade(context, m_followsPrefetched ? m_state->prefetchedEvents : m_state->faderEvents);
+			// The source node played the automation in this block already, or ahead of it in the same chain.
+			fade(context, m_state->faderEvents);
 			return;
 		}
 		m_sourceEvents.clear();

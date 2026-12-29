@@ -169,7 +169,7 @@ namespace
 		addPostFader(song);
 		song.setLevel(level);
 		song.engine.waitForPrefetch(true);
-		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 2));
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 3));
 		run(song.client, "audio.setProcessing", {{"threads", threads}});
 		if (cycle)
 			run(song.client, "transport.set", {{"left", 7000}, {"right", 33333}, {"cycle", true}});
@@ -256,6 +256,117 @@ TEST_CASE("instrument tracks that run ahead leave the output bit-identical, for 
 	const auto [level, threads] = GENERATE(std::pair("low", 1), std::pair("extra", 1), std::pair("extra", 4));
 	CAPTURE(cycle, level, threads);
 	CHECK(renderInstruments(level, threads, cycle) == reference);
+}
+
+namespace
+{
+	std::vector<float> renderGroups(const char* level, int threads, bool cycle)
+	{
+		Song song;
+		// A track into a group with inserts, a track sending into an effect channel with inserts, and another track
+		// into the main output bus with an insert.
+		const auto [routed, routedChannel] = song.addTrack({0, 9000, 30000, 48000}, 5000, 8000);
+		song.insert(routedChannel, "builtin:delay");
+		const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+		song.insert(group, "builtin:eq");
+		run(song.client, "channel.set", {{"channel", routedChannel}, {"output", group}});
+		const auto [synth, synthChannel] = addInstrument(song, {{0, 6000}, {12000, 6000}, {30000, 8000}}, 60, true);
+		(void)synth;
+		run(song.client, "channel.set", {{"channel", synthChannel}, {"output", group}});
+		const auto [sending, sendingChannel] = song.addTrack({2000, 10000}, 0, 70000);
+		song.insert(sendingChannel, "builtin:limiter");
+		const ObjectId effect = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+		song.insert(effect, "builtin:delay");
+		run(song.client, "channel.set",
+			{{"channel", sendingChannel},
+				{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -3.0}}}}});
+		song.insert(song.addTrack({0}, 100, 60000).second, "builtin:gainPan");
+		const Json project = run(song.client, "project.get");
+		ObjectId main = 0;
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("mainMix").get<bool>())
+				main = bus.at("id").get<ObjectId>();
+		REQUIRE(main != 0);
+		song.insert(main, "builtin:gainPan");
+		song.setLevel(level);
+		song.engine.waitForPrefetch(true);
+		CHECK(song.prefetch().at("channels") == (std::string(level) == "off" ? 0 : 7));
+		run(song.client, "audio.setProcessing", {{"threads", threads}});
+		if (cycle)
+			run(song.client, "transport.set", {{"left", 7000}, {"right", 33333}, {"cycle", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 100000}});
+		const Json status = run(song.client, "audio.get");
+		CHECK(status.at("playbackDropouts") == 0);
+		CHECK(status.at("prefetch").at("dropouts") == 0);
+		return song.captured(100000);
+	}
+}
+
+TEST_CASE("groups, effect channels and busses that run ahead leave the output bit-identical, for any level and threads",
+	"[integration]")
+{
+	const bool cycle = GENERATE(false, true);
+	const std::vector<float> reference = renderGroups("off", 1, cycle);
+	REQUIRE(std::any_of(reference.begin(), reference.end(), [](float sample) { return sample != 0.0f; }));
+	const auto [level, threads] = GENERATE(std::pair("low", 1), std::pair("extra", 1), std::pair("extra", 4));
+	CAPTURE(cycle, level, threads);
+	CHECK(renderGroups(level, threads, cycle) == reference);
+}
+
+TEST_CASE(
+	"groups, effect channels and busses stay in the device's block while live input reaches them", "[integration]")
+{
+	Song song;
+	const auto [track, channel] = song.addTrack({0}, 0, 48000);
+	song.insert(channel, "builtin:gainPan");
+	const ObjectId group = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+	song.insert(group, "builtin:eq");
+	run(song.client, "channel.set", {{"channel", channel}, {"output", group}});
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 2); // the track and its group
+	const auto [live, liveChannel] = song.addTrack({0}, 100, 48000);
+	song.insert(liveChannel, "builtin:delay");
+	const ObjectId effect = idOf(run(song.client, "track.add", {{"type", "effect"}}), "channel");
+	song.insert(effect, "builtin:delay");
+	const auto sendTo = [&](ObjectId from, bool on)
+	{
+		run(song.client, "channel.set",
+			{{"channel", from}, {"sends", {{{"send", 1}, {"destination", effect}, {"on", on}, {"level", 0.0}}}}});
+	};
+	sendTo(channel, true);
+	CHECK(song.prefetch().at("channels") == 4); // the effect channel reads the track's send
+	sendTo(liveChannel, true);
+	CHECK(song.prefetch().at("channels") == 4);
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", true}});
+	CHECK(song.prefetch().at("channels") == 2); // the effect stays live: the monitored track sends into it
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", false}});
+	CHECK(song.prefetch().at("channels") == 4); // the live track runs ahead too now
+	sendTo(liveChannel, false);
+	CHECK(song.prefetch().at("channels") == 4);
+	// A monitored track into a group keeps the group live.
+	const ObjectId group2 = idOf(run(song.client, "track.add", {{"type", "group"}}), "channel");
+	song.insert(group2, "builtin:eq");
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"output", group2}});
+	sendTo(liveChannel, false);
+	CHECK(song.prefetch().at("channels") == 5);
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", true}});
+	CHECK(song.prefetch().at("channels") == 2); // the monitored track and its group stay live
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", false}});
+	CHECK(song.prefetch().at("channels") == 5);
+	// The main output bus stays live while a live track plays into it, and runs ahead once none does.
+	const Json project = run(song.client, "project.get");
+	ObjectId main = 0;
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix").get<bool>())
+			main = bus.at("id").get<ObjectId>();
+	REQUIRE(main != 0);
+	song.insert(main, "builtin:gainPan");
+	CHECK(song.prefetch().at("channels") == 6);
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", true}});
+	CHECK(song.prefetch().at("channels") == 2);
+	run(song.client, "channel.set", {{"channel", liveChannel}, {"monitor", false}});
+	CHECK(song.prefetch().at("channels") == 6);
 }
 
 TEST_CASE("audio.get tells the prefetch level, its latency and how many tracks run ahead", "[integration]")
