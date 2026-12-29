@@ -153,7 +153,7 @@ namespace gnubase::engine
 				const double offset = tiltAt(source, f);
 				if (f <= anchor)
 				{
-					left.shift = source.shift + offset;
+					left.shift = std::clamp(source.shift + offset, -g_mostShift, g_mostShift);
 					left.tiltStart = source.tiltStart - offset;
 					left.tiltEnd = 0.0;
 					left.anchor = 1.0;
@@ -164,7 +164,7 @@ namespace gnubase::engine
 				{
 					left.tiltEnd = offset;
 					left.anchor = f > 0.0 ? anchor / f : 0.0;
-					right.shift = source.shift + offset;
+					right.shift = std::clamp(source.shift + offset, -g_mostShift, g_mostShift);
 					right.tiltStart = 0.0;
 					right.tiltEnd = source.tiltEnd - offset;
 					right.anchor = 0.0;
@@ -355,23 +355,16 @@ namespace gnubase::engine
 		void resetSegmentWarps(const Project& project, Clip& clip, const std::vector<ClipPitchSegment*>& picked)
 		{
 			const time::Samples length = project.media.at(clip.media).length;
-			std::set<time::Samples> starts;
 			std::set<time::Samples> boundaries;
 			for (const ClipPitchSegment& segment : clip.pitchSegments)
 			{
-				starts.insert(segment.start);
 				boundaries.insert(segment.start);
 				boundaries.insert(segment.end);
 			}
-			const auto inside = [&picked, &starts](time::Samples position)
+			const auto inside = [&picked](time::Samples position)
 			{
-				return std::any_of(picked.begin(), picked.end(),
-					[&starts, position](const ClipPitchSegment* segment)
-					{
-						if (position < segment->start || position > segment->end)
-							return false;
-						return position != segment->end || starts.count(position) == 0;
-					});
+				return std::any_of(picked.begin(), picked.end(), [position](const ClipPitchSegment* segment)
+					{ return position >= segment->start && position <= segment->end; });
 			};
 			const auto warped = [&inside](const WarpMarker& marker)
 			{ return marker.target != marker.position && inside(marker.position); };

@@ -615,6 +615,18 @@ TEST_CASE("splitting a note divides its tilt, rotation and straighten range so i
 	CHECK(halves[1].at("straighten") == 0.0);
 	CHECK(halves[1].at("straightenFrom") == 0.0);
 	CHECK(halves[1].at("straightenTo") == 1.0);
+
+	// A split that would push a half's shift past what the stretcher reaches clamps it, so the halves survive saving
+	// and loading.
+	set({{"shift", 20.0}, {"tiltStart", 12.0}, {"anchor", 0.5}});
+	line.call(
+		"clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {start}}, {"at", start + ((end - start) / 5)}});
+	line.call("project.save", {{"path", line.song()}});
+	line.call("project.load", {{"path", line.song()}});
+	const Json kept = line.segments();
+	REQUIRE(kept.size() == 2);
+	CHECK(kept[0].at("shift") == 24.0);
+	CHECK(kept[1].at("shift") == 20.0);
 }
 
 TEST_CASE("pitch is recalculated from the stored curves across notes, not from the audio", "[integration]")
@@ -817,7 +829,7 @@ TEST_CASE("pitch segments warp in time through the clip's warp markers and reset
 	warp(secondStart, "start", 4800);
 	const Json anchored = markers();
 	REQUIRE(anchored.size() == 3);
-	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"what", "warp"}});
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {thirdStart}}, {"what", "warp"}});
 	CHECK(markers() == anchored);
 	CHECK(markers()[0] == Json{{"position", firstStart}, {"target", firstStart}});
 	// Reset with all (the default, which the sample editor's Reset button sends) takes the warp changes too.
@@ -844,6 +856,15 @@ TEST_CASE("pitch segments warp in time through the clip's warp markers and reset
 	REQUIRE(warpMarkers.size() == 3);
 	CHECK(warpMarkers[1] == Json{{"position", secondStart}, {"target", secondStart + 4800}});
 	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {secondStart}}, {"what", "warp"}});
+	CHECK(markers().empty());
+
+	// A shared boundary belongs to both segments: resetting the first half of a split note takes back the warp of its
+	// end.
+	const int64_t splitAt = firstStart + ((secondStart - firstStart) / 2);
+	line.call("clip.splitPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"at", splitAt}});
+	warp(firstStart, "end", 2400);
+	REQUIRE(!markers().empty());
+	line.call("clip.resetPitchSegments", {{"clip", line.clip}, {"segments", {firstStart}}, {"what", "warp"}});
 	CHECK(markers().empty());
 
 	// Only one segment warps at a time, not one at the clip's edge, and not beyond the clip.

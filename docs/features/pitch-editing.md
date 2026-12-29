@@ -78,9 +78,8 @@ Warping a segment writes the clip's free warp markers (`clip.addWarpMarker`): on
 now, and anchors on the current map at the segment's other end and at the adjacent segment's outer end, so that the
 segment and that neighbour stretch or squeeze between them. `clip.resetPitchSegments` with `what` `warp` removes the
 markers that warp the chosen segments, and those on the map at segment boundaries, which no longer bend it; `all` does
-that too. A marker whose target is its position warps nothing and stays, and a marker on a boundary shared by two
-segments belongs to the one that starts there. Undo and redo and saving and loading cover both, as for the other pitch
-edits.
+that too. A marker whose target is its position warps nothing and stays. Undo and redo and saving and loading cover
+both, as for the other pitch edits.
 
 ## Playback
 
