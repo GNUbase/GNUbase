@@ -437,16 +437,28 @@ namespace gnubase::ui
 				const std::string classes = button ? "key-tool" : "";
 				if (drumstick)
 				{
-					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second +
-						R"(" title=")" + title + R"(">)";
-					rml += title + "</" + tag + ">";
+					rml += std::string("<") + tag + R"( class=")" + classes + R"(" key-tool=")" + g_tools[i].second;
+					rml += R"(" title=")";
+					rml += title;
+					rml += R"(">)";
+					rml += title;
+					rml += "</";
+					rml += tag;
+					rml += ">";
 				}
 				else
 				{
-					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "") +
-						R"(" key-tool=")" + g_tools[i].second + R"(" title=")" + title + R"(">)";
-					rml += R"(<svg class="icon" src="../icons/)" + std::string(g_toolIcons[i]) + R"(.svg"/></)" + tag +
-						">";
+					rml += std::string("<") + tag + R"( class=")" + classes + (button ? " icon-only" : "");
+					rml += R"(" key-tool=")";
+					rml += g_tools[i].second;
+					rml += R"(" title=")";
+					rml += title;
+					rml += R"(">)";
+					rml += R"(<svg class="icon" src="../icons/)";
+					rml += g_toolIcons[i];
+					rml += R"(.svg"/></)";
+					rml += tag;
+					rml += ">";
 				}
 			}
 			return rml;
