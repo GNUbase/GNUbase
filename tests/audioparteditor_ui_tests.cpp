@@ -4981,6 +4981,27 @@ TEST_CASE("the audio part editor's comp tool brings takes to the front and comps
 	CHECK(f.event(f.first).at("length") == g_second / 2);
 	CHECK(f.event(f.first).at("position") == 0);
 
+	// With Snap on, the rectangle's moving edge snaps too: released off the grid, it ends where the split lands.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.33, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	const Json display = f.box(".ape-display");
+	const Json rectangle = f.box(".ape-rectangle");
+	const double edge =
+		(rectangle.at("x").get<double>() + rectangle.at("width").get<double>() - display.at("x").get<double>()) /
+		display.at("width").get<double>() * 2.0;
+	CHECK(std::abs(edge - 0.375) <= 2.0 * (2.0 / display.at("width").get<double>()));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 7; }));
+	Json snappedPiece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			snappedPiece = each;
+	REQUIRE(snappedPiece.is_object());
+	CHECK(snappedPiece.at("position").get<double>() + snappedPiece.at("length").get<double>() == g_second * 3 / 8);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+
 	// Escape ends a comp drag without its effect.
 	f.press(f.at(0.25, 0));
 	f.moveTo(f.at(0.5, 0));

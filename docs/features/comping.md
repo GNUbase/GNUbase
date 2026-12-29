@@ -118,7 +118,8 @@ covers the editor's comp tool.
   selection tool, as in the reference's toolbar): a click on a take brings it to the front (`event.toFront`), Shift
   and a click selects it, and a drag on a lane of a track whose lanes show comps the range dragged, its edges
   snapped (`event.comp`), showing it as `.tool-rectangle` while dragging. Its pointer is the OS's arrow.
-- **The audio part editor's comp tool** (audio-part-editor.md): a click brings the pressed take to the front and a
+- **The audio part editor's comp tool** (audio-part-editor.md; the drag is Kuhbeat's own addition, as the reference's
+  audio part editor tool only brings a take to the front, p. 228): a click brings the pressed take to the front and a
   drag on a lane comps the range in the pressed event's part, or the active part, showing `.ape-rectangle` while
   dragging; the part stays whole.
 - **Bounce Selection** makes one continuous event of the comped takes ([bounce-selection.md](bounce-selection.md)).

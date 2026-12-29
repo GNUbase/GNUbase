@@ -142,7 +142,7 @@ engine has answered it, which may be older than it, leaves that selection as it 
 | Range Selection | A drag makes the selection range from the snapped press to the snapped mouse across the lanes it passes, leaving no selection while it shows; a click makes a range of no length; another tool selects the editable events in it and ends the range | pp. 285-289, 699 |
 | Draw | A click on an audio event adds a volume curve point, a drag moves one, and a Ctrl (Cmd) drag draws a curve in place of the points between its ends; each release sends `audioEvent.setVolumeCurve`, one undo step | pp. 399-400, 694 |
 | Zoom | A click zooms the display in by 2 around it, with Alt (Opt) out, within the parts' range, a drag zooms to its rectangle's time; it shows at least a sixteenth note and keeps the stretch as the parts change | pp. 101, 699 |
-| Comp | A click brings the take to the front; a drag on a lane comps the range in the pressed event's part (or the active part), snapped, showing it as `.ape-rectangle` while dragging | pp. 228-229, 695 |
+| Comp | A click brings the take to the front; a drag on a lane comps the range in the pressed event's part (or the active part), snapped, showing it as `.ape-rectangle` while dragging | pp. 228-229, 695; the drag is Kuhbeat's own addition |
 | Time Warp | Warp Grid: a drag makes the musical position pressed play where it is released, a click warps nothing; Warp Grid (musical events follow) follows; Free Warp: a drag on an event inserts a warp marker; the button's second click opens the modes | pp. 1465-1466, 695 |
 
 - **Parts** (pp. 701-702): the Activate Part for Editing menu lists the shown parts under their tracks' names and
@@ -168,10 +168,11 @@ engine has answered it, which may be older than it, leaves that selection as it 
   own volume is kept when the drag goes sideways or up beyond the line's top, as in the project window (#683). The
   volume lines and the waveforms follow the drag, and the release sends one `audioEvent.setVolumeCurve` when the
   curve changed, one undo step.
-- **Comp** (pp. 228, 695): a click with the Comp tool brings the take pressed to the front (`event.toFront`); a drag
-  on a lane comps the range, its edges snapped, in the pressed event's audio part, or the active part when the press
-  is on an empty lane (`event.comp` with the part): that part's takes split at the range's edges and the lane's take
-  comes to the front, while the part stays whole. `.ape-rectangle` shows the range while dragging; Escape drops it.
+- **Comp** (p. 228, 695; the drag is Kuhbeat's own addition): a click with the Comp tool brings the take pressed to
+  the front (`event.toFront`); a drag on a lane comps the range, its edges snapped, in the pressed event's audio part,
+  or the active part when the press is on an empty lane (`event.comp` with the part): that part's takes split at the
+  range's edges and the lane's take comes to the front, while the part stays whole. `.ape-rectangle` shows the range
+  while dragging; Escape drops it.
 - **Time Warp** (pp. 1465-1466, 695): the toolbar's Time Warp button and the toolbox choose the tool; a second click
   on the button opens its modes (`#ape-time-warp-menu-window` or `-lower`, and the root's `warp-mode`): Warp Grid,
   Warp Grid (musical events follow) and Free Warp, checked as chosen. In Warp Grid a drag sends `tempo.warp` on

@@ -1362,7 +1362,7 @@ namespace gnubase::ui
 		const Rml::Vector2f to(std::max(from.x, std::min(origin.x + size.x, client.x + body->GetClientWidth())),
 			std::max(from.y, std::min(origin.y + size.y, client.y + body->GetClientHeight())));
 		const double pressed = snap(m_compStart);
-		const double now = at(m_draggedTo).first;
+		const double now = snap(at(m_draggedTo).first);
 		const double rangeStart = std::min(pressed, now);
 		const double rangeEnd = std::max(pressed, now);
 		const float x0 = origin.x + (static_cast<float>((rangeStart - m_zoom.from()) / m_zoom.length()) * size.x);
