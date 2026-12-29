@@ -28,6 +28,13 @@ namespace
 		return {selector, 0, std::nullopt};
 	}
 
+	// A point in an element's box, a fraction of its width from its left edge and of its height above its bottom.
+	ui::Point inBox(const Json& box, double across, double up)
+	{
+		return {static_cast<int>(std::lround(box.at("x").get<double>() + (box.at("width").get<double>() * across))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() * (1.0 - up))))};
+	}
+
 	// An event of a sung line, a sharp C and a G, or of the audio given, open in the sample editor.
 	struct Fixture
 	{
@@ -92,12 +99,13 @@ namespace
 					static_cast<int>(std::lround(box.at("y").get<double>() + (height / 2.0) - (semitones * height)))}};
 		}
 
+		Json segments() { return app.call("clip.getPitchSegments", {{"clip", clip}}).at("segments"); }
+
 		// The pitches that the segments play.
 		std::vector<double> plays()
 		{
 			std::vector<double> pitches;
-			const Json got = app.call("clip.getPitchSegments", {{"clip", clip}});
-			for (const Json& each : got.at("segments"))
+			for (const Json& each : segments())
 				pitches.push_back(each.at("pitch").get<double>() + each.at("shift").get<double>());
 			return pitches;
 		}
@@ -298,4 +306,177 @@ TEST_CASE("the sample editor says why no notes were found", "[ui]")
 	f.click(of("#se-edit-pitch"));
 	REQUIRE(f.app.waitUntil([&] { return f.text("#se-process-message").find("monophonic") != std::string::npos; }));
 	CHECK(f.elements(".se-pitch-segment").empty());
+}
+
+TEST_CASE("the segment controls split and glue pitch segments, and Backspace deletes them", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const auto start = [&](size_t i) { return original.at(i).at("start").get<int64_t>(); };
+	const auto end = [&](size_t i) { return original.at(i).at("end").get<int64_t>(); };
+
+	// Nothing selected: Backspace leaves the segments as they are.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.key("Backspace");
+	CHECK(f.segments().size() == 2);
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+
+	// The split control along the first segment's bottom edge splits it where it is clicked, at its middle (p. 669).
+	f.click(of(".se-pitch-split"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
+	Json parts = f.segments();
+	const double middle = static_cast<double>(start(0) + end(0)) / 2.0;
+	CHECK(parts.at(0).at("start") == start(0));
+	CHECK(parts.at(0).at("end") == Approx(middle).margin((end(0) - start(0)) * 0.01));
+	CHECK(parts.at(1).at("start") == parts.at(0).at("end"));
+	CHECK(parts.at(1).at("end") == end(0));
+	CHECK(parts.at(1).at("pitch").get<double>() == Approx(original.at(0).at("pitch").get<double>()).margin(0.05));
+	CHECK(parts.at(2).at("start") == start(1));
+	CHECK(parts.at(2).at("end") == end(1));
+	CHECK(f.has(".se-pitch-segment", "selected")); // the part before the split
+
+	// Undo takes the split back.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 2; }));
+
+	// Alt and a click above the split control splits the second segment where clicked, without moving it.
+	const Json box = f.elements(".se-pitch-segment").at(1).at("box");
+	const ui::Point pressed = inBox(box, 0.7, 0.5);
+	f.app.ui().click(f.window, {"", 0, pressed}, ui::MouseButton::Left, 1, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
+	parts = f.segments();
+	const double split = static_cast<double>(start(1)) +
+		(((pressed.x - box.at("x").get<double>()) / box.at("width").get<double>()) * (end(1) - start(1)));
+	const double pixel = (end(1) - start(1)) / box.at("width").get<double>();
+	CHECK(parts.at(1).at("start") == start(1));
+	CHECK(parts.at(1).at("end") == Approx(split).margin(2.0 * pixel + 2.0));
+	CHECK(parts.at(2).at("start") == parts.at(1).at("end"));
+	CHECK(parts.at(2).at("end") == end(1));
+	CHECK(parts.at(2).at("shift").get<double>() == 0.0);
+
+	// The glue control on the first segment's right corner joins it to the next one (p. 670).
+	f.click(of(".se-pitch-glue[direction=next]"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 2; }));
+	parts = f.segments();
+	CHECK(parts.at(0).at("start") == start(0));
+	CHECK(parts.at(0).at("end") == Approx(split).margin(2.0 * pixel + 2.0));
+	CHECK(parts.at(1).at("start") == parts.at(0).at("end"));
+	CHECK(parts.at(1).at("end") == end(1));
+
+	// The glue control on the second segment's left corner joins it to the previous one.
+	f.click(ui::Target{".se-pitch-glue[direction=previous]", 1, std::nullopt});
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 1; }));
+	parts = f.segments();
+	CHECK(parts.at(0).at("start") == start(0));
+	CHECK(parts.at(0).at("end") == end(1));
+	CHECK(f.has(".se-pitch-segment", "selected")); // the joined segment
+
+	// Backspace deletes the selected segment (p. 670).
+	f.key("Backspace");
+	REQUIRE(f.app.waitUntil([&] { return f.segments().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").empty(); }));
+}
+
+TEST_CASE("the segment controls glue the selected segments, and Backspace deletes only the selected ones", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const auto start = [&](size_t i) { return original.at(i).at("start").get<int64_t>(); };
+	const auto end = [&](size_t i) { return original.at(i).at("end").get<int64_t>(); };
+
+	// Split the first segment, and select both parts.
+	f.click(of(".se-pitch-split"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 3; }));
+	f.click(f.segment(1), {"shift"});
+	CHECK(f.has(".se-pitch-segment", "selected"));
+	CHECK(f.has(".se-pitch-segment", "selected", 1));
+
+	// The glue control on one of the selected segments joins them into one.
+	f.click(of(".se-pitch-glue[direction=next]"));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 2; }));
+	Json parts = f.segments();
+	CHECK(parts.at(0).at("start") == start(0));
+	CHECK(parts.at(0).at("end") == end(0));
+	CHECK(parts.at(1).at("start") == start(1));
+	CHECK(parts.at(1).at("end") == end(1));
+
+	// Backspace deletes the selected segment only.
+	f.click(f.segment(1));
+	CHECK(f.has(".se-pitch-segment", "selected", 1));
+	CHECK(!f.has(".se-pitch-segment", "selected"));
+	f.key("Backspace");
+	REQUIRE(f.app.waitUntil([&] { return f.segments().size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".se-pitch-segment").size() == 1; }));
+	parts = f.segments();
+	CHECK(parts.at(0).at("start") == start(0));
+	CHECK(parts.at(0).at("end") == end(0));
+}
+
+TEST_CASE("Alt and a drag of a segment's edge resizes it, within the clip and its neighbours", "[ui]")
+{
+	Fixture f;
+	f.editPitch();
+	const Json original = f.segments();
+	REQUIRE(original.size() == 2);
+	const int64_t s0 = original.at(0).at("start").get<int64_t>();
+	const int64_t e0 = original.at(0).at("end").get<int64_t>();
+	const int64_t s1 = original.at(1).at("start").get<int64_t>();
+	const int64_t e1 = original.at(1).at("end").get<int64_t>();
+
+	// The pointer over a segment's end is a hand, and with Alt it resizes there (pp. 671, 674).
+	const ui::Target endHandle{".se-pitch-resize[edge=end]", 0, std::nullopt};
+	f.app.ui().move(f.window, endHandle);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor") == "pointer");
+	f.app.ui().move(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().windows().at("cursor") == "resize");
+
+	// Without Alt, a drag of the end moves nothing.
+	Json box = f.elements(".se-pitch-segment").at(0).at("box");
+	const ui::Point shorter = inBox(box, 0.6, 0.5);
+	f.app.ui().drag(f.window, endHandle, {"", 0, shorter});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.segments().at(0).at("end") == e0);
+
+	// With Alt, the end follows the drag, and the start and the next segment stay.
+	f.app.ui().drag(f.window, endHandle, {"", 0, shorter}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("end").get<int64_t>() != e0; }));
+	Json resized = f.segments();
+	const double expected = static_cast<double>(s0) +
+		(((shorter.x - box.at("x").get<double>()) / box.at("width").get<double>()) * (e0 - s0));
+	CHECK(resized.at(0).at("start") == s0);
+	CHECK(resized.at(0).at("end") == Approx(expected).margin((2.0 * (e0 - s0) / box.at("width").get<double>()) + 2.0));
+	CHECK(resized.at(1).at("start") == s1);
+	CHECK(resized.at(1).at("end") == e1);
+
+	// Dragged past the next segment, the end stops at its start.
+	const Json other = f.elements(".se-pitch-segment").at(1).at("box");
+	f.app.ui().drag(f.window, endHandle, {"", 0, inBox(other, 0.5, 0.5)}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("end").get<int64_t>() == s1; }));
+	CHECK(f.segments().at(1).at("start") == s1);
+
+	// Dragged before the clip's start, the start stops at 0.
+	REQUIRE(s0 > 0);
+	box = f.elements(".se-pitch-segment").at(0).at("box");
+	const ui::Point before{
+		1, static_cast<int>(std::lround(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0)))};
+	f.app.ui().drag(f.window, {".se-pitch-resize[edge=start]", 0, std::nullopt}, {"", 0, before}, {"alt"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return f.segments().at(0).at("start").get<int64_t>() == 0; }));
+	CHECK(f.segments().at(0).at("end") == s1);
 }

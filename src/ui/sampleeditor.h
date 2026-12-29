@@ -144,6 +144,12 @@ namespace gnubase::ui
 		std::optional<engine::Json> withPitchSelection(engine::Json parameters) const;
 		bool pressPitch(const Rml::Event& event, Rml::Element& target); // false beside the segments
 		void movePitch(const Rml::Event& event);
+		void resizePitch(const Rml::Event& event);
+		std::vector<int64_t> selectedPitchStarts() const;
+		void selectPitch(int64_t start);
+		void splitPitch(int64_t frame);
+		void gluePitch(int64_t start, const std::string& direction);
+		void deletePitch();
 		bool pressPitchKey(const Rml::Event& event);
 		void renderPitch();
 		// The pointer for what a press with the modifiers held does there (docs/features/pointers.md).
@@ -238,6 +244,9 @@ namespace gnubase::ui
 		double m_pitchPressY = 0.0;                    // where the drag of segments started, in pixels
 		double m_pitchMoved = 0.0;                     // semitones it goes, before snapping
 		std::string m_pitchDragSnap;                   // the snap mode it has with the modifier keys held
+		std::string m_pitchEdge;                       // "start" or "end" while a segment's edge is dragged
+		int64_t m_pitchEdgeSegment = 0;                // the segment whose edge is dragged, by start
+		std::optional<int64_t> m_pitchSplitAt;         // the frame Alt+clicked, split on release if no drag
 		std::array<bool, 2> m_asking = {false, false}; // media.peaks in flight: the display's, the overview's
 		std::array<bool, 2> m_again = {false, false};  // asked again meanwhile
 

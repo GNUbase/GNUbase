@@ -426,6 +426,62 @@
 	cursor: pointer;
 }
 
+/* The places where a segment is split, glued and resized (reference manual pp. 669-671): its bottom edge splits it
+   where clicked, its bottom corners glue it to the segment before or after, and its ends resize it with Alt held. */
+.se-pitch-resize, .se-pitch-split, .se-pitch-glue
+{
+	position: absolute;
+	cursor: pointer;
+}
+
+.se-pitch-resize
+{
+	top: 0;
+	bottom: 6dp;
+	width: 6dp;
+}
+
+.se-pitch-resize[edge=start]
+{
+	left: 0;
+}
+
+.se-pitch-resize[edge=end]
+{
+	right: 0;
+}
+
+.se-pitch-split
+{
+	left: 6dp;
+	right: 6dp;
+	bottom: 0;
+	height: 6dp;
+}
+
+.se-pitch-glue
+{
+	bottom: 0;
+	width: 6dp;
+	height: 6dp;
+}
+
+.se-pitch-glue[direction=previous]
+{
+	left: 0;
+}
+
+.se-pitch-glue[direction=next]
+{
+	right: 0;
+}
+
+.se-pitch-segment.narrow .se-pitch-resize, .se-pitch-segment.narrow .se-pitch-split,
+	.se-pitch-segment.narrow .se-pitch-glue
+{
+	display: none;
+}
+
 .se-pitch-name
 {
 	pointer-events: none;
@@ -485,6 +541,11 @@
 .sample-editor.free-warp[pointer=erase] .se-warp-marker
 {
 	cursor: tool-erase;
+}
+
+.sample-editor.edit-pitch[pointer=resize] .se-pitch-resize
+{
+	cursor: resize;
 }
 
 .se-filter

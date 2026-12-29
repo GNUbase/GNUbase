@@ -101,6 +101,9 @@ The sample editor's inspector ([sample-editor.md](sample-editor.md)) has a Pitch
 #se-pitch-analyze      Reanalyze Audio
 .se-pitch              over the waveform while Edit Pitch is on
   .se-pitch-segment[segment]   at the pitch it plays; .selected, .edited, .dragged; .se-pitch-name its note and cents
+    .se-pitch-resize[edge]     its start or end, which Alt and a drag move
+    .se-pitch-split            along its bottom edge, where a click splits it
+    .se-pitch-glue[direction]  its bottom left or right corner, which glues it to the segment before or after
   curve.se-pitch-curve         the pitch curves of the segments as they play
 ```
 
@@ -111,16 +114,20 @@ segment, with Shift one more or one less, and a click beside them none; turning 
 selects none either. A drag moves the segment pressed and the others selected with it up or down by the Pitch Snap Mode;
 during the drag, or from its start, Shift means Off, Ctrl (Cmd) Absolute and Alt Relative (p. 674). The Up and Down
 arrow keys move them by a semitone, with Shift by a cent, and Left and Right select the segment before or after.
-Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
+A click on a segment's bottom edge splits it at the frame clicked, and Alt and a click anywhere on it does the same
+(p. 669). A click on its bottom left or right corner glues it to the previous or next segment, or the selected
+contiguous segments into one (p. 670). Backspace (Delete) removes the selected segments (p. 670). Alt and a drag of its
+left or right edge moves its start or end, stopping at its neighbours and the clip's bounds, and the segment previews
+its new extent meanwhile (p. 671). The controls hide on segments narrower than 40 dp. Beside the segments the tools
+work as before. Edit Pitch, Free Warp and Edit Hitpoints exclude each other.
 
 ## Not yet
 
-- The sample editor's gestures for editing segments: splitting, gluing, deleting and moving their starts and ends
-  (pp. 668-671). The commands do them.
 - Reading the audio for the part a segment grows over, where no segment covered it: its edge value goes on instead.
   `clip.detectPitch` with `start` and `end` finds the pitch of such a stretch anew.
 - Tilting and rotating the pitch curve, and straightening a range of it (pp. 679-682).
-- Formant shift and volume of a segment (pp. 684-685).
+- Formant shift and volume of a segment, muting it and resetting those changes (pp. 684-686): the segments have no
+  fields for them, nor commands or playback.
 - Moving segments in time (pp. 682-683); the clip's free warp markers do it meanwhile.
 - The Scale Assistant: the editor scale and its suggestions, the chord track as a scale, guides and Snap Pitch Editing
   (pp. 671-673, 677-679). `clip.quantizePitchSegments` takes a scale already.
@@ -128,7 +135,8 @@ Beside the segments the tools work as before. Edit Pitch, Free Warp and Edit Hit
   take `amount` and `what` already.
 - Key commands for the Pitch Snap Mode and for Correct Pitch (pp. 674, 677).
 - Bypassing the changes, MIDI input and step input, Acoustic Feedback, the MIDI reference track, segment colors, the
-  piano keyboard beside the display and the smart controls on the segments (pp. 659-668, 674-676, 683).
+  piano keyboard beside the display and the smart controls shown on the segments with their pop-up menu (pp. 659-668,
+  674-676, 683); the controls for splitting, gluing and resizing respond where they are without showing.
 - Extracting MIDI (pp. 687-689).
 - Audio tracks that follow the chord track in Single Voice mode; harmony voices are now copies with segments that don't
   follow later changes, and are made from the audio without its pitch edits ([harmony-voices.md](harmony-voices.md)).
@@ -146,6 +154,9 @@ from the stored curves across notes, their edits kept and bounded by their neigh
 and in time, the same on 1, 2 and 8 threads, transposed, flattened and reset, and an event without an edited note as
 it was; pitch edits through warp markers; saving and loading; segments following inserted silence; and segments from
 elsewhere refused.
-`tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys. Segments of a conformed
-file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in `hitpoints_tests.cpp`,
-merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in `harmonyvoices_tests.cpp`.
+`tests/pitchsegments_ui_tests.cpp`: the Pitch section and the gestures, with the modifier keys; splitting at a
+segment's bottom edge and with Alt and a click, gluing it to its neighbours and the selected segments, resizing its ends
+within the clip and its neighbours, deleting with Backspace, and the pointer over an end with Alt. Segments of a
+conformed file are tested in `pool_tests.cpp`, Close Gaps (Time Stretch) of a slice with pitch edits in
+`hitpoints_tests.cpp`, merging refusing them in `channelformat_tests.cpp`, and harmony voices without them in
+`harmonyvoices_tests.cpp`.

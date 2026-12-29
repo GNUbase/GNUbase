@@ -17,6 +17,7 @@ tool in [tools.md](tools.md).
 | The sample editor's snap point | `pointer`, a hand | p. 628 |
 | A mixer channel's name, which a drag moves | `pointer` | p. 496 |
 | The pitch segments in the sample editor, which a drag moves up and down | `pointer`, a hand | p. 674 |
+| The start or end of a pitch segment in the sample editor with Alt held, which a drag resizes | `resize` | p. 671 |
 | Free Warp in the sample editor, the time warp tool in the event display | `tool-timewarp`, a clock with arrows | pp. 655, 1466 |
 | The key editor keyboard's left part, which scrolls and zooms | `move`, the four-way arrow | p. 1261 |
 | The key editor's note display, by the tool (`[tool]` on `.key-editor`) | `tool-draw`, `tool-line`, `tool-erase`, `tool-split` for trim and split, `tool-glue`, `tool-mute` | p. 1215 |
