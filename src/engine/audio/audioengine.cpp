@@ -487,16 +487,22 @@ namespace gnubase::engine
 						if (m_playsAutomation() && free("automation.syncValues"))
 							m_engine->post("automation.syncValues");
 					}
-					// The Mackie Control devices' displays follow the cursor (#194), as often.
+					// The Mackie Control devices' displays follow the cursor (#194), as often. At most one refresh
+					// waits on the command thread (#3243): one run brings the display up to date, and winding goes by
+					// the time that has passed, so what runs left out loses nothing. The position shown is noted
+					// only when the command is posted, so that the last position still shows after the cursor stops.
 					if (const midi::RemoteDisplay display = m_remoteDisplay.load(std::memory_order_relaxed);
 						m_engine != nullptr && display != midi::RemoteDisplay::Off)
 						if (const auto now = std::chrono::steady_clock::now(); now - displayTaken >= g_valuesInterval)
 						{
 							displayTaken = now;
 							const time::Samples position = m_transport.position();
-							if (display == midi::RemoteDisplay::Always || position != displayed)
+							if ((display == midi::RemoteDisplay::Always || position != displayed) &&
+								free("mackieControl.refresh"))
+							{
 								m_engine->post("mackieControl.refresh");
-							displayed = position;
+								displayed = position;
+							}
 						}
 					// The control room's meters, at most every g_activityInterval, when they changed: its signal meter
 					// and the sources' indicators, announced as controlRoom.meters (meter.get's controlRoom).

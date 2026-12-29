@@ -701,8 +701,24 @@ namespace gnubase::ui
 			return;
 		}
 		// While an edge is dragged, and after the release until the project shows the resize, the events as
-		// event.previewResize says the release leaves them (#732).
-		Json project = m_project;
+		// event.previewResize says the release leaves them (#732). The previewed events take the project's place
+		// while the display reads it and go back after, so that the whole project isn't copied for every answer
+		// (#799).
+		struct Saved
+		{
+			Json* slot = nullptr;
+			Json value;
+		};
+		std::vector<Saved> saved;
+		struct Restoring
+		{
+			std::vector<Saved>& saved;
+			~Restoring()
+			{
+				for (auto each = saved.rbegin(); each != saved.rend(); ++each)
+					*each->slot = std::move(each->value);
+			}
+		} restoring{saved};
 		for (const Json* preview : {&m_releasedPreview, &m_resizePreview})
 		{
 			if (preview->is_null())
@@ -712,12 +728,15 @@ namespace gnubase::ui
 				std::map<uint64_t, const Json*> previewed;
 				for (const Json& item : preview->at(kind))
 					previewed[item.at("id").get<uint64_t>()] = &item;
-				for (Json& item : project.at(kind))
+				for (Json& item : m_project.at(kind))
 					if (const auto found = previewed.find(item.at("id").get<uint64_t>()); found != previewed.end())
+					{
+						saved.push_back({&item, std::move(item)});
 						item = *found->second;
+					}
 			}
 		}
-		loadProject(project);
+		loadProject(m_project);
 	}
 
 	void EventDisplay::loadProject(const Json& project)

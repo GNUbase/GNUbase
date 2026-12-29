@@ -122,7 +122,9 @@ page is `resources/ui/mackie-control.lua`.
   A channel set shift, a setup change, `mackieControl.reset` and a `midi.changed` (the device may have been away) send
   everything again. What follows the time and not a command is up to `mackieControl.refresh`, which the engine posts about
   25 times a second while the cursor moves, a value is shown or REWIND or FAST FWD is held, and never without such a
-  device.
+  device. At most one `mackieControl.refresh` waits on the command thread at a time (#3243): while one waits, the cue
+  thread leaves out the next ones, and the one run that follows brings the display up to date, also while the cursor
+  winds on by the time that has passed.
 
 ## Not yet
 
@@ -157,6 +159,7 @@ refused button losing none of its batch; fader touch with Enable Auto Select; on
 displays with a moved V-pot's value and NAME/VALUE; the V-pots' modes; clicks and the display while automation
 plays another value than the static one; FLIP, also with a plugin parameter in Hz, and MOTORS; the transport section with
 the wheel, the locators, the markers, winding (which ends with the device) and the time display, also while the engine
-plays by itself; the master section; the user commands. All use dummy ports and the dummy device.
+plays by itself, with at most one `mackieControl.refresh` waiting while the command thread is held (#3243); the
+master section; the user commands. All use dummy ports and the dummy device.
 `tests/studiosetup_tests.cpp` drives the page: add, set ports, name, Enable Auto Select and user commands, apply, reset,
 remove and OK, and opens the mixer with the MIXER button.
