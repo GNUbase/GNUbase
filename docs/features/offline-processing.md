@@ -298,10 +298,11 @@ checks sample editor Cut, Delete, Insert Silence, Paste and Draw as processes: a
 and restored bit for bit, saved and loaded, with the paste media kept in the pool and refused by `media.remove`; edits
 inside and across inserted silence, a section that an earlier process took away, processes next to inserted silence when
 it is bypassed, removed or moved behind, Insert Silence in a warped clip keeping its tempo and timing outside the
-silence when bypassed or moved, envelope points inside inserted silence rendered, saved and conformed, deleting a whole
-clip or a section with events, and conforming sections between source frames without rounding. It also checks plug-in
-effects as processes, through a built-in effect and one in a host process: parameters on top of a saved state, saving
-and loading, latency compensation, a tail mixed with the audio behind its section and growing the clip only past its
-end while the warp and grid in front of the old end stay, bypassing a process whose plug-in isn't installed, the
-event's part of the clip by default and `extend`, and the refusals, including missing or instrument plug-ins, bad
-settings, a tail on a built-in process, `extend` without an event or with a start, and a tail with `extend`.
+silence when bypassed or moved, also on a beat, envelope points inside inserted silence rendered, saved and conformed,
+deleting a whole clip or a section with events, and conforming sections between source frames without rounding. It also
+checks plug-in effects as processes, through a built-in effect and one in a host process: parameters on top of a saved
+state, saving and loading, latency compensation, a tail mixed with the audio behind its section and growing the clip
+only past its end while the warp and grid in front of the old end stay, also after a Time Stretch, bypassing a process
+whose plug-in isn't installed, the event's part of the clip by default and `extend`, and the refusals, including missing
+or instrument plug-ins, bad settings, a tail on a built-in process, `extend` without an event or with a start, and a
+tail with `extend`.

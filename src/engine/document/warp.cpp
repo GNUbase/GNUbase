@@ -584,8 +584,8 @@ namespace gnubase::engine
 		const std::vector<dsp::WarpPoint>& old, const std::function<double(double)>& at, std::vector<double> breaks)
 	{
 		const double oldEnd = old.back().source;
-		constexpr double below = -std::numeric_limits<double>::infinity();
-		const auto left = [&at](double frame) { return at(std::nextafter(frame, below)); };
+		// Step back past what rounding through the processes can undo.
+		const auto left = [&at](double frame) { return at(frame - 0.001); };
 		breaks.erase(std::remove_if(breaks.begin(), breaks.end(),
 						 [oldEnd](double frame) { return frame <= 0.0 || frame >= oldEnd; }),
 			breaks.end());
@@ -610,7 +610,7 @@ namespace gnubase::engine
 			stretchTo(frame, atLeft);
 			// Audio inserted at frame moves everything after it right by the frames inserted; it doesn't stretch what
 			// comes before it.
-			if (const double jump = at(frame) - atLeft; jump > 1e-6)
+			if (const double jump = at(frame) - atLeft; jump > 0.5)
 			{
 				const dsp::WarpPoint last = heard.map.back();
 				heard.map.push_back({last.source, last.target + jump});
@@ -626,7 +626,8 @@ namespace gnubase::engine
 	{
 		const auto oldEnd = static_cast<double>(oldLength);
 		constexpr double below = -std::numeric_limits<double>::infinity();
-		const auto left = [&at](double frame) { return at(std::nextafter(frame, below)); };
+		// Step back past what rounding through the processes can undo.
+		const auto left = [&at](double frame) { return at(frame - 0.001); };
 		const std::vector<dsp::WarpPoint> old = markerMap(warp, oldEnd);
 		const auto slope = [&old](double frame, bool after)
 		{
@@ -692,7 +693,7 @@ namespace gnubase::engine
 			lastBreak = frame;
 			const double atLeft = left(frame);
 			const double atRight = at(frame);
-			if (atRight - atLeft <= 1e-6)
+			if (atRight - atLeft <= 0.5)
 				continue;
 			Splice splice;
 			splice.position = atLeft;
@@ -739,7 +740,7 @@ namespace gnubase::engine
 					bends.push_back(static_cast<double>(marker.target));
 		// An insertion at the end of the clip leaves all audio in front where it was; a marker at the old end keeps
 		// the stretch before it and lets what comes after follow one to one.
-		if (static_cast<double>(length) > oldEndLeft + 1e-6 && oldEndLeft > 0.5 &&
+		if (static_cast<double>(length) > oldEndLeft + 0.5 && oldEndLeft > 0.5 &&
 			oldEndLeft < static_cast<double>(length) - 0.5 && std::abs(slope(oldEnd, false) - 1.0) > 1e-12)
 			markers.push_back({std::llround(oldEndLeft), std::llround(heardLeft(oldEnd))});
 		for (const Splice& splice : splices)
@@ -793,13 +794,25 @@ namespace gnubase::engine
 				continue;
 			last = std::max(last, frame);
 			const double beat = grid.beatAt(frame);
-			for (const double whole : {std::floor(beat + 1e-6), std::ceil(beat - 1e-6)})
+			const double low = std::floor(beat + 1e-6);
+			const double high = std::ceil(beat - 1e-6);
+			for (const double whole : {low, high})
 				if (whole > 0.0 && grid.frameAt(whole) < oldEnd)
 					beats.emplace(static_cast<int64_t>(whole), grid.frameAt(whole));
+			// An insertion that starts on a beat moves the audio of that beat behind it; pin the beat before too, so
+			// that the grid in front of the insertion stays where it was.
+			const bool insertion = std::any_of(splices.begin(), splices.end(),
+				[frame](const Splice& splice) { return std::abs(splice.oldTarget - frame) <= 0.5; });
+			if (low == high && insertion)
+			{
+				const double prior = low - 1.0;
+				if (prior > 0.0 && grid.frameAt(prior) < oldEnd)
+					beats.emplace(static_cast<int64_t>(prior), grid.frameAt(prior));
+			}
 		}
 		if (const double span = moved(oldEnd) - moved(last); last < oldEnd && span > 1e-6)
 		{
-			if (const double audioSpan = oldEnd - last; std::abs(span - audioSpan) > 1e-6)
+			if (const double audioSpan = oldEnd - last; std::abs(span - audioSpan) > 0.5)
 				warp.tempo = std::clamp(warp.tempo * audioSpan / span, 1.0 / g_maxMovedTempo, g_maxMovedTempo);
 		}
 		warp.gridStart = newStart;

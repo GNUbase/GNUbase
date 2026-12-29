@@ -2236,6 +2236,56 @@ TEST_CASE("a plugin tail past the clip's end keeps the warp and grid in front of
 	CHECK(f.clipJson().at("warp") == warpBefore);
 }
 
+TEST_CASE("a plugin tail after a time stretch keeps the warp and grid in front of it", "[integration]")
+{
+	const test::Audio audio = sine(528000); // 11 s at 48 kHz
+	Fixture f(audio);
+	f.add("timeStretch", {{"ratio", 95.0}});
+	const auto stretched = static_cast<int64_t>(f.played().frames());
+	REQUIRE(stretched == 501600);
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}, {"gridStart", 4800}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 48000}, {"target", 50400}});
+	const Json warpBefore = f.clipJson().at("warp");
+
+	f.add("plugin", {{"plugin", "builtin:gainPan"}, {"tail", 2000.0}});
+	const int64_t tail = 96000; // 2 s at 48 kHz
+	const Json warp = f.clipJson().at("warp");
+	CHECK(warp.at("tempo") == Catch::Approx(120.0));
+	CHECK(warp.at("gridStart") == 4800);
+	CHECK(warp.at("beats") == warpBefore.at("beats"));
+	CHECK(warp.at("markers").at(0) == Json{{"position", 48000}, {"target", 50400}});
+	CHECK(warp.at("markers").at(1) == Json{{"position", stretched}, {"target", stretched}});
+	CHECK(f.item("audioEvents", f.event).at("length") == stretched + tail);
+}
+
+TEST_CASE("Insert Silence on a beat keeps the grid in front of it", "[integration]")
+{
+	const test::Audio audio = sine(192000); // 4 s: eight beats at 120 BPM
+	Fixture f(audio);
+	const auto frames = static_cast<int64_t>(audio.frames());
+	f.call("project.save", {{"path", (f.dir.path() / "song.dawproject").u8string()}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	const Json warpBefore = f.clipJson().at("warp");
+
+	f.run(
+		"sampleEditor.process", {{"event", f.event}, {"operation", "insertSilence"}, {"start", 48000}, {"end", 96000}});
+	const int64_t silence = f.processId(0);
+	const int64_t insertedLength = frames + 48000;
+	REQUIRE(f.played().frames() == static_cast<size_t>(insertedLength));
+	CHECK(f.clipJson().at("warp") == warpBefore);
+
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", true}});
+	CHECK(f.clipJson().at("warp") == warpBefore);
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", false}});
+	const Json insertedWarp = f.clipJson().at("warp");
+	CHECK(insertedWarp.at("tempo") == Catch::Approx(120.0));
+	CHECK(insertedWarp.at("gridStart") == 0);
+	CHECK(insertedWarp.at("beats") == Json::array({{{"beat", 1}, {"frame", 24000}}, {{"beat", 2}, {"frame", 96000}}}));
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", silence}, {"bypass", true}});
+	checkSameWarp(f.clipJson().at("warp"), frames, warpBefore, frames);
+	CHECK(f.clipJson().at("warp") == warpBefore);
+}
+
 TEST_CASE("bypassing and moving Insert Silence keeps the tempo and timing outside it", "[integration]")
 {
 	const test::Audio audio = sine(96000); // 2 s
