@@ -70,6 +70,7 @@
 /* The project cursor, over everything else; presses go through it. */
 .se-cursor, .se-overview-cursor
 {
+	height: 100%; /* over bottom: 0, with which each move would lay out the document */
 	width: 1dp;
 	pointer-events: none;
 	z-index: 2;

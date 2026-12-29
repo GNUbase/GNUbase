@@ -60,9 +60,8 @@ namespace gnubase::ui
 
 		void setText(Rml::Element* element, const std::string& value)
 		{
-			const std::string rml = encode(value);
-			if (element != nullptr && element->GetInnerRML() != rml)
-				element->SetInnerRML(rml);
+			if (element != nullptr && element->GetInnerRML() != encode(value))
+				widgets::showText(*element, value);
 		}
 
 		// The readouts, in the order read() gives their texts after the bars.

@@ -94,7 +94,7 @@ With an event, `sharedCopies` says what happens to the other users of the clip (
   has regions and processes with IDs of its own and is the job result's `clip`; the other users keep the old one and
   its audio, bit for bit. Only the event's own lock, part and track can refuse it. In a shared copy of an audio part,
   the event's counterparts in the other copies get the new version too, as those parts stay alike, also in a locked
-  part or on a frozen track.
+  part or on a frozen track. An event that is the clip's only user keeps the clip, which changes.
 - `all` processes the clip for all its users, as with `clip`.
 
 Without `sharedCopies` the command fails with "choose sharedCopies: newVersion or all" while another event (those of

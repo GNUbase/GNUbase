@@ -1301,33 +1301,17 @@ namespace gnubase::engine
 
 		// Commands
 
-		// Processing changes what every event of the clip plays, or with a new version only that event: none of them
-		// may be locked, nor on a frozen track or in a locked part.
-		void requireEditable(const Project& project, const Clip& clip, ObjectId newVersion)
+		// The event that a command's sharedCopies wants a new version of the clip for, or 0 for all that play it, also
+		// if only the event does.
+		ObjectId newVersionFor(const Project& project, const Clip& clip, const Json& given)
 		{
-			const auto affected = [&](const AudioEvent& event)
-			{ return newVersion != 0 ? event.id == newVersion : event.clip == clip.id; };
-			forEveryAudioEvent(project,
-				[&](const AudioEvent& event)
-				{
-					if (!affected(event))
-						return;
-					require(!isLocked(project, event), "an audio event that plays the clip is locked");
-					require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
-				});
-			forEveryEventAndPart(
-				project, [](const auto&, bool) {},
-				[&](const AudioPart& part, bool)
-				{
-					if (part.lock)
-						forEveryAudioEvent(project,
-							[&](const AudioEvent& event)
-							{
-								require(!affected(event) || event.part != part.id,
-									"an audio part that plays the clip is locked");
-							});
-				},
-				[](const auto&, bool) {});
+			const std::string sharedCopies = given.value("sharedCopies", std::string());
+			require(sharedCopies != "newVersion" || given.contains("event"),
+				"a new version is for one audio event: give the event");
+			const bool shared = clipUsers(project, clip.id) > 1;
+			require(
+				!given.contains("event") || !sharedCopies.empty() || !shared, "choose sharedCopies: newVersion or all");
+			return shared && sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
 		}
 
 		// Checks that a plugin process names an installed effect, and gives it its name when it has none.
@@ -1511,6 +1495,35 @@ namespace gnubase::engine
 		}
 	}
 
+	// Processing changes what every event of the clip plays, or with a new version only that event: none of them
+	// may be locked, nor on a frozen track or in a locked part.
+	void requireEditable(const Project& project, const Clip& clip, ObjectId newVersion)
+	{
+		const auto affected = [&](const AudioEvent& event)
+		{ return newVersion != 0 ? event.id == newVersion : event.clip == clip.id; };
+		forEveryAudioEvent(project,
+			[&](const AudioEvent& event)
+			{
+				if (!affected(event))
+					return;
+				require(!isLocked(project, event), "an audio event that plays the clip is locked");
+				require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
+			});
+		forEveryEventAndPart(
+			project, [](const auto&, bool) {},
+			[&](const AudioPart& part, bool)
+			{
+				if (part.lock)
+					forEveryAudioEvent(project,
+						[&](const AudioEvent& event)
+						{
+							require(!affected(event) || event.part != part.id,
+								"an audio part that plays the clip is locked");
+						});
+			},
+			[](const auto&, bool) {});
+	}
+
 	const Clip& clipOf(const Project& project, const Json& parameters)
 	{
 		require(parameters.contains("clip") != parameters.contains("event"),
@@ -1643,12 +1656,7 @@ namespace gnubase::engine
 		require(extension || extensionOf(project.clips.at(clip.id)) == nullptr,
 			"the clip has an extension: remove it first (extension.remove) or make it permanent");
 		const Json& given = context.parameters();
-		const std::string sharedCopies = given.value("sharedCopies", std::string());
-		require(sharedCopies != "newVersion" || given.contains("event"),
-			"a new version is for one audio event: give the event");
-		require(!given.contains("event") || !sharedCopies.empty() || clipUsers(project, clip.id) <= 1,
-			"choose sharedCopies: newVersion or all");
-		const ObjectId newVersion = sharedCopies == "newVersion" ? given.at("event").get<ObjectId>() : 0;
+		const ObjectId newVersion = newVersionFor(project, clip, given);
 		requireEditable(project, clip, newVersion);
 		MediaFile source = project.media.at(clip.sourceMedia != 0 ? clip.sourceMedia : clip.media);
 		const OfflineMediaMap media = offlineMedia(project, stack);
@@ -2040,7 +2048,9 @@ namespace gnubase::engine
 			"sampler track or drum pad uses the clip (reference manual pp. 387-388, 575): newVersion gives this "
 			"event a new version of the clip with the processing, whose id is the result's clip and whose processes "
 			"have ids of their own; all processes the clip for all its users. In a shared copy of an audio part, the "
-			"event's counterparts in the other copies get the new version too. A locked event or part or a frozen "
+			"event's counterparts in the other copies get the new version too. The clip's only user keeps it, also "
+			"with "
+			"newVersion. A locked event or part or a frozen "
 			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
 			"counterparts change also in a locked part or on a frozen track. When the clip's length changes, by "
 			"resample, timeStretch or a pitch shift without time correction, the events that play the clip, its "
@@ -2263,21 +2273,41 @@ namespace gnubase::engine
 				"the clip's file for good, the processes and the link to the original file are gone. Unless another "
 				"clip uses the original file, it stays in the pool only until the project closes, and saved projects "
 				"and "
-				"backups leave it out. One undo step, which brings the processes back. Emits clip.changed.",
-				objectSchema({{"clip", integer}}, {"clip"}), objectSchema({{"clip", integer}}, {"clip"}), false},
+				"backups leave it out. One undo step, which brings the processes back. Give the clip, or an audio "
+				"event that plays it, with sharedCopies as "
+				"for clip.addProcess: newVersion gives the event a clip of its own with that file and leaves the clip "
+				"as "
+				"it is. The extension of a track is made permanent for the track (extension.makeTrackPermanent). Emits "
+				"clip.changed, or for a new version clip.added and audioEvent.changed.",
+				objectSchema({{"clip", integer}, {"event", integer}, {"sharedCopies", sharedCopies}}),
+				objectSchema({{"clip", integer}}, {"clip"}), false},
 			"Make offline processing permanent",
 			[](Project& project, CommandContext& context)
 			{
-				const auto found = project.clips.find(context.parameters().at("clip").get<ObjectId>());
-				require(found != project.clips.end(), "no clip");
-				Clip& clip = found->second;
+				const Json& parameters = context.parameters();
+				Clip clip = clipOf(project, parameters);
 				require(!clip.processes.empty(), "the clip has no offline processing");
+				const ObjectId event = newVersionFor(project, clip, parameters);
+				requireOwnExtension(project, clip, event);
 				for (const ObjectId id : offlineMediaIds(clip.processes))
 					project.replacedMedia.insert(id);
 				clip.processes.clear();
 				project.replacedMedia.insert(clip.sourceMedia);
 				clip.sourceMedia = 0;
-				context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+				if (event != 0)
+				{
+					clip.id = project.newId();
+					for (ClipRegion& region : clip.regions)
+						region.id = project.newId();
+				}
+				project.clips[clip.id] = clip;
+				context.emit(event != 0 ? "clip.added" : "clip.changed", {{"clip", toJson(project, clip)}});
+				if (event != 0)
+				{
+					AudioEvent& changed = project.audioEvents.at(event);
+					changed.clip = clip.id;
+					context.emit("audioEvent.changed", {{"event", toJson(changed)}});
+				}
 				return Json{{"clip", clip.id}};
 			});
 	}

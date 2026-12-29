@@ -9,7 +9,9 @@
 #include "plugin/plugin.h"
 
 #include <atomic>
+#include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -358,6 +360,12 @@ namespace gnubase::engine::plugins
 		// The plugin's main output as the node's audio, and its notes unless bypassed.
 		void output(const graph::ProcessContext& context, bool bypass) noexcept;
 		void convertEvents(const graph::ProcessContext& context) noexcept;
+		// For a block that plays without the plugin: notes whose note-off is in it end in the plugin's next block.
+		void keepNoteOffs(const graph::EventBuffer& events) noexcept;
+		// Adds the kept note-offs at the start of the block's events (m_eventsIn), and notes which notes sound after
+		// the block, once it has all of them.
+		void addKeptNoteOffs() noexcept;
+		void followNotes() noexcept;
 
 		const uint64_t m_slot;
 		rt::MpmcQueue<ParameterChange>* const m_changeQueue;
@@ -412,6 +420,13 @@ namespace gnubase::engine::plugins
 		bool m_played = false;         // the last block filled m_outputs
 		bool m_dropping = false;       // the last block dropped events
 		uint64_t m_sentHeldSerial = 0; // audio thread: the held serial this block sent at its start, or 0
+		// Audio thread, or the main thread while no block runs, by channel × 128 + key: the notes the plugin got a
+		// note-on and no note-off for, and those of them that have to end in its next block, as it didn't get their
+		// note-off or was activated anew since. Without that a note would hang in a plugin that keeps its voices then
+		// (#3168).
+		using Notes = std::bitset<size_t{16} * 128>;
+		Notes m_sounding;
+		Notes m_keptNoteOffs;
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
 		std::vector<float> m_dry;

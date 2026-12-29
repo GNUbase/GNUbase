@@ -5,6 +5,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/settings/store.h"
+#include "engine/settings/usersettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -215,6 +216,7 @@ namespace gnubase::engine
 
 	ControlRoom::ControlRoom(const settings::Store& settings) : m_settings(settings), m_saved(settings.value(g_setting))
 	{
+		m_phonesPreview = m_settings.get(settings::g_audioControlRoomPhonesPreview);
 		apply(complete(m_saved));
 	}
 
@@ -234,7 +236,8 @@ namespace gnubase::engine
 		m_talking = m_talking && !m_state.at("talkbacks").empty();
 		m_enabled.store(m_state.at("enabled").get<bool>(), std::memory_order_relaxed);
 		m_preFader.store(m_state.at("listenMode") == "pfl", std::memory_order_relaxed);
-		Json routed = {{"enabled", m_state.at("enabled")}, {"listenMode", m_state.at("listenMode")}};
+		Json routed = {{"enabled", m_state.at("enabled")}, {"listenMode", m_state.at("listenMode")},
+			{"phonesPreview", m_phonesPreview}};
 		for (const ChannelType& type : g_types)
 			for (const Json& channel : m_state.at(type.list))
 				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
@@ -295,6 +298,12 @@ namespace gnubase::engine
 			apply(complete(saved));
 			if (engine != nullptr)
 				engine->broadcast("controlRoom.changed", state());
+		}
+		if (const bool preview = m_settings.get(settings::g_audioControlRoomPhonesPreview); preview != m_phonesPreview)
+		{
+			m_phonesPreview = preview;
+			m_routed["phonesPreview"] = preview;
+			++m_number;
 		}
 		return std::exchange(m_synced, m_number) != m_number;
 	}
@@ -364,6 +373,7 @@ namespace gnubase::engine
 		routing->number = m_number;
 		routing->panLaw = panLaw;
 		routing->clickNode = clickNode;
+		routing->phonesPreview = m_phonesPreview && !m_state.at("phones").empty();
 		// Device channels by port name, -1 for none; a channel without ports is silent.
 		const auto ports = [](const Json& channel, const std::vector<std::string>& names)
 		{
@@ -597,6 +607,23 @@ namespace gnubase::engine
 		click(device, routing, routing.channel, routing.roomAudio.data(), static_cast<int>(routing.roomAudio.size()),
 			block, levels.channel, m_channel);
 		mix(device, routing, block, routing.phones, device.outputs, outputs, levels.phones, dim, 0.0f, m_phones);
+		{
+			const float from = m_phones.audition;
+			const float next = routing.phonesPreview && block.audition != nullptr ? levels.phones.gain * dim : 0.0f;
+			m_phones.audition = next;
+			if ((from != 0.0f || next != 0.0f) && block.audition != nullptr && block.auditionChannels > 0)
+				for (size_t c = 0; c < routing.phones.ports.size(); ++c)
+				{
+					const int port = routing.phones.ports[c];
+					if (port < 0 || port >= outputs)
+						continue;
+					for (size_t i = 0; i < static_cast<size_t>(block.auditionChannels); ++i)
+						if (const float gain =
+								routing.phones.listen[(c * static_cast<size_t>(block.auditionChannels)) + i];
+							gain != 0.0f && block.audition[i] != nullptr)
+							add(device.outputs[port], block.audition[i], device.frames, from * gain, next * gain);
+				}
+		}
 		click(device, routing, routing.phones, device.outputs, outputs, block, levels.phones, m_phones);
 		for (size_t cue = 0; cue < g_maxCueMixes; ++cue)
 		{
@@ -690,8 +717,9 @@ namespace gnubase::engine
 				"Adds a channel to the control room (reference manual pp. 520-522): a monitor, a set of speakers (up "
 				"to 4), the phones (one, stereo), an external input (up to 6) or the talkback (one, mono). ports are "
 				"the device ports of its channels, by name; without them it is silent. A port that another of the "
-				"control room's channels uses is taken from it, but monitors can share ports. Cue channels are the "
-				"project's cue mixes (cue.add). Returns the control room, with the channel last of its type.",
+				"control room's channels uses is taken from it, but monitors can share ports, unless the user "
+				"setting audio.controlRoomExclusiveMonitorPorts is on. Cue channels are the project's cue mixes "
+				"(cue.add). Returns the control room, with the channel last of its type.",
 				schema({{"type", {{"type", "string"}, {"enum", types}}}, {"name", channel.at("name")},
 						   {"format", channel.at("format")}, {"ports", channel.at("ports")}},
 					{"type"}),
@@ -806,7 +834,7 @@ namespace gnubase::engine
 			});
 	}
 
-	void ControlRoom::setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters)
+	void ControlRoom::setChannel(Json& next, const std::string& kind, size_t number, const Json& parameters) const
 	{
 		if (kind == "cue")
 		{
@@ -842,11 +870,13 @@ namespace gnubase::engine
 		}
 		if (const Json& ports = channel.at("ports"); !ports.empty() && ports.size() != channels)
 			throw CommandError("the channel needs a port for each of its " + std::to_string(channels) + " channels");
-		// A port is one channel's: it leaves the others, but monitors can share theirs (p. 521).
+		// A port is one channel's: it leaves the others, but monitors can share theirs (p. 521), unless Exclusive
+		// Device Ports for Monitor Channels is on (pp. 521, 1625).
 		const Json ports = channel.at("ports");
+		const bool sharing = kind == "monitor" && !m_settings.get(settings::g_audioControlRoomExclusiveMonitorPorts);
 		for (const ChannelType& other : g_types)
 			for (size_t c = 0; c < next.at(other.list).size() && other.input == type.input; ++c)
-				if (other.type != kind || (kind != "monitor" && c != number - 1))
+				if (other.type != kind || (!sharing && c != number - 1))
 					for (Json& port : next[other.list][c]["ports"])
 						if (std::find(ports.begin(), ports.end(), port) != ports.end())
 							port = "";

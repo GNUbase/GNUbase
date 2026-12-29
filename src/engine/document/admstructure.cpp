@@ -49,21 +49,76 @@ namespace gnubase::engine
 			return track;
 		}
 
-		int lowestFreeObjectId(const AdmStructure& structure)
+		// The renderer inputs an item's source takes in adm.export: the bed one per speaker of the format its channel
+		// outputs, an object one per channel of its source, and one where it has no source yet.
+		int objectWidth(const Project& project, const AdmObject& object)
 		{
-			std::set<int> used;
+			if (object.track == 0)
+				return 1;
+			const auto track = project.trackById.find(object.track);
+			if (track == project.trackById.end())
+				return 1;
+			const auto found = project.channels.find(track->second.channel);
+			if (found == project.channels.end() || found->second.format == ChannelFormat::None)
+				return 1;
+			ChannelFormat format = found->second.format;
+			if (object.bed)
+			{
+				const ChannelFormat destination = destinationFormat(project, found->second);
+				const Panner panner = pannerFor(format, destination);
+				if (panner != Panner::Decoder)
+				{
+					const ChannelFormat panned = pannerOutput(panner, destination);
+					if (panned != ChannelFormat::None)
+						format = panned;
+				}
+			}
+			const int width = channelCount(format);
+			return width > 0 ? width : 1;
+		}
+
+		void occupyInputs(std::vector<bool>& used, int objectId, int width)
+		{
+			for (int input = objectId; input < objectId + width; ++input)
+				if (input >= 1 && input <= g_maxAdmObjectId)
+					used[static_cast<size_t>(input)] = true;
+		}
+
+		std::vector<bool> occupiedInputs(const Project& project, const AdmStructure& structure, ObjectId except)
+		{
+			std::vector<bool> used(static_cast<size_t>(g_maxAdmObjectId) + 1, false);
 			for (const AdmObject& object : structure.objects)
-				used.insert(object.objectId);
-			for (int id = 1; id <= g_maxAdmObjectId; ++id)
-				if (used.count(id) == 0)
+				if (object.id != except)
+					occupyInputs(used, object.objectId, objectWidth(project, object));
+			return used;
+		}
+
+		bool inputsFit(int objectId, int width, const std::vector<bool>& used)
+		{
+			if (objectId < 1 || objectId + width - 1 > g_maxAdmObjectId)
+				return false;
+			for (int input = objectId; input < objectId + width; ++input)
+				if (used[static_cast<size_t>(input)])
+					return false;
+			return true;
+		}
+
+		int lowestFreeObjectId(const Project& project, const AdmStructure& structure, int width, ObjectId except = 0)
+		{
+			const std::vector<bool> used = occupiedInputs(project, structure, except);
+			const int needed = std::max(width, 1);
+			for (int id = 1; id + needed - 1 <= g_maxAdmObjectId; ++id)
+				if (inputsFit(id, needed, used))
 					return id;
 			return 0;
 		}
 
-		int requireFreeObjectId(const AdmStructure& structure)
+		int requireFreeObjectId(const Project& project, const AdmStructure& structure, int width, ObjectId except = 0)
 		{
-			const int id = lowestFreeObjectId(structure);
-			require(id != 0, "there is no free object ID from 1 to " + std::to_string(g_maxAdmObjectId));
+			const int id = lowestFreeObjectId(project, structure, width, except);
+			require(id != 0,
+				"there is no free object ID from 1 to " + std::to_string(g_maxAdmObjectId) +
+					" where the renderer inputs fit");
 			return id;
 		}
 
@@ -295,26 +350,32 @@ namespace gnubase::engine
 			staged.push_back(std::move(entry));
 		}
 		std::set<int> ids;
+		std::vector<bool> used(static_cast<size_t>(g_maxAdmObjectId) + 1, false);
 		for (Staged& entry : staged)
 			if (entry.wantedId >= 1 && entry.wantedId <= g_maxAdmObjectId && ids.insert(entry.wantedId).second)
+			{
 				entry.object.objectId = entry.wantedId;
+				occupyInputs(used, entry.object.objectId, objectWidth(project, entry.object));
+			}
 		structure.objects.clear();
 		for (Staged& entry : staged)
 		{
 			if (entry.object.objectId == 0)
 			{
+				const int width = objectWidth(project, entry.object);
 				int free = 1;
-				while (free <= g_maxAdmObjectId && ids.count(free) != 0)
+				while (free <= g_maxAdmObjectId && !inputsFit(free, width, used))
 					++free;
 				if (free > g_maxAdmObjectId)
 				{
 					if (warnings != nullptr)
 						warnings->emplace_back("ADM object " + entry.object.name +
-							" was dropped: there is no free object ID from 1 to " + std::to_string(g_maxAdmObjectId));
+							" was dropped: there is no free object ID from 1 to " + std::to_string(g_maxAdmObjectId) +
+							" where the renderer inputs fit");
 					continue;
 				}
 				entry.object.objectId = free;
-				ids.insert(free);
+				occupyInputs(used, free, width);
 				if (warnings != nullptr)
 					warnings->emplace_back(
 						"ADM object " + entry.object.name + " got object ID " + std::to_string(free));
@@ -382,8 +443,10 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"adm.addObjects", 1,
 				"Adds audio objects to the ADM object structure (reference manual p. 849). count is how many, 1 to "
-				"128 by default 1. Each is named Object N and gets the lowest free object ID, from 1 to 128; a project "
-				"has at most 128 audio objects (p. 837). Emits adm.changed with the structure.",
+				"128 by default 1. Each is named Object N and gets the lowest free object ID, from 1 to 128, that "
+				"leaves "
+				"out the renderer inputs the other items take and has room for its source; a project has at most 128 "
+				"audio objects (p. 837). Emits adm.changed with the structure.",
 				{{"type", "object"},
 					{"properties", {{"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 128}}}}},
 					{"additionalProperties", false}},
@@ -401,7 +464,7 @@ namespace gnubase::engine
 					AdmObject object;
 					object.id = project.newId();
 					object.name = defaultObjectName(project.adm.objects);
-					object.objectId = requireFreeObjectId(project.adm);
+					object.objectId = requireFreeObjectId(project, project.adm, objectWidth(project, object));
 					project.adm.objects.push_back(std::move(object));
 				}
 				return finish(project, context, before);
@@ -411,8 +474,9 @@ namespace gnubase::engine
 			{"adm.addBed", 1,
 				"Adds the bed to the ADM object structure (reference manual pp. 839, 849): a project has one. name "
 				"defaults to Bed; track is its source track, an audio, group or instrument track, or 0 for none; "
-				"objectId is the ID a renderer uses, from 1 to 128, the lowest free one by default. group assigns it "
-				"to one of the object groups, by default none. Emits adm.changed with the structure.",
+				"objectId is the ID a renderer uses, from 1 to 128, by default the lowest free one that leaves out the "
+				"other items' renderer inputs and has room for its source's speakers. group assigns it to one of the "
+				"object groups, by default none. Emits adm.changed with the structure.",
 				{{"type", "object"},
 					{"properties",
 						{{"name", nameSchema}, {"track", trackSchema}, {"group", {{"type", "string"}}},
@@ -437,7 +501,7 @@ namespace gnubase::engine
 				requireGroup(project.adm, object.group);
 				object.objectId = context.parameters().contains("objectId")
 					? context.parameters().at("objectId").get<int>()
-					: requireFreeObjectId(project.adm);
+					: requireFreeObjectId(project, project.adm, objectWidth(project, object));
 				requireObjectId(project.adm, object.objectId, object.id);
 				project.adm.objects.push_back(std::move(object));
 				return finish(project, context, before);
@@ -447,9 +511,11 @@ namespace gnubase::engine
 			{"adm.set", 1,
 				"Changes an item of the ADM object structure (reference manual pp. 848-849). object is the item's id "
 				"in the project. name renames it; track makes an audio, group or instrument track its source and 0 "
-				"removes the source (no two items have the same source track); group assigns it to one of the object "
-				"groups and an empty string removes the group; objectId sets the ID a renderer uses, from 1 to 128, "
-				"unique in the structure. What isn't given stays. Emits adm.changed with the structure.",
+				"removes the source (no two items have the same source track); when track changes and objectId is not "
+				"given, an item whose renderer inputs no longer fit moves to the lowest free object ID where they do; "
+				"group assigns it to one of the object groups and an empty string removes the group; objectId sets the "
+				"ID a renderer uses, from 1 to 128, unique in the structure. What isn't given stays. Emits adm.changed "
+				"with the structure.",
 				{{"type", "object"},
 					{"properties",
 						{{"object", integer}, {"name", nameSchema}, {"track", trackSchema},
@@ -468,7 +534,8 @@ namespace gnubase::engine
 					require(!name.empty(), "a name must not be empty");
 					object.name = name;
 				}
-				if (parameters.contains("track"))
+				const bool trackChanged = parameters.contains("track");
+				if (trackChanged)
 					object.track =
 						requireSourceTrack(project, project.adm, parameters.at("track").get<ObjectId>(), object.id);
 				if (parameters.contains("group"))
@@ -482,6 +549,12 @@ namespace gnubase::engine
 					const int id = parameters.at("objectId").get<int>();
 					requireObjectId(project.adm, id, object.id);
 					object.objectId = id;
+				}
+				else if (trackChanged)
+				{
+					const int width = objectWidth(project, object);
+					if (!inputsFit(object.objectId, width, occupiedInputs(project, project.adm, object.id)))
+						object.objectId = requireFreeObjectId(project, project.adm, width, object.id);
 				}
 				return finish(project, context, before);
 			});
@@ -508,9 +581,10 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"adm.createFromTracks", 1,
 				"Adds an audio object to the ADM object structure for each track in tracks (reference manual pp. 841, "
-				"849), with the track as its source and its name, and the lowest free object IDs. Each track must be "
-				"an audio, group or instrument track that is not a source track yet; a project has at most 128 audio "
-				"objects. Emits adm.changed with the structure.",
+				"849), with the track as its source and its name, and the lowest free object IDs that leave out the "
+				"other items' renderer inputs and have room for the track's channels. Each track must be an audio, "
+				"group or instrument track that is not a source track yet; a project has at most 128 audio objects. "
+				"Emits adm.changed with the structure.",
 				{{"type", "object"}, {"properties", {{"tracks", idsSchema}}}, {"required", {"tracks"}},
 					{"additionalProperties", false}},
 				resultSchema, false},
@@ -538,7 +612,7 @@ namespace gnubase::engine
 					object.id = project.newId();
 					object.name = project.trackById.at(track).name;
 					object.track = track;
-					object.objectId = requireFreeObjectId(project.adm);
+					object.objectId = requireFreeObjectId(project, project.adm, objectWidth(project, object));
 					project.adm.objects.push_back(std::move(object));
 				}
 				return finish(project, context, before);

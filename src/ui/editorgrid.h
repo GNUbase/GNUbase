@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/metronome/clicks.h"
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 
 #include <RmlUi/Core/Types.h>
 
+#include <array>
 #include <vector>
 
 // The vertical lines of the key and drum editors' note display and controller lanes (#2895, reference manual pp. 1141,
@@ -28,6 +30,10 @@ namespace gnubase::ui
 		// drum editor's Use Snap from Drum Map).
 		std::vector<std::vector<time::Ticks>> steps;
 		float rowHeight = 0.0F;
+		// The lines on metronome clicks, by accent 1 to 4, while snap's clickPatternEmphasis is on, each taken out of
+		// the lists above (reference manual p. 320). As many rows as steps, so that a drum editor's rows show them on
+		// the right rows.
+		std::array<std::vector<std::vector<time::Ticks>>, 4> accents;
 	};
 
 	// The lines on a time axis (axisFraction in ui/timeformat.h) with grids of these steps. Lines closer than the
@@ -36,10 +42,19 @@ namespace gnubase::ui
 	EditorGrid editorGrid(const time::SignatureMap& signatures, time::Ticks from, time::Ticks to,
 		const time::TempoMap* tempo, const std::vector<time::Ticks>& steps, double minimum);
 
-	// The layer that shows them: a canvas for the steps, the beats and the bars each, which the themes color.
+	// Moves the grid's lines on metronome clicks out of the plain lists into the accents of their click's level, from
+	// the signature event's own pattern, the signature's or the default one; a muted click's line stays plain. Lines
+	// that aren't drawn aren't emphasized either.
+	void emphasizeEditorGrid(EditorGrid& grid, const time::SignatureMap& signatures, const time::TempoMap& tempo,
+		double sampleRate, const engine::metronome::PatternTable& patterns);
+
+	// The layer that shows them: a canvas for the steps, the beats and the bars each, and four for the accents of the
+	// lines on metronome clicks, which the themes color.
 	inline constexpr const char* g_editorGridRml =
 		R"(<div class="editor-grid"><event-lanes class="grid-steps"/><event-lanes class="grid-beats"/>)"
-		R"(<event-lanes class="grid-bars"/></div>)";
+		R"(<event-lanes class="grid-bars"/><event-lanes class="grid-accents accent-1"/>)"
+		R"(<event-lanes class="grid-accents accent-2"/><event-lanes class="grid-accents accent-3"/>)"
+		R"(<event-lanes class="grid-accents accent-4"/></div>)";
 	// Fills it with the lines on the time axis.
 	void placeEditorGrid(
 		Rml::Element& layer, const EditorGrid& grid, time::Ticks from, time::Ticks to, const time::TempoMap* tempo);

@@ -205,14 +205,16 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   track it (`drumMap.fromInstrument use`), disabled while the instrument can't tell (`soundsInUse` is null); Drum Map
   Setup... opens the setup.
 - **Grid Type** (p. 1227): Use Quantize snaps to the quantize grid; Adapt to Zoom to the finest note value, from a half
-  note down to a 64th, that is at least 12 dp wide in the grid, so zooming in makes it finer, while Insert Length's
-  link stays the quantize grid's value; the split tool and the step input cursor snap to that note value too. Use Snap
-  from Drum Map snaps what the drumstick inserts, repeats and moves along, and the notes moved or resized, to the snap
-  of the note's sound: a note moved to another row to that of the sound it goes to, which it then is. With it the
-  split tool and the step input cursor snap to the quantize grid: neither belongs to a sound, as the notes step input
-  enters there can be any. The note display's lines of bars, beats and the grid ([key-editor.md](key-editor.md)) follow
-  the grid type: with Use Snap from Drum Map each sound's row has the lines of its own snap, while the controller lanes
-  show the quantize grid's.
+  note down to a 64th, that is at least 12 dp wide in the grid, so zooming in makes it finer, while Insert Length's link
+  stays the quantize grid's value; the split tool and the step input cursor snap to that note value too. Use Snap from
+  Drum Map snaps what the drumstick inserts, repeats and moves along, and the notes moved or resized, to the snap of the
+  note's sound: a note moved to another row to that of the sound it goes to, which it then is. With it the split tool
+  and the step input cursor snap to the quantize grid: neither belongs to a sound, as the notes step input enters there
+  can be any. The note display's lines of bars, beats and the grid ([key-editor.md](key-editor.md)) follow the grid
+  type: with Use Snap from Drum Map each sound's row has the lines of its own snap, while the controller lanes show the
+  quantize grid's. The ruler menu's Use Metronome Click Pattern Level for Grid Line Emphasis sets snap's
+  `clickPatternEmphasis`, and the lines on metronome clicks take their click's accent on each row's own lines too (p.
+  320, [snap.md](snap.md)).
 - **Ruler, project cursor, Auto-Scroll and part borders**: the key editor's ([key-editor.md](key-editor.md)), with the
   ruler over the note display beside the drum sound list. Auto-Scroll and Show Part Borders are shared with the key
   editor.

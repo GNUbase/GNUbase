@@ -479,3 +479,343 @@ TEST_CASE("an extension's edits during the job of an earlier one are the next jo
 	song.close(song.clip);
 	CHECK(song.call("history.get").at("steps").size() == steps + 2);
 }
+
+TEST_CASE("an audio track's extension is that of all its events, also of later ones", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	const auto other = song.call("track.add", {{"type", "audio"}}).at("track").at("id").get<int64_t>();
+	const Json place = {{"clip", song.clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}};
+	const auto addTo = [&](int64_t track)
+	{
+		Json parameters = place;
+		parameters["track"] = track;
+		return song.call("audioEvent.add", parameters).at("event").at("id").get<int64_t>();
+	};
+	const auto clipOf = [&](int64_t event) { return song.item("audioEvents", event).at("clip").get<int64_t>(); };
+	const auto extended = [&](int64_t event)
+	{
+		const Json processes = song.item("clips", clipOf(event)).at("processes");
+		return processes.size() == 1 && processes.at(0).at("type") == "extension" &&
+			processes.at(0).at("settings").at("plugin") == plugin;
+	};
+	const auto steps = [&] { return song.call("history.get").at("steps").size(); };
+	const int64_t elsewhere = addTo(other); // plays the same clip on a track without the extension
+	const size_t before = steps();
+
+	const Json track = song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}}).at("track");
+	CHECK(track.at("extension") == Json{{"plugin", plugin}, {"name", "GNUbase Test ARA"}});
+	CHECK(steps() == before + 1);
+	CHECK(extended(song.event));
+	CHECK(!extended(elsewhere));
+	CHECK(clipOf(elsewhere) == song.clip);
+	// Nobody edited it yet: it plays the file it played.
+	CHECK(song.item("clips", clipOf(song.event)).at("media") == song.original);
+
+	// An event that comes to the track later gets it in the same undo step.
+	const int64_t later = addTo(song.track);
+	CHECK(extended(later));
+	CHECK(steps() == before + 2);
+	CHECK(!extended(elsewhere));
+	song.call("event.duplicate", {{"events", {elsewhere}}});
+	CHECK(!extended(elsewhere));
+
+	// Not for single events of the track.
+	for (const char* command : {"extension.remove", "clip.makeProcessingPermanent"})
+		CHECK_THAT(
+			song.fails(command, {{"clip", clipOf(song.event)}}), ContainsSubstring("the extension is that of track"));
+	CHECK_THAT(song.fails("extension.set", {{"event", song.event}, {"plugin", plugin}}),
+		ContainsSubstring("the extension is that of track"));
+	CHECK_THAT(song.fails("extension.setTrack", {{"track", song.track}, {"plugin", plugin}}),
+		ContainsSubstring("already has the extension GNUbase Test ARA"));
+	CHECK_THAT(song.fails("extension.setTrack", {{"track", other}}), ContainsSubstring("has no extension"));
+
+	// Its editor edits the audio, and an undo back to no edits leaves none to save as the editor closes.
+	const int64_t clip = clipOf(song.event);
+	song.edit(clip);
+	CHECK(same(song.played(clip), times(song.audio, 0.5F)));
+	song.call("history.undo");
+	const size_t undone = song.call("history.get").at("position").get<size_t>();
+	song.close(clip);
+	song.call("project.get");
+	CHECK(song.call("history.get").at("position") == undone);
+	CHECK(song.item("clips", clip).at("media") == song.original);
+	song.call("history.redo");
+	CHECK(same(song.played(clip), times(song.audio, 0.5F)));
+
+	// Saved with the project.
+	song.call("project.save");
+	{
+		App app;
+		app.call("project.load", {{"path", song.project.u8string()}});
+		CHECK(app.item("tracks", song.track).at("extension").at("plugin") == plugin);
+		CHECK(same(app.played(clip), times(song.audio, 0.5F)));
+	}
+
+	// Removing it takes the edits away, from all events of the track.
+	song.run("extension.setTrack", {{"track", song.track}});
+	CHECK(song.item("tracks", song.track).at("extension").is_null());
+	CHECK(!extended(song.event));
+	CHECK(!extended(later));
+	CHECK(same(song.played(clipOf(song.event)), song.audio));
+	song.call("history.undo");
+	CHECK(extended(song.event));
+	CHECK(same(song.played(clip), times(song.audio, 0.5F)));
+}
+
+TEST_CASE("an undo to no edits in an editor that was opened again leaves nothing to save", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	song.edit(song.clip);
+	song.close(song.clip);
+	const Json edited = song.item("clips", song.clip);
+
+	int undone = 1;
+	SECTION("after the plugin's next edit")
+	{
+		song.edit(song.clip);
+		undone = 2;
+		song.call("history.undo", {{"steps", undone}});
+	}
+	SECTION("before the plugin is there")
+	{
+		std::promise<void> release;
+		static_cast<void>(
+			song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); }));
+		song.call("extension.openEditor", {{"clip", song.clip}});
+		song.call("history.undo");
+		release.set_value();
+		REQUIRE(test::waitForEvent(song.client, "extension.editorOpened"));
+	}
+	const Json history = song.call("history.get");
+	song.close(song.clip);
+	CHECK(song.call("history.get") == history);
+	CHECK(song.item("clips", song.clip).at("media") == song.original);
+	song.call("history.redo", {{"steps", undone}});
+	CHECK(same(song.played(song.clip), times(song.audio, undone == 2 ? 0.25F : 0.5F)));
+	if (undone > 1)
+		song.call("history.undo", {{"steps", undone - 1}});
+	CHECK(song.item("clips", song.clip) == edited);
+}
+
+TEST_CASE("an event's own other extension stays when its track's is removed", "[integration]")
+{
+	Song song;
+	const std::string own = song.scan("ara");
+	const std::string plugin = song.scan("ara", "vst3");
+	REQUIRE(own != plugin);
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	// It comes from another track, and a process before its extension would have to be rendered without that.
+	const Json other = song.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const auto clip = song.call("clip.add", {{"media", song.original}}).at("clip").at("id").get<int64_t>();
+	const Json event = song.call("audioEvent.add",
+							   {{"track", other}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}})
+						   .at("event")
+						   .at("id");
+	song.run("clip.addProcess", {{"clip", clip}, {"type", "invertPhase"}});
+	song.run("extension.set", {{"clip", clip}, {"plugin", own}});
+	song.edit(clip);
+	song.close(clip);
+	song.call("event.move", {{"events", {event}}, {"track", song.track}});
+	const Json before = song.item("clips", clip);
+	REQUIRE(before.at("processes").at(1).at("settings").at("plugin") == own);
+
+	song.run("extension.setTrack", {{"track", song.track}});
+	CHECK(song.item("clips", clip) == before);
+	CHECK(same(song.played(clip), times(song.audio, -0.5F)));
+	CHECK(song.item("clips", song.clip).at("processes").empty());
+}
+
+TEST_CASE("an extension's editor opens over an area, moves, and becomes a window and back", "[integration]")
+{
+#ifdef _WIN32
+	constexpr bool docks = true;
+#else
+	constexpr bool docks = false; // it is a window of its own
+#endif
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	Json area = {{"x", 100}, {"y", 200}, {"width", 640}, {"height", 320}};
+	const Json editor = song.run("extension.openEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(editor.at("docked") == docks);
+	CHECK(editor.at("open") == true);
+	const auto docked = [&] { return song.run("extension.openEditor", {{"clip", song.clip}}).at("docked"); };
+	CHECK(docked() == docks);
+	area["x"] = 300;
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(docked() == docks);
+	song.call("extension.placeEditor", {{"clip", song.clip}});
+	CHECK(docked() == false);
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+	CHECK(docked() == docks);
+	song.close(song.clip);
+	song.call("extension.placeEditor", {{"clip", song.clip}, {"area", area}}); // does nothing without an editor
+	area["width"] = 0;
+	song.fails("extension.placeEditor", {{"clip", song.clip}, {"area", area}});
+}
+
+TEST_CASE("opening an editor says when the extension went before the editor was there", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	const EditorCounts editors(song.engine);
+	std::promise<void> release;
+	static_cast<void>(song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); }));
+	const auto job = song.call("extension.openEditor", {{"clip", song.clip}}).at("job").at("id").get<uint64_t>();
+	song.call("history.undo");
+	release.set_value();
+	const Json done = test::waitForJob(song.client, job);
+	INFO(done.dump());
+	REQUIRE(done.at("state") == "done");
+	CHECK(done.at("result").at("open") == false);
+	CHECK(editors.opened == 0);
+}
+
+TEST_CASE("an extension of a track keeps the processes before it, and its edits become permanent", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("clip.addProcess", {{"clip", song.clip}, {"type", "invertPhase"}});
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	REQUIRE(song.item("clips", song.clip).at("processes").size() == 2);
+	CHECK(same(song.played(song.clip), times(song.audio, -1.0F)));
+	song.edit(song.clip);
+	song.close(song.clip);
+	CHECK(same(song.played(song.clip), times(song.audio, -0.5F)));
+
+	song.run("extension.setTrack", {{"track", song.track}});
+	CHECK(song.item("clips", song.clip).at("processes").size() == 1);
+	CHECK(same(song.played(song.clip), times(song.audio, -1.0F)));
+	song.call("history.undo");
+
+	// A clip nobody edited only loses the extension.
+	const auto plain = song.call("clip.add", {{"media", song.original}}).at("clip").at("id").get<int64_t>();
+	song.call("audioEvent.add",
+		{{"track", song.track}, {"clip", plain}, {"position", 9000}, {"offset", 0}, {"length", g_frames}});
+	const Json made = song.call("extension.makeTrackPermanent", {{"track", song.track}});
+	CHECK(made.at("track").at("extension").is_null());
+	CHECK(song.item("clips", song.clip).at("processes").empty());
+	CHECK(song.item("clips", song.clip).at("sourceMedia") == 0);
+	CHECK(same(song.played(song.clip), times(song.audio, -0.5F)));
+	CHECK(song.item("clips", plain).at("processes").empty());
+	CHECK(song.item("clips", plain).at("media") == song.original);
+	CHECK_THAT(song.fails("extension.makeTrackPermanent", {{"track", song.track}}), ContainsSubstring("no extension"));
+	song.call("history.undo");
+	CHECK(song.item("clips", song.clip).at("processes").size() == 2);
+}
+
+TEST_CASE("a track's extension keeps inserted silence and pasted audio of the processes before it", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	const auto process = [&](const std::string& operation, int start, int end)
+	{
+		song.run(
+			"sampleEditor.process", {{"event", song.event}, {"operation", operation}, {"start", start}, {"end", end}});
+	};
+	process("copy", 3000, 3300);
+	process("insertSilence", 200, 350);
+	song.run("clip.addProcess",
+		{{"clip", song.clip}, {"type", "envelope"},
+			{"settings", {{"points", {{{"position", 0}, {"volume", 0.0}}, {{"position", 275}, {"volume", -6.0}}}}}}});
+	process("paste", 1000, 1100);
+	const test::Audio processed = song.played(song.clip);
+	REQUIRE(processed.frames() == g_frames + 150 + 200);
+
+	// Another track's event plays the clip too, so the track's event gets a new version of it.
+	const Json other = song.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json elsewhere =
+		song.call("audioEvent.add",
+				{{"track", other}, {"clip", song.clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}})
+			.at("event")
+			.at("id");
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	const auto clip = song.item("audioEvents", song.event).at("clip").get<int64_t>();
+	REQUIRE(clip != song.clip);
+	const Json processes = song.item("clips", clip).at("processes");
+	REQUIRE(processes.size() == 4);
+	const Json silence = processes.at(1).at("settings").at("points").at(1).at("positionSilence");
+	CHECK(silence.at("process") == processes.at(0).at("id"));
+	CHECK(silence.at("offset") == 75);
+	song.edit(clip); // renders all of them
+	song.close(clip);
+	CHECK(same(song.played(clip), times(processed, 0.5F)));
+
+	SECTION("removed")
+	{
+		song.run("extension.setTrack", {{"track", song.track}});
+		CHECK(song.item("clips", clip).at("processes").size() == 3);
+		CHECK(same(song.played(clip), processed));
+	}
+	SECTION("made permanent")
+	{
+		// Only the track's clip uses the pasted file then.
+		song.call("audioEvent.remove", {{"event", elsewhere}});
+		song.call("pool.removeUnused");
+		song.call("extension.makeTrackPermanent", {{"track", song.track}});
+		song.call("project.save");
+		App app;
+		app.call("project.load", {{"path", song.project.u8string()}});
+		CHECK(app.call("project.get").at("media").size() == 1);
+		CHECK(same(app.played(clip), times(processed, 0.5F)));
+	}
+}
+
+TEST_CASE("an event that leaves a track with an extension keeps it as its own", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	const Json other = song.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	song.edit(song.clip);
+	song.close(song.clip);
+	// A copy on the other track, whose clip the track's event plays too: only the copy's audio is bounced.
+	const auto copy =
+		song.call("audioEvent.add",
+				{{"track", other}, {"clip", song.clip}, {"position", 0}, {"offset", 0}, {"length", g_frames}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	const auto bounced = song.call("clip.makeProcessingPermanent", {{"event", copy}, {"sharedCopies", "newVersion"}})
+							 .at("clip")
+							 .get<int64_t>();
+	CHECK(bounced != song.clip);
+	CHECK(song.item("audioEvents", copy).at("clip") == bounced);
+	CHECK(song.item("clips", bounced).at("processes").empty());
+	CHECK(same(song.played(bounced), times(song.audio, 0.5F)));
+	CHECK(song.item("clips", song.clip).at("processes").size() == 1);
+
+	// The event itself, moved there, can lose the extension.
+	song.call("event.move", {{"events", {song.event}}, {"track", other}});
+	CHECK(song.item("clips", song.clip).at("processes").size() == 1);
+	song.run("extension.remove", {{"event", song.event}});
+	CHECK(same(song.played(song.clip), song.audio));
+	// And gets the track's again when it comes back.
+	song.call("event.move", {{"events", {song.event}}, {"track", song.track}});
+	CHECK(song.item("clips", song.clip).at("processes").size() == 1);
+}
+
+TEST_CASE("only audio tracks have an extension, and locks and freezing refuse it", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	const Json midi = song.call("track.add", {{"type", "midi"}}).at("track").at("id");
+	CHECK_THAT(
+		song.fails("extension.setTrack", {{"track", midi}, {"plugin", plugin}}), ContainsSubstring("audio tracks"));
+	const std::string gain = song.scan("gain");
+	CHECK_THAT(song.fails("extension.setTrack", {{"track", song.track}, {"plugin", gain}}), ContainsSubstring("ARA"));
+	song.call("event.set", {{"events", {song.event}}, {"lock", true}});
+	CHECK_THAT(
+		song.fails("extension.setTrack", {{"track", song.track}, {"plugin", plugin}}), ContainsSubstring("locked"));
+	CHECK(song.item("tracks", song.track).at("extension").is_null());
+
+	// The events of audio parts are ignored.
+	song.call("event.set", {{"events", {song.event}}, {"lock", false}});
+	song.call("event.toPart", {{"events", {song.event}}});
+	song.run("extension.setTrack", {{"track", song.track}, {"plugin", plugin}});
+	CHECK(song.item("clips", song.clip).at("processes").empty());
+}

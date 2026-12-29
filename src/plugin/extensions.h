@@ -626,6 +626,37 @@ namespace gnubase::plugin
 		~GuiCapture() = default;
 	};
 
+	// An area of the desktop, in its pixels.
+	struct EditorArea
+	{
+		int32_t x = 0;
+		int32_t y = 0;
+		uint32_t width = 0;
+		uint32_t height = 0;
+	};
+
+	inline bool operator==(const EditorArea& a, const EditorArea& b)
+	{
+		return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+	}
+
+	// Lets the plugin's editor show inside another window, such as GNUbase's lower zone, which it can't be a child of,
+	// as the processes' input queues would be tied together: its frame window covers an area of it. Plugin processes
+	// provide it, as the frame is theirs; a plugin itself doesn't.
+	class GuiDock
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.gui-dock"; }
+
+		// [main] Puts the frame of the open editor over the area, without a title bar or borders, and gives an editor
+		// that can be resized that size; with null it is a window of its own again. False: no editor is open, or it
+		// has no frame that can (a floating editor, or a system without).
+		virtual bool guiDock(const EditorArea* area) = 0;
+
+	protected:
+		~GuiDock() = default;
+	};
+
 	// ---- Timers and file descriptors ----
 
 	// A periodic timer or a file descriptor watch the plugin asks its host for: CLAP's timer-support and
