@@ -415,15 +415,15 @@ channel's static value. All of this allocates nothing on the audio thread.
   pieces; higher lane points emphasize the part curve and lower ones reduce it. A MIDI track routed to an instrument
   merges its own part and lane before its events reach the instrument; the instrument track's own parts and lane merge
   likewise. A controller's setting applies to every MIDI track that uses it.
-- **MIDI mute decisions** (#1238, #1302). The values a mute keeps and sends when the track is heard again are
-  described above, and these choices are deliberate. A kept bank select goes out alone and stays that way: it changes
-  nothing in the instrument before the next program change, and the track's later program isn't sent after it (#1238).
-  A new program set in the block where the unmute happens takes the mark off the MIDI volume, the pan and every MIDI
-  automation lane, so they go out after what the mute kept and win over the track's own values of their kinds, as on a
-  track that isn't muted. A static value set in an earlier block while the mute button mutes the track goes out as a
-  value sent again once it unmutes, so what the mute kept wins over it also when the track's event is the older of the
-  two; a value set and set back while muted keeps the rule that it didn't change ([track-list.md](track-list.md),
-  #1150, #1302).
+- **MIDI mute decisions** (#1238, #1302). The values a mute keeps and sends when the track is heard again are described
+  above, and these choices are deliberate. A kept bank select goes out before the track's own later program change; a
+  program change of another track on that MIDI channel that came later isn't sent after it, so the instrument keeps that
+  program and takes the kept bank with its next program change (#1238). A new program set in the block where the unmute
+  happens takes the mark off the MIDI volume, the pan and every MIDI automation lane, so they go out after what the mute
+  kept and win over the track's own values of their kinds, as on a track that isn't muted. A static value set in an
+  earlier block while the mute button mutes the track goes out as a value sent again once it unmutes, so what the mute
+  kept wins over it also when the track's event is the older of the two; a value set and set back while muted keeps the
+  rule that it didn't change ([track-list.md](track-list.md), #1150, #1302).
 
 - **What plays at the cursor** (#2874, pp. 871, 873; `src/engine/document/automationvalues.cpp`). `automation.values`
   lists the channels and busses whose lanes read, with the value that each target plays at the project cursor and, as
@@ -454,6 +454,9 @@ The CC Automation Setup settings are GNUbase-only data too and stay in that entr
 ## Not yet
 
 Nothing of the CC automation input (#2502, #2542) is left open.
+
+- Not covered: an unrouted MIDI track heard again through the engine (#1302), because its output reaches no instrument
+  and no device, so the engine can't observe it.
 
 ## Checks
 
