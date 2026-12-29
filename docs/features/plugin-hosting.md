@@ -148,8 +148,29 @@ to choose another one, and the overhead differs less between the modes than betw
 extra memory (`perInstance`) or a crash that takes every plugin down (`shared`). One process per vendor keeps a crash
 to one vendor's plugins while the number of processes stays small.
 
+## What a host process may report (#3277)
+
+A host process is not trusted: what it says about a plugin comes from the plugin, and a host that went wrong sends
+anything. The engine sizes memory by its channel counts, so `read(Reader&, PluginInfo&)`
+(`src/plugin/remote/protocol.cpp`), through which every plugin info from a host process comes, refuses an info that has
+
+- a port with more than 256 channels, or more than 256 channels in the ports of one direction together
+  (`g_maxPluginChannels`): an audio connection has room for no more. The counts are added in 64 bits (`channelsOf`),
+  so counts that wrap around in 32 bits don't pass as few. The host process adds them the same way before it takes an
+  audio connection (`PluginStub::activate`), and the proxy's loops that copy a block's channels stop at the
+  connection's `maxChannels` whatever the ports say.
+
+A refused info fails what asked for it, with a warning in the log that names the plugin and the numbers: the plugin is
+not made, or not activated, and is listed among the plugins that couldn't be loaded
+([plugin-slots.md](plugin-slots.md#plugins-that-couldnt-be-loaded)). An instance that the host activated with such an
+info is deactivated there again.
+
 ## Tests
 
+- What a host process may report (#3277): `tests/pluginhost_tests.cpp` writes plugin infos with ports whose channel
+  counts are too many or wrap around in 32 bits, and checks which `read` takes. `tests/pluginslots_tests.cpp` checks
+  that the test format's `test:wrapports` isn't made and `test:wrapactiveports`, whose counts wrap around only once it
+  is active, isn't activated, with their host process still running.
 - `tests/clap_plugin_tests.cpp` ("the CLAP test plugins' fake editor reports sizes and asks the host to resize and
   close"): loads the CLAP test plugins through `clap_entry` and checks the fake `clap.gui` editor's APIs, sizes,
   resizing, window handles and host requests.

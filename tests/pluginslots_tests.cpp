@@ -2945,10 +2945,28 @@ TEST_CASE("a plugin whose info the engine refuses stays uninitialized, without a
 	plugins::HostManager::Options options;
 	options.executable = GNUBASE_PLUGINHOST;
 	plugins::HostManager hosts(options);
-	const auto plugin = hosts.create({"test:toowide", "", "GNUbase"});
+	// More channels than an audio connection has, and counts that add up to 2 in 32 bits.
+	const char* id = GENERATE("test:toowide", "test:wrapports");
+	CAPTURE(id);
+	const auto plugin = hosts.create({id, "", "GNUbase"});
 	CHECK(!plugin->init());
 	CHECK(!plugin->init());
 	CHECK(instancesIn(*plugin->host()) == 0);
+}
+
+TEST_CASE("a hosted plugin whose channel counts wrap around once it is active is not activated", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	plugins::HostManager hosts(options);
+	// Outputs of 2, 2 and 1 channels until it is activated, and of 0xffffffff, 2 and 4 then: 5 both times for whoever
+	// adds them in 32 bits, so the audio connection made for 5 channels would be written far past its end.
+	const auto plugin = hosts.create({"test:wrapactiveports", "", "GNUbase"});
+	REQUIRE(plugin->init());
+	REQUIRE(plugin->audioPortCount(false) == 3);
+	REQUIRE(!plugin->activate(48000.0, 1, 128));
+	CHECK(!plugin->host()->exited());
+	CHECK(instancesIn(*plugin->host()) == 1);
 }
 
 TEST_CASE("flushed values that a plugin's state lacks until it processes survive a move and a reload", "[integration]")

@@ -19,14 +19,6 @@ namespace gnubase::plugin::remote
 		// meanwhile fails the block at once instead of at its deadline.
 		constexpr std::chrono::nanoseconds g_slice = std::chrono::milliseconds(1);
 
-		uint32_t channelsOf(const std::vector<AudioPortInfo>& ports)
-		{
-			uint32_t channels = 0;
-			for (const AudioPortInfo& port : ports)
-				channels += port.channelCount;
-			return channels;
-		}
-
 		std::vector<uint32_t> channelsPerPort(const std::vector<AudioPortInfo>& ports)
 		{
 			std::vector<uint32_t> channels;
@@ -326,8 +318,9 @@ namespace gnubase::plugin::remote
 		PluginInfo current;
 		if (!describeIn(binding, current, error))
 			return false;
-		const uint32_t inputChannels = channelsOf(current.inputs);
-		const uint32_t outputChannels = channelsOf(current.outputs);
+		// Read from the host, so g_maxPluginChannels at most in each direction: the audio connection has room for all.
+		const auto inputChannels = static_cast<uint32_t>(channelsOf(current.inputs));
+		const auto outputChannels = static_cast<uint32_t>(channelsOf(current.outputs));
 		try
 		{
 			binding.audio = ipc::Connection::create(audioConfig(inputChannels, outputChannels, m_maxFrames));
@@ -348,6 +341,8 @@ namespace gnubase::plugin::remote
 		{
 			if (reply.late) // it may still activate: deactivate it again
 				binding.host->post(Message::Deactivate, binding.instance, {}, m_deadlines.query);
+			else if (reply.ok) // active there, with ports that no plugin can have: deactivate it again
+				call(binding, Message::Deactivate, {}, m_deadlines.job);
 			error = reply.ok ? "the plugin host sent invalid plugin info" : reply.error;
 			binding.audio = ipc::Connection();
 			return false;
@@ -1493,14 +1488,16 @@ namespace gnubase::plugin::remote
 			return result;
 		}
 
-		// The inputs, port after port, each with the channels the instance was activated with.
+		// The inputs, port after port, each with the channels the instance was activated with: never more than the
+		// block has, whatever the ports say.
 		const uint32_t frames = process != nullptr ? process->frames : 0;
+		const uint32_t room = audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.inputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer =
 				process != nullptr && port < process->audioInputCount ? &process->audioInputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.inputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.inputPorts[port] && channel < room; ++c, ++channel)
 			{
 				float* samples = block.channel(channel);
 				if (buffer != nullptr && c < buffer->channelCount)
@@ -1665,11 +1662,12 @@ namespace gnubase::plugin::remote
 		// The outputs, port after port, as the inputs.
 		if (reply.frames != process->frames || reply.channels != binding.outputChannels)
 			return false;
+		const uint32_t room = binding.audio.config().maxChannels;
 		uint32_t channel = 0;
 		for (uint32_t port = 0; port < binding.outputPorts.size(); ++port)
 		{
 			const AudioBuffer* buffer = port < process->audioOutputCount ? &process->audioOutputs[port] : nullptr;
-			for (uint32_t c = 0; c < binding.outputPorts[port]; ++c, ++channel)
+			for (uint32_t c = 0; c < binding.outputPorts[port] && channel < room; ++c, ++channel)
 			{
 				if (buffer != nullptr && c < buffer->channelCount)
 					std::memcpy(buffer->channels[c], reply.channel(channel), process->frames * sizeof(float));
