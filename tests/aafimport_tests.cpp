@@ -1178,7 +1178,7 @@ TEST_CASE("aafFile.import moves the project's start back and shifts the timeline
 	CHECK(byId(moved.at("audioEvents"), first.at("id")).at("position") == 48000 + shiftSamples);
 	CHECK(byId(moved.at("audioEvents"), second.at("id")).at("position") == 120000 + shiftSamples);
 	CHECK(byId(moved.at("audioParts"), part).at("position") == 120000 + shiftSamples);
-	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("position") == 2 * beat + shiftTicks);
+	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("position") == (2 * beat) + shiftTicks);
 	CHECK(byId(moved.at("midiParts"), midiPart.at("id")).at("notes")[0].at("position") == beat / 2);
 	// Automation, its trim curve and markers, both kinds.
 	const Json movedLane = byId(moved.at("automation"), lane.at("id"));
@@ -1192,7 +1192,7 @@ TEST_CASE("aafFile.import moves the project's start back and shifts the timeline
 	// Tempo and signature tracks: the ramp's new start point, the moved ramp, the signature bars.
 	const Json movedTempo = Json::array(
 		{{{"position", 0}, {"bpm", 120.0}, {"ramp", false}}, {{"position", shiftTicks}, {"bpm", 120.0}, {"ramp", true}},
-			{{"position", 2 * beat + shiftTicks}, {"bpm", 60.0}, {"ramp", true}}});
+			{{"position", (2 * beat) + shiftTicks}, {"bpm", 60.0}, {"ramp", true}}});
 	CHECK(moved.at("tempoTrack") == movedTempo);
 	REQUIRE(moved.at("signatures").size() == 2);
 	CHECK(moved.at("signatures")[1].at("bar") == 52);
@@ -1201,11 +1201,11 @@ TEST_CASE("aafFile.import moves the project's start back and shifts the timeline
 	REQUIRE(arranger.at("events").size() == 1);
 	CHECK(arranger.at("events")[0].at("position") == 100000 + shiftSamples);
 	CHECK(arranger.at("events")[0].at("end") == 200000 + shiftSamples);
-	CHECK(run(client, "transpose.get").at("events")[0].at("position") == 2 * beat + shiftTicks);
+	CHECK(run(client, "transpose.get").at("events")[0].at("position") == (2 * beat) + shiftTicks);
 	const Json chords = run(client, "chord.get");
-	CHECK(chords.at("events")[0].at("position") == 4 * beat + shiftTicks);
+	CHECK(chords.at("events")[0].at("position") == (4 * beat) + shiftTicks);
 	REQUIRE(chords.at("follow").size() == 1);
-	CHECK(chords.at("follow")[0].at("source")[0].at("position") == 4 * beat + shiftTicks);
+	CHECK(chords.at("follow")[0].at("source")[0].at("position") == (4 * beat) + shiftTicks);
 	// The transport's cursor, locators and punch points move with the content.
 	const Json transport = run(client, "transport.get");
 	CHECK(transport.at("position") == cursor + shiftSamples);

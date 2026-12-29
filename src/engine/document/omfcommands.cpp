@@ -185,7 +185,7 @@ namespace gnubase::engine
 		// the first event starts at a new point there so that it keeps its length and shape.
 		std::vector<time::TempoPoint> shiftedTempo(const time::TempoMap& map, time::Ticks ticks)
 		{
-			const std::vector<time::TempoPoint> points = map.points();
+			const std::vector<time::TempoPoint>& points = map.points();
 			if (points.size() < 2 || ticks <= 0)
 				return points;
 			std::vector<time::TempoPoint> moved;
