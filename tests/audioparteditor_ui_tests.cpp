@@ -3379,7 +3379,7 @@ TEST_CASE("a right click in the audio part editor's display opens the toolbox, b
 	CHECK(!toolbox());
 	rightClick(f.at(0.25, 0), {"shift"});
 	REQUIRE(toolbox());
-	CHECK(f.elements("#ape-toolbox > menuitem").size() == 10);
+	CHECK(f.elements("#ape-toolbox > menuitem").size() == 12);
 	CHECK(f.elements("#ape-toolbox > menuitem[checked]").at(0).at("attributes").at("ape-tool") == "objectSelection");
 	f.click(of("#ape-toolbox > menuitem[ape-tool=erase]"));
 	CHECK(f.audioPartEditor()->tool() == ui::AudioPartTool::Erase);
@@ -4936,23 +4936,164 @@ TEST_CASE("the audio part editor disables the tools it doesn't have", "[ui]")
 	REQUIRE(window != nullptr);
 	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
 	REQUIRE(zone != nullptr);
-	for (const char* command :
-		{"tool.objectSelection", "tool.rangeSelection", "tool.draw", "tool.erase", "tool.split", "tool.glue",
-			"tool.mute", "tool.zoom", "tool.play", "tool.previous", "tool.next", "tool.combineSelectionTools"})
+	for (const char* command : {"tool.objectSelection", "tool.rangeSelection", "tool.comp", "tool.draw", "tool.erase",
+			 "tool.split", "tool.glue", "tool.mute", "tool.zoom", "tool.play", "tool.timeWarp", "tool.previous",
+			 "tool.next", "tool.combineSelectionTools"})
 	{
 		INFO(command);
 		CHECK(f.app.keys().canRun(command, *window, zone));
 	}
-	// Comp, Line, Time Warp and Color aren't tools of this editor (p. 694), so their commands are disabled here.
-	for (const char* command : {"tool.comp", "tool.line", "tool.timeWarp", "tool.color"})
+	// Line and Color aren't tools of this editor (p. 694), so their commands are disabled here.
+	for (const char* command : {"tool.line", "tool.color"})
 	{
 		INFO(command);
 		CHECK(!f.app.keys().canRun(command, *window, zone));
 	}
 	const ui::AudioPartTool before = f.audioPartEditor()->tool();
-	f.app.keys().run("tool.comp", Json::object(), *window, zone);
+	f.app.keys().run("tool.line", Json::object(), *window, zone);
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.audioPartEditor()->tool() == before);
+}
+
+TEST_CASE("the audio part editor's comp tool brings takes to the front and comps a range in the part", "[ui]")
+{
+	Fixture f;
+	const uint64_t take = f.app
+							  .call("audioEvent.add",
+								  {{"track", f.track}, {"clip", f.clip}, {"position", 0}, {"offset", g_second},
+									  {"length", g_second / 2}, {"lane", 1}, {"part", f.part}})
+							  .at("event")
+							  .at("id")
+							  .get<uint64_t>();
+	f.open();
+	f.tool("comp");
+	CHECK(f.has(".ape-tool[ape-tool=comp]", "checked"));
+	// A click brings the take pressed to the front.
+	f.click(of(eventSelector(take)));
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front").get<uint64_t>() > 0; }));
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "To Front");
+
+	// A drag on a lane comps its range: the part's takes split there and the lane's take comes to the front.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.event(take).at("front") == 0; }));
+	const size_t positionBefore = f.app.call("history.get").at("position").get<size_t>();
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 5; }));
+	CHECK(f.app.call("history.get").at("position").get<size_t>() == positionBefore + 1);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Comp");
+	CHECK(f.app.call("project.get").at("audioParts").size() == 1);
+	CHECK(f.event(f.first).at("position") == 0);
+	CHECK(f.event(f.first).at("length") == g_second / 4);
+	Json piece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			piece = each;
+	REQUIRE(piece.is_object());
+	CHECK(piece.at("length") == g_second / 4);
+	CHECK(piece.at("front").get<uint64_t>() > 0);
+	CHECK(piece.at("part") == f.part);
+
+	// One undo step takes the comp back, the part staying whole.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+	CHECK(f.event(f.first).at("length") == g_second / 2);
+	CHECK(f.event(f.first).at("position") == 0);
+
+	// With Snap on, the rectangle's moving edge snaps too: released off the grid, it ends where the split lands.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.33, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	const Json display = f.box(".ape-display");
+	const Json rectangle = f.box(".ape-rectangle");
+	const double edge =
+		(rectangle.at("x").get<double>() + rectangle.at("width").get<double>() - display.at("x").get<double>()) /
+		display.at("width").get<double>() * 2.0;
+	CHECK(std::abs(edge - 0.375) <= 2.0 * (2.0 / display.at("width").get<double>()));
+	f.release();
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 7; }));
+	Json snappedPiece;
+	for (const Json& each : f.events())
+		if (each.at("lane") == 0 && each.at("position") == g_second / 4)
+			snappedPiece = each;
+	REQUIRE(snappedPiece.is_object());
+	CHECK(snappedPiece.at("position").get<double>() + snappedPiece.at("length").get<double>() == g_second * 3 / 8);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.events().size() == 3; }));
+
+	// Escape ends a comp drag without its effect.
+	f.press(f.at(0.25, 0));
+	f.moveTo(f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".ape-rectangle", "shown"); }));
+	f.app.ui().key(f.window, "Escape");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".ape-rectangle", "shown"); }));
+	f.release();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.events().size() == 3);
+}
+
+TEST_CASE("the audio part editor's time warp tool warps the grid and adds warp markers by its modes", "[ui]")
+{
+	Fixture f;
+	f.app.call("project.set", {{"tempoTrackActive", true}});
+	f.open();
+	f.tool("timeWarp");
+	CHECK(f.has(".ape-tool[ape-tool=timeWarp]", "checked"));
+	const std::string button = ".ape-tool[ape-tool=timeWarp]";
+	CHECK(f.elements(button).at(0).at("attributes").at("menu") == "ape-time-warp-menu-window");
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGrid]", "checked"); }));
+
+	// Warp Grid: the musical position pressed plays where the mouse is released, in one undo step.
+	f.drag(f.at(1.0, 0), f.at(1.5, 0));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() < 90.0; }));
+	CHECK(std::abs(f.app.call("project.get").at("tempoTrack").at(0).at("bpm").get<double>() - 80.0) < 1.0);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Time Warp");
+	CHECK(f.ran("tempo.warp").at(0).at("parameters").at("follow") == false);
+
+	// A click warps nothing.
+	const size_t afterWarp = f.steps();
+	f.click(f.at(0.625, 0));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.steps() == afterWarp);
+
+	// The button opens the modes on a second click; Warp Grid (musical events follow) sends follow.
+	f.click(of(button));
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("menuitem[ape-warp-mode=warpGridFollow]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=warpGridFollow]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=warpGridFollow]", "checked"); }));
+	f.drag(f.at(0.25, 0), f.at(0.5, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.ran("tempo.warp").size() == 2; }));
+	CHECK(f.ran("tempo.warp").at(1).at("parameters").at("follow") == true);
+
+	// Free Warp: a drag on an audio event inserts a warp marker on its clip.
+	f.click(of(button));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements("menuitem[ape-warp-mode=freeWarp]").at(0).value("visible", false); }));
+	f.click(of("menuitem[ape-warp-mode=freeWarp]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("menuitem[ape-warp-mode=freeWarp]", "checked"); }));
+	const uint64_t warpClip = f.event(f.first).at("clip").get<uint64_t>();
+	const auto markers = [&]
+	{
+		const Json clips = f.app.call("project.get").at("clips");
+		for (const Json& clip : clips)
+			if (clip.at("id") == warpClip)
+				return clip.at("warp").at("markers");
+		return Json::array();
+	};
+	f.drag(f.at(0.25, 0), f.at(0.375, 0));
+	REQUIRE(f.app.waitUntil([&] { return markers().size() == 1; }));
+	const Json marker = markers().at(0);
+	const double width = f.box(".ape-display").at("width").get<double>();
+	const double tolerance = 4.0 * (2.0 / width) * g_second;
+	CHECK(std::abs(marker.at("position").get<double>() - 12000.0) <= tolerance);
+	CHECK(std::abs(marker.at("target").get<double>() - 18000.0) <= tolerance);
+	CHECK(f.app.call("history.get").at("steps").back().at("action") == "Insert warp marker");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return markers().empty(); }));
 }
 
 TEST_CASE("the audio part editor's draw tool adds and moves volume curve points and draws a curve", "[ui]")

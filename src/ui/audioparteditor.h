@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "ui/autoscroll.h"
 #include "ui/enginebinding.h"
+#include "ui/eventdisplay.h"
 #include "ui/eventwaveforms.h"
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
@@ -47,8 +48,10 @@ namespace gnubase::ui
 		Glue,
 		Mute,
 		Zoom,
-		Play,
+		Comp,
 		Scrub,
+		TimeWarp,
+		Play,
 	};
 
 	// Fills an element of a MidiEditor with the audio part editor: its toolbar's tools, the info line of the first
@@ -82,6 +85,9 @@ namespace gnubase::ui
 		void setTool(AudioPartTool tool);
 		// The tool a key command names (tool.rangeSelection, tool.draw, ...) and tool.next and tool.previous.
 		void chooseTool(const std::string& name);
+		// The time warp tool's modes (pp. 1465-1466): Warp Grid, Warp Grid (musical events follow) and Free Warp.
+		void setWarpMode(WarpMode mode);
+		WarpMode warpMode() const { return m_warpMode; }
 		// Combine Selection Tools (p. 253): the object selection tool selects ranges in the upper half of a lane and
 		// events in its lower half.
 		void toggleCombineSelection();
@@ -177,6 +183,8 @@ namespace gnubase::ui
 			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
 			Range,         // the Range Selection tool's drag
 			Curve,         // the Draw tool's curve point, curve or click
+			Comp,          // the Comp tool: a click brings a take to the front, a drag comps a lane's range
+			TimeWarp,      // the Time Warp tool: warps the grid or inserts a warp marker
 			Zoom,          // a drag in the ruler
 			PartStart,     // a part border in the ruler
 			PartEnd,
@@ -225,6 +233,10 @@ namespace gnubase::ui
 		void curveDown(const Event& pressed, bool ctrl);
 		void curveMove(Rml::Vector2f mouse);
 		void curveUp(Rml::Vector2f mouse);
+		void compUp(Rml::Vector2f mouse, bool moved);
+		void timeWarpUp(Rml::Vector2f mouse, bool moved);
+		void makeWarpMenu();
+		std::pair<Rml::Vector2f, Rml::Vector2f> compBounds() const;
 		void releaseZoomRectangle(Rml::Event& event);
 		bool resizing() const;
 		void clearResize();
@@ -335,6 +347,11 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_gridTypeMenu;
 		std::optional<engine::GridFormat> m_gridMenuFormat; // the grid type menu's format
 		Rml::ObserverPtr<Rml::Element> m_soloMenu;
+		Rml::ObserverPtr<Rml::Element> m_warpMenu;
+		WarpMode m_warpMode = WarpMode::Grid;
+		double m_warpPress = 0.0;     // seconds where the Time Warp tool was pressed
+		double m_compStart = 0.0;     // seconds where the Comp tool was pressed
+		int m_compLane = 0;           // the lane the Comp tool drags on
 		double m_auditionLevel = 1.0; // Audition Volume (p. 694), linear: the next auditions play at it
 		std::optional<engine::NudgeSettings> m_nudge;
 		std::optional<engine::SnapSettings> m_nudgeSnap;
