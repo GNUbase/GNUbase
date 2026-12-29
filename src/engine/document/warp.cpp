@@ -1316,15 +1316,9 @@ namespace gnubase::engine
 			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				// A clip's pitch segments as the track's Single Voice follow plays them (#184).
-				const auto pitchedClip = [&project](const AudioEvent& event)
-				{
-					const Clip& source = project.clips.at(event.clip);
-					Clip pitched;
-					if (const ChordFollower chordFollower(project, event.track); chordFollower.singleVoice())
-						pitched.pitchSegments = followedPitchSegments(project, source, event, chordFollower);
-					return pitched;
-				};
+				// The clip as the track's Single Voice follow plays the event (#184).
+				const auto followedClip = [&project](const AudioEvent& event, std::vector<dsp::WarpPoint> map)
+				{ return playedClip(project, event, ChordFollower(project, event.track), map); };
 				std::vector<ObjectId> events;
 				for (const ObjectId id : eventList(project, parameters))
 				{
@@ -1332,10 +1326,7 @@ namespace gnubase::engine
 					const Clip& clip = project.clips.at(event.clip);
 					bool pitched = playsPitchEdits(clip, event);
 					if (!pitched && !clip.pitchSegments.empty())
-					{
-						if (const Clip followed = pitchedClip(event); !followed.pitchSegments.empty())
-							pitched = playsPitchEdits(followed, event);
-					}
+						pitched = playsPitchEdits(followedClip(event, playedMap(project, event)), event);
 					if (warped(clip) || pitched)
 						events.push_back(id);
 				}
@@ -1349,11 +1340,10 @@ namespace gnubase::engine
 				{
 					AudioEvent& event = project.audioEvents.at(id);
 					const Clip& source = project.clips.at(event.clip);
-					const Clip followed = pitchedClip(event);
-					const Clip& playedSource = followed.pitchSegments.empty() ? source : followed;
 					const std::vector<dsp::WarpPoint> map = playedMap(project, event);
-					const dsp::StretchAlgorithm algorithm = playedAlgorithm(
-						playedSource, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
+					const Clip played = playedClip(project, event, ChordFollower(project, event.track), map);
+					const dsp::StretchAlgorithm algorithm =
+						playedAlgorithm(played, event, stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp)));
 					ClipWarp warp = source.warp;
 					warp.preset = dsp::toString(algorithm.preset);
 					checkRatios(warp, mediaOf(project, source).length, realtimeLimits(source.warp));
@@ -1367,8 +1357,8 @@ namespace gnubase::engine
 						});
 					try
 					{
-						const AudioFileInfo info = renderWarped(mediaOf(project, source), source, map, algorithm,
-							withPitchEdits(playedSource, map, {}), path);
+						const AudioFileInfo info = renderWarped(
+							mediaOf(project, source), source, map, algorithm, withPitchEdits(played, map, {}), path);
 						file = {project.newId(), path.u8string(), info.sampleRate, info.channels, info.frames,
 							std::nullopt};
 					}

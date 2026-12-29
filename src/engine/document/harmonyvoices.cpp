@@ -77,26 +77,24 @@ namespace gnubase::engine
 
 		// How far a voice moves a note: to its pitch in the voicing of the chord playing there, by whole semitones, so
 		// that the singer's intonation stays; without a chord there by the voice's own interval.
-		double shiftOf(const Task& task, int voice, const analysis::PitchSegment& note)
+		double shiftOf(const Task& task, int voice, const ClipPitchSegment& segment)
 		{
-			// A singer may start a note a little before the chord it belongs to, and slide to it even earlier.
-			const double at = static_cast<double>(task.start) + static_cast<double>(note.steadyStart) +
-				std::min(task.media.sampleRate * 0.05, static_cast<double>(note.steadyEnd - note.steadyStart) / 2.0);
+			const double at = static_cast<double>(segmentChordFrame(segment, task.media.sampleRate));
 			const midi::Harmony* harmony = nullptr;
 			for (const auto& [from, chord] : task.chords)
 				if (from <= at)
 					harmony = &chord;
 			if (harmony == nullptr || harmony->chord.root < 0 || harmony->voicing.empty())
 				return g_voices.at(static_cast<size_t>(voice)).semitones;
-			const int pitch = static_cast<int>(std::lround(note.pitch));
+			const int pitch = static_cast<int>(std::lround(segment.pitch));
 			return midi::followPitch(pitch, "singleVoice", *harmony, *harmony, voice) - pitch;
 		}
 
 		// The shift a voice moves a note: a shift further off than a segment can move goes by octaves until it fits, so
 		// that the voice keeps its note of the chord.
-		double fittedShift(const Task& task, int voice, const analysis::PitchSegment& note)
+		double fittedShift(const Task& task, int voice, const ClipPitchSegment& segment)
 		{
-			double shift = shiftOf(task, voice, note);
+			double shift = shiftOf(task, voice, segment);
 			while (shift > dsp::g_maxRealtimePitchSemitones)
 				shift -= 12.0;
 			while (shift < -dsp::g_maxRealtimePitchSemitones)
@@ -117,7 +115,7 @@ namespace gnubase::engine
 				for (const DetectedNote& detected : found)
 				{
 					ClipPitchSegment segment = detected.segment;
-					segment.shift = fittedShift(task, voice, detected.note);
+					segment.shift = fittedShift(task, voice, segment);
 					segment.straighten = task.reduceVibrato;
 					segments.push_back(toJson(segment));
 				}
@@ -272,7 +270,9 @@ namespace gnubase::engine
 				"its notes as pitch segments at the voice's pitches (see clip.getPitchSegments and the other pitch "
 				"edits): they stay editable in the sample editor, and the clip shares the original's media file, so "
 				"nothing is rendered. Where the chord track has a chord, each note moves to the voice's pitch in the "
-				"voicing of the chord playing at the note's start; a shift of more than 24 semitones, the most a "
+				"voicing of the chord where the note's pitch is reached: the first curve value within 50 cents of its "
+				"pitch (its start without a curve), plus 50 ms or half of what is left, whichever is less; a shift of "
+				"more than 24 semitones, the most a "
 				"pitch segment can move, goes by octaves until it fits, so that the voice keeps its note of the chord. "
 				"Before the first chord, under an undefined one, and with no or a muted chord track, soprano is 3 "
 				"semitones above the original, and alto, tenor and bass are 3, 6 and 9 semitones below it. "

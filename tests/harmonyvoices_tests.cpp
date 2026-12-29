@@ -179,6 +179,17 @@ namespace
 		int64_t clip = 0;
 		int64_t event = 0;
 	};
+
+	// The semitones of the first nonzero pitch point in the render snapshot of an audio event.
+	double snapshotShift(engine::Engine& engine, int64_t event)
+	{
+		for (const engine::RenderMedia& media : engine.renderSnapshots().acquire().media)
+			if (media.id == static_cast<engine::ObjectId>(event))
+				for (const engine::dsp::PitchPoint& point : media.pitch)
+					if (point.semitones != 0.0)
+						return point.semitones;
+		return 0.0;
+	}
 }
 
 TEST_CASE("the pitch curve follows tones over the voice's range", "[unit]")
@@ -602,6 +613,113 @@ TEST_CASE("a note that the singer slides to takes the chord where its pitch is r
 	REQUIRE(pitches.size() == 2);
 	CHECK(pitches.at(0) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.25));
 	CHECK(pitches.at(1) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.25));
+	// The follow plays the chords the generator chose: the snapshot's pitch points are the stored shifts.
+	const Json segments = f.call("clip.getPitchSegments", {{"clip", event.at("clip")}}).at("segments");
+	REQUIRE(segments.size() == 2);
+	std::vector<double> followed;
+	for (const engine::RenderMedia& media : f.engine.renderSnapshots().acquire().media)
+		if (media.id == static_cast<engine::ObjectId>(event.at("id").get<int64_t>()))
+			for (const engine::dsp::PitchPoint& point : media.pitch)
+				if (point.semitones != 0.0)
+					followed.push_back(point.semitones);
+	REQUIRE(followed.size() == segments.size());
+	for (size_t i = 0; i < segments.size(); ++i)
+	{
+		INFO(i);
+		CHECK(followed.at(i) == Approx(segments.at(i).at("shift").get<double>()).margin(0.05));
+	}
+}
+
+TEST_CASE("a note after a pause that starts exactly on a chord takes that chord", "[integration]")
+{
+	// A note, a pause, then a note starting at project 2 s, exactly on the F chord.
+	Fixture f(sing({{62.0, 0.8}, {0.0, 0.2}, {72.0, 0.6}}));
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "F"}});
+	const Json chords = f.call("chord.get").at("events");
+	const Json made = f.generate({{"voices", 1}});
+	const Json event = f.item("audioEvents", made.at("events").at(0));
+	const Json segments = f.call("clip.getPitchSegments", {{"clip", event.at("clip")}}).at("segments");
+	REQUIRE(segments.size() == 2);
+	const double fSoprano = chords.at(1).at("pitches").back().get<int>();
+	CHECK(segments.at(1).at("pitch").get<double>() + segments.at(1).at("shift").get<double>() ==
+		Approx(fSoprano).margin(0.25));
+	const auto eventId = event.at("id").get<int64_t>();
+	std::vector<double> followed;
+	for (const engine::RenderMedia& media : f.engine.renderSnapshots().acquire().media)
+		if (media.id == static_cast<engine::ObjectId>(eventId))
+			for (const engine::dsp::PitchPoint& point : media.pitch)
+				if (point.semitones != 0.0)
+					followed.push_back(point.semitones);
+	REQUIRE(followed.size() == 2);
+	CHECK(followed.at(1) == Approx(segments.at(1).at("shift").get<double>()).margin(0.05));
+}
+
+TEST_CASE("Single Voice follows a chord track that has no source chords", "[integration]")
+{
+	SECTION("voices generated before the first chord is added")
+	{
+		Fixture f(sing({{62.0, 1.0}}));
+		f.call("track.add", {{"type", "chord"}});
+		const Json made = f.generate({{"voices", 2}});
+		CHECK(f.call("chord.get").at("follow").size() == 2);
+		const Json soprano = f.item("audioEvents", made.at("events").at(0));
+		const Json alto = f.item("audioEvents", made.at("events").at(1));
+		f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+		const std::vector<int> pitches = f.call("chord.get").at("events").at(0).at("pitches").get<std::vector<int>>();
+		CHECK(snapshotShift(f.engine, soprano.at("id").get<int64_t>()) ==
+			Approx(pitches.at(pitches.size() - 1) - 62.0).margin(0.05));
+		CHECK(snapshotShift(f.engine, alto.at("id").get<int64_t>()) ==
+			Approx(pitches.at(pitches.size() - 2) - 62.0).margin(0.05));
+	}
+	SECTION("voices generated under an undefined chord that becomes a chord")
+	{
+		Fixture f(sing({{62.0, 1.0}}));
+		f.call("chord.add", {{"position", 0}}); // X
+		const Json made = f.generate({{"voices", 1}});
+		const Json event = f.item("audioEvents", made.at("events").at(0));
+		const Json chords = f.call("chord.get").at("events");
+		f.call("chord.set", {{"events", {{{"event", chords.at(0).at("id")}, {"chord", "C"}}}}});
+		const int soprano = f.call("chord.get").at("events").at(0).at("pitches").back().get<int>();
+		CHECK(snapshotShift(f.engine, event.at("id").get<int64_t>()) == Approx(soprano - 62.0).margin(0.05));
+	}
+}
+
+TEST_CASE("an event cut at its left edge inside a note takes the chord at its start", "[integration]")
+{
+	Fixture f(sing({{62.0, 1.0}}));
+	f.call(
+		"clip.setPitchSegments", {{"clip", f.clip}, {"segments", {{{"start", 0}, {"end", 48000}, {"pitch", 62.0}}}}});
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("audioEvent.set", {{"event", f.event}, {"position", 0}, {"offset", 24000}, {"length", 24000}});
+	f.call("chord.follow", {{"track", f.track}, {"mode", "singleVoice"}, {"voice", "soprano"}});
+	const int soprano = f.call("chord.get").at("events").at(0).at("pitches").back().get<int>();
+	CHECK(snapshotShift(f.engine, f.event) == Approx(soprano - 62.0).margin(0.05));
+}
+
+TEST_CASE("flattening a following audio event renders the pitch it plays", "[integration]")
+{
+	const std::vector<float> audio = sing({{62.0, 1.0}});
+	Fixture f(audio);
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	const Json made = f.generate({{"voices", 1}});
+	const Json event = f.item("audioEvents", made.at("events").at(0));
+	const Json chords = f.call("chord.get").at("events");
+	f.call("chord.set", {{"events", {{{"event", chords.at(0).at("id")}, {"chord", "D"}}}}});
+	const int soprano = f.call("chord.get").at("events").at(0).at("pitches").back().get<int>();
+	const Json project = f.call("project.get");
+	for (const Json& track : project.at("tracks"))
+		if (track.at("channel") != 0)
+			f.call("channel.set", {{"channel", track.at("channel")}, {"mute", track.at("id") != event.at("track")}});
+	const std::vector<float> before = f.render(48000, static_cast<int64_t>(audio.size()));
+	CHECK(pitchAt(before, 0.5) == Approx(soprano).margin(0.15));
+	f.call("event.flatten", {{"events", {event.at("id")}}});
+	const std::vector<float> after = f.render(48000, static_cast<int64_t>(audio.size()));
+	CHECK(after == before);
+	const auto eventId = event.at("id").get<int64_t>();
+	CHECK(pitchAt(f.played(eventId), 0.5) == Approx(soprano).margin(0.15));
+	const Json flattened = f.item("audioEvents", eventId);
+	CHECK(f.call("clip.getPitchSegments", {{"clip", flattened.at("clip")}}).at("segments").empty());
 }
 
 TEST_CASE("harmony voices of a stretched event follow the chords where its notes play", "[integration]")

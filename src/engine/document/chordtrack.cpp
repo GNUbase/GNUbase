@@ -9,10 +9,12 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/audiofile/audiofile.h"
+#include "engine/document/pitchsegments.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
 #include "engine/dsp/timestretch.h"
+#include "engine/dsp/warp.h"
 #include "engine/engine.h"
 
 #include <algorithm>
@@ -508,9 +510,12 @@ namespace gnubase::engine
 	int ChordFollower::pitch(int pitch, time::Ticks at) const
 	{
 		// Shift Chords: a negative shift lets each chord event take notes played that much before it.
-		const midi::Harmony* from = harmonyAt(m_from, at - m_shift);
 		const midi::Harmony* to = harmonyAt(m_to, at - m_shift);
-		if (from == nullptr || to == nullptr)
+		if (to == nullptr)
+			return pitch;
+		// Single Voice plays the voice of the new chord's voicing: the chord the notes were played over isn't needed.
+		const midi::Harmony* from = m_mode == "singleVoice" ? to : harmonyAt(m_from, at - m_shift);
+		if (from == nullptr)
 			return pitch;
 		return midi::followPitch(pitch, m_mode, *from, *to, m_voice);
 	}
@@ -532,23 +537,31 @@ namespace gnubase::engine
 		return moved;
 	}
 
-	std::vector<ClipPitchSegment> followedPitchSegments(
-		const Project& project, const Clip& clip, const AudioEvent& event, const ChordFollower& follower)
+	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
+		const std::vector<dsp::WarpPoint>& map)
 	{
-		std::vector<ClipPitchSegment> segments;
-		if (!follower.singleVoice() || clip.pitchSegments.empty())
-			return segments;
+		Clip played = project.clips.at(event.clip);
 		const EventSpan span = eventSpan(project, event);
-		segments = clip.pitchSegments;
-		for (ClipPitchSegment& segment : segments)
+		const double sampleRate = project.media.at(played.media).sampleRate;
+		std::vector<ClipPitchSegment> segments;
+		segments.reserve(played.pitchSegments.size());
+		for (ClipPitchSegment segment : played.pitchSegments)
 		{
-			const auto offset = static_cast<double>(segment.start - event.offset);
-			const time::Samples at = span.start + std::llround(eventSamples(project, event, offset));
-			const time::Position position{time::TimeBase::Linear, at};
-			segment.shift = follower.playedShift(
-				segment.pitch, segment.shift, time::toTicks(position, project.tempo, project.sampleRate));
+			if (segment.end <= event.offset || segment.start >= event.offset + event.length)
+				continue;
+			if (follower.singleVoice())
+			{
+				const double frame = std::max<double>(
+					static_cast<double>(segmentChordFrame(segment, sampleRate)), static_cast<double>(event.offset));
+				const time::Samples at = span.start + std::llround(dsp::warpTarget(map, frame) * span.ratio);
+				const time::Position position{time::TimeBase::Linear, at};
+				segment.shift = follower.playedShift(
+					segment.pitch, segment.shift, time::toTicks(position, project.tempo, project.sampleRate));
+			}
+			segments.push_back(std::move(segment));
 		}
-		return segments;
+		played.pitchSegments = std::move(segments);
+		return played;
 	}
 
 	bool hasChordTrack(const Project& project)
@@ -929,10 +942,14 @@ namespace gnubase::engine
 				"Chord Track dialog): direct (the default, Follow Directly: the chord track as it is now), analyze "
 				"(the chords of the track's MIDI notes) or known with chord (Apply a Known Chord, everywhere). "
 				"Drum-mapped tracks don't follow. singleVoice plays one voice of the new chord's voicing, voice: "
-				"soprano (the highest, the default), alto, tenor or bass (the lowest). Audio tracks follow only in "
-				"singleVoice mode, mapping their clips' pitch segments to the voice's note of the chord where each "
-				"segment starts, keeping the singer's intonation and within the pitch shift range by octaves; sync "
-				"analyze and liveInput need a MIDI or instrument track. voicings (This Track's Voicings): chordTrack "
+				"soprano (the highest, the default), alto, tenor or bass (the lowest); it doesn't need the source "
+				"chords: the voice of the new chord plays wherever the chord track has a chord. Audio tracks follow "
+				"only in singleVoice mode, mapping each of their clips' pitch segments that an event reaches to the "
+				"voice's note of the chord where the segment's pitch is reached: the first curve value within 50 cents "
+				"of its pitch (its start without a curve), plus 50 ms or half of what is left, whichever is less, and "
+				"no earlier than the event's start, keeping the singer's intonation and within the pitch shift range "
+				"by octaves; sync analyze and liveInput need a MIDI or instrument track. voicings (This Track's "
+				"Voicings): chordTrack "
 				"(the default, the chord track's voicings) or a library, basic, piano or guitar. master: a Single "
 				"Voice track's master track, whose voicings it takes, 0 for none. liveInput (Live Input, p. 1338): "
 				"chords or scales move the notes played into the track to the nearest note of the chord or scale "

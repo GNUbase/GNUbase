@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/document/document.h"
+#include "engine/dsp/warp.h"
 #include "engine/midi/harmony.h"
 #include "engine/schema.h"
 
@@ -56,11 +57,11 @@ namespace gnubase::engine
 		Progression m_to;
 	};
 
-	// The pitch segments of a clip as an audio event plays them while its track follows the chord track in Single
-	// Voice mode (#184): each segment's played pitch moved to the voice's note of the chord where it starts. Empty
-	// while the track doesn't follow in Single Voice mode or the clip has no pitch segments.
-	std::vector<ClipPitchSegment> followedPitchSegments(
-		const Project& project, const Clip& clip, const AudioEvent& event, const ChordFollower& follower);
+	// The clip as an audio event plays it (#184): its pitch segments that the event reaches, with the track's Single
+	// Voice follow moving each segment's played pitch to the voice's note of the chord where the segment's pitch is
+	// reached, from the event's played map (segmentChordFrame, playedMap). The rest of the clip is the clip's.
+	Clip playedClip(const Project& project, const AudioEvent& event, const ChordFollower& follower,
+		const std::vector<dsp::WarpPoint>& map);
 
 	// Whether the project has a chord track.
 	bool hasChordTrack(const Project& project);

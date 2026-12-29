@@ -330,6 +330,25 @@ namespace gnubase::engine
 			{ return edited(segment) && segment.start < event.offset + event.length && segment.end > event.offset; });
 	}
 
+	time::Samples segmentChordFrame(const ClipPitchSegment& segment, double sampleRate)
+	{
+		double steady = static_cast<double>(segment.start);
+		if (!segment.curve.empty() && segment.curve.size() > 1)
+		{
+			const auto within = std::find_if(
+				segment.curve.begin(), segment.curve.end(), [](int cents) { return std::abs(cents) <= 50; });
+			if (within != segment.curve.end())
+			{
+				const auto index = static_cast<double>(within - segment.curve.begin());
+				const auto last = static_cast<double>(segment.curve.size() - 1);
+				steady += static_cast<double>(segment.end - segment.start) * index / last;
+			}
+		}
+		const double left = static_cast<double>(segment.end) - steady;
+		return static_cast<time::Samples>(
+			std::llround(steady + std::min(sampleRate * 0.05, std::max(0.0, left) / 2.0)));
+	}
+
 	double movedPitch(double pitch, double semitones, const std::string& snap)
 	{
 		if (snap == "absolute")

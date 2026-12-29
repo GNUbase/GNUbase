@@ -765,19 +765,18 @@ namespace gnubase::engine
 		void renderAudioPitch(const Project& project, const AudioEvent& event, const Clip& clip,
 			const ChordFollower& follower, RenderSnapshot& snapshot, RenderAudioEvent& render)
 		{
-			Clip pitched;
-			if (follower.singleVoice())
-				pitched.pitchSegments = followedPitchSegments(project, clip, event, follower);
-			const Clip& playedClip = pitched.pitchSegments.empty() ? clip : pitched;
-			const bool pitchEdits = playsPitchEdits(playedClip, event);
-			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
+			if (!follower.singleVoice() && clip.pitchSegments.empty() && !warped(clip) && !mayShift(project, event))
 				return;
 			std::vector<dsp::WarpPoint> map = playedMap(project, event);
+			const Clip played = playedClip(project, event, follower, map);
+			const bool pitchEdits = playsPitchEdits(played, event);
+			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
+				return;
 			std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
 			if (pitchEdits)
-				pitch = withPitchEdits(playedClip, map, pitch);
+				pitch = withPitchEdits(played, map, pitch);
 			if (warped(clip) || !pitch.empty())
-				warpEvent(project, event, playedClip, std::move(map), std::move(pitch), snapshot, render);
+				warpEvent(project, event, played, std::move(map), std::move(pitch), snapshot, render);
 		}
 
 		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
