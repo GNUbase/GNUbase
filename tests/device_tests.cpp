@@ -271,8 +271,11 @@ namespace
 			if (event == nullptr)
 				continue;
 			if (event->name == "recording.failed")
+			{
 				failure = event->data.at("reason").get<std::string>();
-			else if (event->name == name)
+				return nullptr;
+			}
+			if (event->name == name)
 				return event->data;
 		}
 		return nullptr;
@@ -288,6 +291,7 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 	INFO("backend " << backend << ", device \"" << loopback.device.value("device", std::string()) << "\", output "
 					<< loopback.output << " into input " << loopback.input);
 
+	const gnubase::test::TempDir dir;
 	gnubase::engine::Engine engine(std::move(backends));
 	Client client(engine);
 	const Json device = run(client, "audio.setDevice", loopback.device).at("device");
@@ -295,7 +299,6 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 	REQUIRE(loopback.input < device.at("inputChannels").get<int>());
 
 	// The project records into its own folder, in 32-bit float files, which hold the input exactly.
-	const gnubase::test::TempDir dir;
 	run(client, "project.set", {{"recordBitDepth", "float32"}});
 	run(client, "project.save", {{"path", (dir.path() / "roundtrip.dawproject").u8string()}});
 
@@ -353,6 +356,7 @@ int64_t checkRoundTrip(std::vector<std::unique_ptr<Backend>> backends, const Loo
 	run(client, "transport.stop");
 	std::string failure;
 	const Json added = waitFor(client, "recording.added", failure);
+	INFO("recording failed: " << failure);
 	REQUIRE(failure.empty());
 	REQUIRE(added.is_object());
 	const Json stopped = run(client, "audio.stop").at("device");
