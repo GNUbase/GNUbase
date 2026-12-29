@@ -359,8 +359,19 @@ namespace gnubase::engine::midi
 		{
 			if (const auto node = panel.find("node");
 				node != panel.end() && !node->get<std::string>().empty() && paths.count(node->get<std::string>()) == 0)
-				throw CommandError("the panel " + panel.at("name").get<std::string>() + " of " + name +
-					" is assigned to node " + node->get<std::string>() + ", which " + name + " doesn't have");
+			{
+				const auto panelName = panel.at("name").get<std::string>();
+				const auto nodePath = node->get<std::string>();
+				throw CommandError(std::string("the panel ")
+						.append(panelName)
+						.append(" of ")
+						.append(name)
+						.append(" is assigned to node ")
+						.append(nodePath)
+						.append(", which ")
+						.append(name)
+						.append(" doesn't have"));
+			}
 			for (const Json& control : panel.at("controls"))
 				if (control.contains("parameter"))
 				{

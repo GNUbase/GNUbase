@@ -57,6 +57,19 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::DP};
 		}
 
+		// A panel's name, with the path of its node before it when it belongs to one.
+		std::string panelLabel(const Json& panel)
+		{
+			const auto name = panel.at("name").get<std::string>();
+			const auto node = panel.value("node", std::string());
+			if (node.empty())
+				return name;
+			std::string label = node;
+			label.append(" / ");
+			label.append(name);
+			return label;
+		}
+
 		// A control of a panel (midi.devices): its name, its widget at its default and the value it has. One the
 		// panel places (its x) carries its place, which fill sets as geometry from the data.
 		std::string controlRml(const Json& control, size_t index)
@@ -225,9 +238,8 @@ namespace gnubase::ui
 		for (const Json& each : list)
 		{
 			const auto name = each.at("name").get<std::string>();
-			const auto node = each.value("node", std::string());
 			const std::string number = std::to_string(options.size());
-			options.emplace_back(number, node.empty() ? name : node + " / " + name);
+			options.emplace_back(number, panelLabel(each));
 			if (name != chosen)
 				continue;
 			value = number;
@@ -360,9 +372,8 @@ namespace gnubase::ui
 		for (const Json& each : panels(device))
 		{
 			const auto name = each.at("name").get<std::string>();
-			const auto node = each.value("node", std::string());
 			rml += R"(<menuitem device-panel-pick=")" + encode(name) + R"(" device-panel-device=")" + encode(device) +
-				R"(" data-i18n-user="">)" + encode(node.empty() ? name : node + " / " + name) + "</menuitem>";
+				R"(" data-i18n-user="">)" + encode(panelLabel(each)) + "</menuitem>";
 		}
 		menu->SetInnerRML(rml);
 		openMenu(*menu, {button.GetAbsoluteLeft(), button.GetAbsoluteTop() + button.GetOffsetHeight()});
@@ -370,12 +381,12 @@ namespace gnubase::ui
 
 	void DevicePanels::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr)
 			return;
 		if (event.GetId() == Rml::EventId::Click)
 		{
-			Rml::Element* item =
+			const Rml::Element* item =
 				target->HasAttribute("device-panel-pick") ? target : target->Closest("menuitem[device-panel-pick]");
 			if (item != nullptr)
 			{
@@ -391,14 +402,14 @@ namespace gnubase::ui
 			return;
 		if (event.GetId() == Rml::EventId::Click)
 		{
-			Rml::Element* button = target->GetAttribute<Rml::String>("device-panel", "") == "open"
+			const Rml::Element* button = target->GetAttribute<Rml::String>("device-panel", "") == "open"
 				? target
 				: target->Closest("[device-panel=open]");
 			if (button != nullptr && !button->HasAttribute("disabled"))
 			{
 				const bool modified = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
 				if (modified && !panels(section->device).empty())
-					openBrowser(*button, section->device);
+					openBrowser(const_cast<Rml::Element&>(*button), section->device);
 				else if (m_open)
 					m_open(section->device, {});
 			}
