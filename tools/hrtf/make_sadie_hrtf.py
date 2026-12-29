@@ -120,7 +120,7 @@ def read_sofa(path):
         directions = positions / np.linalg.norm(positions, axis=1, keepdims=True)
     # The left ear is the receiver at positive y (left of the listener); the right one at negative y.
     if receivers is not None and receivers.shape[0] == EARS:
-        receiver_y = receivers.reshape(EARS, -1)[:, 1] if receivers.ndim > 2 else receivers[:, 1]
+        receiver_y = receivers[:, 1, 0] if receivers.ndim > 2 else receivers[:, 1]
         left = int(np.argmax(receiver_y))
         right = 1 - left
     else:
