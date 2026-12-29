@@ -368,6 +368,23 @@ TEST_CASE("instrument tracks run ahead unless live input, sends or their fader's
 	CHECK(song.prefetch().at("channels") == 0);
 }
 
+TEST_CASE("a track that plays an external instrument stays in the device's block", "[integration]")
+{
+	Song song;
+	run(song.client, "externalInstrument.add", {{"name", "Synth"}});
+	const Json added = run(song.client, "track.add", {{"type", "instrument"}});
+	const ObjectId channel = idOf(added, "channel");
+	run(song.client, "channel.set", {{"channel", channel}, {"instrument", "externalInstrument:Synth"}});
+	song.setLevel("normal");
+	CHECK(song.prefetch().at("channels") == 0);
+
+	// A built-in instrument's track runs ahead at the same level.
+	const Json synth = run(song.client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	CHECK(song.prefetch().at("channels") == 1);
+	run(song.client, "track.remove", {{"track", synth.at("track").at("id")}});
+	CHECK(song.prefetch().at("channels") == 0);
+}
+
 #ifndef GNUBASE_NO_TEST_PLUGINS
 TEST_CASE("a track's inserts stay in the device's block while one of their editors is open", "[integration]")
 {

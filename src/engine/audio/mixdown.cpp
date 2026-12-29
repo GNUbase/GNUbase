@@ -1774,10 +1774,17 @@ namespace gnubase::engine
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
 					external.emplace_back(owner, &slot);
 			});
-		if (external.empty())
+		std::vector<std::pair<ObjectId, const RenderSlot*>> instruments; // external instruments the tracks play
+		if (m_slots)
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin) &&
+					(m_slots->status(channel.id) == "active" || m_slots->status(channel.id) == "loading"))
+					instruments.emplace_back(channel.id, &*channel.instrumentSlot);
+		if (external.empty() && instruments.empty())
 			return;
 		// One may only be left out where no render would hold it. For each object that is one on another path, or one
-		// on the rendered channel itself after the point.
+		// on the rendered channel itself after the point; an external instrument is the channel's source, so any
+		// render of the channel or of what it plays into holds it.
 		for (const ObjectId object : objects)
 		{
 			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
@@ -1788,6 +1795,11 @@ namespace gnubase::engine
 					slotName(project, slot->id) +
 						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
 			}
+			for (const auto& [owner, slot] : instruments)
+				require(upstream.count(owner) == 0,
+					slotName(project, slot->id) +
+						" is an external instrument, which can't be rendered yet: deactivate it, or record what it "
+						"returns");
 		}
 	}
 
@@ -2146,6 +2158,9 @@ namespace gnubase::engine
 		bool external = false;
 		forEachSlot(live, [&external](ObjectId /*owner*/, const RenderSlot& slot)
 			{ external = external || externalEffectName(slot.plugin).has_value(); });
+		for (const RenderChannel& channel : live.channels)
+			if (channel.instrumentSlot && externalInstrumentName(channel.instrumentSlot->plugin))
+				external = true;
 		std::shared_ptr<const RenderSnapshot> played; // by the renders without a complete signal path, of any range
 		if (renders.front().alone == 0)
 		{
@@ -2157,7 +2172,7 @@ namespace gnubase::engine
 		else if (external)
 		{
 			// ponytail: compiles each channel's signal path here, once whatever the ranges, but only for projects with
-			// external effects; a walk of the routing alone could tell which of them the paths have.
+			// external hardware; a walk of the routing alone could tell which of them the paths have.
 			std::set<ObjectId> checked;
 			for (const MixdownRender& render : renders)
 				if (checked.insert(render.alone).second)

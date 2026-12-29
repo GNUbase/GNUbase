@@ -3,6 +3,7 @@
 
 #include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/externalinstruments.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -894,6 +895,14 @@ namespace gnubase::engine::settings
 					"externalEffect.applyFavorite "
 					"sets up again.",
 					externalEffectsSchema(), Json::object()},
+				{"audio.externalInstruments",
+					"The external instruments (reference manual pp. 48-50, docs/features/external-hardware.md), "
+					"hardware instruments that instrument tracks play, by name: each has returnPorts, one device input "
+					"port name per return channel or empty for none, its delay in milliseconds on top of the device's "
+					"latency, its returnGain in dB, and midiDevice, the installed MIDI device whose output port plays "
+					"the track's MIDI (empty for none). externalInstrument.add, externalInstrument.set and "
+					"externalInstrument.remove change them.",
+					externalInstrumentsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
