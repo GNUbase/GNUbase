@@ -49,6 +49,7 @@
 #include "ui/transportpanelfit.h"
 #include "ui/transposetrack.h"
 #include "ui/uisettings.h"
+#include "ui/videoplayer.h"
 #include "ui/workspacesmenu.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -141,6 +142,21 @@ namespace gnubase::app
 		// The markers window while it is open, or null.
 		ui::MarkersWindow* markers() { return m_shell.find(m_markersWindow) != nullptr ? m_markers.get() : nullptr; }
 		ui::WindowId markersWindow() const { return m_markersWindow; }
+		// Opens the video player window (#198, reference manual p. 1533) in a window of its own
+		// (resources/ui/video-player.rml), hidden like the main window, or closes it if it is open: the UI command
+		// window.videoPlayer, which the Studio menu runs. Returns it, or null when it closed it. Throws
+		// std::runtime_error if the document can't be loaded.
+		ui::VideoPlayer* toggleVideoPlayer();
+		// The video player window while it is open, or null.
+		ui::VideoPlayer* videoPlayer()
+		{
+			return m_shell.find(m_videoPlayerWindow) != nullptr ? m_videoPlayer.get() : nullptr;
+		}
+		ui::WindowId videoPlayerWindow() const { return m_videoPlayerWindow; }
+		// Resizes the video player window to the video settings' playerSize (video.get), when a video plays and its
+		// size is a scale of the video's own. Fullscreen Mode waits for a real full screen mode
+		// (docs/features/video.md).
+		void applyVideoPlayerSize();
 		// Opens the on-screen keyboard (#103, docs/features/onscreen-keyboard.md) in a window of its own
 		// (resources/ui/onscreen-keyboard.rml), hidden like the main window, or closes it if it is open: the UI
 		// command window.onScreenKeyboard, Alt+K, which the Studio menu runs. While it is open, it takes the keys
@@ -743,6 +759,10 @@ namespace gnubase::app
 		bool m_hidden = false; // the main window, and so the others
 		std::unique_ptr<ui::MarkersWindow> m_markers;
 		ui::WindowId m_markersWindow = 0;
+		std::unique_ptr<ui::VideoPlayer> m_videoPlayer;
+		ui::WindowId m_videoPlayerWindow = 0;
+		std::optional<ui::Subscription> m_videoSettingsChanged; // settings.changed of video.settings, while open
+		engine::Json m_videoPlayerSettings; // video.get's answer while the window is open, for its size and check marks
 		std::shared_ptr<ui::PannerPanel> m_pannerPanel;
 		ui::WindowId m_pannerWindow = 0;
 		ui::OnScreenKeyboard::Settings m_keyboardSettings; // kept while its window is closed
