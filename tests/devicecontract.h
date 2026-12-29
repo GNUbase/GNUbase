@@ -29,8 +29,9 @@ struct Loopback
 	bool inGraph = false;
 };
 
-// Plays a burst of noise from an audio track on the loopback's output and records the input, through the engine API
-// only, as a project would, and checks that the recording matches the burst in shape and level (within 6 dB) where it
-// played, give or take the tolerance. Failures name the backend, the device and how far off the recording was. Returns
-// how many frames later than where it played it was recorded, which recordShift in audio.setDevice corrects.
+// Plays a burst of noise from an audio track on the loopback's output and records it back onto a track whose input is
+// the loopback's input, through the engine API only, as a project would, and checks that the recorded event's audio
+// matches the burst in shape and level (within 6 dB) where it played, give or take the tolerance. Failures name the
+// backend, the device and how far off the recording was. Returns how many frames later than where it played it was
+// recorded, which recordShift in audio.setDevice corrects.
 int64_t checkRoundTrip(std::vector<std::unique_ptr<gnubase::audio::Backend>> backends, const Loopback& loopback);
