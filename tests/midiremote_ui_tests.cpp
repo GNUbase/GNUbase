@@ -570,6 +570,57 @@ TEST_CASE("a MIDI Remote mapping to a plug-in parameter shows its name after the
 	}
 }
 
+TEST_CASE("a MIDI Remote mapping shows a parameter of the channel's new instrument", "[ui]")
+{
+	Window window;
+	window.open();
+	const Json added = window.call("track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const auto channel = added.at("channel").at("id").get<uint64_t>();
+	const Json target = {{"type", "instrument"}, {"parameter", 0}};
+	window.call("controllerSurface.define",
+		surface("Mini", {control("Knob", "knob", "cc", 7, 0.0)},
+			Json::array({{{"name", "Mix"},
+				{"mappings",
+					{{"Knob", {{"target", {{"type", "parameter"}, {"channel", 0}, {"target", target}}}}}}}}})));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Level"; }));
+	window.call("channel.set", {{"channel", channel}, {"instrument", "sampler"}});
+	REQUIRE(window.app.waitUntil([&]
+		{ return window.text(".midi-control[control=\"Knob\"] .midi-control-function") == "Channel 1: Root key"; }));
+}
+
+TEST_CASE("the MIDI Remote tab takes up what it skipped while hidden", "[ui]")
+{
+	Window window;
+	window.open();
+	const Json command = {{"target", {{"type", "command"}, {"command", "project.get"}}}};
+	const Json panLeft = {{"target", {{"type", "parameter"}, {"channel", 0}, {"target", {{"type", "panLeft"}}}}}};
+	window.call("controllerSurface.define",
+		surface("Mini", {control("Knob", "knob", "cc", 7, 0.0), control("Fader", "fader", "cc", 8, 1.0)},
+			Json::array({{{"name", "Mix"}, {"mappings", {{"Knob", command}, {"Fader", panLeft}}}}})));
+	REQUIRE(window.app.waitUntil([&] { return window.text(".midi-controller-name") == "Acme/Mini"; }));
+	window.step();
+	CHECK(window.text(".midi-control[control=\"Fader\"] .midi-control-function") == "Channel 1: panLeft");
+	CHECK(window.text(".midi-last-touched .midi-field-description") == "None");
+	// Hide the tab, touch a control and add a track while it is hidden.
+	window.app.appUi().docking().open("mixer");
+	REQUIRE(window.app.waitUntil([&] { return !window.app.appUi().docking().showing("midiRemote"); }));
+	window.step();
+	CHECK(!window.visible(".midi-remote-panel"));
+	window.call("controllerSurface.remoteInput",
+		{{"surface", "Acme/Mini"}, {"events", Json::array({message(0xB0, 0, 7, 64)})}});
+	const Json added = window.call("track.add", {{"type", "audio"}});
+	CHECK(added.at("channel").at("id").get<uint64_t>() != 0);
+	window.step();
+	// Showing the tab again reads what it skipped: the last touched control and the new channel.
+	window.open();
+	REQUIRE(window.app.waitUntil([&] { return window.visible(".midi-remote-panel"); }));
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.text(".midi-last-touched .midi-field-description").find("Knob") != std::string::npos; }));
+	REQUIRE(window.app.waitUntil([&]
+		{ return window.text(".midi-control[control=\"Fader\"] .midi-control-function") == "Channel 1: Pan left"; }));
+}
+
 TEST_CASE("the MIDI Remote surface follows the lower zone's splitter", "[ui]")
 {
 	Window window;

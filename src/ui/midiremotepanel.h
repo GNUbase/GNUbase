@@ -52,11 +52,13 @@ namespace gnubase::ui
 		struct Channel
 		{
 			uint64_t id = 0;
+			std::string instrument;
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
 		bool isShown() const;
 		void refresh();
+		void channelChanged(const engine::Event& changed);
 		void requestList();
 		void showList(const engine::Json& list);
 		void requestProject();

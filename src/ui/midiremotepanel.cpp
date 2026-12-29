@@ -303,6 +303,8 @@ namespace gnubase::ui
 				if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 					requestProject();
 			}));
+		m_subscriptions.push_back(
+			m_binding.on("channel.changed", [this](const engine::Event& event) { channelChanged(event); }));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestProject(); }));
 		// A layout change can show the tab again after updates skipped while it was hidden.
 		m_subscriptions.push_back(m_binding.on("settings.changed",
@@ -362,6 +364,29 @@ namespace gnubase::ui
 			requestProject();
 	}
 
+	void MidiRemotePanel::channelChanged(const engine::Event& changed)
+	{
+		const auto described = changed.data.find("channel");
+		if (described == changed.data.end() || !described->is_object())
+			return;
+		const uint64_t id = described->value("id", uint64_t{0});
+		const std::string instrument = described->value("instrument", std::string());
+		for (Channel& channel : m_channels)
+		{
+			if (channel.id != id)
+				continue;
+			if (channel.instrument == instrument)
+				return;
+			channel.instrument = instrument;
+			m_parametersAsked.erase(id);
+			if (isShown())
+				render();
+			else
+				m_projectStale = true;
+			return;
+		}
+	}
+
 	void MidiRemotePanel::requestList()
 	{
 		if (!isShown())
@@ -417,10 +442,16 @@ namespace gnubase::ui
 
 	void MidiRemotePanel::showProject(const Json& project)
 	{
+		std::map<uint64_t, std::string> instruments;
+		for (const Json& channel : project.value("channels", Json::array()))
+			instruments[channel.value("id", uint64_t{0})] = channel.value("instrument", std::string());
 		std::vector<Channel> channels;
 		for (const Json& track : project.value("tracks", Json::array()))
 			if (const auto channel = track.value("channel", uint64_t{0}); channel != 0)
-				channels.push_back({channel});
+			{
+				const auto instrument = instruments.find(channel);
+				channels.push_back({channel, instrument != instruments.end() ? instrument->second : std::string()});
+			}
 		// A project change may add or remove a plug-in or an instrument, whose parameter names the channel didn't have
 		// when parameter.list was read. Ask again, but keep the names shown until the answer arrives, so that the
 		// history.changed of every gesture doesn't make mapped parameters flicker.
@@ -962,7 +993,10 @@ namespace gnubase::ui
 	void MidiRemotePanel::touch(const Json& data)
 	{
 		if (!isShown())
+		{
+			m_listStale = true;
 			return;
+		}
 		const std::string surfaceId = data.value("surface", std::string());
 		const std::string control = data.value("control", std::string());
 		Json touched = Json::object();
