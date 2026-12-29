@@ -390,16 +390,18 @@ TEST_CASE("the MMC Master Panel's machine is armed, controlled and asked for its
 	CHECK(changed.at("motion") == "play");
 	CHECK(changed.at("recording") == true);
 	// Rehearsing (4) and record pause (6) are not recording; recording (1) is.
-	for (const auto& [status, recording] : {std::pair{0x04, false}, std::pair{0x01, true}, std::pair{0x06, false}})
+	const auto recordStatus = [&](uint8_t status, bool recording)
 	{
-		INFO(static_cast<int>(status));
-		Setup::send(*deck, Setup::mmc(7, {0x4D, 0x01, static_cast<uint8_t>(status)}, 0x07));
+		Setup::send(*deck, Setup::mmc(7, {0x4D, 0x01, status}, 0x07));
 		run(client, "audio.render", {{"frames", 3 * 4096}});
 		CHECK(gnubase::test::waitForEvent(
 				  client, "sync.machineChanged", [&](const Json& data) { return data.at("recording") == recording; })
 				  .value_or(off)
 				  .at("recording") == recording);
-	}
+	};
+	recordStatus(0x04, false);
+	recordStatus(0x01, true);
+	recordStatus(0x06, false);
 	// A later response with only the motion tally and record status changes those and keeps the timecode.
 	Setup::send(*deck, Setup::mmc(7, {0x48, 0x03, 0x01, 0x7F, 0x11, 0x4D, 0x01, 0x00}, 0x07));
 	run(client, "audio.render", {{"frames", 3 * 4096}});

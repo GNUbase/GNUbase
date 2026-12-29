@@ -307,7 +307,9 @@ namespace gnubase::engine
 				m_clockTick = sixteenth * 6;
 			}
 			else // a jump while playing: go on with the first clock at or after the new position
+			{
 				m_clockTick = clockFrom(begin, tempo, sampleRate);
+			}
 			m_clockFirst = m_clockTick;
 			m_clockRunning = true;
 		}
