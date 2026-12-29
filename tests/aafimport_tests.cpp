@@ -1278,9 +1278,9 @@ TEST_CASE("aafFile.import shifts an inactive tempo map by the active tempo map's
 	constexpr gnubase::time::Ticks shift = 200 * beat;
 	run(client, "aafFile.import", {{"file", utf8(file)}, {"placement", "timecode"}});
 	const Json moved = run(client, "project.get");
-	CHECK(byId(moved.at("midiParts"), part.at("id")).at("position") == 8 * beat + shift);
+	CHECK(byId(moved.at("midiParts"), part.at("id")).at("position") == (8 * beat) + shift);
 	const Json expectedTempo = Json::array({{{"position", 0}, {"bpm", 60.0}, {"ramp", false}},
-		{{"position", 8 * beat + shift}, {"bpm", 90.0}, {"ramp", false}}});
+		{{"position", (8 * beat) + shift}, {"bpm", 90.0}, {"ramp", false}}});
 	CHECK(moved.at("tempoTrack") == expectedTempo);
 }
 
