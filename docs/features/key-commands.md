@@ -160,7 +160,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | J | `edit.snap` | Snap On/Off ([snap.md](snap.md)) |
 | 1 to 9 | `tool.objectSelection`, `tool.rangeSelection`, `tool.split`, `tool.glue`, `tool.erase`, `tool.zoom`, `tool.mute`, `tool.draw`, `tool.play` | Object Selection Tool to Play Tool ([tools.md](tools.md)) |
 | F9, F10 | `tool.previous`, `tool.next` | Select Previous/Next Tool |
-| Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools |
+| Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools (the project window and the audio part editor, p. 253) |
 | Alt+N, Alt+B | `locate.nextHitpoint`, `locate.previousHitpoint` | Locate to Next/Previous Hitpoint ([hitpoints.md](hitpoints.md)) |
 
 M, S, R and W switch the selected tracks as their buttons do ([track-list.md](track-list.md), #2889), and

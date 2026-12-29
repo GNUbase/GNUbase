@@ -1777,6 +1777,18 @@
 	{
 		background-color: #101426;
 	}
+	.ape-display fade-lines
+	{
+		color: #f1f4ff;
+		stroke-color: #f1f4ff;
+		stroke-width: 1dp;
+	}
+	.ape-display .ape-range
+	{
+		border-width: 1dp;
+		border-color: #f1f4ff;
+		background-color: #f1f4ff33;
+	}
 	.ape-lane
 	{
 		border-bottom-width: 1px;
