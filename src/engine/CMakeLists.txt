@@ -473,6 +473,7 @@ add_library(gnubase-engine STATIC
 	midi/quantize.cpp midi/quantize.h
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
+	midi/remotecontroleditor.cpp midi/remotecontroleditor.h
 	midi/trackchannel.h
 	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
