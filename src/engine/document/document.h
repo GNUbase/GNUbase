@@ -272,8 +272,8 @@ namespace gnubase::engine
 		double panLeft = -1.0;
 		double panRight = 1.0;
 		StereoPanner panner = StereoPanner::Balance;
-		bool linkPan = false; // follows the channel's pan values instead of this send's
-		SurroundPan surround; // its surround panner, when its destination is wider than stereo
+		bool linkPan = false;      // follows the channel's pan values instead of this send's
+		SurroundPan surround = {}; // its surround panner, when its destination is wider than stereo
 	};
 
 	inline bool operator==(const Send& a, const Send& b)
@@ -292,10 +292,10 @@ namespace gnubase::engine
 	struct CueSend
 	{
 		bool on = false;
-		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
-		double pan = 0.0;      // -1 left, 0 center, 1 right
-		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
-		SurroundPan surround;  // its surround panner, when its cue mix is wider than stereo
+		double level = 0.0;        // dB, from g_minChannelVolume (silence) to the project's maximum volume
+		double pan = 0.0;          // -1 left, 0 center, 1 right
+		bool preFader = false;     // before the fader, so it doesn't follow the fader or the mute button
+		SurroundPan surround = {}; // its surround panner, when its cue mix is wider than stereo
 	};
 
 	inline bool operator==(const CueSend& a, const CueSend& b)

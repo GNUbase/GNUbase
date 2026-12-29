@@ -324,7 +324,7 @@ namespace gnubase::engine
 		Panner panner = Panner::None;
 		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
 		ObjectId sideChain = 0;
-		SurroundPan surround; // its surround panner settings, when panner is Panner::Surround
+		SurroundPan surround = {}; // its surround panner settings, when panner is Panner::Surround
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,
@@ -337,7 +337,7 @@ namespace gnubase::engine
 		bool preFader = false;
 		double pan = 0.0;
 		Panner panner = Panner::None;
-		SurroundPan surround; // its surround panner settings, when panner is Panner::Surround
+		SurroundPan surround = {}; // its surround panner settings, when panner is Panner::Surround
 	};
 
 	// A chord or scale of the chord track from start (samples) on, until the next: its pitch classes, bit n for
