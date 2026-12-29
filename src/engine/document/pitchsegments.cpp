@@ -8,6 +8,7 @@
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/document/warp.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/midi/functions.h"
@@ -115,6 +116,34 @@ namespace gnubase::engine
 			return curve;
 		}
 
+		// Whether the segment's curve plays other than its audio does: straightened, tilted or rotated.
+		bool curveEdited(const ClipPitchSegment& segment)
+		{
+			return segment.straighten != 0.0 || segment.tiltStart != 0.0 || segment.tiltEnd != 0.0;
+		}
+
+		// What tilting, rotating and straightening add to the segment's played pitch at a clip frame, in semitones.
+		double curveOffset(const ClipPitchSegment& segment, double frame)
+		{
+			const auto span = static_cast<double>(segment.end - segment.start);
+			const double position =
+				span > 0.0 ? std::clamp((frame - static_cast<double>(segment.start)) / span, 0.0, 1.0) : 0.0;
+			const double anchor = std::clamp(segment.anchor, 0.0, 1.0);
+			double offset = 0.0;
+			if (position <= anchor)
+			{
+				if (anchor > 0.0)
+					offset += segment.tiltStart * (anchor - position) / anchor;
+			}
+			else if (anchor < 1.0)
+			{
+				offset += segment.tiltEnd * (position - anchor) / (1.0 - anchor);
+			}
+			if (segment.straighten != 0.0 && position >= segment.straightenFrom && position <= segment.straightenTo)
+				offset -= segment.straighten * deviation(segment, frame);
+			return offset;
+		}
+
 		// The audio's pitch at a clip frame, as a MIDI note with fractions.
 		double absolutePitch(const ClipPitchSegment& segment, double frame)
 		{
@@ -180,7 +209,10 @@ namespace gnubase::engine
 			constexpr int most = static_cast<int>(g_mostDeviation * 100.0);
 			return segment.start >= after && segment.start < segment.end && segment.end <= length &&
 				segment.pitch >= 0.0 && segment.pitch <= 127.0 && std::abs(segment.shift) <= g_mostShift &&
-				segment.straighten >= 0.0 && segment.straighten <= 1.0 &&
+				segment.straighten >= 0.0 && segment.straighten <= 1.0 && std::abs(segment.tiltStart) <= g_mostShift &&
+				std::abs(segment.tiltEnd) <= g_mostShift && segment.anchor >= 0.0 && segment.anchor <= 1.0 &&
+				segment.straightenFrom >= 0.0 && segment.straightenFrom <= segment.straightenTo &&
+				segment.straightenTo <= 1.0 &&
 				std::all_of(
 					segment.curve.begin(), segment.curve.end(),
 					[](int cents) { return cents >= -most && cents <= most; });
@@ -266,6 +298,61 @@ namespace gnubase::engine
 			context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 			return segmentsResult(clip);
 		}
+
+		// Reset Warp Changes (reference manual p. 686): removes the warp markers that warp the chosen segments, and
+		// those on the map at segment boundaries, which no longer bend it.
+		void resetSegmentWarps(const Project& project, Clip& clip, const std::vector<ClipPitchSegment*>& picked)
+		{
+			const time::Samples length = project.media.at(clip.media).length;
+			std::set<time::Samples> boundaries;
+			for (const ClipPitchSegment& segment : clip.pitchSegments)
+			{
+				boundaries.insert(segment.start);
+				boundaries.insert(segment.end);
+			}
+			const auto inside = [&picked](time::Samples position)
+			{
+				return std::any_of(picked.begin(), picked.end(), [position](const ClipPitchSegment* segment)
+					{ return position >= segment->start && position <= segment->end; });
+			};
+			std::vector<WarpMarker>& markers = clip.warp.markers;
+			const auto forget = [&clip](time::Samples position)
+			{
+				clip.warp.created.erase(
+					std::remove(clip.warp.created.begin(), clip.warp.created.end(), position), clip.warp.created.end());
+			};
+			for (const WarpMarker& marker : markers)
+				if (inside(marker.position))
+					forget(marker.position);
+			markers.erase(std::remove_if(markers.begin(), markers.end(),
+							  [&inside](const WarpMarker& marker) { return inside(marker.position); }),
+				markers.end());
+			bool pruned = true;
+			while (pruned)
+			{
+				pruned = false;
+				for (size_t i = 0; i < markers.size(); ++i)
+				{
+					if (boundaries.count(markers[i].position) == 0)
+						continue;
+					const dsp::WarpPoint before = i == 0 ? dsp::WarpPoint{0.0, 0.0}
+														 : dsp::WarpPoint{static_cast<double>(markers[i - 1].position),
+															   static_cast<double>(markers[i - 1].target)};
+					const dsp::WarpPoint after = i + 1 == markers.size()
+						? dsp::WarpPoint{static_cast<double>(length), static_cast<double>(length)}
+						: dsp::WarpPoint{
+							  static_cast<double>(markers[i + 1].position), static_cast<double>(markers[i + 1].target)};
+					const double expected = dsp::warpTarget({before, after}, static_cast<double>(markers[i].position));
+					if (std::abs(static_cast<double>(markers[i].target) - expected) <= 0.5)
+					{
+						forget(markers[i].position);
+						markers.erase(markers.begin() + static_cast<std::ptrdiff_t>(i));
+						pruned = true;
+						break;
+					}
+				}
+			}
+		}
 	}
 
 	std::vector<DetectedNote> detectNotes(
@@ -320,7 +407,7 @@ namespace gnubase::engine
 
 	bool edited(const ClipPitchSegment& segment)
 	{
-		return segment.shift != 0.0 || segment.straighten != 0.0;
+		return segment.shift != 0.0 || curveEdited(segment);
 	}
 
 	bool playsPitchEdits(const Clip& clip, const AudioEvent& event)
@@ -352,15 +439,16 @@ namespace gnubase::engine
 			const bool joined = previous != nullptr && previous->end == segment.start;
 			if (joined)
 				edits.pop_back(); // the end of the one before, which this one's start stands for
-			const auto shiftAt = [&segment](double frame)
-			{ return segment.shift - (segment.straighten * deviation(segment, frame)); };
+			const auto shiftAt = [&segment](double frame) { return segment.shift + curveOffset(segment, frame); };
 			// Notes that move alike play on without a seam between them.
-			if (!joined || previous->straighten != 0.0 || segment.straighten != 0.0 || previous->shift != segment.shift)
+			if (!joined || curveEdited(*previous) || curveEdited(segment) || previous->shift != segment.shift)
 				edits.push_back({dsp::warpTarget(map, start), shiftAt(start), false});
 			previous = &segment;
-			if (segment.straighten != 0.0 && segment.curve.size() > 1)
+			if (curveEdited(segment) && end > start)
 			{
-				const size_t steps = 2 * (segment.curve.size() - 1); // two between two values of the curve
+				const size_t steps = segment.curve.size() > 1
+					? 2 * (segment.curve.size() - 1) // two between two values of the curve
+					: std::max<size_t>(1, static_cast<size_t>((segment.end - segment.start) / 240));
 				for (size_t i = 1; i < steps; ++i)
 				{
 					const double frame = start + ((end - start) * static_cast<double>(i) / static_cast<double>(steps));
@@ -396,7 +484,9 @@ namespace gnubase::engine
 	Json toJson(const ClipPitchSegment& segment)
 	{
 		return {{"start", segment.start}, {"end", segment.end}, {"pitch", segment.pitch},
-			{"curve", curveText(segment.curve)}, {"shift", segment.shift}, {"straighten", segment.straighten}};
+			{"curve", curveText(segment.curve)}, {"shift", segment.shift}, {"straighten", segment.straighten},
+			{"tiltStart", segment.tiltStart}, {"tiltEnd", segment.tiltEnd}, {"anchor", segment.anchor},
+			{"straightenFrom", segment.straightenFrom}, {"straightenTo", segment.straightenTo}};
 	}
 
 	std::vector<ClipPitchSegment> pitchSegmentsFromJson(const Json& json, time::Samples length)
@@ -404,9 +494,21 @@ namespace gnubase::engine
 		std::vector<ClipPitchSegment> read;
 		for (const Json& item : json)
 			if (std::optional<std::vector<int>> curve = curveFromText(item.value("curve", std::string())))
-				read.push_back({item.at("start").get<time::Samples>(), item.at("end").get<time::Samples>(),
-					item.at("pitch").get<double>(), std::move(*curve), item.value("shift", 0.0),
-					item.value("straighten", 0.0)});
+			{
+				ClipPitchSegment segment;
+				segment.start = item.at("start").get<time::Samples>();
+				segment.end = item.at("end").get<time::Samples>();
+				segment.pitch = item.at("pitch").get<double>();
+				segment.curve = std::move(*curve);
+				segment.shift = item.value("shift", 0.0);
+				segment.straighten = item.value("straighten", 0.0);
+				segment.tiltStart = item.value("tiltStart", 0.0);
+				segment.tiltEnd = item.value("tiltEnd", 0.0);
+				segment.anchor = item.value("anchor", 0.5);
+				segment.straightenFrom = item.value("straightenFrom", 0.0);
+				segment.straightenTo = item.value("straightenTo", 1.0);
+				read.push_back(std::move(segment));
+			}
 		std::sort(read.begin(), read.end(),
 			[](const ClipPitchSegment& a, const ClipPitchSegment& b) { return a.start < b.start; });
 		std::vector<ClipPitchSegment> segments;
@@ -423,9 +525,12 @@ namespace gnubase::engine
 		const Json text = {{"type", "string"}};
 		const Json starts = {{"type", "array"}, {"items", integer}};
 		const Json amount = {{"type", "number"}, {"minimum", 0}, {"maximum", 100}};
-		const Json segmentSchema = objectSchema({{"start", integer}, {"end", integer}, {"pitch", number},
-													{"curve", text}, {"shift", number}, {"straighten", number}},
-			{"start", "end", "pitch"});
+		const Json fraction = {{"type", "number"}, {"minimum", 0}, {"maximum", 1}};
+		const Json segmentSchema =
+			objectSchema({{"start", integer}, {"end", integer}, {"pitch", number}, {"curve", text}, {"shift", number},
+							 {"straighten", number}, {"tiltStart", number}, {"tiltEnd", number}, {"anchor", fraction},
+							 {"straightenFrom", fraction}, {"straightenTo", fraction}},
+				{"start", "end", "pitch"});
 		const Json segmentsSchema = {{"type", "array"}, {"items", segmentSchema}};
 		const Json resultSchema = objectSchema({{"clip", integer}, {"segments", segmentsSchema}}, {"clip", "segments"});
 		const std::string clipText = "Takes the clip, or an audio event that plays it; every event of the clip plays "
@@ -434,8 +539,11 @@ namespace gnubase::engine
 		const std::string resultText =
 			"Returns the clip's segments by start: each with start and end in clip frames, its audio's pitch as a MIDI "
 			"note with fractions, curve (how far the audio's pitch is from that, in cents, as text: evenly spaced "
-			"values from start to end), shift (the semitones it plays higher) and straighten (0 to 1, how much of the "
-			"curve is taken out). It plays at pitch + shift.";
+			"values from start to end), shift (the semitones it plays higher), straighten (0 to 1, how much of the "
+			"curve is taken out) and its range straightenFrom to straightenTo (fractions of the segment), tiltStart "
+			"and "
+			"tiltEnd (the semitones the curve is tilted up at its start and end, zero at anchor, its place along the "
+			"segment from 0 to 1). It plays at pitch + shift + the curve's edits.";
 		const auto edit = [&model, &engine](const char* name, const std::string& description, Json properties,
 							  const std::vector<std::string>& required, const Json& result, const char* action,
 							  void (*change)(Project&, Clip&, const Json&))
@@ -587,31 +695,191 @@ namespace gnubase::engine
 		edit("clip.straightenPitchSegments",
 			"Straightens the pitch curves of pitch segments (Straighten Curve, reference manual p. 681): amount, in "
 			"percent, of what each moves around its pitch, such as vibrato, is taken out; 0 plays the curve as it is, "
-			"100 leaves a level pitch. " +
+			"100 leaves a level pitch. from and to (fractions of each segment from its start, 0 to 1; default "
+			"unchanged) "
+			"restrict it to that range of the curve (Straighten Ranges of Pitch Curves, p. 682). " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
-			{{"segments", starts}, {"amount", amount}}, {"amount"}, resultSchema, "Straighten pitch",
+			{{"segments", starts}, {"amount", amount}, {"from", fraction}, {"to", fraction}}, {"amount"}, resultSchema,
+			"Straighten pitch",
 			[](Project&, Clip& clip, const Json& parameters)
 			{
+				const double amount = parameters.at("amount").get<double>() / 100.0;
 				for (ClipPitchSegment* segment : chosen(clip, parameters))
-					segment->straighten = parameters.at("amount").get<double>() / 100.0;
+				{
+					const double from = parameters.value("from", segment->straightenFrom);
+					const double to = parameters.value("to", segment->straightenTo);
+					require(from >= 0.0 && from <= to && to <= 1.0,
+						"the range to straighten must be within the segment, from 0 to 1 with from not after to");
+					segment->straightenFrom = from;
+					segment->straightenTo = to;
+					segment->straighten = amount;
+				}
+			});
+
+		edit("clip.tiltPitchSegments",
+			"Tilts the pitch curves of pitch segments (Tilt, reference manual p. 680): raises or lowers the start "
+			"(edge start) or the end (edge end) of each segment's curve by semitones, pivoting at its tilt/rotate "
+			"anchor (clip.setPitchSegmentAnchor), which stays as it is, and leaving the curve on the other side of "
+			"the anchor unchanged. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"edge", {{"type", "string"}, {"enum", {"start", "end"}}}}, {"semitones", number}},
+			{"edge", "semitones"}, resultSchema, "Tilt pitch",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const bool start = parameters.at("edge").get<std::string>() == "start";
+				const double semitones = parameters.at("semitones").get<double>();
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+				{
+					double& tilt = start ? segment->tiltStart : segment->tiltEnd;
+					tilt = std::clamp(tilt + semitones, -g_mostShift, g_mostShift);
+				}
+			});
+
+		edit("clip.rotatePitchSegments",
+			"Rotates the pitch curves of pitch segments around their tilt/rotate anchor (Rotating a Pitch Curve, "
+			"reference manual p. 681): edge is the control dragged, start or end, which moves by semitones; the other "
+			"end moves the opposite way in proportion, so the curve turns about the anchor "
+			"(clip.setPitchSegmentAnchor). "
+			"The anchor must not be at the end dragged. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"edge", {{"type", "string"}, {"enum", {"start", "end"}}}}, {"semitones", number}},
+			{"edge", "semitones"}, resultSchema, "Rotate pitch",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const bool start = parameters.at("edge").get<std::string>() == "start";
+				const double semitones = parameters.at("semitones").get<double>();
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+				{
+					const double anchor = std::clamp(segment->anchor, 0.0, 1.0);
+					double startTilt = 0.0;
+					double endTilt = 0.0;
+					if (start)
+					{
+						require(anchor > 1e-9,
+							"the anchor is at the start of the pitch segment: move it to rotate from the start");
+						startTilt = semitones;
+						endTilt = -semitones * (1.0 - anchor) / anchor;
+					}
+					else
+					{
+						require(anchor < 1.0 - 1e-9,
+							"the anchor is at the end of the pitch segment: move it to rotate from the end");
+						endTilt = semitones;
+						startTilt = -semitones * anchor / (1.0 - anchor);
+					}
+					segment->tiltStart = std::clamp(segment->tiltStart + startTilt, -g_mostShift, g_mostShift);
+					segment->tiltEnd = std::clamp(segment->tiltEnd + endTilt, -g_mostShift, g_mostShift);
+				}
+			});
+
+		edit("clip.setPitchSegmentAnchor",
+			"Moves the anchor that tilting and rotating a pitch segment's curve pivots at (Set Tilt/Rotate Anchor, "
+			"reference manual p. 680): anchor is its place along each segment, 0 at its start to 1 at its end; 0.5 "
+			"without anchor resets it to the center. " +
+				chosenText + clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"anchor", fraction}}, {}, resultSchema, "Set pitch anchor",
+			[](Project&, Clip& clip, const Json& parameters)
+			{
+				const double anchor = parameters.value("anchor", 0.5);
+				require(
+					anchor >= 0.0 && anchor <= 1.0, "anchor must be from 0 to 1, from the segment's start to its end");
+				for (ClipPitchSegment* segment : chosen(clip, parameters))
+					segment->anchor = anchor;
+			});
+
+		edit("clip.warpPitchSegments",
+			"Moves the start or end of a pitch segment in time (Warping Segments, reference manual pp. 682-683): edge "
+			"is start or end, and frames how many clip frames later it plays, negative for earlier, through the clip's "
+			"free warp markers. Markers anchor the segment's other end and the adjacent segment's outer end, so that "
+			"the segment and its neighbour stretch or squeeze around them. The timing does not follow the project's "
+			"tempo. A segment edge at the clip's start or end can't be warped. " +
+				clipText + "Emits clip.changed. " + resultText,
+			{{"segments", starts}, {"edge", {{"type", "string"}, {"enum", {"start", "end"}}}}, {"frames", integer}},
+			{"edge", "frames"}, resultSchema, "Warp pitch",
+			[](Project& project, Clip& clip, const Json& parameters)
+			{
+				const bool start = parameters.at("edge").get<std::string>() == "start";
+				const auto frames = parameters.at("frames").get<time::Samples>();
+				const std::vector<ClipPitchSegment*> picked = chosen(clip, parameters);
+				require(picked.size() == 1, "warp takes one pitch segment");
+				ClipPitchSegment& segment = *picked.front();
+				if (frames == 0)
+					return;
+				const time::Samples length = project.media.at(clip.media).length;
+				const time::Samples position = start ? segment.start : segment.end;
+				require(position > 0 && position < length,
+					"the segment's " + std::string(start ? "start" : "end") + " at " + std::to_string(position) +
+						" is at the clip's edge and can't be warped");
+				const auto index = static_cast<size_t>(&segment - clip.pitchSegments.data());
+				const std::vector<dsp::WarpPoint> map = clipWarpMap(clip.warp, length);
+				const std::vector<WarpMarker> unchanged = clip.warp.markers;
+				const auto currentTarget = [&map](time::Samples at)
+				{ return std::llround(dsp::warpTarget(map, static_cast<double>(at))); };
+				const auto addAnchor = [&](time::Samples at)
+				{
+					if (at <= 0 || at >= length)
+						return;
+					if (std::any_of(clip.warp.markers.begin(), clip.warp.markers.end(),
+							[at](const WarpMarker& marker) { return marker.position == at; }))
+						return;
+					const time::Samples target = currentTarget(at);
+					if (target > 0 && target < length)
+						clip.warp.markers.push_back({at, target});
+				};
+				if (start)
+				{
+					if (index > 0)
+						addAnchor(clip.pitchSegments[index - 1].start);
+					addAnchor(segment.end);
+				}
+				else
+				{
+					addAnchor(segment.start);
+					if (index + 1 < clip.pitchSegments.size())
+						addAnchor(clip.pitchSegments[index + 1].end);
+				}
+				const time::Samples target = currentTarget(position) + frames;
+				const auto found = std::find_if(clip.warp.markers.begin(), clip.warp.markers.end(),
+					[position](const WarpMarker& marker) { return marker.position == position; });
+				if (found != clip.warp.markers.end())
+					found->target = target;
+				else
+					clip.warp.markers.push_back({position, target});
+				checkMarkers(clip.warp, length, unchanged);
 			});
 
 		edit("clip.resetPitchSegments",
 			"Resets pitch segments to their audio (reference manual p. 686): what is pitch (Reset Pitch Changes), "
-			"curve (Reset Pitch Curve Changes) or all (default). " +
+			"curve (Reset Pitch Curve Changes, including tilt and rotation), warp (Reset Warp Changes: removes the "
+			"warp markers that warp the chosen segments, of all segments without segments) or all (default). " +
 				chosenText + clipText + "Emits clip.changed. " + resultText,
-			{{"segments", starts}, {"what", {{"type", "string"}, {"enum", {"pitch", "curve", "all"}}}}}, {},
+			{{"segments", starts}, {"what", {{"type", "string"}, {"enum", {"pitch", "curve", "warp", "all"}}}}}, {},
 			resultSchema, "Reset pitch",
-			[](Project&, Clip& clip, const Json& parameters)
+			[](Project& project, Clip& clip, const Json& parameters)
 			{
 				const std::string what = parameters.value("what", std::string("all"));
-				for (ClipPitchSegment* segment : chosen(clip, parameters))
+				const bool pitchChanges = what == "pitch" || what == "all";
+				const bool curveChanges = what == "curve" || what == "all";
+				const bool warpChanges = what == "warp" || what == "all";
+				const std::vector<ClipPitchSegment*> picked = chosen(clip, parameters);
+				if (pitchChanges || curveChanges)
 				{
-					if (what != "curve")
-						segment->shift = 0.0;
-					if (what != "pitch")
-						segment->straighten = 0.0;
+					for (ClipPitchSegment* segment : picked)
+					{
+						if (pitchChanges)
+							segment->shift = 0.0;
+						if (curveChanges)
+						{
+							segment->straighten = 0.0;
+							segment->tiltStart = 0.0;
+							segment->tiltEnd = 0.0;
+							segment->straightenFrom = 0.0;
+							segment->straightenTo = 1.0;
+						}
+					}
 				}
+				if (warpChanges)
+					resetSegmentWarps(project, clip, picked);
 			});
 
 		edit("clip.splitPitchSegments",
