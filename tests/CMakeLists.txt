@@ -140,6 +140,7 @@ add_executable(gnubase-tests
 	harmony_tests.cpp
 	harmonyvoices_tests.cpp
 	harmonyvoices_ui_tests.cpp
+	headtracking_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp
@@ -285,6 +286,7 @@ add_executable(gnubase-tests
 	quickcontrols_ui_tests.cpp
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
+	remotecontroleditor_tests.cpp
 	renderinplace_tests.cpp
 	rexfile_tests.cpp
 	rmlui_tests.cpp

@@ -62,13 +62,16 @@ namespace gnubase::engine
 		struct Monitor
 		{
 			std::vector<int> ports;
-			std::vector<float> gains; // from the main mix's format to the monitor's
+			// From the main mix's format to the monitor's speakers through its downmix preset's format, as plain gains:
+			// the downmix levels scale them while mixing, as they change without a new graph.
+			std::vector<float> gains;
 		};
 
-		uint64_t number = 0;            // which channels, formats and ports it was built from (ControlRoom::m_number)
-		bool monitoring = false;        // a monitor channel takes the monitoring over from the main mix's ports
-		bool phonesPreview = false;     // auditions play on the phones (audio.controlRoomPhonesPreview)
-		PanLaw panLaw = PanLaw::Minus3; // the click's pan on a stereo output
+		uint64_t number = 0;     // which channels, formats and ports it was built from (ControlRoom::m_number)
+		bool monitoring = false; // a monitor channel takes the monitoring over from the main mix's ports
+		ChannelFormat mainFormat = ChannelFormat::None; // the main mix's format
+		bool phonesPreview = false;                     // auditions play on the phones (audio.controlRoomPhonesPreview)
+		PanLaw panLaw = PanLaw::Minus3;                 // the click's pan on a stereo output
 		int clickNode = -1; // the click bus's node in the graph this routing was built for: the metronome's click,
 							// mono, as late as the device's output busses
 		std::array<Source, g_sources> sources;
@@ -80,6 +83,17 @@ namespace gnubase::engine
 		std::vector<bool> taken;         // the device output ports the control room plays, which no bus does
 		mutable std::vector<float> room; // audio thread: the control room channel's audio, a block per channel
 		mutable std::vector<float*> roomAudio;
+	};
+
+	// The Channels section's speaker solos (reference manual pp. 524-525), for this session only.
+	struct ControlRoomSolo
+	{
+		bool leftRight = false;
+		bool front = false;
+		bool surround = false;
+		bool lfe = false;
+		bool center = false;
+		bool surroundFront = false;
 	};
 
 	class ControlRoom
@@ -160,6 +174,15 @@ namespace gnubase::engine
 			float clickPan = 0.0f; // -1 to 1
 		};
 
+		// A monitor's downmix preset levels, as gains of the main mix's center, LFE and surround speakers and of all.
+		struct DownmixLevels
+		{
+			float global = 1.0f;
+			float center = 1.0f;
+			float lfe = 1.0f;
+			float surround = 1.0f;
+		};
+
 		// The values that change without a new graph, which the audio thread glides to over a block.
 		struct Levels
 		{
@@ -169,7 +192,9 @@ namespace gnubase::engine
 			std::array<Play, g_maxCueMixes> cues;
 			std::array<float, ControlRoomRouting::g_externals> externals{};
 			std::array<float, ControlRoomRouting::g_monitors> monitors{}; // 0 but for the monitor selected
-			float talkback = 0.0f;                                        // 0 while nobody talks
+			std::array<DownmixLevels, ControlRoomRouting::g_monitors> downmix{};
+			ControlRoomSolo solo;
+			float talkback = 0.0f; // 0 while nobody talks
 			float talkDim = 1.0f;
 			bool dimCues = false;
 			AutoDisable autoDisable = AutoDisable::Off;
@@ -188,7 +213,7 @@ namespace gnubase::engine
 
 		void mix(const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block,
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Play& play, float dim,
-			float talking, Playing& playing) noexcept;
+			float talking, Playing& playing, const float* soloFrom = nullptr, const float* soloTo = nullptr) noexcept;
 		// Adds the metronome's click to an output, panned on a stereo one, gliding its gain over the block.
 		static void click(const audio::DeviceBlock& device, const ControlRoomRouting& routing,
 			const ControlRoomRouting::Output& output, float* const* to, int channels, const Block& block,
@@ -211,6 +236,7 @@ namespace gnubase::engine
 		uint64_t m_number = 0;        // counts the changes of m_routed
 		uint64_t m_synced = 0;        // m_number at the last sync()
 		bool m_talking = false;       // for this session only
+		ControlRoomSolo m_solo;       // for this session only, as talk
 		bool m_phonesPreview = false; // audio.controlRoomPhonesPreview, as the routing plays it
 		rt::TripleBuffer<Levels> m_levels;
 		std::atomic<bool> m_enabled{false};  // any thread: meters()
@@ -226,6 +252,10 @@ namespace gnubase::engine
 		Playing m_phones;
 		std::array<Playing, g_maxCueMixes> m_cues;
 		std::array<float, ControlRoomRouting::g_monitors> m_monitors{};
+		std::array<DownmixLevels, ControlRoomRouting::g_monitors> m_monitorDownmix{};
+		std::array<float, g_maxFormatSpeakers * g_maxFormatSpeakers> m_soloMatrix{};
+		size_t m_soloChannels = 0;
+		ChannelFormat m_soloFormat = ChannelFormat::None;
 	};
 
 	// The JSON schema of the user setting audio.controlRoom.
