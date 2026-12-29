@@ -760,6 +760,26 @@ namespace gnubase::engine
 			snapshot.media.push_back(std::move(media));
 		}
 
+		// An audio event's pitch map as it plays (#1368, #183, #184): its warped clip, global transposition and its
+		// clip's pitch segments, with those of its track's Single Voice follow.
+		void renderAudioPitch(const Project& project, const AudioEvent& event, const Clip& clip,
+			const ChordFollower& follower, RenderSnapshot& snapshot, RenderAudioEvent& render)
+		{
+			Clip pitched;
+			if (follower.singleVoice())
+				pitched.pitchSegments = followedPitchSegments(project, clip, event, follower);
+			const Clip& playedClip = pitched.pitchSegments.empty() ? clip : pitched;
+			const bool pitchEdits = playsPitchEdits(playedClip, event);
+			if (!warped(clip) && !pitchEdits && !mayShift(project, event))
+				return;
+			std::vector<dsp::WarpPoint> map = playedMap(project, event);
+			std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
+			if (pitchEdits)
+				pitch = withPitchEdits(playedClip, map, pitch);
+			if (warped(clip) || !pitch.empty())
+				warpEvent(project, event, playedClip, std::move(map), std::move(pitch), snapshot, render);
+		}
+
 		// What still plays on a frozen track: the fader, pan and mute, the strip's sections after the plugin slots, the
 		// post-fader slots, and with a file without them the pre section and the pre-fader slots too; its freeze file
 		// has the rest.
@@ -2424,20 +2444,7 @@ namespace gnubase::engine
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
 				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
 				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
-			Clip pitched;
-			if (const ChordFollower& chordFollower = follower(event.track); chordFollower.singleVoice())
-				pitched.pitchSegments = followedPitchSegments(project, clip, event, chordFollower);
-			const Clip& playedClip = pitched.pitchSegments.empty() ? clip : pitched;
-			const bool pitchEdits = playsPitchEdits(playedClip, event);
-			if (warped(clip) || pitchEdits || mayShift(project, event))
-			{
-				std::vector<dsp::WarpPoint> map = playedMap(project, event);
-				std::vector<dsp::PitchPoint> pitch = pitchMap(project, event, render.start, map);
-				if (pitchEdits)
-					pitch = withPitchEdits(playedClip, map, pitch);
-				if (warped(clip) || !pitch.empty())
-					warpEvent(project, event, playedClip, std::move(map), std::move(pitch), *snapshot, render);
-			}
+			renderAudioPitch(project, event, clip, follower(event.track), *snapshot, render);
 			if (audioSoloed && !soloed(project, event.part))
 				continue;
 			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&

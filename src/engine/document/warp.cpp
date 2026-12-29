@@ -1349,7 +1349,7 @@ namespace gnubase::engine
 				{
 					AudioEvent& event = project.audioEvents.at(id);
 					const Clip& source = project.clips.at(event.clip);
-					Clip followed = pitchedClip(event);
+					const Clip followed = pitchedClip(event);
 					const Clip& playedSource = followed.pitchSegments.empty() ? source : followed;
 					const std::vector<dsp::WarpPoint> map = playedMap(project, event);
 					const dsp::StretchAlgorithm algorithm = playedAlgorithm(

@@ -542,7 +542,7 @@ namespace gnubase::engine
 		segments = clip.pitchSegments;
 		for (ClipPitchSegment& segment : segments)
 		{
-			const double offset = static_cast<double>(segment.start - event.offset);
+			const auto offset = static_cast<double>(segment.start - event.offset);
 			const time::Samples at = span.start + std::llround(eventSamples(project, event, offset));
 			const time::Position position{time::TimeBase::Linear, at};
 			segment.shift = follower.playedShift(
