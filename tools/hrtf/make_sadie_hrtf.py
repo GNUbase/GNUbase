@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rebuilds resources/hrtf/sadie-ii-ku100.hrtf from the SADIE II Database's KU100 measurements.
 
-Usage: python tools/hrtf/make_sadie_hrtf.py <KU100-48kHz-Lebedev26.sofa> <output.hrtf>
+Usage: python tools/hrtf/make_sadie_hrtf.py <D1_48K_24bit_256tap_FIR_SOFA.sofa> <output.hrtf>
 
-The input is the KU100 SOFA file at 48 kHz on the 26-point Lebedev grid from the SADIE II Database, version 2-2,
-Zenodo record 12092466 (https://doi.org/10.5281/zenodo.12092466; the database is linked from
-https://www.york.ac.uk/sadie-project/database.html). Needs numpy and h5py.
+The input is D1_48K_24bit_256tap_FIR_SOFA.sofa from D1_HRIR_SOFA.zip in the SADIE II Database, version 2-2, Zenodo
+record 12092466 (https://doi.org/10.5281/zenodo.12092466; the database is linked from
+https://www.york.ac.uk/sadie-project/database.html). It holds the KU100 HRIRs at 48 kHz for all measured directions.
+Their angles are rounded to 0.1 degrees, so the script picks the measured direction closest to each point of the
+26-point Lebedev grid, refusing one that is more than 0.2 degrees away. Needs numpy and h5py.
 
 The output holds first- to fourth-order AmbiX (ACN/SN3D) binaural decoding filters with max-rE weights, one left and
 one right ear filter per component, 256 taps at 48 kHz, normalized to an average power of 1 over the sphere, stored as
@@ -25,6 +27,7 @@ SOURCE_RATE = 48000
 TAPS = 256
 EARS = 2
 ORDERS = 4
+MAX_GRID_ANGLE = 0.2
 
 # Lebedev quadrature weights for the 26-point grid, by the number of non-zero Cartesian coordinates of a direction:
 # the 6 axis points, the 12 edge midpoints and the 8 cube corners. They sum to 1 and integrate the sphere's average.
@@ -97,13 +100,20 @@ def degrees(components):
     return result
 
 
+def dataset(file, name):
+    for path in (f"Data/{name}", f"Data.{name}"):
+        if path in file:
+            return file[path]
+    raise ValueError(f"the SOFA file has no Data/{name}")
+
+
 def read_sofa(path):
     """The HRIRs [directions][ears][taps], their directions and sampling rate of a SOFA file."""
     with h5py.File(path, "r") as file:
-        ir = np.array(file["Data/IR"], dtype=np.float64)
+        ir = np.array(dataset(file, "IR"), dtype=np.float64)
         if ir.ndim == 4:
             ir = ir[:, :, :, 0]
-        rate = np.array(file["Data/SamplingRate"], dtype=np.float64).ravel()[0]
+        rate = np.array(dataset(file, "SamplingRate"), dtype=np.float64).ravel()[0]
         positions = np.array(file["SourcePosition"], dtype=np.float64)
         position_type = file["SourcePosition"].attrs.get("Type", "spherical")
         if isinstance(position_type, bytes):
@@ -127,6 +137,52 @@ def read_sofa(path):
         left, right = 0, 1
     ir = ir[:, [left, right], :]
     return ir, directions, rate
+
+
+def grid_directions():
+    """The 26 directions of the Lebedev grid: the 6 axes, the 12 edge midpoints and the 8 cube corners."""
+    directions = []
+    for axis in range(3):
+        for sign in (-1.0, 1.0):
+            direction = [0.0, 0.0, 0.0]
+            direction[axis] = sign
+            directions.append(direction)
+    edge = 1.0 / np.sqrt(2.0)
+    for first in range(3):
+        for second in range(first + 1, 3):
+            for first_sign in (-1.0, 1.0):
+                for second_sign in (-1.0, 1.0):
+                    direction = [0.0, 0.0, 0.0]
+                    direction[first] = first_sign * edge
+                    direction[second] = second_sign * edge
+                    directions.append(direction)
+    corner = 1.0 / np.sqrt(3.0)
+    for x in (-corner, corner):
+        for y in (-corner, corner):
+            for z in (-corner, corner):
+                directions.append([x, y, z])
+    return np.array(directions)
+
+
+def pick_grid(ir, directions):
+    """The HRIRs of the measured direction closest to each of the 26 grid points, and the grid's directions."""
+    grid = grid_directions()
+    picked = np.zeros((len(grid),) + ir.shape[1:], dtype=ir.dtype)
+    used = set()
+    for point, target in enumerate(grid):
+        dots = directions @ target
+        closest = int(np.argmax(dots))
+        angle = np.degrees(np.arccos(np.clip(dots[closest], -1.0, 1.0)))
+        if angle > MAX_GRID_ANGLE:
+            raise ValueError(
+                f"the closest measured direction to grid point {point} is {angle:.2f} degrees away, more than "
+                f"{MAX_GRID_ANGLE}"
+            )
+        if closest in used:
+            raise ValueError("the same measured direction is closest to more than one grid point")
+        used.add(closest)
+        picked[point] = ir[closest]
+    return picked, grid
 
 
 def quadrature_weights(directions):
@@ -187,7 +243,8 @@ def main(arguments):
     ir, directions, rate = read_sofa(sofa)
     if not np.isclose(rate, SOURCE_RATE):
         sys.exit(f"{sofa} is at {rate:g} Hz, not {SOURCE_RATE} Hz")
-    orders = build_filters(ir, directions)
+    ir, grid = pick_grid(ir, directions)
+    orders = build_filters(ir, grid)
     with output.open("wb") as file:
         file.write(b"GBHRTF01")
         file.write(struct.pack("<4I", SOURCE_RATE, TAPS, EARS, ORDERS))
