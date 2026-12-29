@@ -165,82 +165,60 @@ namespace gnubase::app
 	{
 		if (!m_eventDisplay)
 			return;
-		Rml::Vector2f at{x, y};
-		ui::Window* window = &m_main;
-		if (const std::optional<std::pair<ui::WindowId, ui::Point>> dropped = m_shell.droppedOn())
-		{
-			ui::Window* target = m_shell.find(dropped->first);
-			if (target == nullptr)
-				return;
-			window = target;
-			at = {static_cast<float>(dropped->second.x), static_cast<float>(dropped->second.y)};
-		}
-		else if (const ui::Window* floating = m_docking.windowOf("media");
-			floating != nullptr && floating->id() != m_main.id())
-		{
-			// The rack is in a window of its own: a release inside it does nothing, elsewhere as in the project window.
-			const ui::Size size = floating->pixelSize();
-			if (at.x >= 0.0F && at.y >= 0.0F && at.x < static_cast<float>(size.width) &&
-				at.y < static_cast<float>(size.height))
-				return;
-			const std::optional<Rml::Vector2f> point = m_shell.windowPoint(floating->id(), m_main.id(), x, y);
-			if (!point)
-				return;
-			at = *point;
-		}
-		const ui::Size size = window->pixelSize();
-		if (at.x < 0.0F || at.y < 0.0F || at.x >= static_cast<float>(size.width) ||
-			at.y >= static_cast<float>(size.height))
+		const ui::Window* rack = m_docking.windowOf("media");
+		const std::optional<std::pair<ui::WindowId, ui::Point>> dropped =
+			m_shell.dropTarget(rack != nullptr ? rack->id() : m_main.id(), x, y);
+		if (!dropped)
 			return;
+		ui::Window* window = m_shell.find(dropped->first);
+		if (window == nullptr)
+			return;
+		const Rml::Vector2f at{static_cast<float>(dropped->second.x), static_cast<float>(dropped->second.y)};
 		const Rml::Element* target = window->context().GetElementAtPoint(at);
 		if (target == nullptr)
 			return;
 		// Files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so on.
 		if (const std::vector<std::filesystem::path> files = filesOf(items); !files.empty())
-			ui::dropFiles(*window, {static_cast<int>(at.x), static_cast<int>(at.y)}, files);
+			ui::dropFiles(*window, dropped->second, files);
 
 		// What the rest is dropped on: the inspector, a mixer strip, or the track list or event display.
 		const Rml::Element* const inspectorRoot = target->Closest(".inspector");
 		const Rml::Element* strip = inspectorRoot == nullptr ? target->Closest(".mixer-channel") : nullptr;
-		const Rml::Element* section = target->Closest("[section]");
-		const std::string sectionName =
-			section != nullptr ? section->GetAttribute<Rml::String>("section", "") : std::string();
-		const bool inserts = sectionName == "inserts";
-		const bool sends = sectionName == "sends";
-		const bool effectTarget = inserts || sends;
-		if (inspectorRoot != nullptr)
-		{
-			const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock();
-			if (!inspector)
-				return;
-			const uint64_t track = inspector->shownTrack();
-			const uint64_t channel = inspector->shownChannel();
-			for (const ui::MediaItem& item : items)
-			{
-				if (item.kind == Kind::Instrument && channel != 0 && inspector->shownInstrumentTrack())
-					m_binding.send("channel.set", {{"channel", channel}, {"instrument", item.id}}, mediaDone());
-				else if (item.kind == Kind::TrackPreset && track != 0)
-					m_binding.send(
-						"track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
-				else if (item.kind == Kind::Effect && channel != 0 && effectTarget)
-					m_binding.send("plugin.insert", {{"channel", channel}, {"plugin", item.id}}, mediaDone());
-				else if (item.kind == Kind::FxChainPreset && channel != 0 && inserts)
-					m_binding.send("channel.loadFxChainPreset", {{"channel", channel}, {"name", item.id}}, mediaDone());
-			}
+		const std::shared_ptr<ui::Inspector> inspector = inspectorRoot != nullptr ? m_inspector.lock() : nullptr;
+		if (inspectorRoot != nullptr && !inspector)
 			return;
+		uint64_t targetChannel = 0;
+		if (inspector != nullptr)
+		{
+			targetChannel = inspector->shownChannel();
 		}
-		if (strip != nullptr)
+		else if (strip != nullptr)
 		{
 			const auto channelText = strip->GetAttribute<Rml::String>("channel", "");
-			const uint64_t channel = std::strtoull(channelText.c_str(), nullptr, 10);
-			if (channel == 0)
-				return;
+			targetChannel = std::strtoull(channelText.c_str(), nullptr, 10);
+		}
+		if (inspector != nullptr || strip != nullptr)
+		{
+			const Rml::Element* section = target->Closest("[section]");
+			const std::string sectionName =
+				section != nullptr ? section->GetAttribute<Rml::String>("section", "") : std::string();
+			const bool inserts = sectionName == "inserts";
+			const bool sends = sectionName == "sends";
+			const bool effectTarget = inserts || sends;
+			const uint64_t track = inspector != nullptr ? inspector->shownTrack() : 0;
 			for (const ui::MediaItem& item : items)
 			{
-				if (item.kind == Kind::Effect && effectTarget)
-					m_binding.send("plugin.insert", {{"channel", channel}, {"plugin", item.id}}, mediaDone());
-				else if (item.kind == Kind::FxChainPreset && inserts)
-					m_binding.send("channel.loadFxChainPreset", {{"channel", channel}, {"name", item.id}}, mediaDone());
+				if (item.kind == Kind::Instrument && inspector != nullptr && targetChannel != 0 &&
+					inspector->shownInstrumentTrack())
+					m_binding.send("channel.set", {{"channel", targetChannel}, {"instrument", item.id}}, mediaDone());
+				else if (item.kind == Kind::TrackPreset && inspector != nullptr && track != 0)
+					m_binding.send(
+						"track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
+				else if (item.kind == Kind::Effect && targetChannel != 0 && effectTarget)
+					m_binding.send("plugin.insert", {{"channel", targetChannel}, {"plugin", item.id}}, mediaDone());
+				else if (item.kind == Kind::FxChainPreset && targetChannel != 0 && inserts)
+					m_binding.send(
+						"channel.loadFxChainPreset", {{"channel", targetChannel}, {"name", item.id}}, mediaDone());
 			}
 			return;
 		}

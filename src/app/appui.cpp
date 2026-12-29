@@ -6241,15 +6241,16 @@ namespace gnubase::app
 			const ui::Window* shown = m_docking.windowOf(panel);
 			return shown != nullptr && shown->id() == window.id();
 		};
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		if (window.id() == m_main.id())
 			return (m_arrangerLane && m_arrangerLane->draggingEvent() && m_shell.find(m_arrangerWindow) != nullptr) ||
 				(m_eventDisplay && m_eventDisplay->draggingEvents() && m_docking.windowOf("sampler") != nullptr &&
-					!floatsIn("sampler"));
+					!floatsIn("sampler")) ||
+				(media && !floatsIn("media") && media->dragging());
 		if (window.id() == m_sampleEditor.window)
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
-		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
 			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
