@@ -2743,12 +2743,21 @@ namespace gnubase::engine
 		// Input parameter (Sample & Hold).
 		std::vector<SideChainSource> sideChain;
 		std::vector<ModulatorConnection> connections;
+		// A/B settings (reference manual pp. 1066, 1069): while settingsB, parameters and nodes are the B settings
+		// and otherParameters and otherNodes the A ones, else the other way round; no otherParameters until the
+		// first switch, which starts B as a copy of A, or modulator.applyCompare, which makes both from the current
+		// settings.
+		bool settingsB = false;
+		std::optional<std::map<uint32_t, double>> otherParameters;
+		std::vector<ModulatorNode> otherNodes;
 
 		bool operator==(const Modulator& other) const
 		{
-			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, sideChain, connections) ==
+			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, sideChain, connections,
+					   settingsB, otherParameters, otherNodes) ==
 				std::tie(other.id, other.track, other.type, other.name, other.bypass, other.parameters, other.nodes,
-					other.trigger, other.sideChain, other.connections);
+					other.trigger, other.sideChain, other.connections, other.settingsB, other.otherParameters,
+					other.otherNodes);
 		}
 	};
 
