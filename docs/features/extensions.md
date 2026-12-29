@@ -80,15 +80,21 @@ and `HostState::markStateDirty` says that they changed. A move to another host p
 
 `setMusicalContent` gives the plug-in the project's musical context, as ARA 2's content access controller does: the
 tempo map, the bar signatures, the key signatures (the project's root key as a major key), the chord track's chords
-(roots, basses and intervals in the circle of fifths) and static tuning at 440 Hz. The engine builds it from the
-project's tempo map (ramped tempo sections are sampled in quarter notes), signature map, root key and chord track,
-including Shift Chords. While the editor is open, a change of that content reaches its plug-in again. The plug-in asks
-for playback control, as ARA's playback controller does, with `plugin::HostPlayback`: the host process passes its start,
-stop, position and cycle requests to the engine, which runs the transport commands that follow them (reference manual p.
-708).
+(roots, basses and intervals in the circle of fifths, none for a muted chord track, and an undefined chord before a
+first chord that isn't at the start) and static tuning at 440 Hz. The engine builds it from the project's tempo map
+(each tempo point and one more a quarter note after the last, ramped tempo sections sampled in quarter notes),
+signature map, root key and chord track, including Shift Chords. A chord that shifts before the project's start starts
+at 0, where the last such chord counts. `MusicalContent::startSeconds` is the clip's place in the project, the start of
+the event the editor was opened for, or of the first event that plays the clip, less its offset: the ARA host takes that
+time off the tempo entries' seconds and adds it to the plug-in's position and cycle requests, while quarter positions
+stay in project quarters. The plug-in that renders the clip gets the content too, so its state starts out like the
+editor's. While the editor is open, a change of that content, or of the event's place, reaches its plug-in again, but
+what the plug-in reports about it isn't an edit. The plug-in asks for playback control, as ARA's playback controller
+does, with `plugin::HostPlayback`: the host process passes its start, stop, position and cycle requests to the engine,
+which runs the transport commands that follow them (reference manual p. 708).
 The engine knows nothing of ARA: `pluginhost::ara::Document` (`src/pluginhost/ara`) is the host's side of it in the host
 process, for the CLAP and the VST3 adapter. It makes a document with one audio source, one modification and one playback
-region from the project's start, binds the plug-in's instance to it in all three roles, and answers what the plug-in
+region at the start of its timeline, binds the plug-in's instance to it in all three roles, and answers what the plug-in
 asks: samples of the file, archives, change notifications and the musical context above. GNUbase therefore doesn't use a
 proxy for the ARA API itself between the processes: the ARA SDK's releases have none so far, and the engine would talk
 to a plug-in format directly.
@@ -136,8 +142,10 @@ why in a dialog.
   opened right after another one of the clip, after a crash, or for edits the plug-in doesn't take. An extension
   receives the full output of a length-changing process and preserves its new length when applied, edited or removed.
   Track extensions: later events, shared clips, parts, locks, saving, removing and making them permanent, and events
-  that leave the track and come back. The musical context that an editor's plug-in receives and its changes, and
-  playback control that its editor asks for, which start, locate, cycle and stop the transport.
+  that leave the track and come back. The musical context that an editor's plug-in receives and its changes, including
+  the clip's place at its event, tempos after the last tempo point, muted and shifted chords, and restoring edits that
+  replace the content; that new content isn't an edit; and playback control that an editor asks for, which starts,
+  locates, cycles and stops the transport.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark, the info line, the inspector, the Extension tab with Add Event,
   Remove Event and Open in Separate Window, and the question after a drag.
 - `tests/editorframes_tests.cpp` (Windows): an editor's frame over an area and back in a window.
@@ -146,4 +154,6 @@ why in a dialog.
 
 - The editor in the lower zone on macOS and Linux: there it opens in a window of its own, and the Extension tab says so
   ([plugin-editor-windows.md](plugin-editor-windows.md)).
+- Hearing the plug-in play in its editor: the editor's instance is inactive, so it neither plays the edits while the
+  user makes them (reference manual p. 708) nor sees where the transport is.
 - Several clips in one document, for plug-ins that edit them together.

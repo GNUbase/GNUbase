@@ -13,6 +13,7 @@
 #include "testutils/araplugin.h"
 #include "testutils/testutils.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -157,15 +158,16 @@ namespace
 			second.intervals[static_cast<size_t>(interval)] = 0xFF;
 		content.chords.push_back(second);
 		content.concertPitch = 442.0f;
+		content.startSeconds = 1.25;
 		return content;
 	}
 
 	void checkMusicalContent(const plugin::MusicalContent& content, const test::AraObserved& observed)
 	{
 		CHECK(observed.tempoCount == content.tempo.size());
-		CHECK(observed.tempoFirstSeconds == content.tempo.front().seconds);
+		CHECK(observed.tempoFirstSeconds == content.tempo.front().seconds - content.startSeconds);
 		CHECK(observed.tempoFirstQuarters == content.tempo.front().quarters);
-		CHECK(observed.tempoLastSeconds == content.tempo.back().seconds);
+		CHECK(observed.tempoLastSeconds == content.tempo.back().seconds - content.startSeconds);
 		CHECK(observed.tempoLastQuarters == content.tempo.back().quarters);
 		CHECK(observed.barCount == content.bars.size());
 		CHECK(observed.barFirstNumerator == content.bars.front().numerator);
@@ -317,7 +319,7 @@ TEST_CASE("an ARA plugin reads musical content through its format's adapter and 
 	CHECK(observed.updates == 1);
 	checkMusicalContent(content, observed);
 
-	// A change tells the host that the plugin's saved state changed.
+	// New content is no edit, though the plugin reports what it changed, which its archive shows.
 	plugin::MusicalContent changed = content;
 	changed.tempo.back().seconds = 3.0;
 	changed.tempo.back().quarters = 4.0;
@@ -325,10 +327,27 @@ TEST_CASE("an ARA plugin reads musical content through its format's adapter and 
 	host.dirty = 0;
 	REQUIRE(access->setMusicalContent(changed));
 	plugin->onMainThread();
-	CHECK(host.dirty == 1);
+	CHECK(host.dirty == 0);
 	REQUIRE(test::readAraState(stateOf(*plugin), observed));
 	CHECK(observed.updates == 2);
 	checkMusicalContent(changed, observed);
+
+	// Restoring the edits gives the plugin the content the project has now again, though the archive had the old.
+	const std::vector<uint8_t> archived = stateOf(*plugin);
+	plugin::MusicalContent current = changed;
+	current.tempo.back().seconds = 4.0;
+	current.startSeconds = 2.5;
+	REQUIRE(access->setMusicalContent(current));
+	plugin->onMainThread();
+	CHECK(host.dirty == 0);
+	auto* state = plugin::extension<plugin::State>(*plugin);
+	REQUIRE(state != nullptr);
+	REQUIRE(state->loadState(archived.data(), archived.size(), plugin::StateContext::Project));
+	plugin->onMainThread();
+	CHECK(host.dirty == 0);
+	REQUIRE(test::readAraState(stateOf(*plugin), observed));
+	CHECK(observed.updates == 3);
+	checkMusicalContent(current, observed);
 
 	plugin::MusicalContent invalid = content;
 	invalid.tempo.clear();
@@ -351,6 +370,9 @@ TEST_CASE("an ARA plugin asks the host to control playback through its format's 
 	auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
 	REQUIRE(access != nullptr);
 	REQUIRE(access->openAudioSource(source));
+	const plugin::MusicalContent content = musicalContent();
+	REQUIRE(access->setMusicalContent(content));
+	plugin->onMainThread();
 
 	const auto request = [&](double value, plugin::PlaybackAction action, double position, double duration, bool enable)
 	{
@@ -359,7 +381,11 @@ TEST_CASE("an ARA plugin asks the host to control playback through its format's 
 		const std::vector<plugin::PlaybackRequest> requests = host.takePlaybacks();
 		REQUIRE(requests.size() == 1);
 		CHECK(requests[0].action == action);
-		CHECK(requests[0].position == position);
+		const double shift =
+			action == plugin::PlaybackAction::SetPosition || action == plugin::PlaybackAction::SetCycleRange
+			? content.startSeconds
+			: 0.0;
+		CHECK(requests[0].position == Catch::Approx(position + shift));
 		CHECK(requests[0].duration == duration);
 		CHECK(requests[0].enable == enable);
 	};

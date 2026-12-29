@@ -4,6 +4,7 @@
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/time/tempomap.h"
 #include "testutils/araplugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -13,8 +14,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -237,6 +240,16 @@ namespace
 			transport = app.call("transport.get");
 		}
 		CHECK(matches(transport));
+	}
+
+	size_t editJobs(App& app)
+	{
+		size_t count = 0;
+		const Json jobs = app.call("job.list").at("jobs");
+		for (const Json& job : jobs)
+			if (job.at("kind") == "extension.edit")
+				++count;
+		return count;
 	}
 }
 
@@ -895,16 +908,23 @@ TEST_CASE("an extension's editor gets the project's musical context and its chan
 	CHECK(observed.chordLastQuarters == 2.0);
 	CHECK(observed.concertPitch == 440.0f);
 
-	// A change of the musical context reaches the open editor and its plugin reports the update.
+	// A change of the musical context reaches the open editor, but what the plugin reports about it is no edit.
+	waitForTransport(song, [](const Json& transport) { return transport.at("playing") == true; });
+	const size_t steps = song.call("history.get").at("steps").size();
+	const size_t edits = editJobs(song);
 	song.call("project.set", {{"tempo", 120.0}});
-	const Json done = song.editEnded();
-	INFO(done.dump());
-	REQUIRE(done.at("state") == "done");
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.call("extension.update");
+	CHECK(editJobs(song) == edits);
+	CHECK(song.call("history.get").at("steps").size() == steps + 1);
+
+	// Closing the editor saves what the plugin saw: the new content.
+	song.close(song.clip);
 	observed = observedOf(song, song.clip);
 	CHECK(observed.updates == 2);
 	CHECK(observed.tempoLastSeconds == Catch::Approx(0.5));
 	CHECK(observed.chordLastName == "G/B");
-	song.close(song.clip);
 }
 
 TEST_CASE("an extension's editor asks the host to control playback", "[integration]")
@@ -931,5 +951,196 @@ TEST_CASE("an extension's editor asks the host to control playback", "[integrati
 	song.call("project.set", {{"tempo", 100.0}});
 	waitForTransport(
 		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.close(song.clip);
+}
+
+TEST_CASE("an extension's editor sees the clip where its event plays", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	const time::Ticks bar3 = 8 * time::g_ticksPerQuarter;
+	const time::Ticks bar5 = 16 * time::g_ticksPerQuarter;
+	const time::Samples offset = 1200;
+	song.call("project.set", {{"tempoTrackActive", true}});
+	song.call("tempo.add", {{"position", bar3}, {"bpm", 60.0}, {"ramp", false}});
+	song.call("chord.add", {{"position", bar3}, {"chord", "G"}});
+	song.call("audioEvent.set",
+		{{"event", song.event}, {"position", bar3}, {"offset", offset}, {"length", g_frames - offset}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	const Json opened = song.run("extension.openEditor", {{"event", song.event}});
+	CHECK(opened.at("open") == true);
+	const Json done = song.editEnded();
+	REQUIRE(done.at("state") == "done");
+
+	const double offsetSeconds = static_cast<double>(offset) / 48000.0;
+	const double start = 4.0 - offsetSeconds;
+	test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.tempoCount == 3);
+	CHECK(observed.tempoFirstSeconds == Catch::Approx(-start));
+	CHECK(observed.tempoFirstQuarters == 0.0);
+	CHECK(observed.tempoLastSeconds == Catch::Approx(1.0 + offsetSeconds));
+	CHECK(observed.tempoLastQuarters == 9.0);
+	CHECK(observed.barCount == 1);
+	CHECK(observed.chordCount == 2);
+	CHECK(observed.chordFirstName == "X");
+	CHECK(observed.chordFirstQuarters == 0.0);
+	CHECK(observed.chordFirstIntervals == std::array<uint8_t, 12>{});
+	CHECK(observed.chordLastName == "G");
+	CHECK(observed.chordLastQuarters == 8.0);
+
+	const auto near = [](int64_t actual, double expected)
+	{ return std::abs(static_cast<double>(actual) - expected) <= 1.0; };
+	waitForTransport(song,
+		[&](const Json& transport)
+		{
+			return transport.at("playing") == true && transport.at("cycle") == true &&
+				near(transport.at("left").get<int64_t>(), (start + 1.0) * 48000.0) &&
+				near(transport.at("right").get<int64_t>(), (start + 3.0) * 48000.0) &&
+				transport.at("position").get<int64_t>() >= static_cast<int64_t>((start + 1.5) * 48000.0) - 1;
+		});
+
+	// Moving the event gives the open editor's plugin the content at its new place, as no edit.
+	const size_t edits = editJobs(song);
+	song.call("audioEvent.set", {{"event", song.event}, {"position", bar5}});
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.call("extension.update");
+	CHECK(editJobs(song) == edits);
+	song.close(song.clip);
+	const double moved = 12.0 - offsetSeconds;
+	observed = observedOf(song, song.clip);
+	CHECK(observed.updates == 2);
+	CHECK(observed.tempoFirstSeconds == Catch::Approx(-moved));
+}
+
+TEST_CASE("an extension's editor gets the tempo after the last tempo point", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("project.set", {{"tempoTrackActive", true}});
+	song.call("tempo.add", {{"position", 16 * time::g_ticksPerQuarter}, {"bpm", 90.0}, {"ramp", false}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	const test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.tempoCount == 3);
+	CHECK(observed.tempoFirstSeconds == 0.0);
+	CHECK(observed.tempoFirstQuarters == 0.0);
+	CHECK(observed.tempoLastQuarters == 17.0);
+	CHECK(observed.tempoLastSeconds == Catch::Approx(8.0 + (60.0 / 90.0)));
+	song.close(song.clip);
+
+	Song ramp;
+	const std::string rampPlugin = ramp.scan("ara");
+	ramp.call("project.set", {{"tempoTrackActive", true}});
+	ramp.call("tempo.add", {{"position", 4 * time::g_ticksPerQuarter}, {"bpm", 60.0}, {"ramp", true}});
+	ramp.run("extension.set", {{"clip", ramp.clip}, {"plugin", rampPlugin}});
+	ramp.edit(ramp.clip);
+	const time::TempoMap map({{0, 120.0, false}, {4 * time::g_ticksPerQuarter, 60.0, true}});
+	const test::AraObserved ramped = observedOf(ramp, ramp.clip);
+	CHECK(ramped.tempoCount == 6);
+	CHECK(ramped.tempoFirstSeconds == 0.0);
+	CHECK(ramped.tempoLastQuarters == 5.0);
+	CHECK(ramped.tempoLastSeconds == Catch::Approx(map.toSecondsExact(5.0 * time::g_ticksPerQuarter)));
+	ramp.close(ramp.clip);
+}
+
+TEST_CASE("an extension's editor gets the chord track's chords as the project plays them", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("chord.add", {{"position", 2 * time::g_ticksPerQuarter}, {"chord", "C/E"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.chordCount == 2);
+	CHECK(observed.chordFirstName == "X");
+	CHECK(observed.chordFirstQuarters == 0.0);
+	CHECK(observed.chordFirstIntervals == std::array<uint8_t, 12>{});
+	CHECK(observed.chordLastName == "C/E");
+	CHECK(observed.chordLastQuarters == 2.0);
+	song.close(song.clip);
+
+	Song shifted;
+	const std::string shiftedPlugin = shifted.scan("ara");
+	shifted.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	shifted.call("chord.add", {{"position", time::g_ticksPerQuarter}, {"chord", "G"}});
+	shifted.call("chord.add", {{"position", 2 * time::g_ticksPerQuarter}, {"chord", "Am"}});
+	shifted.call("chord.setTrack", {{"shiftChords", -time::g_ticksPerQuarter}});
+	shifted.run("extension.set", {{"clip", shifted.clip}, {"plugin", shiftedPlugin}});
+	shifted.edit(shifted.clip);
+	observed = observedOf(shifted, shifted.clip);
+	CHECK(observed.chordCount == 2);
+	CHECK(observed.chordFirstName == "G");
+	CHECK(observed.chordFirstQuarters == 0.0);
+	CHECK(observed.chordLastName == "Am");
+	CHECK(observed.chordLastQuarters == 1.0);
+	shifted.close(shifted.clip);
+
+	Song muted;
+	const std::string mutedPlugin = muted.scan("ara");
+	muted.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	muted.call("chord.setTrack", {{"mute", true}});
+	muted.run("extension.set", {{"clip", muted.clip}, {"plugin", mutedPlugin}});
+	muted.edit(muted.clip);
+	observed = observedOf(muted, muted.clip);
+	CHECK(observed.chordCount == 0);
+	muted.close(muted.clip);
+}
+
+TEST_CASE("new musical content is no edit of the audio", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("project.set", {{"tempo", 90.0}});
+	song.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	waitForTransport(song, [](const Json& transport) { return transport.at("playing") == true; });
+	const size_t steps = song.call("history.get").at("steps").size();
+	const size_t edits = editJobs(song);
+	song.call("project.set", {{"tempo", 120.0}});
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.call("extension.update");
+	CHECK(editJobs(song) == edits);
+	CHECK(song.call("history.get").at("steps").size() == steps + 1);
+
+	const size_t position = song.call("history.get").at("position").get<size_t>();
+	song.call("history.undo");
+	CHECK(song.call("history.get").at("position") == position - 1);
+	song.call("history.redo");
+	CHECK(song.call("history.get").at("position") == position);
+	song.close(song.clip);
+}
+
+TEST_CASE("restoring edits gives the editor's plugin the current musical content", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.call("project.set", {{"tempo", 90.0}});
+	song.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	song.close(song.clip);
+	song.call("project.set", {{"tempo", 120.0}});
+
+	// Opening the editor again restores the edits' archive, which has the old content; load gives the plugin the
+	// current content after it, which its next edit saves.
+	song.call("extension.openEditor", {{"clip", song.clip}});
+	const Json done = song.editEnded();
+	REQUIRE(done.at("state") == "done");
+	test::AraObserved observed = observedOf(song, song.clip);
+	CHECK(observed.updates == 2);
+	CHECK(observed.tempoLastSeconds == Catch::Approx(0.5));
+
+	// Undoing that edit restores the old archive too, while the current content is still 120; load gives it again,
+	// so the plugin sees the change and stops the playback its editor started.
+	waitForTransport(song, [](const Json& transport) { return transport.at("playing") == true; });
+	const size_t edits = editJobs(song);
+	song.call("history.undo");
+	waitForTransport(
+		song, [](const Json& transport) { return transport.at("playing") == false && transport.at("cycle") == false; });
+	song.call("extension.update");
+	CHECK(editJobs(song) == edits);
 	song.close(song.clip);
 }
