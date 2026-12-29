@@ -42,7 +42,7 @@ namespace gnubase::engine::processors
 		}
 	}
 
-	DrumMachine::DrumMachine() : m_kit(std::make_unique<const Kit>()), m_values(defaults())
+	DrumMachine::DrumMachine() : SamplePlayer(g_drumPads), m_kit(std::make_unique<const Kit>()), m_values(defaults())
 	{
 		auto kit = std::make_unique<Kit>();
 		kit->values.assign(m_values.begin(), m_values.begin() + MasterLevel);
@@ -189,8 +189,12 @@ namespace gnubase::engine::processors
 		if (layer == Layer::Off)
 			return;
 		const Sample* sample = kit.samples[static_cast<size_t>(pad)].get();
-		if (layer == Layer::Sample && (sample == nullptr || sample->frames() == 0))
-			return;
+		if (layer == Layer::Sample)
+		{
+			notePlayed(static_cast<size_t>(pad));
+			if (sample == nullptr || sample->frames() == 0)
+				return;
+		}
 
 		// Pads of the same exclusive group cut each other off, e.g. a closed hi-hat the open one (p. 974).
 		const long group = std::lround(value(pad, ExclusiveGroup));

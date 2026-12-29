@@ -1045,6 +1045,8 @@ namespace gnubase::engine
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
 			// The media files whose samples it has: until samples are read, the ones before or none.
 			std::vector<std::string> loaded;
+			// For each loaded sample, whether it is loaded, missing or couldn't be read.
+			std::vector<processors::SampleStatus> states;
 		};
 		std::map<ObjectId, std::shared_ptr<MidiSequencer>> m_sequencers; // per MIDI and instrument channel
 		// Per MIDI and instrument channel with an input transformer.

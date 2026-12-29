@@ -874,7 +874,7 @@ namespace gnubase::engine
 	{
 		std::set<std::string> files = m_playback.takeSilenced();
 		files.merge(m_audition.takeSilenced());
-		std::string unread;
+		std::set<std::string> unread;
 		for (const std::string& file : files)
 		{
 			// audio.render, which goes on where the last one ended, asks only now whether the file is missing.
@@ -883,13 +883,42 @@ namespace gnubase::engine
 				? m_missingFiles.count(file) != 0
 				: !std::filesystem::is_regular_file(std::filesystem::u8path(file), error);
 			if (!missing)
-				unread += (unread.empty() ? "" : ", ") + file;
+				unread.insert(file);
 			else if (m_renderJob != nullptr)
 				m_renderJob->missingFile(file);
 		}
+		for (auto& entry : m_instruments)
+		{
+			Instrument& instrument = entry.second;
+			if (!instrument.player)
+				continue;
+			for (const size_t slot : instrument.player->takePlayed())
+			{
+				if (slot >= instrument.samples.size() || slot >= instrument.loaded.size() ||
+					slot >= instrument.states.size())
+					continue;
+				const std::string& path = instrument.samples[slot];
+				if (path.empty() || instrument.loaded[slot] != path)
+					continue;
+				if (instrument.states[slot] == processors::SampleStatus::Missing)
+				{
+					if (m_renderJob != nullptr)
+						m_renderJob->missingFile(path);
+				}
+				else if (instrument.states[slot] == processors::SampleStatus::Unreadable)
+				{
+					unread.insert(path);
+				}
+			}
+		}
 		if (!unread.empty())
+		{
+			std::string list;
+			for (const std::string& file : unread)
+				list += (list.empty() ? "" : ", ") + file;
 			throw CommandError(
-				"the render couldn't read audio files, so it would have silence in their place: " + unread);
+				"the render couldn't read audio files, so it would have silence in their place: " + list);
+		}
 	}
 
 	void AudioEngine::render(uint64_t frames, const std::function<void(uint32_t)>& rendered)
@@ -1005,6 +1034,9 @@ namespace gnubase::engine
 		};
 		m_playback.takeSilenced(); // what played as silence before this render is no failure of it
 		m_audition.takeSilenced();
+		for (auto& entry : m_instruments)
+			if (entry.second.player)
+				entry.second.player->takePlayed(); // likewise for the samples notes played before this render
 		for (uint64_t done = 0; done < frames;)
 		{
 			const auto block = static_cast<uint32_t>(std::min<uint64_t>(format.blockSize, frames - done));
@@ -2619,6 +2651,7 @@ namespace gnubase::engine
 				{
 					instrument.player->collect();
 					instrument.loaded.resize(channel.samples.size());
+					instrument.states.resize(channel.samples.size());
 					for (size_t slot = 0; slot < channel.samples.size(); ++slot)
 					{
 						const std::string& sample = channel.samples[slot];
@@ -2627,6 +2660,7 @@ namespace gnubase::engine
 						{
 							instrument.player->setSample(slot, std::make_shared<const processors::Sample>());
 							loaded.clear();
+							instrument.states[slot] = processors::SampleStatus::Loaded;
 						}
 						if (sample != loaded)
 							(m_renderSamples != nullptr ? *m_renderSamples : m_sampleLoader).request(sample);
@@ -2836,8 +2870,11 @@ namespace gnubase::engine
 				if (std::shared_ptr<const processors::Sample> sample =
 						(m_renderSamples != nullptr ? *m_renderSamples : m_sampleLoader).sample(path))
 				{
+					const processors::SampleStatus state = sample->status;
 					instrument.player->setSample(slot, std::move(sample));
 					instrument.loaded[slot] = path;
+					instrument.states.resize(instrument.loaded.size());
+					instrument.states[slot] = state;
 				}
 				else
 				{
