@@ -1997,7 +1997,7 @@ namespace gnubase::ui
 
 	void AudioPartEditor::makeWarpMenu()
 	{
-		Rml::Element* root = m_root.get();
+		const Rml::Element* root = m_root.get();
 		Rml::ElementDocument* document = root != nullptr ? root->GetOwnerDocument() : nullptr;
 		if (document == nullptr)
 			return;
